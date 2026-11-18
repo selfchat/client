@@ -231,6 +231,73 @@ async exportBackup(path: string) : Promise<Result<null, CommandError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * On a new device: shows a code and waits for one of your other devices
+ * to send the account.
+ */
+async startLink() : Promise<Result<LinkStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_link") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async linkStatus() : Promise<Result<LinkStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelLink() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_link") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a device with the account: sends it to the new device showing `code`.
+ * Returns the new device's name.
+ */
+async linkDevice(code: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_device", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listDevices() : Promise<Result<DeviceInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_devices") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removeDevice(id: string) : Promise<Result<DeviceInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_device", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Turns the built-in mailbox on or off.
+ */
+async setMailbox(on: boolean) : Promise<Result<Settings, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mailbox", { on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -300,7 +367,27 @@ export type CoreEvent =
 /**
  * A new message from someone else, for a notification.
  */
-{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string }
+{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string } | 
+/**
+ * Your profile changed on another of your devices.
+ */
+{ kind: "profile" } | 
+/**
+ * Your devices changed (one linked, removed or seen).
+ */
+{ kind: "devices" }
+/**
+ * One of the devices on your account.
+ */
+export type DeviceInfo = { 
+/**
+ * The device's id, base64url.
+ */
+id: string; name: string; 
+/**
+ * The device you're using.
+ */
+thisDevice: boolean; addedAt: number; lastSeen: number | null; online: boolean }
 /**
  * Your friend link in two forms.
  */
@@ -314,6 +401,22 @@ short: string;
  * second. For copying and the QR code.
  */
 full: string }
+/**
+ * Where linking this device is up to.
+ */
+export type LinkStatus = { 
+/**
+ * "waiting", "receiving", "done", "failed" or "idle" (not linking).
+ */
+state: string; 
+/**
+ * The code to type on your other device.
+ */
+code: string | null; 
+/**
+ * Why it failed.
+ */
+message: string | null }
 export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus }
 export type MessageStatus = 
 /**
@@ -345,7 +448,12 @@ published: boolean;
 /**
  * Requests waiting in the outbox.
  */
-outbox: number }
+outbox: number; 
+/**
+ * This device is on a Tailscale network, so your other devices on it
+ * connect directly.
+ */
+tailscale?: boolean }
 export type NewAccount = { profile: Profile; words: string[] }
 /**
  * One of your personal nodes.

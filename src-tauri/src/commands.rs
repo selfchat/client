@@ -1,14 +1,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use selfchat_core::net::{LinkListener, LinkState, NetConfig};
 use selfchat_core::{
-    AppState, ChatSummary, CheckItem, Contact, Core, FriendLinks, Message, NetworkStatus, NewAccount, PersonalNode, Profile,
-    Settings, UserStatus,
+    AppState, ChatSummary, CheckItem, Contact, Core, DeviceInfo, FriendLinks, Message, NetworkStatus, NewAccount,
+    PersonalNode, Profile, Settings, UserStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use crate::{ensure_network, NetState};
+use crate::{ensure_network, mailbox, LinkSession, NetState};
 
 /// What the UI gets when a command fails: a plain-words message it can show.
 #[derive(Debug, Serialize, specta::Type)]
@@ -207,4 +208,136 @@ pub async fn set_status(core: CoreState<'_>, status: UserStatus, until: Option<i
 pub async fn set_idle(core: CoreState<'_>, idle: bool) -> R<()> {
     core.set_idle(idle);
     Ok(())
+}
+
+// Your devices ------------------------------------------------------------------
+
+fn not_started() -> CommandError {
+    CommandError { message: "Networking hasn't started yet. Try again in a moment.".into() }
+}
+
+/// Where linking this device is up to.
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkStatus {
+    /// "waiting", "receiving", "done", "failed" or "idle" (not linking).
+    pub state: String,
+    /// The code to type on your other device.
+    pub code: Option<String>,
+    /// Why it failed.
+    pub message: Option<String>,
+}
+
+fn status_of(listener: Option<&LinkListener>) -> LinkStatus {
+    let Some(l) = listener else {
+        return LinkStatus { state: "idle".into(), code: None, message: None };
+    };
+    let (state, message) = match l.state() {
+        LinkState::Waiting => ("waiting", None),
+        LinkState::Receiving => ("receiving", None),
+        LinkState::Done => ("done", None),
+        LinkState::Failed(m) => ("failed", Some(m)),
+    };
+    LinkStatus { state: state.into(), code: Some(l.code.clone()), message }
+}
+
+/// On a new device: shows a code and waits for one of your other devices
+/// to send the account.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_link(app: AppHandle) -> R<LinkStatus> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    if core.has_account() {
+        return Err(CommandError { message: "This device already has an account.".into() });
+    }
+    let session = app.state::<LinkSession>();
+    let mut slot = session.0.lock().await;
+    if let Some(old) = slot.take() {
+        old.stop().await;
+    }
+    let listener = LinkListener::start(core, NetConfig::default()).await?;
+    let status = status_of(Some(&listener));
+    *slot = Some(listener);
+    drop(slot);
+    // When the account arrives, close the link and start networking.
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let session = handle.state::<LinkSession>();
+            let mut slot = session.0.lock().await;
+            let Some(l) = slot.as_ref() else { return };
+            if l.state() == LinkState::Done {
+                if let Some(l) = slot.take() {
+                    l.stop().await;
+                }
+                drop(slot);
+                ensure_network(&handle).await;
+                return;
+            }
+        }
+    });
+    Ok(status)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_status(app: AppHandle) -> R<LinkStatus> {
+    let core = app.state::<Arc<Core>>();
+    if core.has_account() {
+        return Ok(LinkStatus { state: "done".into(), code: None, message: None });
+    }
+    let session = app.state::<LinkSession>();
+    let slot = session.0.lock().await;
+    Ok(status_of(slot.as_ref()))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_link(app: AppHandle) -> R<()> {
+    let session = app.state::<LinkSession>();
+    if let Some(l) = session.0.lock().await.take() {
+        l.stop().await;
+    }
+    Ok(())
+}
+
+/// On a device with the account: sends it to the new device showing `code`.
+/// Returns the new device's name.
+#[tauri::command]
+#[specta::specta]
+pub async fn link_device(app: AppHandle, code: String) -> R<String> {
+    ensure_network(&app).await;
+    let net = app.state::<NetState>().0.lock().await.clone().ok_or_else(not_started)?;
+    Ok(net.link_device(&code).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_devices(core: CoreState<'_>) -> R<Vec<DeviceInfo>> {
+    Ok(core.devices()?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_device(app: AppHandle, id: String) -> R<Vec<DeviceInfo>> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    core.remove_device(&id)?;
+    if let Some(net) = app.state::<NetState>().0.lock().await.clone() {
+        net.republish().await;
+    }
+    Ok(core.devices()?)
+}
+
+/// Turns the built-in mailbox on or off.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_mailbox(app: AppHandle, on: bool) -> R<Settings> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let mut settings = core.state()?.settings;
+    settings.personal_node = on;
+    let settings = core.update_settings(settings)?;
+    ensure_network(&app).await;
+    mailbox::sync(&app).await;
+    Ok(settings)
 }

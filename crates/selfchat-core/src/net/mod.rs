@@ -34,6 +34,9 @@ use selfchat_proto::record::{IdentityRecord, RECORD_NAME};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+mod linking;
+pub use linking::{LinkBoard, LinkListener, LinkState};
+
 use crate::messaging::Delivery;
 use crate::{now_ms, Core, Error, Result};
 
@@ -68,19 +71,21 @@ pub struct NetConfig {
     pub static_lookup: Option<MemoryLookup>,
     /// Listen only on localhost (tests).
     pub localhost_only: bool,
+    /// Link codes shared in memory instead of the DHT (tests).
+    pub link_board: Option<LinkBoard>,
 }
 
 impl Default for NetConfig {
     /// The real app: relays, DHT and mDNS.
     fn default() -> Self {
-        Self { relays: true, dht: true, mdns: true, static_lookup: None, localhost_only: false }
+        Self { relays: true, dht: true, mdns: true, static_lookup: None, localhost_only: false, link_board: None }
     }
 }
 
 impl NetConfig {
     /// No relays, DHT or mDNS: only addresses in `lookup`. For tests.
     pub fn local(lookup: MemoryLookup) -> Self {
-        Self { relays: false, dht: false, mdns: false, static_lookup: Some(lookup), localhost_only: true }
+        Self { relays: false, dht: false, mdns: false, static_lookup: Some(lookup), localhost_only: true, link_board: None }
     }
 }
 
@@ -109,6 +114,7 @@ pub struct Net {
     me: Mutex<Weak<Net>>,
     /// Addresses learned from friend links' relay hints.
     hints: MemoryLookup,
+    link_board: Option<LinkBoard>,
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -119,6 +125,19 @@ fn net_err<E: std::fmt::Display>(e: E) -> Error {
 pub fn endpoint_id(device: &str) -> Result<EndpointId> {
     let id = IdentityId::decode(device).ok_or_else(|| Error::Network("bad device id".into()))?;
     EndpointId::from_bytes(&id.0).map_err(net_err)
+}
+
+/// Tailscale gives each device an address in 100.64.0.0/10 (or
+/// fd7a:115c:a1e0::/48). Devices on one tailnet reach each other directly,
+/// wherever they are.
+fn is_tailscale(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 100 && (o[1] & 0xc0) == 64
+        }
+        std::net::IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
 }
 
 fn device_of(id: &EndpointId) -> String {
@@ -182,6 +201,7 @@ impl Net {
             tasks: Mutex::new(Vec::new()),
             me: Mutex::new(Weak::new()),
             hints,
+            link_board: cfg.link_board.clone(),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -221,6 +241,22 @@ impl Net {
 
     pub fn wake(&self) {
         self.wake.notify_one();
+    }
+
+    /// Remembers an address this app already knows, such as its own
+    /// built-in mailbox, so connecting doesn't wait on a lookup.
+    pub fn learn_addr(&self, addr: EndpointAddr) {
+        self.hints.set_endpoint_info(addr);
+    }
+
+    /// Publishes this identity's record now, after its devices or nodes
+    /// change.
+    pub async fn republish(&self) {
+        if self.dht.is_some() {
+            if let Err(e) = self.publish_record().await {
+                tracing::debug!(error = %e, "couldn't republish identity record");
+            }
+        }
     }
 
     pub async fn shutdown(&self) {
@@ -718,10 +754,12 @@ impl Net {
             let relay_url = addr.relay_urls().next().map(|u| u.to_string());
             let relay = addr.relay_urls().next().map(|u| u.host_str().unwrap_or_default().trim_end_matches('.').to_string());
             let direct = addr.ip_addrs().next().is_some();
+            let tailscale = addr.ip_addrs().any(|a| is_tailscale(&a.ip()));
             n.core.set_relay_url(relay_url);
             n.core.update_network(|s| {
                 s.online = online || direct;
                 s.relay = relay;
+                s.tailscale = tailscale;
             });
             drop(n);
             tokio::time::sleep(Duration::from_secs(30)).await;

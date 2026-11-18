@@ -238,6 +238,10 @@ pub enum CoreEvent {
     /// A new message from someone else, for a notification.
     #[serde(rename_all = "camelCase")]
     Incoming { chat_id: String, chat_title: String, author: String, body: String },
+    /// Your profile changed on another of your devices.
+    Profile,
+    /// Your devices changed (one linked, removed or seen).
+    Devices,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -254,6 +258,10 @@ pub struct NetworkStatus {
     pub published: bool,
     /// Requests waiting in the outbox.
     pub outbox: u32,
+    /// This device is on a Tailscale network, so your other devices on it
+    /// connect directly.
+    #[serde(default)]
+    pub tailscale: bool,
 }
 
 /// One of your personal nodes.
@@ -267,5 +275,20 @@ pub struct PersonalNode {
     /// When this device last reached it, if ever.
     pub last_seen: Option<i64>,
     /// Reached in the last few minutes.
+    pub online: bool,
+}
+
+/// One of the devices on your account.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceInfo {
+    /// The device's id, base64url.
+    pub id: String,
+    pub name: String,
+    /// The device you're using.
+    pub this_device: bool,
+    pub added_at: i64,
+    pub last_seen: Option<i64>,
     pub online: bool,
 }

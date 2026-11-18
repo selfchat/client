@@ -288,7 +288,23 @@ export const mockApi: CoreApi = {
   },
 
   networkStatus: () =>
-    delay<NetworkStatus>({ started: true, online: true, relay: "preview", published: false, outbox: 0 }),
+    delay<NetworkStatus>({ started: true, online: true, relay: "preview", published: false, outbox: 0, tailscale: false }),
+
+  startLink: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
+  linkStatus: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
+  cancelLink: async () => {},
+  async linkDevice() {
+    throw new CoreError("Linking devices needs the desktop app.");
+  },
+  listDevices: async () => [
+    { id: "preview", name: "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true },
+  ],
+  removeDevice: async () => [],
+  async setMailbox(on) {
+    db.settings = { ...db.settings, personalNode: on };
+    persist();
+    return delay(db.settings);
+  },
 
   listPersonalNodes: async () => [],
   async pairPersonalNode() {

@@ -1,0 +1,146 @@
+import { useEffect, useRef, useState } from "react";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Check, KeyRound, Loader2, Lock, MonitorSmartphone } from "lucide-react";
+import { Button } from "@selfchat/ui";
+import { api, errorMessage, type LinkStatus } from "../core/api";
+import { qk, stateQuery } from "../core/queries";
+import { WindowFrame } from "../components/window-frame";
+
+export const Route = createFileRoute("/link")({
+  beforeLoad: async ({ context }) => {
+    const state = await context.queryClient.ensureQueryData(stateQuery);
+    if (state.profile) throw redirect({ to: "/direct" });
+  },
+  component: LinkScreen,
+});
+
+/**
+ * "I already use selfchat": this device shows a code; you type it on a
+ * device that has your account, and everything comes across.
+ */
+function LinkScreen() {
+  const [status, setStatus] = useState<LinkStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const started = useRef(false);
+
+  const start = async () => {
+    setError(null);
+    try {
+      setStatus(await api.startLink());
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void start();
+  }, []);
+
+  useEffect(() => {
+    const t = setInterval(async () => {
+      try {
+        const s = await api.linkStatus();
+        setStatus(s);
+        if (s.state === "done") {
+          clearInterval(t);
+          await qc.invalidateQueries({ queryKey: qk.state });
+          setTimeout(() => void navigate({ to: "/direct" }), 900);
+        }
+      } catch {
+        // Keep polling.
+      }
+    }, 800);
+    return () => clearInterval(t);
+  }, [navigate, qc]);
+
+  const leave = async (to: "/welcome" | "/restore") => {
+    await api.cancelLink();
+    await navigate({ to });
+  };
+
+  const state = status?.state ?? "waiting";
+
+  return (
+    <WindowFrame>
+      <div className="flex flex-1 justify-center overflow-y-auto p-8">
+        <div className="my-auto flex w-full max-w-xl flex-col gap-6">
+          <button
+            type="button"
+            onClick={() => void leave("/welcome")}
+            className="inline-flex w-fit items-center gap-1 text-[13px] text-muted hover:text-fg"
+          >
+            <ArrowLeft className="size-4" /> Back
+          </button>
+
+          {state === "done" ? (
+            <div className="flex flex-col items-start gap-3">
+              <span className="grid size-12 place-items-center rounded-2xl bg-accent/15 text-accent">
+                <Check className="size-6" />
+              </span>
+              <h1 className="font-display text-3xl font-semibold tracking-tight">You're all set</h1>
+              <p className="text-muted">Your friends, chats and history are on this device now.</p>
+            </div>
+          ) : (
+            <>
+              <div>
+                <h1 className="font-display text-3xl font-semibold tracking-tight">Add this device to your account</h1>
+                <p className="mt-2 text-muted">
+                  On a device where you already use selfchat, open{" "}
+                  <span className="text-fg">Settings → Your devices → Add a device</span> and type this code.
+                </p>
+              </div>
+
+              <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-surface px-6 py-8">
+                {status?.code ? (
+                  <div className="font-mono text-[44px] leading-none font-semibold tracking-[0.12em] select-all">
+                    {status.code}
+                  </div>
+                ) : (
+                  <Loader2 className="size-8 animate-spin text-muted" />
+                )}
+                <p className="flex items-center gap-2 text-[13px] text-muted">
+                  {state === "receiving" ? (
+                    <>
+                      <Loader2 className="size-3.5 animate-spin" /> Receiving your chats…
+                    </>
+                  ) : state === "failed" ? (
+                    <span className="text-danger">{status?.message ?? "That didn't work."}</span>
+                  ) : (
+                    <>
+                      <MonitorSmartphone className="size-3.5" /> Waiting for your other device. The code works for 10
+                      minutes.
+                    </>
+                  )}
+                </p>
+              </div>
+
+              {(state === "failed" || error) && (
+                <div className="flex items-center gap-3">
+                  {error && <p className="text-[13px] text-danger">{error}</p>}
+                  <Button onClick={() => void start()}>Get a new code</Button>
+                </div>
+              )}
+
+              <div className="border-t border-line pt-5">
+                <p className="text-[13px] text-muted">No other device to hand?</p>
+                <Button className="mt-2" variant="ghost" onClick={() => void leave("/restore")}>
+                  <KeyRound /> Use your recovery words instead
+                </Button>
+              </div>
+
+              <p className="flex items-center gap-1.5 text-[12.5px] text-faint">
+                <Lock className="size-3.5" /> Everything is sent straight between your devices, encrypted with this
+                code.
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+    </WindowFrame>
+  );
+}
