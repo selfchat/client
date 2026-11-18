@@ -97,7 +97,7 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
       <div className="flex gap-5">
         <div className="rounded-xl bg-white p-2.5">
           {link.data ? (
-            <QRCodeSVG value={link.data} size={132} level="M" bgColor="#ffffff" fgColor="#141514" />
+            <QRCodeSVG value={link.data.full} size={132} level="M" bgColor="#ffffff" fgColor="#141514" />
           ) : (
             <div className="size-[132px]" />
           )}
@@ -106,15 +106,17 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
           <span className="text-[13px] font-medium text-muted">Your link</span>
           <code
             data-selectable
-            className="line-clamp-3 rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-[11.5px] break-all text-muted"
+            className="rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-[11.5px] break-all text-muted"
           >
-            {link.data ?? "…"}
+            {link.data?.short ?? "…"}
           </code>
           <Button
             className="w-fit"
             disabled={!link.data}
             onClick={async () => {
-              await navigator.clipboard.writeText(link.data!);
+              // The copied link adds a connection hint so a first message
+              // arrives in about a second.
+              await navigator.clipboard.writeText(link.data!.full);
               setCopied(true);
               setTimeout(() => setCopied(false), 2000);
             }}

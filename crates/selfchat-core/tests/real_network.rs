@@ -32,7 +32,10 @@ async fn dht_and_relays_only() {
     // someone copies their link.
     tokio::time::sleep(Duration::from_secs(3)).await;
     let started = Instant::now();
-    let chat = adam.add_friend(&thando.friend_link().unwrap()).unwrap();
+    // The short link: only the identity key, so Thando's devices come from
+    // his identity record on the DHT.
+    let links = thando.friend_link().unwrap();
+    let chat = adam.add_friend(if std::env::var("SHORT").is_ok() { &links.short } else { &links.full }).unwrap();
     adam.send_message(&chat.id, "found you through the DHT").unwrap();
     let deadline = Duration::from_secs(180);
     loop {

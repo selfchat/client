@@ -200,7 +200,7 @@ export const mockApi: CoreApi = {
   async friendLink() {
     const p = requireProfile();
     const payload = btoa(JSON.stringify({ id: p.identityId, name: p.name }));
-    return delay(LINK_PREFIX + payload);
+    return delay({ short: LINK_PREFIX + p.identityId.slice(0, 43), full: LINK_PREFIX + payload });
   },
 
   async addFriend(link) {
