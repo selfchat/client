@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { playSound } from "./sounds";
 import { api, type ChatSummary, type Message, type Settings, type UserStatus } from "./api";
 
 export const qk = {
@@ -61,6 +62,7 @@ export function useSendMessage(chatId: string) {
       return { tempId: temp.id };
     },
     onSuccess: (msg, _body, ctx) => {
+      void playSound("sent");
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => {
         const rest = (old ?? []).filter((m) => m.id !== ctx?.tempId && m.id !== msg.id);
         return [...rest, msg].sort((a, b) => a.sentAt - b.sentAt);

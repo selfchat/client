@@ -7,6 +7,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { create } from "zustand";
 import { api } from "./api";
 import { useAppState } from "./queries";
+import { playSound } from "./sounds";
 
 /** No typing, clicking or scrolling in the app for this long, while it's in the background. */
 const IDLE_AFTER_MS = 10 * 60 * 1000;
@@ -43,8 +44,9 @@ export function useIdleTracking() {
 }
 
 /**
- * Shows a desktop notification for new messages, unless you're looking at
- * that chat or you're on Do not disturb. Mount once.
+ * New messages: a system notification while the app is in the background,
+ * or a sound while you're in it (unless you're reading that chat). Nothing
+ * on Do not disturb. Mount once.
  */
 export function useMessageNotifications(currentChatId: string | null) {
   const settings = useAppState().data?.settings;
@@ -58,8 +60,14 @@ export function useMessageNotifications(currentChatId: string | null) {
       granted = ok || (await requestPermission()) === "granted";
     });
     return api.onEvent((e) => {
-      if (e.kind !== "incoming" || dnd || !granted) return;
-      if (document.hasFocus() && currentChatId === e.chatId) return;
+      if (e.kind !== "incoming" || dnd) return;
+      if (document.hasFocus()) {
+        // In the app: a sound for other chats, nothing for the one you're reading.
+        if (currentChatId !== e.chatId) void playSound("message");
+        return;
+      }
+      // In the background: a system notification, which makes its own sound.
+      if (!granted) return;
       const group = e.chatTitle !== e.author;
       sendNotification({
         title: group ? e.chatTitle : e.author,

@@ -36,6 +36,9 @@ const defaultSettings: Settings = {
   photoMaxPx: 2560,
   status: "online",
   statusUntil: null,
+  soundMessages: true,
+  soundSent: false,
+  soundVolume: 60,
 };
 
 // A slice of the BIP-39 list, enough to look real in the preview.
