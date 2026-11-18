@@ -26,6 +26,9 @@ use iroh_mainline_address_lookup::DhtAddressLookup;
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 use n0_mainline::{Dht, MutableItem};
 use selfchat_proto::dm::{self, Request, Response};
+use selfchat_proto::envelope::Envelope;
+use selfchat_proto::node::{self, NodeRequest, NodeResponse};
+use selfchat_proto::pairing::PairingLink;
 use selfchat_proto::identity::IdentityId;
 use selfchat_proto::record::{IdentityRecord, RECORD_NAME};
 use tokio::sync::Notify;
@@ -35,12 +38,20 @@ use crate::messaging::Delivery;
 use crate::{now_ms, Core, Error, Result};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// When a friend has a personal node, don't wait long for their device.
+const QUICK_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+/// After a device fails, go straight to its node for this long.
+const UNREACHABLE_FOR_MS: i64 = 30 * 1000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_secs(3);
 const RECORD_TTL: u32 = 60 * 60;
 const REPUBLISH_EVERY: Duration = Duration::from_secs(30 * 60);
 const RESOLVE_EVERY: Duration = Duration::from_secs(15 * 60);
 const HELLO_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often to collect mail from your personal nodes.
+const MAIL_EVERY: Duration = Duration::from_secs(20);
+/// How often to refresh the key packages left on your nodes.
+const RESTOCK_EVERY_MS: i64 = 6 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone)]
 pub struct NetConfig {
@@ -75,6 +86,12 @@ pub struct Net {
     endpoint: Endpoint,
     wake: Notify,
     conns: Mutex<HashMap<EndpointId, Connection>>,
+    /// Connections to personal nodes (a different ALPN).
+    node_conns: Mutex<HashMap<EndpointId, Connection>>,
+    /// When each of your nodes last got fresh key packages.
+    restocked: Mutex<HashMap<String, i64>>,
+    /// Devices that just failed to connect, until when.
+    unreachable: Mutex<HashMap<String, i64>>,
     /// Devices with a delivery task running.
     sending: Mutex<HashSet<String>>,
     /// Chats with a key package fetch running.
@@ -149,6 +166,9 @@ impl Net {
             endpoint,
             wake: Notify::new(),
             conns: Mutex::new(HashMap::new()),
+            node_conns: Mutex::new(HashMap::new()),
+            restocked: Mutex::new(HashMap::new()),
+            unreachable: Mutex::new(HashMap::new()),
             sending: Mutex::new(HashSet::new()),
             adding: Mutex::new(HashSet::new()),
             kp_backoff: Mutex::new(HashMap::new()),
@@ -166,7 +186,11 @@ impl Net {
         });
         core.update_network(|s| s.started = true);
 
+        for (id, relay) in core.node_addresses().unwrap_or_default() {
+            net.add_hint(&id, relay.as_deref());
+        }
         let mut tasks = vec![
+            tokio::spawn(Self::mail_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::hello_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::accept_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::work_loop(Arc::downgrade(&net))),
@@ -206,14 +230,14 @@ impl Net {
 
     // Outgoing ---------------------------------------------------------------
 
-    async fn connection(&self, id: EndpointId) -> Result<Connection> {
+    async fn connection(&self, id: EndpointId, connect_timeout: Duration) -> Result<Connection> {
         let cached = self.conns.lock().expect("conns lock").get(&id).cloned();
         if let Some(c) = cached {
             if c.close_reason().is_none() {
                 return Ok(c);
             }
         }
-        let conn = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(id, dm::ALPN))
+        let conn = tokio::time::timeout(connect_timeout, self.endpoint.connect(id, dm::ALPN))
             .await
             .map_err(|_| Error::Network("timed out connecting".into()))?
             .map_err(net_err)?;
@@ -224,9 +248,31 @@ impl Net {
 
     /// Sends one request to a device and waits for its answer.
     pub async fn request(&self, device: &str, req: &Request) -> Result<Response> {
+        self.request_within(device, req, CONNECT_TIMEOUT).await
+    }
+
+    /// Like [`Net::request`], but quick to give up on a device whose owner
+    /// has a personal node to fall back on, or that just failed.
+    async fn request_or_fallback(&self, device: &str, req: &Request) -> Result<Response> {
+        let has_node = !self.core.nodes_for_device(device).unwrap_or_default().is_empty();
+        if has_node {
+            let until = self.unreachable.lock().expect("unreachable lock").get(device).copied();
+            if until.is_some_and(|t| t > now_ms()) {
+                return Err(Error::Network("recently unreachable".into()));
+            }
+        }
+        let timeout = if has_node { QUICK_CONNECT_TIMEOUT } else { CONNECT_TIMEOUT };
+        let result = self.request_within(device, req, timeout).await;
+        if result.is_err() && has_node {
+            self.unreachable.lock().expect("unreachable lock").insert(device.to_owned(), now_ms() + UNREACHABLE_FOR_MS);
+        }
+        result
+    }
+
+    async fn request_within(&self, device: &str, req: &Request, connect_timeout: Duration) -> Result<Response> {
         let id = endpoint_id(device)?;
-        let result = tokio::time::timeout(REQUEST_TIMEOUT + CONNECT_TIMEOUT, async {
-            let conn = self.connection(id).await?;
+        let result = tokio::time::timeout(REQUEST_TIMEOUT + connect_timeout, async {
+            let conn = self.connection(id, connect_timeout).await?;
             let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
             send.write_all(&dm::encode_frame(req)?).await.map_err(net_err)?;
             send.finish().map_err(net_err)?;
@@ -242,6 +288,144 @@ impl Net {
             self.conns.lock().expect("conns lock").remove(&id);
         }
         result
+    }
+
+    fn add_hint(&self, id: &str, relay: Option<&str>) {
+        if let (Ok(id), Some(Ok(url))) = (endpoint_id(id), relay.map(|r| r.parse::<iroh::RelayUrl>())) {
+            self.hints.add_endpoint_info(EndpointAddr::new(id).with_relay_url(url));
+        }
+    }
+
+    /// Sends one request to a personal node and waits for its answer.
+    pub async fn node_call(&self, node_id: &str, req: &NodeRequest) -> Result<NodeResponse> {
+        let id = endpoint_id(node_id)?;
+        let result = tokio::time::timeout(REQUEST_TIMEOUT + CONNECT_TIMEOUT, async {
+            let cached = self.node_conns.lock().expect("node conns lock").get(&id).cloned();
+            let conn = match cached.filter(|c| c.close_reason().is_none()) {
+                Some(c) => c,
+                None => {
+                    let c = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(id, node::ALPN))
+                        .await
+                        .map_err(|_| Error::Network("timed out connecting to the node".into()))?
+                        .map_err(net_err)?;
+                    self.node_conns.lock().expect("node conns lock").insert(id, c.clone());
+                    c
+                }
+            };
+            let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
+            send.write_all(&dm::encode_frame(req)?).await.map_err(net_err)?;
+            send.finish().map_err(net_err)?;
+            let body = tokio::time::timeout(REQUEST_TIMEOUT, read_frame(&mut recv))
+                .await
+                .map_err(|_| Error::Network("timed out waiting for the node".into()))??;
+            Ok::<_, Error>(dm::decode_frame_body::<NodeResponse>(&body)?)
+        })
+        .await
+        .map_err(|_| Error::Network("timed out".into()))
+        .and_then(|r| r);
+        if result.is_err() {
+            self.node_conns.lock().expect("node conns lock").remove(&id);
+        }
+        result
+    }
+
+    /// Pairs with a personal node from its pairing link.
+    pub async fn pair_node(&self, link: &str) -> Result<()> {
+        let link = PairingLink::decode(link).map_err(|_| Error::Protocol("That isn't a pairing link from selfchat-server.".into()))?;
+        let node_id = link
+            .node
+            .clone()
+            .ok_or_else(|| Error::Protocol("This pairing link is from an older selfchat-server. Update it and try again.".into()))?;
+        self.add_hint(&node_id, link.relay.as_deref());
+        let cert = self.core.net_identity()?.cert;
+        match self.node_call(&node_id, &NodeRequest::Pair { code: link.code.clone(), cert }).await? {
+            NodeResponse::Paired { .. } => {}
+            NodeResponse::Error { message, .. } => return Err(Error::Protocol(message)),
+            _ => return Err(Error::Protocol("The node gave an unexpected answer.".into())),
+        }
+        self.core.add_node(&node_id, link.relay.as_deref())?;
+        self.restock(&node_id).await;
+        if self.dht.is_some() {
+            if let Err(e) = self.publish_record().await {
+                tracing::debug!(error = %e, "couldn't republish identity record");
+            }
+        }
+        self.wake();
+        Ok(())
+    }
+
+    /// Leaves fresh key packages on a node, so friends can start chats
+    /// while this device is offline.
+    async fn restock(&self, node_id: &str) {
+        let Ok(cert) = self.core.net_identity().map(|i| i.cert) else { return };
+        let Ok(key_packages) = self.core.fresh_key_packages(node::KEY_PACKAGE_STOCK) else { return };
+        match self.node_call(node_id, &NodeRequest::PutKeyPackages { cert, key_packages }).await {
+            Ok(NodeResponse::Ok) => {
+                self.restocked.lock().expect("restock lock").insert(node_id.to_owned(), now_ms());
+            }
+            other => tracing::debug!(?other, "couldn't stock key packages"),
+        }
+    }
+
+    /// Collects mail from your personal nodes every few seconds.
+    async fn mail_loop(net: Weak<Net>) {
+        loop {
+            let Some(n) = net.upgrade() else { return };
+            for (node_id, _) in n.core.node_addresses().unwrap_or_default() {
+                n.collect_from(&node_id).await;
+            }
+            drop(n);
+            tokio::time::sleep(MAIL_EVERY).await;
+        }
+    }
+
+    async fn collect_from(&self, node_id: &str) {
+        let Ok(cert) = self.core.net_identity().map(|i| i.cert) else { return };
+        let items = match self.node_call(node_id, &NodeRequest::Fetch { cert: cert.clone(), limit: 200 }).await {
+            Ok(NodeResponse::Mail { items }) => items,
+            other => {
+                tracing::debug!(?other, "couldn't fetch from personal node");
+                return;
+            }
+        };
+        self.core.node_seen(node_id);
+        if !items.is_empty() {
+            let mut ids = Vec::new();
+            for item in items {
+                ids.push(item.id.clone());
+                let Some(bytes) = item.envelope.ciphertext_bytes() else { continue };
+                let Ok(req) = serde_json::from_slice::<Request>(&bytes) else { continue };
+                let core = self.core.clone();
+                let _ = tokio::task::spawn_blocking(move || core.handle_relayed(req)).await;
+            }
+            let _ = self.node_call(node_id, &NodeRequest::Ack { cert, ids }).await;
+        }
+        let due = self
+            .restocked
+            .lock()
+            .expect("restock lock")
+            .get(node_id)
+            .is_none_or(|t| now_ms() - t > RESTOCK_EVERY_MS);
+        if due {
+            self.restock(node_id).await;
+        }
+    }
+
+    /// Leaves a request on the recipient's personal nodes. True if any took it.
+    async fn deposit(&self, device: &str, req: &Request) -> bool {
+        let nodes = self.core.nodes_for_device(device).unwrap_or_default();
+        let Some(identity) = self.core.identity_of_device(device).ok().flatten().and_then(|i| IdentityId::decode(&i)) else {
+            return false;
+        };
+        let Ok(json) = serde_json::to_vec(req) else { return false };
+        let Ok(envelope) = Envelope::new(&identity, &json, now_ms()) else { return false };
+        let mut stored = false;
+        for node_id in nodes {
+            if let Ok(NodeResponse::Ok) = self.node_call(&node_id, &NodeRequest::Deposit { envelope: envelope.clone() }).await {
+                stored = true;
+            }
+        }
+        stored
     }
 
     async fn work_loop(net: Weak<Net>) {
@@ -263,6 +447,7 @@ impl Net {
                     match n.resolve_record(&identity).await {
                         Ok(Some(record)) => {
                             let _ = n.core.add_contact_devices(&identity, &record.devices);
+                            let _ = n.core.set_contact_nodes(&identity, &record.nodes);
                         }
                         Ok(None) => tracing::info!(%identity, "no identity record on the DHT yet"),
                         Err(e) => tracing::debug!(error = %e, "couldn't look up a friend"),
@@ -316,7 +501,7 @@ impl Net {
             if !due {
                 continue;
             }
-            match self.request(device, &Request::KeyPackage { from: ids.cert.clone() }).await {
+            match self.request_or_fallback(device, &Request::KeyPackage { from: ids.cert.clone() }).await {
                 Ok(Response::KeyPackage { key_package }) => {
                     self.kp_backoff.lock().expect("backoff lock").remove(device);
                     if let Ok(bytes) = dm::decode_bytes(&key_package) {
@@ -329,6 +514,24 @@ impl Net {
                     let fails = b.get(device).map_or(0, |(f, _)| *f) + 1;
                     let wait = (5_000i64 << fails.min(6)).min(5 * 60 * 1000);
                     b.insert(device.clone(), (fails, now_ms() + wait));
+                }
+            }
+        }
+        // Devices that didn't answer: take key packages their owners left on
+        // their personal nodes, so the chat starts while they're offline.
+        let mut asked = HashSet::new();
+        for device in devices {
+            let answered = self.kp_backoff.lock().expect("backoff lock").get(device).is_none();
+            let Some(identity) = self.core.identity_of_device(device).ok().flatten() else { continue };
+            if answered || !asked.insert(identity.clone()) {
+                continue;
+            }
+            for node_id in self.core.nodes_for_device(device).unwrap_or_default() {
+                if let Ok(NodeResponse::KeyPackages { key_packages }) =
+                    self.node_call(&node_id, &NodeRequest::ClaimKeyPackages { identity: identity.clone() }).await
+                {
+                    kps.extend(key_packages.iter().filter_map(|k| dm::decode_bytes(k).ok()));
+                    break;
                 }
             }
         }
@@ -352,11 +555,18 @@ impl Net {
                     continue;
                 }
             };
-            let outcome = match self.request(device, &req).await {
+            let mut outcome = match self.request_or_fallback(device, &req).await {
                 Ok(Response::Ok) | Ok(Response::KeyPackage { .. }) => Delivery::Delivered,
                 Ok(Response::Error { message, retry: false }) => Delivery::Rejected(message),
                 Ok(Response::Error { .. }) | Err(_) => Delivery::RetryLater,
             };
+            // Can't reach the device: leave it on their personal node.
+            if matches!(outcome, Delivery::RetryLater)
+                && matches!(req, Request::Welcome { .. } | Request::Mls { .. })
+                && self.deposit(device, &req).await
+            {
+                outcome = Delivery::Stored;
+            }
             let stop = matches!(outcome, Delivery::RetryLater);
             if let Err(e) = self.core.outbox_result(&row, outcome) {
                 tracing::warn!(error = %e, "couldn't update the outbox");
@@ -388,6 +598,7 @@ impl Net {
                         if let Some(n) = net.upgrade() {
                             let remote = device_of(&conn.remote_id());
                             n.core.device_seen(&remote);
+                            n.unreachable.lock().expect("unreachable lock").remove(&remote);
                             n.conns.lock().expect("conns lock").insert(conn.remote_id(), conn.clone());
                             n.wake();
                         }
@@ -485,6 +696,7 @@ impl Net {
                     match n.resolve_record(&identity).await {
                         Ok(Some(record)) => {
                             let _ = n.core.add_contact_devices(&identity, &record.devices);
+                            let _ = n.core.set_contact_nodes(&identity, &record.nodes);
                         }
                         Ok(None) => {}
                         Err(e) => tracing::debug!(error = %e, "couldn't look up a friend's record"),

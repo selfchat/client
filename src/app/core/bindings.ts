@@ -167,6 +167,33 @@ async networkStatus() : Promise<Result<NetworkStatus, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async listPersonalNodes() : Promise<Result<PersonalNode[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_personal_nodes") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Pairs with a personal node from the link `selfchat-server pair` shows.
+ */
+async pairPersonalNode(link: string) : Promise<Result<PersonalNode[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pair_personal_node", { link }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removePersonalNode(id: string) : Promise<Result<PersonalNode[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_personal_node", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async connectionCheck() : Promise<Result<CheckItem[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("connection_check") };
@@ -262,7 +289,12 @@ export type MessageStatus =
 /**
  * In the outbox, or on the friend's personal node.
  */
-"waiting" | "delivered" | "read" | "failed"
+"waiting" | 
+/**
+ * Left on the friend's personal node; their device collects it when
+ * it comes online.
+ */
+"stored" | "delivered" | "read" | "failed"
 export type NetworkStatus = { 
 /**
  * The network layer is running.
@@ -285,6 +317,22 @@ published: boolean;
  */
 outbox: number }
 export type NewAccount = { profile: Profile; words: string[] }
+/**
+ * One of your personal nodes.
+ */
+export type PersonalNode = { 
+/**
+ * The node's iroh id, base64url.
+ */
+id: string; addedAt: number; 
+/**
+ * When this device last reached it, if ever.
+ */
+lastSeen: number | null; 
+/**
+ * Reached in the last few minutes.
+ */
+online: boolean }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number }
 export type Settings = { theme: Theme; 
 /**

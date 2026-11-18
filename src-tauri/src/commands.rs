@@ -2,12 +2,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use selfchat_core::{
-    AppState, ChatSummary, CheckItem, Contact, Core, FriendLinks, Message, NetworkStatus, NewAccount, Profile, Settings,
+    AppState, ChatSummary, CheckItem, Contact, Core, FriendLinks, Message, NetworkStatus, NewAccount, PersonalNode, Profile,
+    Settings,
 };
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
-use crate::ensure_network;
+use crate::{ensure_network, NetState};
 
 /// What the UI gets when a command fails: a plain-words message it can show.
 #[derive(Debug, Serialize, specta::Type)]
@@ -166,4 +167,29 @@ pub async fn connection_check(core: CoreState<'_>) -> R<Vec<CheckItem>> {
 #[specta::specta]
 pub async fn export_backup(core: CoreState<'_>, path: String) -> R<()> {
     Ok(core.export_backup(&PathBuf::from(path))?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_personal_nodes(core: CoreState<'_>) -> R<Vec<PersonalNode>> {
+    Ok(core.personal_nodes()?)
+}
+
+/// Pairs with a personal node from the link `selfchat-server pair` shows.
+#[tauri::command]
+#[specta::specta]
+pub async fn pair_personal_node(app: AppHandle, link: String) -> R<Vec<PersonalNode>> {
+    ensure_network(&app).await;
+    let net = app.state::<NetState>().0.lock().await.clone();
+    let net = net.ok_or_else(|| CommandError { message: "Networking hasn't started yet. Try again in a moment.".into() })?;
+    net.pair_node(&link).await?;
+    let core = app.state::<Arc<Core>>();
+    Ok(core.personal_nodes()?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_personal_node(core: CoreState<'_>, id: String) -> R<Vec<PersonalNode>> {
+    core.remove_node(&id)?;
+    Ok(core.personal_nodes()?)
 }

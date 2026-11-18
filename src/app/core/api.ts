@@ -9,6 +9,7 @@ import type {
   Message,
   NetworkStatus,
   NewAccount,
+  PersonalNode,
   Profile,
   Settings,
 } from "./bindings";
@@ -26,6 +27,7 @@ export type {
   MessageStatus,
   NetworkStatus,
   NewAccount,
+  PersonalNode,
   Profile,
   Settings,
   Theme,
@@ -58,6 +60,10 @@ export interface CoreApi {
   removeFromGroup(chatId: string, identity: string): Promise<ChatSummary>;
   renameGroup(chatId: string, title: string): Promise<ChatSummary>;
   networkStatus(): Promise<NetworkStatus>;
+  listPersonalNodes(): Promise<PersonalNode[]>;
+  /** Pairs with a node using the link `selfchat-server pair` shows. */
+  pairPersonalNode(link: string): Promise<PersonalNode[]>;
+  removePersonalNode(id: string): Promise<PersonalNode[]>;
   connectionCheck(): Promise<CheckItem[]>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;

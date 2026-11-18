@@ -6,6 +6,9 @@ import { AVATAR_COLORS, api, errorMessage, type CheckState, type Settings, type 
 import {
   useAppState,
   useConnectionCheck,
+  usePairNode,
+  usePersonalNodes,
+  useRemoveNode,
   useRecoveryWords,
   useUpdateProfile,
   useUpdateSettings,
@@ -220,22 +223,79 @@ function DevicesSection() {
 
 function NodeSection() {
   const [s, set] = useSetting();
+  const nodes = usePersonalNodes().data ?? [];
+  const pair = usePairNode();
+  const remove = useRemoveNode();
+  const [link, setLink] = useState("");
   if (!s) return null;
   return (
     <Section
       id="node"
       title="Personal node"
-      description="A device that stays on and holds your messages while you are away. It can't read them."
+      description="A machine that stays on and holds your messages while you're away, so friends can message you even when this app is closed. It can't read them."
     >
-      <div className="rounded-xl border border-line px-4">
+      {nodes.length > 0 && (
+        <div className="mb-4 rounded-xl border border-line px-4">
+          {nodes.map((n) => (
+            <Row
+              key={n.id}
+              title={
+                <span className="flex items-center gap-2">
+                  <StatusDot state={n.online ? "ok" : "warning"} />
+                  <span className="font-mono text-[13px]">{n.id.slice(0, 12)}…</span>
+                </span>
+              }
+              detail={
+                n.online
+                  ? "Online. Holding your messages while you're away."
+                  : n.lastSeen
+                    ? `Last reached ${new Date(n.lastSeen).toLocaleString()}.`
+                    : "Not reached yet."
+              }
+            >
+              <Button size="sm" variant="ghost" onClick={() => remove.mutate(n.id)}>
+                Remove
+              </Button>
+            </Row>
+          ))}
+        </div>
+      )}
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await pair.mutateAsync(link.trim());
+            setLink("");
+          } catch {
+            // Shown below.
+          }
+        }}
+      >
+        <Field
+          label={nodes.length ? "Add another" : "Add your personal node"}
+          hint="On the machine, run selfchat-server pair, then paste the link it shows."
+          error={pair.error ? errorMessage(pair.error) : undefined}
+        >
+          <div className="flex gap-2">
+            <Input
+              placeholder="selfchat://pair/…"
+              className="font-mono text-[13px]"
+              value={link}
+              onChange={(e) => setLink(e.target.value)}
+            />
+            <Button variant="primary" type="submit" disabled={!link.trim() || pair.isPending}>
+              {pair.isPending ? "Pairing…" : "Pair"}
+            </Button>
+          </div>
+        </Field>
+      </form>
+      <div className="mt-4 rounded-xl border border-line px-4">
         <Row
           title="Use this PC as my personal node"
           detail="Runs in the background and starts with your computer. Arrives in a later update."
         >
           <Switch label="Use this PC as my personal node" checked={s.personalNode} disabled onCheckedChange={(v) => set({ personalNode: v })} />
-        </Row>
-        <Row title="Stay awake while plugged in" detail="Laptops make poor personal nodes: they sleep when the lid closes.">
-          <Switch label="Stay awake while plugged in" checked={s.stayAwake} onCheckedChange={(v) => set({ stayAwake: v })} />
         </Row>
       </div>
     </Section>
@@ -260,7 +320,7 @@ function ConnectionSection() {
             detail={<span className="pl-[18px]">{item.detail}</span>}
           >
             {item.fix && (
-              <Button size="sm" disabled title="Arrives with personal nodes">
+              <Button size="sm" onClick={() => document.getElementById("node")?.scrollIntoView({ behavior: "smooth" })}>
                 {item.fix}
               </Button>
             )}
