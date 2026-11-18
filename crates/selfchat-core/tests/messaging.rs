@@ -173,3 +173,30 @@ async fn group_chat_add_and_remove() {
     assert!(!c.bodies(&id).contains(&"just us now".to_string()));
     assert!(c.core.send_message(&id, "hello?").is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn status_reaches_friends() {
+    use selfchat_core::{Presence, UserStatus};
+    let lookup = MemoryLookup::new();
+    let mut adam = Device::new("Adam");
+    let mut thando = Device::new("Thando");
+    adam.go_online(&lookup).await;
+    thando.go_online(&lookup).await;
+    let id = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap().id;
+    adam.core.send_message(&id, "hi").unwrap();
+    eventually("Thando has the chat", || thando.chat(&id).is_some()).await;
+    let presence = |d: &Device| d.chat(&id).unwrap().members[0].presence;
+
+    thando.core.set_status(UserStatus::DoNotDisturb, None).unwrap();
+    eventually("Adam sees Do not disturb", || presence(&adam) == Presence::Busy).await;
+    thando.core.set_status(UserStatus::Invisible, None).unwrap();
+    eventually("Adam sees Thando offline", || presence(&adam) == Presence::Offline).await;
+    thando.core.set_status(UserStatus::Online, None).unwrap();
+    thando.core.set_idle(true);
+    eventually("Adam sees Away when Thando is idle", || presence(&adam) == Presence::Away).await;
+    thando.core.set_idle(false);
+    eventually("and Online again", || presence(&adam) == Presence::Online).await;
+    // A status with an end time runs out on its own.
+    thando.core.set_status(UserStatus::DoNotDisturb, Some(selfchat_core::now_ms() - 1)).unwrap();
+    assert_eq!(thando.core.my_presence(), Presence::Online);
+}

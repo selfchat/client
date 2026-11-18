@@ -1,8 +1,9 @@
-import { Link, Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
+import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { UserPlus, Users } from "lucide-react";
-import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusDot } from "@selfchat/ui";
+import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
-import { useAppState, useChats, useNetworkStatus } from "../../core/queries";
+import { useChats } from "../../core/queries";
+import { MeCard } from "../../components/status-menu";
 import { useUi } from "../../core/ui-store";
 import { shortTime } from "../../lib/format";
 
@@ -22,7 +23,14 @@ function DirectLayout() {
 export function ChatAvatar({ chat, size = "md" }: { chat: ChatSummary; size?: "sm" | "md" | "lg" | "xl" }) {
   if (chat.kind === "group") return <GroupAvatar people={chat.members} size={size} />;
   const other = chat.members[0];
-  return <Avatar name={other?.name ?? "?"} color={other?.color ?? "#6c7168"} size={size} />;
+  return (
+    <Avatar
+      name={other?.name ?? "?"}
+      color={other?.color ?? "#6c7168"}
+      size={size}
+      status={other && other.presence !== "offline" ? other.presence : undefined}
+    />
+  );
 }
 
 function subtitleFor(chat: ChatSummary) {
@@ -87,31 +95,5 @@ function ChatList() {
       </div>
       <MeCard />
     </Pane>
-  );
-}
-
-function MeCard() {
-  const state = useAppState().data;
-  const net = useNetworkStatus().data;
-  if (!state?.profile) return null;
-  const online = !!net?.online;
-  const waiting = net?.outbox ?? 0;
-  return (
-    <Link to="/settings" hash="connection" className="flex items-center gap-2.5 border-t border-line px-3 py-2.5 hover:bg-hover">
-      <Avatar name={state.profile.name} color={state.profile.color} size="sm" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium">{state.profile.name}</span>
-        <span className="flex items-center gap-1.5 text-[11.5px] text-faint">
-          <StatusDot state={!net?.started ? "idle" : online ? "ok" : "problem"} />
-          {!net?.started
-            ? "Connecting…"
-            : online
-              ? waiting > 0
-                ? `Online · ${waiting} waiting to send`
-                : "Online"
-              : "Offline · messages will wait"}
-        </span>
-      </span>
-    </Link>
   );
 }

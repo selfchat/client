@@ -34,6 +34,8 @@ const defaultSettings: Settings = {
   stayAwake: true,
   autoDownloadMb: 50,
   photoMaxPx: 2560,
+  status: "online",
+  statusUntil: null,
 };
 
 // A slice of the BIP-39 list, enough to look real in the preview.
@@ -104,6 +106,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     name,
     color,
     safetyCode: safetyCode(me(), identityId),
+    presence: "online",
     addedAt: Date.now(),
   };
   db.contacts.push(contact);
@@ -292,6 +295,12 @@ export const mockApi: CoreApi = {
     throw new CoreError("Pairing a personal node needs the desktop app.");
   },
   removePersonalNode: async () => [],
+  async setStatus(status, until) {
+    db.settings = { ...db.settings, status, statusUntil: until };
+    persist();
+    return delay(db.settings);
+  },
+  setIdle: async () => {},
 
   onEvent() {
     return () => {};

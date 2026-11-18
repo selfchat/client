@@ -194,6 +194,28 @@ async removePersonalNode(id: string) : Promise<Result<PersonalNode[], CommandErr
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Sets your status, optionally until a time (milliseconds since the epoch).
+ */
+async setStatus(status: UserStatus, until: number | null) : Promise<Result<Settings, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_status", { status, until }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The app has had no input for a while, or has again.
+ */
+async setIdle(idle: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_idle", { idle }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async connectionCheck() : Promise<Result<CheckItem[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("connection_check") };
@@ -254,7 +276,11 @@ export type Contact = { identityId: string; name: string; color: string;
 /**
  * Compare with the friend in person to check the keys are real.
  */
-safetyCode: string; addedAt: number }
+safetyCode: string; 
+/**
+ * Their status, as far as this device has heard.
+ */
+presence: Presence; addedAt: number }
 /**
  * Pushed to the UI when something changes, so it can refresh.
  */
@@ -270,7 +296,11 @@ export type CoreEvent =
 /**
  * Network status changed.
  */
-{ kind: "network" }
+{ kind: "network" } | 
+/**
+ * A new message from someone else, for a notification.
+ */
+{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string }
 /**
  * Your friend link in two forms.
  */
@@ -333,6 +363,10 @@ lastSeen: number | null;
  * Reached in the last few minutes.
  */
 online: boolean }
+/**
+ * What you see next to a friend's name.
+ */
+export type Presence = "online" | "away" | "busy" | "offline"
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number }
 export type Settings = { theme: Theme; 
 /**
@@ -350,8 +384,29 @@ autoDownloadMb: number;
 /**
  * Longest side for photos unless "Send original" is chosen.
  */
-photoMaxPx: number }
+photoMaxPx: number; 
+/**
+ * The status you picked.
+ */
+status: UserStatus; 
+/**
+ * When `status` goes back to Online, milliseconds since the epoch.
+ * None: until you change it.
+ */
+statusUntil: number | null }
 export type Theme = "graphite" | "paper" | "system"
+/**
+ * The status you choose in the status menu.
+ */
+export type UserStatus = "online" | "away" | 
+/**
+ * No notifications; friends see you're busy.
+ */
+"doNotDisturb" | 
+/**
+ * You look offline but still get messages.
+ */
+"invisible"
 
 /** tauri-specta globals **/
 

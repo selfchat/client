@@ -21,6 +21,8 @@ export const Route = createFileRoute("/_app/direct/$chatId")({
   component: ChatScreen,
 });
 
+const PRESENCE_TEXT = { online: "Online", away: "Away", busy: "Do not disturb", offline: "Offline" } as const;
+
 // Messages from the same person within this gap are grouped.
 const GROUP_MS = 5 * 60 * 1000;
 
@@ -87,6 +89,12 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-medium">{name}</h2>
           <p className="flex items-center gap-1 text-[11.5px] text-faint">
+            {!group && chat.members[0] && (
+              <>
+                {PRESENCE_TEXT[chat.members[0].presence]}
+                <span aria-hidden>·</span>
+              </>
+            )}
             <Lock className="size-3" />
             {chat.ready ? "End-to-end encrypted" : "Setting up encryption"}
             {group && ` · ${chat.members.length + 1} people`}
@@ -291,7 +299,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
           )}
           {chat.members.map((m) => (
             <div key={m.identityId} className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover">
-              <Avatar name={m.name} color={m.color} size="sm" />
+              <Avatar name={m.name} color={m.color} size="sm" status={m.presence !== "offline" ? m.presence : undefined} />
               <span className="flex-1 truncate text-[13.5px]">{m.name}</span>
               {!chat.left && (
                 <button
