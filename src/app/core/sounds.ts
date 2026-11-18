@@ -2,6 +2,8 @@
  * The app's sounds, made in code with the Web Audio API: no sound files.
  *
  * Each sound is a few short notes with a soft attack and a quick fade.
+ * The app plays them itself, also while minimised; system notifications
+ * stay silent so you never hear two sounds.
  * `playSound` respects your settings and status, and never plays the same
  * sound twice within a moment, so a burst of messages makes one sound.
  */
@@ -42,14 +44,39 @@ const lastPlayed: Partial<Record<SoundName, number>> = {};
 function audio(): AudioContext | null {
   if (typeof window === "undefined" || !("AudioContext" in window)) return null;
   ctx ??= new AudioContext();
-  if (ctx.state === "suspended") void ctx.resume();
   return ctx;
+}
+
+/**
+ * Browsers keep audio locked until the first click or key press. Unlock it
+ * then, so the first message after opening the app isn't silent.
+ */
+if (typeof window !== "undefined") {
+  const unlock = () => {
+    const ac = audio();
+    if (ac && ac.state !== "running") void ac.resume();
+    if (ac?.state === "running") {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    }
+  };
+  window.addEventListener("pointerdown", unlock);
+  window.addEventListener("keydown", unlock);
 }
 
 /** Plays a sound now at `volume` (0 to 100), ignoring settings. For previews. */
 export function playRaw(name: SoundName, volume: number) {
   const ac = audio();
   if (!ac || volume <= 0) return;
+  if (ac.state !== "running") {
+    // Resuming is quick; play once it has.
+    void ac.resume().then(() => ac.state === "running" && schedule(ac, name, volume));
+    return;
+  }
+  schedule(ac, name, volume);
+}
+
+function schedule(ac: AudioContext, name: SoundName, volume: number) {
   const master = ac.createGain();
   master.gain.value = Math.min(1, volume / 100) * 0.5;
   // Takes the edge off the top end.

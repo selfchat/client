@@ -1,12 +1,11 @@
 /**
  * Away when idle, and notifications for new messages.
  */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { create } from "zustand";
 import { api } from "./api";
-import { useAppState } from "./queries";
 import { playSound } from "./sounds";
 
 /** No typing, clicking or scrolling in the app for this long, while it's in the background. */
@@ -43,36 +42,56 @@ export function useIdleTracking() {
   }, []);
 }
 
+/** Asked once per run; a message never waits on the answer. */
+let notifyAllowed: Promise<boolean> | null = null;
+function canNotify() {
+  notifyAllowed ??= isPermissionGranted()
+    .then(async (ok) => ok || (await requestPermission()) === "granted")
+    .catch(() => false);
+  return notifyAllowed;
+}
+
 /**
- * New messages: a system notification while the app is in the background,
- * or a sound while you're in it (unless you're reading that chat). Nothing
- * on Do not disturb. Mount once.
+ * New messages: selfchat's own chime, unless you're reading that chat, and
+ * a system notification while the app is in the background. The system
+ * notification is silent (Windows makes it so when no sound is named), so
+ * the chime is the one sound you hear, whether the app is open, behind
+ * other windows or minimised. Nothing on Do not disturb. Mount once.
  */
 export function useMessageNotifications(currentChatId: string | null) {
-  const settings = useAppState().data?.settings;
-  const dnd =
-    settings?.status === "doNotDisturb" && (settings.statusUntil == null || settings.statusUntil > Date.now());
+  // Refs, so the listener stays subscribed while you switch chats and
+  // never misses a message in between.
+  const chat = useRef(currentChatId);
+  chat.current = currentChatId;
 
   useEffect(() => {
     if (!isTauri()) return;
-    let granted = false;
-    void isPermissionGranted().then(async (ok) => {
-      granted = ok || (await requestPermission()) === "granted";
-    });
+    void canNotify();
     return api.onEvent((e) => {
-      if (e.kind !== "incoming" || dnd) return;
-      if (document.hasFocus()) {
-        // In the app: a sound for other chats, nothing for the one you're reading.
-        if (currentChatId !== e.chatId) void playSound("message");
-        return;
-      }
-      // In the background: a system notification, which makes its own sound.
-      if (!granted) return;
-      const group = e.chatTitle !== e.author;
-      sendNotification({
-        title: group ? e.chatTitle : e.author,
-        body: group ? `${e.author}: ${e.body}` : e.body,
-      });
+      if (e.kind !== "incoming") return;
+      const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === e.chatId;
+      if (reading) return;
+      // Checks Do not disturb and your sound settings itself.
+      void playSound("message");
+      if (document.hasFocus()) return;
+      void (async () => {
+        if (await isDnd()) return;
+        if (!(await canNotify())) return;
+        const group = e.chatTitle !== e.author;
+        sendNotification({
+          title: group ? e.chatTitle : e.author,
+          body: group ? `${e.author}: ${e.body}` : e.body,
+        });
+      })();
     });
-  }, [dnd, currentChatId]);
+  }, []);
+}
+
+async function isDnd() {
+  try {
+    const s = (await api.getState()).settings;
+    return s.status === "doNotDisturb" && (s.statusUntil == null || s.statusUntil > Date.now());
+  } catch {
+    return false;
+  }
 }

@@ -566,10 +566,10 @@ function SoundsSection() {
     <Section
       id="sounds"
       title="Sounds"
-      description="While you're in the app. When it's in the background, new messages show a system notification instead. Do not disturb silences both."
+      description="Played by selfchat whether it's open, behind other windows or minimised. In the background you also get a system notification, without a second sound. Do not disturb silences everything."
     >
       <div className="rounded-xl border border-line px-4">
-        <Row title="New messages" detail="A soft chime when a message arrives in another chat.">
+        <Row title="New messages" detail="A soft chime for every new message, except in the chat you're reading.">
           <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)}>
             <Volume2 /> Play
           </Button>
