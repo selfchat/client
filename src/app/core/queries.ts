@@ -153,6 +153,9 @@ export function useCoreEvents() {
           void qc.invalidateQueries({ queryKey: qk.contacts });
         } else if (e.kind === "profile") {
           void qc.invalidateQueries({ queryKey: qk.state });
+        } else if (e.kind === "typing") {
+          void qc.invalidateQueries({ queryKey: ["typing", e.chatId] });
+          void qc.invalidateQueries({ queryKey: ["typing-any"] });
         } else if (e.kind === "devices") {
           void qc.invalidateQueries({ queryKey: ["devices"] });
         } else if (e.kind === "network") {
@@ -254,5 +257,16 @@ export function useSetMailbox() {
       void qc.invalidateQueries({ queryKey: ["personal-nodes"] });
       void qc.invalidateQueries({ queryKey: qk.check });
     },
+  });
+}
+
+// Typing ------------------------------------------------------------------------------
+
+/** Who's typing in a chat. Rechecks every couple of seconds while anyone is, so it clears on its own. */
+export function useTyping(chatId: string) {
+  return useQuery({
+    queryKey: ["typing", chatId],
+    queryFn: () => api.typingIn(chatId),
+    refetchInterval: (q) => ((q.state.data?.length ?? 0) > 0 ? 2000 : false),
   });
 }

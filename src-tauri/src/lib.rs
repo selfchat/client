@@ -59,6 +59,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_devices,
             remove_device,
             set_mailbox,
+            set_typing,
+            typing_in,
         ])
         .typ::<CoreEvent>()
 }

@@ -1,5 +1,5 @@
-import { forwardRef, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Paperclip, Server } from "lucide-react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Paperclip } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn } from "./cn";
 
@@ -98,18 +98,22 @@ export function RoomRow({
 export type DeliveryStatus = "waiting" | "stored" | "delivered" | "read" | "failed";
 
 const statusText: Record<DeliveryStatus, string> = {
-  waiting: "Waiting",
-  stored: "Sent to their personal node",
+  waiting: "Not sent yet",
+  stored: "Sent",
   delivered: "Delivered",
   read: "Read",
   failed: "Not sent",
 };
 
-function StatusIcon({ status }: { status: DeliveryStatus }) {
-  const cls = "size-3.5";
+/**
+ * Clock: not sent yet. One tick: sent (waiting in their mailbox). Two
+ * ticks: delivered to their device. Two coloured ticks: read.
+ */
+export function StatusIcon({ status, className }: { status: DeliveryStatus; className?: string }) {
+  const cls = cn("size-3.5", className);
   if (status === "waiting") return <Clock className={cls} />;
-  if (status === "stored") return <Server className={cls} />;
-  if (status === "delivered") return <Check className={cls} />;
+  if (status === "stored") return <Check className={cls} />;
+  if (status === "delivered") return <CheckCheck className={cls} />;
   if (status === "read") return <CheckCheck className={cn(cls, "text-volt-text")} />;
   return <AlertCircle className={cn(cls, "text-danger")} />;
 }
@@ -154,13 +158,43 @@ export function MessageItem({
             )}
           >
             <StatusIcon status={status} />
-            {statusText[status]}
+            <span className="sr-only sm:not-sr-only">{statusText[status]}</span>
           </span>
         )}
       </div>
     </div>
   );
 }
+
+/** "Thando is typing", with three moving dots. */
+export function TypingLine({ names }: { names: string[] }) {
+  if (names.length === 0) return null;
+  const who =
+    names.length === 1
+      ? `${names[0]} is typing`
+      : names.length === 2
+        ? `${names[0]} and ${names[1]} are typing`
+        : "Several people are typing";
+  return (
+    <div className="flex items-center gap-2 px-5 pb-1 text-[12.5px] text-muted" aria-live="polite">
+      <span className="flex gap-[3px]" aria-hidden>
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            className="size-1.5 animate-bounce rounded-full bg-muted motion-reduce:animate-none"
+            style={{ animationDelay: `${i * 150}ms`, animationDuration: "1s" }}
+          />
+        ))}
+      </span>
+      {who}
+    </div>
+  );
+}
+
+/** Sends "typing" at most this often while you type. */
+const TYPING_EVERY_MS = 3000;
+/** Counts as stopped after this long without a key. */
+const TYPING_IDLE_MS = 4000;
 
 /** Enter sends, Shift+Enter adds a line. */
 export const Composer = forwardRef<
@@ -170,10 +204,59 @@ export const Composer = forwardRef<
     onSend: (text: string) => void;
     disabled?: boolean;
     footer?: ReactNode;
+    /** Called when you start and stop typing. */
+    onTyping?: (typing: boolean) => void;
+    /** Extra buttons next to Send, given a way to insert text at the cursor. */
+    tools?: (insert: (text: string) => void) => ReactNode;
   }
->(({ placeholder, onSend, disabled, footer }, ref) => {
+>(({ placeholder, onSend, disabled, footer, onTyping, tools }, ref) => {
   const [text, setText] = useState("");
   const inner = useRef<HTMLTextAreaElement | null>(null);
+  const typing = useRef({ active: false, sentAt: 0, idle: 0 as ReturnType<typeof setTimeout> | 0 });
+  const onTypingRef = useRef(onTyping);
+  onTypingRef.current = onTyping;
+
+  const stopTyping = () => {
+    const t = typing.current;
+    if (t.idle) clearTimeout(t.idle);
+    t.idle = 0;
+    if (t.active) {
+      t.active = false;
+      t.sentAt = 0;
+      onTypingRef.current?.(false);
+    }
+  };
+
+  const noteTyping = (value: string) => {
+    if (!onTypingRef.current) return;
+    if (!value.trim()) return stopTyping();
+    const t = typing.current;
+    const now = Date.now();
+    if (!t.active || now - t.sentAt > TYPING_EVERY_MS) {
+      t.active = true;
+      t.sentAt = now;
+      onTypingRef.current(true);
+    }
+    if (t.idle) clearTimeout(t.idle);
+    t.idle = setTimeout(stopTyping, TYPING_IDLE_MS);
+  };
+
+  // Stop when leaving the chat.
+  useEffect(() => stopTyping, []);
+
+  const insert = (piece: string) => {
+    const el = inner.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const next = text.slice(0, start) + piece + text.slice(end);
+    setText(next);
+    noteTyping(next);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.selectionStart = el.selectionEnd = start + piece.length;
+    });
+  };
 
   useLayoutEffect(() => {
     const el = inner.current;
@@ -187,6 +270,7 @@ export const Composer = forwardRef<
     if (!t || disabled) return;
     onSend(t);
     setText("");
+    stopTyping();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -216,12 +300,17 @@ export const Composer = forwardRef<
           }}
           rows={1}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            noteTyping(e.target.value);
+          }}
+          onBlur={stopTyping}
           onKeyDown={onKeyDown}
           placeholder={placeholder}
           disabled={disabled}
           className="max-h-[200px] min-h-8 flex-1 resize-none bg-transparent py-1.5 leading-normal text-fg outline-none placeholder:text-faint"
         />
+        {tools?.(insert)}
         <button
           type="button"
           aria-label="Send"
