@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
-import { Camera, Download, KeyRound, Laptop, Monitor, Moon, RefreshCw, Server, Smartphone, Sun, Users } from "lucide-react";
+import { Camera, Download, KeyRound, Laptop, Monitor, Moon, RefreshCw, Server, Smartphone, Sun, Users, Volume2 } from "lucide-react";
 import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, type DotState } from "@selfchat/ui";
 import { AVATAR_COLORS, api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
 import {
@@ -22,6 +22,7 @@ import {
 import { useUi } from "../../core/ui-store";
 import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
+import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -35,6 +36,7 @@ const sections = [
   ["node", "When devices are off"],
   ["connection", "Connection check"],
   ["backups", "Backups"],
+  ["sounds", "Sounds"],
   ["media", "Photos and videos"],
   ["appearance", "Appearance"],
   ["about", "About and updates"],
@@ -81,6 +83,7 @@ function SettingsScreen() {
             <NodeSection />
             <ConnectionSection />
             <BackupsSection />
+            <SoundsSection />
             <MediaSection />
             <AppearanceSection />
             <AboutSection />
@@ -552,6 +555,46 @@ function BackupsSection() {
         {note && <span className="text-[13px] text-muted">{note}</span>}
       </div>
       <p className="mt-2 text-[13px] text-faint">Automatic backups to your personal node arrive with personal nodes.</p>
+    </Section>
+  );
+}
+
+function SoundsSection() {
+  const [s, set] = useSetting();
+  if (!s) return null;
+  return (
+    <Section
+      id="sounds"
+      title="Sounds"
+      description="While you're in the app. When it's in the background, new messages show a system notification instead. Do not disturb silences both."
+    >
+      <div className="rounded-xl border border-line px-4">
+        <Row title="New messages" detail="A soft chime when a message arrives in another chat.">
+          <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)}>
+            <Volume2 /> Play
+          </Button>
+          <Switch label="New messages" checked={s.soundMessages} onCheckedChange={(v) => set({ soundMessages: v })} />
+        </Row>
+        <Row title="Sending" detail="A quiet blip when you send.">
+          <Button size="sm" variant="ghost" onClick={() => playRaw("sent", s.soundVolume)}>
+            <Volume2 /> Play
+          </Button>
+          <Switch label="Sending" checked={s.soundSent} onCheckedChange={(v) => set({ soundSent: v })} />
+        </Row>
+        <Row title="Volume">
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            aria-label="Volume"
+            value={s.soundVolume}
+            onChange={(e) => set({ soundVolume: Number(e.target.value) })}
+            onPointerUp={() => playRaw("message", s.soundVolume)}
+            className="w-40 accent-[var(--color-volt)]"
+          />
+        </Row>
+      </div>
     </Section>
   );
 }

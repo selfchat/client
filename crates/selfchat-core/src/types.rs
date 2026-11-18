@@ -162,6 +162,12 @@ pub struct Settings {
     /// When `status` goes back to Online, milliseconds since the epoch.
     /// None: until you change it.
     pub status_until: Option<i64>,
+    /// A sound when a message arrives while you're in the app.
+    pub sound_messages: bool,
+    /// A soft sound when you send a message.
+    pub sound_sent: bool,
+    /// Volume for the app's sounds, 0 to 100.
+    pub sound_volume: u8,
 }
 
 /// The status you choose in the status menu.
@@ -200,6 +206,9 @@ impl Default for Settings {
             photo_max_px: 2560,
             status: UserStatus::Online,
             status_until: None,
+            sound_messages: true,
+            sound_sent: false,
+            sound_volume: 60,
         }
     }
 }
