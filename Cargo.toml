@@ -7,14 +7,15 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "UNLICENSED"
-repository = "https://github.com/selfchat/client"
+repository = "https://github.com/selfchat/app"
 
 [workspace.dependencies]
 selfchat-core = { path = "crates/selfchat-core" }
 
-# selfchat-proto and selfchat-node will be pinned from selfchat-server here
-# once that repository exists, e.g.:
-# selfchat-proto = { git = "https://github.com/selfchat/selfchat-server", tag = "v0.1.0" }
+# The shared protocol, owned by selfchat/server and pinned by tag. Protocol
+# changes land there first; bump the tag here in a pull request. To work on
+# both at once, temporarily use: { path = "../selfchat-server/crates/selfchat-proto" }
+selfchat-proto = { git = "https://github.com/selfchat/server", tag = "v0.1.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

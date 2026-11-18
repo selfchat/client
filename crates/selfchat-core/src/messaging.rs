@@ -1,0 +1,735 @@
+//! Chats over MLS: creating and joining groups, the outbox, and handling
+//! requests from other devices. The network layer ([`crate::net`]) moves
+//! bytes; everything that decides what to send or how to store what arrives
+//! lives here.
+//!
+//! How a chat gets its encryption: the device that starts a chat asks each
+//! friend device for a key package, creates the MLS group, and sends each a
+//! Welcome. If both sides of a DM start at once, two groups exist; both apps
+//! keep reading both, and both send through the one whose creator has the
+//! lower identity key, so they converge without talking about it.
+
+use selfchat_proto::dm::{self, AppMessage, ChatInfo, MemberInfo, Request, Response};
+use selfchat_proto::identity::{DeviceCert, IdentityId, LABEL_IDENTITY};
+use selfchat_proto::record::IdentityRecord;
+use zeroize::Zeroizing;
+
+use crate::mls::Processed;
+use crate::store::{ContactRow, GroupRow, MessageRow, OutboxRow};
+use crate::{
+    clean_name, color_for, direct_chat_id, now_ms, ChatKind, ChatSummary, Core, CoreEvent, Error, MessageStatus, Result,
+    Session, MAX_MESSAGE_CHARS, MAX_TITLE_CHARS,
+};
+
+/// Held messages that never become readable are dropped after a week.
+const HOLD_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// Longest wait between delivery attempts to an offline device.
+const MAX_BACKOFF_MS: i64 = 5 * 60 * 1000;
+
+/// What the network layer needs to know about this device.
+pub struct NetIdentity {
+    pub device_secret: Zeroizing<[u8; 32]>,
+    pub identity_secret: Zeroizing<[u8; 32]>,
+    pub cert: DeviceCert,
+}
+
+/// Devices to ask for key packages so they can join a chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddPlan {
+    pub chat_id: String,
+    pub devices: Vec<String>,
+}
+
+/// How a delivery attempt went.
+pub enum Delivery {
+    Delivered,
+    /// The device refused it for good.
+    Rejected(String),
+    /// Unreachable or busy; try again later.
+    RetryLater,
+}
+
+fn gid_bytes(hex_id: &str) -> Result<Vec<u8>> {
+    hex::decode(hex_id).map_err(|_| Error::UnknownChat)
+}
+
+fn refuse(message: impl Into<String>) -> Response {
+    Response::Error { message: message.into(), retry: false }
+}
+
+impl Core {
+    // Building and sending -------------------------------------------------
+
+    /// Devices in a group other than this one.
+    fn other_devices(&self, s: &Session, group_id: &str) -> Result<Vec<DeviceCert>> {
+        let me = s.my_device();
+        Ok(s.mls
+            .members(&gid_bytes(group_id)?)?
+            .into_iter()
+            .filter(|c| c.device != me)
+            .collect())
+    }
+
+    fn enqueue_mls(&self, s: &Session, group_id: &str, message: &[u8], to: &[DeviceCert], message_id: Option<&str>) -> Result<()> {
+        let request = Request::Mls {
+            from: s.cert.clone(),
+            group: group_id.to_owned(),
+            message: dm::encode_bytes(message),
+        };
+        let json = serde_json::to_string(&request)?;
+        let now = now_ms();
+        for d in to {
+            s.store.enqueue(&d.device, &json, message_id, now)?;
+        }
+        Ok(())
+    }
+
+    /// Encrypts an application message for the chat's active group and
+    /// queues it for every other device. False if encryption isn't set up.
+    fn send_app(&self, s: &Session, chat_id: &str, msg: &AppMessage, message_id: Option<&str>) -> Result<bool> {
+        let Some(group) = s.store.active_group(chat_id)? else {
+            return Ok(false);
+        };
+        let others = self.other_devices(s, &group.group_id)?;
+        if others.is_empty() {
+            return Ok(false);
+        }
+        let ct = s.mls.encrypt(&gid_bytes(&group.group_id)?, &serde_json::to_vec(msg)?)?;
+        s.save_mls()?;
+        self.enqueue_mls(s, &group.group_id, &ct, &others, message_id)?;
+        Ok(true)
+    }
+
+    /// Encrypts and queues your messages that were waiting for encryption
+    /// to be set up.
+    pub(crate) fn flush_unqueued(&self, s: &Session, chat_id: &str) -> Result<()> {
+        for m in s.store.unqueued(chat_id, &s.me())? {
+            let msg = AppMessage::Text { id: m.id.clone(), body: m.body.clone(), sent_at: m.sent_at };
+            if !self.send_app(s, chat_id, &msg, Some(&m.id))? {
+                break;
+            }
+            s.store.set_queued(&m.id)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn send_read_receipt(&self, s: &Session, chat_id: &str) -> Result<()> {
+        let latest = s.store.latest_incoming(chat_id, &s.me())?;
+        if latest > s.store.read_sent_up_to(chat_id)? && self.send_app(s, chat_id, &AppMessage::Read { up_to: latest }, None)? {
+            s.store.set_read_sent_up_to(chat_id, latest)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn broadcast_profile(&self, s: &Session, p: &crate::Profile) -> Result<()> {
+        let msg = AppMessage::Profile { name: p.name.clone(), color: p.color.clone() };
+        for chat in s.store.chats()? {
+            if s.store.chat_left_at(&chat.id)?.is_none() {
+                self.send_app(s, &chat.id, &msg, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn chat_info(&self, s: &Session, chat_id: &str) -> Result<ChatInfo> {
+        let chat = s.store.chats()?.into_iter().find(|c| c.id == chat_id).ok_or(Error::UnknownChat)?;
+        let me = s.me();
+        let profile = s.profile()?;
+        let members = chat
+            .members
+            .iter()
+            .map(|id| {
+                if *id == me {
+                    Ok(MemberInfo { identity: me.clone(), name: profile.name.clone(), color: profile.color.clone() })
+                } else {
+                    let c = s.store.contact(id)?;
+                    Ok(MemberInfo {
+                        identity: id.clone(),
+                        name: c.as_ref().map(|c| c.name.clone()).unwrap_or_default(),
+                        color: c.map(|c| c.color).unwrap_or_else(|| "#6c7168".into()),
+                    })
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(ChatInfo {
+            id: chat.id,
+            kind: if chat.kind == "group" { dm::ChatKind::Group } else { dm::ChatKind::Direct },
+            title: chat.title,
+            members,
+        })
+    }
+
+    // Group chats ------------------------------------------------------------
+
+    /// Starts a group chat with some of your friends.
+    pub fn create_group_chat(&self, title: &str, members: &[String]) -> Result<ChatSummary> {
+        let summary = self.with(|s| {
+            let me = s.me();
+            let mut ids: Vec<&str> = vec![&me];
+            for m in members {
+                if *m != me && s.store.contact(m)?.is_some() && !ids.contains(&m.as_str()) {
+                    ids.push(m);
+                }
+            }
+            if ids.len() < 2 {
+                return Err(Error::EmptyGroup);
+            }
+            let title: String = title.trim().chars().take(MAX_TITLE_CHARS).collect();
+            let chat_id = hex::encode(rand::random::<[u8; 16]>());
+            s.store.transaction(|st| {
+                st.ensure_chat(&chat_id, ChatKind::Group, &ids, now_ms())?;
+                st.set_chat_title(&chat_id, (!title.is_empty()).then_some(title.as_str()))?;
+                st.set_chat_creator(&chat_id, &me)
+            })?;
+            self.summary(s, &chat_id)
+        })?;
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(summary)
+    }
+
+    /// Adds a friend to a group chat. They join once their device answers.
+    pub fn add_to_group(&self, chat_id: &str, identity: &str) -> Result<ChatSummary> {
+        let summary = self.with(|s| {
+            let chat = s.store.chats()?.into_iter().find(|c| c.id == chat_id).ok_or(Error::UnknownChat)?;
+            if chat.kind != "group" || s.store.chat_left_at(chat_id)?.is_some() {
+                return Err(Error::UnknownChat);
+            }
+            if s.store.contact(identity)?.is_none() {
+                return Err(Error::UnknownContact);
+            }
+            let me = s.me();
+            s.store.ensure_chat(chat_id, ChatKind::Group, &[&me, identity], now_ms())?;
+            s.store.add_pending(chat_id, identity)?;
+            self.summary(s, chat_id)
+        })?;
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(summary)
+    }
+
+    /// Removes someone from a group chat, on every device.
+    pub fn remove_from_group(&self, chat_id: &str, identity: &str) -> Result<ChatSummary> {
+        let summary = self.with(|s| {
+            s.store.remove_chat_member(chat_id, identity)?;
+            s.store.remove_pending(chat_id, identity)?;
+            if let Some(g) = s.store.active_group(chat_id)? {
+                let everyone = self.other_devices(s, &g.group_id)?;
+                if let Some(commit) = s.mls.remove_identity(&gid_bytes(&g.group_id)?, identity)? {
+                    s.save_mls()?;
+                    self.enqueue_mls(s, &g.group_id, &commit, &everyone, None)?;
+                }
+                let info = self.chat_info(s, chat_id)?;
+                self.send_app(s, chat_id, &AppMessage::Chat { info }, None)?;
+            }
+            self.summary(s, chat_id)
+        })?;
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(summary)
+    }
+
+    pub fn rename_group(&self, chat_id: &str, title: &str) -> Result<ChatSummary> {
+        let summary = self.with(|s| {
+            let title: String = title.trim().chars().take(MAX_TITLE_CHARS).collect();
+            s.store.set_chat_title(chat_id, (!title.is_empty()).then_some(title.as_str()))?;
+            let info = self.chat_info(s, chat_id)?;
+            self.send_app(s, chat_id, &AppMessage::Chat { info }, None)?;
+            self.summary(s, chat_id)
+        })?;
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(summary)
+    }
+
+    // For the network layer ----------------------------------------------
+
+    pub fn net_identity(&self) -> Result<NetIdentity> {
+        self.with(|s| {
+            Ok(NetIdentity {
+                device_secret: s.device.to_bytes(),
+                identity_secret: s.words.derive(LABEL_IDENTITY),
+                cert: s.cert.clone(),
+            })
+        })
+    }
+
+    /// What this identity publishes to the DHT: its devices.
+    pub fn identity_record(&self) -> Result<IdentityRecord> {
+        self.with(|s| Ok(IdentityRecord { devices: vec![s.my_device()], nodes: vec![] }))
+    }
+
+    /// Every known device of every friend.
+    pub fn contact_devices(&self) -> Result<Vec<String>> {
+        self.with(|s| Ok(s.store.contacts()?.into_iter().flat_map(|c| c.devices).collect()))
+    }
+
+    pub fn contact_identities(&self) -> Result<Vec<String>> {
+        self.with(|s| Ok(s.store.contacts()?.into_iter().map(|c| c.identity_id).collect()))
+    }
+
+    /// Learns a friend's devices from their identity record.
+    pub fn add_contact_devices(&self, identity: &str, devices: &[String]) -> Result<()> {
+        let added = self.with(|s| {
+            let Some(mut c) = s.store.contact(identity)? else { return Ok(false) };
+            let before = c.devices.len();
+            for d in devices {
+                if !c.devices.contains(d) {
+                    c.devices.push(d.clone());
+                }
+            }
+            if c.devices.len() == before {
+                return Ok(false);
+            }
+            s.store.put_contact(&c)?;
+            Ok(true)
+        })?;
+        if added {
+            self.wake();
+        }
+        Ok(())
+    }
+
+    /// Chats with devices that should be added to their group by this
+    /// device: everyone, for a chat with no group yet; anyone missing, for a
+    /// group this identity created; and people added here by hand.
+    pub fn add_plans(&self) -> Result<Vec<AddPlan>> {
+        self.with(|s| {
+            let me = s.me();
+            let mut plans = Vec::new();
+            for chat in s.store.chats()? {
+                if s.store.chat_left_at(&chat.id)?.is_some() {
+                    continue;
+                }
+                let group = s.store.active_group(&chat.id)?;
+                let roster: Vec<String> = match &group {
+                    Some(g) => s.mls.members(&gid_bytes(&g.group_id)?)?.into_iter().map(|c| c.device).collect(),
+                    None => vec![],
+                };
+                let pending: Vec<String> = s
+                    .store
+                    .pending_adds()?
+                    .into_iter()
+                    .filter(|(c, _)| *c == chat.id)
+                    .map(|(_, i)| i)
+                    .collect();
+                let wanted: Vec<&String> = chat
+                    .members
+                    .iter()
+                    .filter(|m| **m != me)
+                    .filter(|m| match &group {
+                        None => true,
+                        Some(g) => g.creator == me || pending.contains(m),
+                    })
+                    .collect();
+                let mut devices = Vec::new();
+                for identity in wanted {
+                    let known = s.store.contact(identity)?.map(|c| c.devices).unwrap_or_default();
+                    let missing: Vec<String> = known.into_iter().filter(|d| !roster.contains(d)).collect();
+                    if missing.is_empty() && group.is_some() {
+                        s.store.remove_pending(&chat.id, identity)?;
+                    }
+                    devices.extend(missing);
+                }
+                if !devices.is_empty() {
+                    plans.push(AddPlan { chat_id: chat.id, devices });
+                }
+            }
+            Ok(plans)
+        })
+    }
+
+    /// Adds devices that answered with key packages, creating the chat's
+    /// group if it has none, and queues the Welcomes and the commit.
+    pub fn apply_key_packages(&self, chat_id: &str, key_packages: &[Vec<u8>]) -> Result<()> {
+        self.with(|s| {
+            let me = s.me();
+            let chat = s.store.chats()?.into_iter().find(|c| c.id == chat_id).ok_or(Error::UnknownChat)?;
+            let group = match s.store.active_group(chat_id)? {
+                Some(g) => g,
+                None => {
+                    let g = GroupRow {
+                        group_id: hex::encode(rand::random::<[u8; 16]>()),
+                        chat_id: chat_id.to_owned(),
+                        creator: me.clone(),
+                        active: true,
+                    };
+                    s.mls.create_group(&gid_bytes(&g.group_id)?)?;
+                    s.store.put_group(&g, now_ms())?;
+                    s.store.set_chat_creator(chat_id, &me)?;
+                    g
+                }
+            };
+            let gid = gid_bytes(&group.group_id)?;
+            let roster: Vec<String> = s.mls.members(&gid)?.into_iter().map(|c| c.device).collect();
+            let existing = self.other_devices(s, &group.group_id)?;
+            let mut kps = Vec::new();
+            let mut new_certs = Vec::new();
+            for bytes in key_packages {
+                let (kp, cert) = match s.mls.validate_key_package(bytes) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "ignored a key package");
+                        continue;
+                    }
+                };
+                // Only devices of people in this chat, and only once.
+                if !chat.members.contains(&cert.identity)
+                    || roster.contains(&cert.device)
+                    || new_certs.iter().any(|c: &DeviceCert| c.device == cert.device)
+                {
+                    continue;
+                }
+                kps.push(kp);
+                new_certs.push(cert);
+            }
+            if kps.is_empty() {
+                s.save_mls()?;
+                return Ok(());
+            }
+            let (commit, welcome) = s.mls.add_members(&gid, &kps)?;
+            s.save_mls()?;
+            if !existing.is_empty() {
+                self.enqueue_mls(s, &group.group_id, &commit, &existing, None)?;
+            }
+            let info = self.chat_info(s, chat_id)?;
+            let request = serde_json::to_string(&Request::Welcome {
+                from: s.cert.clone(),
+                welcome: dm::encode_bytes(&welcome),
+                chat: info.clone(),
+            })?;
+            for cert in &new_certs {
+                s.store.enqueue(&cert.device, &request, None, now_ms())?;
+            }
+            if chat.kind == "group" {
+                self.send_app(s, chat_id, &AppMessage::Chat { info }, None)?;
+            }
+            self.flush_unqueued(s, chat_id)
+        })?;
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(())
+    }
+
+    /// The next request for each device whose turn has come.
+    pub fn outbox_due(&self, now: i64) -> Result<Vec<OutboxRow>> {
+        self.with(|s| s.store.outbox_heads(now))
+    }
+
+    pub fn outbox_head(&self, device: &str) -> Result<Option<OutboxRow>> {
+        self.with(|s| s.store.outbox_head(device))
+    }
+
+    /// Records how sending one outbox row went.
+    pub fn outbox_result(&self, row: &OutboxRow, outcome: Delivery) -> Result<()> {
+        let changed_chat = self.with(|s| {
+            let mut changed = None;
+            match outcome {
+                Delivery::Delivered => {
+                    s.store.outbox_delete(row.seq)?;
+                    if let Some(id) = &row.message_id {
+                        if s.store.outbox_left_for_message(id)? == 0 && s.store.message_status(id)?.as_deref() == Some("waiting") {
+                            s.store.set_status(id, MessageStatus::Delivered)?;
+                            changed = s.store.message_chat(id)?;
+                        }
+                    }
+                }
+                Delivery::Rejected(reason) => {
+                    tracing::warn!(device = %row.device, %reason, "a device refused a message");
+                    s.store.outbox_delete(row.seq)?;
+                    if let Some(id) = &row.message_id {
+                        s.store.set_status(id, MessageStatus::Failed)?;
+                        changed = s.store.message_chat(id)?;
+                    }
+                }
+                Delivery::RetryLater => {
+                    let attempts = row.attempts + 1;
+                    let wait = (2_000i64 << attempts.min(10)).min(MAX_BACKOFF_MS);
+                    s.store.outbox_retry_later(row.seq, attempts, now_ms() + wait)?;
+                }
+            }
+            Ok(changed)
+        })?;
+        if let Some(chat_id) = changed_chat {
+            self.emit(CoreEvent::Messages { chat_id });
+            self.emit(CoreEvent::Chats);
+        }
+        let outbox = self.with(|s| s.store.outbox_len()).unwrap_or(0);
+        self.update_network(|n| n.outbox = outbox as u32);
+        Ok(())
+    }
+
+    /// A device got in touch, so it's probably reachable: try its queue now.
+    pub fn device_seen(&self, device: &str) {
+        let _ = self.with(|s| s.store.outbox_wake(device));
+    }
+
+    // Receiving --------------------------------------------------------------
+
+    /// Answers one request from another device. `remote` is the device id
+    /// iroh authenticated.
+    pub fn handle_request(&self, remote: &str, req: Request) -> Response {
+        let from = req.from().clone();
+        if !from.verify() || from.device != remote {
+            return refuse("This device's certificate doesn't match the connection.");
+        }
+        let result = self.with(|s| {
+            s.store.outbox_wake(remote)?;
+            match req {
+                Request::Ping { .. } => Ok((Response::Ok, vec![])),
+                Request::KeyPackage { .. } => {
+                    let kp = s.mls.key_package()?;
+                    s.save_mls()?;
+                    Ok((Response::KeyPackage { key_package: dm::encode_bytes(&kp) }, vec![]))
+                }
+                Request::Welcome { welcome, chat, .. } => self.handle_welcome(s, &from, &welcome, chat),
+                Request::Mls { group, message, .. } => self.handle_mls(s, &group, &message),
+            }
+        });
+        match result {
+            Ok((response, events)) => {
+                for e in events {
+                    self.emit(e);
+                }
+                self.wake();
+                response
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't handle a request");
+                refuse(e.to_string())
+            }
+        }
+    }
+
+    fn handle_welcome(&self, s: &Session, from: &DeviceCert, welcome: &str, info: ChatInfo) -> Result<(Response, Vec<CoreEvent>)> {
+        let me = s.me();
+        let now = now_ms();
+        let kind = match info.kind {
+            dm::ChatKind::Direct => ChatKind::Direct,
+            dm::ChatKind::Group => ChatKind::Group,
+        };
+        // A DM's id is fixed by its two people; a group can't take over a
+        // chat its sender isn't in.
+        if kind == ChatKind::Direct && info.id != direct_chat_id(&me, &from.identity) {
+            return Ok((refuse("That chat id doesn't match."), vec![]));
+        }
+        if s.store.chat_exists(&info.id)? && !s.store.chat_members(&info.id)?.contains(&from.identity) {
+            return Ok((refuse("That chat belongs to someone else."), vec![]));
+        }
+        let gid = s.mls.join(&dm::decode_bytes(welcome)?)?;
+        s.save_mls()?;
+        let group_id = hex::encode(&gid);
+        let roster = s.mls.members(&gid)?;
+
+        // People: everyone named in the chat info, plus everyone in the group.
+        let mut members: Vec<String> = vec![me.clone()];
+        for m in &info.members {
+            if !members.contains(&m.identity) && IdentityId::decode(&m.identity).is_some() {
+                members.push(m.identity.clone());
+            }
+        }
+        for c in &roster {
+            if !members.contains(&c.identity) {
+                members.push(c.identity.clone());
+            }
+        }
+        for identity in members.iter().filter(|m| **m != me) {
+            let named = info.members.iter().find(|m| m.identity == *identity);
+            let devices: Vec<String> = roster.iter().filter(|c| c.identity == *identity).map(|c| c.device.clone()).collect();
+            let mut row = s.store.contact(identity)?.unwrap_or_else(|| ContactRow {
+                identity_id: identity.clone(),
+                name: named.map(|n| clean_name(&n.name)).unwrap_or_else(|| "Someone".into()),
+                color: named
+                    .map(|n| n.color.clone())
+                    .unwrap_or_else(|| IdentityId::decode(identity).map(|i| color_for(&i)).unwrap_or_default()),
+                devices: vec![],
+                added_at: now,
+            });
+            // People describe themselves; trust that over our old copy.
+            if let Some(n) = named.filter(|_| *identity == from.identity) {
+                row.name = clean_name(&n.name);
+                row.color = n.color.clone();
+            }
+            for d in devices {
+                if !row.devices.contains(&d) {
+                    row.devices.push(d);
+                }
+            }
+            s.store.put_contact(&row)?;
+        }
+        let refs: Vec<&str> = members.iter().map(String::as_str).collect();
+        s.store.ensure_chat(&info.id, kind, &refs, now)?;
+        if kind == ChatKind::Group {
+            s.store.set_chat_title(&info.id, info.title.as_deref())?;
+        }
+        s.store.set_chat_creator(&info.id, &from.identity)?;
+        s.store.set_chat_left(&info.id, None)?;
+
+        // Pick the group to send through (see the module docs).
+        let take = match s.store.active_group(&info.id)? {
+            None => true,
+            Some(current) => from.identity <= current.creator,
+        };
+        s.store.put_group(
+            &GroupRow { group_id: group_id.clone(), chat_id: info.id.clone(), creator: from.identity.clone(), active: false },
+            now,
+        )?;
+        if take {
+            s.store.set_active_group(&info.id, &group_id)?;
+        }
+        self.retry_held(s, &group_id)?;
+        if take {
+            self.flush_unqueued(s, &info.id)?;
+            let p = s.profile()?;
+            self.send_app(s, &info.id, &AppMessage::Profile { name: p.name, color: p.color }, None)?;
+        }
+        Ok((Response::Ok, vec![CoreEvent::Chats, CoreEvent::Messages { chat_id: info.id }]))
+    }
+
+    fn handle_mls(&self, s: &Session, group_id: &str, message: &str) -> Result<(Response, Vec<CoreEvent>)> {
+        let bytes = dm::decode_bytes(message)?;
+        let Some(group) = s.store.group(group_id)? else {
+            // The Welcome may come from someone else and arrive later.
+            s.store.hold_for_later(group_id, &bytes, now_ms())?;
+            return Ok((Response::Ok, vec![]));
+        };
+        let mut events = Vec::new();
+        self.process_one(s, &group, &bytes, &mut events)?;
+        Ok((Response::Ok, events))
+    }
+
+    /// Processes one MLS message. Returns false if it must wait.
+    fn process_one(&self, s: &Session, group: &GroupRow, bytes: &[u8], events: &mut Vec<CoreEvent>) -> Result<bool> {
+        let gid = gid_bytes(&group.group_id)?;
+        let processed = s.mls.process(&gid, bytes)?;
+        s.save_mls()?;
+        match processed {
+            Processed::Later => {
+                s.store.hold_for_later(&group.group_id, bytes, now_ms())?;
+                return Ok(false);
+            }
+            Processed::Ignored => {}
+            Processed::App { sender, data } => self.handle_app(s, &group.chat_id, &sender, &data, events)?,
+            Processed::Commit { removed_me, .. } => {
+                if removed_me {
+                    s.store.set_chat_left(&group.chat_id, Some(now_ms()))?;
+                } else {
+                    // New devices join the chat's people and our contacts.
+                    let me = s.me();
+                    for c in s.mls.members(&gid)? {
+                        if c.identity == me {
+                            continue;
+                        }
+                        s.store.ensure_chat(&group.chat_id, ChatKind::Group, &[&c.identity], now_ms())?;
+                        if let Some(mut row) = s.store.contact(&c.identity)? {
+                            if !row.devices.contains(&c.device) {
+                                row.devices.push(c.device.clone());
+                                s.store.put_contact(&row)?;
+                            }
+                        } else if let Some(id) = IdentityId::decode(&c.identity) {
+                            s.store.put_contact(&ContactRow {
+                                identity_id: c.identity.clone(),
+                                name: "Someone".into(),
+                                color: color_for(&id),
+                                devices: vec![c.device.clone()],
+                                added_at: now_ms(),
+                            })?;
+                        }
+                    }
+                }
+                events.push(CoreEvent::Chats);
+                self.retry_held(s, &group.group_id)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Tries held messages for a group again, until none make progress.
+    fn retry_held(&self, s: &Session, group_id: &str) -> Result<()> {
+        let Some(group) = s.store.group(group_id)? else { return Ok(()) };
+        s.store.expire_held(now_ms() - HOLD_MS)?;
+        let mut events = Vec::new();
+        loop {
+            let mut progress = false;
+            for (seq, bytes) in s.store.held(group_id)? {
+                s.store.release_held(seq)?;
+                if self.process_one(s, &group, &bytes, &mut events)? {
+                    progress = true;
+                }
+            }
+            if !progress {
+                break;
+            }
+        }
+        // Held messages that waited again were re-added; drop duplicates of
+        // events by emitting once after the caller returns.
+        for e in events {
+            self.emit(e);
+        }
+        Ok(())
+    }
+
+    fn handle_app(&self, s: &Session, chat_id: &str, sender: &DeviceCert, data: &[u8], events: &mut Vec<CoreEvent>) -> Result<()> {
+        let me = s.me();
+        let msg: AppMessage = serde_json::from_slice(data).map_err(|_| Error::Protocol("unreadable message".into()))?;
+        match msg {
+            AppMessage::Text { id, body, sent_at } => {
+                if id.len() > 64 {
+                    return Ok(());
+                }
+                let row = MessageRow {
+                    id,
+                    chat_id: chat_id.to_owned(),
+                    author_id: sender.identity.clone(),
+                    body: body.chars().take(MAX_MESSAGE_CHARS).collect(),
+                    sent_at,
+                    status: "delivered".into(),
+                };
+                if s.store.insert_incoming(&row)? {
+                    events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+                    events.push(CoreEvent::Chats);
+                }
+            }
+            AppMessage::Read { up_to } => {
+                if sender.identity != me && s.store.mark_mine_read(chat_id, &me, up_to)? > 0 {
+                    events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+                }
+            }
+            AppMessage::Profile { name, color } => {
+                if sender.identity != me {
+                    s.store.update_contact_profile(&sender.identity, &clean_name(&name), &color)?;
+                    events.push(CoreEvent::Chats);
+                }
+            }
+            AppMessage::Chat { info } => {
+                if info.id != chat_id || info.kind != dm::ChatKind::Group {
+                    return Ok(());
+                }
+                s.store.set_chat_title(chat_id, info.title.as_deref())?;
+                let listed: Vec<&str> = info.members.iter().map(|m| m.identity.as_str()).collect();
+                for m in &info.members {
+                    if m.identity == me || IdentityId::decode(&m.identity).is_none() {
+                        continue;
+                    }
+                    s.store.ensure_chat(chat_id, ChatKind::Group, &[&m.identity], now_ms())?;
+                    if s.store.contact(&m.identity)?.is_none() {
+                        s.store.put_contact(&ContactRow {
+                            identity_id: m.identity.clone(),
+                            name: clean_name(&m.name),
+                            color: m.color.clone(),
+                            devices: vec![],
+                            added_at: now_ms(),
+                        })?;
+                    }
+                }
+                for existing in s.store.chat_members(chat_id)? {
+                    if existing != me && !listed.contains(&existing.as_str()) {
+                        s.store.remove_chat_member(chat_id, &existing)?;
+                    }
+                }
+                events.push(CoreEvent::Chats);
+            }
+        }
+        Ok(())
+    }
+}

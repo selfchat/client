@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -53,6 +53,70 @@ CREATE TABLE messages (
 );
 CREATE INDEX messages_by_chat ON messages (chat_id, sent_at);
 "#;
+
+/// Networking: MLS state, groups, the outbox and messages that arrived
+/// before the commit they depend on.
+const MIGRATION_2: &str = r#"
+ALTER TABLE messages ADD COLUMN queued INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE chats ADD COLUMN left_at INTEGER;
+ALTER TABLE chats ADD COLUMN read_sent_up_to INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE chats ADD COLUMN creator TEXT;
+UPDATE messages SET queued = 1 WHERE status != 'waiting';
+CREATE TABLE mls_state (
+    id    INTEGER PRIMARY KEY CHECK (id = 1),
+    blob  BLOB NOT NULL
+);
+CREATE TABLE groups (
+    group_id    TEXT PRIMARY KEY,
+    chat_id     TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    creator     TEXT NOT NULL,
+    active      INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX groups_by_chat ON groups (chat_id);
+-- People this device should add to a chat's group once their devices answer.
+CREATE TABLE pending_adds (
+    chat_id   TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    identity  TEXT NOT NULL,
+    PRIMARY KEY (chat_id, identity)
+);
+-- Requests waiting to reach a device, sent strictly in order per device.
+CREATE TABLE outbox (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    device      TEXT NOT NULL,
+    request     TEXT NOT NULL,
+    message_id  TEXT,
+    created_at  INTEGER NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    next_try    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX outbox_by_device ON outbox (device, seq);
+-- MLS messages for an epoch this device hasn't reached yet.
+CREATE TABLE inbox_pending (
+    seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id     TEXT NOT NULL,
+    message      BLOB NOT NULL,
+    received_at  INTEGER NOT NULL
+);
+"#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupRow {
+    pub group_id: String,
+    pub chat_id: String,
+    pub creator: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxRow {
+    pub seq: i64,
+    pub device: String,
+    pub request: String,
+    pub message_id: Option<String>,
+    pub attempts: i64,
+    pub next_try: i64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ContactRow {
@@ -127,6 +191,9 @@ impl Store {
         let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version < 1 {
             self.conn.execute_batch(MIGRATION_1)?;
+        }
+        if version < 2 {
+            self.conn.execute_batch(MIGRATION_2)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -365,6 +432,330 @@ impl Store {
             }
         }
     }
+}
+
+impl Store {
+    // MLS state ----------------------------------------------------------------
+
+    pub fn mls_state(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .conn
+            .query_row("SELECT blob FROM mls_state WHERE id = 1", [], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn put_mls_state(&self, blob: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO mls_state (id, blob) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET blob = ?1",
+            params![blob],
+        )?;
+        Ok(())
+    }
+
+    // Groups -------------------------------------------------------------------
+
+    pub fn put_group(&self, g: &GroupRow, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO groups (group_id, chat_id, creator, active, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(group_id) DO UPDATE SET active = ?4",
+            params![g.group_id, g.chat_id, g.creator, g.active, now],
+        )?;
+        Ok(())
+    }
+
+    fn group_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GroupRow> {
+        Ok(GroupRow {
+            group_id: r.get(0)?,
+            chat_id: r.get(1)?,
+            creator: r.get(2)?,
+            active: r.get(3)?,
+        })
+    }
+
+    pub fn group(&self, group_id: &str) -> Result<Option<GroupRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT group_id, chat_id, creator, active FROM groups WHERE group_id = ?1",
+                [group_id],
+                Self::group_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn active_group(&self, chat_id: &str) -> Result<Option<GroupRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT group_id, chat_id, creator, active FROM groups WHERE chat_id = ?1 AND active = 1",
+                [chat_id],
+                Self::group_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Makes `group_id` the one group this chat sends through.
+    pub fn set_active_group(&self, chat_id: &str, group_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE groups SET active = (group_id = ?2) WHERE chat_id = ?1",
+            params![chat_id, group_id],
+        )?;
+        Ok(())
+    }
+
+    // Chats --------------------------------------------------------------------
+
+    pub fn set_chat_title(&self, chat_id: &str, title: Option<&str>) -> Result<()> {
+        self.conn
+            .execute("UPDATE chats SET title = ?2 WHERE id = ?1", params![chat_id, title])?;
+        Ok(())
+    }
+
+    pub fn set_chat_creator(&self, chat_id: &str, creator: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET creator = COALESCE(creator, ?2) WHERE id = ?1",
+            params![chat_id, creator],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_chat_left(&self, chat_id: &str, at: Option<i64>) -> Result<()> {
+        self.conn
+            .execute("UPDATE chats SET left_at = ?2 WHERE id = ?1", params![chat_id, at])?;
+        Ok(())
+    }
+
+    pub fn chat_left_at(&self, chat_id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT left_at FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    pub fn remove_chat_member(&self, chat_id: &str, identity: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM chat_members WHERE chat_id = ?1 AND identity_id = ?2",
+            params![chat_id, identity],
+        )?;
+        Ok(())
+    }
+
+    /// The latest time this device told the chat it had read up to.
+    pub fn read_sent_up_to(&self, chat_id: &str) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT read_sent_up_to FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .unwrap_or(0))
+    }
+
+    pub fn set_read_sent_up_to(&self, chat_id: &str, up_to: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET read_sent_up_to = MAX(read_sent_up_to, ?2) WHERE id = ?1",
+            params![chat_id, up_to],
+        )?;
+        Ok(())
+    }
+
+    /// Newest message in the chat that someone else sent.
+    pub fn latest_incoming(&self, chat_id: &str, me: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(sent_at), 0) FROM messages WHERE chat_id = ?1 AND author_id != ?2",
+            params![chat_id, me],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn update_contact_profile(&self, identity: &str, name: &str, color: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE contacts SET name = ?2, color = ?3 WHERE identity_id = ?1",
+            params![identity, name, color],
+        )?;
+        Ok(())
+    }
+
+    // Pending adds -----------------------------------------------------------
+
+    pub fn add_pending(&self, chat_id: &str, identity: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO pending_adds (chat_id, identity) VALUES (?1, ?2)",
+            params![chat_id, identity],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_pending(&self, chat_id: &str, identity: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM pending_adds WHERE chat_id = ?1 AND identity = ?2",
+            params![chat_id, identity],
+        )?;
+        Ok(())
+    }
+
+    /// Every (chat, identity) waiting to be added, oldest chats first.
+    pub fn pending_adds(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.chat_id, p.identity FROM pending_adds p JOIN chats c ON c.id = p.chat_id
+             WHERE c.left_at IS NULL ORDER BY c.created_at",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    // Messages -----------------------------------------------------------------
+
+    /// Your messages in a chat that haven't been encrypted yet, oldest first.
+    pub fn unqueued(&self, chat_id: &str, me: &str) -> Result<Vec<MessageRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, chat_id, author_id, body, sent_at, status FROM messages
+             WHERE chat_id = ?1 AND author_id = ?2 AND queued = 0 AND status = 'waiting' ORDER BY sent_at, id",
+        )?;
+        let rows = stmt.query_map(params![chat_id, me], message_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn set_queued(&self, id: &str) -> Result<()> {
+        self.conn.execute("UPDATE messages SET queued = 1 WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Stores a message from someone else. False if it was already here.
+    pub fn insert_incoming(&self, m: &MessageRow) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO messages (id, chat_id, author_id, body, sent_at, status, queued)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)",
+            params![m.id, m.chat_id, m.author_id, m.body, m.sent_at, m.status],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Marks your messages up to `up_to` as read. Returns how many changed.
+    pub fn mark_mine_read(&self, chat_id: &str, me: &str, up_to: i64) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE messages SET status = 'read'
+             WHERE chat_id = ?1 AND author_id = ?2 AND sent_at <= ?3 AND status IN ('waiting', 'delivered')",
+            params![chat_id, me, up_to],
+        )?)
+    }
+
+    pub fn message_chat(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT chat_id FROM messages WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn message_status(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT status FROM messages WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?)
+    }
+
+    // Outbox -------------------------------------------------------------------
+
+    pub fn enqueue(&self, device: &str, request: &str, message_id: Option<&str>, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO outbox (device, request, message_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![device, request, message_id, now],
+        )?;
+        Ok(())
+    }
+
+    /// The oldest waiting request for each device whose turn has come.
+    pub fn outbox_heads(&self, now: i64) -> Result<Vec<OutboxRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT o.seq, o.device, o.request, o.message_id, o.attempts, o.next_try FROM outbox o
+             WHERE o.seq = (SELECT MIN(seq) FROM outbox WHERE device = o.device) AND o.next_try <= ?1",
+        )?;
+        let rows = stmt.query_map([now], outbox_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn outbox_head(&self, device: &str) -> Result<Option<OutboxRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT seq, device, request, message_id, attempts, next_try FROM outbox
+                 WHERE device = ?1 ORDER BY seq LIMIT 1",
+                [device],
+                outbox_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn outbox_delete(&self, seq: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM outbox WHERE seq = ?1", [seq])?;
+        Ok(())
+    }
+
+    pub fn outbox_retry_later(&self, seq: i64, attempts: i64, next_try: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE outbox SET attempts = ?2, next_try = ?3 WHERE seq = ?1",
+            params![seq, attempts, next_try],
+        )?;
+        Ok(())
+    }
+
+    /// Lets a device's queue run now, e.g. because it just got in touch.
+    pub fn outbox_wake(&self, device: &str) -> Result<()> {
+        self.conn.execute("UPDATE outbox SET next_try = 0 WHERE device = ?1", [device])?;
+        Ok(())
+    }
+
+    pub fn outbox_left_for_message(&self, message_id: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT count(*) FROM outbox WHERE message_id = ?1",
+            [message_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn outbox_len(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT count(*) FROM outbox", [], |r| r.get(0))?)
+    }
+
+    // Inbox pending ----------------------------------------------------------
+
+    pub fn hold_for_later(&self, group_id: &str, message: &[u8], now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO inbox_pending (group_id, message, received_at) VALUES (?1, ?2, ?3)",
+            params![group_id, message, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn held(&self, group_id: &str) -> Result<Vec<(i64, Vec<u8>)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT seq, message FROM inbox_pending WHERE group_id = ?1 ORDER BY seq")?;
+        let rows = stmt.query_map([group_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn release_held(&self, seq: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM inbox_pending WHERE seq = ?1", [seq])?;
+        Ok(())
+    }
+
+    /// Drops held messages older than `before` that never became readable.
+    pub fn expire_held(&self, before: i64) -> Result<usize> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM inbox_pending WHERE received_at < ?1", [before])?)
+    }
+}
+
+fn outbox_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxRow> {
+    Ok(OutboxRow {
+        seq: r.get(0)?,
+        device: r.get(1)?,
+        request: r.get(2)?,
+        message_id: r.get(3)?,
+        attempts: r.get(4)?,
+        next_try: r.get(5)?,
+    })
 }
 
 fn contact_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ContactRow> {

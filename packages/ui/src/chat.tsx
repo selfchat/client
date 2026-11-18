@@ -39,6 +39,7 @@ export function RoomRow({
   title,
   subtitle,
   avatar,
+  leading,
   icon,
   active,
   unread = 0,
@@ -48,6 +49,8 @@ export function RoomRow({
   title: string;
   subtitle?: ReactNode;
   avatar?: { name: string; color: string };
+  /** Replaces the avatar, e.g. with a group avatar. */
+  leading?: ReactNode;
   icon?: ReactNode;
   active?: boolean;
   unread?: number;
@@ -64,7 +67,9 @@ export function RoomRow({
         active ? "bg-surface-2" : "hover:bg-hover",
       )}
     >
-      {avatar ? (
+      {leading ? (
+        leading
+      ) : avatar ? (
         <Avatar name={avatar.name} color={avatar.color} size={subtitle ? "md" : "sm"} />
       ) : (
         <span className="flex size-5 items-center justify-center text-faint [&_svg]:size-4">{icon}</span>

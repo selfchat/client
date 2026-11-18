@@ -60,6 +60,10 @@ pub struct ChatSummary {
     pub members: Vec<Contact>,
     pub last_message: Option<Message>,
     pub unread: u32,
+    /// End-to-end encryption is set up with at least one other device.
+    pub ready: bool,
+    /// You were removed from this group.
+    pub left: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -165,4 +169,34 @@ pub struct CheckItem {
     pub detail: String,
     /// Button text for a one-click fix, if there is one.
     pub fix: Option<String>,
+}
+
+/// Pushed to the UI when something changes, so it can refresh.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CoreEvent {
+    /// The chat list changed (new chat, title, members, last message).
+    Chats,
+    /// Messages in one chat changed (new message, delivered, read).
+    #[serde(rename_all = "camelCase")]
+    Messages { chat_id: String },
+    /// Network status changed.
+    Network,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkStatus {
+    /// The network layer is running.
+    pub started: bool,
+    /// Connected to a relay or reachable directly.
+    pub online: bool,
+    /// The relay this device uses as its home, if any.
+    pub relay: Option<String>,
+    /// This device's address is published to the Mainline DHT.
+    pub published: bool,
+    /// Requests waiting in the outbox.
+    pub outbox: u32,
 }

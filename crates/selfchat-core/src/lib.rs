@@ -1,34 +1,35 @@
 //! selfchat-core: the app's engine.
 //!
-//! The UI only renders; everything here runs natively. Built so far
-//! (phase 1, milestone 1 groundwork):
+//! The UI only renders; everything here runs natively.
 //!
 //! - identity from 24 recovery words, per-device keys certified by it
+//!   (formats from `selfchat-proto`)
 //! - signed friend links (also shown as QR codes)
-//! - the SQLCipher store for contacts, chats and messages, with an outbox
+//! - the SQLCipher store for contacts, chats, messages and MLS state
+//! - MLS (OpenMLS) for 1:1 and group chats, every device a member ([`mls`])
+//! - delivery over iroh, found through the Mainline DHT and mDNS ([`net`])
 //! - encrypted backup files locked with the recovery words
-//!
-//! Still to come in milestone 1: iroh connections with Mainline DHT and mDNS
-//! lookup, and MLS (OpenMLS) groups so messages actually leave the outbox.
 
 pub mod backup;
 pub mod crypto;
 pub mod error;
-pub mod friend_link;
-pub mod identity;
+mod messaging;
+pub mod mls;
+pub mod net;
 pub mod secrets;
 pub mod store;
 pub mod types;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 pub use error::{Error, Result};
-use identity::{safety_code, DeviceKey, Identity, IdentityId, RecoveryWords};
+pub use selfchat_proto::{friend_link, identity};
+use identity::{safety_code, DeviceCert, DeviceKey, Identity, IdentityId, RecoveryWords};
 use secrets::SecretStore;
 use store::{ContactRow, MessageRow, Store};
 pub use types::*;
@@ -36,6 +37,7 @@ pub use types::*;
 const DB_FILE: &str = "selfchat.db";
 const MAX_MESSAGE_CHARS: usize = 16_000;
 const MAX_NAME_CHARS: usize = 64;
+const MAX_TITLE_CHARS: usize = 80;
 
 /// Avatar colours, picked for contacts from their key so every app agrees.
 pub const AVATAR_COLORS: &[&str] = &[
@@ -47,13 +49,19 @@ struct DeviceSecrets {
     words: String,
     device_key: String,
     db_key: String,
+    /// When this device's key was made, for its certificate.
+    #[serde(default)]
+    device_created: i64,
 }
 
 struct Session {
     words: RecoveryWords,
     identity: Identity,
     device: DeviceKey,
+    /// This device's certificate, signed by the identity.
+    cert: DeviceCert,
     store: Store,
+    mls: mls::Mls,
 }
 
 impl Session {
@@ -61,15 +69,34 @@ impl Session {
         self.identity.id().encode()
     }
 
+    fn my_device(&self) -> String {
+        self.device.public().encode()
+    }
+
     fn profile(&self) -> Result<Profile> {
         self.store.profile()?.ok_or(Error::NoAccount)
     }
+
+    /// Saves OpenMLS state after it changes.
+    fn save_mls(&self) -> Result<()> {
+        self.store.put_mls_state(&self.mls.snapshot())
+    }
 }
+
+type EventSink = Arc<dyn Fn(CoreEvent) + Send + Sync>;
+type WakeHook = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Core {
     data_dir: PathBuf,
     secrets: Box<dyn SecretStore>,
     session: Mutex<Option<Session>>,
+    events: Mutex<Option<EventSink>>,
+    wake: Mutex<Option<WakeHook>>,
+    network: Mutex<NetworkStatus>,
+    /// This device's home relay, for friend links.
+    relay_url: Mutex<Option<String>>,
+    /// (device, relay URL) hints from friend links, for the network layer.
+    hints: Mutex<Vec<(String, String)>>,
 }
 
 pub fn now_ms() -> i64 {
@@ -102,6 +129,15 @@ fn direct_chat_id(a: &str, b: &str) -> String {
     hex::encode(&h.finalize().as_bytes()[..16])
 }
 
+fn key32(hex_str: &str) -> Result<Zeroizing<[u8; 32]>> {
+    Ok(Zeroizing::new(
+        hex::decode(hex_str)
+            .ok()
+            .and_then(|b| b.try_into().ok())
+            .ok_or(Error::Crypto)?,
+    ))
+}
+
 impl Core {
     /// Opens the engine. If this device already has an account, it is
     /// unlocked from the OS key store.
@@ -112,6 +148,11 @@ impl Core {
             data_dir,
             secrets,
             session: Mutex::new(None),
+            events: Mutex::new(None),
+            wake: Mutex::new(None),
+            network: Mutex::new(NetworkStatus::default()),
+            relay_url: Mutex::new(None),
+            hints: Mutex::new(Vec::new()),
         };
         if let Some(raw) = core.secrets.get()? {
             let s: DeviceSecrets = serde_json::from_str(&raw)?;
@@ -130,24 +171,59 @@ impl Core {
         f(s)
     }
 
+    /// Where the UI hears about changes.
+    pub fn set_event_sink(&self, sink: impl Fn(CoreEvent) + Send + Sync + 'static) {
+        *self.events.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(sink));
+    }
+
+    fn emit(&self, event: CoreEvent) {
+        let sink = self.events.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(sink) = sink {
+            sink(event);
+        }
+    }
+
+    /// Lets the network layer know there is something new to send.
+    pub(crate) fn set_wake_hook(&self, hook: impl Fn() + Send + Sync + 'static) {
+        *self.wake.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(hook));
+    }
+
+    fn wake(&self) {
+        let hook = self.wake.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    pub fn network_status(&self) -> NetworkStatus {
+        self.network.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    pub(crate) fn update_network(&self, f: impl FnOnce(&mut NetworkStatus)) {
+        let changed = {
+            let mut status = self.network.lock().unwrap_or_else(|p| p.into_inner());
+            let before = status.clone();
+            f(&mut status);
+            *status != before
+        };
+        if changed {
+            self.emit(CoreEvent::Network);
+        }
+    }
+
     fn unlock(&self, s: &DeviceSecrets) -> Result<Session> {
         let words = RecoveryWords::parse(&s.words)?;
-        let device_key: Zeroizing<[u8; 32]> = Zeroizing::new(
-            hex::decode(&s.device_key)
-                .ok()
-                .and_then(|b| b.try_into().ok())
-                .ok_or(Error::Crypto)?,
-        );
-        let db_key: Zeroizing<[u8; 32]> = Zeroizing::new(
-            hex::decode(&s.db_key)
-                .ok()
-                .and_then(|b| b.try_into().ok())
-                .ok_or(Error::Crypto)?,
-        );
+        let device = DeviceKey::from_bytes(&*key32(&s.device_key)?);
+        let store = Store::open(&self.data_dir.join(DB_FILE), &*key32(&s.db_key)?)?;
+        let identity = words.identity();
+        let cert = identity.certify(&device, s.device_created);
+        let mls = mls::Mls::new(&device, &cert, store.mls_state()?.as_deref())?;
         Ok(Session {
-            identity: words.identity(),
-            device: DeviceKey::from_bytes(&device_key),
-            store: Store::open(&self.data_dir.join(DB_FILE), &db_key)?,
+            identity,
+            device,
+            cert,
+            store,
+            mls,
             words,
         })
     }
@@ -164,15 +240,22 @@ impl Core {
                 std::fs::remove_file(p)?;
             }
         }
+        let device_created = now_ms();
         let secrets = DeviceSecrets {
             words: words.phrase().to_string(),
             device_key: hex::encode(*device.to_bytes()),
             db_key: hex::encode(*db_key),
+            device_created,
         };
+        let identity = words.identity();
+        let cert = identity.certify(&device, device_created);
+        let mls = mls::Mls::new(&device, &cert, None)?;
         let session = Session {
-            identity: words.identity(),
+            identity,
             store: Store::open(&db_path, &db_key)?,
             device,
+            cert,
+            mls,
             words,
         };
         self.secrets.set(&serde_json::to_string(&secrets)?)?;
@@ -186,6 +269,11 @@ impl Core {
             }
         }
         Ok(())
+    }
+
+    /// True once this device has an account, so networking can start.
+    pub fn has_account(&self) -> bool {
+        self.with(|s| Ok(s.store.profile()?.is_some())).unwrap_or(false)
     }
 
     // Account ---------------------------------------------------------------
@@ -295,14 +383,18 @@ impl Core {
         })
     }
 
+    /// Changes your name and colour, and tells every chat.
     pub fn update_profile(&self, name: &str, color: &str) -> Result<Profile> {
-        self.with(|s| {
+        let profile = self.with(|s| {
             let mut p = s.profile()?;
             p.name = clean_name(name);
             p.color = color.to_owned();
             s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
             Ok(p)
-        })
+        })?;
+        self.wake();
+        Ok(profile)
     }
 
     pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
@@ -312,24 +404,35 @@ impl Core {
         })
     }
 
-    /// The identity key and this device's certificate, for "Show details".
-    pub fn device_certificate(&self) -> Result<identity::DeviceCert> {
-        self.with(|s| Ok(s.identity.certify(&s.device, s.profile()?.created_at)))
+    /// This device's certificate, for "Show details".
+    pub fn device_certificate(&self) -> Result<DeviceCert> {
+        self.with(|s| Ok(s.cert.clone()))
     }
 
     // Friends ---------------------------------------------------------------
 
     pub fn friend_link(&self) -> Result<String> {
+        let relay = self.relay_url.lock().unwrap_or_else(|p| p.into_inner()).clone();
         self.with(|s| {
             let p = s.profile()?;
-            Ok(friend_link::encode(&s.identity, &s.device, &p.name, now_ms()))
+            Ok(friend_link::encode_with_relay(&s.identity, &s.device, &p.name, now_ms(), relay.as_deref()))
         })
     }
 
-    /// Adds a friend from their link and opens the DM with them.
+    pub(crate) fn set_relay_url(&self, url: Option<String>) {
+        *self.relay_url.lock().unwrap_or_else(|p| p.into_inner()) = url;
+    }
+
+    /// Relay hints from friend links added since the last call.
+    pub(crate) fn take_hints(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut *self.hints.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Adds a friend from their link and opens the DM with them. Encryption
+    /// is set up as soon as their device answers.
     pub fn add_friend(&self, link: &str) -> Result<ChatSummary> {
         let link = friend_link::decode(link)?;
-        self.with(|s| {
+        let summary = self.with(|s| {
             let me = s.me();
             let them = link.identity.encode();
             if them == me {
@@ -346,7 +449,10 @@ impl Core {
             row.name = link.name.clone();
             let dev = link.device.encode();
             if !row.devices.contains(&dev) {
-                row.devices.push(dev);
+                row.devices.push(dev.clone());
+            }
+            if let Some(relay) = &link.relay {
+                self.hints.lock().unwrap_or_else(|p| p.into_inner()).push((dev.clone(), relay.clone()));
             }
             let chat_id = direct_chat_id(&me, &them);
             s.store.transaction(|st| {
@@ -354,7 +460,10 @@ impl Core {
                 st.ensure_chat(&chat_id, ChatKind::Direct, &[&me, &them], now)
             })?;
             self.summary(s, &chat_id)
-        })
+        })?;
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(summary)
     }
 
     pub fn contacts(&self) -> Result<Vec<Contact>> {
@@ -394,6 +503,14 @@ impl Core {
                 .collect::<Vec<_>>()
                 .join(", ")
         });
+        let my_device = s.my_device();
+        let ready = match s.store.active_group(&chat.id)? {
+            Some(g) => {
+                let gid = hex::decode(&g.group_id).unwrap_or_default();
+                s.mls.members(&gid)?.iter().any(|c| c.device != my_device)
+            }
+            None => false,
+        };
         Ok(ChatSummary {
             id: chat.id.clone(),
             kind,
@@ -401,6 +518,8 @@ impl Core {
             members,
             last_message: s.store.last_message(&chat.id)?.map(|m| m.into_message(&me)),
             unread: s.store.unread_count(&chat.id, &me)?,
+            ready,
+            left: s.store.chat_left_at(&chat.id)?.is_some(),
         })
     }
 
@@ -428,17 +547,20 @@ impl Core {
         })
     }
 
-    /// Saves the message to the outbox. It shows "Waiting" until the
-    /// transport delivers it.
+    /// Saves the message and sends it. It shows "Waiting" until a device of
+    /// each friend in the chat has it.
     pub fn send_message(&self, chat_id: &str, body: &str) -> Result<Message> {
         let body = body.trim();
         if body.is_empty() {
             return Err(Error::EmptyMessage);
         }
         let body: String = body.chars().take(MAX_MESSAGE_CHARS).collect();
-        self.with(|s| {
+        let msg = self.with(|s| {
             if !s.store.chat_exists(chat_id)? {
                 return Err(Error::UnknownChat);
+            }
+            if s.store.chat_left_at(chat_id)?.is_some() {
+                return Err(Error::LeftChat);
             }
             let me = s.me();
             let row = MessageRow {
@@ -451,24 +573,67 @@ impl Core {
             };
             s.store.put_message(&row)?;
             s.store.mark_read(chat_id, row.sent_at)?;
+            self.flush_unqueued(s, chat_id)?;
             Ok(row.into_message(&me))
-        })
+        })?;
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(msg)
     }
 
+    /// Marks the chat read here, and tells the others you've read it.
     pub fn mark_read(&self, chat_id: &str) -> Result<()> {
-        self.with(|s| s.store.mark_read(chat_id, now_ms()))
+        self.with(|s| {
+            s.store.mark_read(chat_id, now_ms())?;
+            self.send_read_receipt(s, chat_id)
+        })?;
+        self.wake();
+        Ok(())
     }
 
     // Connection check -------------------------------------------------------
 
     pub fn connection_check(&self) -> Result<Vec<CheckItem>> {
+        let net = self.network_status();
         self.with(|s| {
             let settings = s.store.settings()?;
-            let not_yet = |id: &str, label: &str, detail: &str| CheckItem {
-                id: id.into(),
-                label: label.into(),
-                state: CheckState::NotYet,
-                detail: detail.into(),
+            let reach = if !net.started {
+                CheckItem {
+                    id: "reach".into(),
+                    label: "Friends can reach you".into(),
+                    state: CheckState::Problem,
+                    detail: "Networking hasn't started yet.".into(),
+                    fix: None,
+                }
+            } else if net.online {
+                CheckItem {
+                    id: "reach".into(),
+                    label: "Friends can reach you".into(),
+                    state: CheckState::Ok,
+                    detail: match &net.relay {
+                        Some(r) => format!("Connected. Friends reach you directly, or through {r} when they can't."),
+                        None => "Connected.".into(),
+                    },
+                    fix: None,
+                }
+            } else {
+                CheckItem {
+                    id: "reach".into(),
+                    label: "Friends can reach you".into(),
+                    state: CheckState::Problem,
+                    detail: "This device is offline. Messages wait in your outbox and send when you're back.".into(),
+                    fix: None,
+                }
+            };
+            let find = CheckItem {
+                id: "find".into(),
+                label: "Friends can find you".into(),
+                state: if net.published { CheckState::Ok } else { CheckState::Warning },
+                detail: if net.published {
+                    "Your address is published, so friends can find you from anywhere.".into()
+                } else {
+                    "Publishing your address. Friends on your Wi-Fi can already find you.".into()
+                },
                 fix: None,
             };
             Ok(vec![
@@ -479,18 +644,23 @@ impl Core {
                     detail: "Your keys are in this device's secure storage.".into(),
                     fix: None,
                 },
-                not_yet(
-                    "reach",
-                    "Friends can reach you",
-                    "Direct connections arrive in the next update. Messages wait in your outbox until then.",
-                ),
-                not_yet("calls", "Calls work", "Calls arrive in a later update."),
+                reach,
+                find,
+                CheckItem {
+                    id: "calls".into(),
+                    label: "Calls work".into(),
+                    state: CheckState::NotYet,
+                    detail: "Calls arrive in a later update.".into(),
+                    fix: None,
+                },
                 if settings.personal_node {
-                    not_yet(
-                        "node",
-                        "Personal node is online",
-                        "Running a personal node on this PC arrives in a later update.",
-                    )
+                    CheckItem {
+                        id: "node".into(),
+                        label: "Personal node is online".into(),
+                        state: CheckState::NotYet,
+                        detail: "Running a personal node on this PC arrives in a later update.".into(),
+                        fix: None,
+                    }
                 } else {
                     CheckItem {
                         id: "node".into(),
@@ -526,7 +696,6 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
 mod tests {
     use super::*;
     use secrets::MemorySecrets;
-    use std::sync::Arc;
 
     /// Lets a test reopen a Core with the same secrets, like an app restart.
     #[derive(Clone, Default)]
@@ -559,16 +728,18 @@ mod tests {
         assert!(!acct.profile.recovery_saved);
         assert!(matches!(core.create_account("x", "#fff"), Err(Error::AccountExists)));
         core.confirm_recovery_saved().unwrap();
+        let cert = core.device_certificate().unwrap();
         drop(core);
 
         let again = Core::open(dir.path(), Box::new(secrets)).unwrap();
         let p = again.state().unwrap().profile.unwrap();
         assert_eq!(p.identity_id, acct.profile.identity_id);
         assert!(p.recovery_saved);
+        assert_eq!(again.device_certificate().unwrap(), cert, "certificate is stable");
     }
 
     #[test]
-    fn add_friend_and_send() {
+    fn add_friend_and_queue_a_message() {
         let (a_dir, b_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, _) = core(a_dir.path());
         let (b, _) = core(b_dir.path());
@@ -580,6 +751,7 @@ mod tests {
         let chat_b = b.add_friend(&a.friend_link().unwrap()).unwrap();
         assert_eq!(chat_a.id, chat_b.id, "both sides agree on the DM id");
         assert_eq!(chat_a.title, "Thando");
+        assert!(!chat_a.ready, "no encryption until Thando's device answers");
         assert_eq!(
             chat_a.members[0].safety_code,
             chat_b.members[0].safety_code,
