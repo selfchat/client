@@ -7,7 +7,7 @@
     "dev:browser": "pnpm --filter @selfchat/app dev",
     "build": "tauri build",
     "tauri": "tauri",
-    "bindings": "cargo run -p selfchat-app --bin export-bindings",
+    "bindings": "cargo run -p selfchat-app --features export-bindings --bin export-bindings",
     "typecheck": "pnpm -r typecheck",
     "test": "cargo test --workspace",
     "release": "node scripts/release.mjs"
