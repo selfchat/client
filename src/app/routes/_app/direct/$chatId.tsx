@@ -1,9 +1,13 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { File, Lock, LogOut, PanelRight, Pencil, Phone, Pin, ShieldCheck, UserMinus, UserPlus, Video } from "lucide-react";
-import { Avatar, Button, Composer, Input, MessageItem, Pane, PaneHeader, Spinner, TypingLine } from "@selfchat/ui";
+import { CornerUpLeft, File, FileText, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, ShieldCheck, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, TypingLine, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
-import { api, errorMessage, type ChatSummary, type Contact, type Message } from "../../../core/api";
+import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
+import { ForwardDialog } from "../../../components/forward-dialog";
+import { api, errorMessage, type ChatSummary, type Contact, type Message, type OutgoingFile } from "../../../core/api";
+import { addLinkPreview } from "../../../lib/link-preview";
+import { formatSize, imageSize } from "../../../lib/images";
 import {
   useAppState,
   useChats,
@@ -16,7 +20,7 @@ import {
   useTyping,
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
-import { clockTime, dayLabel, isSameDay, longDate } from "../../../lib/format";
+import { dayLabel, isSameDay, longDate } from "../../../lib/format";
 import { ChatAvatar } from "../direct";
 
 export const Route = createFileRoute("/_app/direct/$chatId")({
@@ -60,10 +64,88 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const composer = useRef<HTMLTextAreaElement>(null);
   const group = chat.kind === "group";
   const name = group ? chat.title : (chat.members[0]?.name ?? chat.title);
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [forwarding, setForwarding] = useState<Message | null>(null);
+  const [files, setFiles] = useState<Pending[]>([]);
+  const [dragging, setDragging] = useState(false);
+
+  const people = useMemo(() => {
+    const map = new Map<string, Person>(chat.members.map((m) => [m.identityId, m]));
+    if (profile) map.set(profile.identityId, profile);
+    return map;
+  }, [chat.members, profile]);
+  const mentionable: Mentionable[] = chat.members.map((m) => ({ id: m.identityId, name: m.name, color: m.color, avatar: m.avatar }));
 
   useEffect(() => {
     composer.current?.focus();
+    setReplyTo(null);
+    setEditing(null);
+    setFiles([]);
   }, [chat.id]);
+
+  // Files dropped anywhere on the window go to this chat.
+  useEffect(
+    () =>
+      api.onFileDrop((e) => {
+        if (e.type === "over") setDragging(true);
+        else if (e.type === "leave") setDragging(false);
+        else if (e.type === "drop") {
+          setDragging(false);
+          addFiles(e.paths.map((path) => ({ file: { path, data: null, name: null, mime: null, width: null, height: null }, label: path.split(/[\\/]/).pop() ?? path })));
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [chat.id],
+  );
+
+  const addFiles = (more: Pending[]) => setFiles((f) => [...f, ...more].slice(0, 10));
+
+  const pasted = async (list: File[]) => {
+    const items = await Promise.all(
+      list.map(async (f): Promise<Pending | null> => {
+        if (f.size > 100 * 1024 * 1024) return null;
+        const data = await toBase64(f);
+        const { width, height } = f.type.startsWith("image/") ? await imageSize(f) : { width: null, height: null };
+        const name = f.name && f.name !== "image.png" ? f.name : `Pasted ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.${f.type.split("/")[1] ?? "png"}`;
+        return {
+          file: { path: null, data, name, mime: f.type || null, width, height },
+          label: name,
+          preview: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined,
+          size: f.size,
+        };
+      }),
+    );
+    addFiles(items.filter((i): i is Pending => !!i));
+  };
+
+  const submit = (text: string) => {
+    const options = {
+      replyTo: replyTo?.id ?? null,
+      mentions: mentionsIn(text, people),
+      files: files.map((f) => f.file),
+    };
+    send.mutate(
+      { body: text, options },
+      { onSuccess: (m) => void addLinkPreview(m) },
+    );
+    setReplyTo(null);
+    files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+    setFiles([]);
+  };
+
+  const editLast = () => {
+    const last = [...(messages.data ?? [])].reverse().find((m) => m.mine && !m.id.startsWith("local-") && m.body);
+    if (last) setEditing(last.id);
+  };
+
+  const jump = (id: string) => {
+    const el = document.getElementById(`msg-${id}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("bg-volt-soft");
+    setTimeout(() => el.classList.remove("bg-volt-soft"), 1200);
+  };
 
   // Reading a chat clears its unread count and tells the others.
   useEffect(() => {
@@ -86,7 +168,15 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const waiting = messages.data?.some((m) => m.mine && m.status === "waiting");
 
   return (
-    <Pane className="min-w-0 flex-1">
+    <Pane className="relative min-w-0 flex-1">
+      {dragging && !chat.left && (
+        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-volt bg-ground/85 text-center">
+          <Upload className="size-8 text-volt-text" />
+          <p className="font-display text-xl font-semibold">Drop to send to {name}</p>
+          <p className="text-[13px] text-muted">Up to 10 files, 100 MB each. Encrypted on the way.</p>
+        </div>
+      )}
+      <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <PaneHeader>
         <ChatAvatar chat={chat} size="sm" />
         <div className="min-w-0 flex-1">
@@ -116,7 +206,21 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
       <div ref={scroller} className="flex-1 overflow-y-auto py-3">
         <ChatStart chat={chat} name={name} />
-        {messages.data && profile && <MessageList messages={messages.data} me={profile} chat={chat} />}
+        {messages.data && profile && (
+          <MessageList
+            messages={messages.data}
+            me={profile.identityId}
+            people={people}
+            editing={editing}
+            onEdit={(id, on) => setEditing(on ? id : null)}
+            onReply={(m) => {
+              setReplyTo(m);
+              composer.current?.focus();
+            }}
+            onForward={setForwarding}
+            onJump={jump}
+          />
+        )}
       </div>
 
       <TypingLine names={typing} />
@@ -128,9 +232,80 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         <Composer
           ref={composer}
           placeholder={`Message ${name}`}
-          onSend={(body) => send.mutate({ body })}
+          onSend={submit}
+          canSendEmpty={files.length > 0}
+          people={mentionable}
+          onPasteFiles={(f) => void pasted(f)}
+          onEditLast={editLast}
+          onEscape={() => setReplyTo(null)}
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
           tools={(insert) => <EmojiButton onPick={insert} />}
+          leading={
+            <button
+              type="button"
+              aria-label="Attach files"
+              data-tooltip="Attach files"
+              onClick={async () => {
+                const paths = await api.pickFiles();
+                addFiles(paths.map((path) => ({ file: { path, data: null, name: null, mime: null, width: null, height: null }, label: path.split(/[\\/]/).pop() ?? path })));
+              }}
+              className="flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
+            >
+              <Paperclip className="size-4" />
+            </button>
+          }
+          above={
+            (replyTo || files.length > 0) && (
+              <div className="border-b border-line">
+                {replyTo && (
+                  <div className="flex items-center gap-2 px-3 py-1.5 text-[12.5px] text-muted">
+                    <CornerUpLeft className="size-3.5 shrink-0 -scale-x-100" />
+                    <span className="truncate">
+                      Replying to <span className="font-medium text-fg">{replyTo.mine ? "yourself" : (people.get(replyTo.authorId)?.name ?? "Someone")}</span>
+                      {replyTo.body && <span className="text-faint"> — {replyTo.body.slice(0, 80)}</span>}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Stop replying"
+                      data-tooltip="Stop replying (Esc)"
+                      onClick={() => setReplyTo(null)}
+                      className="ml-auto rounded-md p-0.5 text-faint hover:bg-hover hover:text-fg"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                )}
+                {files.length > 0 && (
+                  <div className="flex gap-2 overflow-x-auto px-3 py-2">
+                    {files.map((f, i) => (
+                      <div key={i} className="group relative flex h-16 w-44 shrink-0 items-center gap-2 rounded-xl border border-line bg-surface-2 p-2">
+                        {f.preview ? (
+                          <img src={f.preview} alt="" className="size-12 rounded-lg object-cover" />
+                        ) : (
+                          <FileText className="size-8 shrink-0 text-faint" />
+                        )}
+                        <div className="min-w-0 text-[12px]">
+                          <div className="truncate text-fg" data-tooltip={f.label}>
+                            {f.label}
+                          </div>
+                          {f.size !== undefined && <div className="text-faint">{formatSize(f.size)}</div>}
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${f.label}`}
+                          data-tooltip="Remove"
+                          onClick={() => setFiles((all) => all.filter((_, j) => j !== i))}
+                          className="absolute -top-1.5 -right-1.5 hidden rounded-full border border-line bg-surface p-0.5 text-faint group-hover:block hover:text-danger"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          }
           footer={
             send.error ? (
               <span className="text-danger">{errorMessage(send.error)}</span>
@@ -166,13 +341,22 @@ function ChatStart({ chat, name }: { chat: ChatSummary; name: string }) {
 function MessageList({
   messages,
   me,
-  chat,
+  people,
+  editing,
+  onEdit,
+  onReply,
+  onForward,
+  onJump,
 }: {
   messages: Message[];
-  me: { name: string; color: string; avatar?: string | null };
-  chat: ChatSummary;
+  me: string;
+  people: Map<string, Person>;
+  editing: string | null;
+  onEdit: (id: string, on: boolean) => void;
+  onReply: (m: Message) => void;
+  onForward: (m: Message) => void;
+  onJump: (id: string) => void;
 }) {
-  const people = new Map(chat.members.map((m) => [m.identityId, m]));
   return (
     <>
       {messages.map((m, i) => {
@@ -180,7 +364,7 @@ function MessageList({
         const newDay = !prev || !isSameDay(prev.sentAt, m.sentAt);
         const continued =
           !newDay && prev?.authorId === m.authorId && prev.mine === m.mine && m.sentAt - prev.sentAt < GROUP_MS;
-        const author = m.mine ? me : (people.get(m.authorId) ?? { name: "Someone", color: "#6c7168", avatar: null });
+        const author = people.get(m.mine ? me : m.authorId) ?? { name: "Someone", color: "#6c7168", avatar: null };
         // Only the last of your messages in a run shows its status.
         const next = messages[i + 1];
         const showStatus = m.mine && (!next || !next.mine || next.status !== m.status);
@@ -193,20 +377,41 @@ function MessageList({
                 <span className="h-px flex-1 bg-line" />
               </div>
             )}
-            <MessageItem
-              author={author.name}
-              color={author.color}
-              avatar={author.avatar}
-              time={clockTime(m.sentAt)}
-              body={m.body}
+            <ChatMessage
+              m={m}
+              author={author}
+              me={me}
+              people={people}
               continued={continued}
-              status={showStatus ? m.status : undefined}
+              showStatus={showStatus}
+              editing={editing === m.id}
+              onEdit={(on) => onEdit(m.id, on)}
+              onReply={() => onReply(m)}
+              onForward={() => onForward(m)}
+              onJump={onJump}
             />
           </Fragment>
         );
       })}
     </>
   );
+}
+
+/** A file waiting to be sent. */
+interface Pending {
+  file: OutgoingFile;
+  label: string;
+  preview?: string;
+  size?: number;
+}
+
+function toBase64(f: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",", 2)[1] ?? "");
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(f);
+  });
 }
 
 function PersonInspector({ contact }: { contact: Contact }) {
@@ -220,7 +425,7 @@ function PersonInspector({ contact }: { contact: Contact }) {
       <div className="flex-1 overflow-y-auto">
         <SafetyCode contact={contact} />
         <InspectorSection icon={<Pin />} title="Pinned" empty="Nothing pinned yet" />
-        <InspectorSection icon={<File />} title="Files" empty="Photos, videos and files arrive in a later update" />
+        <FilesSection chatId={useInspectedChat(contact)} />
       </div>
     </Pane>
   );
@@ -325,8 +530,55 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
           ))}
         </section>
         <InspectorSection icon={<Pin />} title="Pinned" empty="Nothing pinned yet" />
+        <FilesSection chatId={chat.id} />
       </div>
     </Pane>
+  );
+}
+
+/** The chat a friend's details panel belongs to. */
+function useInspectedChat(contact: Contact) {
+  return Route.useParams().chatId ?? contact.identityId;
+}
+
+/** Recent files in the chat; click one to see the message it came in. */
+function FilesSection({ chatId }: { chatId: string }) {
+  const messages = useMessages(chatId).data ?? [];
+  const files = messages
+    .flatMap((m) => m.attachments.filter((a) => !a.id.startsWith("local-")).map((a) => ({ m, a })))
+    .reverse()
+    .slice(0, 8);
+  return (
+    <section className="border-b border-line px-5 py-4">
+      <h4 className="flex items-center gap-1.5 text-[13px] font-medium [&_svg]:size-4 [&_svg]:text-faint">
+        <File /> Files
+      </h4>
+      {files.length === 0 ? (
+        <p className="mt-1.5 text-[12.5px] text-faint">Pictures, videos and files in this chat show up here.</p>
+      ) : (
+        <ul className="mt-2 flex flex-col gap-0.5">
+          {files.map(({ m, a }) => (
+            <li key={`${m.id}${a.id}`}>
+              <button
+                type="button"
+                onClick={() => document.getElementById(`msg-${m.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-hover"
+              >
+                {a.ready && a.mime.startsWith("image/") ? (
+                  <img src={api.attachmentUrl(m.id, a.id)} alt="" className="size-8 shrink-0 rounded-md object-cover" />
+                ) : (
+                  <FileText className="size-8 shrink-0 p-1 text-faint" />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] text-fg">{a.name}</span>
+                  <span className="block text-[11.5px] text-faint">{formatSize(a.size)}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

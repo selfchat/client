@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Paperclip } from "lucide-react";
+import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal } from "lucide-react";
 import { Avatar } from "./avatar";
 import { EmojiText, isEmojiOnly } from "./emoji-text";
 import { cn } from "./cn";
@@ -202,7 +202,24 @@ const TYPING_EVERY_MS = 3000;
 /** Counts as stopped after this long without a key. */
 const TYPING_IDLE_MS = 4000;
 
-/** Enter sends, Shift+Enter adds a line. */
+/** Someone you can @-mention. */
+export interface Mentionable {
+  id: string;
+  name: string;
+  color: string;
+  avatar?: string | null;
+}
+
+/** The "@query" just before the cursor, if any. */
+function mentionQuery(text: string, cursor: number): { start: number; query: string } | null {
+  const m = /(^|\s)@([^\s@]{0,30})$/u.exec(text.slice(0, cursor));
+  return m ? { start: cursor - m[2]!.length - 1, query: m[2]! } : null;
+}
+
+/**
+ * Enter sends, Shift+Enter adds a line. Typing @ suggests people to
+ * mention; Up on an empty box edits your last message.
+ */
 export const Composer = forwardRef<
   HTMLTextAreaElement,
   {
@@ -210,126 +227,221 @@ export const Composer = forwardRef<
     onSend: (text: string) => void;
     disabled?: boolean;
     footer?: ReactNode;
+    /** Shown inside the box, above the text: replying to, files to send. */
+    above?: ReactNode;
+    /** Send is allowed with no text (e.g. files are attached). */
+    canSendEmpty?: boolean;
     /** Called when you start and stop typing. */
     onTyping?: (typing: boolean) => void;
     /** Extra buttons next to Send, given a way to insert text at the cursor. */
     tools?: (insert: (text: string) => void) => ReactNode;
+    /** The button on the left (attach). */
+    leading?: ReactNode;
+    /** People to suggest after @. */
+    people?: Mentionable[];
+    /** Pictures or files pasted into the box. */
+    onPasteFiles?: (files: File[]) => void;
+    /** Up arrow in an empty box. */
+    onEditLast?: () => void;
+    /** Escape in the box (e.g. stop replying). */
+    onEscape?: () => void;
   }
->(({ placeholder, onSend, disabled, footer, onTyping, tools }, ref) => {
-  const [text, setText] = useState("");
-  const inner = useRef<HTMLTextAreaElement | null>(null);
-  const typing = useRef({ active: false, sentAt: 0, idle: 0 as ReturnType<typeof setTimeout> | 0 });
-  const onTypingRef = useRef(onTyping);
-  onTypingRef.current = onTyping;
+>(
+  (
+    { placeholder, onSend, disabled, footer, above, canSendEmpty, onTyping, tools, leading, people, onPasteFiles, onEditLast, onEscape },
+    ref,
+  ) => {
+    const [text, setText] = useState("");
+    const [cursor, setCursor] = useState(0);
+    const [pick, setPick] = useState(0);
+    const [dismissed, setDismissed] = useState<number | null>(null);
+    const inner = useRef<HTMLTextAreaElement | null>(null);
+    const typing = useRef({ active: false, sentAt: 0, idle: 0 as ReturnType<typeof setTimeout> | 0 });
+    const onTypingRef = useRef(onTyping);
+    onTypingRef.current = onTyping;
 
-  const stopTyping = () => {
-    const t = typing.current;
-    if (t.idle) clearTimeout(t.idle);
-    t.idle = 0;
-    if (t.active) {
-      t.active = false;
-      t.sentAt = 0;
-      onTypingRef.current?.(false);
-    }
-  };
+    const stopTyping = () => {
+      const t = typing.current;
+      if (t.idle) clearTimeout(t.idle);
+      t.idle = 0;
+      if (t.active) {
+        t.active = false;
+        t.sentAt = 0;
+        onTypingRef.current?.(false);
+      }
+    };
 
-  const noteTyping = (value: string) => {
-    if (!onTypingRef.current) return;
-    if (!value.trim()) return stopTyping();
-    const t = typing.current;
-    const now = Date.now();
-    if (!t.active || now - t.sentAt > TYPING_EVERY_MS) {
-      t.active = true;
-      t.sentAt = now;
-      onTypingRef.current(true);
-    }
-    if (t.idle) clearTimeout(t.idle);
-    t.idle = setTimeout(stopTyping, TYPING_IDLE_MS);
-  };
+    const noteTyping = (value: string) => {
+      if (!onTypingRef.current) return;
+      if (!value.trim()) return stopTyping();
+      const t = typing.current;
+      const now = Date.now();
+      if (!t.active || now - t.sentAt > TYPING_EVERY_MS) {
+        t.active = true;
+        t.sentAt = now;
+        onTypingRef.current(true);
+      }
+      if (t.idle) clearTimeout(t.idle);
+      t.idle = setTimeout(stopTyping, TYPING_IDLE_MS);
+    };
 
-  // Stop when leaving the chat.
-  useEffect(() => stopTyping, []);
+    // Stop when leaving the chat.
+    useEffect(() => stopTyping, []);
 
-  const insert = (piece: string) => {
-    const el = inner.current;
-    const start = el?.selectionStart ?? text.length;
-    const end = el?.selectionEnd ?? text.length;
-    const next = text.slice(0, start) + piece + text.slice(end);
-    setText(next);
-    noteTyping(next);
-    requestAnimationFrame(() => {
+    useLayoutEffect(() => {
+      const el = inner.current;
       if (!el) return;
-      el.focus();
-      el.selectionStart = el.selectionEnd = start + piece.length;
-    });
-  };
+      el.style.height = "0px";
+      el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    }, [text]);
 
-  useLayoutEffect(() => {
-    const el = inner.current;
-    if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [text]);
+    const replaceRange = (start: number, end: number, piece: string) => {
+      const el = inner.current;
+      const next = text.slice(0, start) + piece + text.slice(end);
+      setText(next);
+      noteTyping(next);
+      const at = start + piece.length;
+      setCursor(at);
+      requestAnimationFrame(() => {
+        if (!el) return;
+        el.focus();
+        el.selectionStart = el.selectionEnd = at;
+      });
+    };
 
-  const send = () => {
-    const t = text.trim();
-    if (!t || disabled) return;
-    onSend(t);
-    setText("");
-    stopTyping();
-  };
+    const insert = (piece: string) => {
+      const el = inner.current;
+      replaceRange(el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length, piece);
+    };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      send();
-    }
-  };
+    // @mention suggestions.
+    const mq = people?.length ? mentionQuery(text, cursor) : null;
+    const q = mq?.query.toLowerCase() ?? "";
+    const matches =
+      mq && dismissed !== mq.start
+        ? people!
+            .filter((p) => p.name.toLowerCase().includes(q))
+            .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
+            .slice(0, 6)
+        : [];
+    const choose = (p: Mentionable) => {
+      if (!mq) return;
+      replaceRange(mq.start, cursor, `@${p.name} `);
+      setPick(0);
+    };
 
-  return (
-    <div className="px-4 pb-4">
-      <div className="flex items-end gap-2 rounded-[14px] border border-line bg-surface px-2 py-1.5 focus-within:border-line-strong">
-        <button
-          type="button"
-          aria-label="Attach a photo, video or file"
-          data-tooltip="Photos and files arrive in a later update"
-          disabled
-          className="flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg disabled:opacity-40"
-        >
-          <Paperclip className="size-4" />
-        </button>
-        <textarea
-          ref={(el) => {
-            inner.current = el;
-            if (typeof ref === "function") ref(el);
-            else if (ref) ref.current = el;
-          }}
-          rows={1}
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            noteTyping(e.target.value);
-          }}
-          onBlur={stopTyping}
-          onKeyDown={onKeyDown}
-          placeholder={placeholder}
-          disabled={disabled}
-          className="max-h-[200px] min-h-8 flex-1 resize-none bg-transparent py-1.5 leading-normal text-fg outline-none placeholder:text-faint"
-        />
-        {tools?.(insert)}
-        <button
-          type="button"
-          aria-label="Send"
-          data-tooltip="Send (Enter)"
-          onClick={send}
-          disabled={!text.trim() || disabled}
-          className="flex size-8 items-center justify-center rounded-lg bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
-        >
-          <SendHorizontal className="size-4" />
-        </button>
+    const send = () => {
+      const t = text.trim();
+      if ((!t && !canSendEmpty) || disabled) return;
+      onSend(t);
+      setText("");
+      setCursor(0);
+      stopTyping();
+    };
+
+    const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (matches.length > 0) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          setPick((i) => (i + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+          return;
+        }
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          choose(matches[Math.min(pick, matches.length - 1)]!);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setDismissed(mq!.start);
+          return;
+        }
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        send();
+      } else if (e.key === "ArrowUp" && !text && onEditLast) {
+        e.preventDefault();
+        onEditLast();
+      } else if (e.key === "Escape" && onEscape) {
+        onEscape();
+      }
+    };
+
+    return (
+      <div className="relative px-4 pb-4">
+        {matches.length > 0 && (
+          <div
+            role="listbox"
+            aria-label="People to mention"
+            className="absolute right-4 bottom-full left-4 z-30 mb-1 rounded-xl border border-line bg-surface p-1 shadow-pane"
+          >
+            <div className="px-2 pt-1 pb-1.5 text-[11.5px] text-faint">Mention</div>
+            {matches.map((p, i) => (
+              <button
+                key={p.id}
+                type="button"
+                role="option"
+                aria-selected={i === pick}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => choose(p)}
+                onMouseEnter={() => setPick(i)}
+                className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left", i === pick && "bg-hover")}
+              >
+                <Avatar name={p.name} color={p.color} src={p.avatar} size="xs" />
+                <span className="text-[13.5px] text-fg">{p.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="rounded-[14px] border border-line bg-surface focus-within:border-line-strong">
+          {above}
+          <div className="flex items-end gap-2 px-2 py-1.5">
+            {leading}
+            <textarea
+              ref={(el) => {
+                inner.current = el;
+                if (typeof ref === "function") ref(el);
+                else if (ref) ref.current = el;
+              }}
+              rows={1}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setCursor(e.target.selectionStart);
+                setPick(0);
+                noteTyping(e.target.value);
+              }}
+              onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
+              onKeyDown={onKeyDown}
+              onBlur={stopTyping}
+              onPaste={(e) => {
+                const files = Array.from(e.clipboardData.files);
+                if (files.length && onPasteFiles) {
+                  e.preventDefault();
+                  onPasteFiles(files);
+                }
+              }}
+              placeholder={placeholder}
+              disabled={disabled}
+              className="max-h-[200px] min-h-8 flex-1 resize-none bg-transparent py-1.5 leading-normal text-fg outline-none placeholder:text-faint"
+            />
+            {tools?.(insert)}
+            <button
+              type="button"
+              aria-label="Send"
+              data-tooltip="Send (Enter)"
+              onClick={send}
+              disabled={(!text.trim() && !canSendEmpty) || disabled}
+              className="flex size-8 items-center justify-center rounded-lg bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
+            >
+              <SendHorizontal className="size-4" />
+            </button>
+          </div>
+        </div>
+        {footer && <div className="mt-1.5 px-1 text-[12px] text-faint">{footer}</div>}
       </div>
-      {footer && <div className="mt-1.5 px-1 text-[12px] text-faint">{footer}</div>}
-    </div>
-  );
-});
+    );
+  },
+);
 Composer.displayName = "Composer";
