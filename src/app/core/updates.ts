@@ -3,9 +3,13 @@
  *
  * - When the app opens, it checks first. If there's an update, it installs
  *   it behind an "Updating selfchat" screen and opens on the new version.
- * - While you use it, it checks every 30 minutes and downloads updates in
- *   the background. When one is ready, "Restart to update" appears in the
- *   titlebar; nothing restarts until you click it.
+ * - While you use it, it checks every 30 minutes, then downloads and
+ *   installs updates in the background with no installer window. When one
+ *   is ready, "Restart to update" appears in the titlebar; nothing
+ *   restarts until you click it.
+ * - macOS and Linux install while the app runs, so restarting just opens
+ *   the new version. Windows can't replace a running app, so the silent
+ *   installer runs during the restart and reopens the app.
  *
  * Every update is signed; the app checks the signature against the key
  * built into it before installing.
@@ -39,6 +43,11 @@ interface UpdateState {
 }
 
 let pending: Update | null = null;
+/** Already installed, waiting for a restart (macOS and Linux). */
+let installed = false;
+
+/** Windows has to install during the restart; the others install right away. */
+const INSTALL_ON_RESTART = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 
 export const useUpdates = create<UpdateState>((set, get) => ({
   version: null,
@@ -80,6 +89,11 @@ export const useUpdates = create<UpdateState>((set, get) => ({
         }
       });
       pending = update;
+      // Install now, quietly, so the restart is just a restart.
+      if (!INSTALL_ON_RESTART && !atLaunch) {
+        await update.install();
+        installed = true;
+      }
       set({ phase: "ready", progress: 1 });
       // Found when the app opened: install now, before it's in use.
       if (atLaunch) await get().installNow();
@@ -92,8 +106,8 @@ export const useUpdates = create<UpdateState>((set, get) => ({
     if (!pending || get().phase !== "ready") return;
     set({ phase: "installing" });
     try {
-      // On Windows this closes the app, runs the installer and reopens it.
-      await pending.install();
+      // On Windows this closes the app, installs silently and reopens it.
+      if (!installed) await pending.install();
       // macOS and Linux continue here: start the new version.
       await relaunch();
     } catch (e) {
