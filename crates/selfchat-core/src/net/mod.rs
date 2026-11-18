@@ -55,6 +55,9 @@ const HELLO_EVERY: Duration = Duration::from_secs(2 * 60);
 /// How long friends trust a presence before treating us as offline.
 const PRESENCE_TTL_SECS: u32 = 6 * 60;
 /// How often to collect mail from your personal nodes.
+/// A friend whose device answered but who hasn't sent a status shows as
+/// Checking for at most this long.
+const CHECKING_FOR_AT_MOST: Duration = Duration::from_secs(15);
 /// Files fetched at once.
 const BLOB_PARALLEL: usize = 2;
 /// After failing to fetch a file from any device, wait this long.
@@ -119,6 +122,10 @@ pub struct Net {
     /// Addresses learned from friend links' relay hints.
     hints: MemoryLookup,
     link_board: Option<LinkBoard>,
+    /// A lock per device being dialled, so concurrent requests share a dial.
+    dialing: Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Devices this device has answered with its status this run.
+    answered: Mutex<HashSet<String>>,
     /// Files being fetched, and when to try a file again after failing.
     blobs: Mutex<(HashSet<String>, HashMap<String, i64>)>,
 }
@@ -208,6 +215,8 @@ impl Net {
             me: Mutex::new(Weak::new()),
             hints,
             link_board: cfg.link_board.clone(),
+            dialing: Mutex::new(HashMap::new()),
+            answered: Mutex::new(HashSet::new()),
             blobs: Mutex::new((HashSet::new(), HashMap::new())),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
@@ -281,11 +290,19 @@ impl Net {
     // Outgoing ---------------------------------------------------------------
 
     async fn connection(&self, id: EndpointId, connect_timeout: Duration) -> Result<Connection> {
-        let cached = self.conns.lock().expect("conns lock").get(&id).cloned();
-        if let Some(c) = cached {
-            if c.close_reason().is_none() {
-                return Ok(c);
-            }
+        let live = |n: &Self| {
+            n.conns.lock().expect("conns lock").get(&id).filter(|c| c.close_reason().is_none()).cloned()
+        };
+        if let Some(c) = live(self) {
+            return Ok(c);
+        }
+        // One dial per device at a time: requests that arrive together (a
+        // status update and a key package request for a new friend) share
+        // it, instead of racing two connections and losing one.
+        let gate = self.dialing.lock().expect("dialing lock").entry(id).or_default().clone();
+        let _turn = gate.lock().await;
+        if let Some(c) = live(self) {
+            return Ok(c);
         }
         let conn = tokio::time::timeout(connect_timeout, self.endpoint.connect(id, dm::ALPN))
             .await
@@ -492,7 +509,7 @@ impl Net {
             crate::Presence::Online => dm::PresenceState::Online,
             crate::Presence::Away => dm::PresenceState::Away,
             crate::Presence::Busy => dm::PresenceState::Busy,
-            crate::Presence::Offline => dm::PresenceState::Offline,
+            crate::Presence::Offline | crate::Presence::Checking => dm::PresenceState::Offline,
         };
         let from = self.core.net_identity().ok()?.cert;
         Some(Request::Presence { from, presence: dm::Presence { state, ttl: PRESENCE_TTL_SECS } })
@@ -500,7 +517,11 @@ impl Net {
 
     /// Sends a presence to every friend's devices, in parallel.
     async fn broadcast_presence(self: &Arc<Self>, presence: crate::Presence) {
-        let Some(req) = self.presence_request(presence) else { return };
+        let friends = self.core.contact_identities().unwrap_or_default();
+        let Some(req) = self.presence_request(presence) else {
+            self.core.mark_checked(friends);
+            return;
+        };
         let sends: Vec<_> = self
             .core
             .contact_devices()
@@ -510,16 +531,51 @@ impl Net {
                 let n = self.clone();
                 let req = req.clone();
                 tokio::spawn(async move {
-                    if n.request_within(&d, &req, QUICK_CONNECT_TIMEOUT).await.is_ok() {
+                    let ok = n.request_within(&d, &req, QUICK_CONNECT_TIMEOUT).await.is_ok();
+                    if ok {
                         n.core.device_seen(&d);
                         n.wake();
                     }
+                    (d, ok)
                 })
             })
             .collect();
+        let mut answered = HashSet::new();
         for t in sends {
-            let _ = t.await;
+            if let Ok((d, true)) = t.await {
+                if let Ok(Some(identity)) = self.core.identity_of_device(&d) {
+                    answered.insert(identity);
+                }
+            }
         }
+        // Friends whose devices didn't answer are offline. Those that did
+        // send their own status back within moments; if one doesn't (an
+        // older app), stop showing Checking after a while anyway.
+        let (up, down): (Vec<String>, Vec<String>) = friends.into_iter().partition(|f| answered.contains(f));
+        self.core.mark_checked(down);
+        if !up.is_empty() {
+            let core = self.core.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(CHECKING_FOR_AT_MOST).await;
+                core.mark_checked(up);
+            });
+        }
+    }
+
+    /// Sends this device's status to one device that just sent theirs, once
+    /// per run, so a friend who restarted sees you without waiting for the
+    /// next round.
+    fn answer_presence(self: &Arc<Self>, device: &str) {
+        if !self.answered.lock().expect("answered lock").insert(device.to_owned()) {
+            return;
+        }
+        let presence = self.core.my_presence();
+        let Some(req) = self.presence_request(presence) else { return };
+        let n = self.clone();
+        let device = device.to_owned();
+        tokio::spawn(async move {
+            let _ = n.request_within(&device, &req, QUICK_CONNECT_TIMEOUT).await;
+        });
     }
 
     // Files --------------------------------------------------------------------
@@ -713,7 +769,7 @@ impl Net {
                     tracing::debug!(%device, ?other, "no key package yet");
                     let mut b = self.kp_backoff.lock().expect("backoff lock");
                     let fails = b.get(device).map_or(0, |(f, _)| *f) + 1;
-                    let wait = (5_000i64 << fails.min(6)).min(5 * 60 * 1000);
+                    let wait = (2_500i64 << fails.min(7)).min(5 * 60 * 1000);
                     b.insert(device.clone(), (fails, now_ms() + wait));
                 }
             }
@@ -821,6 +877,9 @@ impl Net {
             tokio::spawn(async move {
                 let response = match read_frame(&mut recv).await.and_then(|b| Ok(dm::decode_frame_body::<Request>(&b)?)) {
                     Ok(req) => {
+                        if matches!(req, Request::Presence { .. }) {
+                            n.answer_presence(&remote);
+                        }
                         let core = n.core.clone();
                         tokio::task::spawn_blocking(move || core.handle_request(&remote, req))
                             .await

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -146,6 +146,11 @@ CREATE TABLE reactions (
     PRIMARY KEY (message_id, identity, emoji)
 );
 ALTER TABLE contacts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// What members of a group may do (the owner is `chats.creator`).
+const MIGRATION_7: &str = r#"
+ALTER TABLE chats ADD COLUMN grants TEXT;
 "#;
 
 /// Columns for [`message_from_row`], in order.
@@ -298,6 +303,9 @@ impl Store {
         }
         if version < 6 {
             self.conn.execute_batch(MIGRATION_6)?;
+        }
+        if version < 7 {
+            self.conn.execute_batch(MIGRATION_7)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -815,6 +823,21 @@ impl Store {
             "UPDATE chats SET creator = COALESCE(creator, ?2) WHERE id = ?1",
             params![chat_id, creator],
         )?;
+        Ok(())
+    }
+
+    pub fn chat_grants(&self, chat_id: &str) -> Result<Vec<selfchat_proto::dm::Grant>> {
+        let json: Option<String> = self
+            .conn
+            .query_row("SELECT grants FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .flatten();
+        Ok(json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+    }
+
+    pub fn set_chat_grants(&self, chat_id: &str, grants: &[selfchat_proto::dm::Grant]) -> Result<()> {
+        self.conn
+            .execute("UPDATE chats SET grants = ?2 WHERE id = ?1", params![chat_id, json_list(grants)?])?;
         Ok(())
     }
 

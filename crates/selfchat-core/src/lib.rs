@@ -13,6 +13,7 @@
 pub mod backup;
 pub mod crypto;
 mod devices;
+mod groups;
 pub mod preview;
 mod rich;
 pub mod error;
@@ -112,6 +113,9 @@ pub struct Core {
     idle: Mutex<bool>,
     /// (chat, friend) → until when they count as typing.
     typing: Mutex<std::collections::HashMap<(String, String), i64>>,
+    /// Friends whose status is known: they told us, or their devices have
+    /// been tried. Everyone else shows as Checking.
+    checked: Mutex<std::collections::HashSet<String>>,
     /// Files being fetched now.
     fetching: Mutex<std::collections::HashSet<String>>,
     /// Large files you asked to download.
@@ -179,6 +183,7 @@ impl Core {
             presence: Mutex::new(std::collections::HashMap::new()),
             idle: Mutex::new(false),
             typing: Mutex::new(std::collections::HashMap::new()),
+            checked: Mutex::new(std::collections::HashSet::new()),
             fetching: Mutex::new(std::collections::HashSet::new()),
             wanted: Mutex::new(std::collections::HashSet::new()),
         };
@@ -548,8 +553,27 @@ impl Core {
             .unwrap_or_else(|p| p.into_inner())
             .get(&c.identity_id)
             .filter(|(_, until)| *until > now)
-            .map_or(Presence::Offline, |(p, _)| *p);
+            .map(|(p, _)| *p)
+            .unwrap_or_else(|| {
+                let known = self.checked.lock().unwrap_or_else(|p| p.into_inner()).contains(&c.identity_id);
+                if known {
+                    Presence::Offline
+                } else {
+                    Presence::Checking
+                }
+            });
         c
+    }
+
+    /// Marks friends' status as known (their devices have been tried).
+    pub(crate) fn mark_checked(&self, identities: impl IntoIterator<Item = String>) {
+        let changed = {
+            let mut c = self.checked.lock().unwrap_or_else(|p| p.into_inner());
+            identities.into_iter().fold(false, |acc, i| c.insert(i) || acc)
+        };
+        if changed {
+            self.emit(CoreEvent::Chats);
+        }
     }
 
     /// Records a friend's presence for `ttl_secs`.
@@ -597,6 +621,7 @@ impl Core {
     }
 
     pub(crate) fn set_presence(&self, identity: &str, presence: Presence, ttl_secs: u32) {
+        self.checked.lock().unwrap_or_else(|p| p.into_inner()).insert(identity.to_owned());
         let until = now_ms() + i64::from(ttl_secs.min(3600)) * 1000;
         let changed = self
             .presence
@@ -710,6 +735,9 @@ impl Core {
             unread: s.store.unread_count(&chat.id, &me)?,
             ready,
             left: s.store.chat_left_at(&chat.id)?.is_some(),
+            owner: if kind == ChatKind::Group { s.store.chat_creator(&chat.id)? } else { None },
+            grants: s.store.chat_grants(&chat.id)?.into_iter().map(Into::into).collect(),
+            rights: groups::rights(s, &chat.id, &me)?,
         })
     }
 

@@ -402,6 +402,17 @@ async removeFriend(identity: string) : Promise<Result<Contact[], CommandError>> 
 }
 },
 /**
+ * Changes what a member of a group may do. Only the owner can.
+ */
+async setGroupGrant(chatId: string, grant: GroupGrant) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_group_grant", { chatId, grant }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Names of the friends typing in a chat right now.
  */
 async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
@@ -446,7 +457,20 @@ ready: boolean;
 /**
  * You were removed from this group.
  */
-left: boolean }
+left: boolean; 
+/**
+ * Groups: who owns it (may do everything). None for chats with one
+ * person, and groups from before owners.
+ */
+owner: string | null; 
+/**
+ * Groups: what members other than the owner may do.
+ */
+grants: GroupGrant[]; 
+/**
+ * What you may do here.
+ */
+rights: GroupRights }
 /**
  * One line on the connection check screen.
  */
@@ -542,6 +566,22 @@ short: string;
  * second. For copying and the QR code.
  */
 full: string }
+/**
+ * What one member of a group may do besides talking.
+ */
+export type GroupGrant = { identity: string; addPeople: boolean; removePeople: boolean; 
+/**
+ * Change the group's name.
+ */
+editGroup: boolean }
+/**
+ * What you may do in a chat.
+ */
+export type GroupRights = { addPeople: boolean; removePeople: boolean; editGroup: boolean; 
+/**
+ * Change what others may do (the owner).
+ */
+manage: boolean }
 /**
  * What a link points to, before the picture is shrunk.
  */
@@ -648,7 +688,12 @@ online: boolean }
 /**
  * What you see next to a friend's name.
  */
-export type Presence = "online" | "away" | "busy" | "offline"
+export type Presence = "online" | "away" | "busy" | "offline" | 
+/**
+ * Not heard from yet since this app started (or since they were
+ * added); becomes Offline once their devices have been tried.
+ */
+"checking"
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.

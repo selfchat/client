@@ -5,7 +5,7 @@ use selfchat_core::net::{LinkListener, LinkState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
     AppState, ChatSummary, CheckItem, Contact, Core, DeviceInfo, FriendLinks, Message, NetworkStatus, NewAccount,
-    EmbedInfo, PersonalNode, Profile, SendOptions, Settings, UserStatus,
+    EmbedInfo, GroupGrant, PersonalNode, Profile, SendOptions, Settings, UserStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -437,4 +437,11 @@ pub async fn download_attachment(core: CoreState<'_>, attachment_id: String) -> 
 pub async fn remove_friend(core: CoreState<'_>, identity: String) -> R<Vec<Contact>> {
     core.remove_friend(&identity)?;
     Ok(core.contacts()?)
+}
+
+/// Changes what a member of a group may do. Only the owner can.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_group_grant(core: CoreState<'_>, chat_id: String, grant: GroupGrant) -> R<ChatSummary> {
+    Ok(core.set_group_grant(&chat_id, grant)?)
 }

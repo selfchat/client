@@ -83,6 +83,37 @@ pub struct ChatSummary {
     pub ready: bool,
     /// You were removed from this group.
     pub left: bool,
+    /// Groups: who owns it (may do everything). None for chats with one
+    /// person, and groups from before owners.
+    pub owner: Option<String>,
+    /// Groups: what members other than the owner may do.
+    pub grants: Vec<GroupGrant>,
+    /// What you may do here.
+    pub rights: GroupRights,
+}
+
+/// What one member of a group may do besides talking.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GroupGrant {
+    pub identity: String,
+    pub add_people: bool,
+    pub remove_people: bool,
+    /// Change the group's name.
+    pub edit_group: bool,
+}
+
+/// What you may do in a chat.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GroupRights {
+    pub add_people: bool,
+    pub remove_people: bool,
+    pub edit_group: bool,
+    /// Change what others may do (the owner).
+    pub manage: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -313,6 +344,9 @@ pub enum Presence {
     Busy,
     #[default]
     Offline,
+    /// Not heard from yet since this app started (or since they were
+    /// added); becomes Offline once their devices have been tried.
+    Checking,
 }
 
 impl Default for Settings {

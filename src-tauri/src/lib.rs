@@ -69,6 +69,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             save_attachment,
             download_attachment,
             remove_friend,
+            set_group_grant,
             typing_in,
         ])
         .typ::<CoreEvent>()

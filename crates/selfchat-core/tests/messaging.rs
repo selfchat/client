@@ -333,3 +333,68 @@ async fn replies_reactions_edits_files_and_forwards() {
     .await;
     let _ = thando_id;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_friends_show_checking_then_their_status() {
+    use selfchat_core::Presence;
+    let lookup = MemoryLookup::new();
+    let mut adam = Device::new("Adam");
+    let thando = Device::new("Thando"); // never goes online
+    let mut lindi = Device::new("Lindi");
+    adam.go_online(&lookup).await;
+    lindi.go_online(&lookup).await;
+    adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap();
+    adam.core.add_friend(&lindi.core.friend_link().unwrap().full).unwrap();
+    let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
+    let (thando_id, lindi_id) = (id(&thando), id(&lindi));
+    let presence = |who: &str| adam.core.contacts().unwrap().into_iter().find(|c| c.identity_id == who).unwrap().presence;
+    assert_eq!(presence(&thando_id), Presence::Checking);
+    eventually("an unreachable friend shows Offline", || presence(&thando_id) == Presence::Offline).await;
+    eventually("a reachable friend shows Online", || presence(&lindi_id) == Presence::Online).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn group_owner_and_permissions() {
+    use selfchat_core::GroupGrant;
+    let lookup = MemoryLookup::new();
+    let mut adam = Device::new("Adam");
+    let mut thando = Device::new("Thando");
+    let mut lindi = Device::new("Lindi");
+    for d in [&mut adam, &mut thando, &mut lindi] {
+        d.go_online(&lookup).await;
+    }
+    let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
+    let (adam_id, thando_id, lindi_id) = (id(&adam), id(&thando), id(&lindi));
+    adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap();
+    adam.core.add_friend(&lindi.core.friend_link().unwrap().full).unwrap();
+    thando.core.add_friend(&lindi.core.friend_link().unwrap().full).unwrap();
+    let group = adam.core.create_group_chat("Pals", &[thando_id.clone(), lindi_id.clone()]).unwrap().id;
+    adam.core.send_message(&group, "hi all").unwrap();
+    let chat = |d: &Device| d.chat(&group);
+    eventually("everyone is in the group", || chat(&thando).is_some_and(|c| c.ready) && chat(&lindi).is_some_and(|c| c.ready)).await;
+
+    // The owner may do everything; others may only talk.
+    let a = chat(&adam).unwrap();
+    assert_eq!(a.owner.as_deref(), Some(adam_id.as_str()));
+    assert!(a.rights.manage && a.rights.add_people);
+    let t = chat(&thando).unwrap();
+    assert_eq!(t.owner.as_deref(), Some(adam_id.as_str()));
+    assert!(!t.rights.add_people && !t.rights.remove_people && !t.rights.edit_group && !t.rights.manage);
+    assert!(thando.core.rename_group(&group, "Mine now").is_err());
+    assert!(thando.core.remove_from_group(&group, &lindi_id).is_err());
+    assert!(thando.core.set_group_grant(&group, GroupGrant { identity: lindi_id.clone(), add_people: true, remove_people: true, edit_group: true }).is_err());
+
+    // The owner lets Thando rename the group; everyone sees it.
+    adam.core
+        .set_group_grant(&group, GroupGrant { identity: thando_id.clone(), add_people: false, remove_people: false, edit_group: true })
+        .unwrap();
+    eventually("Thando may now rename", || chat(&thando).is_some_and(|c| c.rights.edit_group && !c.rights.add_people)).await;
+    eventually("Lindi knows too", || chat(&lindi).is_some_and(|c| c.grants.iter().any(|g| g.identity == thando_id && g.edit_group))).await;
+    thando.core.rename_group(&group, "Best pals").unwrap();
+    eventually("the rename reaches the others", || {
+        chat(&adam).is_some_and(|c| c.title == "Best pals") && chat(&lindi).is_some_and(|c| c.title == "Best pals")
+    })
+    .await;
+    // The owner can't be removed.
+    assert!(adam.core.remove_from_group(&group, &adam_id).is_err());
+}

@@ -137,7 +137,7 @@ impl Core {
         Ok(())
     }
 
-    fn chat_info(&self, s: &Session, chat_id: &str) -> Result<ChatInfo> {
+    pub(crate) fn chat_info(&self, s: &Session, chat_id: &str) -> Result<ChatInfo> {
         let chat = s.store.chats()?.into_iter().find(|c| c.id == chat_id).ok_or(Error::UnknownChat)?;
         let me = s.me();
         let profile = s.profile()?;
@@ -157,9 +157,12 @@ impl Core {
                 }
             })
             .collect::<Result<Vec<_>>>()?;
+        let group = chat.kind == "group";
         Ok(ChatInfo {
+            owner: if group { s.store.chat_creator(&chat.id)? } else { None },
+            grants: if group { s.store.chat_grants(&chat.id)? } else { Vec::new() },
             id: chat.id,
-            kind: if chat.kind == "group" { dm::ChatKind::Group } else { dm::ChatKind::Direct },
+            kind: if group { dm::ChatKind::Group } else { dm::ChatKind::Direct },
             title: chat.title,
             members,
         })
@@ -204,6 +207,7 @@ impl Core {
             if s.store.contact(identity)?.is_none() {
                 return Err(Error::UnknownContact);
             }
+            self.require(s, chat_id, |r| r.add_people, "Only the group's owner, or people they allow, can add people.")?;
             let me = s.me();
             s.store.ensure_chat(chat_id, ChatKind::Group, &[&me, identity], now_ms())?;
             s.store.add_pending(chat_id, identity)?;
@@ -217,7 +221,14 @@ impl Core {
     /// Removes someone from a group chat, on every device.
     pub fn remove_from_group(&self, chat_id: &str, identity: &str) -> Result<ChatSummary> {
         let summary = self.with(|s| {
+            self.require(s, chat_id, |r| r.remove_people, "Only the group's owner, or people they allow, can remove people.")?;
+            if s.store.chat_creator(chat_id)?.as_deref() == Some(identity) {
+                return Err(Error::Protocol("The group's owner can't be removed.".into()));
+            }
             s.store.remove_chat_member(chat_id, identity)?;
+            let mut grants = s.store.chat_grants(chat_id)?;
+            grants.retain(|g| g.identity != identity);
+            s.store.set_chat_grants(chat_id, &grants)?;
             s.store.remove_pending(chat_id, identity)?;
             if let Some(g) = s.store.active_group(chat_id)? {
                 let everyone = self.other_devices(s, &g.group_id)?;
@@ -237,6 +248,7 @@ impl Core {
 
     pub fn rename_group(&self, chat_id: &str, title: &str) -> Result<ChatSummary> {
         let summary = self.with(|s| {
+            self.require(s, chat_id, |r| r.edit_group, "Only the group's owner, or people they allow, can rename it.")?;
             let title: String = title.trim().chars().take(MAX_TITLE_CHARS).collect();
             s.store.set_chat_title(chat_id, (!title.is_empty()).then_some(title.as_str()))?;
             let info = self.chat_info(s, chat_id)?;
@@ -771,11 +783,16 @@ impl Core {
         }
         // Your other device adding this one to a chat someone else started:
         // the chat's creator came with the link.
-        let creator = match s.store.chat_creator(&info.id)? {
-            Some(c) if from_me => c,
+        let creator = match (s.store.chat_creator(&info.id)?, &info.owner) {
+            (Some(c), _) if from_me => c,
+            // A group names its owner; whoever added you may be someone else.
+            (_, Some(owner)) if kind == ChatKind::Group && members.contains(owner) => owner.clone(),
             _ => from.identity.clone(),
         };
         s.store.set_chat_creator(&info.id, &creator)?;
+        if kind == ChatKind::Group && !from_me {
+            s.store.set_chat_grants(&info.id, &clean_grants(&info.grants, &members))?;
+        }
         s.store.set_chat_left(&info.id, None)?;
         s.store.set_awaiting_welcome(&info.id, None)?;
 
@@ -816,7 +833,10 @@ impl Core {
     /// Processes one MLS message. Returns false if it must wait.
     fn process_one(&self, s: &Session, group: &GroupRow, bytes: &[u8], events: &mut Vec<CoreEvent>) -> Result<bool> {
         let gid = gid_bytes(&group.group_id)?;
-        let processed = s.mls.process(&gid, bytes)?;
+        let chat_id = group.chat_id.clone();
+        let processed = s.mls.process_checked(&gid, bytes, &|sender, roster, added, removed| {
+            crate::groups::commit_allowed(s, &chat_id, &sender.identity, roster, added, removed).unwrap_or(false)
+        })?;
         s.save_mls()?;
         match processed {
             Processed::Later => {
@@ -991,10 +1011,29 @@ impl Core {
                 if info.id != chat_id || info.kind != dm::ChatKind::Group {
                     return Ok(());
                 }
-                s.store.set_chat_title(chat_id, info.title.as_deref())?;
+                // Only what the sender was allowed to change.
+                let can = crate::groups::rights(s, chat_id, &sender.identity)?;
+                let owner = s.store.chat_creator(chat_id)?;
+                let current = s.store.chat_members(chat_id)?;
+                let title_now = s.store.chats()?.into_iter().find(|c| c.id == chat_id).and_then(|c| c.title);
+                if info.title != title_now && can.edit_group {
+                    s.store.set_chat_title(chat_id, info.title.as_deref())?;
+                }
+                if can.manage {
+                    if owner.is_none() {
+                        if let Some(o) = info.owner.as_ref().filter(|o| current.contains(o)) {
+                            s.store.set_chat_creator(chat_id, o)?;
+                        }
+                    }
+                    let everyone: Vec<String> = info.members.iter().map(|m| m.identity.clone()).collect();
+                    s.store.set_chat_grants(chat_id, &clean_grants(&info.grants, &everyone))?;
+                }
                 let listed: Vec<&str> = info.members.iter().map(|m| m.identity.as_str()).collect();
                 for m in &info.members {
                     if m.identity == me || IdentityId::decode(&m.identity).is_none() {
+                        continue;
+                    }
+                    if !current.contains(&m.identity) && !can.add_people {
                         continue;
                     }
                     s.store.ensure_chat(chat_id, ChatKind::Group, &[&m.identity], now_ms())?;
@@ -1010,7 +1049,8 @@ impl Core {
                     }
                 }
                 for existing in s.store.chat_members(chat_id)? {
-                    if existing != me && !listed.contains(&existing.as_str()) {
+                    let may = can.remove_people && Some(&existing) != owner.as_ref() || existing == sender.identity;
+                    if existing != me && !listed.contains(&existing.as_str()) && may {
                         s.store.remove_chat_member(chat_id, &existing)?;
                     }
                 }
@@ -1019,4 +1059,18 @@ impl Core {
         }
         Ok(())
     }
+}
+
+/// Grants for people in the group, with no duplicates or empty ones.
+fn clean_grants(grants: &[dm::Grant], members: &[String]) -> Vec<dm::Grant> {
+    let mut out: Vec<dm::Grant> = Vec::new();
+    for g in grants {
+        if members.contains(&g.identity)
+            && (g.add_people || g.remove_people || g.edit_group)
+            && !out.iter().any(|o| o.identity == g.identity)
+        {
+            out.push(g.clone());
+        }
+    }
+    out
 }
