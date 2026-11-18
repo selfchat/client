@@ -1,0 +1,43 @@
+[package]
+name = "selfchat-core"
+description = "selfchat's app engine: identity, encryption, storage, sync, media and calls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Derive specta::Type on API types so the Tauri shell can generate TypeScript.
+specta = ["dep:specta"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+specta = { workspace = true, optional = true }
+
+bip39 = "2"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+hkdf = "0.12"
+sha2 = "0.10"
+chacha20poly1305 = "0.10"
+blake3 = "1"
+base64 = "0.22"
+hex = "0.4"
+zeroize = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v4"] }
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,76 @@
+//! Encrypted backup files, locked with a key derived from the recovery words.
+//! With the words any backup opens; without them nobody can open it.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::crypto;
+use crate::error::{Error, Result};
+use crate::identity::RecoveryWords;
+use crate::store::{ChatRow, ContactRow, MessageRow, Store};
+use crate::types::{ChatKind, Profile, Settings};
+
+const MAGIC: &[u8] = b"SELFCHAT-BACKUP\x01";
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct BackupData {
+    pub profile: Profile,
+    pub settings: Settings,
+    pub contacts: Vec<ContactRow>,
+    pub chats: Vec<ChatRow>,
+    pub messages: Vec<MessageRow>,
+}
+
+impl BackupData {
+    pub fn collect(store: &Store) -> Result<Self> {
+        Ok(Self {
+            profile: store.profile()?.ok_or(Error::NoAccount)?,
+            settings: store.settings()?,
+            contacts: store.contacts()?,
+            chats: store.chats()?,
+            messages: store.all_messages()?,
+        })
+    }
+
+    pub fn apply(self, store: &Store) -> Result<()> {
+        store.transaction(|s| {
+            s.put_profile(&self.profile)?;
+            s.put_settings(&self.settings)?;
+            for c in &self.contacts {
+                s.put_contact(c)?;
+            }
+            for c in &self.chats {
+                let kind = if c.kind == "group" { ChatKind::Group } else { ChatKind::Direct };
+                let members: Vec<&str> = c.members.iter().map(String::as_str).collect();
+                s.ensure_chat(&c.id, kind, &members, c.created_at)?;
+                s.mark_read(&c.id, c.read_up_to)?;
+            }
+            for m in &self.messages {
+                s.put_message(m)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+pub(crate) fn write(path: &Path, words: &RecoveryWords, data: &BackupData) -> Result<()> {
+    let json = zeroize::Zeroizing::new(serde_json::to_vec(data)?);
+    let sealed = crypto::seal(&words.backup_key(), &json, MAGIC)?;
+    let mut out = Vec::with_capacity(MAGIC.len() + sealed.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&sealed);
+    // Write next to the target, then rename, so a crash never leaves half a file.
+    let tmp = path.with_extension("partial");
+    std::fs::write(&tmp, out)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+pub(crate) fn read(path: &Path, words: &RecoveryWords) -> Result<BackupData> {
+    let raw = std::fs::read(path)?;
+    let body = raw.strip_prefix(MAGIC).ok_or(Error::NotABackup)?;
+    let json = crypto::open(&words.backup_key(), body, MAGIC).map_err(|_| Error::BackupLocked)?;
+    let json = zeroize::Zeroizing::new(json);
+    Ok(serde_json::from_slice(&json)?)
+}

@@ -1,0 +1,76 @@
+import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { MessageCircle, Plus, Search, Settings } from "lucide-react";
+import { Button, Kbd, LogoMark, SpaceTab } from "@selfchat/ui";
+import { api } from "../core/api";
+import { useChats } from "../core/queries";
+import { useUi } from "../core/ui-store";
+import { WindowControls } from "./window-frame";
+
+/** Spaces are tabs here. Direct (DMs) is always the first tab. */
+export function Titlebar() {
+  const navigate = useNavigate();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const open = useUi((s) => s.open);
+  const unread = (useChats().data ?? []).some((c) => c.unread > 0);
+  const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
+
+  return (
+    <header data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-1 px-2">
+      <div data-tauri-drag-region className="flex items-center pr-2 pl-1.5">
+        <LogoMark className="size-5" />
+      </div>
+      <nav className="flex items-center gap-1" aria-label="Spaces">
+        <SpaceTab
+          label="Direct"
+          icon={<MessageCircle className="size-4" />}
+          active={path.startsWith("/direct")}
+          unread={unread}
+          onClick={() => navigate({ to: "/direct" })}
+        />
+        <button
+          type="button"
+          aria-label="Create or join a space"
+          title="Create or join a space"
+          onClick={() => open("createSpace")}
+          className="flex size-8 items-center justify-center rounded-[10px] text-faint hover:bg-hover hover:text-fg"
+        >
+          <Plus className="size-4" />
+        </button>
+      </nav>
+
+      <div data-tauri-drag-region className="flex-1 self-stretch" />
+
+      {api.kind === "preview" && (
+        <span
+          className="mr-1 rounded-full border border-warning/40 px-2 py-0.5 text-[11px] text-warning"
+          title="Running in a browser without the Rust core. Nothing is encrypted."
+        >
+          Browser preview
+        </span>
+      )}
+
+      <button
+        type="button"
+        onClick={() => open("launcher")}
+        className="flex h-8 w-64 items-center gap-2 rounded-[10px] border border-line bg-pane px-2.5 text-[13px] text-faint hover:border-line-strong hover:text-muted"
+      >
+        <Search className="size-4" />
+        <span className="flex-1 text-left">Jump to…</span>
+        <Kbd>{mod}</Kbd>
+        <Kbd>K</Kbd>
+      </button>
+
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Settings"
+        aria-current={path.startsWith("/settings") ? "page" : undefined}
+        className="ml-1 aria-[current=page]:bg-surface-2 aria-[current=page]:text-fg"
+        onClick={() => navigate({ to: "/settings" })}
+      >
+        <Settings />
+      </Button>
+      <WindowControls />
+    </header>
+  );
+}
