@@ -25,7 +25,6 @@ base64 = "0.22"
 hex = "0.4"
 zeroize = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
-rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = "0.1"
 # End-to-end encryption
@@ -40,8 +39,15 @@ iroh-mainline-address-lookup = "0.6"
 iroh-mdns-address-lookup = "0.6"
 n0-mainline = "0.7"
 
+# SQLCipher's crypto: Windows has no system OpenSSL, so it's built from
+# source there. macOS uses Apple's CommonCrypto and Linux the system OpenSSL
+# (libssl-dev), which keeps builds fast. The database format is the same.
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[target.'cfg(not(windows))'.dependencies]
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

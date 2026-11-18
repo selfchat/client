@@ -75,6 +75,9 @@ Over the real internet (Mainline DHT and public relays):
 cargo test -p selfchat-core --test real_network -- --ignored --nocapture
 ```
 
+**Linux:** install `libssl-dev` (SQLCipher uses the system OpenSSL). macOS
+needs nothing extra: it uses Apple's CommonCrypto.
+
 **Windows:** SQLCipher builds OpenSSL from source, which needs a Windows Perl.
 Install Strawberry Perl (`winget install StrawberryPerl.StrawberryPerl`) and
 build from PowerShell or cmd, or from Git Bash with
