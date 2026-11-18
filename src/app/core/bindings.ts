@@ -546,7 +546,19 @@ status: UserStatus;
  * When `status` goes back to Online, milliseconds since the epoch.
  * None: until you change it.
  */
-statusUntil: number | null }
+statusUntil: number | null; 
+/**
+ * A sound when a message arrives while you're in the app.
+ */
+soundMessages: boolean; 
+/**
+ * A soft sound when you send a message.
+ */
+soundSent: boolean; 
+/**
+ * Volume for the app's sounds, 0 to 100.
+ */
+soundVolume: number }
 export type Theme = "graphite" | "paper" | "system"
 /**
  * The status you choose in the status menu.
