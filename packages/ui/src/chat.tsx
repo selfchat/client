@@ -288,7 +288,7 @@ export const Composer = forwardRef<
         <button
           type="button"
           aria-label="Attach a photo, video or file"
-          title="Photos and files arrive in a later update"
+          data-tooltip="Photos and files arrive in a later update"
           disabled
           className="flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg disabled:opacity-40"
         >
@@ -316,6 +316,7 @@ export const Composer = forwardRef<
         <button
           type="button"
           aria-label="Send"
+          data-tooltip="Send (Enter)"
           onClick={send}
           disabled={!text.trim() || disabled}
           className="flex size-8 items-center justify-center rounded-lg bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"

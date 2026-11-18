@@ -89,10 +89,10 @@ function ChatList() {
       <PaneHeader className="justify-between">
         <h2 className="font-display text-[15px] font-semibold tracking-tight">Direct</h2>
         <div className="flex gap-0.5">
-          <Button variant="ghost" size="icon-sm" aria-label="New group" title="New group" onClick={() => open("newGroup")}>
+          <Button variant="ghost" size="icon-sm" aria-label="New group" data-tooltip="New group" data-tooltip-side="bottom" onClick={() => open("newGroup")}>
             <Users />
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label="Add a friend" title="Add a friend" onClick={() => open("addFriend")}>
+          <Button variant="ghost" size="icon-sm" aria-label="Add a friend" data-tooltip="Add a friend" data-tooltip-side="bottom" onClick={() => open("addFriend")}>
             <UserPlus />
           </Button>
         </div>

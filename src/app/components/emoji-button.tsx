@@ -33,7 +33,7 @@ export function EmojiButton({ onPick }: { onPick: (emoji: string) => void }) {
       <button
         type="button"
         aria-label="Emoji"
-        title="Emoji"
+        data-tooltip="Emoji"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cn(

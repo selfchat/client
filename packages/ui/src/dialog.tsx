@@ -57,6 +57,7 @@ export function Dialog({
           type="button"
           onClick={onClose}
           aria-label="Close"
+          data-tooltip="Close (Esc)"
           className="absolute top-4 right-4 rounded-lg p-1 text-faint hover:bg-hover hover:text-fg"
         >
           <X className="size-4" />

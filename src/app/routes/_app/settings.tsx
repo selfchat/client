@@ -136,7 +136,7 @@ function ProfileSection() {
     <Section id="profile" title="Profile" description="Your name, colour and picture, as friends see them. No email or phone number: your account is a key on your devices.">
       <div className="flex items-start gap-5">
         <div className="flex flex-col items-center gap-1.5">
-          <label className="group relative cursor-pointer" title="Change your picture">
+          <label className="group relative cursor-pointer" data-tooltip="Change your picture">
             <Avatar name={name || profile.name} color={profile.color} src={profile.avatar} size="xl" />
             <span className="absolute inset-0 flex items-center justify-center rounded-[27px] bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
               <Camera className="size-5" />
