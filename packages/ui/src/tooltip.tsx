@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { motion } from "motion/react";
 import { cn } from "./cn";
+import { ease } from "./motion";
 
 /**
  * Tooltips for the whole app. Give any element `data-tooltip="Text"` (and
@@ -149,17 +151,18 @@ function Bubble({ tip }: { tip: Tip }) {
   }, [tip]);
 
   return (
-    <div
+    <motion.div
       ref={ref}
       role="tooltip"
+      initial={{ opacity: 0, scale: 0.96 }}
+      animate={pos ? { opacity: 1, scale: 1, transition: ease } : { opacity: 0, scale: 0.96 }}
       className={cn(
         "pointer-events-none fixed z-[100] max-w-64 rounded-lg border border-line-strong bg-surface-2 px-2 py-1",
-        "text-[12px] leading-snug text-fg shadow-pane transition-opacity duration-100",
-        pos ? "opacity-100" : "opacity-0",
+        "text-[12px] leading-snug text-fg shadow-pane",
       )}
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
     >
       {tip.text}
-    </div>
+    </motion.div>
   );
 }

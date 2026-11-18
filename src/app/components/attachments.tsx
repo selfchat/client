@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Download, FileText, Loader2, X } from "lucide-react";
-import { Button, cn } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { Button, cn, fade, pop } from "@selfchat/ui";
 import { api, type AttachmentInfo, type Message } from "../core/api";
 import { formatSize } from "../lib/images";
 
@@ -13,7 +14,7 @@ export function Attachments({ m }: { m: Message }) {
       {m.attachments.map((a) => (
         <Item key={a.id} m={m} a={a} onZoom={() => setZoom(a)} />
       ))}
-      {zoom && <Lightbox m={m} a={zoom} onClose={() => setZoom(null)} />}
+      <AnimatePresence>{zoom && <Lightbox key={zoom.id} m={m} a={zoom} onClose={() => setZoom(null)} />}</AnimatePresence>
     </div>
   );
 }
@@ -113,13 +114,15 @@ function Lightbox({ m, a, onClose }: { m: Message; a: AttachmentInfo; onClose: (
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
   return createPortal(
-    <div
+    <motion.div
+      {...fade}
       role="dialog"
       aria-label={a.name}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/85 p-8"
       onClick={onClose}
     >
-      <img
+      <motion.img
+        {...pop}
         src={api.attachmentUrl(m.id, a.id)}
         alt={a.name}
         className="max-h-[85vh] max-w-[90vw] rounded-lg object-contain"
@@ -134,7 +137,7 @@ function Lightbox({ m, a, onClose }: { m: Message; a: AttachmentInfo; onClose: (
           <X />
         </Button>
       </div>
-    </div>,
+    </motion.div>,
     document.body,
   );
 }

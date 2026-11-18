@@ -32,6 +32,32 @@ the two differ, this file wins for agents.
 - Label the pull request `release:minor` for a big step, or `no-release`
   for changes users won't notice (docs, CI).
 
+## Animation (selfchat/app)
+
+Use **Motion** (https://motion.dev, `import { motion, AnimatePresence } from
+"motion/react"`) for every UI animation. Don't hand-write CSS transitions or
+keyframes for things appearing, disappearing or moving; looping indicators
+(spinners, typing dots) are the only exception.
+
+- **Use the presets** in `@selfchat/ui` (`packages/ui/src/motion.ts`):
+  `fade` (overlays), `popUp` / `popDown` (menus and popovers opening above
+  or below their button), `pop` (dialogs, centred panels), `arrive` (a new
+  item in a list), `collapse` (bars that open in place), `spring.snappy`
+  and `spring.smooth`, `ease`. Add a preset there rather than one-off
+  values.
+- **Animate when it explains a change:** something opening or closing, a
+  new message or reaction arriving, a highlight moving between tabs
+  (`layoutId`). Don't animate things just sitting there, the first render
+  of a list (messages already in a chat don't slide in), or every hover.
+- **Wrap conditional UI in `<AnimatePresence>`** so it animates out too;
+  give each child a stable `key`.
+- **Keep it quick:** 100–250 ms, or a spring from the presets. Animate
+  `opacity` and `transform` (`x`, `y`, `scale`), plus `height: "auto"` for
+  collapsing bars; never layout properties like `width` or `top`.
+- **Reduced motion is handled once:** the app root wraps everything in
+  `<MotionConfig reducedMotion="user">`. Don't bypass it.
+- Set `transformOrigin` to the side a menu opens from.
+
 ## Safety
 
 - Never install or uninstall selfchat builds on a machine where someone uses

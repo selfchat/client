@@ -1,6 +1,8 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { Avatar } from "./avatar";
+import { collapse, popUp } from "./motion";
 import { EmojiText, isEmojiOnly } from "./emoji-text";
 import { cn } from "./cn";
 
@@ -174,7 +176,18 @@ export function MessageItem({
 
 /** "Thando is typing", with three moving dots. */
 export function TypingLine({ names }: { names: string[] }) {
-  if (names.length === 0) return null;
+  return (
+    <AnimatePresence initial={false}>
+      {names.length > 0 && (
+        <motion.div key="typing" {...collapse} className="overflow-hidden">
+          <TypingText names={names} />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function TypingText({ names }: { names: string[] }) {
   const who =
     names.length === 1
       ? `${names[0]} is typing`
@@ -370,8 +383,10 @@ export const Composer = forwardRef<
 
     return (
       <div className="relative px-4 pb-4">
+        <AnimatePresence>
         {matches.length > 0 && (
-          <div
+          <motion.div
+            {...popUp}
             role="listbox"
             aria-label="People to mention"
             className="absolute right-4 bottom-full left-4 z-30 mb-1 rounded-xl border border-line bg-surface p-1 shadow-pane"
@@ -392,8 +407,9 @@ export const Composer = forwardRef<
                 <span className="text-[13.5px] text-fg">{p.name}</span>
               </button>
             ))}
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
         <div className="rounded-[14px] border border-line bg-surface focus-within:border-line-strong">
           {above}
           <div className="flex items-end gap-2 px-2 py-1.5">

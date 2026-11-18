@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, SmilePlus } from "lucide-react";
-import { Avatar, EmojiText, StatusIcon, cn, isEmojiOnly } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
 import { clockTime, longDate } from "../lib/format";
 import { EmojiButton } from "./emoji-button";
@@ -94,6 +95,7 @@ export function ChatMessage({
   onReply,
   onForward,
   onJump,
+  fresh,
 }: {
   m: Message;
   author: Person;
@@ -106,8 +108,11 @@ export function ChatMessage({
   onReply: () => void;
   onForward: () => void;
   onJump: (id: string) => void;
+  /** Arrived while the chat was open: slides in. */
+  fresh?: boolean;
 }) {
   const [menu, setMenu] = useState(false);
+  const [hover, setHover] = useState(false);
   const [picker, setPicker] = useState(false);
   const local = m.id.startsWith("local-");
   const mentionsMe = !m.mine && m.mentions.includes(me);
@@ -120,8 +125,11 @@ export function ChatMessage({
   const replyAuthor = m.replyTo?.authorId ? (people.get(m.replyTo.authorId)?.name ?? "Someone") : null;
 
   return (
-    <div
+    <motion.div
+      {...(fresh ? arrive : {})}
       id={`msg-${m.id}`}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
         continued && !m.replyTo ? "py-0.5" : "mt-2 pt-1.5 pb-0.5",
@@ -187,9 +195,15 @@ export function ChatMessage({
         {m.embed && <EmbedCard embed={m.embed} />}
         {m.reactions.length > 0 && (
           <div className="mt-1 flex flex-wrap items-center gap-1">
+            <AnimatePresence initial={false} mode="popLayout">
             {m.reactions.map((r) => (
-              <button
+              <motion.button
                 key={r.emoji}
+                layout
+                initial={{ opacity: 0, scale: 0.6 }}
+                animate={{ opacity: 1, scale: 1, transition: spring.snappy }}
+                exit={{ opacity: 0, scale: 0.6, transition: { duration: 0.1 } }}
+                whileTap={{ scale: 0.9 }}
                 type="button"
                 onClick={() => toggle(r.emoji)}
                 aria-pressed={r.mine}
@@ -200,9 +214,12 @@ export function ChatMessage({
                 )}
               >
                 <span className="emoji text-[15px]">{r.emoji}</span>
-                <span className="font-medium">{r.count}</span>
-              </button>
+                <motion.span key={r.count} initial={{ y: -6, opacity: 0 }} animate={{ y: 0, opacity: 1, transition: ease }} className="font-medium">
+                  {r.count}
+                </motion.span>
+              </motion.button>
             ))}
+            </AnimatePresence>
             <EmojiButton
               onPick={(e) => react(e, true)}
               label="Add reaction"
@@ -219,12 +236,14 @@ export function ChatMessage({
         )}
       </div>
 
-      {!local && !editing && (
-        <div
-          className={cn(
-            "absolute -top-4 right-4 z-10 flex items-center gap-0.5 rounded-xl border border-line bg-surface p-0.5 shadow-pane",
-            menu || picker ? "flex" : "hidden group-hover:flex",
-          )}
+      <AnimatePresence>
+      {!local && !editing && (hover || menu || picker) && (
+        <motion.div
+          key="bar"
+          initial={{ opacity: 0, y: 4, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1, transition: ease }}
+          exit={{ opacity: 0, y: 2, transition: { duration: 0.08 } }}
+          className="absolute -top-4 right-4 z-10 flex items-center gap-0.5 rounded-xl border border-line bg-surface p-0.5 shadow-pane"
         >
           {recentReactions().map((e) => (
             <button
@@ -256,6 +275,7 @@ export function ChatMessage({
             <ToolButton label="More" onClick={() => setMenu((o) => !o)}>
               <MoreHorizontal className="size-4" />
             </ToolButton>
+            <AnimatePresence>
             {menu && (
               <MoreMenu
                 onClose={() => setMenu(false)}
@@ -267,10 +287,12 @@ export function ChatMessage({
                 ]}
               />
             )}
+            </AnimatePresence>
           </div>
-        </div>
+        </motion.div>
       )}
-    </div>
+      </AnimatePresence>
+    </motion.div>
   );
 }
 
@@ -307,7 +329,8 @@ function MoreMenu({
     };
   }, [onClose]);
   return (
-    <div
+    <motion.div
+      {...popDown}
       ref={box}
       role="menu"
       className="absolute top-full right-0 z-30 mt-1 w-44 rounded-xl border border-line bg-surface p-1 shadow-pane"
@@ -329,7 +352,7 @@ function MoreMenu({
             </button>
           ),
       )}
-    </div>
+    </motion.div>
   );
 }
 

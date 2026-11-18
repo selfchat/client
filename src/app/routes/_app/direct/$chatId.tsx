@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { CornerUpLeft, File, FileText, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, ShieldCheck, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
-import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, TypingLine, type Mentionable } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, TypingLine, collapse, fade, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
 import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
@@ -169,13 +170,15 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   return (
     <Pane className="relative min-w-0 flex-1">
+      <AnimatePresence>
       {dragging && !chat.left && (
-        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-volt bg-ground/85 text-center">
+        <motion.div {...fade} className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-volt bg-ground/85 text-center">
           <Upload className="size-8 text-volt-text" />
           <p className="font-display text-xl font-semibold">Drop to send to {name}</p>
           <p className="text-[13px] text-muted">Up to 10 files, 100 MB each. Encrypted on the way.</p>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <PaneHeader>
         <ChatAvatar chat={chat} size="sm" />
@@ -255,8 +258,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             </button>
           }
           above={
-            (replyTo || files.length > 0) && (
-              <div className="border-b border-line">
+            <AnimatePresence initial={false}>
+            {(replyTo || files.length > 0) && (
+              <motion.div key="above" {...collapse} className="overflow-hidden border-b border-line">
                 {replyTo && (
                   <div className="flex items-center gap-2 px-3 py-1.5 text-[12.5px] text-muted">
                     <CornerUpLeft className="size-3.5 shrink-0 -scale-x-100" />
@@ -303,8 +307,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                     ))}
                   </div>
                 )}
-              </div>
-            )
+              </motion.div>
+            )}
+            </AnimatePresence>
           }
           footer={
             send.error ? (
@@ -357,6 +362,11 @@ function MessageList({
   onForward: (m: Message) => void;
   onJump: (id: string) => void;
 }) {
+  // Messages already here when the chat opened stay still; new ones slide in.
+  const shown = useRef<{ chat: string; ids: Set<string> } | null>(null);
+  const chat = messages[0]?.chatId ?? "";
+  if (!shown.current || shown.current.chat !== chat) shown.current = { chat, ids: new Set(messages.map((m) => m.id)) };
+  const initial = shown.current.ids;
   return (
     <>
       {messages.map((m, i) => {
@@ -389,6 +399,7 @@ function MessageList({
               onReply={() => onReply(m)}
               onForward={() => onForward(m)}
               onJump={onJump}
+              fresh={!initial.has(m.id) && (!m.mine || m.id.startsWith("local-"))}
             />
           </Fragment>
         );

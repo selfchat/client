@@ -9,3 +9,4 @@ export { StatusDot, Kbd, LivePill, Pane, PaneHeader, Spinner, type DotState } fr
 export { SpaceTab, RoomRow, MessageItem, Composer, StatusIcon, TypingLine, type DeliveryStatus, type Mentionable } from "./chat";
 export { TooltipLayer } from "./tooltip";
 export { EmojiText, isEmojiOnly } from "./emoji-text";
+export { arrive, collapse, ease, fade, pop, popDown, popUp, spring } from "./motion";

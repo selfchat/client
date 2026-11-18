@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { EmojiPicker } from "frimousse";
 import { Smile } from "lucide-react";
-import { cn } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { cn, popDown, popUp } from "@selfchat/ui";
 
 /**
  * The smiley in the chat bar. Opens a searchable emoji picker above it.
@@ -65,8 +66,13 @@ export function EmojiButton({
       >
         {icon ?? <Smile className="size-4" />}
       </button>
+      <AnimatePresence>
       {open && (
-        <div className={cn("absolute right-0 z-40 overflow-hidden", below ? "top-full mt-2" : "bottom-full mb-2", " rounded-[14px] border border-line bg-surface shadow-pane")}>
+        <motion.div
+          {...(below ? popDown : popUp)}
+          style={{ transformOrigin: below ? "top right" : "bottom right" }}
+          className={cn("absolute right-0 z-40 overflow-hidden", below ? "top-full mt-2" : "bottom-full mb-2", " rounded-[14px] border border-line bg-surface shadow-pane")}
+        >
           <EmojiPicker.Root
             emojibaseUrl="/emojibase"
             columns={8}
@@ -114,8 +120,9 @@ export function EmojiButton({
               />
             </EmojiPicker.Viewport>
           </EmojiPicker.Root>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }

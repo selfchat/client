@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { MessageCircle, MoreVertical, Search, ShieldCheck, UserMinus, UserPlus, Users } from "lucide-react";
-import { Avatar, Button, LogoMark, Pane, PaneHeader, cn } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { Avatar, Button, LogoMark, Pane, PaneHeader, cn, popDown, spring } from "@selfchat/ui";
 import { api, type Contact } from "../../../core/api";
 import { qk, useChats, useContacts } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
@@ -84,10 +85,12 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "rounded-lg px-2.5 py-1 text-[13.5px] transition-colors",
-        active ? "bg-surface-2 font-medium text-fg" : "text-muted hover:bg-hover hover:text-fg",
+        "relative isolate rounded-lg px-2.5 py-1 text-[13.5px] transition-colors",
+        active ? "font-medium text-fg" : "text-muted hover:bg-hover hover:text-fg",
       )}
     >
+      {/* The highlight slides between tabs. */}
+      {active && <motion.span layoutId="friends-tab" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg bg-surface-2" />}
       {children}
     </button>
   );
@@ -156,8 +159,11 @@ function FriendMenu({ contact: c }: { contact: Contact }) {
       >
         <MoreVertical />
       </Button>
+      <AnimatePresence>
       {open && (
-        <div
+        <motion.div
+          {...popDown}
+          style={{ transformOrigin: "top right" }}
           role="menu"
           className="absolute top-full right-0 z-30 mt-1 w-56 rounded-xl border border-line bg-surface p-1 shadow-pane"
         >
@@ -179,8 +185,9 @@ function FriendMenu({ contact: c }: { contact: Contact }) {
           >
             <UserMinus className="size-4" /> Remove friend
           </button>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }
