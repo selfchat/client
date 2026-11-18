@@ -238,6 +238,7 @@ impl Net {
             tokio::spawn(Self::work_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::status_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::blob_loop(Arc::downgrade(&net))),
+            tokio::spawn(Self::upload_loop(Arc::downgrade(&net))),
         ];
         if net.dht.is_some() {
             tasks.push(tokio::spawn(Self::record_loop(Arc::downgrade(&net))));
@@ -618,36 +619,110 @@ impl Net {
         }
     }
 
-    /// Tries each device that may have the file. True once it's stored.
+    /// Fetches a file into `files/<id>.part`, carrying on from whatever
+    /// already arrived: from devices that may have it, then the sender's
+    /// personal nodes. True once it's complete and matches its id.
     async fn fetch_blob(&self, want: &crate::BlobWant) -> bool {
         let Ok(ids) = self.core.net_identity() else { return false };
-        // Encryption adds a nonce and a tag.
-        let max = crate::MAX_FILE_BYTES + 64;
-        'sources: for device in &want.sources {
-            let mut data: Vec<u8> = Vec::new();
-            loop {
-                let req = Request::Blob { from: ids.cert.clone(), id: want.id.clone(), offset: data.len() as u64 };
-                match self.request_within(device, &req, QUICK_CONNECT_TIMEOUT).await {
-                    Ok(Response::Blob { data: part, total }) => {
-                        let Ok(bytes) = dm::decode_bytes(&part) else { continue 'sources };
-                        if total > max || (bytes.is_empty() && (data.len() as u64) < total) {
-                            continue 'sources;
-                        }
-                        data.extend_from_slice(&bytes);
-                        if data.len() as u64 >= total {
-                            break;
-                        }
+        let total = want.sealed_size;
+        for device in &want.sources {
+            let mut ok = true;
+            while self.core.part_len(&want.id) < total {
+                let offset = self.core.part_len(&want.id);
+                let req = Request::Blob { from: ids.cert.clone(), id: want.id.clone(), offset };
+                let part = match self.request_within(device, &req, QUICK_CONNECT_TIMEOUT).await {
+                    Ok(Response::Blob { data, total: t }) if t == total => dm::decode_bytes(&data).ok(),
+                    _ => None,
+                };
+                match part {
+                    Some(bytes) if !bytes.is_empty() && self.core.append_part(&want.id, offset, &bytes).is_ok() => {
+                        self.core.emit_progress(&want.chat_id);
                     }
-                    _ => continue 'sources,
+                    _ => {
+                        ok = false;
+                        break;
+                    }
                 }
             }
-            match self.core.finish_blob(&want.id, &data, &want.chat_id) {
-                Ok(true) => return true,
-                Ok(false) => tracing::warn!(device, "a device sent a file that didn't match"),
-                Err(e) => tracing::warn!(error = %e, "couldn't store a file"),
+            if ok {
+                return self.finish(want);
+            }
+        }
+        for node in &want.nodes {
+            let mut ok = true;
+            while self.core.part_len(&want.id) < total {
+                let offset = self.core.part_len(&want.id);
+                let part = match self.node_call(node, &NodeRequest::GetBlob { id: want.id.clone(), offset }).await {
+                    Ok(NodeResponse::Part { data, total: t, .. }) if t == total => dm::decode_bytes(&data).ok(),
+                    _ => None,
+                };
+                match part {
+                    Some(bytes) if !bytes.is_empty() && self.core.append_part(&want.id, offset, &bytes).is_ok() => {
+                        self.core.emit_progress(&want.chat_id);
+                    }
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                return self.finish(want);
             }
         }
         false
+    }
+
+    fn finish(&self, want: &crate::BlobWant) -> bool {
+        match self.core.finish_part(&want.id, &want.chat_id) {
+            Ok(true) => true,
+            Ok(false) => {
+                tracing::warn!(id = %want.id, "a file didn't match its id; fetching it again");
+                false
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't store a file");
+                false
+            }
+        }
+    }
+
+    /// Copies files you sent to your personal nodes, so friends can fetch
+    /// them while your devices are off.
+    async fn upload_loop(net: Weak<Net>) {
+        loop {
+            let Some(n) = net.upgrade() else { return };
+            let Ok(ids) = n.core.net_identity() else { return };
+            for node in n.core.personal_nodes().unwrap_or_default() {
+                for (id, total) in n.core.uploads_due(&node.id).unwrap_or_default() {
+                    if n.upload_blob(&node.id, &ids.cert, &id, total).await {
+                        let _ = n.core.mark_uploaded(&id, &node.id);
+                    } else {
+                        break; // Node unreachable or full: try again later.
+                    }
+                }
+            }
+            drop(n);
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
+    }
+
+    async fn upload_blob(&self, node: &str, cert: &selfchat_proto::identity::DeviceCert, id: &str, total: u64) -> bool {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut f) = std::fs::File::open(self.core.blob_file(id)) else { return false };
+        let mut offset = 0u64;
+        while offset < total {
+            let mut buf = vec![0u8; node::PART_BYTES.min((total - offset) as usize)];
+            if f.seek(SeekFrom::Start(offset)).is_err() || f.read_exact(&mut buf).is_err() {
+                return false;
+            }
+            let req = NodeRequest::PutBlob { cert: cert.clone(), id: id.to_owned(), offset, data: dm::encode_bytes(&buf), total };
+            match self.node_call(node, &req).await {
+                Ok(NodeResponse::Ok) => offset += buf.len() as u64,
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// Tells friends in a chat that you're typing, or stopped. Uses the

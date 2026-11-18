@@ -413,6 +413,37 @@ async setGroupGrant(chatId: string, grant: GroupGrant) : Promise<Result<ChatSumm
 }
 },
 /**
+ * Registers files you picked or dropped so the UI can preview them
+ * (localfile://localhost/<token>).
+ */
+async stageFiles(paths: string[]) : Promise<Result<StagedFile[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stage_files", { paths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async storageInfo() : Promise<Result<StorageInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_info") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes files others sent you; returns the bytes freed.
+ */
+async clearReceivedFiles() : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_received_files") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Names of the friends typing in a chat right now.
  */
 async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
@@ -447,7 +478,15 @@ ready: boolean;
 /**
  * Being fetched from the sender.
  */
-fetching: boolean }
+fetching: boolean; 
+/**
+ * How much has arrived, 0 to 1.
+ */
+progress: number; 
+/**
+ * A small preview: a blurred placeholder, or a video's first frame.
+ */
+thumb: string | null }
 export type ChatKind = "direct" | "group"
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
@@ -668,7 +707,11 @@ export type OutgoingFile = { path: string | null;
 /**
  * Base64, when there's no path.
  */
-data: string | null; name: string | null; mime: string | null; width: number | null; height: number | null }
+data: string | null; name: string | null; mime: string | null; width: number | null; height: number | null; 
+/**
+ * A small preview (`data:image/...`, up to 24 KB).
+ */
+thumb?: string | null }
 /**
  * One of your personal nodes.
  */
@@ -765,6 +808,19 @@ soundSent: boolean;
  * Volume for the app's sounds, 0 to 100.
  */
 soundVolume: number }
+/**
+ * A file ready to preview and send.
+ */
+export type StagedFile = { token: string; path: string; name: string; size: number }
+export type StorageChat = { chatId: string; title: string; bytes: number; files: number }
+/**
+ * Space files take on this device.
+ */
+export type StorageInfo = { sentBytes: number; receivedBytes: number; 
+/**
+ * Biggest first.
+ */
+chats: StorageChat[] }
 export type Theme = "graphite" | "paper" | "system"
 /**
  * The status you choose in the status menu.

@@ -13,6 +13,7 @@
 pub mod backup;
 pub mod crypto;
 mod devices;
+mod files;
 mod groups;
 pub mod preview;
 mod rich;
@@ -38,7 +39,7 @@ use secrets::SecretStore;
 use store::{ContactRow, Store};
 pub use types::*;
 pub use devices::{this_device_name, LinkSetup};
-pub use rich::{BlobWant, MAX_FILE_BYTES};
+pub use files::{BlobWant, MAX_FILE_BYTES};
 
 const DB_FILE: &str = "selfchat.db";
 pub(crate) const MAX_MESSAGE_CHARS: usize = 16_000;

@@ -202,6 +202,31 @@ pub struct AttachmentInfo {
     pub ready: bool,
     /// Being fetched from the sender.
     pub fetching: bool,
+    /// How much has arrived, 0 to 1.
+    pub progress: f32,
+    /// A small preview: a blurred placeholder, or a video's first frame.
+    pub thumb: Option<String>,
+}
+
+/// Space files take on this device.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct StorageInfo {
+    pub sent_bytes: u64,
+    pub received_bytes: u64,
+    /// Biggest first.
+    pub chats: Vec<StorageChat>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct StorageChat {
+    pub chat_id: String,
+    pub title: String,
+    pub bytes: u64,
+    pub files: u32,
 }
 
 /// A link preview under a message.
@@ -282,6 +307,9 @@ pub struct OutgoingFile {
     pub mime: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// A small preview (`data:image/...`, up to 24 KB).
+    #[serde(default)]
+    pub thumb: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]

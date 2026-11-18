@@ -445,3 +445,26 @@ pub async fn remove_friend(core: CoreState<'_>, identity: String) -> R<Vec<Conta
 pub async fn set_group_grant(core: CoreState<'_>, chat_id: String, grant: GroupGrant) -> R<ChatSummary> {
     Ok(core.set_group_grant(&chat_id, grant)?)
 }
+
+// Files before sending, and storage -----------------------------------------------------
+
+/// Registers files you picked or dropped so the UI can preview them
+/// (localfile://localhost/<token>).
+#[tauri::command]
+#[specta::specta]
+pub async fn stage_files(staged: State<'_, crate::files::Staged>, paths: Vec<String>) -> R<Vec<crate::files::StagedFile>> {
+    Ok(crate::files::stage(&staged, paths))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn storage_info(core: CoreState<'_>) -> R<selfchat_core::StorageInfo> {
+    Ok(core.storage_info()?)
+}
+
+/// Deletes files others sent you; returns the bytes freed.
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_received_files(core: CoreState<'_>) -> R<u64> {
+    Ok(core.clear_received_files()?)
+}

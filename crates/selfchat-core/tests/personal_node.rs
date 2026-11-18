@@ -98,7 +98,42 @@ async fn messages_wait_on_the_personal_node() {
     })
     .await;
 
-    net_adam.shutdown().await;
+    // A file from Thando is copied to his node, so Adam gets it even after
+    // Thando's device goes offline.
+    let mut settings = adam.state().unwrap().settings;
+    settings.auto_download_mb = 0;
+    adam.update_settings(settings).unwrap();
+    let content: Vec<u8> = (0..1_500_000u32).map(|i| (i % 249) as u8).collect();
+    let file = selfchat_core::OutgoingFile {
+        path: None,
+        data: Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &content)),
+        name: Some("notes.txt".into()),
+        mime: Some("text/plain".into()),
+        width: None,
+        height: None,
+        thumb: None,
+    };
+    let sent = thando.send_message_with(&chat.id, "", selfchat_core::SendOptions { files: vec![file], ..Default::default() }).unwrap();
+    let att = sent.attachments[0].id.clone();
+    eventually("Adam gets the message (not the file yet)", 30, || {
+        adam.messages(&chat.id, None, 20).unwrap().iter().any(|m| m.id == sent.id && !m.attachments[0].ready)
+    })
+    .await;
+    for _ in 0..300 {
+        if node.read_blob(&att, 0, 1).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(node.read_blob(&att, 0, 1).await.is_ok(), "Thando's app copied the file to his node");
     net_thando.shutdown().await;
+    adam.download_attachment(&att);
+    eventually("Adam downloads it from Thando's node", 30, || {
+        adam.messages(&chat.id, None, 20).unwrap().iter().any(|m| m.id == sent.id && m.attachments[0].ready)
+    })
+    .await;
+    assert_eq!(adam.attachment_bytes(&sent.id, &att).unwrap().2, content);
+
+    net_adam.shutdown().await;
     endpoint.shutdown().await;
 }

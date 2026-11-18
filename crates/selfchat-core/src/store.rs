@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -151,6 +151,16 @@ ALTER TABLE contacts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 /// What members of a group may do (the owner is `chats.creator`).
 const MIGRATION_7: &str = r#"
 ALTER TABLE chats ADD COLUMN grants TEXT;
+"#;
+
+/// Which of your files each of your nodes has; files you cleared.
+const MIGRATION_8: &str = r#"
+CREATE TABLE blob_uploads (
+    blob_id  TEXT NOT NULL,
+    node_id  TEXT NOT NULL,
+    PRIMARY KEY (blob_id, node_id)
+);
+CREATE TABLE cleared_blobs (blob_id TEXT PRIMARY KEY);
 "#;
 
 /// Columns for [`message_from_row`], in order.
@@ -306,6 +316,9 @@ impl Store {
         }
         if version < 7 {
             self.conn.execute_batch(MIGRATION_7)?;
+        }
+        if version < 8 {
+            self.conn.execute_batch(MIGRATION_8)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -542,6 +555,34 @@ impl Store {
             )
             .optional()?
             .is_some())
+    }
+
+    pub fn uploaded_blobs(&self, node: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT blob_id FROM blob_uploads WHERE node_id = ?1")?;
+        let rows = stmt.query_map([node], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn mark_uploaded(&self, blob: &str, node: &str) -> Result<()> {
+        self.conn
+            .execute("INSERT OR IGNORE INTO blob_uploads (blob_id, node_id) VALUES (?1, ?2)", params![blob, node])?;
+        Ok(())
+    }
+
+    /// Files you cleared: they don't download again by themselves.
+    pub fn cleared_blobs(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT blob_id FROM cleared_blobs")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn set_cleared(&self, blob: &str, cleared: bool) -> Result<()> {
+        if cleared {
+            self.conn.execute("INSERT OR IGNORE INTO cleared_blobs (blob_id) VALUES (?1)", [blob])?;
+        } else {
+            self.conn.execute("DELETE FROM cleared_blobs WHERE blob_id = ?1", [blob])?;
+        }
+        Ok(())
     }
 
     // Reactions ---------------------------------------------------------------

@@ -297,7 +297,7 @@ async fn replies_reactions_edits_files_and_forwards() {
     let path = dir.path().join("notes.txt");
     let content: Vec<u8> = (0..1_300_000u32).map(|i| (i % 251) as u8).collect();
     std::fs::write(&path, &content).unwrap();
-    let file = OutgoingFile { path: Some(path.display().to_string()), data: None, name: None, mime: None, width: None, height: None };
+    let file = OutgoingFile { path: Some(path.display().to_string()), data: None, name: None, mime: None, width: None, height: None, thumb: None };
     let sent = adam.core.send_message_with(&id, "", SendOptions { files: vec![file], ..Default::default() }).unwrap();
     assert!(sent.attachments[0].ready);
     let att = sent.attachments[0].id.clone();
