@@ -839,13 +839,23 @@ impl Net {
     /// Tells friends' devices this one is online, on start and every few
     /// minutes, so their outboxes send to it straight away.
     async fn hello_loop(net: Weak<Net>) {
+        let mut known: HashSet<String> = HashSet::new();
+        let mut last = std::time::Instant::now() - HELLO_EVERY;
         loop {
             let Some(n) = net.upgrade() else { return };
-            let presence = n.core.my_presence();
-            *n.sent_presence.lock().expect("presence lock") = Some(presence);
-            n.broadcast_presence(presence).await;
+            // Everyone every couple of minutes, and a new friend (or a new
+            // device of theirs) straight away, so they see you online.
+            let devices: HashSet<String> = n.core.contact_devices().unwrap_or_default().into_iter().collect();
+            let new_device = devices.iter().any(|d| !known.contains(d));
+            if new_device || last.elapsed() >= HELLO_EVERY {
+                let presence = n.core.my_presence();
+                *n.sent_presence.lock().expect("presence lock") = Some(presence);
+                n.broadcast_presence(presence).await;
+                known = devices;
+                last = std::time::Instant::now();
+            }
             drop(n);
-            tokio::time::sleep(HELLO_EVERY).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
         }
     }
 
