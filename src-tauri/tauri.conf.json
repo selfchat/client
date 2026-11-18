@@ -34,6 +34,29 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "createUpdaterArtifacts": true,
+    "publisher": "selfchat",
+    "shortDescription": "Chat you run yourself",
+    "longDescription": "Private messages between your devices and your friends, end-to-end encrypted, with no account and no server in the middle.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdEMDkzMkQ2QTY1QzIzOTQKUldTVUkxeW0xaklKZmR6UFVKSDBNNStOVy9SL1FuSXNDdEtRTzl1c3pzZDJJU0Q1b05RdTM5ZFkK",
+      "endpoints": [
+        "https://github.com/selfchat/releases/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

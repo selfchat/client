@@ -1,5 +1,6 @@
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { commands, type CommandError, type Result } from "./bindings";
+import { commands, type CommandError, type CoreEvent, type Result } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
 
@@ -32,7 +33,19 @@ export const tauriApi: CoreApi = {
   markRead: async (chatId) => {
     await un(commands.markRead(chatId));
   },
+  createGroupChat: (title, members) => un(commands.createGroupChat(title, members)),
+  addToGroup: (chatId, identity) => un(commands.addToGroup(chatId, identity)),
+  removeFromGroup: (chatId, identity) => un(commands.removeFromGroup(chatId, identity)),
+  renameGroup: (chatId, title) => un(commands.renameGroup(chatId, title)),
+  networkStatus: () => un(commands.networkStatus()),
   connectionCheck: () => un(commands.connectionCheck()),
+
+  onEvent(cb) {
+    const unlisten = listen<CoreEvent>("core", (e) => cb(e.payload));
+    return () => {
+      void unlisten.then((f) => f());
+    };
+  },
 
   async saveRecoveryWordsAs() {
     const path = await save({

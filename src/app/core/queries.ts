@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ChatSummary, type Message, type Settings } from "./api";
 
@@ -45,13 +46,33 @@ export function useSendMessage(chatId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: string) => api.sendMessage(chatId, body),
-    onSuccess: (msg) => {
-      qc.setQueryData<Message[]>(qk.messages(chatId), (old) => [...(old ?? []), msg]);
+    // Show the message the instant it's sent; the core confirms a moment later.
+    onMutate: (body: string) => {
+      const temp: Message = {
+        id: `local-${crypto.randomUUID()}`,
+        chatId,
+        authorId: "",
+        mine: true,
+        body: body.trim(),
+        sentAt: Date.now(),
+        status: "waiting",
+      };
+      qc.setQueryData<Message[]>(qk.messages(chatId), (old) => [...(old ?? []), temp]);
+      return { tempId: temp.id };
+    },
+    onSuccess: (msg, _body, ctx) => {
+      qc.setQueryData<Message[]>(qk.messages(chatId), (old) => {
+        const rest = (old ?? []).filter((m) => m.id !== ctx?.tempId && m.id !== msg.id);
+        return [...rest, msg].sort((a, b) => a.sentAt - b.sentAt);
+      });
       qc.setQueryData<ChatSummary[]>(qk.chats, (old) =>
         old
           ?.map((c) => (c.id === chatId ? { ...c, lastMessage: msg } : c))
           .sort((a, b) => (b.lastMessage?.sentAt ?? 0) - (a.lastMessage?.sentAt ?? 0)),
       );
+    },
+    onError: (_e, _body, ctx) => {
+      qc.setQueryData<Message[]>(qk.messages(chatId), (old) => old?.filter((m) => m.id !== ctx?.tempId));
     },
   });
 }
@@ -106,3 +127,55 @@ export function useConfirmRecoverySaved() {
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.state }),
   });
 }
+
+export function useContacts() {
+  return useQuery({ queryKey: qk.contacts, queryFn: () => api.listContacts() });
+}
+
+export function useNetworkStatus() {
+  return useQuery({ queryKey: ["network"], queryFn: () => api.networkStatus(), refetchInterval: 30_000 });
+}
+
+/**
+ * Listens for changes pushed by the core and refreshes exactly what changed,
+ * so new messages and status changes show the moment they happen.
+ */
+export function useCoreEvents() {
+  const qc = useQueryClient();
+  useEffect(
+    () =>
+      api.onEvent((e) => {
+        if (e.kind === "messages") {
+          void qc.invalidateQueries({ queryKey: qk.messages(e.chatId) });
+          void qc.invalidateQueries({ queryKey: qk.chats });
+        } else if (e.kind === "chats") {
+          void qc.invalidateQueries({ queryKey: qk.chats });
+          void qc.invalidateQueries({ queryKey: qk.contacts });
+        } else {
+          void qc.invalidateQueries({ queryKey: ["network"] });
+          void qc.invalidateQueries({ queryKey: qk.check });
+        }
+      }),
+    [qc],
+  );
+}
+
+function useChatMutation<A>(fn: (a: A) => Promise<ChatSummary>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.chats });
+      void qc.invalidateQueries({ queryKey: qk.contacts });
+    },
+  });
+}
+
+export const useCreateGroup = () =>
+  useChatMutation(({ title, members }: { title: string; members: string[] }) => api.createGroupChat(title, members));
+export const useAddToGroup = () =>
+  useChatMutation(({ chatId, identity }: { chatId: string; identity: string }) => api.addToGroup(chatId, identity));
+export const useRemoveFromGroup = () =>
+  useChatMutation(({ chatId, identity }: { chatId: string; identity: string }) => api.removeFromGroup(chatId, identity));
+export const useRenameGroup = () =>
+  useChatMutation(({ chatId, title }: { chatId: string; title: string }) => api.renameGroup(chatId, title));

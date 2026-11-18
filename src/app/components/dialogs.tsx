@@ -29,6 +29,7 @@ import {
 } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid } from "./recovery";
+import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
 
 export function Dialogs() {
   const dialog = useUi((s) => s.dialog);
@@ -50,6 +51,8 @@ export function Dialogs() {
   return (
     <>
       <AddFriendDialog open={dialog === "addFriend"} onClose={close} />
+      <NewGroupDialog open={dialog === "newGroup"} onClose={close} />
+      <AddPeopleDialog open={dialog === "addPeople"} onClose={close} />
       <CreateSpaceDialog open={dialog === "createSpace"} onClose={close} />
       <Launcher open={dialog === "launcher"} onClose={close} />
       <RecoveryDialog open={dialog === "recovery"} onClose={close} />
@@ -259,7 +262,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
       ...chats.map((c) => ({
         id: c.id,
         label: c.title,
-        hint: "Direct",
+        hint: c.kind === "group" ? "Group" : "Direct",
         icon: c.members[0] ? (
           <Avatar name={c.members[0].name} color={c.members[0].color} size="xs" />
         ) : (
@@ -268,6 +271,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
         run: go(() => navigate({ to: "/direct/$chatId", params: { chatId: c.id } })),
       })),
       { id: "add", label: "Add a friend", icon: <UserPlus />, run: () => openDialog("addFriend") },
+      { id: "group", label: "New group", icon: <Users />, run: () => openDialog("newGroup") },
       { id: "space", label: "Create a space", icon: <Users />, run: () => openDialog("createSpace") },
       { id: "settings", label: "Settings", icon: <Settings />, run: go(() => navigate({ to: "/settings" })) },
       {

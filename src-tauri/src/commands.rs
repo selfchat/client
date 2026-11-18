@@ -1,10 +1,13 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use selfchat_core::{
-    AppState, ChatSummary, CheckItem, Contact, Core, Message, NewAccount, Profile, Settings,
+    AppState, ChatSummary, CheckItem, Contact, Core, Message, NetworkStatus, NewAccount, Profile, Settings,
 };
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
+
+use crate::ensure_network;
 
 /// What the UI gets when a command fails: a plain-words message it can show.
 #[derive(Debug, Serialize, specta::Type)]
@@ -14,124 +17,153 @@ pub struct CommandError {
 
 impl From<selfchat_core::Error> for CommandError {
     fn from(e: selfchat_core::Error) -> Self {
-        Self {
-            message: e.to_string(),
-        }
+        Self { message: e.to_string() }
     }
 }
 
 type R<T> = Result<T, CommandError>;
+type CoreState<'a> = State<'a, Arc<Core>>;
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_state(core: State<'_, Core>) -> R<AppState> {
+pub async fn get_state(core: CoreState<'_>) -> R<AppState> {
     Ok(core.state()?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn create_account(core: State<'_, Core>, name: String, color: String) -> R<NewAccount> {
-    Ok(core.create_account(&name, &color)?)
+pub async fn create_account(app: AppHandle, core: CoreState<'_>, name: String, color: String) -> R<NewAccount> {
+    let account = core.create_account(&name, &color)?;
+    ensure_network(&app).await;
+    Ok(account)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn restore_account(
-    core: State<'_, Core>,
+    app: AppHandle,
+    core: CoreState<'_>,
     words: String,
     name: String,
     color: String,
     backup_path: Option<String>,
 ) -> R<Profile> {
     let path = backup_path.map(PathBuf::from);
-    Ok(core.restore_account(&words, &name, &color, path.as_deref())?)
+    let profile = core.restore_account(&words, &name, &color, path.as_deref())?;
+    ensure_network(&app).await;
+    Ok(profile)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn recovery_words(core: State<'_, Core>) -> R<Vec<String>> {
+pub async fn recovery_words(core: CoreState<'_>) -> R<Vec<String>> {
     Ok(core.recovery_words()?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_recovery_words(core: State<'_, Core>, path: String) -> R<()> {
+pub async fn save_recovery_words(core: CoreState<'_>, path: String) -> R<()> {
     Ok(core.save_recovery_words(&PathBuf::from(path))?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn confirm_recovery_saved(core: State<'_, Core>) -> R<Profile> {
+pub async fn confirm_recovery_saved(core: CoreState<'_>) -> R<Profile> {
     Ok(core.confirm_recovery_saved()?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn update_profile(core: State<'_, Core>, name: String, color: String) -> R<Profile> {
+pub async fn update_profile(core: CoreState<'_>, name: String, color: String) -> R<Profile> {
     Ok(core.update_profile(&name, &color)?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn update_settings(core: State<'_, Core>, settings: Settings) -> R<Settings> {
+pub async fn update_settings(core: CoreState<'_>, settings: Settings) -> R<Settings> {
     Ok(core.update_settings(settings)?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn friend_link(core: State<'_, Core>) -> R<String> {
+pub async fn friend_link(core: CoreState<'_>) -> R<String> {
     Ok(core.friend_link()?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn add_friend(core: State<'_, Core>, link: String) -> R<ChatSummary> {
+pub async fn add_friend(core: CoreState<'_>, link: String) -> R<ChatSummary> {
     Ok(core.add_friend(&link)?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_contacts(core: State<'_, Core>) -> R<Vec<Contact>> {
+pub async fn list_contacts(core: CoreState<'_>) -> R<Vec<Contact>> {
     Ok(core.contacts()?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_chats(core: State<'_, Core>) -> R<Vec<ChatSummary>> {
+pub async fn list_chats(core: CoreState<'_>) -> R<Vec<ChatSummary>> {
     Ok(core.chats()?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_messages(
-    core: State<'_, Core>,
-    chat_id: String,
-    before: Option<i64>,
-    limit: u32,
-) -> R<Vec<Message>> {
+pub async fn list_messages(core: CoreState<'_>, chat_id: String, before: Option<i64>, limit: u32) -> R<Vec<Message>> {
     Ok(core.messages(&chat_id, before, limit)?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn send_message(core: State<'_, Core>, chat_id: String, body: String) -> R<Message> {
+pub async fn send_message(core: CoreState<'_>, chat_id: String, body: String) -> R<Message> {
     Ok(core.send_message(&chat_id, &body)?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn mark_read(core: State<'_, Core>, chat_id: String) -> R<()> {
+pub async fn mark_read(core: CoreState<'_>, chat_id: String) -> R<()> {
     Ok(core.mark_read(&chat_id)?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn connection_check(core: State<'_, Core>) -> R<Vec<CheckItem>> {
+pub async fn create_group_chat(core: CoreState<'_>, title: String, members: Vec<String>) -> R<ChatSummary> {
+    Ok(core.create_group_chat(&title, &members)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn add_to_group(core: CoreState<'_>, chat_id: String, identity: String) -> R<ChatSummary> {
+    Ok(core.add_to_group(&chat_id, &identity)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_from_group(core: CoreState<'_>, chat_id: String, identity: String) -> R<ChatSummary> {
+    Ok(core.remove_from_group(&chat_id, &identity)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_group(core: CoreState<'_>, chat_id: String, title: String) -> R<ChatSummary> {
+    Ok(core.rename_group(&chat_id, &title)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn network_status(core: CoreState<'_>) -> R<NetworkStatus> {
+    Ok(core.network_status())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn connection_check(core: CoreState<'_>) -> R<Vec<CheckItem>> {
     Ok(core.connection_check()?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn export_backup(core: State<'_, Core>, path: String) -> R<()> {
+pub async fn export_backup(core: CoreState<'_>, path: String) -> R<()> {
     Ok(core.export_backup(&PathBuf::from(path))?)
 }

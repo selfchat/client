@@ -52,3 +52,29 @@ export function Avatar({
     </span>
   );
 }
+
+/** Two overlapping squircles for a group chat. */
+export function GroupAvatar({
+  people,
+  size = "md",
+  className,
+}: {
+  people: { name: string; color: string }[];
+  size?: "sm" | "md" | "lg" | "xl";
+  className?: string;
+}) {
+  const [a, b] = [people[0] ?? { name: "?", color: "#6c7168" }, people[1] ?? { name: "+", color: "#3d413c" }];
+  const outer = { sm: "size-7", md: "size-9", lg: "size-14", xl: "size-20" }[size];
+  const inner = { sm: "xs", md: "sm", lg: "md", xl: "lg" }[size] as keyof typeof sizes;
+  return (
+    <span className={cn("relative inline-block shrink-0", outer, className)} aria-hidden>
+      <Avatar name={a.name} color={a.color} size={inner} className="absolute top-0 left-0" />
+      <Avatar
+        name={b.name}
+        color={b.color}
+        size={inner}
+        className="absolute right-0 bottom-0 rounded-[10px] ring-2 ring-pane"
+      />
+    </span>
+  );
+}

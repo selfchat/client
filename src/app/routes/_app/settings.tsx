@@ -11,6 +11,7 @@ import {
   useUpdateSettings,
 } from "../../core/queries";
 import { useUi } from "../../core/ui-store";
+import { useUpdates } from "../../core/updates";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -26,6 +27,7 @@ const sections = [
   ["backups", "Backups"],
   ["media", "Photos and videos"],
   ["appearance", "Appearance"],
+  ["about", "About and updates"],
 ] as const;
 
 function SettingsScreen() {
@@ -71,6 +73,7 @@ function SettingsScreen() {
             <BackupsSection />
             <MediaSection />
             <AppearanceSection />
+            <AboutSection />
           </div>
         </div>
       </Pane>
@@ -352,6 +355,49 @@ function AppearanceSection() {
             {o.icon} {o.label}
           </button>
         ))}
+      </div>
+    </Section>
+  );
+}
+
+function AboutSection() {
+  const { version, phase, update, error, lastChecked, check, install } = useUpdates();
+  const status =
+    phase === "checking"
+      ? "Checking for updates…"
+      : phase === "available"
+        ? `selfchat ${update?.version} is ready to install.`
+        : phase === "downloading"
+          ? "Downloading the update…"
+          : phase === "upToDate"
+            ? "You have the latest version."
+            : phase === "error"
+              ? `Couldn't check for updates: ${error}`
+              : lastChecked
+                ? "Checks for updates automatically."
+                : "Checks for updates automatically.";
+  return (
+    <Section
+      id="about"
+      title="About and updates"
+      description="selfchat updates itself. Every update is signed, and this app checks the signature before installing."
+    >
+      <div className="rounded-xl border border-line px-4">
+        <Row title={`selfchat ${version ?? (api.kind === "preview" ? "browser preview" : "")}`} detail={status}>
+          {phase === "available" ? (
+            <Button size="sm" variant="primary" onClick={() => void install()}>
+              <Download /> Update and restart
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              disabled={api.kind === "preview" || phase === "checking" || phase === "downloading"}
+              onClick={() => void check(true)}
+            >
+              <RefreshCw className={cn(phase === "checking" && "animate-spin")} /> Check for updates
+            </Button>
+          )}
+        </Row>
       </div>
     </Section>
   );
