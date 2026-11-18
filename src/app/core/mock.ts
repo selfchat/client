@@ -300,6 +300,8 @@ export const mockApi: CoreApi = {
     { id: "preview", name: "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true },
   ],
   removeDevice: async () => [],
+  setTyping: async () => {},
+  typingIn: async () => [],
   async setMailbox(on) {
     db.settings = { ...db.settings, personalNode: on };
     persist();

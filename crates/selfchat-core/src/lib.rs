@@ -107,7 +107,12 @@ pub struct Core {
     presence: Mutex<std::collections::HashMap<String, (Presence, i64)>>,
     /// No input in the app for a while: shows as Away.
     idle: Mutex<bool>,
+    /// (chat, friend) → until when they count as typing.
+    typing: Mutex<std::collections::HashMap<(String, String), i64>>,
 }
+
+/// A friend counts as typing for this long after their last signal.
+const TYPING_FOR_MS: i64 = 6_000;
 
 pub fn now_ms() -> i64 {
     SystemTime::now()
@@ -166,6 +171,7 @@ impl Core {
             lookups: Mutex::new(Vec::new()),
             presence: Mutex::new(std::collections::HashMap::new()),
             idle: Mutex::new(false),
+            typing: Mutex::new(std::collections::HashMap::new()),
         };
         if let Some(raw) = core.secrets.get()? {
             let s: DeviceSecrets = serde_json::from_str(&raw)?;
@@ -514,6 +520,49 @@ impl Core {
     }
 
     /// Records a friend's presence for `ttl_secs`.
+    /// A friend started or stopped typing in a chat.
+    pub(crate) fn set_typing_from(&self, chat_id: &str, identity: &str, typing: bool) {
+        let key = (chat_id.to_owned(), identity.to_owned());
+        let now = now_ms();
+        let changed = {
+            let mut map = self.typing.lock().unwrap_or_else(|p| p.into_inner());
+            let was = map.get(&key).is_some_and(|t| *t > now);
+            if typing {
+                map.insert(key, now + TYPING_FOR_MS);
+            } else {
+                map.remove(&key);
+            }
+            map.retain(|_, t| *t > now);
+            was != typing
+        };
+        if changed {
+            self.emit(CoreEvent::Typing { chat_id: chat_id.to_owned() });
+        }
+    }
+
+    /// Names of the friends typing in a chat right now.
+    pub fn typing_in(&self, chat_id: &str) -> Result<Vec<String>> {
+        let now = now_ms();
+        let ids: Vec<String> = self
+            .typing
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|((c, _), t)| c == chat_id && **t > now)
+            .map(|((_, i), _)| i.clone())
+            .collect();
+        self.with(|s| {
+            let mut names = Vec::new();
+            for id in ids {
+                if let Some(c) = s.store.contact(&id)? {
+                    names.push(c.name);
+                }
+            }
+            names.sort();
+            Ok(names)
+        })
+    }
+
     pub(crate) fn set_presence(&self, identity: &str, presence: Presence, ttl_secs: u32) {
         let until = now_ms() + i64::from(ttl_secs.min(3600)) * 1000;
         let changed = self

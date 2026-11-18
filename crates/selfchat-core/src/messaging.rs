@@ -280,6 +280,27 @@ impl Core {
         })
     }
 
+    /// Friends' devices in a chat, for typing signals.
+    pub fn typing_targets(&self, chat_id: &str) -> Result<Vec<String>> {
+        self.with(|s| {
+            let me = s.me();
+            if let Some(g) = s.store.active_group(chat_id)? {
+                return Ok(s
+                    .mls
+                    .members(&gid_bytes(&g.group_id)?)?
+                    .into_iter()
+                    .filter(|c| c.identity != me)
+                    .map(|c| c.device)
+                    .collect());
+            }
+            let mut out = Vec::new();
+            for id in s.store.chat_members(chat_id)?.into_iter().filter(|m| *m != me) {
+                out.extend(s.store.contact(&id)?.map(|c| c.devices).unwrap_or_default());
+            }
+            Ok(out)
+        })
+    }
+
     /// Your other devices.
     pub fn my_other_devices(&self) -> Result<Vec<String>> {
         self.with(|s| Ok(s.store.my_devices()?.into_iter().map(|d| d.device).collect()))
@@ -648,6 +669,12 @@ impl Core {
                 }
                 Request::Welcome { welcome, chat, .. } => self.handle_welcome(s, &from, &welcome, chat),
                 Request::Mls { group, message, .. } => self.handle_mls(s, &group, &message),
+                Request::Typing { chat, typing, .. } => {
+                    if from.identity != s.me() && s.store.chat_members(&chat)?.contains(&from.identity) {
+                        self.set_typing_from(&chat, &from.identity, typing);
+                    }
+                    Ok((Response::Ok, vec![]))
+                }
             }
         });
         match result {
@@ -867,6 +894,10 @@ impl Core {
                     status: "delivered".into(),
                 };
                 let body = row.body.clone();
+                if sender.identity != me {
+                    // Their message is here, so they've stopped typing it.
+                    self.set_typing_from(chat_id, &sender.identity, false);
+                }
                 if s.store.insert_incoming(&row)? {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                     events.push(CoreEvent::Chats);

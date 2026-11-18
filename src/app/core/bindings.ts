@@ -298,6 +298,28 @@ async setMailbox(on: boolean) : Promise<Result<Settings, CommandError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Tells the chat you're typing, or stopped. Best effort: never queued.
+ */
+async setTyping(chatId: string, typing: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_typing", { chatId, typing }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Names of the friends typing in a chat right now.
+ */
+async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("typing_in", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -372,6 +394,10 @@ export type CoreEvent =
  * Your profile changed on another of your devices.
  */
 { kind: "profile" } | 
+/**
+ * Someone started or stopped typing in a chat.
+ */
+{ kind: "typing"; chatId: string } | 
 /**
  * Your devices changed (one linked, removed or seen).
  */

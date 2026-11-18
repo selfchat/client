@@ -514,6 +514,34 @@ impl Net {
         }
     }
 
+    /// Tells friends in a chat that you're typing, or stopped. Only goes to
+    /// devices already connected: it's never worth a new connection.
+    pub fn send_typing(&self, chat_id: &str, typing: bool) {
+        let Ok(ids) = self.core.net_identity() else { return };
+        let req = Request::Typing { from: ids.cert, chat: chat_id.to_owned(), typing };
+        let devices = self.core.typing_targets(chat_id).unwrap_or_default();
+        let weak = self.weak();
+        for d in devices {
+            let Ok(id) = endpoint_id(&d) else { continue };
+            let live = self
+                .conns
+                .lock()
+                .expect("conns lock")
+                .get(&id)
+                .is_some_and(|c| c.close_reason().is_none());
+            if !live {
+                continue;
+            }
+            let weak = weak.clone();
+            let req = req.clone();
+            tokio::spawn(async move {
+                if let Some(n) = weak.upgrade() {
+                    let _ = n.request_within(&d, &req, QUICK_CONNECT_TIMEOUT).await;
+                }
+            });
+        }
+    }
+
     /// Tells friends this device is going offline. Call when the app quits.
     pub async fn announce_offline(self: &Arc<Self>) {
         let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(crate::Presence::Offline)).await;

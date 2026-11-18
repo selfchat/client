@@ -55,6 +55,10 @@ export const tauriApi: CoreApi = {
   listDevices: () => un(commands.listDevices()),
   removeDevice: (id) => un(commands.removeDevice(id)),
   setMailbox: (on) => un(commands.setMailbox(on)),
+  setTyping: async (chatId, typing) => {
+    await un(commands.setTyping(chatId, typing));
+  },
+  typingIn: (chatId) => un(commands.typingIn(chatId)),
 
   onEvent(cb) {
     const unlisten = listen<CoreEvent>("core", (e) => cb(e.payload));

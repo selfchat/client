@@ -1,8 +1,8 @@
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { UserPlus, Users } from "lucide-react";
-import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow } from "@selfchat/ui";
+import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
-import { useChats } from "../../core/queries";
+import { useChats, useTyping } from "../../core/queries";
 import { MeCard } from "../../components/status-menu";
 import { useUi } from "../../core/ui-store";
 import { shortTime } from "../../lib/format";
@@ -48,6 +48,35 @@ function subtitleFor(chat: ChatSummary) {
   return chat.kind === "group" ? `${chat.members.length + 1} people` : "Say hello";
 }
 
+function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean; onClick: () => void }) {
+  const typing = useTyping(chat.id).data ?? [];
+  const last = chat.lastMessage;
+  const subtitle =
+    typing.length > 0 ? (
+      <span className="text-volt-text">
+        {chat.kind === "group" ? `${typing[0]} is typing…` : "typing…"}
+      </span>
+    ) : last?.mine && !chat.left ? (
+      <span className="flex items-center gap-1">
+        <StatusIcon status={last.status} className="size-3 shrink-0" />
+        <span className="truncate">{subtitleFor(chat)}</span>
+      </span>
+    ) : (
+      subtitleFor(chat)
+    );
+  return (
+    <RoomRow
+      title={chat.title || "Unknown"}
+      leading={<ChatAvatar chat={chat} />}
+      subtitle={subtitle}
+      active={active}
+      unread={chat.unread}
+      trailing={last && <span className="self-start pt-0.5 text-[11px] text-faint">{shortTime(last.sentAt)}</span>}
+      onClick={onClick}
+    />
+  );
+}
+
 function ChatList() {
   const chats = useChats();
   const navigate = useNavigate();
@@ -78,16 +107,10 @@ function ChatList() {
         )}
         <div className="flex flex-col gap-0.5">
           {chats.data?.map((c) => (
-            <RoomRow
+            <ChatRow
               key={c.id}
-              title={c.title || "Unknown"}
-              leading={<ChatAvatar chat={c} />}
-              subtitle={subtitleFor(c)}
+              chat={c}
               active={c.id === active}
-              unread={c.unread}
-              trailing={
-                c.lastMessage && <span className="self-start pt-0.5 text-[11px] text-faint">{shortTime(c.lastMessage.sentAt)}</span>
-              }
               onClick={() => navigate({ to: "/direct/$chatId", params: { chatId: c.id } })}
             />
           ))}
