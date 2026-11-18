@@ -443,6 +443,36 @@ async clearReceivedFiles() : Promise<Result<number, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async backUpNow() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("back_up_now") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * When your last backup reached your mailbox (ms since the epoch).
+ */
+async lastMailboxBackup() : Promise<Result<number | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("last_mailbox_backup") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Restores with only the recovery words, from the backup on your mailbox.
+ */
+async restoreFromMailbox(words: string) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_from_mailbox", { words }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Names of the friends typing in a chat right now.
  */
@@ -807,7 +837,11 @@ soundSent: boolean;
 /**
  * Volume for the app's sounds, 0 to 100.
  */
-soundVolume: number }
+soundVolume: number; 
+/**
+ * Back up to your personal nodes every day.
+ */
+autoBackup: boolean }
 /**
  * A file ready to preview and send.
  */

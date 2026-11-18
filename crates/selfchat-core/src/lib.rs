@@ -117,6 +117,8 @@ pub struct Core {
     /// Friends whose status is known: they told us, or their devices have
     /// been tried. Everyone else shows as Checking.
     checked: Mutex<std::collections::HashSet<String>>,
+    /// "Back up now" was clicked.
+    backup_now: std::sync::atomic::AtomicBool,
     /// Files being fetched now.
     fetching: Mutex<std::collections::HashSet<String>>,
     /// Large files you asked to download.
@@ -185,6 +187,7 @@ impl Core {
             idle: Mutex::new(false),
             typing: Mutex::new(std::collections::HashMap::new()),
             checked: Mutex::new(std::collections::HashSet::new()),
+            backup_now: std::sync::atomic::AtomicBool::new(false),
             fetching: Mutex::new(std::collections::HashSet::new()),
             wanted: Mutex::new(std::collections::HashSet::new()),
         };
@@ -363,15 +366,25 @@ impl Core {
         self.ensure_no_account()?;
         let words = RecoveryWords::parse(words)?;
         let data = match backup_file {
-            Some(p) => {
-                let data = backup::read(p, &words)?;
-                if data.profile.identity_id != words.identity().id().encode() {
-                    return Err(Error::BackupLocked);
-                }
-                Some(data)
-            }
+            Some(p) => Some(backup::read(p, &words)?),
             None => None,
         };
+        self.restore_with(words, data, name, color)
+    }
+
+    /// Restores an account from its recovery words and a backup fetched
+    /// from a personal node (see [`net::fetch_backup`]).
+    pub fn restore_from_backup_bytes(&self, words: &str, backup: &[u8]) -> Result<Profile> {
+        self.ensure_no_account()?;
+        let words = RecoveryWords::parse(words)?;
+        let data = backup::open(backup, &words)?;
+        self.restore_with(words, Some(data), "", "")
+    }
+
+    fn restore_with(&self, words: RecoveryWords, data: Option<backup::BackupData>, name: &str, color: &str) -> Result<Profile> {
+        if data.as_ref().is_some_and(|d| d.profile.identity_id != words.identity().id().encode()) {
+            return Err(Error::BackupLocked);
+        }
         let session = self.start_session(words)?;
         match data {
             Some(d) => d.apply(&session.store)?,
@@ -888,6 +901,32 @@ impl Core {
 
     pub fn export_backup(&self, path: &Path) -> Result<()> {
         self.with(|s| backup::write(path, &s.words, &backup::BackupData::collect(&s.store)?))
+    }
+
+    /// A backup to keep on your personal nodes, locked with your recovery
+    /// words like a backup file.
+    pub fn mailbox_backup(&self) -> Result<Vec<u8>> {
+        self.with(|s| backup::seal(&s.words, &backup::BackupData::collect(&s.store)?))
+    }
+
+    /// When your last backup reached one of your nodes.
+    pub fn last_mailbox_backup(&self) -> Result<Option<i64>> {
+        self.with(|s| Ok(s.store.meta("last_mailbox_backup")?.and_then(|v| v.parse().ok())))
+    }
+
+    pub(crate) fn set_last_mailbox_backup(&self, at: i64) {
+        let _ = self.with(|s| s.store.set_meta("last_mailbox_backup", &at.to_string()));
+        self.emit(CoreEvent::Network);
+    }
+
+    /// Asks for a backup to your nodes now.
+    pub fn back_up_now(&self) {
+        self.backup_now.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.wake();
+    }
+
+    pub(crate) fn take_backup_request(&self) -> bool {
+        self.backup_now.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 }
 

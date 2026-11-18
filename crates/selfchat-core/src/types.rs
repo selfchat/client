@@ -346,6 +346,8 @@ pub struct Settings {
     pub sound_sent: bool,
     /// Volume for the app's sounds, 0 to 100.
     pub sound_volume: u8,
+    /// Back up to your personal nodes every day.
+    pub auto_backup: bool,
 }
 
 /// The status you choose in the status menu.
@@ -390,6 +392,7 @@ impl Default for Settings {
             sound_messages: true,
             sound_sent: false,
             sound_volume: 60,
+            auto_backup: true,
         }
     }
 }

@@ -15,7 +15,7 @@ export const Route = createFileRoute("/restore")({
   component: Restore,
 });
 
-type Source = "file" | "none";
+type Source = "file" | "mailbox" | "none";
 
 function Restore() {
   const [words, setWords] = useState("");
@@ -28,13 +28,14 @@ function Restore() {
   const qc = useQueryClient();
 
   const count = words.trim() ? words.trim().split(/\s+/).length : 0;
-  const ready = count === 24 && (source === "file" ? !!file : !!name.trim());
+  const ready = count === 24 && (source === "file" ? !!file : source === "mailbox" ? true : !!name.trim());
 
   const restore = async () => {
     setBusy(true);
     setError(null);
     try {
-      await api.restoreAccount(words, name, randomAvatarColor(), source === "file" ? file : null);
+      if (source === "mailbox") await api.restoreFromMailbox(words);
+      else await api.restoreAccount(words, name, randomAvatarColor(), source === "file" ? file : null);
       await qc.invalidateQueries({ queryKey: qk.state });
       await navigate({ to: "/direct" });
     } catch (e) {
@@ -98,7 +99,13 @@ function Restore() {
               selected={false}
               onSelect={() => navigate({ to: "/link" })}
             />
-            <SourceOption icon={<HardDrive />} title="My mailbox" detail="Arrives in a later update" disabled />
+            <SourceOption
+              icon={<HardDrive />}
+              title="My mailbox"
+              detail="The daily backup your mailbox keeps. Found with just your recovery words."
+              selected={source === "mailbox"}
+              onSelect={() => setSource("mailbox")}
+            />
             <SourceOption icon={<Server />} title="My community server" detail="Arrives with spaces" disabled />
             <SourceOption
               title="Just my account"

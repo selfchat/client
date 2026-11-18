@@ -35,7 +35,9 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 mod linking;
+mod restore;
 pub use linking::{LinkBoard, LinkListener, LinkState};
+pub use restore::fetch_backup;
 
 use crate::messaging::Delivery;
 use crate::{now_ms, Core, Error, Result};
@@ -239,6 +241,7 @@ impl Net {
             tokio::spawn(Self::status_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::blob_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::upload_loop(Arc::downgrade(&net))),
+            tokio::spawn(Self::backup_loop(Arc::downgrade(&net))),
         ];
         if net.dht.is_some() {
             tasks.push(tokio::spawn(Self::record_loop(Arc::downgrade(&net))));

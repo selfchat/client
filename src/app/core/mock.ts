@@ -36,6 +36,7 @@ const defaultSettings: Settings = {
   photoMaxPx: 2560,
   status: "online",
   statusUntil: null,
+  autoBackup: true,
   soundMessages: true,
   soundSent: false,
   soundVolume: 60,
@@ -358,6 +359,11 @@ export const mockApi: CoreApi = {
   downloadAttachment: async () => {},
   pickFiles: async () => [],
   stageFiles: async () => [],
+  backUpNow: async () => {},
+  lastMailboxBackup: async () => null,
+  async restoreFromMailbox() {
+    throw new CoreError("Restoring from a mailbox needs the desktop app.");
+  },
   localFileUrl: () => "",
   storageInfo: async () => ({ sentBytes: 0, receivedBytes: 0, chats: [] }),
   clearReceivedFiles: async () => 0,

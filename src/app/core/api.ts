@@ -94,6 +94,12 @@ export interface CoreApi {
   downloadAttachment(attachmentId: string): Promise<void>;
   /** Lets the user pick files to send. Paths; empty if cancelled. */
   pickFiles(): Promise<string[]>;
+  /** Backs up to your mailbox now. */
+  backUpNow(): Promise<void>;
+  /** When your last backup reached your mailbox. */
+  lastMailboxBackup(): Promise<number | null>;
+  /** Restores with only the recovery words, from your mailbox. */
+  restoreFromMailbox(words: string): Promise<Profile>;
   /** Registers picked or dropped files so they can be previewed before sending. */
   stageFiles(paths: string[]): Promise<StagedFile[]>;
   /** Where the UI can load a staged file. */

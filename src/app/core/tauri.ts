@@ -55,6 +55,11 @@ export const tauriApi: CoreApi = {
     await un(commands.downloadAttachment(id));
   },
   stageFiles: (paths) => un(commands.stageFiles(paths)),
+  backUpNow: async () => {
+    await un(commands.backUpNow());
+  },
+  lastMailboxBackup: () => un(commands.lastMailboxBackup()),
+  restoreFromMailbox: (words) => un(commands.restoreFromMailbox(words)),
   localFileUrl: (token) =>
     /Windows/i.test(navigator.userAgent) ? `http://localfile.localhost/${token}` : `localfile://localhost/${token}`,
   storageInfo: () => un(commands.storageInfo()),

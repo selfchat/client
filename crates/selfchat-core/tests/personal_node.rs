@@ -137,3 +137,45 @@ async fn messages_wait_on_the_personal_node() {
     net_adam.shutdown().await;
     endpoint.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backup_on_the_mailbox_restores_a_new_device() {
+    let lookup = MemoryLookup::new();
+    let node_dir = tempfile::tempdir().unwrap();
+    let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
+    let cfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
+    let endpoint = NodeEndpoint::start(node.clone(), cfg).await.unwrap();
+    lookup.set_endpoint_info(endpoint.addr());
+    let node_id = id_string(&endpoint.id());
+
+    let (alice, _a) = device("Alice");
+    let (bob, _b) = device("Bob");
+    let net = Net::start(alice.clone(), NetConfig::local(lookup.clone())).await.unwrap();
+    lookup.set_endpoint_info(net.addr());
+    let link = PairingLink { v: 1, code: node.new_pairing_code().await.unwrap(), node: Some(node_id.clone()), relay: None, url: None };
+    net.pair_node(&link.encode()).await.unwrap();
+    let chat = alice.add_friend(&bob.friend_link().unwrap().full).unwrap();
+    alice.send_message(&chat.id, "kept in the backup").unwrap();
+
+    alice.back_up_now();
+    eventually("the backup reaches the mailbox", 30, || alice.last_mailbox_backup().unwrap().is_some()).await;
+    let identity = alice.state().unwrap().profile.unwrap().identity_id;
+    assert!(node.backup(&identity).await.is_ok());
+
+    // A new device with only the recovery words.
+    let words = alice.recovery_words().unwrap().join(" ");
+    let dir = tempfile::tempdir().unwrap();
+    let fresh = Core::open(dir.path(), Box::<MemorySecrets>::default()).unwrap();
+    let parsed = selfchat_proto::identity::RecoveryWords::parse(&words).unwrap();
+    let bytes = selfchat_core::net::fetch_backup(&parsed, NetConfig::local(lookup.clone()), vec![node_id.clone()]).await.unwrap();
+    let profile = fresh.restore_from_backup_bytes(&words, &bytes).unwrap();
+    assert_eq!(profile.name, "Alice");
+    assert!(fresh.messages(&chat.id, None, 10).unwrap().iter().any(|m| m.body == "kept in the backup"));
+
+    // Someone else's words can't get it.
+    let other = selfchat_proto::identity::RecoveryWords::generate();
+    assert!(selfchat_core::net::fetch_backup(&other, NetConfig::local(lookup.clone()), vec![node_id]).await.is_err());
+
+    net.shutdown().await;
+    endpoint.shutdown().await;
+}

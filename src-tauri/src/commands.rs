@@ -468,3 +468,31 @@ pub async fn storage_info(core: CoreState<'_>) -> R<selfchat_core::StorageInfo> 
 pub async fn clear_received_files(core: CoreState<'_>) -> R<u64> {
     Ok(core.clear_received_files()?)
 }
+
+// Backups on your mailbox ---------------------------------------------------------------
+
+#[tauri::command]
+#[specta::specta]
+pub async fn back_up_now(core: CoreState<'_>) -> R<()> {
+    core.back_up_now();
+    Ok(())
+}
+
+/// When your last backup reached your mailbox (ms since the epoch).
+#[tauri::command]
+#[specta::specta]
+pub async fn last_mailbox_backup(core: CoreState<'_>) -> R<Option<i64>> {
+    Ok(core.last_mailbox_backup()?)
+}
+
+/// Restores with only the recovery words, from the backup on your mailbox.
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_from_mailbox(app: AppHandle, words: String) -> R<Profile> {
+    let parsed = selfchat_core::identity::RecoveryWords::parse(&words).map_err(|e| CommandError { message: e.to_string() })?;
+    let bytes = selfchat_core::net::fetch_backup(&parsed, NetConfig::default(), Vec::new()).await?;
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let profile = core.restore_from_backup_bytes(&words, &bytes)?;
+    ensure_network(&app).await;
+    Ok(profile)
+}

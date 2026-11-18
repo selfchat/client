@@ -537,12 +537,51 @@ function ConnectionSection() {
 
 function BackupsSection() {
   const [note, setNote] = useState<string | null>(null);
+  const [s, set] = useSetting();
+  const nodes = usePersonalNodes().data ?? [];
+  const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
+  const [asked, setAsked] = useState(false);
   return (
     <Section
       id="backups"
       title="Backups"
-      description="A backup file holds your chats and contacts, locked with your recovery words. Without the words, nobody can open it."
+      description="Your chats and contacts, locked with your recovery words. Without the words, nobody can open a backup."
     >
+      <div className="mb-3 rounded-xl border border-line px-4">
+        <Row
+          title="Back up to your mailbox every day"
+          detail={
+            nodes.length === 0
+              ? "Turn on a mailbox first (Settings > Mailbox). With one, a new device restores from just your recovery words."
+              : last.data
+                ? `Last backup ${new Date(last.data).toLocaleString()}.`
+                : "No backup yet."
+          }
+        >
+          {nodes.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={asked}
+              onClick={async () => {
+                setAsked(true);
+                await api.backUpNow();
+                setTimeout(() => setAsked(false), 5000);
+              }}
+            >
+              {asked ? "Backing up…" : "Back up now"}
+            </Button>
+          )}
+          {s && (
+            <Switch
+              label="Back up to your mailbox every day"
+              checked={s.autoBackup}
+              disabled={nodes.length === 0}
+              onCheckedChange={(v) => set({ autoBackup: v })}
+            />
+          )}
+        </Row>
+      </div>
       <div className="flex items-center gap-3">
         <Button
           onClick={async () => {
@@ -558,7 +597,6 @@ function BackupsSection() {
         </Button>
         {note && <span className="text-[13px] text-muted">{note}</span>}
       </div>
-      <p className="mt-2 text-[13px] text-faint">Automatic backups to your mailbox arrive in a later update.</p>
     </Section>
   );
 }

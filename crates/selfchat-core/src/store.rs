@@ -161,6 +161,7 @@ CREATE TABLE blob_uploads (
     PRIMARY KEY (blob_id, node_id)
 );
 CREATE TABLE cleared_blobs (blob_id TEXT PRIMARY KEY);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#;
 
 /// Columns for [`message_from_row`], in order.
@@ -555,6 +556,18 @@ impl Store {
             )
             .optional()?
             .is_some())
+    }
+
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![key, value],
+        )?;
+        Ok(())
     }
 
     pub fn uploaded_blobs(&self, node: &str) -> Result<Vec<String>> {

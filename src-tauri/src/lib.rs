@@ -74,6 +74,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stage_files,
             storage_info,
             clear_received_files,
+            back_up_now,
+            last_mailbox_backup,
+            restore_from_mailbox,
             typing_in,
         ])
         .typ::<CoreEvent>()
