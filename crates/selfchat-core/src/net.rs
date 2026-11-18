@@ -254,6 +254,22 @@ impl Net {
     }
 
     fn tick(self: &Arc<Self>) {
+        // Friends just added: find their devices on the DHT now.
+        let lookups = self.core.take_lookups();
+        if !lookups.is_empty() && self.dht.is_some() {
+            let n = self.clone();
+            tokio::spawn(async move {
+                for identity in lookups {
+                    match n.resolve_record(&identity).await {
+                        Ok(Some(record)) => {
+                            let _ = n.core.add_contact_devices(&identity, &record.devices);
+                        }
+                        Ok(None) => tracing::info!(%identity, "no identity record on the DHT yet"),
+                        Err(e) => tracing::debug!(error = %e, "couldn't look up a friend"),
+                    }
+                }
+            });
+        }
         for (device, relay) in self.core.take_hints() {
             if let (Ok(id), Ok(url)) = (endpoint_id(&device), relay.parse::<iroh::RelayUrl>()) {
                 self.hints.add_endpoint_info(EndpointAddr::new(id).with_relay_url(url));

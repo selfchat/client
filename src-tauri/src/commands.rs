@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use selfchat_core::{
-    AppState, ChatSummary, CheckItem, Contact, Core, Message, NetworkStatus, NewAccount, Profile, Settings,
+    AppState, ChatSummary, CheckItem, Contact, Core, FriendLinks, Message, NetworkStatus, NewAccount, Profile, Settings,
 };
 use serde::Serialize;
 use tauri::{AppHandle, State};
@@ -86,7 +86,7 @@ pub async fn update_settings(core: CoreState<'_>, settings: Settings) -> R<Setti
 
 #[tauri::command]
 #[specta::specta]
-pub async fn friend_link(core: CoreState<'_>) -> R<String> {
+pub async fn friend_link(core: CoreState<'_>) -> R<FriendLinks> {
     Ok(core.friend_link()?)
 }
 

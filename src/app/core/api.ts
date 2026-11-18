@@ -5,6 +5,7 @@ import type {
   CheckItem,
   Contact,
   CoreEvent,
+  FriendLinks,
   Message,
   NetworkStatus,
   NewAccount,
@@ -45,7 +46,7 @@ export interface CoreApi {
   confirmRecoverySaved(): Promise<Profile>;
   updateProfile(name: string, color: string): Promise<Profile>;
   updateSettings(settings: Settings): Promise<Settings>;
-  friendLink(): Promise<string>;
+  friendLink(): Promise<FriendLinks>;
   addFriend(link: string): Promise<ChatSummary>;
   listContacts(): Promise<Contact[]>;
   listChats(): Promise<ChatSummary[]>;

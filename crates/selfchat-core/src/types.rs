@@ -22,6 +22,18 @@ pub struct AppState {
     pub settings: Settings,
 }
 
+/// Your friend link in two forms.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FriendLinks {
+    /// Just your identity key: short enough to read.
+    pub short: String,
+    /// The same, plus hints so a friend's first message arrives in about a
+    /// second. For copying and the QR code.
+    pub full: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
