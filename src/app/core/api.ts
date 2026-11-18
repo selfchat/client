@@ -4,7 +4,9 @@ import type {
   ChatSummary,
   CheckItem,
   Contact,
+  CoreEvent,
   Message,
+  NetworkStatus,
   NewAccount,
   Profile,
   Settings,
@@ -18,8 +20,10 @@ export type {
   CheckItem,
   CheckState,
   Contact,
+  CoreEvent,
   Message,
   MessageStatus,
+  NetworkStatus,
   NewAccount,
   Profile,
   Settings,
@@ -48,7 +52,14 @@ export interface CoreApi {
   listMessages(chatId: string, before: number | null, limit: number): Promise<Message[]>;
   sendMessage(chatId: string, body: string): Promise<Message>;
   markRead(chatId: string): Promise<void>;
+  createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
+  addToGroup(chatId: string, identity: string): Promise<ChatSummary>;
+  removeFromGroup(chatId: string, identity: string): Promise<ChatSummary>;
+  renameGroup(chatId: string, title: string): Promise<ChatSummary>;
+  networkStatus(): Promise<NetworkStatus>;
   connectionCheck(): Promise<CheckItem[]>;
+  /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
+  onEvent(cb: (event: CoreEvent) => void): () => void;
   /** Asks where to save, then writes the words. False if cancelled. */
   saveRecoveryWordsAs(): Promise<boolean>;
   /** Asks where to save, then writes an encrypted backup. False if cancelled. */

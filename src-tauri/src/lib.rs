@@ -3,32 +3,47 @@
 
 mod commands;
 
-use selfchat_core::{secrets::KeyringSecrets, Core};
-use tauri::Manager;
+use std::sync::Arc;
+
+use selfchat_core::net::{Net, NetConfig};
+use selfchat_core::{secrets::KeyringSecrets, Core, CoreEvent};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::Mutex;
+
+/// The running network layer, once there is an account.
+#[derive(Default)]
+pub struct NetState(pub Mutex<Option<Arc<Net>>>);
 
 /// Builds the command list. Also used by `export_bindings` to write the
 /// TypeScript types the UI imports.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::*;
-    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
-        get_state,
-        create_account,
-        restore_account,
-        recovery_words,
-        save_recovery_words,
-        confirm_recovery_saved,
-        update_profile,
-        update_settings,
-        friend_link,
-        add_friend,
-        list_contacts,
-        list_chats,
-        list_messages,
-        send_message,
-        mark_read,
-        connection_check,
-        export_backup,
-    ])
+    tauri_specta::Builder::<tauri::Wry>::new()
+        .commands(tauri_specta::collect_commands![
+            get_state,
+            create_account,
+            restore_account,
+            recovery_words,
+            save_recovery_words,
+            confirm_recovery_saved,
+            update_profile,
+            update_settings,
+            friend_link,
+            add_friend,
+            list_contacts,
+            list_chats,
+            list_messages,
+            send_message,
+            mark_read,
+            create_group_chat,
+            add_to_group,
+            remove_from_group,
+            rename_group,
+            network_status,
+            connection_check,
+            export_backup,
+        ])
+        .typ::<CoreEvent>()
 }
 
 pub fn export_bindings(path: &str) {
@@ -42,8 +57,42 @@ pub fn export_bindings(path: &str) {
         .expect("failed to export TypeScript bindings");
 }
 
+/// Starts networking if there's an account and it isn't running yet.
+pub async fn ensure_network(app: &AppHandle) {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    if !core.has_account() {
+        return;
+    }
+    let state = app.state::<NetState>();
+    let mut net = state.0.lock().await;
+    if net.is_some() {
+        return;
+    }
+    match Net::start(core, NetConfig::default()).await {
+        Ok(n) => *net = Some(n),
+        Err(e) => tracing::error!(error = %e, "couldn't start networking"),
+    }
+}
+
+/// Lets two copies run on one computer for testing:
+/// `SELFCHAT_PROFILE=thando pnpm dev` keeps a separate account and data.
+fn profile_suffix() -> String {
+    std::env::var("SELFCHAT_PROFILE")
+        .ok()
+        .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .map(|p| format!("-{p}"))
+        .unwrap_or_default()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "warn,selfchat_core=info,selfchat_app_lib=info".into()),
+        )
+        .init();
+
     let builder = specta_builder();
 
     #[cfg(debug_assertions)]
@@ -52,17 +101,28 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(builder.invoke_handler())
+        .manage(NetState::default())
         .setup(move |app| {
             builder.mount_events(app);
             let data_dir = app.path().app_data_dir()?;
             // Dev builds keep their own account so they never touch a real one.
-            let user = if cfg!(debug_assertions) { "device-dev" } else { "device" };
-            let core = Core::open(
-                data_dir.join(if cfg!(debug_assertions) { "dev" } else { "data" }),
-                Box::new(KeyringSecrets::new("selfchat", user)),
-            )?;
+            let profile = profile_suffix();
+            let (user, folder) = if cfg!(debug_assertions) {
+                (format!("device-dev{profile}"), format!("dev{profile}"))
+            } else {
+                (format!("device{profile}"), format!("data{profile}"))
+            };
+            let core = Arc::new(Core::open(data_dir.join(folder), Box::new(KeyringSecrets::new("selfchat", user)))?);
+            let handle = app.handle().clone();
+            core.set_event_sink(move |event| {
+                let _ = handle.emit("core", event);
+            });
             app.manage(core);
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move { ensure_network(&handle).await });
             Ok(())
         })
         .run(tauri::generate_context!())

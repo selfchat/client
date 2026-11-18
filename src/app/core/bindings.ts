@@ -127,6 +127,46 @@ async markRead(chatId: string) : Promise<Result<null, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async createGroupChat(title: string, members: string[]) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_group_chat", { title, members }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async addToGroup(chatId: string, identity: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_to_group", { chatId, identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removeFromGroup(chatId: string, identity: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_from_group", { chatId, identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async renameGroup(chatId: string, title: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_group", { chatId, title }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async networkStatus() : Promise<Result<NetworkStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("network_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async connectionCheck() : Promise<Result<CheckItem[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("connection_check") };
@@ -157,7 +197,15 @@ async exportBackup(path: string) : Promise<Result<null, CommandError>> {
 
 export type AppState = { profile: Profile | null; settings: Settings }
 export type ChatKind = "direct" | "group"
-export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number }
+export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
+/**
+ * End-to-end encryption is set up with at least one other device.
+ */
+ready: boolean; 
+/**
+ * You were removed from this group.
+ */
+left: boolean }
 /**
  * One line on the connection check screen.
  */
@@ -180,12 +228,49 @@ export type Contact = { identityId: string; name: string; color: string;
  * Compare with the friend in person to check the keys are real.
  */
 safetyCode: string; addedAt: number }
+/**
+ * Pushed to the UI when something changes, so it can refresh.
+ */
+export type CoreEvent = 
+/**
+ * The chat list changed (new chat, title, members, last message).
+ */
+{ kind: "chats" } | 
+/**
+ * Messages in one chat changed (new message, delivered, read).
+ */
+{ kind: "messages"; chatId: string } | 
+/**
+ * Network status changed.
+ */
+{ kind: "network" }
 export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's personal node.
  */
 "waiting" | "delivered" | "read" | "failed"
+export type NetworkStatus = { 
+/**
+ * The network layer is running.
+ */
+started: boolean; 
+/**
+ * Connected to a relay or reachable directly.
+ */
+online: boolean; 
+/**
+ * The relay this device uses as its home, if any.
+ */
+relay: string | null; 
+/**
+ * This device's address is published to the Mainline DHT.
+ */
+published: boolean; 
+/**
+ * Requests waiting in the outbox.
+ */
+outbox: number }
 export type NewAccount = { profile: Profile; words: string[] }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number }
 export type Settings = { theme: Theme; 

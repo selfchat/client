@@ -9,6 +9,7 @@ import type {
   CheckItem,
   Contact,
   Message,
+  NetworkStatus,
   Profile,
   Settings,
 } from "./bindings";
@@ -23,7 +24,7 @@ interface Db {
   settings: Settings;
   words: string[];
   contacts: Contact[];
-  chats: { id: string; members: string[]; readUpTo: number; createdAt: number }[];
+  chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean }[];
   messages: Message[];
 }
 
@@ -87,11 +88,13 @@ function summary(chatId: string): ChatSummary {
   const msgs = db.messages.filter((m) => m.chatId === chatId);
   return {
     id: chat.id,
-    kind: "direct",
-    title: members.map((m) => m.name).join(", "),
+    kind: chat.group ? "group" : "direct",
+    title: chat.title || members.map((m) => m.name).join(", "),
     members,
     lastMessage: msgs.at(-1) ?? null,
     unread: msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
+    ready: true,
+    left: false,
   };
 }
 
@@ -249,6 +252,43 @@ export const mockApi: CoreApi = {
     const chat = db.chats.find((c) => c.id === chatId);
     if (chat) chat.readUpTo = Date.now();
     persist();
+  },
+
+  async createGroupChat(title, members) {
+    requireProfile();
+    if (members.length === 0) throw new CoreError("Pick at least one friend for the group.");
+    const id = `group-${rid()}`;
+    db.chats.push({ id, members, readUpTo: 0, createdAt: Date.now(), title: title.trim() || undefined, group: true });
+    persist();
+    return delay(summary(id));
+  },
+
+  async addToGroup(chatId, identity) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (chat && !chat.members.includes(identity)) chat.members.push(identity);
+    persist();
+    return delay(summary(chatId));
+  },
+
+  async removeFromGroup(chatId, identity) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (chat) chat.members = chat.members.filter((m) => m !== identity);
+    persist();
+    return delay(summary(chatId));
+  },
+
+  async renameGroup(chatId, title) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (chat) chat.title = title.trim() || undefined;
+    persist();
+    return delay(summary(chatId));
+  },
+
+  networkStatus: () =>
+    delay<NetworkStatus>({ started: true, online: true, relay: "preview", published: false, outbox: 0 }),
+
+  onEvent() {
+    return () => {};
   },
 
   async connectionCheck() {

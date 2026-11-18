@@ -17,11 +17,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 specta = { workspace = true, optional = true }
 
-bip39 = "2"
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+selfchat-proto.workspace = true
 rand = "0.8"
-hkdf = "0.12"
-sha2 = "0.10"
 chacha20poly1305 = "0.10"
 blake3 = "1"
 base64 = "0.22"
@@ -29,6 +26,19 @@ hex = "0.4"
 zeroize = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = "0.1"
+# End-to-end encryption
+openmls = "0.9"
+openmls_basic_credential = "0.6"
+openmls_memory_storage = "0.6"
+openmls_rust_crypto = "0.6"
+# Peer-to-peer transport: iroh, found through the Mainline DHT and mDNS
+iroh = "1.4"
+iroh-dns = "1.4"
+iroh-mainline-address-lookup = "0.6"
+iroh-mdns-address-lookup = "0.6"
+n0-mainline = "0.7"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
@@ -41,3 +51,4 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
 tempfile = "3"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

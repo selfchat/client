@@ -1,7 +1,8 @@
 import { Link, Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
-import { UserPlus } from "lucide-react";
-import { Avatar, Button, Pane, PaneHeader, RoomRow, StatusDot } from "@selfchat/ui";
-import { useAppState, useChats } from "../../core/queries";
+import { UserPlus, Users } from "lucide-react";
+import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusDot } from "@selfchat/ui";
+import type { ChatSummary } from "../../core/api";
+import { useAppState, useChats, useNetworkStatus } from "../../core/queries";
 import { useUi } from "../../core/ui-store";
 import { shortTime } from "../../lib/format";
 
@@ -18,6 +19,27 @@ function DirectLayout() {
   );
 }
 
+export function ChatAvatar({ chat, size = "md" }: { chat: ChatSummary; size?: "sm" | "md" | "lg" | "xl" }) {
+  if (chat.kind === "group") return <GroupAvatar people={chat.members} size={size} />;
+  const other = chat.members[0];
+  return <Avatar name={other?.name ?? "?"} color={other?.color ?? "#6c7168"} size={size} />;
+}
+
+function subtitleFor(chat: ChatSummary) {
+  const last = chat.lastMessage;
+  if (chat.left) return "You were removed";
+  if (last) {
+    const who = last.mine
+      ? "You: "
+      : chat.kind === "group"
+        ? `${chat.members.find((m) => m.identityId === last.authorId)?.name ?? "Someone"}: `
+        : "";
+    return `${who}${last.body}`;
+  }
+  if (!chat.ready) return "Setting up encryption…";
+  return chat.kind === "group" ? `${chat.members.length + 1} people` : "Say hello";
+}
+
 function ChatList() {
   const chats = useChats();
   const navigate = useNavigate();
@@ -28,9 +50,14 @@ function ChatList() {
     <Pane className="w-[280px] shrink-0">
       <PaneHeader className="justify-between">
         <h2 className="font-display text-[15px] font-semibold tracking-tight">Direct</h2>
-        <Button variant="ghost" size="icon-sm" aria-label="Add a friend" title="Add a friend" onClick={() => open("addFriend")}>
-          <UserPlus />
-        </Button>
+        <div className="flex gap-0.5">
+          <Button variant="ghost" size="icon-sm" aria-label="New group" title="New group" onClick={() => open("newGroup")}>
+            <Users />
+          </Button>
+          <Button variant="ghost" size="icon-sm" aria-label="Add a friend" title="Add a friend" onClick={() => open("addFriend")}>
+            <UserPlus />
+          </Button>
+        </div>
       </PaneHeader>
       <div className="flex-1 overflow-y-auto p-2">
         {chats.data?.length === 0 && (
@@ -42,24 +69,20 @@ function ChatList() {
           </div>
         )}
         <div className="flex flex-col gap-0.5">
-          {chats.data?.map((c) => {
-            const other = c.members[0];
-            const last = c.lastMessage;
-            return (
-              <RoomRow
-                key={c.id}
-                title={c.title || "Unknown"}
-                avatar={other ? { name: other.name, color: other.color } : { name: "?", color: "#6c7168" }}
-                subtitle={last ? `${last.mine ? "You: " : ""}${last.body}` : "Say hello"}
-                active={c.id === active}
-                unread={c.unread}
-                trailing={
-                  last && <span className="self-start pt-0.5 text-[11px] text-faint">{shortTime(last.sentAt)}</span>
-                }
-                onClick={() => navigate({ to: "/direct/$chatId", params: { chatId: c.id } })}
-              />
-            );
-          })}
+          {chats.data?.map((c) => (
+            <RoomRow
+              key={c.id}
+              title={c.title || "Unknown"}
+              leading={<ChatAvatar chat={c} />}
+              subtitle={subtitleFor(c)}
+              active={c.id === active}
+              unread={c.unread}
+              trailing={
+                c.lastMessage && <span className="self-start pt-0.5 text-[11px] text-faint">{shortTime(c.lastMessage.sentAt)}</span>
+              }
+              onClick={() => navigate({ to: "/direct/$chatId", params: { chatId: c.id } })}
+            />
+          ))}
         </div>
       </div>
       <MeCard />
@@ -69,19 +92,24 @@ function ChatList() {
 
 function MeCard() {
   const state = useAppState().data;
+  const net = useNetworkStatus().data;
   if (!state?.profile) return null;
-  const node = state.settings.personalNode;
+  const online = !!net?.online;
+  const waiting = net?.outbox ?? 0;
   return (
-    <Link
-      to="/settings"
-      className="flex items-center gap-2.5 border-t border-line px-3 py-2.5 hover:bg-hover"
-    >
+    <Link to="/settings" hash="connection" className="flex items-center gap-2.5 border-t border-line px-3 py-2.5 hover:bg-hover">
       <Avatar name={state.profile.name} color={state.profile.color} size="sm" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-medium">{state.profile.name}</span>
         <span className="flex items-center gap-1.5 text-[11.5px] text-faint">
-          <StatusDot state={node ? "ok" : "idle"} />
-          {node ? "Personal node on" : "No personal node"}
+          <StatusDot state={!net?.started ? "idle" : online ? "ok" : "problem"} />
+          {!net?.started
+            ? "Connecting…"
+            : online
+              ? waiting > 0
+                ? `Online · ${waiting} waiting to send`
+                : "Online"
+              : "Offline · messages will wait"}
         </span>
       </span>
     </Link>

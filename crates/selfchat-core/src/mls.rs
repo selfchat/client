@@ -1,0 +1,377 @@
+//! MLS (RFC 9420) through OpenMLS.
+//!
+//! A DM is a group of two people and every device is a member, so one
+//! message reaches all of a person's devices. A device's MLS signature key
+//! is its device key, and its MLS credential is its [`DeviceCert`], which the
+//! identity key signs. Every member a group admits is checked: the
+//! certificate must verify and must name the leaf's signature key.
+//!
+//! OpenMLS keeps its state in a [`MemoryStorage`]; we snapshot it into the
+//! SQLCipher database after every change, so it is encrypted at rest.
+
+use openmls::prelude::tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
+use openmls::prelude::{
+    BasicCredential, Ciphersuite, Credential, CredentialWithKey, GroupId, KeyPackage, KeyPackageIn, MlsGroup,
+    MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, OpenMlsProvider,
+    ProcessedMessageContent, ProtocolVersion, SenderRatchetConfiguration, SignatureScheme, StagedWelcome,
+};
+use openmls_basic_credential::SignatureKeyPair;
+use openmls_memory_storage::MemoryStorage;
+use openmls_rust_crypto::RustCrypto;
+use selfchat_proto::identity::{DeviceCert, DeviceKey};
+
+use crate::error::{Error, Result};
+
+const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+/// Late messages from up to this many epochs back still decrypt.
+const MAX_PAST_EPOCHS: usize = 16;
+
+fn mls<E: std::fmt::Display>(e: E) -> Error {
+    Error::Mls(e.to_string())
+}
+
+/// Writes the storage map as: count, then (key length, key, value length,
+/// value) per entry, all lengths big-endian u32.
+fn save_storage(storage: &MemoryStorage) -> Vec<u8> {
+    let values = storage.values.read().expect("storage lock");
+    let mut out = Vec::new();
+    out.extend_from_slice(&(values.len() as u32).to_be_bytes());
+    for (k, v) in values.iter() {
+        out.extend_from_slice(&(k.len() as u32).to_be_bytes());
+        out.extend_from_slice(k);
+        out.extend_from_slice(&(v.len() as u32).to_be_bytes());
+        out.extend_from_slice(v);
+    }
+    out
+}
+
+fn load_storage(mut bytes: &[u8]) -> Result<MemoryStorage> {
+    fn take<'a>(b: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
+        if b.len() < n {
+            return Err(Error::Mls("saved encryption state is damaged".into()));
+        }
+        let (head, rest) = b.split_at(n);
+        *b = rest;
+        Ok(head)
+    }
+    fn len(b: &mut &[u8]) -> Result<usize> {
+        Ok(u32::from_be_bytes(take(b, 4)?.try_into().expect("4 bytes")) as usize)
+    }
+    let storage = MemoryStorage::default();
+    {
+        let mut values = storage.values.write().expect("storage lock");
+        for _ in 0..len(&mut bytes)? {
+            let k = len(&mut bytes)?;
+            let key = take(&mut bytes, k)?.to_vec();
+            let v = len(&mut bytes)?;
+            values.insert(key, take(&mut bytes, v)?.to_vec());
+        }
+    }
+    Ok(storage)
+}
+
+pub struct Provider {
+    crypto: RustCrypto,
+    storage: MemoryStorage,
+}
+
+impl OpenMlsProvider for Provider {
+    type CryptoProvider = RustCrypto;
+    type RandProvider = RustCrypto;
+    type StorageProvider = MemoryStorage;
+
+    fn storage(&self) -> &Self::StorageProvider {
+        &self.storage
+    }
+    fn crypto(&self) -> &Self::CryptoProvider {
+        &self.crypto
+    }
+    fn rand(&self) -> &Self::RandProvider {
+        &self.crypto
+    }
+}
+
+/// What processing an incoming MLS message produced.
+pub enum Processed {
+    /// Decrypted application data from `sender`.
+    App { sender: DeviceCert, data: Vec<u8> },
+    /// A commit was applied. `removed_me` is true if it removed this device.
+    Commit { sender: DeviceCert, removed_me: bool },
+    /// The message belongs to an epoch this device hasn't reached yet; keep
+    /// it and try again after the next commit.
+    Later,
+    /// Nothing to do (a proposal, or a message for an epoch long gone).
+    Ignored,
+}
+
+pub struct Mls {
+    provider: Provider,
+    signer: SignatureKeyPair,
+    credential: CredentialWithKey,
+}
+
+/// Reads and verifies the certificate in a member's credential, checking it
+/// names `signature_key`.
+pub fn cert_for(credential: &Credential, signature_key: &[u8]) -> Result<DeviceCert> {
+    let cert: DeviceCert = serde_json::from_slice(credential.serialized_content()).map_err(|_| Error::UntrustedMember)?;
+    let device = cert.device_id().ok_or(Error::UntrustedMember)?;
+    if !cert.verify() || device.0.as_slice() != signature_key {
+        return Err(Error::UntrustedMember);
+    }
+    Ok(cert)
+}
+
+fn create_config() -> MlsGroupCreateConfig {
+    MlsGroupCreateConfig::builder()
+        .ciphersuite(CIPHERSUITE)
+        .use_ratchet_tree_extension(true)
+        .max_past_epochs(MAX_PAST_EPOCHS)
+        .sender_ratchet_configuration(SenderRatchetConfiguration::new(200, 5000))
+        .build()
+}
+
+fn join_config() -> MlsGroupJoinConfig {
+    MlsGroupJoinConfig::builder()
+        .use_ratchet_tree_extension(true)
+        .max_past_epochs(MAX_PAST_EPOCHS)
+        .sender_ratchet_configuration(SenderRatchetConfiguration::new(200, 5000))
+        .build()
+}
+
+impl Mls {
+    pub fn new(device: &DeviceKey, cert: &DeviceCert, snapshot: Option<&[u8]>) -> Result<Self> {
+        let storage = match snapshot {
+            Some(bytes) => load_storage(bytes)?,
+            None => MemoryStorage::default(),
+        };
+        let public = device.public().0.to_vec();
+        let signer = SignatureKeyPair::from_raw(SignatureScheme::ED25519, device.to_bytes().to_vec(), public.clone());
+        let credential = CredentialWithKey {
+            credential: BasicCredential::new(serde_json::to_vec(cert)?).into(),
+            signature_key: public.into(),
+        };
+        Ok(Self {
+            provider: Provider { crypto: RustCrypto::default(), storage },
+            signer,
+            credential,
+        })
+    }
+
+    /// The whole OpenMLS state, for saving.
+    pub fn snapshot(&self) -> Vec<u8> {
+        save_storage(&self.provider.storage)
+    }
+
+    fn load(&self, group_id: &[u8]) -> Result<MlsGroup> {
+        MlsGroup::load(self.provider.storage(), &GroupId::from_slice(group_id))
+            .map_err(mls)?
+            .ok_or(Error::UnknownChat)
+    }
+
+    /// A fresh key package someone can use to add this device to a group.
+    pub fn key_package(&self) -> Result<Vec<u8>> {
+        let bundle = KeyPackage::builder()
+            .build(CIPHERSUITE, &self.provider, &self.signer, self.credential.clone())
+            .map_err(mls)?;
+        bundle.key_package().tls_serialize_detached().map_err(mls)
+    }
+
+    /// Checks a key package from the network and returns its device cert.
+    pub fn validate_key_package(&self, bytes: &[u8]) -> Result<(KeyPackage, DeviceCert)> {
+        let kp = KeyPackageIn::tls_deserialize_exact(bytes)
+            .map_err(mls)?
+            .validate(self.provider.crypto(), ProtocolVersion::Mls10)
+            .map_err(mls)?;
+        let cert = cert_for(kp.leaf_node().credential(), kp.leaf_node().signature_key().as_slice())?;
+        Ok((kp, cert))
+    }
+
+    pub fn create_group(&self, group_id: &[u8]) -> Result<()> {
+        MlsGroup::new_with_group_id(
+            &self.provider,
+            &self.signer,
+            &create_config(),
+            GroupId::from_slice(group_id),
+            self.credential.clone(),
+        )
+        .map_err(mls)?;
+        Ok(())
+    }
+
+    /// Adds devices. Returns the commit (for existing members) and the
+    /// Welcome (for the new ones).
+    pub fn add_members(&self, group_id: &[u8], key_packages: &[KeyPackage]) -> Result<(Vec<u8>, Vec<u8>)> {
+        let mut group = self.load(group_id)?;
+        let (commit, welcome, _info) = group
+            .add_members(&self.provider, &self.signer, key_packages)
+            .map_err(mls)?;
+        group.merge_pending_commit(&self.provider).map_err(mls)?;
+        Ok((commit.to_bytes().map_err(mls)?, welcome.to_bytes().map_err(mls)?))
+    }
+
+    /// Removes every device of `identity`. Returns the commit, or None if
+    /// they had no devices in the group.
+    pub fn remove_identity(&self, group_id: &[u8], identity: &str) -> Result<Option<Vec<u8>>> {
+        let mut group = self.load(group_id)?;
+        let leaves: Vec<_> = group
+            .members()
+            .filter(|m| cert_for(&m.credential, &m.signature_key).is_ok_and(|c| c.identity == identity))
+            .map(|m| m.index)
+            .collect();
+        if leaves.is_empty() {
+            return Ok(None);
+        }
+        let (commit, _welcome, _info) = group
+            .remove_members(&self.provider, &self.signer, &leaves)
+            .map_err(mls)?;
+        group.merge_pending_commit(&self.provider).map_err(mls)?;
+        Ok(Some(commit.to_bytes().map_err(mls)?))
+    }
+
+    /// Joins a group from a Welcome. Returns the group id.
+    pub fn join(&self, welcome: &[u8]) -> Result<Vec<u8>> {
+        let msg = MlsMessageIn::tls_deserialize_exact(welcome).map_err(mls)?;
+        let MlsMessageBodyIn::Welcome(welcome) = msg.extract() else {
+            return Err(Error::Mls("expected a Welcome".into()));
+        };
+        let group = StagedWelcome::new_from_welcome(&self.provider, &join_config(), welcome, None)
+            .map_err(mls)?
+            .into_group(&self.provider)
+            .map_err(mls)?;
+        let group_id = group.group_id().as_slice().to_vec();
+        if group.members().any(|m| cert_for(&m.credential, &m.signature_key).is_err()) {
+            let mut group = group;
+            let _ = group.delete(self.provider.storage());
+            return Err(Error::UntrustedMember);
+        }
+        Ok(group_id)
+    }
+
+    pub fn encrypt(&self, group_id: &[u8], data: &[u8]) -> Result<Vec<u8>> {
+        let mut group = self.load(group_id)?;
+        let msg = group.create_message(&self.provider, &self.signer, data).map_err(mls)?;
+        msg.to_bytes().map_err(mls)
+    }
+
+    pub fn process(&self, group_id: &[u8], bytes: &[u8]) -> Result<Processed> {
+        let mut group = self.load(group_id)?;
+        let msg = MlsMessageIn::tls_deserialize_exact(bytes)
+            .map_err(mls)?
+            .try_into_protocol_message()
+            .map_err(mls)?;
+        if msg.epoch() > group.epoch() {
+            return Ok(Processed::Later);
+        }
+        let processed = match group.process_message(&self.provider, msg) {
+            Ok(p) => p,
+            // Old epochs past what we keep, or a replay: nothing to do.
+            Err(e) => {
+                tracing::debug!(error = %e, "dropped an MLS message");
+                return Ok(Processed::Ignored);
+            }
+        };
+        let sender_key = match processed.sender() {
+            openmls::prelude::Sender::Member(idx) => group.members().find(|m| m.index == *idx).map(|m| m.signature_key),
+            _ => None,
+        };
+        let sender = match sender_key {
+            Some(key) => cert_for(processed.credential(), &key)?,
+            None => return Ok(Processed::Ignored),
+        };
+        match processed.into_content() {
+            ProcessedMessageContent::ApplicationMessage(app) => Ok(Processed::App { sender, data: app.into_bytes() }),
+            ProcessedMessageContent::StagedCommitMessage(staged) => {
+                for add in staged.add_proposals() {
+                    let leaf = add.add_proposal().key_package().leaf_node();
+                    cert_for(leaf.credential(), leaf.signature_key().as_slice())?;
+                }
+                let removed_me = staged.self_removed();
+                group.merge_staged_commit(&self.provider, *staged).map_err(mls)?;
+                Ok(Processed::Commit { sender, removed_me })
+            }
+            _ => Ok(Processed::Ignored),
+        }
+    }
+
+    /// Certificates of every device in the group, this one included.
+    pub fn members(&self, group_id: &[u8]) -> Result<Vec<DeviceCert>> {
+        let group = self.load(group_id)?;
+        Ok(group
+            .members()
+            .filter_map(|m| cert_for(&m.credential, &m.signature_key).ok())
+            .collect())
+    }
+
+    pub fn is_active(&self, group_id: &[u8]) -> bool {
+        self.load(group_id).is_ok_and(|g| g.is_active())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selfchat_proto::identity::RecoveryWords;
+
+    fn device() -> Mls {
+        let words = RecoveryWords::generate();
+        let key = DeviceKey::generate();
+        let cert = words.identity().certify(&key, 1);
+        Mls::new(&key, &cert, None).unwrap()
+    }
+
+    #[test]
+    fn two_devices_talk_and_state_survives_a_restart() {
+        let alice = device();
+        let bob = device();
+        alice.create_group(b"g1").unwrap();
+        let (kp, cert) = alice.validate_key_package(&bob.key_package().unwrap()).unwrap();
+        assert!(cert.verify());
+        let (_commit, welcome) = alice.add_members(b"g1", &[kp]).unwrap();
+        assert_eq!(bob.join(&welcome).unwrap(), b"g1");
+
+        // Bob's state round-trips through a snapshot.
+        let bob = Mls {
+            provider: Provider {
+                crypto: RustCrypto::default(),
+                storage: load_storage(&bob.snapshot()).unwrap(),
+            },
+            signer: bob.signer,
+            credential: bob.credential,
+        };
+
+        let ct = alice.encrypt(b"g1", b"hello bob").unwrap();
+        match bob.process(b"g1", &ct).unwrap() {
+            Processed::App { data, sender } => {
+                assert_eq!(data, b"hello bob");
+                assert_eq!(sender.device_id().unwrap().0.as_slice(), alice.credential.signature_key.as_slice());
+            }
+            _ => panic!("expected an application message"),
+        }
+        let ct = bob.encrypt(b"g1", b"hi alice").unwrap();
+        assert!(matches!(alice.process(b"g1", &ct).unwrap(), Processed::App { .. }));
+        assert_eq!(alice.members(b"g1").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn third_member_and_removal() {
+        let (a, b, c) = (device(), device(), device());
+        a.create_group(b"g").unwrap();
+        let kb = a.validate_key_package(&b.key_package().unwrap()).unwrap().0;
+        let (_, wb) = a.add_members(b"g", &[kb]).unwrap();
+        b.join(&wb).unwrap();
+        let (kc, cc) = a.validate_key_package(&c.key_package().unwrap()).unwrap();
+        let (commit, wc) = a.add_members(b"g", &[kc]).unwrap();
+        c.join(&wc).unwrap();
+        // A message in the new epoch reaches B only after B applies the commit.
+        let ct = a.encrypt(b"g", b"all three").unwrap();
+        assert!(matches!(b.process(b"g", &ct).unwrap(), Processed::Later));
+        assert!(matches!(b.process(b"g", &commit).unwrap(), Processed::Commit { removed_me: false, .. }));
+        assert!(matches!(b.process(b"g", &ct).unwrap(), Processed::App { .. }));
+        assert!(matches!(c.process(b"g", &ct).unwrap(), Processed::App { .. }));
+
+        let removal = a.remove_identity(b"g", &cc.identity).unwrap().unwrap();
+        assert!(matches!(c.process(b"g", &removal).unwrap(), Processed::Commit { removed_me: true, .. }));
+        assert!(matches!(b.process(b"g", &removal).unwrap(), Processed::Commit { removed_me: false, .. }));
+        assert_eq!(b.members(b"g").unwrap().len(), 2);
+    }
+}

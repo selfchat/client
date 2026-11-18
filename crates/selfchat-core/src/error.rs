@@ -45,6 +45,37 @@ pub enum Error {
 
     #[error("Couldn't read stored data: {0}")]
     Serde(#[from] serde_json::Error),
+
+    #[error("Couldn't encrypt or decrypt a message: {0}")]
+    Mls(String),
+
+    #[error("Someone in this chat has keys that don't check out, so it was refused.")]
+    UntrustedMember,
+
+    #[error("Couldn't connect: {0}")]
+    Network(String),
+
+    #[error("{0}")]
+    Protocol(String),
+
+    #[error("Pick at least one friend for the group.")]
+    EmptyGroup,
+
+    #[error("Add them as a friend first.")]
+    UnknownContact,
+
+    #[error("You were removed from this group, so you can't send to it.")]
+    LeftChat,
+}
+
+impl From<selfchat_proto::Error> for Error {
+    fn from(e: selfchat_proto::Error) -> Self {
+        match e {
+            selfchat_proto::Error::InvalidRecoveryWords => Error::InvalidRecoveryWords,
+            selfchat_proto::Error::InvalidFriendLink => Error::InvalidFriendLink,
+            other => Error::Protocol(other.to_string()),
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
