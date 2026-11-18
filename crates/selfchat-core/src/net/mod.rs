@@ -514,29 +514,26 @@ impl Net {
         }
     }
 
-    /// Tells friends in a chat that you're typing, or stopped. Only goes to
-    /// devices already connected: it's never worth a new connection.
+    /// Tells friends in a chat that you're typing, or stopped. Uses the
+    /// open connection if there is one, or makes one quickly; a device that
+    /// just failed to answer is skipped for a while. Never queued.
     pub fn send_typing(&self, chat_id: &str, typing: bool) {
         let Ok(ids) = self.core.net_identity() else { return };
         let req = Request::Typing { from: ids.cert, chat: chat_id.to_owned(), typing };
         let devices = self.core.typing_targets(chat_id).unwrap_or_default();
         let weak = self.weak();
+        let now = now_ms();
         for d in devices {
-            let Ok(id) = endpoint_id(&d) else { continue };
-            let live = self
-                .conns
-                .lock()
-                .expect("conns lock")
-                .get(&id)
-                .is_some_and(|c| c.close_reason().is_none());
-            if !live {
+            let skip = self.unreachable.lock().expect("unreachable lock").get(&d).is_some_and(|t| *t > now);
+            if skip {
                 continue;
             }
             let weak = weak.clone();
             let req = req.clone();
             tokio::spawn(async move {
-                if let Some(n) = weak.upgrade() {
-                    let _ = n.request_within(&d, &req, QUICK_CONNECT_TIMEOUT).await;
+                let Some(n) = weak.upgrade() else { return };
+                if n.request_within(&d, &req, QUICK_CONNECT_TIMEOUT).await.is_err() {
+                    n.unreachable.lock().expect("unreachable lock").insert(d, now_ms() + UNREACHABLE_FOR_MS);
                 }
             });
         }
