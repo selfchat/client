@@ -51,7 +51,7 @@ pub enum Delivery {
     RetryLater,
 }
 
-fn gid_bytes(hex_id: &str) -> Result<Vec<u8>> {
+pub(crate) fn gid_bytes(hex_id: &str) -> Result<Vec<u8>> {
     hex::decode(hex_id).map_err(|_| Error::UnknownChat)
 }
 
@@ -63,7 +63,7 @@ impl Core {
     // Building and sending -------------------------------------------------
 
     /// Devices in a group other than this one.
-    fn other_devices(&self, s: &Session, group_id: &str) -> Result<Vec<DeviceCert>> {
+    pub(crate) fn other_devices(&self, s: &Session, group_id: &str) -> Result<Vec<DeviceCert>> {
         let me = s.my_device();
         Ok(s.mls
             .members(&gid_bytes(group_id)?)?
@@ -72,7 +72,7 @@ impl Core {
             .collect())
     }
 
-    fn enqueue_mls(&self, s: &Session, group_id: &str, message: &[u8], to: &[DeviceCert], message_id: Option<&str>) -> Result<()> {
+    pub(crate) fn enqueue_mls(&self, s: &Session, group_id: &str, message: &[u8], to: &[DeviceCert], message_id: Option<&str>) -> Result<()> {
         let request = Request::Mls {
             from: s.cert.clone(),
             group: group_id.to_owned(),
@@ -260,15 +260,29 @@ impl Core {
     pub fn identity_record(&self) -> Result<IdentityRecord> {
         self.with(|s| {
             Ok(IdentityRecord {
-                devices: vec![s.my_device()],
+                devices: std::iter::once(s.my_device())
+                    .chain(s.store.my_devices()?.into_iter().map(|d| d.device))
+                    .collect(),
                 nodes: s.store.nodes()?.into_iter().map(|n| n.id).collect(),
             })
         })
     }
 
-    /// Every known device of every friend.
+    /// Every known device of every friend, and your other devices.
     pub fn contact_devices(&self) -> Result<Vec<String>> {
-        self.with(|s| Ok(s.store.contacts()?.into_iter().flat_map(|c| c.devices).collect()))
+        self.with(|s| {
+            Ok(s.store
+                .contacts()?
+                .into_iter()
+                .flat_map(|c| c.devices)
+                .chain(s.store.my_devices()?.into_iter().map(|d| d.device))
+                .collect())
+        })
+    }
+
+    /// Your other devices.
+    pub fn my_other_devices(&self) -> Result<Vec<String>> {
+        self.with(|s| Ok(s.store.my_devices()?.into_iter().map(|d| d.device).collect()))
     }
 
     pub fn contact_identities(&self) -> Result<Vec<String>> {
@@ -282,14 +296,24 @@ impl Core {
 
     /// The personal nodes of the friend a device belongs to.
     pub fn nodes_for_device(&self, device: &str) -> Result<Vec<String>> {
-        self.with(|s| match s.store.identity_of_device(device)? {
-            Some(identity) => s.store.contact_nodes(&identity),
-            None => Ok(vec![]),
+        self.with(|s| {
+            if s.store.is_my_device(device)? {
+                return Ok(s.store.nodes()?.into_iter().map(|n| n.id).collect());
+            }
+            match s.store.identity_of_device(device)? {
+                Some(identity) => s.store.contact_nodes(&identity),
+                None => Ok(vec![]),
+            }
         })
     }
 
     pub fn identity_of_device(&self, device: &str) -> Result<Option<String>> {
-        self.with(|s| s.store.identity_of_device(device))
+        self.with(|s| {
+            if s.store.is_my_device(device)? {
+                return Ok(Some(s.me()));
+            }
+            s.store.identity_of_device(device)
+        })
     }
 
     // Your personal nodes -----------------------------------------------------
@@ -384,12 +408,22 @@ impl Core {
     pub fn add_plans(&self) -> Result<Vec<AddPlan>> {
         self.with(|s| {
             let me = s.me();
+            let my_device = s.my_device();
+            let mine: Vec<String> = s.store.my_devices()?.into_iter().map(|d| d.device).collect();
+            let now = now_ms();
             let mut plans = Vec::new();
             for chat in s.store.chats()? {
                 if s.store.chat_left_at(&chat.id)?.is_some() {
                     continue;
                 }
                 let group = s.store.active_group(&chat.id)?;
+                // A newly linked device waits for your other devices to add
+                // it, rather than starting a second group.
+                if group.is_none()
+                    && s.store.awaiting_welcome(&chat.id)?.is_some_and(|t| now - t < crate::devices::AWAIT_WELCOME_MS)
+                {
+                    continue;
+                }
                 let roster: Vec<String> = match &group {
                     Some(g) => s.mls.members(&gid_bytes(&g.group_id)?)?.into_iter().map(|c| c.device).collect(),
                     None => vec![],
@@ -418,6 +452,16 @@ impl Core {
                         s.store.remove_pending(&chat.id, identity)?;
                     }
                     devices.extend(missing);
+                }
+                // Your own devices: when starting the group, all of them;
+                // later, the first of yours in the group adds any missing.
+                let my_leader = roster
+                    .iter()
+                    .filter(|d| **d == my_device || mine.contains(d))
+                    .min()
+                    .is_some_and(|d| *d == my_device);
+                if group.is_none() || my_leader {
+                    devices.extend(mine.iter().filter(|d| !roster.contains(d)).cloned());
                 }
                 if !devices.is_empty() {
                     plans.push(AddPlan { chat_id: chat.id, devices });
@@ -577,6 +621,14 @@ impl Core {
         let from = from.clone();
         let result = self.with(|s| {
             s.store.outbox_wake(&from.device)?;
+            if from.identity == s.me() && from.device != s.my_device() {
+                // Another device of yours. Its certificate is signed by your
+                // account key, so it is yours even if this one hasn't met it.
+                if !s.store.is_my_device(&from.device)? {
+                    s.store.put_my_device(&from.device, "Another device", now_ms())?;
+                }
+                s.store.my_device_seen(&from.device, now_ms())?;
+            }
             match req {
                 Request::Ping { .. } => Ok((Response::Ok, vec![])),
                 Request::Presence { presence, .. } => {
@@ -622,10 +674,20 @@ impl Core {
         };
         // A DM's id is fixed by its two people; a group can't take over a
         // chat its sender isn't in.
-        if kind == ChatKind::Direct && info.id != direct_chat_id(&me, &from.identity) {
+        let from_me = from.identity == me;
+        if kind == ChatKind::Direct
+            && !from_me
+            && info.id != direct_chat_id(&me, &from.identity)
+        {
             return Ok((refuse("That chat id doesn't match."), vec![]));
         }
-        if s.store.chat_exists(&info.id)? && !s.store.chat_members(&info.id)?.contains(&from.identity) {
+        if kind == ChatKind::Direct
+            && from_me
+            && !info.members.iter().any(|m| m.identity != me && info.id == direct_chat_id(&me, &m.identity))
+        {
+            return Ok((refuse("That chat id doesn't match."), vec![]));
+        }
+        if !from_me && s.store.chat_exists(&info.id)? && !s.store.chat_members(&info.id)?.contains(&from.identity) {
             return Ok((refuse("That chat belongs to someone else."), vec![]));
         }
         let gid = s.mls.join(&dm::decode_bytes(welcome)?)?;
@@ -658,7 +720,7 @@ impl Core {
                 added_at: now,
             });
             // People describe themselves; trust that over our old copy.
-            if let Some(n) = named.filter(|_| *identity == from.identity) {
+            if let Some(n) = named.filter(|_| *identity == from.identity || from_me) {
                 row.name = clean_name(&n.name);
                 row.color = n.color.clone();
             }
@@ -674,16 +736,23 @@ impl Core {
         if kind == ChatKind::Group {
             s.store.set_chat_title(&info.id, info.title.as_deref())?;
         }
-        s.store.set_chat_creator(&info.id, &from.identity)?;
+        // Your other device adding this one to a chat someone else started:
+        // the chat's creator came with the link.
+        let creator = match s.store.chat_creator(&info.id)? {
+            Some(c) if from_me => c,
+            _ => from.identity.clone(),
+        };
+        s.store.set_chat_creator(&info.id, &creator)?;
         s.store.set_chat_left(&info.id, None)?;
+        s.store.set_awaiting_welcome(&info.id, None)?;
 
         // Pick the group to send through (see the module docs).
         let take = match s.store.active_group(&info.id)? {
             None => true,
-            Some(current) => from.identity <= current.creator,
+            Some(current) => creator <= current.creator,
         };
         s.store.put_group(
-            &GroupRow { group_id: group_id.clone(), chat_id: info.id.clone(), creator: from.identity.clone(), active: false },
+            &GroupRow { group_id: group_id.clone(), chat_id: info.id.clone(), creator: creator.clone(), active: false },
             now,
         )?;
         if take {
@@ -815,7 +884,12 @@ impl Core {
                 }
             }
             AppMessage::Read { up_to } => {
-                if sender.identity != me && s.store.mark_mine_read(chat_id, &me, up_to)? > 0 {
+                if sender.identity == me {
+                    // Read on another of your devices: read here too.
+                    s.store.mark_read(chat_id, up_to)?;
+                    s.store.set_read_sent_up_to(chat_id, up_to)?;
+                    events.push(CoreEvent::Chats);
+                } else if s.store.mark_mine_read(chat_id, &me, up_to)? > 0 {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }
@@ -823,6 +897,15 @@ impl Core {
                 if sender.identity != me {
                     s.store.update_contact_profile(&sender.identity, &clean_name(&name), &color)?;
                     events.push(CoreEvent::Chats);
+                } else if let Some(mut p) = s.store.profile()? {
+                    // Changed on another of your devices.
+                    let name = clean_name(&name);
+                    if p.name != name || p.color != color {
+                        p.name = name;
+                        p.color = color;
+                        s.store.put_profile(&p)?;
+                        events.push(CoreEvent::Profile);
+                    }
                 }
             }
             AppMessage::Chat { info } => {

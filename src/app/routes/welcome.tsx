@@ -69,8 +69,8 @@ function Welcome() {
                 <Button variant="primary" size="lg" onClick={() => setStep("profile")}>
                   Get started <ArrowRight />
                 </Button>
-                <Button variant="ghost" size="lg" onClick={() => navigate({ to: "/restore" })}>
-                  I already have an account
+                <Button variant="ghost" size="lg" onClick={() => navigate({ to: "/link" })}>
+                  I already use selfchat
                 </Button>
               </div>
             </div>

@@ -151,7 +151,11 @@ export function useCoreEvents() {
         } else if (e.kind === "chats") {
           void qc.invalidateQueries({ queryKey: qk.chats });
           void qc.invalidateQueries({ queryKey: qk.contacts });
-        } else {
+        } else if (e.kind === "profile") {
+          void qc.invalidateQueries({ queryKey: qk.state });
+        } else if (e.kind === "devices") {
+          void qc.invalidateQueries({ queryKey: ["devices"] });
+        } else if (e.kind === "network") {
           void qc.invalidateQueries({ queryKey: ["network"] });
           void qc.invalidateQueries({ queryKey: ["personal-nodes"] });
           void qc.invalidateQueries({ queryKey: qk.check });
@@ -213,5 +217,42 @@ export function useSetStatus() {
     mutationFn: ({ status, until }: { status: UserStatus; until: number | null }) => api.setStatus(status, until),
     onSuccess: (settings) =>
       qc.setQueryData(qk.state, (old: Awaited<ReturnType<typeof api.getState>> | undefined) => old && { ...old, settings }),
+  });
+}
+
+// Your devices --------------------------------------------------------------------
+
+export function useDevices() {
+  return useQuery({ queryKey: ["devices"], queryFn: () => api.listDevices(), refetchInterval: 60_000 });
+}
+
+export function useLinkDevice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => api.linkDevice(code),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["devices"] });
+      void qc.invalidateQueries({ queryKey: qk.chats });
+    },
+  });
+}
+
+export function useRemoveDevice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.removeDevice(id),
+    onSuccess: (devices) => qc.setQueryData(["devices"], devices),
+  });
+}
+
+export function useSetMailbox() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => api.setMailbox(on),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.state });
+      void qc.invalidateQueries({ queryKey: ["personal-nodes"] });
+      void qc.invalidateQueries({ queryKey: qk.check });
+    },
   });
 }

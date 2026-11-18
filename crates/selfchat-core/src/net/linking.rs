@@ -1,0 +1,344 @@
+//! Linking a device over the network (see `selfchat_proto::link`).
+//!
+//! The new device has no account yet, so it runs a [`LinkListener`]: its own
+//! endpoint, keyed with the device key it will keep, that answers only the
+//! link protocol and publishes where to find it under the code. An existing
+//! device runs [`Net::link_device`] with the code.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use iroh::endpoint::{presets, Connection};
+use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
+use iroh_dns::pkarr::SignedPacket;
+use iroh_mainline_address_lookup::DhtAddressLookup;
+use iroh_mdns_address_lookup::MdnsAddressLookup;
+use n0_mainline::{Dht, MutableItem};
+use selfchat_proto::dm;
+use selfchat_proto::identity::DeviceKey;
+use selfchat_proto::link::{self, LinkAccount, LinkRequest, LinkResponse};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use super::{device_of, endpoint_id, net_err, read_frame, Net, NetConfig};
+use crate::{crypto, devices::this_device_name, Core, Error, Result};
+
+/// Wrong codes allowed before the listener stops.
+const MAX_BAD_PROOFS: u32 = 5;
+const LINK_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long to keep looking for a code's device on the DHT.
+const FIND_FOR: Duration = Duration::from_secs(45);
+const AAD: &[u8] = b"selfchat/link-account/v1";
+
+/// Where a new device is waiting, in place of the DHT (tests).
+pub type LinkBoard = Arc<Mutex<std::collections::HashMap<String, String>>>;
+
+/// Where linking is up to, on the new device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkState {
+    /// Showing the code, waiting for another device.
+    Waiting,
+    /// Another device has the code and is sending the account.
+    Receiving,
+    /// Done: this device has the account.
+    Done,
+    Failed(String),
+}
+
+/// The new device's side: waits for an existing device to send the account.
+pub struct LinkListener {
+    pub code: String,
+    endpoint: Endpoint,
+    state: watch::Receiver<LinkState>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+struct Shared {
+    core: Arc<Core>,
+    code: String,
+    device: DeviceKey,
+    /// The existing device that proved it has the code.
+    proven: Mutex<Option<String>>,
+    bad: Mutex<u32>,
+    state: watch::Sender<LinkState>,
+}
+
+impl LinkListener {
+    pub async fn start(core: Arc<Core>, cfg: NetConfig) -> Result<Self> {
+        let code = link::new_code();
+        let device = DeviceKey::generate();
+        let mut builder = Endpoint::builder(presets::Minimal)
+            .secret_key(SecretKey::from_bytes(&device.to_bytes()))
+            .alpns(vec![link::ALPN.to_vec()])
+            .relay_mode(if cfg.relays { iroh::endpoint::default_relay_mode() } else { RelayMode::Disabled });
+        if cfg.localhost_only {
+            builder = builder.clear_ip_transports().bind_addr("127.0.0.1:0").map_err(net_err)?;
+        }
+        if cfg.dht {
+            builder = builder.address_lookup(DhtAddressLookup::builder());
+        }
+        if cfg.mdns {
+            builder = builder.address_lookup(MdnsAddressLookup::builder().service_name("selfchat"));
+        }
+        if let Some(lookup) = cfg.static_lookup.clone() {
+            builder = builder.address_lookup(lookup);
+        }
+        let endpoint = builder.bind().await.map_err(net_err)?;
+        let me = device.public().encode();
+        if let Some(board) = &cfg.link_board {
+            board.lock().expect("board lock").insert(code.clone(), me.clone());
+        }
+        let (tx, rx) = watch::channel(LinkState::Waiting);
+        let shared = Arc::new(Shared {
+            core,
+            code: code.clone(),
+            device,
+            proven: Mutex::new(None),
+            bad: Mutex::new(0),
+            state: tx,
+        });
+        let mut tasks = vec![tokio::spawn(accept(endpoint.clone(), shared.clone()))];
+        if cfg.dht {
+            tasks.push(tokio::spawn(publish_loop(endpoint.clone(), code.clone(), me)));
+        }
+        Ok(Self { code, endpoint, state: rx, tasks })
+    }
+
+    /// This endpoint's address, for tests.
+    pub fn addr(&self) -> EndpointAddr {
+        self.endpoint.addr()
+    }
+
+    pub fn state(&self) -> LinkState {
+        self.state.borrow().clone()
+    }
+
+    /// Waits until linking finishes or fails.
+    pub async fn finished(&self) -> LinkState {
+        let mut rx = self.state.clone();
+        loop {
+            let s = rx.borrow_and_update().clone();
+            if matches!(s, LinkState::Done | LinkState::Failed(_)) {
+                return s;
+            }
+            if rx.changed().await.is_err() {
+                return self.state();
+            }
+        }
+    }
+
+    pub async fn stop(self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+        // Let the last answer reach the other device before closing.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        self.endpoint.close().await;
+    }
+}
+
+/// Publishes "the device for this code is here" to the DHT, under a key
+/// only the code gives, until the listener stops.
+async fn publish_loop(endpoint: Endpoint, code: String, device: String) {
+    let Ok(dht) = Dht::builder().build() else { return };
+    let key = SecretKey::from_bytes(&link::rendezvous_secret(&code));
+    loop {
+        let _ = tokio::time::timeout(Duration::from_secs(10), endpoint.online()).await;
+        let mut txt = vec![format!("id={device}")];
+        if let Some(r) = endpoint.addr().relay_urls().next() {
+            txt.push(format!("r={r}"));
+        }
+        match SignedPacket::from_txt_strings(&key, link::RECORD_NAME, &txt, link::CODE_TTL_SECS) {
+            Ok(packet) => {
+                let item = MutableItem::new_signed_unchecked(
+                    *packet.public_key().as_bytes(),
+                    packet.signature().to_bytes(),
+                    packet.encoded_packet(),
+                    packet.timestamp().as_micros() as i64,
+                    None,
+                );
+                if let Err(e) = dht.put_mutable(item, None).await {
+                    tracing::debug!(error = %e, "couldn't publish the link code");
+                }
+            }
+            Err(e) => tracing::debug!(error = %e, "couldn't sign the link record"),
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+async fn accept(endpoint: Endpoint, shared: Arc<Shared>) {
+    while let Some(incoming) = endpoint.accept().await {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            if let Ok(conn) = incoming.await {
+                serve(conn, shared).await;
+            }
+        });
+    }
+}
+
+async fn serve(conn: Connection, shared: Arc<Shared>) {
+    let remote = device_of(&conn.remote_id());
+    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+        let response = match read_frame(&mut recv).await.and_then(|b| Ok(dm::decode_frame_body::<LinkRequest>(&b)?)) {
+            Ok(req) => {
+                let shared = shared.clone();
+                let remote = remote.clone();
+                tokio::task::spawn_blocking(move || answer(&shared, &remote, req))
+                    .await
+                    .unwrap_or_else(|_| LinkResponse::Error { message: "internal error".into() })
+            }
+            Err(e) => LinkResponse::Error { message: e.to_string() },
+        };
+        if let Ok(frame) = dm::encode_frame(&response) {
+            let _ = send.write_all(&frame).await;
+            let _ = send.finish();
+        }
+    }
+}
+
+fn answer(shared: &Shared, remote: &str, req: LinkRequest) -> LinkResponse {
+    let me = shared.device.public().encode();
+    match req {
+        LinkRequest::Hello { from, proof } => {
+            let ok = from.verify() && from.device == remote && proof == link::hello_proof(&shared.code, &me, remote);
+            if !ok {
+                let mut bad = shared.bad.lock().expect("bad lock");
+                *bad += 1;
+                if *bad >= MAX_BAD_PROOFS {
+                    let _ = shared.state.send(LinkState::Failed("Too many wrong codes. Start again.".into()));
+                }
+                return LinkResponse::Error { message: "That code doesn't match.".into() };
+            }
+            if *shared.bad.lock().expect("bad lock") >= MAX_BAD_PROOFS {
+                return LinkResponse::Error { message: "This code has stopped working.".into() };
+            }
+            *shared.proven.lock().expect("proven lock") = Some(remote.to_owned());
+            let _ = shared.state.send(LinkState::Receiving);
+            LinkResponse::Device { name: this_device_name() }
+        }
+        LinkRequest::Account { sealed, key_packages_needed } => {
+            if shared.proven.lock().expect("proven lock").as_deref() != Some(remote) {
+                return LinkResponse::Error { message: "Say hello first.".into() };
+            }
+            match receive(shared, remote, &sealed, key_packages_needed) {
+                Ok(r) => {
+                    let _ = shared.state.send(LinkState::Done);
+                    r
+                }
+                Err(e) => {
+                    let _ = shared.state.send(LinkState::Failed(e.to_string()));
+                    LinkResponse::Error { message: e.to_string() }
+                }
+            }
+        }
+    }
+}
+
+fn receive(shared: &Shared, remote: &str, sealed: &str, key_packages: u32) -> Result<LinkResponse> {
+    let me = shared.device.public().encode();
+    let key = link::transfer_key(&shared.code, &me, remote);
+    let json = crypto::open(&key, &dm::decode_bytes(sealed)?, AAD)?;
+    let account: LinkAccount = serde_json::from_slice(&json)?;
+    let setup = shared.core.complete_link(&shared.device, account, key_packages)?;
+    Ok(LinkResponse::KeyPackages { cert: setup.cert, key_packages: setup.key_packages })
+}
+
+impl Net {
+    /// On an existing device: finds the new device showing `code` and sends
+    /// it the account. Returns the new device's name.
+    pub async fn link_device(&self, code: &str) -> Result<String> {
+        let code = link::normalize(code)
+            .ok_or_else(|| Error::Protocol("That doesn't look like a code. It's 8 letters and numbers, like 7KQ2-M9XD.".into()))?;
+        let device = self.find_link(&code).await?;
+        let id = endpoint_id(&device)?;
+        let conn = tokio::time::timeout(LINK_TIMEOUT, self.endpoint.connect(id, link::ALPN))
+            .await
+            .map_err(|_| Error::Network("Couldn't reach the new device. Check it's still showing the code.".into()))?
+            .map_err(net_err)?;
+        let ids = self.core.net_identity()?;
+        let me = ids.cert.device.clone();
+        let hello = LinkRequest::Hello { from: ids.cert.clone(), proof: link::hello_proof(&code, &device, &me) };
+        let name = match call(&conn, &hello).await? {
+            LinkResponse::Device { name } => name,
+            LinkResponse::Error { message } => return Err(Error::Protocol(message)),
+            _ => return Err(Error::Protocol("The new device gave an unexpected answer.".into())),
+        };
+        let (account, needed) = self.core.link_payload()?;
+        let key = link::transfer_key(&code, &device, &me);
+        let sealed = dm::encode_bytes(&crypto::seal(&key, &serde_json::to_vec(&account)?, AAD)?);
+        let (cert, kps) = match call(&conn, &LinkRequest::Account { sealed, key_packages_needed: needed }).await? {
+            LinkResponse::KeyPackages { cert, key_packages } => (cert, key_packages),
+            LinkResponse::Error { message } => return Err(Error::Protocol(message)),
+            _ => return Err(Error::Protocol("The new device gave an unexpected answer.".into())),
+        };
+        conn.close(0u32.into(), b"linked");
+        if cert.device != device {
+            return Err(Error::UntrustedMember);
+        }
+        let name: String = name.chars().take(64).collect();
+        let core = self.core.clone();
+        let n = name.clone();
+        tokio::task::spawn_blocking(move || core.finish_link(&n, &cert, &kps))
+            .await
+            .map_err(net_err)??;
+        if self.dht.is_some() {
+            if let Err(e) = self.publish_record().await {
+                tracing::debug!(error = %e, "couldn't republish identity record");
+            }
+        }
+        self.wake();
+        Ok(name)
+    }
+
+    /// The device id waiting under `code`.
+    async fn find_link(&self, code: &str) -> Result<String> {
+        if let Some(board) = &self.link_board {
+            return board
+                .lock()
+                .expect("board lock")
+                .get(code)
+                .cloned()
+                .ok_or_else(|| Error::Protocol("No device is showing that code.".into()));
+        }
+        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("DHT is off".into()))?;
+        let key = SecretKey::from_bytes(&link::rendezvous_secret(code)).public();
+        let started = std::time::Instant::now();
+        loop {
+            if let Some(item) = dht.get_mutable_most_recent(key.as_bytes(), None).await.map_err(net_err)? {
+                let packet = SignedPacket::from_parts_unchecked(
+                    item.key(),
+                    item.signature(),
+                    iroh_dns::pkarr::Timestamp::from_micros(item.seq() as u64),
+                    item.value(),
+                )
+                .map_err(net_err)?;
+                let txt = packet.txt_records(link::RECORD_NAME);
+                let field = |k: &str| txt.iter().find_map(|t| t.strip_prefix(&format!("{k}=")).map(str::to_owned));
+                if let Some(id) = field("id") {
+                    self.add_hint(&id, field("r").as_deref());
+                    return Ok(id);
+                }
+            }
+            if started.elapsed() > FIND_FOR {
+                return Err(Error::Protocol(
+                    "Couldn't find a device showing that code. Check the code, and that the new device is online.".into(),
+                ));
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    }
+}
+
+async fn call(conn: &Connection, req: &LinkRequest) -> Result<LinkResponse> {
+    tokio::time::timeout(LINK_TIMEOUT, async {
+        let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
+        send.write_all(&dm::encode_frame(req)?).await.map_err(net_err)?;
+        send.finish().map_err(net_err)?;
+        let body = read_frame(&mut recv).await?;
+        Ok::<_, Error>(dm::decode_frame_body::<LinkResponse>(&body)?)
+    })
+    .await
+    .map_err(|_| Error::Network("The new device stopped answering.".into()))?
+}

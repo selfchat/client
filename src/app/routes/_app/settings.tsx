@@ -1,14 +1,19 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
-import { Download, KeyRound, Laptop, Monitor, Moon, RefreshCw, Smartphone, Sun } from "lucide-react";
+import { Download, KeyRound, Laptop, Monitor, Moon, RefreshCw, Server, Smartphone, Sun, Users } from "lucide-react";
 import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, type DotState } from "@selfchat/ui";
 import { AVATAR_COLORS, api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
 import {
   useAppState,
   useConnectionCheck,
+  useDevices,
+  useLinkDevice,
+  useNetworkStatus,
   usePairNode,
   usePersonalNodes,
+  useRemoveDevice,
   useRemoveNode,
+  useSetMailbox,
   useRecoveryWords,
   useUpdateProfile,
   useUpdateSettings,
@@ -24,8 +29,8 @@ export const Route = createFileRoute("/_app/settings")({
 const sections = [
   ["account", "Your account"],
   ["recovery", "Recovery words"],
-  ["devices", "Devices"],
-  ["node", "Personal node"],
+  ["devices", "Your devices"],
+  ["node", "When devices are off"],
   ["connection", "Connection check"],
   ["backups", "Backups"],
   ["media", "Photos and videos"],
@@ -204,101 +209,254 @@ function RecoverySection() {
 }
 
 function DevicesSection() {
+  const devices = useDevices().data ?? [];
+  const link = useLinkDevice();
+  const remove = useRemoveDevice();
+  const [adding, setAdding] = useState(false);
+  const [code, setCode] = useState("");
+  const [added, setAdded] = useState<string | null>(null);
   return (
-    <Section id="devices" title="Devices" description="Your devices stay in step with each other: chats, contacts and settings.">
+    <Section
+      id="devices"
+      title="Your devices"
+      description="Use selfchat on as many devices as you like. Each one has all your friends, chats and history, and stays in step with the others."
+    >
       <div className="rounded-xl border border-line px-4">
-        <Row title={<span className="flex items-center gap-2"><Laptop className="size-4 text-muted" /> This device</span>} detail="Added when you set up your account">
-          <span className="flex items-center gap-1.5 text-[13px] text-muted">
-            <StatusDot state="ok" /> Online
-          </span>
-        </Row>
+        {devices.map((d) => (
+          <Row
+            key={d.id}
+            title={
+              <span className="flex items-center gap-2">
+                <DeviceIcon name={d.name} /> {d.name}
+                {d.thisDevice && <span className="text-[12px] font-normal text-faint">This device</span>}
+              </span>
+            }
+            detail={
+              d.thisDevice
+                ? "You're using it now."
+                : d.online
+                  ? "Online"
+                  : d.lastSeen
+                    ? `Last seen ${new Date(d.lastSeen).toLocaleString()}`
+                    : `Added ${new Date(d.addedAt).toLocaleDateString()}`
+            }
+          >
+            {d.thisDevice ? (
+              <span className="flex items-center gap-1.5 text-[13px] text-muted">
+                <StatusDot state="ok" /> Online
+              </span>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={remove.isPending}
+                onClick={() => {
+                  if (confirm(`Remove ${d.name}? It stops getting your messages. To use it again, add it again.`))
+                    remove.mutate(d.id);
+                }}
+              >
+                Remove
+              </Button>
+            )}
+          </Row>
+        ))}
       </div>
-      <Button className="mt-3" disabled title="Arrives in a later update">
-        <Smartphone /> Add a device
-      </Button>
-      <p className="mt-2 text-[13px] text-faint">Linking a device by QR code arrives in a later update.</p>
+
+      {added && (
+        <p className="mt-3 flex items-center gap-2 text-[13px] text-muted">
+          <StatusDot state="ok" /> Added {added}. Your chats are on it now.
+        </p>
+      )}
+
+      {adding ? (
+        <form
+          className="mt-3 flex flex-col gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              const name = await link.mutateAsync(code.trim());
+              setAdded(name);
+              setCode("");
+              setAdding(false);
+            } catch {
+              // Shown below.
+            }
+          }}
+        >
+          <Field
+            label="Code from the new device"
+            hint={'On the new device, install selfchat and choose "I already use selfchat". Type the code it shows.'}
+            error={link.error ? errorMessage(link.error) : undefined}
+          >
+            <div className="flex gap-2">
+              <Input
+                autoFocus
+                placeholder="7KQ2-M9XD"
+                maxLength={11}
+                className="font-mono tracking-widest uppercase"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+              <Button variant="primary" type="submit" disabled={code.replace(/[\s-]/g, "").length !== 8 || link.isPending}>
+                {link.isPending ? "Adding…" : "Add"}
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setAdding(false)}>
+                Cancel
+              </Button>
+            </div>
+          </Field>
+          {link.isPending && (
+            <p className="text-[13px] text-faint">Finding the new device and sending your chats. This can take up to a minute.</p>
+          )}
+        </form>
+      ) : (
+        <Button className="mt-3" onClick={() => { setAdded(null); link.reset(); setAdding(true); }}>
+          <Smartphone /> Add a device
+        </Button>
+      )}
+      <TailscaleNote />
     </Section>
   );
 }
 
+function DeviceIcon({ name }: { name: string }) {
+  const Icon = /phone|android/i.test(name) ? Smartphone : /mac|laptop/i.test(name) ? Laptop : Monitor;
+  return <Icon className="size-4 text-muted" />;
+}
+
+function TailscaleNote() {
+  const net = useNetworkStatus().data;
+  if (!net?.tailscale) return null;
+  return (
+    <p className="mt-3 flex items-center gap-2 text-[13px] text-muted">
+      <StatusDot state="ok" /> Tailscale found. Your devices on it connect to each other directly, wherever they are.
+    </p>
+  );
+}
+
 function NodeSection() {
-  const [s, set] = useSetting();
+  const [s] = useSetting();
   const nodes = usePersonalNodes().data ?? [];
   const pair = usePairNode();
   const remove = useRemoveNode();
+  const mailbox = useSetMailbox();
   const [link, setLink] = useState("");
+  const [showPair, setShowPair] = useState(false);
   if (!s) return null;
   return (
     <Section
       id="node"
-      title="Personal node"
-      description="A machine that stays on and holds your messages while you're away, so friends can message you even when this app is closed. It can't read them."
+      title="When your devices are off"
+      description="Your devices pass messages straight to each other. A mailbox catches messages while they're switched off, so nothing waits on your phone being on."
     >
-      {nodes.length > 0 && (
-        <div className="mb-4 rounded-xl border border-line px-4">
-          {nodes.map((n) => (
-            <Row
-              key={n.id}
-              title={
-                <span className="flex items-center gap-2">
-                  <StatusDot state={n.online ? "ok" : "warning"} />
-                  <span className="font-mono text-[13px]">{n.id.slice(0, 12)}…</span>
-                </span>
-              }
-              detail={
-                n.online
-                  ? "Online. Holding your messages while you're away."
-                  : n.lastSeen
-                    ? `Last reached ${new Date(n.lastSeen).toLocaleString()}.`
-                    : "Not reached yet."
-              }
-            >
-              <Button size="sm" variant="ghost" onClick={() => remove.mutate(n.id)}>
-                Remove
-              </Button>
-            </Row>
-          ))}
-        </div>
-      )}
-      <form
-        className="flex flex-col gap-2"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          try {
-            await pair.mutateAsync(link.trim());
-            setLink("");
-          } catch {
-            // Shown below.
-          }
-        }}
-      >
-        <Field
-          label={nodes.length ? "Add another" : "Add your personal node"}
-          hint="On the machine, run selfchat-server pair, then paste the link it shows."
-          error={pair.error ? errorMessage(pair.error) : undefined}
-        >
-          <div className="flex gap-2">
-            <Input
-              placeholder="selfchat://pair/…"
-              className="font-mono text-[13px]"
-              value={link}
-              onChange={(e) => setLink(e.target.value)}
-            />
-            <Button variant="primary" type="submit" disabled={!link.trim() || pair.isPending}>
-              {pair.isPending ? "Pairing…" : "Pair"}
-            </Button>
-          </div>
-        </Field>
-      </form>
-      <div className="mt-4 rounded-xl border border-line px-4">
+      <div className="rounded-xl border border-line px-4">
         <Row
-          title="Use this PC as my personal node"
-          detail="Runs in the background and starts with your computer. Arrives in a later update."
+          title="Built-in mailbox"
+          detail="While this computer is on, it holds messages for your other devices and lets friends start chats with you while they're offline. It can't read anything."
         >
-          <Switch label="Use this PC as my personal node" checked={s.personalNode} disabled onCheckedChange={(v) => set({ personalNode: v })} />
+          <Switch
+            label="Built-in mailbox"
+            checked={s.personalNode}
+            disabled={mailbox.isPending}
+            onCheckedChange={(v) => mailbox.mutate(v)}
+          />
         </Row>
       </div>
+      {mailbox.error && <p className="mt-2 text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
+
+      {nodes.length > 0 && (
+        <>
+          <h4 className="mt-6 mb-2 text-[13px] font-medium text-muted">Mailboxes in use</h4>
+          <div className="rounded-xl border border-line px-4">
+            {nodes.map((n) => (
+              <Row
+                key={n.id}
+                title={
+                  <span className="flex items-center gap-2">
+                    <StatusDot state={n.online ? "ok" : "warning"} />
+                    <span className="font-mono text-[13px]">{n.id.slice(0, 12)}…</span>
+                  </span>
+                }
+                detail={
+                  n.online
+                    ? "Online. Holding your messages while you're away."
+                    : n.lastSeen
+                      ? `Last reached ${new Date(n.lastSeen).toLocaleString()}.`
+                      : "Not reached yet."
+                }
+              >
+                <Button size="sm" variant="ghost" onClick={() => remove.mutate(n.id)}>
+                  Remove
+                </Button>
+              </Row>
+            ))}
+          </div>
+        </>
+      )}
+
+      <div className="mt-6 grid gap-3 sm:grid-cols-2">
+        <Explainer
+          icon={<Server className="size-4" />}
+          title="A server that's always on"
+          body="Run selfchat-server on a home server, NAS or VPS (one Docker command). Same mailbox, but it never sleeps. Only for you; it can't read your messages."
+        />
+        <Explainer
+          icon={<Users className="size-4" />}
+          title="Community servers"
+          body="Shared spaces with channels, run by whoever hosts them. Join one to talk with a group. Your direct messages don't go through them."
+        />
+      </div>
+
+      {showPair ? (
+        <form
+          className="mt-4 flex flex-col gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await pair.mutateAsync(link.trim());
+              setLink("");
+              setShowPair(false);
+            } catch {
+              // Shown below.
+            }
+          }}
+        >
+          <Field
+            label="Pairing link"
+            hint="On the server, run selfchat-server pair, then paste the link it shows."
+            error={pair.error ? errorMessage(pair.error) : undefined}
+          >
+            <div className="flex gap-2">
+              <Input
+                autoFocus
+                placeholder="selfchat://pair/…"
+                className="font-mono text-[13px]"
+                value={link}
+                onChange={(e) => setLink(e.target.value)}
+              />
+              <Button variant="primary" type="submit" disabled={!link.trim() || pair.isPending}>
+                {pair.isPending ? "Pairing…" : "Pair"}
+              </Button>
+            </div>
+          </Field>
+        </form>
+      ) : (
+        <Button className="mt-4" onClick={() => setShowPair(true)}>
+          <Server /> Add a server that's always on
+        </Button>
+      )}
     </Section>
+  );
+}
+
+function Explainer({ icon, title, body }: { icon: ReactNode; title: string; body: string }) {
+  return (
+    <div className="rounded-xl border border-line p-4">
+      <div className="flex items-center gap-2 font-medium">
+        <span className="text-muted">{icon}</span> {title}
+      </div>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-muted">{body}</p>
+    </div>
   );
 }
 
@@ -324,7 +482,7 @@ function ConnectionSection() {
                 {item.fix}
               </Button>
             )}
-            {item.state === "notYet" && <span className="text-[12px] text-faint">Coming soon</span>}
+            {item.state === "notYet" && item.id !== "tailscale" && <span className="text-[12px] text-faint">Coming soon</span>}
           </Row>
         ))}
       </div>

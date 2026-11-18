@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -110,6 +110,25 @@ CREATE TABLE nodes (
 );
 ALTER TABLE contacts ADD COLUMN nodes TEXT NOT NULL DEFAULT '[]';
 "#;
+
+/// Your other devices on this account.
+const MIGRATION_4: &str = r#"
+CREATE TABLE my_devices (
+    device     TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    added_at   INTEGER NOT NULL,
+    last_seen  INTEGER
+);
+ALTER TABLE chats ADD COLUMN awaiting_welcome INTEGER;
+"#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MyDeviceRow {
+    pub device: String,
+    pub name: String,
+    pub added_at: i64,
+    pub last_seen: Option<i64>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeRow {
@@ -216,6 +235,9 @@ impl Store {
         }
         if version < 3 {
             self.conn.execute_batch(MIGRATION_3)?;
+        }
+        if version < 4 {
+            self.conn.execute_batch(MIGRATION_4)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -459,6 +481,58 @@ impl Store {
 impl Store {
     // Personal nodes -----------------------------------------------------------
 
+    // Your devices ----------------------------------------------------------
+
+    pub fn my_devices(&self) -> Result<Vec<MyDeviceRow>> {
+        let mut stmt =
+            self.conn.prepare("SELECT device, name, added_at, last_seen FROM my_devices ORDER BY added_at")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(MyDeviceRow { device: r.get(0)?, name: r.get(1)?, added_at: r.get(2)?, last_seen: r.get(3)? })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn put_my_device(&self, device: &str, name: &str, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO my_devices (device, name, added_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(device) DO UPDATE SET name = ?2",
+            params![device, name, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_my_device(&self, device: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT 1 FROM my_devices WHERE device = ?1", [device], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
+    pub fn my_device_seen(&self, device: &str, now: i64) -> Result<()> {
+        self.conn.execute("UPDATE my_devices SET last_seen = ?2 WHERE device = ?1", params![device, now])?;
+        Ok(())
+    }
+
+    pub fn remove_my_device(&self, device: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM my_devices WHERE device = ?1", [device])?;
+        Ok(())
+    }
+
+    /// Set on a newly linked device until another device adds it to the chat.
+    pub fn awaiting_welcome(&self, chat_id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT awaiting_welcome FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    pub fn set_awaiting_welcome(&self, chat_id: &str, since: Option<i64>) -> Result<()> {
+        self.conn.execute("UPDATE chats SET awaiting_welcome = ?2 WHERE id = ?1", params![chat_id, since])?;
+        Ok(())
+    }
+
     pub fn nodes(&self) -> Result<Vec<NodeRow>> {
         let mut stmt = self.conn.prepare("SELECT id, relay, added_at, last_seen FROM nodes ORDER BY added_at")?;
         let rows = stmt.query_map([], |r| {
@@ -597,6 +671,14 @@ impl Store {
             params![chat_id, creator],
         )?;
         Ok(())
+    }
+
+    pub fn chat_creator(&self, chat_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT creator FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .flatten())
     }
 
     pub fn set_chat_left(&self, chat_id: &str, at: Option<i64>) -> Result<()> {

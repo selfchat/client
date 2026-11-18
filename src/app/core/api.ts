@@ -5,7 +5,9 @@ import type {
   CheckItem,
   Contact,
   CoreEvent,
+  DeviceInfo,
   FriendLinks,
+  LinkStatus,
   Message,
   NetworkStatus,
   NewAccount,
@@ -24,6 +26,8 @@ export type {
   CheckState,
   Contact,
   CoreEvent,
+  DeviceInfo,
+  LinkStatus,
   Message,
   MessageStatus,
   NetworkStatus,
@@ -71,6 +75,16 @@ export interface CoreApi {
   setStatus(status: UserStatus, until: number | null): Promise<Settings>;
   setIdle(idle: boolean): Promise<void>;
   connectionCheck(): Promise<CheckItem[]>;
+  /** New device: shows a code and waits for another device to send the account. */
+  startLink(): Promise<LinkStatus>;
+  linkStatus(): Promise<LinkStatus>;
+  cancelLink(): Promise<void>;
+  /** Device with the account: sends it to the new device showing `code`. Returns its name. */
+  linkDevice(code: string): Promise<string>;
+  listDevices(): Promise<DeviceInfo[]>;
+  removeDevice(id: string): Promise<DeviceInfo[]>;
+  /** Turns the built-in mailbox on or off. */
+  setMailbox(on: boolean): Promise<Settings>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
   /** Asks where to save, then writes the words. False if cancelled. */

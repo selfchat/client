@@ -212,10 +212,20 @@ impl Mls {
     /// Removes every device of `identity`. Returns the commit, or None if
     /// they had no devices in the group.
     pub fn remove_identity(&self, group_id: &[u8], identity: &str) -> Result<Option<Vec<u8>>> {
+        self.remove_where(group_id, |c| c.identity == identity)
+    }
+
+    /// Removes one device. Returns the commit, or None if it wasn't in the
+    /// group.
+    pub fn remove_device(&self, group_id: &[u8], device: &str) -> Result<Option<Vec<u8>>> {
+        self.remove_where(group_id, |c| c.device == device)
+    }
+
+    fn remove_where(&self, group_id: &[u8], pick: impl Fn(&DeviceCert) -> bool) -> Result<Option<Vec<u8>>> {
         let mut group = self.load(group_id)?;
         let leaves: Vec<_> = group
             .members()
-            .filter(|m| cert_for(&m.credential, &m.signature_key).is_ok_and(|c| c.identity == identity))
+            .filter(|m| cert_for(&m.credential, &m.signature_key).is_ok_and(|c| pick(&c)))
             .map(|m| m.index)
             .collect();
         if leaves.is_empty() {
