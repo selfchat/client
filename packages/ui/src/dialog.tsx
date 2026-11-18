@@ -1,0 +1,71 @@
+import { useEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
+import { cn } from "./cn";
+
+export function Dialog({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  className,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title?: ReactNode;
+  description?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close.current();
+    };
+    window.addEventListener("keydown", onKey);
+    requestAnimationFrame(() => {
+      const first = panel.current?.querySelector<HTMLElement>("[data-autofocus], input, textarea");
+      (first ?? panel.current)?.focus();
+    });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      prev?.focus?.();
+    };
+  }, [open]);
+
+  if (!open) return null;
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
+      <div className="absolute inset-0 bg-black/55" onClick={onClose} />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        tabIndex={-1}
+        className={cn(
+          "relative max-h-full w-full max-w-md overflow-y-auto rounded-[18px] border border-line bg-pane p-6 shadow-pane outline-none",
+          className,
+        )}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="absolute top-4 right-4 rounded-lg p-1 text-faint hover:bg-hover hover:text-fg"
+        >
+          <X className="size-4" />
+        </button>
+        {title && <h2 className="pr-8 font-display text-xl font-semibold tracking-tight">{title}</h2>}
+        {description && <p className="mt-1.5 text-muted">{description}</p>}
+        <div className={cn(title || description ? "mt-5" : undefined)}>{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

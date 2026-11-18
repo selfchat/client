@@ -1,0 +1,22 @@
+@import "tailwindcss";
+@import "@selfchat/ui/styles.css";
+
+@source "../../packages/ui/src";
+
+/* Recovery words print-out: only the sheet prints, never the app. */
+.print-only {
+  display: none;
+}
+@media print {
+  body {
+    background: #fff !important;
+    color: #000 !important;
+    overflow: visible !important;
+  }
+  #root {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}

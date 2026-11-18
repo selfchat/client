@@ -1,0 +1,134 @@
+/*
+ * selfchat design tokens. Graphite (dark) is the default; Paper (light) is
+ * set with data-theme="paper" on <html>. Import after "tailwindcss".
+ */
+
+@source "./";
+
+:root,
+[data-theme="graphite"] {
+  color-scheme: dark;
+  --sc-ground: #111211;
+  --sc-pane: #191a19;
+  --sc-surface: #212321;
+  --sc-surface-2: #2a2c2a;
+  --sc-hover: #262826;
+  --sc-border: #2e312e;
+  --sc-border-strong: #3d413c;
+  --sc-fg: #eceee8;
+  --sc-muted: #a0a59b;
+  --sc-faint: #6c7168;
+  --sc-volt: #c8f542;
+  --sc-volt-hover: #d6fb6a;
+  --sc-on-volt: #141514;
+  --sc-volt-text: #c8f542;
+  --sc-volt-soft: rgb(200 245 66 / 0.12);
+  --sc-danger: #ff6f61;
+  --sc-warning: #f5b942;
+  --sc-success: #6bdc8a;
+  --sc-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px rgb(0 0 0 / 0.35);
+}
+
+[data-theme="paper"] {
+  color-scheme: light;
+  --sc-ground: #e4e2db;
+  --sc-pane: #f6f5f1;
+  --sc-surface: #ffffff;
+  --sc-surface-2: #eeede8;
+  --sc-hover: #ecebe5;
+  --sc-border: #dcd9d0;
+  --sc-border-strong: #c9c5ba;
+  --sc-fg: #1a1b19;
+  --sc-muted: #5d6159;
+  --sc-faint: #8b8f86;
+  --sc-volt: #c8f542;
+  --sc-volt-hover: #b9e832;
+  --sc-on-volt: #141514;
+  --sc-volt-text: #4f6e00;
+  --sc-volt-soft: rgb(200 245 66 / 0.35);
+  --sc-danger: #d63c2f;
+  --sc-warning: #a86b00;
+  --sc-success: #1f8a43;
+  --sc-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 6px 18px rgb(0 0 0 / 0.06);
+}
+
+@theme inline {
+  --color-ground: var(--sc-ground);
+  --color-pane: var(--sc-pane);
+  --color-surface: var(--sc-surface);
+  --color-surface-2: var(--sc-surface-2);
+  --color-hover: var(--sc-hover);
+  --color-line: var(--sc-border);
+  --color-line-strong: var(--sc-border-strong);
+  --color-fg: var(--sc-fg);
+  --color-muted: var(--sc-muted);
+  --color-faint: var(--sc-faint);
+  --color-volt: var(--sc-volt);
+  --color-volt-hover: var(--sc-volt-hover);
+  --color-on-volt: var(--sc-on-volt);
+  --color-volt-text: var(--sc-volt-text);
+  --color-volt-soft: var(--sc-volt-soft);
+  --color-danger: var(--sc-danger);
+  --color-warning: var(--sc-warning);
+  --color-success: var(--sc-success);
+
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
+
+  --shadow-pane: var(--sc-shadow);
+  --radius-pane: 14px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--sc-ground);
+    color: var(--sc-fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    overflow: hidden;
+  }
+  /* Text people may want to copy stays selectable. */
+  input,
+  textarea,
+  [data-selectable] {
+    user-select: text;
+  }
+  :focus-visible {
+    outline: 2px solid var(--sc-volt);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--sc-volt);
+    color: var(--sc-on-volt);
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--sc-border-strong);
+    border-radius: 10px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,44 @@
+import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { KeyRound } from "lucide-react";
+import { Button } from "@selfchat/ui";
+import { stateQuery, useProfile } from "../core/queries";
+import { useUi } from "../core/ui-store";
+import { Titlebar } from "../components/titlebar";
+import { Dialogs } from "../components/dialogs";
+
+export const Route = createFileRoute("/_app")({
+  beforeLoad: async ({ context }) => {
+    const state = await context.queryClient.ensureQueryData(stateQuery);
+    if (!state.profile) throw redirect({ to: "/welcome" });
+  },
+  component: AppLayout,
+});
+
+function AppLayout() {
+  return (
+    <div className="flex h-full flex-col bg-ground">
+      <Titlebar />
+      <RecoveryReminder />
+      <main className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
+        <Outlet />
+      </main>
+      <Dialogs />
+    </div>
+  );
+}
+
+/** Shown until the recovery words are saved. */
+function RecoveryReminder() {
+  const profile = useProfile();
+  const open = useUi((s) => s.open);
+  if (!profile || profile.recoverySaved) return null;
+  return (
+    <div className="mx-2 mb-2 flex items-center gap-3 rounded-xl border border-volt/30 bg-volt-soft px-4 py-2">
+      <KeyRound className="size-4 text-volt-text" />
+      <p className="flex-1 text-[13px]">Save your recovery words so you never lose your chats.</p>
+      <Button size="sm" variant="primary" onClick={() => open("recovery")}>
+        Save now
+      </Button>
+    </div>
+  );
+}

@@ -1,0 +1,37 @@
+import { useEffect } from "react";
+import { Outlet, createRootRouteWithContext } from "@tanstack/react-router";
+import type { QueryClient } from "@tanstack/react-query";
+import { useAppState } from "../core/queries";
+import type { Theme } from "../core/api";
+
+export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  component: Root,
+});
+
+function applyTheme(theme: Theme) {
+  const resolve = () =>
+    theme === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "paper" : "graphite") : theme;
+  document.documentElement.dataset.theme = resolve();
+  if (theme !== "system") return;
+  const mq = matchMedia("(prefers-color-scheme: light)");
+  const on = () => (document.documentElement.dataset.theme = resolve());
+  mq.addEventListener("change", on);
+  return () => mq.removeEventListener("change", on);
+}
+
+function Root() {
+  const theme = useAppState().data?.settings.theme ?? "graphite";
+  useEffect(() => applyTheme(theme), [theme]);
+
+  // Tauri gives the webview its own context menu; keep the app's text only.
+  useEffect(() => {
+    if (import.meta.env.DEV) return;
+    const block = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest("input, textarea, [data-selectable]")) e.preventDefault();
+    };
+    window.addEventListener("contextmenu", block);
+    return () => window.removeEventListener("contextmenu", block);
+  }, []);
+
+  return <Outlet />;
+}

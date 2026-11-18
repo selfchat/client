@@ -1,0 +1,41 @@
+const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const full = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
+
+function sameDay(a: Date, b: Date) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/** "14:05" today, "Yesterday", or "12 Nov". */
+export function shortTime(ms: number) {
+  const d = new Date(ms);
+  const now = new Date();
+  if (sameDay(d, now)) return time.format(d);
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (sameDay(d, y)) return "Yesterday";
+  return day.format(d);
+}
+
+export function clockTime(ms: number) {
+  return time.format(new Date(ms));
+}
+
+export function longDate(ms: number) {
+  return full.format(new Date(ms));
+}
+
+/** Day separators in a chat: "Today", "Yesterday" or the date. */
+export function dayLabel(ms: number) {
+  const d = new Date(ms);
+  const now = new Date();
+  if (sameDay(d, now)) return "Today";
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (sameDay(d, y)) return "Yesterday";
+  return full.format(d);
+}
+
+export function isSameDay(a: number, b: number) {
+  return sameDay(new Date(a), new Date(b));
+}

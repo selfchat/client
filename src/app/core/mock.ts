@@ -1,0 +1,302 @@
+/**
+ * Browser preview of selfchat-core, so the UI runs with `pnpm dev:browser`
+ * and no Rust build. Data lives in this browser's localStorage only, and
+ * nothing here is encrypted: it is for designing screens, not for chatting.
+ */
+import type {
+  AppState,
+  ChatSummary,
+  CheckItem,
+  Contact,
+  Message,
+  Profile,
+  Settings,
+} from "./bindings";
+import type { CoreApi } from "./api";
+import { CoreError } from "./errors";
+
+const KEY = "selfchat-preview-v1";
+const LINK_PREFIX = "selfchat://add/";
+
+interface Db {
+  profile: Profile | null;
+  settings: Settings;
+  words: string[];
+  contacts: Contact[];
+  chats: { id: string; members: string[]; readUpTo: number; createdAt: number }[];
+  messages: Message[];
+}
+
+const defaultSettings: Settings = {
+  theme: "graphite",
+  personalNode: false,
+  stayAwake: true,
+  autoDownloadMb: 50,
+  photoMaxPx: 2560,
+};
+
+// A slice of the BIP-39 list, enough to look real in the preview.
+const WORDS =
+  "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce annual another answer antenna antique anxiety any apart apology appear apple approve april arch arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful awkward axis".split(
+    " ",
+  );
+
+function load(): Db {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return JSON.parse(raw) as Db;
+  } catch {
+    // Fall through to an empty preview.
+  }
+  return { profile: null, settings: defaultSettings, words: [], contacts: [], chats: [], messages: [] };
+}
+
+let db = load();
+const persist = () => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(db));
+  } catch {
+    // Private windows may block storage; the preview still works in memory.
+  }
+};
+
+const delay = <T>(v: T, ms = 60) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
+const rid = () => crypto.randomUUID();
+const me = () => db.profile?.identityId ?? "";
+
+function requireProfile(): Profile {
+  if (!db.profile) throw new CoreError("Set up your account first.");
+  return db.profile;
+}
+
+function safetyCode(a: string, b: string) {
+  const s = [a, b].sort().join("|");
+  let h = 2166136261;
+  const out: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    for (const c of s + i) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+    out.push(String(h % 100000).padStart(5, "0"));
+  }
+  return out.join(" ");
+}
+
+function summary(chatId: string): ChatSummary {
+  const chat = db.chats.find((c) => c.id === chatId);
+  if (!chat) throw new CoreError("That chat doesn't exist.");
+  const members = db.contacts.filter((c) => chat.members.includes(c.identityId));
+  const msgs = db.messages.filter((m) => m.chatId === chatId);
+  return {
+    id: chat.id,
+    kind: "direct",
+    title: members.map((m) => m.name).join(", "),
+    members,
+    lastMessage: msgs.at(-1) ?? null,
+    unread: msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
+  };
+}
+
+function addContact(name: string, color: string, identityId: string = rid()): string {
+  const contact: Contact = {
+    identityId,
+    name,
+    color,
+    safetyCode: safetyCode(me(), identityId),
+    addedAt: Date.now(),
+  };
+  db.contacts.push(contact);
+  const chatId = `dm-${identityId}`;
+  db.chats.push({ id: chatId, members: [identityId], readUpTo: 0, createdAt: Date.now() });
+  return chatId;
+}
+
+/** A friend with a short history, so the preview has something to show. */
+function seed() {
+  const chatId = addContact("Thando", "#42d6f5");
+  const them = db.contacts[0]!.identityId;
+  const t = Date.now() - 1000 * 60 * 42;
+  const lines: [boolean, string][] = [
+    [false, "Hey! Got your link, this is the new app?"],
+    [true, "Yep. No account, no phone number. Just keys on our devices."],
+    [false, "Nice. And nobody in the middle can read this?"],
+    [true, "Only you and me. It's end-to-end encrypted."],
+    [false, "Let's try a call later"],
+  ];
+  lines.forEach(([mine, body], i) =>
+    db.messages.push({
+      id: rid(),
+      chatId,
+      authorId: mine ? me() : them,
+      mine,
+      body,
+      sentAt: t + i * 1000 * 60 * 3,
+      status: "read",
+    }),
+  );
+}
+
+function download(name: string, content: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const mockApi: CoreApi = {
+  kind: "preview",
+
+  getState: () => delay<AppState>({ profile: db.profile, settings: db.settings }, 0),
+
+  async createAccount(name, color) {
+    if (db.profile) throw new CoreError("This device already has an account.");
+    const words = Array.from(crypto.getRandomValues(new Uint16Array(24)), (n) => WORDS[n % WORDS.length]!);
+    db.profile = {
+      identityId: rid(),
+      name: name.trim() || "Me",
+      color,
+      recoverySaved: false,
+      createdAt: Date.now(),
+    };
+    db.words = words;
+    seed();
+    persist();
+    return delay({ profile: db.profile, words }, 400);
+  },
+
+  async restoreAccount(words, name, color) {
+    const list = words.trim().split(/\s+/);
+    if (list.length !== 24) throw new CoreError("Those recovery words don't look right. Check each word and try again.");
+    db.profile = { identityId: rid(), name: name.trim() || "Me", color, recoverySaved: true, createdAt: Date.now() };
+    db.words = list.map((w) => w.toLowerCase());
+    persist();
+    return delay(db.profile, 400);
+  },
+
+  recoveryWords: async () => (requireProfile(), delay(db.words)),
+
+  async confirmRecoverySaved() {
+    const p = requireProfile();
+    p.recoverySaved = true;
+    persist();
+    return delay(p);
+  },
+
+  async updateProfile(name, color) {
+    const p = requireProfile();
+    p.name = name.trim() || "Me";
+    p.color = color;
+    persist();
+    return delay(p);
+  },
+
+  async updateSettings(s) {
+    db.settings = s;
+    persist();
+    return delay(s);
+  },
+
+  async friendLink() {
+    const p = requireProfile();
+    const payload = btoa(JSON.stringify({ id: p.identityId, name: p.name }));
+    return delay(LINK_PREFIX + payload);
+  },
+
+  async addFriend(link) {
+    requireProfile();
+    let parsed: { id: string; name: string };
+    try {
+      parsed = JSON.parse(atob(link.trim().replace(LINK_PREFIX, "")));
+    } catch {
+      throw new CoreError("That link isn't a selfchat friend link.");
+    }
+    if (parsed.id === me()) throw new CoreError("That's your own link. Send it to a friend instead.");
+    const existing = db.contacts.find((c) => c.identityId === parsed.id);
+    const chatId = existing ? `dm-${existing.identityId}` : addContact(parsed.name, "#f5a742", parsed.id);
+    persist();
+    return delay(summary(chatId));
+  },
+
+  listContacts: async () => delay(db.contacts),
+
+  async listChats() {
+    const list = db.chats.map((c) => summary(c.id));
+    list.sort((a, b) => (b.lastMessage?.sentAt ?? 0) - (a.lastMessage?.sentAt ?? 0));
+    return delay(list);
+  },
+
+  async listMessages(chatId, before, limit) {
+    const all = db.messages.filter((m) => m.chatId === chatId && (before === null || m.sentAt < before));
+    return delay(all.slice(-limit));
+  },
+
+  async sendMessage(chatId, body) {
+    requireProfile();
+    if (!body.trim()) throw new CoreError("Type a message first.");
+    const msg: Message = {
+      id: rid(),
+      chatId,
+      authorId: me(),
+      mine: true,
+      body: body.trim(),
+      sentAt: Date.now(),
+      status: "waiting",
+    };
+    db.messages.push(msg);
+    persist();
+    return delay(msg, 150);
+  },
+
+  async markRead(chatId) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (chat) chat.readUpTo = Date.now();
+    persist();
+  },
+
+  async connectionCheck() {
+    const items: CheckItem[] = [
+      {
+        id: "keys",
+        label: "Your account is on this device",
+        state: "ok",
+        detail: "Browser preview: nothing here is encrypted.",
+        fix: null,
+      },
+      {
+        id: "reach",
+        label: "Friends can reach you",
+        state: "notYet",
+        detail: "Direct connections arrive in the next update. Messages wait in your outbox until then.",
+        fix: null,
+      },
+      { id: "calls", label: "Calls work", state: "notYet", detail: "Calls arrive in a later update.", fix: null },
+      {
+        id: "node",
+        label: "Personal node",
+        state: "warning",
+        detail: "Without one, messages wait until you and your friend are both online.",
+        fix: "Set one up",
+      },
+    ];
+    return delay(items, 300);
+  },
+
+  async saveRecoveryWordsAs() {
+    const lines = db.words.map((w, i) => `${String(i + 1).padStart(2)}. ${w}`).join("\n");
+    download("selfchat-recovery-words.txt", `selfchat recovery words (browser preview)\n\n${lines}\n`);
+    return true;
+  },
+
+  async exportBackupAs() {
+    download("selfchat-backup-preview.json", JSON.stringify({ ...db, words: undefined }, null, 2));
+    return true;
+  },
+
+  async pickBackupFile() {
+    return null;
+  },
+};
+
+/** Clears the preview, for "Start over" in the browser. */
+export function resetPreview() {
+  localStorage.removeItem(KEY);
+  db = load();
+}

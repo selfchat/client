@@ -1,0 +1,154 @@
+import { useState } from "react";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, FileArchive, HardDrive, Server, Smartphone } from "lucide-react";
+import { Button, Field, Input, Textarea, cn } from "@selfchat/ui";
+import { AVATAR_COLORS, api, errorMessage } from "../core/api";
+import { qk, stateQuery } from "../core/queries";
+import { WindowFrame } from "../components/window-frame";
+
+export const Route = createFileRoute("/restore")({
+  beforeLoad: async ({ context }) => {
+    const state = await context.queryClient.ensureQueryData(stateQuery);
+    if (state.profile) throw redirect({ to: "/direct" });
+  },
+  component: Restore,
+});
+
+type Source = "file" | "none";
+
+function Restore() {
+  const [words, setWords] = useState("");
+  const [source, setSource] = useState<Source>("file");
+  const [file, setFile] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+
+  const count = words.trim() ? words.trim().split(/\s+/).length : 0;
+  const ready = count === 24 && (source === "file" ? !!file : !!name.trim());
+
+  const restore = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.restoreAccount(words, name, AVATAR_COLORS[0], source === "file" ? file : null);
+      await qc.invalidateQueries({ queryKey: qk.state });
+      await navigate({ to: "/direct" });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <WindowFrame>
+      <div className="flex flex-1 justify-center overflow-y-auto p-8">
+        <form
+          className="my-auto flex w-full max-w-xl flex-col gap-6"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready) void restore();
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => navigate({ to: "/welcome" })}
+            className="inline-flex w-fit items-center gap-1 text-[13px] text-muted hover:text-fg"
+          >
+            <ArrowLeft className="size-4" /> Back
+          </button>
+          <div>
+            <h1 className="font-display text-3xl font-semibold tracking-tight">Welcome back</h1>
+            <p className="mt-2 text-muted">Enter your 24 recovery words, then pick where your chats come back from.</p>
+          </div>
+
+          <Field label="Recovery words" hint={`${count} of 24 words`}>
+            <Textarea
+              autoFocus
+              spellCheck={false}
+              autoComplete="off"
+              className="min-h-28 font-mono"
+              placeholder="Type or paste your words, separated by spaces"
+              value={words}
+              onChange={(e) => setWords(e.target.value)}
+            />
+          </Field>
+
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-2 text-[13px] font-medium text-muted">Restore from</legend>
+            <SourceOption
+              icon={<FileArchive />}
+              title="A backup file"
+              detail={file ?? "A .selfchat file you saved earlier"}
+              selected={source === "file"}
+              onSelect={async () => {
+                setSource("file");
+                const picked = await api.pickBackupFile();
+                if (picked) setFile(picked);
+              }}
+            />
+            <SourceOption icon={<Smartphone />} title="Another device" detail="Arrives in a later update" disabled />
+            <SourceOption icon={<HardDrive />} title="My personal node" detail="Arrives in a later update" disabled />
+            <SourceOption icon={<Server />} title="My community server" detail="Arrives with spaces" disabled />
+            <SourceOption
+              title="Just my account"
+              detail="Start with no history. Friends can still find you."
+              selected={source === "none"}
+              onSelect={() => setSource("none")}
+            />
+          </fieldset>
+
+          {source === "none" && (
+            <Field label="Your name">
+              <Input maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
+            </Field>
+          )}
+
+          {error && <p className="text-[13px] text-danger">{error}</p>}
+          <Button variant="primary" size="lg" type="submit" disabled={!ready || busy}>
+            {busy ? "Restoring…" : "Restore my account"}
+          </Button>
+        </form>
+      </div>
+    </WindowFrame>
+  );
+}
+
+function SourceOption({
+  icon,
+  title,
+  detail,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  detail: string;
+  selected?: boolean;
+  disabled?: boolean;
+  onSelect?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onSelect}
+      className={cn(
+        "flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors",
+        selected ? "border-volt bg-volt-soft" : "border-line hover:bg-hover",
+        disabled && "opacity-45",
+      )}
+    >
+      <span className="flex size-5 items-center justify-center text-muted [&_svg]:size-4.5">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{title}</span>
+        <span className="block truncate text-[12.5px] text-faint">{detail}</span>
+      </span>
+    </button>
+  );
+}

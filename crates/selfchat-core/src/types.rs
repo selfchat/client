@@ -1,0 +1,168 @@
+//! Types the UI sees. Generated into TypeScript by tauri-specta, so field
+//! names here are the names in `src/app/core/bindings.ts`.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub identity_id: String,
+    pub name: String,
+    pub color: String,
+    pub recovery_saved: bool,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct AppState {
+    pub profile: Option<Profile>,
+    pub settings: Settings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NewAccount {
+    pub profile: Profile,
+    pub words: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Contact {
+    pub identity_id: String,
+    pub name: String,
+    pub color: String,
+    /// Compare with the friend in person to check the keys are real.
+    pub safety_code: String,
+    pub added_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ChatKind {
+    Direct,
+    Group,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSummary {
+    pub id: String,
+    pub kind: ChatKind,
+    pub title: String,
+    pub members: Vec<Contact>,
+    pub last_message: Option<Message>,
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum MessageStatus {
+    /// In the outbox, or on the friend's personal node.
+    Waiting,
+    Delivered,
+    Read,
+    Failed,
+}
+
+impl MessageStatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Delivered => "delivered",
+            Self::Read => "read",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub(crate) fn parse(s: &str) -> Self {
+        match s {
+            "delivered" => Self::Delivered,
+            "read" => Self::Read,
+            "failed" => Self::Failed,
+            _ => Self::Waiting,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: String,
+    pub chat_id: String,
+    pub author_id: String,
+    pub mine: bool,
+    pub body: String,
+    pub sent_at: i64,
+    pub status: MessageStatus,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    Graphite,
+    Paper,
+    System,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub theme: Theme,
+    /// "Use this PC as my personal node".
+    pub personal_node: bool,
+    /// "Stay awake while plugged in".
+    pub stay_awake: bool,
+    /// Auto-download limit for videos and files, in MB.
+    pub auto_download_mb: u32,
+    /// Longest side for photos unless "Send original" is chosen.
+    pub photo_max_px: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Graphite,
+            personal_node: false,
+            stay_awake: true,
+            auto_download_mb: 50,
+            photo_max_px: 2560,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum CheckState {
+    Ok,
+    Warning,
+    Problem,
+    /// Not built yet in this version of the app.
+    NotYet,
+}
+
+/// One line on the connection check screen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CheckItem {
+    pub id: String,
+    pub label: String,
+    pub state: CheckState,
+    pub detail: String,
+    /// Button text for a one-click fix, if there is one.
+    pub fix: Option<String>,
+}
