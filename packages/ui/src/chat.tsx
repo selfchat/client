@@ -121,6 +121,7 @@ export function StatusIcon({ status, className }: { status: DeliveryStatus; clas
 export function MessageItem({
   author,
   color,
+  avatar,
   time,
   body,
   status,
@@ -128,6 +129,7 @@ export function MessageItem({
 }: {
   author: string;
   color: string;
+  avatar?: string | null;
   time: string;
   body: string;
   /** Only for your own messages: "Waiting", then "Delivered". */
@@ -138,7 +140,7 @@ export function MessageItem({
   return (
     <div className={cn("group flex gap-3 rounded-lg px-4 hover:bg-hover/60", continued ? "py-0.5" : "mt-2 pt-1.5 pb-0.5")}>
       <div className="w-9 shrink-0">
-        {!continued && <Avatar name={author} color={color} />}
+        {!continued && <Avatar name={author} color={color} src={avatar} />}
       </div>
       <div className="min-w-0 flex-1">
         {!continued && (

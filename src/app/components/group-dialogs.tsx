@@ -30,7 +30,7 @@ function PeoplePicker({
               onClick={() => onToggle(c.identityId)}
               className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left", on ? "bg-volt-soft" : "hover:bg-hover")}
             >
-              <Avatar name={c.name} color={c.color} size="sm" />
+              <Avatar name={c.name} color={c.color} src={c.avatar} size="sm" />
               <span className="flex-1 truncate">{c.name}</span>
               <span
                 className={cn(

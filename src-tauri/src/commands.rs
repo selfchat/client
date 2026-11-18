@@ -360,3 +360,10 @@ pub async fn set_typing(app: AppHandle, chat_id: String, typing: bool) -> R<()> 
 pub async fn typing_in(core: CoreState<'_>, chat_id: String) -> R<Vec<String>> {
     Ok(core.typing_in(&chat_id)?)
 }
+
+/// Sets or removes your profile picture (a small `data:image/...` URL).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_avatar(core: CoreState<'_>, avatar: Option<String>) -> R<Profile> {
+    Ok(core.set_avatar(avatar)?)
+}

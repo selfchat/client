@@ -105,6 +105,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     identityId,
     name,
     color,
+    avatar: null,
     safetyCode: safetyCode(me(), identityId),
     presence: "online",
     addedAt: Date.now(),
@@ -301,6 +302,11 @@ export const mockApi: CoreApi = {
   ],
   removeDevice: async () => [],
   setTyping: async () => {},
+  async setAvatar(avatar) {
+    if (db.profile) db.profile = { ...db.profile, avatar };
+    persist();
+    return delay(db.profile!);
+  },
   typingIn: async () => [],
   async setMailbox(on) {
     db.settings = { ...db.settings, personalNode: on };
