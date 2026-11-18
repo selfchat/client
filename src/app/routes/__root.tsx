@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Outlet, createRootRouteWithContext } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
+import { TooltipLayer } from "@selfchat/ui";
 import { useAppState } from "../core/queries";
 import type { Theme } from "../core/api";
 
@@ -33,5 +34,10 @@ function Root() {
     return () => window.removeEventListener("contextmenu", block);
   }, []);
 
-  return <Outlet />;
+  return (
+    <>
+      <Outlet />
+      <TooltipLayer />
+    </>
+  );
 }

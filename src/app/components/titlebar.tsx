@@ -31,7 +31,8 @@ export function Titlebar() {
         <button
           type="button"
           aria-label="Create or join a space"
-          title="Create or join a space"
+          data-tooltip="Create or join a space"
+          data-tooltip-side="bottom"
           onClick={() => open("createSpace")}
           className="flex size-8 items-center justify-center rounded-[10px] text-faint hover:bg-hover hover:text-fg"
         >
@@ -46,7 +47,8 @@ export function Titlebar() {
       {api.kind === "preview" && (
         <span
           className="mr-1 rounded-full border border-warning/40 px-2 py-0.5 text-[11px] text-warning"
-          title="Running in a browser without the Rust core. Nothing is encrypted."
+          data-tooltip="Running in a browser without the Rust core. Nothing is encrypted."
+          data-tooltip-side="bottom"
         >
           Browser preview
         </span>
@@ -67,6 +69,8 @@ export function Titlebar() {
         variant="ghost"
         size="icon"
         aria-label="Settings"
+        data-tooltip="Settings"
+        data-tooltip-side="bottom"
         aria-current={path.startsWith("/settings") ? "page" : undefined}
         className="ml-1 aria-[current=page]:bg-surface-2 aria-[current=page]:text-fg"
         onClick={() => navigate({ to: "/settings" })}

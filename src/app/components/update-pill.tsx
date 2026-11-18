@@ -16,7 +16,7 @@ export function UpdatePill() {
   const base = "mr-1 inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[12px] transition-colors";
   if (phase === "downloading") {
     return (
-      <span className={cn(base, "border border-line text-muted")} title={`Downloading selfchat ${next}`}>
+      <span className={cn(base, "border border-line text-muted")} data-tooltip={`Downloading selfchat ${next}`} data-tooltip-side="bottom">
         <Download className="size-3.5" />
         Updating {Math.round(progress * 100)}%
       </span>
@@ -45,7 +45,8 @@ export function UpdatePill() {
     <button
       type="button"
       onClick={() => void installNow()}
-      title={`selfchat ${next} is ready. Restart to start using it.`}
+      data-tooltip={`selfchat ${next} is ready. Restart to start using it.`}
+      data-tooltip-side="bottom"
       className={cn(base, "bg-success font-medium text-on-volt hover:brightness-110")}
     >
       <Download className="size-3.5" />
