@@ -319,7 +319,7 @@ export const mockApi: CoreApi = {
 
   listPersonalNodes: async () => [],
   async pairPersonalNode() {
-    throw new CoreError("Pairing a personal node needs the desktop app.");
+    throw new CoreError("Adding a mailbox needs the desktop app.");
   },
   removePersonalNode: async () => [],
   async setStatus(status, until) {
@@ -352,10 +352,10 @@ export const mockApi: CoreApi = {
       { id: "calls", label: "Calls work", state: "notYet", detail: "Calls arrive in a later update.", fix: null },
       {
         id: "node",
-        label: "Personal node",
+        label: "Mailbox",
         state: "warning",
         detail: "Without one, messages wait until you and your friend are both online.",
-        fix: "Set one up",
+        fix: "Turn one on",
       },
     ];
     return delay(items, 300);

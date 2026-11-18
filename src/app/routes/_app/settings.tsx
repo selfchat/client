@@ -30,10 +30,10 @@ export const Route = createFileRoute("/_app/settings")({
 });
 
 const sections = [
-  ["account", "Your account"],
+  ["profile", "Profile"],
   ["recovery", "Recovery words"],
   ["devices", "Your devices"],
-  ["node", "When devices are off"],
+  ["node", "Mailbox"],
   ["connection", "Connection check"],
   ["backups", "Backups"],
   ["sounds", "Sounds"],
@@ -77,7 +77,7 @@ function SettingsScreen() {
       <Pane className="min-w-0 flex-1">
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-2xl flex-col gap-10 px-8 py-8">
-            <AccountSection />
+            <ProfileSection />
             <RecoverySection />
             <DevicesSection />
             <NodeSection />
@@ -122,7 +122,7 @@ function useSetting() {
   return [settings, (patch: Partial<Settings>) => settings && update.mutate({ ...settings, ...patch })] as const;
 }
 
-function AccountSection() {
+function ProfileSection() {
   const profile = useAppState().data?.profile;
   const update = useUpdateProfile();
   const setAvatar = useSetAvatar();
@@ -133,7 +133,7 @@ function AccountSection() {
   if (!profile) return null;
 
   return (
-    <Section id="account" title="Your account" description="No email or phone number. Your account is a key on your devices.">
+    <Section id="profile" title="Profile" description="Your name, colour and picture, as friends see them. No email or phone number: your account is a key on your devices.">
       <div className="flex items-start gap-5">
         <div className="flex flex-col items-center gap-1.5">
           <label className="group relative cursor-pointer" title="Change your picture">
@@ -384,7 +384,7 @@ function NodeSection() {
   return (
     <Section
       id="node"
-      title="When your devices are off"
+      title="Mailbox"
       description="Your devices pass messages straight to each other. A mailbox catches messages while they're switched off, so nothing waits on your phone being on."
     >
       <div className="rounded-xl border border-line px-4">
@@ -554,7 +554,7 @@ function BackupsSection() {
         </Button>
         {note && <span className="text-[13px] text-muted">{note}</span>}
       </div>
-      <p className="mt-2 text-[13px] text-faint">Automatic backups to your personal node arrive with personal nodes.</p>
+      <p className="mt-2 text-[13px] text-faint">Automatic backups to your mailbox arrive in a later update.</p>
     </Section>
   );
 }
