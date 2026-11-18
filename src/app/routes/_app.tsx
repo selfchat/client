@@ -6,6 +6,7 @@ import { useAutoUpdates } from "../core/updates";
 import { useUi } from "../core/ui-store";
 import { Titlebar } from "../components/titlebar";
 import { Dialogs } from "../components/dialogs";
+import { LaunchUpdateScreen } from "../components/update-pill";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context }) => {
@@ -26,6 +27,7 @@ function AppLayout() {
         <Outlet />
       </main>
       <Dialogs />
+      <LaunchUpdateScreen />
     </div>
   );
 }

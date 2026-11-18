@@ -369,14 +369,14 @@ function AboutSection() {
       : phase === "downloading"
         ? `Downloading selfchat ${next}… ${Math.round(progress * 100)}%`
         : phase === "ready"
-          ? `selfchat ${next} is downloaded. It restarts by itself when you're not using it.`
+          ? `selfchat ${next} is ready. Restart to install it, or it installs next time you open selfchat.`
           : phase === "installing"
             ? "Installing and restarting…"
             : phase === "upToDate"
               ? `You have the latest version.${checked}`
               : phase === "error"
                 ? `The update didn't finish: ${error}`
-                : `Checks every 30 minutes, downloads in the background and restarts when you're not using it.${checked}`;
+                : `Checks when it opens and every 30 minutes, and downloads updates in the background.${checked}`;
   return (
     <Section
       id="about"
@@ -387,7 +387,7 @@ function AboutSection() {
         <Row title={`selfchat ${version ?? (api.kind === "preview" ? "browser preview" : "")}`} detail={status}>
           {phase === "ready" ? (
             <Button size="sm" variant="primary" onClick={() => void installNow()}>
-              <RefreshCw /> Restart now
+              <RefreshCw /> Restart to update
             </Button>
           ) : (
             <Button

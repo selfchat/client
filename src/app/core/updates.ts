@@ -1,11 +1,11 @@
 /**
- * Automatic updates.
+ * Automatic updates:
  *
- * - Checks the signed release feed on start and every 30 minutes.
- * - Downloads a new version in the background straight away.
- * - Installs it and restarts at a quiet moment: the window is in the
- *   background, or nobody has typed or clicked for two minutes, and no
- *   message is half-typed. "Restart now" does it immediately.
+ * - When the app opens, it checks first. If there's an update, it installs
+ *   it behind an "Updating selfchat" screen and opens on the new version.
+ * - While you use it, it checks every 30 minutes and downloads updates in
+ *   the background. When one is ready, "Restart to update" appears in the
+ *   titlebar; nothing restarts until you click it.
  *
  * Every update is signed; the app checks the signature against the key
  * built into it before installing.
@@ -19,12 +19,8 @@ import { create } from "zustand";
 import { errorMessage } from "./errors";
 
 const CHECK_EVERY_MS = 30 * 60 * 1000;
-/** No typing or clicking for this long counts as a quiet moment. */
-const IDLE_MS = 2 * 60 * 1000;
-/** In the background this long also counts. */
-const AWAY_MS = 30 * 1000;
-/** How often to look for a quiet moment once an update is ready. */
-const QUIET_CHECK_MS = 10 * 1000;
+/** An update counts as "at launch" if found this soon after the app opens. */
+const LAUNCH_WINDOW_MS = 15 * 1000;
 
 type Phase = "idle" | "checking" | "upToDate" | "downloading" | "ready" | "installing" | "error";
 
@@ -36,7 +32,9 @@ interface UpdateState {
   progress: number;
   error: string | null;
   lastChecked: number | null;
-  check: (manual?: boolean) => Promise<void>;
+  /** The update found when the app opened, installing before it's used. */
+  atLaunch: boolean;
+  check: (manual?: boolean, atLaunch?: boolean) => Promise<void>;
   installNow: () => Promise<void>;
 }
 
@@ -49,8 +47,9 @@ export const useUpdates = create<UpdateState>((set, get) => ({
   progress: 0,
   error: null,
   lastChecked: null,
+  atLaunch: false,
 
-  async check(manual = false) {
+  async check(manual = false, atLaunch = false) {
     if (!isTauri() || ["checking", "downloading", "ready", "installing"].includes(get().phase)) return;
     set({ phase: "checking", error: null });
     let update: Update | null;
@@ -62,12 +61,14 @@ export const useUpdates = create<UpdateState>((set, get) => ({
       return;
     }
     set({ lastChecked: Date.now() });
+    // A slow check at launch shouldn't take over the window once it's in use.
+    atLaunch = atLaunch && performance.now() < LAUNCH_WINDOW_MS;
     if (!update) {
       set({ phase: "upToDate" });
       return;
     }
     // Download in the background right away.
-    set({ phase: "downloading", next: update.version, progress: 0 });
+    set({ phase: "downloading", next: update.version, progress: 0, atLaunch });
     let total = 0;
     let done = 0;
     try {
@@ -80,8 +81,10 @@ export const useUpdates = create<UpdateState>((set, get) => ({
       });
       pending = update;
       set({ phase: "ready", progress: 1 });
+      // Found when the app opened: install now, before it's in use.
+      if (atLaunch) await get().installNow();
     } catch (e) {
-      set({ phase: "error", error: errorMessage(e) });
+      set({ phase: "error", error: errorMessage(e), atLaunch: false });
     }
   },
 
@@ -94,55 +97,18 @@ export const useUpdates = create<UpdateState>((set, get) => ({
       // macOS and Linux continue here: start the new version.
       await relaunch();
     } catch (e) {
-      set({ phase: "error", error: errorMessage(e) });
+      set({ phase: "error", error: errorMessage(e), atLaunch: false });
     }
   },
 }));
 
-/** True when restarting now wouldn't interrupt anyone. */
-function isQuiet(lastInput: number, hiddenSince: number | null) {
-  const now = Date.now();
-  const typing = Array.from(document.querySelectorAll("textarea, input")).some(
-    (el) => (el as HTMLTextAreaElement | HTMLInputElement).value.trim().length > 0 && document.activeElement === el,
-  );
-  if (typing) return false;
-  const away = hiddenSince !== null && now - hiddenSince > AWAY_MS;
-  return away || now - lastInput > IDLE_MS;
-}
-
-/** Checks, downloads and installs updates. Mount once. */
+/** Checks when the app opens and every 30 minutes. Mount once. */
 export function useAutoUpdates() {
   useEffect(() => {
     if (!isTauri()) return;
     void getVersion().then((version) => useUpdates.setState({ version }));
-
-    let lastInput = Date.now();
-    let hiddenSince: number | null = document.hasFocus() ? null : Date.now();
-    const onInput = () => (lastInput = Date.now());
-    const onBlur = () => (hiddenSince = Date.now());
-    const onFocus = () => {
-      hiddenSince = null;
-      lastInput = Date.now();
-    };
-    const inputs = ["keydown", "mousedown", "wheel"] as const;
-    inputs.forEach((e) => window.addEventListener(e, onInput, { passive: true }));
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("focus", onFocus);
-
-    const first = setTimeout(() => void useUpdates.getState().check(), 5_000);
+    void useUpdates.getState().check(false, true);
     const every = setInterval(() => void useUpdates.getState().check(), CHECK_EVERY_MS);
-    const quiet = setInterval(() => {
-      const s = useUpdates.getState();
-      if (s.phase === "ready" && isQuiet(lastInput, hiddenSince)) void s.installNow();
-    }, QUIET_CHECK_MS);
-
-    return () => {
-      inputs.forEach((e) => window.removeEventListener(e, onInput));
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("focus", onFocus);
-      clearTimeout(first);
-      clearInterval(every);
-      clearInterval(quiet);
-    };
+    return () => clearInterval(every);
   }, []);
 }
