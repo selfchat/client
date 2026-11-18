@@ -8,6 +8,7 @@ import type {
   DeviceInfo,
   EmbedInfo,
   FriendLinks,
+  GroupGrant,
   LinkPreview,
   LinkStatus,
   SendOptions,
@@ -32,6 +33,8 @@ export type {
   AttachmentInfo,
   DeviceInfo,
   EmbedInfo,
+  GroupGrant,
+  GroupRights,
   LinkPreview,
   LinkStatus,
   Message,
@@ -88,6 +91,8 @@ export interface CoreApi {
   pickFiles(): Promise<string[]>;
   /** Files dropped on the window: called with "over" while dragging, then the paths. Returns an unsubscribe. */
   onFileDrop(cb: (e: { type: "over" | "leave" } | { type: "drop"; paths: string[] }) => void): () => void;
+  /** Changes what a member of a group may do (the owner only). */
+  setGroupGrant(chatId: string, grant: GroupGrant): Promise<ChatSummary>;
   /** Takes someone off your friends list; chats stay. */
   removeFriend(identity: string): Promise<Contact[]>;
   markRead(chatId: string): Promise<void>;

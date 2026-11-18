@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { playSound } from "./sounds";
-import { api, type ChatSummary, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
+import { api, type ChatSummary, type GroupGrant, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
 
 export const qk = {
   state: ["state"] as const,
@@ -301,5 +301,13 @@ export function useSetAvatar() {
   return useMutation({
     mutationFn: (avatar: string | null) => api.setAvatar(avatar),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
+  });
+}
+
+export function useSetGroupGrant() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ chatId, grant }: { chatId: string; grant: GroupGrant }) => api.setGroupGrant(chatId, grant),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.chats }),
   });
 }

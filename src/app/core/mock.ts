@@ -100,6 +100,9 @@ function summary(chatId: string): ChatSummary {
     unread: msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
     ready: true,
     left: false,
+    owner: null,
+    grants: [],
+    rights: { addPeople: true, removePeople: true, editGroup: true, manage: true },
   };
 }
 
@@ -356,6 +359,9 @@ export const mockApi: CoreApi = {
   pickFiles: async () => [],
   onFileDrop: () => () => {},
   removeFriend: async () => [],
+  async setGroupGrant(chatId) {
+    return delay(summary(chatId));
+  },
   async setAvatar(avatar) {
     if (db.profile) db.profile = { ...db.profile, avatar };
     persist();

@@ -7,12 +7,12 @@ import { Avatar, Button, LogoMark, Pane, PaneHeader, cn, popDown, spring } from 
 import { api, type Contact } from "../../../core/api";
 import { qk, useChats, useContacts } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
+import { PresenceLabel } from "../../../components/presence-label";
 
 export const Route = createFileRoute("/_app/direct/")({
   component: Friends,
 });
 
-const PRESENCE_TEXT = { online: "Online", away: "Away", busy: "Do not disturb", offline: "Offline" } as const;
 
 type Tab = "online" | "all";
 
@@ -23,7 +23,7 @@ function Friends() {
   const [tab, setTab] = useState<Tab>("online");
   const [query, setQuery] = useState("");
   const shown = contacts
-    .filter((c) => tab === "all" || c.presence !== "offline")
+    .filter((c) => tab === "all" || c.presence === "online" || c.presence === "away" || c.presence === "busy")
     .filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
@@ -108,11 +108,11 @@ function FriendRow({ contact: c }: { contact: Contact }) {
           name={c.name}
           color={c.color}
           src={c.avatar}
-          status={c.presence !== "offline" ? c.presence : undefined}
+          status={c.presence}
         />
         <span className="min-w-0">
           <span className="block truncate font-medium text-fg">{c.name}</span>
-          <span className="block truncate text-[12.5px] text-faint">{PRESENCE_TEXT[c.presence]}</span>
+          <PresenceLabel presence={c.presence} className="block truncate text-[12.5px] text-faint" />
         </span>
       </button>
       <Button

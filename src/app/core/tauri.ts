@@ -71,6 +71,7 @@ export const tauriApi: CoreApi = {
     };
   },
   removeFriend: (identity) => un(commands.removeFriend(identity)),
+  setGroupGrant: (chatId, grant) => un(commands.setGroupGrant(chatId, grant)),
   markRead: async (chatId) => {
     await un(commands.markRead(chatId));
   },

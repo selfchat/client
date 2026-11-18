@@ -29,7 +29,8 @@ export function Avatar({
   /** A profile picture; initials on the colour when there isn't one. */
   src?: string | null;
   size?: keyof typeof sizes;
-  status?: "online" | "away" | "busy" | "offline";
+  /** Offline shows a grey dot; checking a softly pulsing one. */
+  status?: "online" | "away" | "busy" | "offline" | "checking";
   className?: string;
 }) {
   return (
@@ -54,6 +55,7 @@ export function Avatar({
             status === "away" && "bg-warning",
             status === "busy" && "bg-danger",
             status === "offline" && "bg-faint",
+            status === "checking" && "animate-pulse bg-faint/60 motion-reduce:animate-none",
           )}
         />
       )}
