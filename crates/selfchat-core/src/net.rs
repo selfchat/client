@@ -47,7 +47,10 @@ const TICK: Duration = Duration::from_secs(3);
 const RECORD_TTL: u32 = 60 * 60;
 const REPUBLISH_EVERY: Duration = Duration::from_secs(30 * 60);
 const RESOLVE_EVERY: Duration = Duration::from_secs(15 * 60);
-const HELLO_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often to tell friends' devices this one is here, with its status.
+const HELLO_EVERY: Duration = Duration::from_secs(2 * 60);
+/// How long friends trust a presence before treating us as offline.
+const PRESENCE_TTL_SECS: u32 = 6 * 60;
 /// How often to collect mail from your personal nodes.
 const MAIL_EVERY: Duration = Duration::from_secs(20);
 /// How often to refresh the key packages left on your nodes.
@@ -92,6 +95,8 @@ pub struct Net {
     restocked: Mutex<HashMap<String, i64>>,
     /// Devices that just failed to connect, until when.
     unreachable: Mutex<HashMap<String, i64>>,
+    /// The presence last sent to friends.
+    sent_presence: Mutex<Option<crate::Presence>>,
     /// Devices with a delivery task running.
     sending: Mutex<HashSet<String>>,
     /// Chats with a key package fetch running.
@@ -169,6 +174,7 @@ impl Net {
             node_conns: Mutex::new(HashMap::new()),
             restocked: Mutex::new(HashMap::new()),
             unreachable: Mutex::new(HashMap::new()),
+            sent_presence: Mutex::new(None),
             sending: Mutex::new(HashSet::new()),
             adding: Mutex::new(HashSet::new()),
             kp_backoff: Mutex::new(HashMap::new()),
@@ -437,7 +443,61 @@ impl Net {
         }
     }
 
+    fn presence_request(&self, presence: crate::Presence) -> Option<Request> {
+        let state = match presence {
+            crate::Presence::Online => dm::PresenceState::Online,
+            crate::Presence::Away => dm::PresenceState::Away,
+            crate::Presence::Busy => dm::PresenceState::Busy,
+            crate::Presence::Offline => dm::PresenceState::Offline,
+        };
+        let from = self.core.net_identity().ok()?.cert;
+        Some(Request::Presence { from, presence: dm::Presence { state, ttl: PRESENCE_TTL_SECS } })
+    }
+
+    /// Sends a presence to every friend's devices, in parallel.
+    async fn broadcast_presence(self: &Arc<Self>, presence: crate::Presence) {
+        let Some(req) = self.presence_request(presence) else { return };
+        let sends: Vec<_> = self
+            .core
+            .contact_devices()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| {
+                let n = self.clone();
+                let req = req.clone();
+                tokio::spawn(async move {
+                    if n.request_within(&d, &req, QUICK_CONNECT_TIMEOUT).await.is_ok() {
+                        n.core.device_seen(&d);
+                        n.wake();
+                    }
+                })
+            })
+            .collect();
+        for t in sends {
+            let _ = t.await;
+        }
+    }
+
+    /// Tells friends this device is going offline. Call when the app quits.
+    pub async fn announce_offline(self: &Arc<Self>) {
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(crate::Presence::Offline)).await;
+    }
+
     fn tick(self: &Arc<Self>) {
+        // Tell friends when your status changes.
+        let now = self.core.my_presence();
+        let changed = {
+            let mut sent = self.sent_presence.lock().expect("presence lock");
+            let changed = sent.is_some() && *sent != Some(now);
+            if changed {
+                *sent = Some(now);
+            }
+            changed
+        };
+        if changed {
+            let n = self.clone();
+            tokio::spawn(async move { n.broadcast_presence(now).await });
+        }
         // Friends just added: find their devices on the DHT now.
         let lookups = self.core.take_lookups();
         if !lookups.is_empty() && self.dht.is_some() {
@@ -640,22 +700,9 @@ impl Net {
     async fn hello_loop(net: Weak<Net>) {
         loop {
             let Some(n) = net.upgrade() else { return };
-            if let (Ok(devices), Ok(ids)) = (n.core.contact_devices(), n.core.net_identity()) {
-                let ping = Request::Ping { from: ids.cert };
-                let pings = devices.into_iter().map(|d| {
-                    let n = n.clone();
-                    let ping = ping.clone();
-                    tokio::spawn(async move {
-                        if n.request(&d, &ping).await.is_ok() {
-                            n.core.device_seen(&d);
-                            n.wake();
-                        }
-                    })
-                });
-                for p in pings.collect::<Vec<_>>() {
-                    let _ = p.await;
-                }
-            }
+            let presence = n.core.my_presence();
+            *n.sent_presence.lock().expect("presence lock") = Some(presence);
+            n.broadcast_presence(presence).await;
             drop(n);
             tokio::time::sleep(HELLO_EVERY).await;
         }

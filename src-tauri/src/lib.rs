@@ -43,6 +43,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_personal_nodes,
             pair_personal_node,
             remove_personal_node,
+            set_status,
+            set_idle,
             connection_check,
             export_backup,
         ])
@@ -106,6 +108,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(builder.invoke_handler())
         .manage(NetState::default())
         .setup(move |app| {
@@ -128,6 +131,16 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { ensure_network(&handle).await });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running selfchat");
+        .build(tauri::generate_context!())
+        .expect("error while building selfchat")
+        .run(|app, event| {
+            // Tell friends we're going offline before the app closes.
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                let state = app.state::<NetState>();
+                let net = tauri::async_runtime::block_on(async { state.0.lock().await.clone() });
+                if let Some(net) = net {
+                    tauri::async_runtime::block_on(net.announce_offline());
+                }
+            }
+        });
 }

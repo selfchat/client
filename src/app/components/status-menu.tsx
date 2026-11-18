@@ -1,0 +1,201 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useNavigate } from "@tanstack/react-router";
+import { ChevronRight, Pencil, Settings as SettingsIcon } from "lucide-react";
+import { Avatar, cn } from "@selfchat/ui";
+import type { Presence, UserStatus } from "../core/api";
+import { useAppState, useNetworkStatus, useSetStatus } from "../core/queries";
+import { useIdle } from "../core/presence";
+
+const MINUTE = 60 * 1000;
+const DURATIONS: { label: string; ms: number | null }[] = [
+  { label: "For 15 minutes", ms: 15 * MINUTE },
+  { label: "For 1 hour", ms: 60 * MINUTE },
+  { label: "For 8 hours", ms: 8 * 60 * MINUTE },
+  { label: "For 24 hours", ms: 24 * 60 * MINUTE },
+  { label: "For 3 days", ms: 3 * 24 * 60 * MINUTE },
+  { label: "Until I change it", ms: null },
+];
+
+const OPTIONS: { status: UserStatus; label: string; hint?: string }[] = [
+  { status: "online", label: "Online" },
+  { status: "away", label: "Away" },
+  { status: "doNotDisturb", label: "Do not disturb", hint: "You won't get notifications" },
+  { status: "invisible", label: "Invisible", hint: "You'll appear offline, and still get messages" },
+];
+
+/** The small shape for each status, like the dot on your avatar. */
+export function StatusIcon({ status, className }: { status: UserStatus | Presence; className?: string }) {
+  const base = cn("inline-block size-2.5 shrink-0 rounded-full", className);
+  if (status === "online") return <span className={cn(base, "bg-success")} />;
+  if (status === "away") return <span className={cn(base, "bg-warning")} />;
+  if (status === "doNotDisturb" || status === "busy")
+    return (
+      <span className={cn(base, "relative bg-danger")}>
+        <span className="absolute inset-x-[2px] top-1/2 h-[2px] -translate-y-1/2 rounded bg-pane" />
+      </span>
+    );
+  return <span className={cn(base, "border-2 border-faint")} />;
+}
+
+/** Your status right now, allowing for an end time and being idle. */
+export function useMyStatus(): { status: UserStatus; shown: UserStatus; until: number | null } {
+  const settings = useAppState().data?.settings;
+  const idle = useIdle();
+  const expired = settings?.statusUntil != null && settings.statusUntil <= Date.now();
+  const status: UserStatus = !settings || expired ? "online" : settings.status;
+  const shown: UserStatus = status === "online" && idle ? "away" : status;
+  return { status, shown, until: expired ? null : (settings?.statusUntil ?? null) };
+}
+
+function untilText(until: number | null) {
+  if (!until) return null;
+  const mins = Math.round((until - Date.now()) / MINUTE);
+  if (mins < 60) return `for ${Math.max(mins, 1)} more min`;
+  if (mins < 24 * 60) return `until ${new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  return `until ${new Date(until).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}`;
+}
+
+/** Your card in the bottom left: click for the status menu. */
+export function MeCard() {
+  const state = useAppState().data;
+  const net = useNetworkStatus().data;
+  const { status, shown, until } = useMyStatus();
+  const [open, setOpen] = useState(false);
+  const [sub, setSub] = useState<UserStatus | null>(null);
+  const setStatus = useSetStatus();
+  const navigate = useNavigate();
+  const ref = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!ref.current?.contains(t) && !menuRef.current?.contains(t)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (!state?.profile) return null;
+  const choose = (s: UserStatus, ms: number | null) => {
+    setStatus.mutate({ status: s, until: ms ? Date.now() + ms : null });
+    setOpen(false);
+    setSub(null);
+  };
+  const label = OPTIONS.find((o) => o.status === shown)!.label;
+  const line = !net?.started
+    ? "Connecting…"
+    : !net.online
+      ? "Offline · messages will wait"
+      : [label, untilText(until)].filter(Boolean).join(" ");
+
+  return (
+    <div ref={ref} className="relative border-t border-line">
+      {open &&
+        pos &&
+        createPortal(
+        <div
+          ref={menuRef}
+          role="menu"
+          style={{ position: "fixed", left: pos.left, bottom: pos.bottom }}
+          className="z-50 w-[264px] rounded-xl border border-line bg-pane p-1.5 shadow-pane"
+        >
+          {OPTIONS.map((o) => (
+            <div key={o.status} className="relative" onMouseEnter={() => setSub(o.status === "online" ? null : o.status)}>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={status === o.status}
+                onClick={() => (o.status === "online" ? choose("online", null) : setSub(o.status))}
+                className={cn(
+                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover",
+                  sub === o.status && "bg-hover",
+                )}
+              >
+                <StatusIcon status={o.status} />
+                <span className="min-w-0 flex-1">
+                  <span className={cn("block text-[13.5px]", status === o.status && "font-medium")}>{o.label}</span>
+                  {o.hint && <span className="block text-[11.5px] text-faint">{o.hint}</span>}
+                </span>
+                {o.status !== "online" && <ChevronRight className="size-4 text-faint" />}
+              </button>
+              {sub === o.status && o.status !== "online" && (
+                <div role="menu" className="absolute top-0 left-full z-50 ml-1.5 w-44 rounded-xl border border-line bg-pane p-1.5 shadow-pane">
+                  {DURATIONS.map((d) => (
+                    <button
+                      key={d.label}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => choose(o.status, d.ms)}
+                      className="block w-full rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-hover"
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+          <div className="my-1 h-px bg-line" />
+          <button
+            type="button"
+            role="menuitem"
+            onMouseEnter={() => setSub(null)}
+            onClick={() => {
+              setOpen(false);
+              void navigate({ to: "/settings", hash: "account" });
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] hover:bg-hover"
+          >
+            <Pencil className="size-4 text-faint" /> Edit profile
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onMouseEnter={() => setSub(null)}
+            onClick={() => {
+              setOpen(false);
+              void navigate({ to: "/settings" });
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] hover:bg-hover"
+          >
+            <SettingsIcon className="size-4 text-faint" /> Settings
+          </button>
+        </div>,
+          document.body,
+        )}
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => {
+          // The menu sits above the page so its submenu isn't clipped by the panel.
+          const r = e.currentTarget.getBoundingClientRect();
+          setPos({ left: r.left + 8, bottom: window.innerHeight - r.top + 8 });
+          setOpen((o) => !o);
+          setSub(null);
+        }}
+        className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-hover"
+      >
+        <span className="relative">
+          <Avatar name={state.profile.name} color={state.profile.color} size="sm" />
+          <span className="absolute -right-1 -bottom-1 rounded-full bg-pane p-[2px]">
+            <StatusIcon status={net?.online === false ? "invisible" : shown} className="size-2.5" />
+          </span>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-medium">{state.profile.name}</span>
+          <span className="block truncate text-[11.5px] text-faint">{line}</span>
+        </span>
+      </button>
+    </div>
+  );
+}

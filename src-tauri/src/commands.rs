@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use selfchat_core::{
     AppState, ChatSummary, CheckItem, Contact, Core, FriendLinks, Message, NetworkStatus, NewAccount, PersonalNode, Profile,
-    Settings,
+    Settings, UserStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -192,4 +192,19 @@ pub async fn pair_personal_node(app: AppHandle, link: String) -> R<Vec<PersonalN
 pub async fn remove_personal_node(core: CoreState<'_>, id: String) -> R<Vec<PersonalNode>> {
     core.remove_node(&id)?;
     Ok(core.personal_nodes()?)
+}
+
+/// Sets your status, optionally until a time (milliseconds since the epoch).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_status(core: CoreState<'_>, status: UserStatus, until: Option<i64>) -> R<Settings> {
+    Ok(core.set_status(status, until)?)
+}
+
+/// The app has had no input for a while, or has again.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_idle(core: CoreState<'_>, idle: bool) -> R<()> {
+    core.set_idle(idle);
+    Ok(())
 }

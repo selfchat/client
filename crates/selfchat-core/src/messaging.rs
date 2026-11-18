@@ -351,7 +351,7 @@ impl Core {
         }
         match req {
             // Only meaningful live.
-            Request::Ping { .. } | Request::KeyPackage { .. } => Response::Ok,
+            Request::Ping { .. } | Request::Presence { .. } | Request::KeyPackage { .. } => Response::Ok,
             other => self.handle_verified(&from, other),
         }
     }
@@ -579,6 +579,16 @@ impl Core {
             s.store.outbox_wake(&from.device)?;
             match req {
                 Request::Ping { .. } => Ok((Response::Ok, vec![])),
+                Request::Presence { presence, .. } => {
+                    let p = match presence.state {
+                        dm::PresenceState::Online => crate::Presence::Online,
+                        dm::PresenceState::Away => crate::Presence::Away,
+                        dm::PresenceState::Busy => crate::Presence::Busy,
+                        dm::PresenceState::Offline => crate::Presence::Offline,
+                    };
+                    self.set_presence(&from.identity, p, presence.ttl);
+                    Ok((Response::Ok, vec![]))
+                }
                 Request::KeyPackage { .. } => {
                     let kp = s.mls.key_package()?;
                     s.save_mls()?;
@@ -787,9 +797,21 @@ impl Core {
                     sent_at,
                     status: "delivered".into(),
                 };
+                let body = row.body.clone();
                 if s.store.insert_incoming(&row)? {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                     events.push(CoreEvent::Chats);
+                    if sender.identity != me {
+                        let author = s.store.contact(&sender.identity)?.map(|c| c.name).unwrap_or_else(|| "Someone".into());
+                        let chat_title = s
+                            .store
+                            .chats()?
+                            .into_iter()
+                            .find(|c| c.id == chat_id)
+                            .and_then(|c| c.title)
+                            .unwrap_or_else(|| author.clone());
+                        events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body });
+                    }
                 }
             }
             AppMessage::Read { up_to } => {

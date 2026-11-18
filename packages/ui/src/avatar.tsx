@@ -26,7 +26,7 @@ export function Avatar({
   name: string;
   color: string;
   size?: keyof typeof sizes;
-  status?: "online" | "away" | "offline";
+  status?: "online" | "away" | "busy" | "offline";
   className?: string;
 }) {
   return (
@@ -45,6 +45,7 @@ export function Avatar({
             "absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-pane",
             status === "online" && "bg-success",
             status === "away" && "bg-warning",
+            status === "busy" && "bg-danger",
             status === "offline" && "bg-faint",
           )}
         />

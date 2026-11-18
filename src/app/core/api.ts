@@ -12,6 +12,7 @@ import type {
   PersonalNode,
   Profile,
   Settings,
+  UserStatus,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -28,9 +29,11 @@ export type {
   NetworkStatus,
   NewAccount,
   PersonalNode,
+  Presence,
   Profile,
   Settings,
   Theme,
+  UserStatus,
 } from "./bindings";
 
 export { CoreError, errorMessage } from "./errors";
@@ -64,6 +67,9 @@ export interface CoreApi {
   /** Pairs with a node using the link `selfchat-server pair` shows. */
   pairPersonalNode(link: string): Promise<PersonalNode[]>;
   removePersonalNode(id: string): Promise<PersonalNode[]>;
+  /** Sets your status; `until` is milliseconds since the epoch, or null for until you change it. */
+  setStatus(status: UserStatus, until: number | null): Promise<Settings>;
+  setIdle(idle: boolean): Promise<void>;
   connectionCheck(): Promise<CheckItem[]>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
