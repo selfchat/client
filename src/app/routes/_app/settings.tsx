@@ -361,40 +361,41 @@ function AppearanceSection() {
 }
 
 function AboutSection() {
-  const { version, phase, update, error, lastChecked, check, install } = useUpdates();
+  const { version, phase, next, progress, error, lastChecked, check, installNow } = useUpdates();
+  const checked = lastChecked ? ` Last checked ${new Date(lastChecked).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "";
   const status =
     phase === "checking"
       ? "Checking for updates…"
-      : phase === "available"
-        ? `selfchat ${update?.version} is ready to install.`
-        : phase === "downloading"
-          ? "Downloading the update…"
-          : phase === "upToDate"
-            ? "You have the latest version."
-            : phase === "error"
-              ? `Couldn't check for updates: ${error}`
-              : lastChecked
-                ? "Checks for updates automatically."
-                : "Checks for updates automatically.";
+      : phase === "downloading"
+        ? `Downloading selfchat ${next}… ${Math.round(progress * 100)}%`
+        : phase === "ready"
+          ? `selfchat ${next} is downloaded. It restarts by itself when you're not using it.`
+          : phase === "installing"
+            ? "Installing and restarting…"
+            : phase === "upToDate"
+              ? `You have the latest version.${checked}`
+              : phase === "error"
+                ? `The update didn't finish: ${error}`
+                : `Checks every 30 minutes, downloads in the background and restarts when you're not using it.${checked}`;
   return (
     <Section
       id="about"
       title="About and updates"
-      description="selfchat updates itself. Every update is signed, and this app checks the signature before installing."
+      description="selfchat keeps itself up to date. Every update is signed, and this app checks the signature before installing."
     >
       <div className="rounded-xl border border-line px-4">
         <Row title={`selfchat ${version ?? (api.kind === "preview" ? "browser preview" : "")}`} detail={status}>
-          {phase === "available" ? (
-            <Button size="sm" variant="primary" onClick={() => void install()}>
-              <Download /> Update and restart
+          {phase === "ready" ? (
+            <Button size="sm" variant="primary" onClick={() => void installNow()}>
+              <RefreshCw /> Restart now
             </Button>
           ) : (
             <Button
               size="sm"
-              disabled={api.kind === "preview" || phase === "checking" || phase === "downloading"}
+              disabled={api.kind === "preview" || ["checking", "downloading", "installing"].includes(phase)}
               onClick={() => void check(true)}
             >
-              <RefreshCw className={cn(phase === "checking" && "animate-spin")} /> Check for updates
+              <RefreshCw className={cn(phase === "checking" && "animate-spin")} /> Check now
             </Button>
           )}
         </Row>
