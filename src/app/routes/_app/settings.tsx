@@ -37,7 +37,7 @@ const sections = [
   ["connection", "Connection check"],
   ["backups", "Backups"],
   ["sounds", "Sounds"],
-  ["media", "Photos and videos"],
+  ["media", "Files"],
   ["appearance", "Appearance"],
   ["about", "About and updates"],
 ] as const;
@@ -604,16 +604,16 @@ function MediaSection() {
   if (!s) return null;
   const select = "h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none";
   return (
-    <Section id="media" title="Photos and videos" description="Applies when photos and files arrive in a later update.">
+    <Section
+      id="media"
+      title="Files"
+      description="Files you send go as they are, encrypted, up to 100 MB each. Friends' devices fetch them straight from yours."
+    >
       <div className="rounded-xl border border-line px-4">
-        <Row title="Photo size" detail="Photos are resized and location data is removed, unless you pick Send original.">
-          <select className={select} value={s.photoMaxPx} onChange={(e) => set({ photoMaxPx: Number(e.target.value) })}>
-            <option value={1600}>1,600 px</option>
-            <option value={2560}>2,560 px</option>
-            <option value={4096}>4,096 px</option>
-          </select>
-        </Row>
-        <Row title="Download videos and files automatically" detail="Photos always download. Larger files wait for a tap.">
+        <Row
+          title="Download files automatically"
+          detail="Pictures and videos up to 50 MB always download. Bigger files wait for you to click Download."
+        >
           <select className={select} value={s.autoDownloadMb} onChange={(e) => set({ autoDownloadMb: Number(e.target.value) })}>
             <option value={0}>Never</option>
             <option value={10}>Up to 10 MB</option>

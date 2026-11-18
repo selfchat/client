@@ -1,0 +1,140 @@
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { Download, FileText, Loader2, X } from "lucide-react";
+import { Button, cn } from "@selfchat/ui";
+import { api, type AttachmentInfo, type Message } from "../core/api";
+import { formatSize } from "../lib/images";
+
+/** The files in a message: pictures and videos inline, other files as cards. */
+export function Attachments({ m }: { m: Message }) {
+  const [zoom, setZoom] = useState<AttachmentInfo | null>(null);
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-2">
+      {m.attachments.map((a) => (
+        <Item key={a.id} m={m} a={a} onZoom={() => setZoom(a)} />
+      ))}
+      {zoom && <Lightbox m={m} a={zoom} onClose={() => setZoom(null)} />}
+    </div>
+  );
+}
+
+function Item({ m, a, onZoom }: { m: Message; a: AttachmentInfo; onZoom: () => void }) {
+  const sending = a.id.startsWith("local-");
+  const url = a.ready ? api.attachmentUrl(m.id, a.id) : "";
+  const kind = a.mime.split("/")[0];
+
+  if (a.ready && kind === "image") {
+    return (
+      <button type="button" onClick={onZoom} className="block cursor-zoom-in overflow-hidden rounded-xl" data-tooltip={a.name}>
+        <img
+          src={url}
+          alt={a.name}
+          loading="lazy"
+          className="max-h-80 max-w-[min(26rem,100%)] rounded-xl bg-surface-2 object-contain"
+          style={a.width && a.height ? { aspectRatio: `${a.width} / ${a.height}` } : undefined}
+        />
+      </button>
+    );
+  }
+  if (a.ready && kind === "video") {
+    return <video src={url} controls preload="metadata" className="max-h-80 max-w-[min(28rem,100%)] rounded-xl bg-black" />;
+  }
+  if (a.ready && kind === "audio") {
+    return <audio src={url} controls preload="metadata" className="w-80 max-w-full" />;
+  }
+  if (!a.ready && (kind === "image" || kind === "video")) {
+    const w = Math.min(320, a.width ?? 280);
+    const h = a.width && a.height ? Math.min(320, (w * a.height) / a.width) : 180;
+    return (
+      <div
+        className="flex flex-col items-center justify-center gap-2 rounded-xl border border-line bg-surface-2 text-[12.5px] text-faint"
+        style={{ width: w, height: h }}
+      >
+        <State m={m} a={a} sending={sending} />
+      </div>
+    );
+  }
+  return (
+    <div className="flex w-80 max-w-full items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
+      <FileText className="size-8 shrink-0 text-faint" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium text-fg" data-tooltip={a.name}>
+          {a.name}
+        </div>
+        <div className="text-[12px] text-faint">{sending ? "Sending…" : formatSize(a.size)}</div>
+      </div>
+      {a.ready ? (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Save"
+          data-tooltip="Save"
+          onClick={() => void api.saveAttachmentAs(m.id, a.id, a.name)}
+        >
+          <Download />
+        </Button>
+      ) : (
+        !sending && <State m={m} a={a} sending={false} compact />
+      )}
+    </div>
+  );
+}
+
+/** Downloading, waiting for the sender, or a button to download. */
+function State({ m, a, sending, compact }: { m: Message; a: AttachmentInfo; sending: boolean; compact?: boolean }) {
+  const [asked, setAsked] = useState(false);
+  if (sending) return <Loader2 className="size-5 animate-spin" />;
+  if (a.fetching || asked) {
+    return (
+      <span className="flex items-center gap-1.5" data-tooltip="Downloading">
+        <Loader2 className="size-4 animate-spin" /> {!compact && "Downloading…"}
+      </span>
+    );
+  }
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      data-tooltip={m.mine ? "This file isn't on this device yet" : `Download (${formatSize(a.size)})`}
+      onClick={() => {
+        setAsked(true);
+        void api.downloadAttachment(a.id);
+      }}
+    >
+      <Download /> {!compact && formatSize(a.size)}
+    </Button>
+  );
+}
+
+function Lightbox({ m, a, onClose }: { m: Message; a: AttachmentInfo; onClose: () => void }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onClose]);
+  return createPortal(
+    <div
+      role="dialog"
+      aria-label={a.name}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/85 p-8"
+      onClick={onClose}
+    >
+      <img
+        src={api.attachmentUrl(m.id, a.id)}
+        alt={a.name}
+        className="max-h-[85vh] max-w-[90vw] rounded-lg object-contain"
+        onClick={(e) => e.stopPropagation()}
+      />
+      <div className={cn("flex items-center gap-2 text-[13px] text-white/80")} onClick={(e) => e.stopPropagation()}>
+        <span className="max-w-96 truncate">{a.name}</span>
+        <Button size="sm" variant="ghost" className="text-white" onClick={() => void api.saveAttachmentAs(m.id, a.id, a.name)}>
+          <Download /> Save
+        </Button>
+        <Button size="icon-sm" variant="ghost" className="text-white" aria-label="Close" data-tooltip="Close (Esc)" onClick={onClose}>
+          <X />
+        </Button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
