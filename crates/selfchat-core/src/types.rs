@@ -84,6 +84,9 @@ pub struct ChatSummary {
 pub enum MessageStatus {
     /// In the outbox, or on the friend's personal node.
     Waiting,
+    /// Left on the friend's personal node; their device collects it when
+    /// it comes online.
+    Stored,
     Delivered,
     Read,
     Failed,
@@ -93,6 +96,7 @@ impl MessageStatus {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Waiting => "waiting",
+            Self::Stored => "stored",
             Self::Delivered => "delivered",
             Self::Read => "read",
             Self::Failed => "failed",
@@ -102,6 +106,7 @@ impl MessageStatus {
     pub(crate) fn parse(s: &str) -> Self {
         match s {
             "delivered" => Self::Delivered,
+            "stored" => Self::Stored,
             "read" => Self::Read,
             "failed" => Self::Failed,
             _ => Self::Waiting,
@@ -211,4 +216,18 @@ pub struct NetworkStatus {
     pub published: bool,
     /// Requests waiting in the outbox.
     pub outbox: u32,
+}
+
+/// One of your personal nodes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct PersonalNode {
+    /// The node's iroh id, base64url.
+    pub id: String,
+    pub added_at: i64,
+    /// When this device last reached it, if ever.
+    pub last_seen: Option<i64>,
+    /// Reached in the last few minutes.
+    pub online: bool,
 }

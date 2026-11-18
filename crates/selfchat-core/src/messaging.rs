@@ -43,6 +43,8 @@ pub struct AddPlan {
 /// How a delivery attempt went.
 pub enum Delivery {
     Delivered,
+    /// Left on the recipient's personal node.
+    Stored,
     /// The device refused it for good.
     Rejected(String),
     /// Unreachable or busy; try again later.
@@ -256,7 +258,12 @@ impl Core {
 
     /// What this identity publishes to the DHT: its devices.
     pub fn identity_record(&self) -> Result<IdentityRecord> {
-        self.with(|s| Ok(IdentityRecord { devices: vec![s.my_device()], nodes: vec![] }))
+        self.with(|s| {
+            Ok(IdentityRecord {
+                devices: vec![s.my_device()],
+                nodes: s.store.nodes()?.into_iter().map(|n| n.id).collect(),
+            })
+        })
     }
 
     /// Every known device of every friend.
@@ -266,6 +273,87 @@ impl Core {
 
     pub fn contact_identities(&self) -> Result<Vec<String>> {
         self.with(|s| Ok(s.store.contacts()?.into_iter().map(|c| c.identity_id).collect()))
+    }
+
+    /// Remembers a friend's personal nodes, from their identity record.
+    pub fn set_contact_nodes(&self, identity: &str, nodes: &[String]) -> Result<()> {
+        self.with(|s| s.store.set_contact_nodes(identity, nodes))
+    }
+
+    /// The personal nodes of the friend a device belongs to.
+    pub fn nodes_for_device(&self, device: &str) -> Result<Vec<String>> {
+        self.with(|s| match s.store.identity_of_device(device)? {
+            Some(identity) => s.store.contact_nodes(&identity),
+            None => Ok(vec![]),
+        })
+    }
+
+    pub fn identity_of_device(&self, device: &str) -> Result<Option<String>> {
+        self.with(|s| s.store.identity_of_device(device))
+    }
+
+    // Your personal nodes -----------------------------------------------------
+
+    pub fn personal_nodes(&self) -> Result<Vec<crate::PersonalNode>> {
+        let now = now_ms();
+        self.with(|s| {
+            Ok(s.store
+                .nodes()?
+                .into_iter()
+                .map(|n| crate::PersonalNode {
+                    online: n.last_seen.is_some_and(|t| now - t < 2 * 60 * 1000),
+                    id: n.id,
+                    added_at: n.added_at,
+                    last_seen: n.last_seen,
+                })
+                .collect())
+        })
+    }
+
+    /// Node ids and relay hints, for the network layer.
+    pub fn node_addresses(&self) -> Result<Vec<(String, Option<String>)>> {
+        self.with(|s| Ok(s.store.nodes()?.into_iter().map(|n| (n.id, n.relay)).collect()))
+    }
+
+    pub(crate) fn add_node(&self, id: &str, relay: Option<&str>) -> Result<()> {
+        self.with(|s| s.store.add_node(id, relay, now_ms()))?;
+        self.emit(CoreEvent::Network);
+        Ok(())
+    }
+
+    pub fn remove_node(&self, id: &str) -> Result<()> {
+        self.with(|s| s.store.remove_node(id))?;
+        self.emit(CoreEvent::Network);
+        self.wake();
+        Ok(())
+    }
+
+    pub(crate) fn node_seen(&self, id: &str) {
+        let _ = self.with(|s| s.store.node_seen(id, now_ms()));
+    }
+
+    /// Fresh key packages to leave on a node (base64).
+    pub fn fresh_key_packages(&self, n: usize) -> Result<Vec<String>> {
+        self.with(|s| {
+            let kps = (0..n).map(|_| s.mls.key_package().map(|k| dm::encode_bytes(&k))).collect::<Result<Vec<_>>>()?;
+            s.save_mls()?;
+            Ok(kps)
+        })
+    }
+
+    /// Handles a request that came through a personal node rather than from
+    /// the device itself. The certificate must still verify; MLS checks the
+    /// sender of everything inside.
+    pub fn handle_relayed(&self, req: Request) -> Response {
+        let from = req.from().clone();
+        if !from.verify() {
+            return refuse("This certificate doesn't check out.");
+        }
+        match req {
+            // Only meaningful live.
+            Request::Ping { .. } | Request::KeyPackage { .. } => Response::Ok,
+            other => self.handle_verified(&from, other),
+        }
     }
 
     /// Learns a friend's devices from their identity record.
@@ -434,6 +522,15 @@ impl Core {
                         }
                     }
                 }
+                Delivery::Stored => {
+                    s.store.outbox_delete(row.seq)?;
+                    if let Some(id) = &row.message_id {
+                        if s.store.outbox_left_for_message(id)? == 0 && s.store.message_status(id)?.as_deref() == Some("waiting") {
+                            s.store.set_status(id, MessageStatus::Stored)?;
+                            changed = s.store.message_chat(id)?;
+                        }
+                    }
+                }
                 Delivery::Rejected(reason) => {
                     tracing::warn!(device = %row.device, %reason, "a device refused a message");
                     s.store.outbox_delete(row.seq)?;
@@ -473,8 +570,13 @@ impl Core {
         if !from.verify() || from.device != remote {
             return refuse("This device's certificate doesn't match the connection.");
         }
+        self.handle_verified(&from, req)
+    }
+
+    fn handle_verified(&self, from: &DeviceCert, req: Request) -> Response {
+        let from = from.clone();
         let result = self.with(|s| {
-            s.store.outbox_wake(remote)?;
+            s.store.outbox_wake(&from.device)?;
             match req {
                 Request::Ping { .. } => Ok((Response::Ok, vec![])),
                 Request::KeyPackage { .. } => {

@@ -153,6 +153,7 @@ export function useCoreEvents() {
           void qc.invalidateQueries({ queryKey: qk.contacts });
         } else {
           void qc.invalidateQueries({ queryKey: ["network"] });
+          void qc.invalidateQueries({ queryKey: ["personal-nodes"] });
           void qc.invalidateQueries({ queryKey: qk.check });
         }
       }),
@@ -179,3 +180,29 @@ export const useRemoveFromGroup = () =>
   useChatMutation(({ chatId, identity }: { chatId: string; identity: string }) => api.removeFromGroup(chatId, identity));
 export const useRenameGroup = () =>
   useChatMutation(({ chatId, title }: { chatId: string; title: string }) => api.renameGroup(chatId, title));
+
+export function usePersonalNodes() {
+  return useQuery({ queryKey: ["personal-nodes"], queryFn: () => api.listPersonalNodes(), refetchInterval: 30_000 });
+}
+
+export function usePairNode() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (link: string) => api.pairPersonalNode(link),
+    onSuccess: (nodes) => {
+      qc.setQueryData(["personal-nodes"], nodes);
+      void qc.invalidateQueries({ queryKey: qk.check });
+    },
+  });
+}
+
+export function useRemoveNode() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.removePersonalNode(id),
+    onSuccess: (nodes) => {
+      qc.setQueryData(["personal-nodes"], nodes);
+      void qc.invalidateQueries({ queryKey: qk.check });
+    },
+  });
+}

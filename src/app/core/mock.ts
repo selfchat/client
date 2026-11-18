@@ -287,6 +287,12 @@ export const mockApi: CoreApi = {
   networkStatus: () =>
     delay<NetworkStatus>({ started: true, online: true, relay: "preview", published: false, outbox: 0 }),
 
+  listPersonalNodes: async () => [],
+  async pairPersonalNode() {
+    throw new CoreError("Pairing a personal node needs the desktop app.");
+  },
+  removePersonalNode: async () => [],
+
   onEvent() {
     return () => {};
   },
