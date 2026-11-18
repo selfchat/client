@@ -327,6 +327,7 @@ impl Core {
             color: color.to_owned(),
             recovery_saved: false,
             created_at: now_ms(),
+            avatar: None,
         };
         session.store.put_profile(&profile)?;
         session.store.put_settings(&Settings::default())?;
@@ -367,6 +368,7 @@ impl Core {
                     // They just typed the words in, so they have them.
                     recovery_saved: true,
                     created_at: now_ms(),
+                    avatar: None,
                 })?;
                 session.store.put_settings(&Settings::default())?;
             }
@@ -413,6 +415,26 @@ impl Core {
             let mut p = s.profile()?;
             p.name = clean_name(name);
             p.color = color.to_owned();
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
+    /// Sets or removes your profile picture, and tells every chat.
+    /// `avatar` is a `data:image/png|jpeg|webp;base64,` URL; the app makes
+    /// a small square one before calling this.
+    pub fn set_avatar(&self, avatar: Option<String>) -> Result<Profile> {
+        if let Some(a) = &avatar {
+            if !valid_avatar(a) {
+                return Err(Error::Protocol("That picture can't be used. Try a smaller PNG, JPEG or WebP.".into()));
+            }
+        }
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.avatar = avatar;
             s.store.put_profile(&p)?;
             self.broadcast_profile(s, &p)?;
             Ok(p)
@@ -481,6 +503,7 @@ impl Core {
                 color: color_for(&link.identity),
                 devices: Vec::new(),
                 added_at: now,
+                avatar: None,
             });
             if let Some(name) = &link.name {
                 row.name = clean_name(name);
@@ -859,6 +882,14 @@ impl Core {
     }
 }
 
+/// A profile picture we'll store and show: a small base64 image data URL.
+pub(crate) fn valid_avatar(a: &str) -> bool {
+    a.len() <= selfchat_proto::dm::MAX_AVATAR_BYTES
+        && ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"]
+            .iter()
+            .any(|p| a.starts_with(p) && a[p.len()..].bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)))
+}
+
 fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
     let them = IdentityId::decode(&c.identity_id);
     Contact {
@@ -867,6 +898,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         identity_id: c.identity_id,
         name: c.name,
         color: c.color,
+        avatar: c.avatar,
         added_at: c.added_at,
     }
 }

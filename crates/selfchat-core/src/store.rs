@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -122,6 +122,12 @@ CREATE TABLE my_devices (
 ALTER TABLE chats ADD COLUMN awaiting_welcome INTEGER;
 "#;
 
+/// Profile pictures.
+const MIGRATION_5: &str = r#"
+ALTER TABLE profile ADD COLUMN avatar TEXT;
+ALTER TABLE contacts ADD COLUMN avatar TEXT;
+"#;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyDeviceRow {
     pub device: String,
@@ -163,6 +169,8 @@ pub struct ContactRow {
     pub color: String,
     pub devices: Vec<String>,
     pub added_at: i64,
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -239,6 +247,9 @@ impl Store {
         if version < 4 {
             self.conn.execute_batch(MIGRATION_4)?;
         }
+        if version < 5 {
+            self.conn.execute_batch(MIGRATION_5)?;
+        }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
@@ -250,7 +261,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT identity_id, name, color, recovery_saved, created_at FROM profile WHERE id = 1",
+                "SELECT identity_id, name, color, recovery_saved, created_at, avatar FROM profile WHERE id = 1",
                 [],
                 |r| {
                     Ok(Profile {
@@ -259,6 +270,7 @@ impl Store {
                         color: r.get(2)?,
                         recovery_saved: r.get(3)?,
                         created_at: r.get(4)?,
+                        avatar: r.get(5)?,
                     })
                 },
             )
@@ -267,11 +279,11 @@ impl Store {
 
     pub fn put_profile(&self, p: &Profile) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO profile (id, identity_id, name, color, recovery_saved, created_at)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO profile (id, identity_id, name, color, recovery_saved, created_at, avatar)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET identity_id = ?1, name = ?2, color = ?3,
-                recovery_saved = ?4, created_at = ?5",
-            params![p.identity_id, p.name, p.color, p.recovery_saved, p.created_at],
+                recovery_saved = ?4, created_at = ?5, avatar = ?6",
+            params![p.identity_id, p.name, p.color, p.recovery_saved, p.created_at, p.avatar],
         )?;
         Ok(())
     }
@@ -302,7 +314,7 @@ impl Store {
 
     pub fn contacts(&self) -> Result<Vec<ContactRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT identity_id, name, color, devices, added_at FROM contacts ORDER BY name COLLATE NOCASE",
+            "SELECT identity_id, name, color, devices, added_at, avatar FROM contacts ORDER BY name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], contact_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
@@ -312,7 +324,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT identity_id, name, color, devices, added_at FROM contacts WHERE identity_id = ?1",
+                "SELECT identity_id, name, color, devices, added_at, avatar FROM contacts WHERE identity_id = ?1",
                 [identity_id],
                 contact_from_row,
             )
@@ -321,15 +333,16 @@ impl Store {
 
     pub fn put_contact(&self, c: &ContactRow) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO contacts (identity_id, name, color, devices, added_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(identity_id) DO UPDATE SET name = ?2, devices = ?4",
+            "INSERT INTO contacts (identity_id, name, color, devices, added_at, avatar)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(identity_id) DO UPDATE SET name = ?2, devices = ?4, avatar = COALESCE(?6, avatar)",
             params![
                 c.identity_id,
                 c.name,
                 c.color,
                 serde_json::to_string(&c.devices)?,
-                c.added_at
+                c.added_at,
+                c.avatar
             ],
         )?;
         Ok(())
@@ -729,11 +742,17 @@ impl Store {
         )?)
     }
 
-    pub fn update_contact_profile(&self, identity: &str, name: &str, color: &str) -> Result<()> {
+    /// `avatar`: None leaves the picture as it is; Some("") removes it.
+    pub fn update_contact_profile(&self, identity: &str, name: &str, color: &str, avatar: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE contacts SET name = ?2, color = ?3 WHERE identity_id = ?1",
             params![identity, name, color],
         )?;
+        if let Some(a) = avatar {
+            let a = (!a.is_empty()).then_some(a);
+            self.conn
+                .execute("UPDATE contacts SET avatar = ?2 WHERE identity_id = ?1", params![identity, a])?;
+        }
         Ok(())
     }
 
@@ -928,6 +947,7 @@ fn contact_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ContactRow> {
         color: r.get(2)?,
         devices: serde_json::from_str(&devices).unwrap_or_default(),
         added_at: r.get(4)?,
+        avatar: r.get(5)?,
     })
 }
 

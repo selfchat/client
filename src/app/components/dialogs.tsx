@@ -266,7 +266,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
         label: c.title,
         hint: c.kind === "group" ? "Group" : "Direct",
         icon: c.members[0] ? (
-          <Avatar name={c.members[0].name} color={c.members[0].color} size="xs" />
+          <Avatar name={c.members[0].name} color={c.members[0].color} src={c.members[0].avatar} size="xs" />
         ) : (
           <MessageCircle />
         ),

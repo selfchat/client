@@ -270,3 +270,11 @@ export function useTyping(chatId: string) {
     refetchInterval: (q) => ((q.state.data?.length ?? 0) > 0 ? 2000 : false),
   });
 }
+
+export function useSetAvatar() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (avatar: string | null) => api.setAvatar(avatar),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
+  });
+}

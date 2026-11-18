@@ -27,6 +27,7 @@ export function ChatAvatar({ chat, size = "md" }: { chat: ChatSummary; size?: "s
     <Avatar
       name={other?.name ?? "?"}
       color={other?.color ?? "#6c7168"}
+      src={other?.avatar}
       size={size}
       status={other && other.presence !== "offline" ? other.presence : undefined}
     />

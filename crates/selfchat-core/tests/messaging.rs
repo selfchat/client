@@ -227,3 +227,28 @@ async fn typing_shows_and_clears() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn profile_pictures_reach_friends() {
+    let lookup = MemoryLookup::new();
+    let mut adam = Device::new("Adam");
+    let mut thando = Device::new("Thando");
+    adam.go_online(&lookup).await;
+    thando.go_online(&lookup).await;
+    let id = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap().id;
+    adam.core.send_message(&id, "hi").unwrap();
+    eventually("Thando gets it", || thando.bodies(&id).len() == 1).await;
+
+    let pic = "data:image/png;base64,iVBORw0KGgo=".to_string();
+    assert!(adam.core.set_avatar(Some("data:text/html;base64,PGI+".into())).is_err());
+    adam.core.set_avatar(Some(pic.clone())).unwrap();
+    let adam_of = |t: &Device| t.core.chats().unwrap().iter().find(|c| c.id == id).unwrap().members[0].avatar.clone();
+    eventually("Thando sees Adam's picture", || adam_of(&thando) == Some(pic.clone())).await;
+
+    // Renaming keeps the picture; removing it removes it.
+    adam.core.update_profile("Adam G", "#c8f542").unwrap();
+    eventually("renamed", || thando.chat(&id).unwrap().title == "Adam G").await;
+    assert_eq!(adam_of(&thando), Some(pic.clone()));
+    adam.core.set_avatar(None).unwrap();
+    eventually("picture removed", || adam_of(&thando).is_none()).await;
+}

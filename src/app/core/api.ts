@@ -85,6 +85,8 @@ export interface CoreApi {
   removeDevice(id: string): Promise<DeviceInfo[]>;
   /** Turns the built-in mailbox on or off. */
   setMailbox(on: boolean): Promise<Settings>;
+  /** Sets or removes your profile picture (a small data URL). */
+  setAvatar(avatar: string | null): Promise<Profile>;
   /** Tells the chat you're typing, or stopped. */
   setTyping(chatId: string, typing: boolean): Promise<void>;
   /** Names of the friends typing in a chat right now. */

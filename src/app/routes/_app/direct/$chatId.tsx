@@ -169,7 +169,7 @@ function MessageList({
   chat,
 }: {
   messages: Message[];
-  me: { name: string; color: string };
+  me: { name: string; color: string; avatar?: string | null };
   chat: ChatSummary;
 }) {
   const people = new Map(chat.members.map((m) => [m.identityId, m]));
@@ -180,7 +180,7 @@ function MessageList({
         const newDay = !prev || !isSameDay(prev.sentAt, m.sentAt);
         const continued =
           !newDay && prev?.authorId === m.authorId && prev.mine === m.mine && m.sentAt - prev.sentAt < GROUP_MS;
-        const author = m.mine ? me : (people.get(m.authorId) ?? { name: "Someone", color: "#6c7168" });
+        const author = m.mine ? me : (people.get(m.authorId) ?? { name: "Someone", color: "#6c7168", avatar: null });
         // Only the last of your messages in a run shows its status.
         const next = messages[i + 1];
         const showStatus = m.mine && (!next || !next.mine || next.status !== m.status);
@@ -196,6 +196,7 @@ function MessageList({
             <MessageItem
               author={author.name}
               color={author.color}
+              avatar={author.avatar}
               time={clockTime(m.sentAt)}
               body={m.body}
               continued={continued}
@@ -212,7 +213,7 @@ function PersonInspector({ contact }: { contact: Contact }) {
   return (
     <Pane className="w-[300px] shrink-0">
       <div className="flex flex-col items-center border-b border-line px-5 pt-8 pb-6 text-center">
-        <Avatar name={contact.name} color={contact.color} size="xl" />
+        <Avatar name={contact.name} color={contact.color} src={contact.avatar} size="xl" />
         <h3 className="mt-3 font-display text-lg font-semibold tracking-tight">{contact.name}</h3>
         <p className="text-[12.5px] text-faint">Friends since {longDate(contact.addedAt)}</p>
       </div>
@@ -299,13 +300,13 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
           </div>
           {profile && (
             <div className="flex items-center gap-2.5 px-2 py-1.5">
-              <Avatar name={profile.name} color={profile.color} size="sm" />
+              <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="sm" />
               <span className="flex-1 truncate text-[13.5px]">{profile.name} (you)</span>
             </div>
           )}
           {chat.members.map((m) => (
             <div key={m.identityId} className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover">
-              <Avatar name={m.name} color={m.color} size="sm" status={m.presence !== "offline" ? m.presence : undefined} />
+              <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.presence !== "offline" ? m.presence : undefined} />
               <span className="flex-1 truncate text-[13.5px]">{m.name}</span>
               {!chat.left && (
                 <button

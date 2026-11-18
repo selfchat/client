@@ -12,6 +12,9 @@ pub struct Profile {
     pub color: String,
     pub recovery_saved: bool,
     pub created_at: i64,
+    /// Your profile picture, a `data:image/...` URL.
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -49,6 +52,8 @@ pub struct Contact {
     pub identity_id: String,
     pub name: String,
     pub color: String,
+    /// Their profile picture, a `data:image/...` URL.
+    pub avatar: Option<String>,
     /// Compare with the friend in person to check the keys are real.
     pub safety_code: String,
     /// Their status, as far as this device has heard.
