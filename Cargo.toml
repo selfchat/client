@@ -23,6 +23,7 @@ thiserror = "2"
 specta = { version = "=2.0.0-rc.22", features = ["derive"] }
 
 [profile.release]
-codegen-units = 1
-lto = true
+# Thin LTO with the default codegen units builds 2-3x faster than full LTO
+# with one unit, for a binary that is barely larger or slower.
+lto = "thin"
 strip = true
