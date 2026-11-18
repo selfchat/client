@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { CornerUpLeft, File, FileText, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, ShieldCheck, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { CornerUpLeft, Crown, File, FileText, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, ShieldCheck, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, TypingLine, collapse, fade, type Mentionable } from "@selfchat/ui";
+import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, fade, popDown, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
 import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
+import { PresenceLabel } from "../../../components/presence-label";
 import { api, errorMessage, type ChatSummary, type Contact, type Message, type OutgoingFile } from "../../../core/api";
 import { addLinkPreview } from "../../../lib/link-preview";
 import { formatSize, imageSize } from "../../../lib/images";
@@ -18,6 +19,7 @@ import {
   useRemoveFromGroup,
   useRenameGroup,
   useSendMessage,
+  useSetGroupGrant,
   useTyping,
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
@@ -28,7 +30,6 @@ export const Route = createFileRoute("/_app/direct/$chatId")({
   component: ChatScreen,
 });
 
-const PRESENCE_TEXT = { online: "Online", away: "Away", busy: "Do not disturb", offline: "Offline" } as const;
 
 // Messages from the same person within this gap are grouped.
 const GROUP_MS = 5 * 60 * 1000;
@@ -187,7 +188,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           <p className="flex items-center gap-1 text-[11.5px] text-faint">
             {!group && chat.members[0] && (
               <>
-                {PRESENCE_TEXT[chat.members[0].presence]}
+                <PresenceLabel presence={chat.members[0].presence} />
                 <span aria-hidden>·</span>
               </>
             )}
@@ -468,6 +469,10 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(chat.title);
   useEffect(() => setTitle(chat.title), [chat.title]);
+  const can = chat.rights;
+  const live = !chat.left;
+  const ownerName =
+    chat.owner === profile?.identityId ? "you" : (chat.members.find((m) => m.identityId === chat.owner)?.name ?? "the owner");
 
   return (
     <Pane className="w-[300px] shrink-0">
@@ -490,7 +495,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
         ) : (
           <h3 className="mt-3 flex items-center gap-1.5 font-display text-lg font-semibold tracking-tight">
             {chat.title}
-            {!chat.left && (
+            {live && can.editGroup && (
               <button
                 type="button"
                 aria-label="Rename group"
@@ -509,7 +514,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
         <section className="border-b border-line px-3 py-3">
           <div className="flex items-center justify-between px-2 pb-1.5">
             <h4 className="text-[13px] font-medium">People</h4>
-            {!chat.left && (
+            {live && can.addPeople && (
               <Button size="sm" variant="ghost" onClick={() => open("addPeople", chat.id)}>
                 <UserPlus /> Add
               </Button>
@@ -519,31 +524,132 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
             <div className="flex items-center gap-2.5 px-2 py-1.5">
               <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="sm" />
               <span className="flex-1 truncate text-[13.5px]">{profile.name} (you)</span>
+              <RoleBadge chat={chat} identity={profile.identityId} />
             </div>
           )}
-          {chat.members.map((m) => (
-            <div key={m.identityId} className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover">
-              <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.presence !== "offline" ? m.presence : undefined} />
-              <span className="flex-1 truncate text-[13.5px]">{m.name}</span>
-              {!chat.left && (
-                <button
-                  type="button"
-                  aria-label={`Remove ${m.name}`}
-                  data-tooltip={`Remove ${m.name}`}
-                  data-tooltip-side="left"
-                  onClick={() => remove.mutate({ chatId: chat.id, identity: m.identityId })}
-                  className="rounded-md p-1 text-faint opacity-0 group-hover:opacity-100 hover:text-danger"
-                >
-                  <UserMinus className="size-4" />
-                </button>
-              )}
-            </div>
-          ))}
+          {chat.members.map((m) => {
+            const isOwner = m.identityId === chat.owner;
+            return (
+              <div key={m.identityId} className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover">
+                <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.presence} />
+                <span className="flex-1 truncate text-[13.5px]">{m.name}</span>
+                <RoleBadge chat={chat} identity={m.identityId} />
+                {live && can.manage && !isOwner && <PermissionsButton chat={chat} identity={m.identityId} name={m.name} />}
+                {live && can.removePeople && !isOwner && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${m.name}`}
+                    data-tooltip={`Remove ${m.name}`}
+                    data-tooltip-side="left"
+                    onClick={() => remove.mutate({ chatId: chat.id, identity: m.identityId })}
+                    className="rounded-md p-1 text-faint opacity-0 group-hover:opacity-100 hover:text-danger"
+                  >
+                    <UserMinus className="size-4" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {chat.owner && !can.manage && (
+            <p className="px-2 pt-2 text-[12px] text-faint">
+              {can.addPeople || can.removePeople || can.editGroup
+                ? `${ownerName === "the owner" ? "The owner" : ownerName[0]!.toUpperCase() + ownerName.slice(1)} lets you ${describe(can)}.`
+                : `Only ${ownerName} and people they allow can add or remove people and rename the group.`}
+            </p>
+          )}
         </section>
         <InspectorSection icon={<Pin />} title="Pinned" empty="Nothing pinned yet" />
         <FilesSection chatId={chat.id} />
       </div>
     </Pane>
+  );
+}
+
+function describe(r: { addPeople: boolean; removePeople: boolean; editGroup: boolean }) {
+  const parts = [r.addPeople && "add people", r.removePeople && "remove people", r.editGroup && "rename the group"].filter(Boolean) as string[];
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? "");
+}
+
+/** Owner, or what a member may do, as small badges. */
+function RoleBadge({ chat, identity }: { chat: ChatSummary; identity: string }) {
+  if (chat.kind !== "group") return null;
+  if (identity === chat.owner) {
+    return (
+      <span className="flex items-center gap-1 rounded-md bg-volt-soft px-1.5 py-0.5 text-[11px] font-medium text-volt-text" data-tooltip="Started the group; can do everything">
+        <Crown className="size-3" /> Owner
+      </span>
+    );
+  }
+  const g = chat.grants.find((x) => x.identity === identity);
+  if (!g) return null;
+  return (
+    <span className="flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted" data-tooltip={`Can ${describe(g)}`}>
+      <ShieldCheck className="size-3" /> Admin
+    </span>
+  );
+}
+
+/** The owner's menu for what one member may do. */
+function PermissionsButton({ chat, identity, name }: { chat: ChatSummary; identity: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  const set = useSetGroupGrant();
+  const box = useRef<HTMLDivElement>(null);
+  const g = chat.grants.find((x) => x.identity === identity) ?? { identity, addPeople: false, removePeople: false, editGroup: false };
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  const toggle = (k: "addPeople" | "removePeople" | "editGroup", v: boolean) =>
+    set.mutate({ chatId: chat.id, grant: { ...g, [k]: v } });
+  return (
+    <div ref={box} className={cn(!open && "opacity-0 group-hover:opacity-100")}>
+      <button
+        type="button"
+        aria-label={`What ${name} may do`}
+        aria-expanded={open}
+        data-tooltip="Permissions"
+        data-tooltip-side="left"
+        onClick={() => setOpen((o) => !o)}
+        className="rounded-md p-1 text-faint hover:bg-hover hover:text-fg"
+      >
+        <SlidersHorizontal className="size-4" />
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            {...popDown}
+            style={{ transformOrigin: "top right" }}
+            role="dialog"
+            aria-label={`What ${name} may do`}
+            className="absolute top-full right-2 z-30 mt-1 w-64 rounded-xl border border-line bg-surface p-3 shadow-pane"
+          >
+            <p className="text-[13px] font-medium">{name} may</p>
+            <p className="mb-2 text-[12px] text-faint">Everyone can send messages. You can always do everything.</p>
+            {(
+              [
+                ["addPeople", "Add people", UserPlus],
+                ["removePeople", "Remove people", UserMinus],
+                ["editGroup", "Rename the group", Pencil],
+              ] as const
+            ).map(([k, label, Icon]) => (
+              <label key={k} className="flex items-center gap-2.5 rounded-lg px-1 py-1.5">
+                <Icon className="size-4 text-faint" />
+                <span className="flex-1 text-[13.5px]">{label}</span>
+                <Switch label={label} checked={g[k]} onCheckedChange={(v) => toggle(k, v)} />
+              </label>
+            ))}
+            {set.error && <p className="mt-1 text-[12px] text-danger">{errorMessage(set.error)}</p>}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 
