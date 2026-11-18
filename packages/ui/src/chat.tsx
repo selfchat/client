@@ -174,7 +174,7 @@ export function MessageItem({
   );
 }
 
-/** "Thando is typing", with three moving dots. */
+/** "Bob is typing", with three moving dots. */
 export function TypingLine({ names }: { names: string[] }) {
   return (
     <AnimatePresence initial={false}>

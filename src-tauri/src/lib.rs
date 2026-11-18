@@ -115,7 +115,7 @@ pub async fn ensure_network(app: &AppHandle) {
 }
 
 /// Lets two copies run on one computer for testing:
-/// `SELFCHAT_PROFILE=thando pnpm dev` keeps a separate account and data.
+/// `SELFCHAT_PROFILE=bob pnpm dev` keeps a separate account and data.
 fn profile_suffix() -> String {
     std::env::var("SELFCHAT_PROFILE")
         .ok()

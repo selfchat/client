@@ -942,8 +942,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (core, secrets) = core(dir.path());
         assert!(core.state().unwrap().profile.is_none());
-        let acct = core.create_account("  Adam ", "#c8f542").unwrap();
-        assert_eq!(acct.profile.name, "Adam");
+        let acct = core.create_account("  Alice ", "#c8f542").unwrap();
+        assert_eq!(acct.profile.name, "Alice");
         assert_eq!(acct.words.len(), 24);
         assert!(!acct.profile.recovery_saved);
         assert!(matches!(core.create_account("x", "#fff"), Err(Error::AccountExists)));
@@ -963,8 +963,8 @@ mod tests {
         let (a_dir, b_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, _) = core(a_dir.path());
         let (b, _) = core(b_dir.path());
-        a.create_account("Adam", "#c8f542").unwrap();
-        b.create_account("Thando", "#42d6f5").unwrap();
+        a.create_account("Alice", "#c8f542").unwrap();
+        b.create_account("Bob", "#42d6f5").unwrap();
 
         assert!(matches!(a.add_friend(&a.friend_link().unwrap().short), Err(Error::OwnFriendLink)));
         let links = b.friend_link().unwrap();
@@ -973,7 +973,7 @@ mod tests {
         let chat_b = b.add_friend(&a.friend_link().unwrap().full).unwrap();
         assert_eq!(chat_a.id, chat_b.id, "both sides agree on the DM id");
         assert_eq!(chat_a.title, "New friend", "the name comes later, authenticated");
-        assert!(!chat_a.ready, "no encryption until Thando's device answers");
+        assert!(!chat_a.ready, "no encryption until Bob's device answers");
         assert_eq!(
             chat_a.members[0].safety_code,
             chat_b.members[0].safety_code,
@@ -996,8 +996,8 @@ mod tests {
         let (dir, dir2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, _) = core(dir.path());
         let (b, _) = core(dir2.path());
-        let acct = a.create_account("Adam", "#c8f542").unwrap();
-        b.create_account("Thando", "#42d6f5").unwrap();
+        let acct = a.create_account("Alice", "#c8f542").unwrap();
+        b.create_account("Bob", "#42d6f5").unwrap();
         let chat = a.add_friend(&b.friend_link().unwrap().full).unwrap();
         a.send_message(&chat.id, "remember me").unwrap();
         let file = dir.path().join("my.selfchat-backup");
@@ -1018,7 +1018,7 @@ mod tests {
             .restore_account(&acct.words.join(" "), "ignored", "#fff", Some(&file))
             .unwrap();
         assert_eq!(p.identity_id, acct.profile.identity_id);
-        assert_eq!(p.name, "Adam");
+        assert_eq!(p.name, "Alice");
         let msgs = restored.messages(&chat.id, None, 10).unwrap();
         assert_eq!(msgs[0].body, "remember me");
         assert!(msgs[0].mine);
@@ -1028,10 +1028,10 @@ mod tests {
     fn restore_without_backup_gives_same_identity() {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, _) = core(d1.path());
-        let acct = a.create_account("Adam", "#c8f542").unwrap();
+        let acct = a.create_account("Alice", "#c8f542").unwrap();
         let (b, _) = core(d2.path());
         let p = b
-            .restore_account(&acct.words.join(" "), "Adam", "#c8f542", None)
+            .restore_account(&acct.words.join(" "), "Alice", "#c8f542", None)
             .unwrap();
         assert_eq!(p.identity_id, acct.profile.identity_id);
         assert!(p.recovery_saved);

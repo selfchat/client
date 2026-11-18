@@ -65,8 +65,8 @@ Two copies on one computer, to message yourself:
 
 ```sh
 pnpm tauri build --debug --no-bundle
-SELFCHAT_PROFILE=adam   target/debug/selfchat-app &
-SELFCHAT_PROFILE=thando target/debug/selfchat-app &
+SELFCHAT_PROFILE=alice   target/debug/selfchat-app &
+SELFCHAT_PROFILE=bob target/debug/selfchat-app &
 ```
 
 Over the real internet (Mainline DHT and public relays):

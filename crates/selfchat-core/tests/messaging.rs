@@ -70,51 +70,51 @@ fn logs() {
 async fn two_people_chat_over_iroh() {
     logs();
     let lookup = MemoryLookup::new();
-    let mut adam = Device::new("Adam");
-    let mut thando = Device::new("Thando");
-    adam.go_online(&lookup).await;
-    thando.go_online(&lookup).await;
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup).await;
+    bob.go_online(&lookup).await;
 
-    // Adam pastes Thando's link. Thando never adds Adam by hand.
-    let chat = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap();
+    // Alice pastes Bob's link. Bob never adds Alice by hand.
+    let chat = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap();
     let id = chat.id.clone();
-    let sent = adam.core.send_message(&id, "hello from Adam").unwrap();
+    let sent = alice.core.send_message(&id, "hello from Alice").unwrap();
     assert_eq!(sent.status, MessageStatus::Waiting);
 
-    eventually("Thando gets the message", || thando.bodies(&id) == vec!["hello from Adam"]).await;
-    let t_chat = thando.chat(&id).unwrap();
-    assert_eq!(t_chat.title, "Adam", "Thando learns Adam's name from the Welcome");
-    eventually("Adam learns Thando's name from his profile", || adam.chat(&id).unwrap().title == "Thando").await;
+    eventually("Bob gets the message", || bob.bodies(&id) == vec!["hello from Alice"]).await;
+    let t_chat = bob.chat(&id).unwrap();
+    assert_eq!(t_chat.title, "Alice", "Bob learns Alice's name from the Welcome");
+    eventually("Alice learns Bob's name from his profile", || alice.chat(&id).unwrap().title == "Bob").await;
     assert!(t_chat.ready);
     assert_eq!(t_chat.unread, 1);
 
-    eventually("Adam sees Delivered", || {
-        adam.core.messages(&id, None, 10).unwrap()[0].status == MessageStatus::Delivered
+    eventually("Alice sees Delivered", || {
+        alice.core.messages(&id, None, 10).unwrap()[0].status == MessageStatus::Delivered
     })
     .await;
 
-    // Thando reads and replies; Adam sees Read and the reply.
-    thando.core.mark_read(&id).unwrap();
-    thando.core.send_message(&id, "hi Adam!").unwrap();
-    eventually("Adam gets the reply", || adam.bodies(&id).len() == 2).await;
-    eventually("Adam sees Read", || adam.core.messages(&id, None, 10).unwrap()[0].status == MessageStatus::Read).await;
-    assert_eq!(adam.chat(&id).unwrap().members[0].safety_code, thando.chat(&id).unwrap().members[0].safety_code);
+    // Bob reads and replies; Alice sees Read and the reply.
+    bob.core.mark_read(&id).unwrap();
+    bob.core.send_message(&id, "hi Alice!").unwrap();
+    eventually("Alice gets the reply", || alice.bodies(&id).len() == 2).await;
+    eventually("Alice sees Read", || alice.core.messages(&id, None, 10).unwrap()[0].status == MessageStatus::Read).await;
+    assert_eq!(alice.chat(&id).unwrap().members[0].safety_code, bob.chat(&id).unwrap().members[0].safety_code);
 
-    // Thando goes offline; Adam's next message waits, then arrives later.
-    thando.go_offline().await;
-    adam.core.send_message(&id, "are you there?").unwrap();
+    // Bob goes offline; Alice's next message waits, then arrives later.
+    bob.go_offline().await;
+    alice.core.send_message(&id, "are you there?").unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(adam.core.messages(&id, None, 10).unwrap()[2].status, MessageStatus::Waiting);
-    thando.go_online(&lookup).await;
-    eventually("Thando gets it after coming back", || thando.bodies(&id).len() == 3).await;
+    assert_eq!(alice.core.messages(&id, None, 10).unwrap()[2].status, MessageStatus::Waiting);
+    bob.go_online(&lookup).await;
+    eventually("Bob gets it after coming back", || bob.bodies(&id).len() == 3).await;
     eventually("then it shows Delivered", || {
-        adam.core.messages(&id, None, 10).unwrap()[2].status == MessageStatus::Delivered
+        alice.core.messages(&id, None, 10).unwrap()[2].status == MessageStatus::Delivered
     })
     .await;
 
-    // Names travel: Thando renames and Adam's chat follows.
-    thando.core.update_profile("Thando M", "#42d6f5").unwrap();
-    eventually("Adam sees the new name", || adam.chat(&id).unwrap().title == "Thando M").await;
+    // Names travel: Bob renames and Alice's chat follows.
+    bob.core.update_profile("Bob M", "#42d6f5").unwrap();
+    eventually("Alice sees the new name", || alice.chat(&id).unwrap().title == "Bob M").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -138,7 +138,7 @@ async fn both_add_each_other_at_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn group_chat_add_and_remove() {
     let lookup = MemoryLookup::new();
-    let mut a = Device::new("Adam");
+    let mut a = Device::new("Alice");
     let mut b = Device::new("Bongi");
     let mut c = Device::new("Cara");
     for d in [&mut a, &mut b, &mut c] {
@@ -153,18 +153,18 @@ async fn group_chat_add_and_remove() {
     eventually("Bongi joins and reads", || b.bodies(&id) == vec!["welcome to the braai club"]).await;
     assert_eq!(b.chat(&id).unwrap().title, "Braai club");
 
-    // Adam adds Cara; she gets messages from then on, from both others.
+    // Alice adds Cara; she gets messages from then on, from both others.
     a.core.add_to_group(&id, &c_id).unwrap();
     eventually("Cara joins", || c.chat(&id).is_some_and(|ch| ch.ready)).await;
     b.core.send_message(&id, "hi Cara").unwrap();
     eventually("Cara hears Bongi", || c.bodies(&id).contains(&"hi Cara".to_string())).await;
-    eventually("Adam hears Bongi", || a.bodies(&id).contains(&"hi Cara".to_string())).await;
+    eventually("Alice hears Bongi", || a.bodies(&id).contains(&"hi Cara".to_string())).await;
     eventually("everyone knows everyone", || {
         c.chat(&id).unwrap().members.len() == 2 && b.chat(&id).unwrap().members.len() == 2
     })
     .await;
 
-    // Adam removes Cara: she sees she left, and stops getting messages.
+    // Alice removes Cara: she sees she left, and stops getting messages.
     a.core.remove_from_group(&id, &c_id).unwrap();
     eventually("Cara is out", || c.chat(&id).unwrap().left).await;
     a.core.send_message(&id, "just us now").unwrap();
@@ -178,52 +178,52 @@ async fn group_chat_add_and_remove() {
 async fn status_reaches_friends() {
     use selfchat_core::{Presence, UserStatus};
     let lookup = MemoryLookup::new();
-    let mut adam = Device::new("Adam");
-    let mut thando = Device::new("Thando");
-    adam.go_online(&lookup).await;
-    thando.go_online(&lookup).await;
-    let id = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap().id;
-    adam.core.send_message(&id, "hi").unwrap();
-    eventually("Thando has the chat", || thando.chat(&id).is_some()).await;
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup).await;
+    bob.go_online(&lookup).await;
+    let id = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    alice.core.send_message(&id, "hi").unwrap();
+    eventually("Bob has the chat", || bob.chat(&id).is_some()).await;
     let presence = |d: &Device| d.chat(&id).unwrap().members[0].presence;
 
-    thando.core.set_status(UserStatus::DoNotDisturb, None).unwrap();
-    eventually("Adam sees Do not disturb", || presence(&adam) == Presence::Busy).await;
-    thando.core.set_status(UserStatus::Invisible, None).unwrap();
-    eventually("Adam sees Thando offline", || presence(&adam) == Presence::Offline).await;
-    thando.core.set_status(UserStatus::Online, None).unwrap();
-    thando.core.set_idle(true);
-    eventually("Adam sees Away when Thando is idle", || presence(&adam) == Presence::Away).await;
-    thando.core.set_idle(false);
-    eventually("and Online again", || presence(&adam) == Presence::Online).await;
+    bob.core.set_status(UserStatus::DoNotDisturb, None).unwrap();
+    eventually("Alice sees Do not disturb", || presence(&alice) == Presence::Busy).await;
+    bob.core.set_status(UserStatus::Invisible, None).unwrap();
+    eventually("Alice sees Bob offline", || presence(&alice) == Presence::Offline).await;
+    bob.core.set_status(UserStatus::Online, None).unwrap();
+    bob.core.set_idle(true);
+    eventually("Alice sees Away when Bob is idle", || presence(&alice) == Presence::Away).await;
+    bob.core.set_idle(false);
+    eventually("and Online again", || presence(&alice) == Presence::Online).await;
     // A status with an end time runs out on its own.
-    thando.core.set_status(UserStatus::DoNotDisturb, Some(selfchat_core::now_ms() - 1)).unwrap();
-    assert_eq!(thando.core.my_presence(), Presence::Online);
+    bob.core.set_status(UserStatus::DoNotDisturb, Some(selfchat_core::now_ms() - 1)).unwrap();
+    assert_eq!(bob.core.my_presence(), Presence::Online);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn typing_shows_and_clears() {
     let lookup = MemoryLookup::new();
-    let mut adam = Device::new("Adam");
-    let mut thando = Device::new("Thando");
-    adam.go_online(&lookup).await;
-    thando.go_online(&lookup).await;
-    let id = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap().id;
-    adam.core.send_message(&id, "hi").unwrap();
-    eventually("Thando gets it", || thando.bodies(&id).len() == 1).await;
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup).await;
+    bob.go_online(&lookup).await;
+    let id = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    alice.core.send_message(&id, "hi").unwrap();
+    eventually("Bob gets it", || bob.bodies(&id).len() == 1).await;
 
-    let net = adam.net.clone().unwrap();
+    let net = alice.net.clone().unwrap();
     net.send_typing(&id, true);
-    eventually("Thando sees Adam typing", || thando.core.typing_in(&id).unwrap() == vec!["Adam"]).await;
+    eventually("Bob sees Alice typing", || bob.core.typing_in(&id).unwrap() == vec!["Alice"]).await;
     net.send_typing(&id, false);
-    eventually("and stop", || thando.core.typing_in(&id).unwrap().is_empty()).await;
+    eventually("and stop", || bob.core.typing_in(&id).unwrap().is_empty()).await;
 
     // A message clears it too.
     net.send_typing(&id, true);
-    eventually("typing again", || !thando.core.typing_in(&id).unwrap().is_empty()).await;
-    adam.core.send_message(&id, "done").unwrap();
+    eventually("typing again", || !bob.core.typing_in(&id).unwrap().is_empty()).await;
+    alice.core.send_message(&id, "done").unwrap();
     eventually("cleared by the message", || {
-        thando.bodies(&id).len() == 2 && thando.core.typing_in(&id).unwrap().is_empty()
+        bob.bodies(&id).len() == 2 && bob.core.typing_in(&id).unwrap().is_empty()
     })
     .await;
 }
@@ -231,91 +231,91 @@ async fn typing_shows_and_clears() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn profile_pictures_reach_friends() {
     let lookup = MemoryLookup::new();
-    let mut adam = Device::new("Adam");
-    let mut thando = Device::new("Thando");
-    adam.go_online(&lookup).await;
-    thando.go_online(&lookup).await;
-    let id = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap().id;
-    adam.core.send_message(&id, "hi").unwrap();
-    eventually("Thando gets it", || thando.bodies(&id).len() == 1).await;
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup).await;
+    bob.go_online(&lookup).await;
+    let id = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    alice.core.send_message(&id, "hi").unwrap();
+    eventually("Bob gets it", || bob.bodies(&id).len() == 1).await;
 
     let pic = "data:image/png;base64,iVBORw0KGgo=".to_string();
-    assert!(adam.core.set_avatar(Some("data:text/html;base64,PGI+".into())).is_err());
-    adam.core.set_avatar(Some(pic.clone())).unwrap();
+    assert!(alice.core.set_avatar(Some("data:text/html;base64,PGI+".into())).is_err());
+    alice.core.set_avatar(Some(pic.clone())).unwrap();
     let adam_of = |t: &Device| t.core.chats().unwrap().iter().find(|c| c.id == id).unwrap().members[0].avatar.clone();
-    eventually("Thando sees Adam's picture", || adam_of(&thando) == Some(pic.clone())).await;
+    eventually("Bob sees Alice's picture", || adam_of(&bob) == Some(pic.clone())).await;
 
     // Renaming keeps the picture; removing it removes it.
-    adam.core.update_profile("Adam G", "#c8f542").unwrap();
-    eventually("renamed", || thando.chat(&id).unwrap().title == "Adam G").await;
-    assert_eq!(adam_of(&thando), Some(pic.clone()));
-    adam.core.set_avatar(None).unwrap();
-    eventually("picture removed", || adam_of(&thando).is_none()).await;
+    alice.core.update_profile("Alice G", "#c8f542").unwrap();
+    eventually("renamed", || bob.chat(&id).unwrap().title == "Alice G").await;
+    assert_eq!(adam_of(&bob), Some(pic.clone()));
+    alice.core.set_avatar(None).unwrap();
+    eventually("picture removed", || adam_of(&bob).is_none()).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn replies_reactions_edits_files_and_forwards() {
     use selfchat_core::{EmbedInfo, OutgoingFile, SendOptions};
     let lookup = MemoryLookup::new();
-    let mut adam = Device::new("Adam");
-    let mut thando = Device::new("Thando");
-    adam.go_online(&lookup).await;
-    thando.go_online(&lookup).await;
-    let id = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap().id;
-    let first = adam.core.send_message(&id, "first").unwrap();
-    eventually("Thando gets it", || thando.bodies(&id).len() == 1).await;
-    let thando_id = thando.core.state().unwrap().profile.unwrap().identity_id;
-    let adam_id = adam.core.state().unwrap().profile.unwrap().identity_id;
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup).await;
+    bob.go_online(&lookup).await;
+    let id = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    let first = alice.core.send_message(&id, "first").unwrap();
+    eventually("Bob gets it", || bob.bodies(&id).len() == 1).await;
+    let thando_id = bob.core.state().unwrap().profile.unwrap().identity_id;
+    let adam_id = alice.core.state().unwrap().profile.unwrap().identity_id;
 
     // A reply with a mention.
     let opts = SendOptions { reply_to: Some(first.id.clone()), mentions: vec![adam_id.clone()], ..Default::default() };
-    let reply = thando.core.send_message_with(&id, "@Adam yes", opts).unwrap();
-    eventually("Adam gets the reply", || adam.bodies(&id).len() == 2).await;
-    let got = adam.core.messages(&id, None, 10).unwrap().into_iter().find(|m| m.id == reply.id).unwrap();
+    let reply = bob.core.send_message_with(&id, "@Alice yes", opts).unwrap();
+    eventually("Alice gets the reply", || alice.bodies(&id).len() == 2).await;
+    let got = alice.core.messages(&id, None, 10).unwrap().into_iter().find(|m| m.id == reply.id).unwrap();
     assert_eq!(got.reply_to.as_ref().unwrap().snippet, "first");
     assert_eq!(got.mentions, vec![adam_id.clone()]);
 
     // Reactions both ways.
-    adam.core.react(&reply.id, "😂", true).unwrap();
+    alice.core.react(&reply.id, "😂", true).unwrap();
     let reactions = |d: &Device| {
         d.core.messages(&id, None, 10).unwrap().into_iter().find(|m| m.id == reply.id).unwrap().reactions
     };
-    eventually("Thando sees the reaction", || reactions(&thando).first().is_some_and(|r| r.emoji == "😂" && r.count == 1 && !r.mine)).await;
-    adam.core.react(&reply.id, "😂", false).unwrap();
-    eventually("and its removal", || reactions(&thando).is_empty()).await;
+    eventually("Bob sees the reaction", || reactions(&bob).first().is_some_and(|r| r.emoji == "😂" && r.count == 1 && !r.mine)).await;
+    alice.core.react(&reply.id, "😂", false).unwrap();
+    eventually("and its removal", || reactions(&bob).is_empty()).await;
 
     // An edit shows as edited; only the author can edit.
-    assert!(adam.core.edit_message(&reply.id, "hacked", vec![]).is_err());
-    thando.core.edit_message(&reply.id, "@Adam yes!", vec![adam_id.clone()]).unwrap();
-    eventually("Adam sees the edit", || {
-        adam.core.messages(&id, None, 10).unwrap().iter().any(|m| m.id == reply.id && m.body == "@Adam yes!" && m.edited_at.is_some())
+    assert!(alice.core.edit_message(&reply.id, "hacked", vec![]).is_err());
+    bob.core.edit_message(&reply.id, "@Alice yes!", vec![adam_id.clone()]).unwrap();
+    eventually("Alice sees the edit", || {
+        alice.core.messages(&id, None, 10).unwrap().iter().any(|m| m.id == reply.id && m.body == "@Alice yes!" && m.edited_at.is_some())
     })
     .await;
 
-    // A file: stored encrypted here, fetched by Thando, the same bytes.
+    // A file: stored encrypted here, fetched by Bob, the same bytes.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("notes.txt");
     let content: Vec<u8> = (0..1_300_000u32).map(|i| (i % 251) as u8).collect();
     std::fs::write(&path, &content).unwrap();
     let file = OutgoingFile { path: Some(path.display().to_string()), data: None, name: None, mime: None, width: None, height: None, thumb: None };
-    let sent = adam.core.send_message_with(&id, "", SendOptions { files: vec![file], ..Default::default() }).unwrap();
+    let sent = alice.core.send_message_with(&id, "", SendOptions { files: vec![file], ..Default::default() }).unwrap();
     assert!(sent.attachments[0].ready);
     let att = sent.attachments[0].id.clone();
-    eventually("Thando downloads the file", || {
-        thando.core.messages(&id, None, 10).unwrap().iter().any(|m| m.id == sent.id && m.attachments.first().is_some_and(|a| a.ready))
+    eventually("Bob downloads the file", || {
+        bob.core.messages(&id, None, 10).unwrap().iter().any(|m| m.id == sent.id && m.attachments.first().is_some_and(|a| a.ready))
     })
     .await;
-    let (name, mime, bytes) = thando.core.attachment_bytes(&sent.id, &att).unwrap();
+    let (name, mime, bytes) = bob.core.attachment_bytes(&sent.id, &att).unwrap();
     assert_eq!((name.as_str(), mime.as_str()), ("notes.txt", "text/plain"));
     assert_eq!(bytes, content);
 
     // Forwarding to a group keeps the file.
-    let group = thando.core.create_group_chat("Pals", std::slice::from_ref(&adam_id)).unwrap().id;
-    let fwd = thando.core.forward_message(&sent.id, &group).unwrap();
+    let group = bob.core.create_group_chat("Pals", std::slice::from_ref(&adam_id)).unwrap().id;
+    let fwd = bob.core.forward_message(&sent.id, &group).unwrap();
     assert!(fwd.forwarded && fwd.attachments[0].id == att);
 
     // A link preview from the author.
-    let link = adam.core.send_message(&id, "see https://example.com").unwrap();
+    let link = alice.core.send_message(&id, "see https://example.com").unwrap();
     let embed = EmbedInfo {
         url: "https://example.com".into(),
         title: Some("Example".into()),
@@ -325,10 +325,10 @@ async fn replies_reactions_edits_files_and_forwards() {
         is_image: false,
         video: None,
     };
-    assert!(adam.core.set_embed(&link.id, EmbedInfo { url: "javascript:alert(1)".into(), ..embed.clone() }).is_err());
-    adam.core.set_embed(&link.id, embed).unwrap();
-    eventually("Thando sees the preview", || {
-        thando.core.messages(&id, None, 20).unwrap().iter().any(|m| m.id == link.id && m.embed.as_ref().is_some_and(|e| e.title.as_deref() == Some("Example")))
+    assert!(alice.core.set_embed(&link.id, EmbedInfo { url: "javascript:alert(1)".into(), ..embed.clone() }).is_err());
+    alice.core.set_embed(&link.id, embed).unwrap();
+    eventually("Bob sees the preview", || {
+        bob.core.messages(&id, None, 20).unwrap().iter().any(|m| m.id == link.id && m.embed.as_ref().is_some_and(|e| e.title.as_deref() == Some("Example")))
     })
     .await;
     let _ = thando_id;
@@ -338,16 +338,16 @@ async fn replies_reactions_edits_files_and_forwards() {
 async fn new_friends_show_checking_then_their_status() {
     use selfchat_core::Presence;
     let lookup = MemoryLookup::new();
-    let mut adam = Device::new("Adam");
-    let thando = Device::new("Thando"); // never goes online
-    let mut lindi = Device::new("Lindi");
-    adam.go_online(&lookup).await;
-    lindi.go_online(&lookup).await;
-    adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap();
-    adam.core.add_friend(&lindi.core.friend_link().unwrap().full).unwrap();
+    let mut alice = Device::new("Alice");
+    let bob = Device::new("Bob"); // never goes online
+    let mut carol = Device::new("Carol");
+    alice.go_online(&lookup).await;
+    carol.go_online(&lookup).await;
+    alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap();
+    alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
     let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
-    let (thando_id, lindi_id) = (id(&thando), id(&lindi));
-    let presence = |who: &str| adam.core.contacts().unwrap().into_iter().find(|c| c.identity_id == who).unwrap().presence;
+    let (thando_id, lindi_id) = (id(&bob), id(&carol));
+    let presence = |who: &str| alice.core.contacts().unwrap().into_iter().find(|c| c.identity_id == who).unwrap().presence;
     assert_eq!(presence(&thando_id), Presence::Checking);
     eventually("an unreachable friend shows Offline", || presence(&thando_id) == Presence::Offline).await;
     eventually("a reachable friend shows Online", || presence(&lindi_id) == Presence::Online).await;
@@ -357,44 +357,44 @@ async fn new_friends_show_checking_then_their_status() {
 async fn group_owner_and_permissions() {
     use selfchat_core::GroupGrant;
     let lookup = MemoryLookup::new();
-    let mut adam = Device::new("Adam");
-    let mut thando = Device::new("Thando");
-    let mut lindi = Device::new("Lindi");
-    for d in [&mut adam, &mut thando, &mut lindi] {
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    let mut carol = Device::new("Carol");
+    for d in [&mut alice, &mut bob, &mut carol] {
         d.go_online(&lookup).await;
     }
     let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
-    let (adam_id, thando_id, lindi_id) = (id(&adam), id(&thando), id(&lindi));
-    adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap();
-    adam.core.add_friend(&lindi.core.friend_link().unwrap().full).unwrap();
-    thando.core.add_friend(&lindi.core.friend_link().unwrap().full).unwrap();
-    let group = adam.core.create_group_chat("Pals", &[thando_id.clone(), lindi_id.clone()]).unwrap().id;
-    adam.core.send_message(&group, "hi all").unwrap();
+    let (adam_id, thando_id, lindi_id) = (id(&alice), id(&bob), id(&carol));
+    alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap();
+    alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
+    bob.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
+    let group = alice.core.create_group_chat("Pals", &[thando_id.clone(), lindi_id.clone()]).unwrap().id;
+    alice.core.send_message(&group, "hi all").unwrap();
     let chat = |d: &Device| d.chat(&group);
-    eventually("everyone is in the group", || chat(&thando).is_some_and(|c| c.ready) && chat(&lindi).is_some_and(|c| c.ready)).await;
+    eventually("everyone is in the group", || chat(&bob).is_some_and(|c| c.ready) && chat(&carol).is_some_and(|c| c.ready)).await;
 
     // The owner may do everything; others may only talk.
-    let a = chat(&adam).unwrap();
+    let a = chat(&alice).unwrap();
     assert_eq!(a.owner.as_deref(), Some(adam_id.as_str()));
     assert!(a.rights.manage && a.rights.add_people);
-    let t = chat(&thando).unwrap();
+    let t = chat(&bob).unwrap();
     assert_eq!(t.owner.as_deref(), Some(adam_id.as_str()));
     assert!(!t.rights.add_people && !t.rights.remove_people && !t.rights.edit_group && !t.rights.manage);
-    assert!(thando.core.rename_group(&group, "Mine now").is_err());
-    assert!(thando.core.remove_from_group(&group, &lindi_id).is_err());
-    assert!(thando.core.set_group_grant(&group, GroupGrant { identity: lindi_id.clone(), add_people: true, remove_people: true, edit_group: true }).is_err());
+    assert!(bob.core.rename_group(&group, "Mine now").is_err());
+    assert!(bob.core.remove_from_group(&group, &lindi_id).is_err());
+    assert!(bob.core.set_group_grant(&group, GroupGrant { identity: lindi_id.clone(), add_people: true, remove_people: true, edit_group: true }).is_err());
 
-    // The owner lets Thando rename the group; everyone sees it.
-    adam.core
+    // The owner lets Bob rename the group; everyone sees it.
+    alice.core
         .set_group_grant(&group, GroupGrant { identity: thando_id.clone(), add_people: false, remove_people: false, edit_group: true })
         .unwrap();
-    eventually("Thando may now rename", || chat(&thando).is_some_and(|c| c.rights.edit_group && !c.rights.add_people)).await;
-    eventually("Lindi knows too", || chat(&lindi).is_some_and(|c| c.grants.iter().any(|g| g.identity == thando_id && g.edit_group))).await;
-    thando.core.rename_group(&group, "Best pals").unwrap();
+    eventually("Bob may now rename", || chat(&bob).is_some_and(|c| c.rights.edit_group && !c.rights.add_people)).await;
+    eventually("Carol knows too", || chat(&carol).is_some_and(|c| c.grants.iter().any(|g| g.identity == thando_id && g.edit_group))).await;
+    bob.core.rename_group(&group, "Best pals").unwrap();
     eventually("the rename reaches the others", || {
-        chat(&adam).is_some_and(|c| c.title == "Best pals") && chat(&lindi).is_some_and(|c| c.title == "Best pals")
+        chat(&alice).is_some_and(|c| c.title == "Best pals") && chat(&carol).is_some_and(|c| c.title == "Best pals")
     })
     .await;
     // The owner can't be removed.
-    assert!(adam.core.remove_from_group(&group, &adam_id).is_err());
+    assert!(alice.core.remove_from_group(&group, &adam_id).is_err());
 }

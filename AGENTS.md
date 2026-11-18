@@ -82,6 +82,9 @@ keyframes for things appearing, disappearing or moving; looping indicators
 
 - Plain words in the app, commits, pull requests, issues and release notes.
 - Don't name other products. Describe the behaviour instead.
+- Use generic names (Alice, Bob, Carol, Dave) in placeholders, examples,
+  sample data, tests and docs. Never a real person's name, including the
+  people working on selfchat.
 
 ## Checks before you push
 

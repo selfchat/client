@@ -124,7 +124,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
 
 /** A friend with a short history, so the preview has something to show. */
 function seed() {
-  const chatId = addContact("Thando", "#42d6f5");
+  const chatId = addContact("Bob", "#42d6f5");
   const them = db.contacts[0]!.identityId;
   const t = Date.now() - 1000 * 60 * 42;
   const lines: [boolean, string][] = [
