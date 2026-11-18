@@ -1,7 +1,14 @@
 /**
- * Built-in updates. The app checks the public releases feed on start and
- * every few hours; every update is signed and checked against the key built
- * into the app before it installs.
+ * Automatic updates:
+ *
+ * - When the app opens, it checks first. If there's an update, it installs
+ *   it behind an "Updating selfchat" screen and opens on the new version.
+ * - While you use it, it checks every 30 minutes and downloads updates in
+ *   the background. When one is ready, "Restart to update" appears in the
+ *   titlebar; nothing restarts until you click it.
+ *
+ * Every update is signed; the app checks the signature against the key
+ * built into it before installing.
  */
 import { useEffect } from "react";
 import { isTauri } from "@tauri-apps/api/core";
@@ -11,83 +18,97 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { create } from "zustand";
 import { errorMessage } from "./errors";
 
-const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
+const CHECK_EVERY_MS = 30 * 60 * 1000;
+/** An update counts as "at launch" if found this soon after the app opens. */
+const LAUNCH_WINDOW_MS = 15 * 1000;
 
-type Phase = "idle" | "checking" | "upToDate" | "available" | "downloading" | "ready" | "error";
+type Phase = "idle" | "checking" | "upToDate" | "downloading" | "ready" | "installing" | "error";
 
 interface UpdateState {
   version: string | null;
   phase: Phase;
-  update: Update | null;
+  /** The version being downloaded or ready to install. */
+  next: string | null;
   progress: number;
   error: string | null;
   lastChecked: number | null;
-  dismissed: boolean;
-  check: (manual?: boolean) => Promise<void>;
-  install: () => Promise<void>;
-  dismiss: () => void;
+  /** The update found when the app opened, installing before it's used. */
+  atLaunch: boolean;
+  check: (manual?: boolean, atLaunch?: boolean) => Promise<void>;
+  installNow: () => Promise<void>;
 }
+
+let pending: Update | null = null;
 
 export const useUpdates = create<UpdateState>((set, get) => ({
   version: null,
   phase: "idle",
-  update: null,
+  next: null,
   progress: 0,
   error: null,
   lastChecked: null,
-  dismissed: false,
+  atLaunch: false,
 
-  async check(manual = false) {
-    if (!isTauri() || ["checking", "downloading", "ready"].includes(get().phase)) return;
+  async check(manual = false, atLaunch = false) {
+    if (!isTauri() || ["checking", "downloading", "ready", "installing"].includes(get().phase)) return;
     set({ phase: "checking", error: null });
+    let update: Update | null;
     try {
-      const update = await check();
-      set({
-        update,
-        phase: update ? "available" : "upToDate",
-        lastChecked: Date.now(),
-        dismissed: manual ? false : get().dismissed,
-      });
+      update = await check();
     } catch (e) {
       // Offline or the feed isn't reachable: say so only when asked.
       set({ phase: manual ? "error" : "idle", error: errorMessage(e), lastChecked: Date.now() });
+      return;
     }
-  },
-
-  async install() {
-    const update = get().update;
-    if (!update) return;
-    set({ phase: "downloading", progress: 0, error: null });
+    set({ lastChecked: Date.now() });
+    // A slow check at launch shouldn't take over the window once it's in use.
+    atLaunch = atLaunch && performance.now() < LAUNCH_WINDOW_MS;
+    if (!update) {
+      set({ phase: "upToDate" });
+      return;
+    }
+    // Download in the background right away.
+    set({ phase: "downloading", next: update.version, progress: 0, atLaunch });
     let total = 0;
     let done = 0;
     try {
-      await update.downloadAndInstall((event) => {
+      await update.download((event) => {
         if (event.event === "Started") total = event.data.contentLength ?? 0;
         if (event.event === "Progress") {
           done += event.data.chunkLength;
           set({ progress: total ? Math.min(1, done / total) : 0 });
         }
       });
+      pending = update;
       set({ phase: "ready", progress: 1 });
-      await relaunch();
+      // Found when the app opened: install now, before it's in use.
+      if (atLaunch) await get().installNow();
     } catch (e) {
-      set({ phase: "error", error: errorMessage(e) });
+      set({ phase: "error", error: errorMessage(e), atLaunch: false });
     }
   },
 
-  dismiss: () => set({ dismissed: true }),
+  async installNow() {
+    if (!pending || get().phase !== "ready") return;
+    set({ phase: "installing" });
+    try {
+      // On Windows this closes the app, runs the installer and reopens it.
+      await pending.install();
+      // macOS and Linux continue here: start the new version.
+      await relaunch();
+    } catch (e) {
+      set({ phase: "error", error: errorMessage(e), atLaunch: false });
+    }
+  },
 }));
 
-/** Checks for updates on start and every few hours. Mount once. */
-export function useUpdateChecks() {
+/** Checks when the app opens and every 30 minutes. Mount once. */
+export function useAutoUpdates() {
   useEffect(() => {
     if (!isTauri()) return;
     void getVersion().then((version) => useUpdates.setState({ version }));
-    const first = setTimeout(() => void useUpdates.getState().check(), 5_000);
+    void useUpdates.getState().check(false, true);
     const every = setInterval(() => void useUpdates.getState().check(), CHECK_EVERY_MS);
-    return () => {
-      clearTimeout(first);
-      clearInterval(every);
-    };
+    return () => clearInterval(every);
   }, []);
 }

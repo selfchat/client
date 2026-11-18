@@ -5,6 +5,7 @@ import { api } from "../core/api";
 import { useChats } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { WindowControls } from "./window-frame";
+import { UpdatePill } from "./update-pill";
 
 /** Spaces are tabs here. Direct (DMs) is always the first tab. */
 export function Titlebar() {
@@ -39,6 +40,8 @@ export function Titlebar() {
       </nav>
 
       <div data-tauri-drag-region className="flex-1 self-stretch" />
+
+      <UpdatePill />
 
       {api.kind === "preview" && (
         <span
