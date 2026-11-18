@@ -1,3 +1,5 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatSize } from "../../lib/images";
 import { useEffect, useState, type ReactNode } from "react";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { Camera, Download, KeyRound, Laptop, Monitor, Moon, RefreshCw, Server, Smartphone, Sun, Users, Volume2 } from "lucide-react";
@@ -38,6 +40,7 @@ const sections = [
   ["backups", "Backups"],
   ["sounds", "Sounds"],
   ["media", "Files"],
+  ["storage", "Storage"],
   ["appearance", "Appearance"],
   ["about", "About and updates"],
 ] as const;
@@ -85,6 +88,7 @@ function SettingsScreen() {
             <BackupsSection />
             <SoundsSection />
             <MediaSection />
+            <StorageSection />
             <AppearanceSection />
             <AboutSection />
           </div>
@@ -599,6 +603,43 @@ function SoundsSection() {
   );
 }
 
+function StorageSection() {
+  const qc = useQueryClient();
+  const info = useQuery({ queryKey: ["storage"], queryFn: () => api.storageInfo() });
+  const [freed, setFreed] = useState<number | null>(null);
+  const d = info.data;
+  return (
+    <Section id="storage" title="Storage" description="Space files take on this device. Your messages themselves take very little.">
+      <div className="rounded-xl border border-line px-4">
+        <Row title="Files you sent" detail="Kept so friends can fetch them from you.">
+          <span className="text-[13px] text-muted">{d ? formatSize(d.sentBytes) : "…"}</span>
+        </Row>
+        <Row title="Files you received" detail="Clearing them frees the space; open one to download it again.">
+          <span className="text-[13px] text-muted">{d ? formatSize(d.receivedBytes) : "…"}</span>
+          <Button
+            size="sm"
+            disabled={!d || d.receivedBytes === 0}
+            onClick={async () => {
+              if (!confirm("Clear files friends sent you from this device? You can download them again from the chat.")) return;
+              setFreed(await api.clearReceivedFiles());
+              void qc.invalidateQueries({ queryKey: ["storage"] });
+              void qc.invalidateQueries({ queryKey: ["messages"] });
+            }}
+          >
+            Clear
+          </Button>
+        </Row>
+        {d?.chats.slice(0, 6).map((c) => (
+          <Row key={c.chatId} title={c.title || "Chat"} detail={`${c.files} file${c.files === 1 ? "" : "s"}`}>
+            <span className="text-[13px] text-muted">{formatSize(c.bytes)}</span>
+          </Row>
+        ))}
+      </div>
+      {freed !== null && <p className="mt-2 text-[13px] text-muted">Freed {formatSize(freed)}.</p>}
+    </Section>
+  );
+}
+
 function MediaSection() {
   const [s, set] = useSetting();
   if (!s) return null;
@@ -607,9 +648,16 @@ function MediaSection() {
     <Section
       id="media"
       title="Files"
-      description="Files you send go as they are, encrypted, up to 100 MB each. Friends' devices fetch them straight from yours."
+      description="Up to 100 MB each, end-to-end encrypted. Friends' devices fetch them from yours, or from your mailbox while you're offline."
     >
       <div className="rounded-xl border border-line px-4">
+        <Row title="Photo size" detail="Photos are shrunk to this and their location and camera details removed, unless you tick Original quality when sending.">
+          <select className={select} value={s.photoMaxPx} onChange={(e) => set({ photoMaxPx: Number(e.target.value) })}>
+            <option value={1600}>1,600 px</option>
+            <option value={2560}>2,560 px</option>
+            <option value={4096}>4,096 px</option>
+          </select>
+        </Row>
         <Row
           title="Download files automatically"
           detail="Pictures and videos up to 50 MB always download. Bigger files wait for you to click Download."

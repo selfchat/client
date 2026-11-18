@@ -75,6 +75,8 @@ export function useSendMessage(chatId: string) {
           height: f.height,
           ready: false,
           fetching: true,
+          progress: 0,
+          thumb: f.thumb ?? null,
         })),
         embed: null,
         forwarded: false,

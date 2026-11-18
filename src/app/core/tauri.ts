@@ -54,6 +54,11 @@ export const tauriApi: CoreApi = {
   downloadAttachment: async (id) => {
     await un(commands.downloadAttachment(id));
   },
+  stageFiles: (paths) => un(commands.stageFiles(paths)),
+  localFileUrl: (token) =>
+    /Windows/i.test(navigator.userAgent) ? `http://localfile.localhost/${token}` : `localfile://localhost/${token}`,
+  storageInfo: () => un(commands.storageInfo()),
+  clearReceivedFiles: () => un(commands.clearReceivedFiles()),
   async pickFiles() {
     const picked = await open({ title: "Send files", multiple: true, directory: false });
     if (!picked) return [];

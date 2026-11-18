@@ -37,8 +37,18 @@ function Item({ m, a, onZoom }: { m: Message; a: AttachmentInfo; onZoom: () => v
       </button>
     );
   }
-  if (a.ready && kind === "video") {
-    return <video src={url} controls preload="metadata" className="max-h-80 max-w-[min(28rem,100%)] rounded-xl bg-black" />;
+  // Videos play while they download: pieces are decrypted as they arrive.
+  if (kind === "video" && (a.ready || (a.fetching && a.progress > 0.02))) {
+    return (
+      <video
+        src={api.attachmentUrl(m.id, a.id)}
+        poster={a.thumb ?? undefined}
+        controls
+        preload="metadata"
+        className="max-h-80 max-w-[min(28rem,100%)] rounded-xl bg-black"
+        style={a.width && a.height ? { aspectRatio: `${a.width} / ${a.height}` } : undefined}
+      />
+    );
   }
   if (a.ready && kind === "audio") {
     return <audio src={url} controls preload="metadata" className="w-80 max-w-full" />;
@@ -48,10 +58,14 @@ function Item({ m, a, onZoom }: { m: Message; a: AttachmentInfo; onZoom: () => v
     const h = a.width && a.height ? Math.min(320, (w * a.height) / a.width) : 180;
     return (
       <div
-        className="flex flex-col items-center justify-center gap-2 rounded-xl border border-line bg-surface-2 text-[12.5px] text-faint"
+        className="relative flex flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border border-line bg-surface-2 text-[12.5px] text-faint"
         style={{ width: w, height: h }}
       >
-        <State m={m} a={a} sending={sending} />
+        {/* The sender's small preview, blurred, until the file arrives. */}
+        {a.thumb && <img src={a.thumb} alt="" className="absolute inset-0 size-full scale-110 object-cover blur-md" />}
+        <span className="relative rounded-lg bg-black/45 px-2 py-1 text-white">
+          <State m={m} a={a} sending={sending} />
+        </span>
       </div>
     );
   }
@@ -63,6 +77,11 @@ function Item({ m, a, onZoom }: { m: Message; a: AttachmentInfo; onZoom: () => v
           {a.name}
         </div>
         <div className="text-[12px] text-faint">{sending ? "Sending…" : formatSize(a.size)}</div>
+        {a.fetching && !a.ready && (
+          <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
+            <div className="h-full rounded-full bg-volt transition-[width]" style={{ width: `${Math.round(a.progress * 100)}%` }} />
+          </div>
+        )}
       </div>
       {a.ready ? (
         <Button
@@ -88,7 +107,7 @@ function State({ m, a, sending, compact }: { m: Message; a: AttachmentInfo; send
   if (a.fetching || asked) {
     return (
       <span className="flex items-center gap-1.5" data-tooltip="Downloading">
-        <Loader2 className="size-4 animate-spin" /> {!compact && "Downloading…"}
+        <Loader2 className="size-4 animate-spin" /> {!compact && (a.progress > 0 ? `${Math.round(a.progress * 100)}%` : "Downloading…")}
       </span>
     );
   }

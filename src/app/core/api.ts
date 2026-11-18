@@ -18,6 +18,8 @@ import type {
   PersonalNode,
   Profile,
   Settings,
+  StagedFile,
+  StorageInfo,
   UserStatus,
 } from "./bindings";
 import { mockApi } from "./mock";
@@ -49,6 +51,9 @@ export type {
   Presence,
   Profile,
   Settings,
+  StagedFile,
+  StorageChat,
+  StorageInfo,
   Theme,
   UserStatus,
 } from "./bindings";
@@ -89,6 +94,14 @@ export interface CoreApi {
   downloadAttachment(attachmentId: string): Promise<void>;
   /** Lets the user pick files to send. Paths; empty if cancelled. */
   pickFiles(): Promise<string[]>;
+  /** Registers picked or dropped files so they can be previewed before sending. */
+  stageFiles(paths: string[]): Promise<StagedFile[]>;
+  /** Where the UI can load a staged file. */
+  localFileUrl(token: string): string;
+  /** Space files take on this device. */
+  storageInfo(): Promise<StorageInfo>;
+  /** Deletes files others sent you; returns the bytes freed. */
+  clearReceivedFiles(): Promise<number>;
   /** Files dropped on the window: called with "over" while dragging, then the paths. Returns an unsubscribe. */
   onFileDrop(cb: (e: { type: "over" | "leave" } | { type: "drop"; paths: string[] }) => void): () => void;
   /** Changes what a member of a group may do (the owner only). */

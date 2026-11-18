@@ -357,6 +357,10 @@ export const mockApi: CoreApi = {
   saveAttachmentAs: async () => false,
   downloadAttachment: async () => {},
   pickFiles: async () => [],
+  stageFiles: async () => [],
+  localFileUrl: () => "",
+  storageInfo: async () => ({ sentBytes: 0, receivedBytes: 0, chats: [] }),
+  clearReceivedFiles: async () => 0,
   onFileDrop: () => () => {},
   removeFriend: async () => [],
   async setGroupGrant(chatId) {

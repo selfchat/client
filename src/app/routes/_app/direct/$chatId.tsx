@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { CornerUpLeft, Crown, File, FileText, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, ShieldCheck, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, ShieldCheck, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, fade, popDown, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
@@ -9,7 +9,8 @@ import { ForwardDialog } from "../../../components/forward-dialog";
 import { PresenceLabel } from "../../../components/presence-label";
 import { api, errorMessage, type ChatSummary, type Contact, type Message, type OutgoingFile } from "../../../core/api";
 import { addLinkPreview } from "../../../lib/link-preview";
-import { formatSize, imageSize } from "../../../lib/images";
+import { formatSize } from "../../../lib/images";
+import { fromBlobs, fromPaths, prepare, type Pending } from "../../../lib/outgoing";
 import {
   useAppState,
   useChats,
@@ -71,6 +72,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const [forwarding, setForwarding] = useState<Message | null>(null);
   const [files, setFiles] = useState<Pending[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [original, setOriginal] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const settings = useAppState().data?.settings;
 
   const people = useMemo(() => {
     const map = new Map<string, Person>(chat.members.map((m) => [m.identityId, m]));
@@ -94,7 +98,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         else if (e.type === "leave") setDragging(false);
         else if (e.type === "drop") {
           setDragging(false);
-          addFiles(e.paths.map((path) => ({ file: { path, data: null, name: null, mime: null, width: null, height: null }, label: path.split(/[\\/]/).pop() ?? path })));
+          void fromPaths(e.paths).then(addFiles);
         }
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -103,37 +107,25 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   const addFiles = (more: Pending[]) => setFiles((f) => [...f, ...more].slice(0, 10));
 
-  const pasted = async (list: File[]) => {
-    const items = await Promise.all(
-      list.map(async (f): Promise<Pending | null> => {
-        if (f.size > 100 * 1024 * 1024) return null;
-        const data = await toBase64(f);
-        const { width, height } = f.type.startsWith("image/") ? await imageSize(f) : { width: null, height: null };
-        const name = f.name && f.name !== "image.png" ? f.name : `Pasted ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.${f.type.split("/")[1] ?? "png"}`;
-        return {
-          file: { path: null, data, name, mime: f.type || null, width, height },
-          label: name,
-          preview: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined,
-          size: f.size,
-        };
-      }),
-    );
-    addFiles(items.filter((i): i is Pending => !!i));
-  };
+  const pasted = (list: File[]) => addFiles(fromBlobs(list.filter((f) => f.size <= 100 * 1024 * 1024)));
 
-  const submit = (text: string) => {
-    const options = {
-      replyTo: replyTo?.id ?? null,
-      mentions: mentionsIn(text, people),
-      files: files.map((f) => f.file),
-    };
+  const submit = async (text: string) => {
+    const waiting = files;
+    const replying = replyTo;
+    setReplyTo(null);
+    setFiles([]);
+    let prepared: OutgoingFile[] = [];
+    if (waiting.length) {
+      setPreparing(true);
+      const maxPx = settings?.photoMaxPx ?? 2560;
+      prepared = await Promise.all(waiting.map((f) => prepare(f, { original, maxPx })));
+      waiting.forEach((f) => f.blob && f.preview && URL.revokeObjectURL(f.preview));
+      setPreparing(false);
+    }
     send.mutate(
-      { body: text, options },
+      { body: text, options: { replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: prepared } },
       { onSuccess: (m) => void addLinkPreview(m) },
     );
-    setReplyTo(null);
-    files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
-    setFiles([]);
   };
 
   const editLast = () => {
@@ -236,10 +228,10 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         <Composer
           ref={composer}
           placeholder={`Message ${name}`}
-          onSend={submit}
+          onSend={(t) => void submit(t)}
           canSendEmpty={files.length > 0}
           people={mentionable}
-          onPasteFiles={(f) => void pasted(f)}
+          onPasteFiles={pasted}
           onEditLast={editLast}
           onEscape={() => setReplyTo(null)}
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
@@ -251,7 +243,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
               data-tooltip="Attach files"
               onClick={async () => {
                 const paths = await api.pickFiles();
-                addFiles(paths.map((path) => ({ file: { path, data: null, name: null, mime: null, width: null, height: null }, label: path.split(/[\\/]/).pop() ?? path })));
+                if (paths.length) addFiles(await fromPaths(paths));
               }}
               className="flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
             >
@@ -281,11 +273,13 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                   </div>
                 )}
                 {files.length > 0 && (
-                  <div className="flex gap-2 overflow-x-auto px-3 py-2">
+                  <div className="flex items-center gap-2 overflow-x-auto px-3 py-2">
                     {files.map((f, i) => (
-                      <div key={i} className="group relative flex h-16 w-44 shrink-0 items-center gap-2 rounded-xl border border-line bg-surface-2 p-2">
+                      <div key={f.key} className="group relative flex h-16 w-44 shrink-0 items-center gap-2 rounded-xl border border-line bg-surface-2 p-2">
                         {f.preview ? (
                           <img src={f.preview} alt="" className="size-12 rounded-lg object-cover" />
+                        ) : f.kind === "video" ? (
+                          <Film className="size-8 shrink-0 text-faint" />
                         ) : (
                           <FileText className="size-8 shrink-0 text-faint" />
                         )}
@@ -293,7 +287,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                           <div className="truncate text-fg" data-tooltip={f.label}>
                             {f.label}
                           </div>
-                          {f.size !== undefined && <div className="text-faint">{formatSize(f.size)}</div>}
+                          <div className="text-faint">{formatSize(f.size)}</div>
                         </div>
                         <button
                           type="button"
@@ -306,6 +300,15 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                         </button>
                       </div>
                     ))}
+                    {files.some((f) => f.kind === "image") && (
+                      <label
+                        className="ml-1 flex shrink-0 items-center gap-1.5 text-[12px] text-muted"
+                        data-tooltip={original ? "Photos go as they are, with their details" : `Photos are shrunk to ${settings?.photoMaxPx ?? 2560} px, and location and camera details are removed`}
+                      >
+                        <input type="checkbox" checked={original} onChange={(e) => setOriginal(e.target.checked)} className="accent-[var(--color-volt)]" />
+                        Original quality
+                      </label>
+                    )}
                   </div>
                 )}
               </motion.div>
@@ -313,7 +316,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             </AnimatePresence>
           }
           footer={
-            send.error ? (
+            preparing ? (
+              "Preparing files…"
+            ) : send.error ? (
               <span className="text-danger">{errorMessage(send.error)}</span>
             ) : !chat.ready ? (
               group
@@ -409,22 +414,6 @@ function MessageList({
   );
 }
 
-/** A file waiting to be sent. */
-interface Pending {
-  file: OutgoingFile;
-  label: string;
-  preview?: string;
-  size?: number;
-}
-
-function toBase64(f: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).split(",", 2)[1] ?? "");
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(f);
-  });
-}
 
 function PersonInspector({ contact }: { contact: Contact }) {
   return (
