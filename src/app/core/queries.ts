@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type ChatSummary, type Message, type Settings } from "./api";
+import { api, type ChatSummary, type Message, type Settings, type UserStatus } from "./api";
 
 export const qk = {
   state: ["state"] as const,
@@ -204,5 +204,14 @@ export function useRemoveNode() {
       qc.setQueryData(["personal-nodes"], nodes);
       void qc.invalidateQueries({ queryKey: qk.check });
     },
+  });
+}
+
+export function useSetStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ status, until }: { status: UserStatus; until: number | null }) => api.setStatus(status, until),
+    onSuccess: (settings) =>
+      qc.setQueryData(qk.state, (old: Awaited<ReturnType<typeof api.getState>> | undefined) => old && { ...old, settings }),
   });
 }

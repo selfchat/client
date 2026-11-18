@@ -51,6 +51,8 @@ pub struct Contact {
     pub color: String,
     /// Compare with the friend in person to check the keys are real.
     pub safety_code: String,
+    /// Their status, as far as this device has heard.
+    pub presence: Presence,
     pub added_at: i64,
 }
 
@@ -150,6 +152,37 @@ pub struct Settings {
     pub auto_download_mb: u32,
     /// Longest side for photos unless "Send original" is chosen.
     pub photo_max_px: u32,
+    /// The status you picked.
+    pub status: UserStatus,
+    /// When `status` goes back to Online, milliseconds since the epoch.
+    /// None: until you change it.
+    pub status_until: Option<i64>,
+}
+
+/// The status you choose in the status menu.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum UserStatus {
+    #[default]
+    Online,
+    Away,
+    /// No notifications; friends see you're busy.
+    DoNotDisturb,
+    /// You look offline but still get messages.
+    Invisible,
+}
+
+/// What you see next to a friend's name.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum Presence {
+    Online,
+    Away,
+    Busy,
+    #[default]
+    Offline,
 }
 
 impl Default for Settings {
@@ -160,6 +193,8 @@ impl Default for Settings {
             stay_awake: true,
             auto_download_mb: 50,
             photo_max_px: 2560,
+            status: UserStatus::Online,
+            status_until: None,
         }
     }
 }
@@ -200,6 +235,9 @@ pub enum CoreEvent {
     Messages { chat_id: String },
     /// Network status changed.
     Network,
+    /// A new message from someone else, for a notification.
+    #[serde(rename_all = "camelCase")]
+    Incoming { chat_id: String, chat_title: String, author: String, body: String },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

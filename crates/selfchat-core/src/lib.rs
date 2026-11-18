@@ -101,6 +101,10 @@ pub struct Core {
     hints: Mutex<Vec<(String, String)>>,
     /// Friends whose devices to look up on the DHT right away.
     lookups: Mutex<Vec<String>>,
+    /// Friends' presence and when it expires.
+    presence: Mutex<std::collections::HashMap<String, (Presence, i64)>>,
+    /// No input in the app for a while: shows as Away.
+    idle: Mutex<bool>,
 }
 
 pub fn now_ms() -> i64 {
@@ -158,6 +162,8 @@ impl Core {
             relay_url: Mutex::new(None),
             hints: Mutex::new(Vec::new()),
             lookups: Mutex::new(Vec::new()),
+            presence: Mutex::new(std::collections::HashMap::new()),
+            idle: Mutex::new(false),
         };
         if let Some(raw) = core.secrets.get()? {
             let s: DeviceSecrets = serde_json::from_str(&raw)?;
@@ -488,13 +494,83 @@ impl Core {
         Ok(summary)
     }
 
+    fn with_presence(&self, mut c: Contact) -> Contact {
+        let now = now_ms();
+        c.presence = self
+            .presence
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&c.identity_id)
+            .filter(|(_, until)| *until > now)
+            .map_or(Presence::Offline, |(p, _)| *p);
+        c
+    }
+
+    /// Records a friend's presence for `ttl_secs`.
+    pub(crate) fn set_presence(&self, identity: &str, presence: Presence, ttl_secs: u32) {
+        let until = now_ms() + i64::from(ttl_secs.min(3600)) * 1000;
+        let changed = self
+            .presence
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(identity.to_owned(), (presence, until))
+            .map(|(p, _)| p)
+            != Some(presence);
+        if changed {
+            self.emit(CoreEvent::Chats);
+        }
+    }
+
+    /// Your status, as friends should see it.
+    pub fn my_presence(&self) -> Presence {
+        let settings = self.with(|s| s.store.settings()).unwrap_or_default();
+        let status = match settings.status_until {
+            Some(until) if until <= now_ms() => UserStatus::Online,
+            _ => settings.status,
+        };
+        let idle = *self.idle.lock().unwrap_or_else(|p| p.into_inner());
+        match status {
+            UserStatus::Online if idle => Presence::Away,
+            UserStatus::Online => Presence::Online,
+            UserStatus::Away => Presence::Away,
+            UserStatus::DoNotDisturb => Presence::Busy,
+            UserStatus::Invisible => Presence::Offline,
+        }
+    }
+
+    /// Sets your status, optionally until a time.
+    pub fn set_status(&self, status: UserStatus, until: Option<i64>) -> Result<Settings> {
+        let settings = self.with(|s| {
+            let mut settings = s.store.settings()?;
+            settings.status = status;
+            settings.status_until = until.filter(|_| status != UserStatus::Online);
+            s.store.put_settings(&settings)?;
+            Ok(settings)
+        })?;
+        self.emit(CoreEvent::Network);
+        self.wake();
+        Ok(settings)
+    }
+
+    /// The app has had no input for a while (or has again).
+    pub fn set_idle(&self, idle: bool) {
+        let changed = {
+            let mut i = self.idle.lock().unwrap_or_else(|p| p.into_inner());
+            std::mem::replace(&mut *i, idle) != idle
+        };
+        if changed {
+            self.emit(CoreEvent::Network);
+            self.wake();
+        }
+    }
+
     pub fn contacts(&self) -> Result<Vec<Contact>> {
         self.with(|s| {
             let me = s.identity.id();
             s.store
                 .contacts()?
                 .into_iter()
-                .map(|c| Ok(to_contact(&me, c)))
+                .map(|c| Ok(self.with_presence(to_contact(&me, c))))
                 .collect()
         })
     }
@@ -515,7 +591,7 @@ impl Core {
             .iter()
             .filter(|m| **m != me)
             .filter_map(|m| s.store.contact(m).transpose())
-            .map(|c| c.map(|c| to_contact(&me_id, c)))
+            .map(|c| c.map(|c| self.with_presence(to_contact(&me_id, c))))
             .collect::<Result<Vec<_>>>()?;
         let kind = if chat.kind == "group" { ChatKind::Group } else { ChatKind::Direct };
         let title = chat.title.clone().unwrap_or_else(|| {
@@ -719,6 +795,7 @@ impl Core {
 fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
     let them = IdentityId::decode(&c.identity_id);
     Contact {
+        presence: Presence::Offline,
         safety_code: them.map(|t| safety_code(me, &t)).unwrap_or_default(),
         identity_id: c.identity_id,
         name: c.name,
