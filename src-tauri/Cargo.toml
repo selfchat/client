@@ -7,6 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 default-run = "selfchat-app"
 
+[features]
+# Builds the dev-only `export-bindings` tool (`pnpm bindings`), so release
+# builds contain just the app.
+export-bindings = []
+
+[[bin]]
+name = "export-bindings"
+required-features = ["export-bindings"]
+
 [lib]
 name = "selfchat_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
