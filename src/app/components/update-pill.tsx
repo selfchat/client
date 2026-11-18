@@ -45,7 +45,7 @@ export function UpdatePill() {
     <button
       type="button"
       onClick={() => void installNow()}
-      title={`selfchat ${next} is ready. Restart to install it.`}
+      title={`selfchat ${next} is ready. Restart to start using it.`}
       className={cn(base, "bg-success font-medium text-on-volt hover:brightness-110")}
     >
       <Download className="size-3.5" />
