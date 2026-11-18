@@ -87,7 +87,7 @@ function ChatList() {
   return (
     <Pane className="w-[280px] shrink-0">
       <PaneHeader className="justify-between">
-        <h2 className="font-display text-[15px] font-semibold tracking-tight">Direct</h2>
+        <h2 className="font-display text-[15px] font-semibold tracking-tight">Direct messages</h2>
         <div className="flex gap-0.5">
           <Button variant="ghost" size="icon-sm" aria-label="New group" data-tooltip="New group" data-tooltip-side="bottom" onClick={() => open("newGroup")}>
             <Users />
@@ -98,6 +98,13 @@ function ChatList() {
         </div>
       </PaneHeader>
       <div className="flex-1 overflow-y-auto p-2">
+        <RoomRow
+          title="Friends"
+          leading={<span className="flex size-9 items-center justify-center rounded-[12px] bg-surface-2 text-muted"><Users className="size-4" /></span>}
+          active={!active}
+          onClick={() => navigate({ to: "/direct" })}
+        />
+        <div className="mx-2 my-2 h-px bg-line" />
         {chats.data?.length === 0 && (
           <div className="px-3 py-8 text-center">
             <p className="text-muted">No chats yet.</p>

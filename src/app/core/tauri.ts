@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { commands, type CommandError, type CoreEvent, type Result } from "./bindings";
 import type { CoreApi } from "./api";
@@ -29,7 +30,47 @@ export const tauriApi: CoreApi = {
   listContacts: () => un(commands.listContacts()),
   listChats: () => un(commands.listChats()),
   listMessages: (chatId, before, limit) => un(commands.listMessages(chatId, before, limit)),
-  sendMessage: (chatId, body) => un(commands.sendMessage(chatId, body)),
+  sendMessage: (chatId, body, options) => un(commands.sendMessage(chatId, body, options ?? { replyTo: null, mentions: [], files: [] })),
+  editMessage: (id, body, mentions) => un(commands.editMessage(id, body, mentions)),
+  react: async (id, emoji, on) => {
+    await un(commands.react(id, emoji, on));
+  },
+  forwardMessage: (id, to) => un(commands.forwardMessage(id, to)),
+  linkPreview: (url) => un(commands.linkPreview(url)),
+  setEmbed: async (id, embed) => {
+    await un(commands.setEmbed(id, embed));
+  },
+  attachmentUrl: (messageId, attachmentId) => {
+    const path = `${encodeURIComponent(messageId)}/${encodeURIComponent(attachmentId)}`;
+    // WebView2 serves custom schemes as http://<scheme>.localhost.
+    return /Windows/i.test(navigator.userAgent) ? `http://attachment.localhost/${path}` : `attachment://localhost/${path}`;
+  },
+  async saveAttachmentAs(messageId, attachmentId, name) {
+    const path = await save({ title: "Save file", defaultPath: name });
+    if (!path) return false;
+    await un(commands.saveAttachment(messageId, attachmentId, path));
+    return true;
+  },
+  downloadAttachment: async (id) => {
+    await un(commands.downloadAttachment(id));
+  },
+  async pickFiles() {
+    const picked = await open({ title: "Send files", multiple: true, directory: false });
+    if (!picked) return [];
+    return Array.isArray(picked) ? picked : [picked];
+  },
+  onFileDrop(cb) {
+    const unlisten = getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "enter" || p.type === "over") cb({ type: "over" });
+      else if (p.type === "leave") cb({ type: "leave" });
+      else if (p.type === "drop") cb({ type: "drop", paths: p.paths });
+    });
+    return () => {
+      void unlisten.then((f) => f());
+    };
+  },
+  removeFriend: (identity) => un(commands.removeFriend(identity)),
   markRead: async (chatId) => {
     await un(commands.markRead(chatId));
   },

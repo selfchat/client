@@ -7,7 +7,7 @@ import { useUi } from "../core/ui-store";
 import { WindowControls } from "./window-frame";
 import { UpdatePill } from "./update-pill";
 
-/** Spaces are tabs here. Direct (DMs) is always the first tab. */
+/** Spaces are tabs here. Direct messages is always the first tab. */
 export function Titlebar() {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -22,7 +22,7 @@ export function Titlebar() {
       </div>
       <nav className="flex items-center gap-1" aria-label="Spaces">
         <SpaceTab
-          label="Direct"
+          label="Direct messages"
           icon={<MessageCircle className="size-4" />}
           active={path.startsWith("/direct")}
           unread={unread}

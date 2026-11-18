@@ -128,7 +128,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         <Composer
           ref={composer}
           placeholder={`Message ${name}`}
-          onSend={(body) => send.mutate(body)}
+          onSend={(body) => send.mutate({ body })}
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
           tools={(insert) => <EmojiButton onPick={insert} />}
           footer={

@@ -6,8 +6,11 @@ import type {
   Contact,
   CoreEvent,
   DeviceInfo,
+  EmbedInfo,
   FriendLinks,
+  LinkPreview,
   LinkStatus,
+  SendOptions,
   Message,
   NetworkStatus,
   NewAccount,
@@ -26,9 +29,16 @@ export type {
   CheckState,
   Contact,
   CoreEvent,
+  AttachmentInfo,
   DeviceInfo,
+  EmbedInfo,
+  LinkPreview,
   LinkStatus,
   Message,
+  OutgoingFile,
+  ReactionInfo,
+  ReplyPreview,
+  SendOptions,
   MessageStatus,
   NetworkStatus,
   NewAccount,
@@ -60,7 +70,26 @@ export interface CoreApi {
   listContacts(): Promise<Contact[]>;
   listChats(): Promise<ChatSummary[]>;
   listMessages(chatId: string, before: number | null, limit: number): Promise<Message[]>;
-  sendMessage(chatId: string, body: string): Promise<Message>;
+  sendMessage(chatId: string, body: string, options?: SendOptions): Promise<Message>;
+  /** Changes the text of one of your messages. */
+  editMessage(messageId: string, body: string, mentions: string[]): Promise<Message>;
+  /** Adds (on) or removes your reaction. */
+  react(messageId: string, emoji: string, on: boolean): Promise<void>;
+  forwardMessage(messageId: string, toChat: string): Promise<Message>;
+  /** A preview of a link, fetched by this device. Null if there's nothing to show. */
+  linkPreview(url: string): Promise<LinkPreview | null>;
+  setEmbed(messageId: string, embed: EmbedInfo): Promise<void>;
+  /** Where the UI can load a file in a message. */
+  attachmentUrl(messageId: string, attachmentId: string): string;
+  /** Asks where to save, then writes the file. False if cancelled. */
+  saveAttachmentAs(messageId: string, attachmentId: string, name: string): Promise<boolean>;
+  downloadAttachment(attachmentId: string): Promise<void>;
+  /** Lets the user pick files to send. Paths; empty if cancelled. */
+  pickFiles(): Promise<string[]>;
+  /** Files dropped on the window: called with "over" while dragging, then the paths. Returns an unsubscribe. */
+  onFileDrop(cb: (e: { type: "over" | "leave" } | { type: "drop"; paths: string[] }) => void): () => void;
+  /** Takes someone off your friends list; chats stay. */
+  removeFriend(identity: string): Promise<Contact[]>;
   markRead(chatId: string): Promise<void>;
   createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
   addToGroup(chatId: string, identity: string): Promise<ChatSummary>;

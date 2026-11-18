@@ -138,6 +138,13 @@ function seed() {
       authorId: mine ? me() : them,
       mine,
       body,
+      replyTo: null,
+      mentions: [],
+      attachments: [],
+      embed: null,
+      forwarded: false,
+      editedAt: null,
+      reactions: [],
       sentAt: t + i * 1000 * 60 * 3,
       status: "read",
     }),
@@ -238,9 +245,10 @@ export const mockApi: CoreApi = {
     return delay(all.slice(-limit));
   },
 
-  async sendMessage(chatId, body) {
+  async sendMessage(chatId, body, options) {
     requireProfile();
     if (!body.trim()) throw new CoreError("Type a message first.");
+    const reply = options?.replyTo ? db.messages.find((m) => m.id === options.replyTo) : undefined;
     const msg: Message = {
       id: rid(),
       chatId,
@@ -249,6 +257,13 @@ export const mockApi: CoreApi = {
       body: body.trim(),
       sentAt: Date.now(),
       status: "waiting",
+      replyTo: reply ? { id: reply.id, authorId: reply.authorId, snippet: reply.body.slice(0, 140) } : null,
+      mentions: options?.mentions ?? [],
+      attachments: [],
+      embed: null,
+      forwarded: false,
+      editedAt: null,
+      reactions: [],
     };
     db.messages.push(msg);
     persist();
@@ -305,6 +320,42 @@ export const mockApi: CoreApi = {
   ],
   removeDevice: async () => [],
   setTyping: async () => {},
+  async editMessage(id, body, mentions) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) throw new CoreError("No such message.");
+    Object.assign(m, { body, mentions, editedAt: Date.now() });
+    persist();
+    return delay(m);
+  },
+  async react(id, emoji, on) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) return;
+    const mine = me();
+    let r = m.reactions.find((x) => x.emoji === emoji);
+    if (on && !r) m.reactions.push((r = { emoji, count: 0, mine: false, people: [] }));
+    if (r) {
+      r.people = on ? [...new Set([...r.people, mine])] : r.people.filter((p) => p !== mine);
+      r.count = r.people.length;
+      r.mine = r.people.includes(mine);
+    }
+    m.reactions = m.reactions.filter((x) => x.count > 0);
+    persist();
+  },
+  async forwardMessage(id, to) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) throw new CoreError("No such message.");
+    const sent = await mockApi.sendMessage(to, m.body);
+    sent.forwarded = true;
+    return sent;
+  },
+  linkPreview: async () => null,
+  setEmbed: async () => {},
+  attachmentUrl: () => "",
+  saveAttachmentAs: async () => false,
+  downloadAttachment: async () => {},
+  pickFiles: async () => [],
+  onFileDrop: () => () => {},
+  removeFriend: async () => [],
   async setAvatar(avatar) {
     if (db.profile) db.profile = { ...db.profile, avatar };
     persist();

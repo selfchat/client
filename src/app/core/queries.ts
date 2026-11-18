@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { playSound } from "./sounds";
-import { api, type ChatSummary, type Message, type Settings, type UserStatus } from "./api";
+import { api, type ChatSummary, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
 
 export const qk = {
   state: ["state"] as const,
@@ -43,12 +43,19 @@ export function useRecoveryWords(enabled: boolean) {
   return useQuery({ queryKey: qk.words, queryFn: () => api.recoveryWords(), enabled, staleTime: Infinity, gcTime: 0 });
 }
 
+export interface Outgoing {
+  body: string;
+  options?: SendOptions;
+}
+
 export function useSendMessage(chatId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: string) => api.sendMessage(chatId, body),
+    mutationFn: ({ body, options }: Outgoing) => api.sendMessage(chatId, body, options),
     // Show the message the instant it's sent; the core confirms a moment later.
-    onMutate: (body: string) => {
+    onMutate: ({ body, options }: Outgoing) => {
+      const old = qc.getQueryData<Message[]>(qk.messages(chatId)) ?? [];
+      const reply = options?.replyTo ? old.find((m) => m.id === options.replyTo) : undefined;
       const temp: Message = {
         id: `local-${crypto.randomUUID()}`,
         chatId,
@@ -57,6 +64,22 @@ export function useSendMessage(chatId: string) {
         body: body.trim(),
         sentAt: Date.now(),
         status: "waiting",
+        replyTo: reply ? { id: reply.id, authorId: reply.authorId, snippet: reply.body.slice(0, 140) } : null,
+        mentions: options?.mentions ?? [],
+        attachments: (options?.files ?? []).map((f, i) => ({
+          id: `local-${i}`,
+          name: f.name ?? f.path?.split(/[\\/]/).pop() ?? "file",
+          mime: f.mime ?? "application/octet-stream",
+          size: 0,
+          width: f.width,
+          height: f.height,
+          ready: false,
+          fetching: true,
+        })),
+        embed: null,
+        forwarded: false,
+        editedAt: null,
+        reactions: [],
       };
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => [...(old ?? []), temp]);
       return { tempId: temp.id };

@@ -264,7 +264,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
       ...chats.map((c) => ({
         id: c.id,
         label: c.title,
-        hint: c.kind === "group" ? "Group" : "Direct",
+        hint: c.kind === "group" ? "Group" : "Direct message",
         icon: c.members[0] ? (
           <Avatar name={c.members[0].name} color={c.members[0].color} src={c.members[0].avatar} size="xs" />
         ) : (
