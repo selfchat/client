@@ -42,7 +42,8 @@ const cargo = readFileSync("Cargo.toml", "utf8").replace(
 writeFileSync("Cargo.toml", cargo);
 run("cargo", ["update", "--workspace"]);
 
-run("git", ["commit", "-am", `Release ${tag}`]);
+// Nothing to commit when the version was already set (e.g. the first release).
+if (out("git", ["status", "--porcelain"])) run("git", ["commit", "-am", `Release ${tag}`]);
 run("git", ["tag", "-a", tag, "-m", `selfchat ${tag}`]);
 run("git", ["push", "origin", "main", tag]);
 run("gh", ["workflow", "run", "release.yml", "-R", "selfchat/releases", "-f", `tag=${tag}`]);
