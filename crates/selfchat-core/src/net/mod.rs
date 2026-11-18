@@ -55,6 +55,10 @@ const HELLO_EVERY: Duration = Duration::from_secs(2 * 60);
 /// How long friends trust a presence before treating us as offline.
 const PRESENCE_TTL_SECS: u32 = 6 * 60;
 /// How often to collect mail from your personal nodes.
+/// Files fetched at once.
+const BLOB_PARALLEL: usize = 2;
+/// After failing to fetch a file from any device, wait this long.
+const BLOB_RETRY_MS: i64 = 60 * 1000;
 const MAIL_EVERY: Duration = Duration::from_secs(20);
 /// How often to refresh the key packages left on your nodes.
 const RESTOCK_EVERY_MS: i64 = 6 * 60 * 60 * 1000;
@@ -115,6 +119,8 @@ pub struct Net {
     /// Addresses learned from friend links' relay hints.
     hints: MemoryLookup,
     link_board: Option<LinkBoard>,
+    /// Files being fetched, and when to try a file again after failing.
+    blobs: Mutex<(HashSet<String>, HashMap<String, i64>)>,
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -202,6 +208,7 @@ impl Net {
             me: Mutex::new(Weak::new()),
             hints,
             link_board: cfg.link_board.clone(),
+            blobs: Mutex::new((HashSet::new(), HashMap::new())),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -221,6 +228,7 @@ impl Net {
             tokio::spawn(Self::accept_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::work_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::status_loop(Arc::downgrade(&net))),
+            tokio::spawn(Self::blob_loop(Arc::downgrade(&net))),
         ];
         if net.dht.is_some() {
             tasks.push(tokio::spawn(Self::record_loop(Arc::downgrade(&net))));
@@ -514,6 +522,78 @@ impl Net {
         }
     }
 
+    // Files --------------------------------------------------------------------
+
+    /// Fetches files that messages carry, a couple at a time.
+    async fn blob_loop(net: Weak<Net>) {
+        loop {
+            let Some(n) = net.upgrade() else { return };
+            let wants = n.core.blob_wants().unwrap_or_default();
+            let now = now_ms();
+            for want in wants {
+                let start = {
+                    let mut b = n.blobs.lock().expect("blobs lock");
+                    let (running, retry) = &mut *b;
+                    let ok = running.len() < BLOB_PARALLEL
+                        && !running.contains(&want.id)
+                        && retry.get(&want.id).is_none_or(|t| *t <= now);
+                    if ok {
+                        running.insert(want.id.clone());
+                    }
+                    ok
+                };
+                if start {
+                    let weak = Arc::downgrade(&n);
+                    tokio::spawn(async move {
+                        let Some(n) = weak.upgrade() else { return };
+                        n.core.set_fetching(&want.id, true, &want.chat_id);
+                        let ok = n.fetch_blob(&want).await;
+                        n.core.set_fetching(&want.id, false, &want.chat_id);
+                        let mut b = n.blobs.lock().expect("blobs lock");
+                        b.0.remove(&want.id);
+                        if !ok {
+                            b.1.insert(want.id.clone(), now_ms() + BLOB_RETRY_MS);
+                        }
+                    });
+                }
+            }
+            drop(n);
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    }
+
+    /// Tries each device that may have the file. True once it's stored.
+    async fn fetch_blob(&self, want: &crate::BlobWant) -> bool {
+        let Ok(ids) = self.core.net_identity() else { return false };
+        // Encryption adds a nonce and a tag.
+        let max = crate::MAX_FILE_BYTES + 64;
+        'sources: for device in &want.sources {
+            let mut data: Vec<u8> = Vec::new();
+            loop {
+                let req = Request::Blob { from: ids.cert.clone(), id: want.id.clone(), offset: data.len() as u64 };
+                match self.request_within(device, &req, QUICK_CONNECT_TIMEOUT).await {
+                    Ok(Response::Blob { data: part, total }) => {
+                        let Ok(bytes) = dm::decode_bytes(&part) else { continue 'sources };
+                        if total > max || (bytes.is_empty() && (data.len() as u64) < total) {
+                            continue 'sources;
+                        }
+                        data.extend_from_slice(&bytes);
+                        if data.len() as u64 >= total {
+                            break;
+                        }
+                    }
+                    _ => continue 'sources,
+                }
+            }
+            match self.core.finish_blob(&want.id, &data, &want.chat_id) {
+                Ok(true) => return true,
+                Ok(false) => tracing::warn!(device, "a device sent a file that didn't match"),
+                Err(e) => tracing::warn!(error = %e, "couldn't store a file"),
+            }
+        }
+        false
+    }
+
     /// Tells friends in a chat that you're typing, or stopped. Uses the
     /// open connection if there is one, or makes one quickly; a device that
     /// just failed to answer is skipped for a while. Never queued.
@@ -677,7 +757,7 @@ impl Net {
                 }
             };
             let mut outcome = match self.request_or_fallback(device, &req).await {
-                Ok(Response::Ok) | Ok(Response::KeyPackage { .. }) => Delivery::Delivered,
+                Ok(Response::Ok) | Ok(Response::KeyPackage { .. }) | Ok(Response::Blob { .. }) => Delivery::Delivered,
                 Ok(Response::Error { message, retry: false }) => Delivery::Rejected(message),
                 Ok(Response::Error { .. }) | Err(_) => Delivery::RetryLater,
             };

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -128,6 +128,30 @@ ALTER TABLE profile ADD COLUMN avatar TEXT;
 ALTER TABLE contacts ADD COLUMN avatar TEXT;
 "#;
 
+/// Replies, mentions, files, link previews, edits, forwarding and
+/// reactions; friends you've removed.
+const MIGRATION_6: &str = r#"
+ALTER TABLE messages ADD COLUMN reply_to TEXT;
+ALTER TABLE messages ADD COLUMN mentions TEXT;
+ALTER TABLE messages ADD COLUMN attachments TEXT;
+ALTER TABLE messages ADD COLUMN embed TEXT;
+ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN edited_at INTEGER;
+ALTER TABLE messages ADD COLUMN author_device TEXT;
+CREATE TABLE reactions (
+    message_id  TEXT NOT NULL,
+    identity    TEXT NOT NULL,
+    emoji       TEXT NOT NULL,
+    at          INTEGER NOT NULL,
+    PRIMARY KEY (message_id, identity, emoji)
+);
+ALTER TABLE contacts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// Columns for [`message_from_row`], in order.
+const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
+                        forwarded, edited_at, author_device";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyDeviceRow {
     pub device: String,
@@ -183,7 +207,7 @@ pub struct ChatRow {
     pub members: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct MessageRow {
     pub id: String,
     pub chat_id: String,
@@ -191,6 +215,21 @@ pub struct MessageRow {
     pub body: String,
     pub sent_at: i64,
     pub status: String,
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub mentions: Vec<String>,
+    #[serde(default)]
+    pub attachments: Vec<selfchat_proto::dm::Attachment>,
+    #[serde(default)]
+    pub embed: Option<selfchat_proto::dm::Embed>,
+    #[serde(default)]
+    pub forwarded: bool,
+    #[serde(default)]
+    pub edited_at: Option<i64>,
+    /// The device that sent it, for fetching its files.
+    #[serde(default)]
+    pub author_device: Option<String>,
 }
 
 impl MessageRow {
@@ -203,6 +242,13 @@ impl MessageRow {
             body: self.body,
             sent_at: self.sent_at,
             status: MessageStatus::parse(&self.status),
+            reply_to: None,
+            mentions: self.mentions,
+            attachments: Vec::new(),
+            embed: self.embed.map(Into::into),
+            forwarded: self.forwarded,
+            edited_at: self.edited_at,
+            reactions: Vec::new(),
         }
     }
 }
@@ -249,6 +295,9 @@ impl Store {
         }
         if version < 5 {
             self.conn.execute_batch(MIGRATION_5)?;
+        }
+        if version < 6 {
+            self.conn.execute_batch(MIGRATION_6)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -433,12 +482,95 @@ impl Store {
 
     pub fn put_message(&self, m: &MessageRow) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO messages (id, chat_id, author_id, body, sent_at, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO messages (id, chat_id, author_id, body, sent_at, status, reply_to, mentions,
+                attachments, embed, forwarded, edited_at, author_device)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET status = ?6",
-            params![m.id, m.chat_id, m.author_id, m.body, m.sent_at, m.status],
+            message_params(m)?,
         )?;
         Ok(())
+    }
+
+    pub fn message(&self, id: &str) -> Result<Option<MessageRow>> {
+        Ok(self
+            .conn
+            .query_row(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"), [id], message_from_row)
+            .optional()?)
+    }
+
+    pub fn edit_message(&self, id: &str, body: &str, mentions: &[String], edited_at: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE messages SET body = ?2, mentions = ?3, edited_at = ?4 WHERE id = ?1",
+            params![id, body, json_list(mentions)?, edited_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_embed(&self, id: &str, embed: &selfchat_proto::dm::Embed) -> Result<()> {
+        self.conn
+            .execute("UPDATE messages SET embed = ?2 WHERE id = ?1", params![id, serde_json::to_string(embed)?])?;
+        Ok(())
+    }
+
+    /// Messages with files, newest first, for fetching the files.
+    pub fn messages_with_files(&self, limit: u32) -> Result<Vec<MessageRow>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {MSG_COLS} FROM messages WHERE attachments IS NOT NULL AND attachments != '[]'
+             ORDER BY sent_at DESC LIMIT ?1"
+        ))?;
+        let rows = stmt.query_map([limit], message_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Whether any message carries a file with this id (to serve it).
+    pub fn has_attachment(&self, blob_id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM messages, json_each(messages.attachments) a
+                 WHERE json_extract(a.value, '$.id') = ?1 LIMIT 1",
+                [blob_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    // Reactions ---------------------------------------------------------------
+
+    pub fn set_reaction(&self, message_id: &str, identity: &str, emoji: &str, on: bool, now: i64) -> Result<()> {
+        if on {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO reactions (message_id, identity, emoji, at) VALUES (?1, ?2, ?3, ?4)",
+                params![message_id, identity, emoji, now],
+            )?;
+        } else {
+            self.conn.execute(
+                "DELETE FROM reactions WHERE message_id = ?1 AND identity = ?2 AND emoji = ?3",
+                params![message_id, identity, emoji],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// (identity, emoji) for a message, oldest first.
+    pub fn reactions(&self, message_id: &str) -> Result<Vec<(String, String)>> {
+        let mut stmt =
+            self.conn.prepare("SELECT identity, emoji FROM reactions WHERE message_id = ?1 ORDER BY at, rowid")?;
+        let rows = stmt.query_map([message_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Hides a friend from the friends list (their chats stay).
+    pub fn set_contact_hidden(&self, identity: &str, hidden: bool) -> Result<()> {
+        self.conn.execute("UPDATE contacts SET hidden = ?2 WHERE identity_id = ?1", params![identity, hidden])?;
+        Ok(())
+    }
+
+    pub fn hidden_contacts(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT identity_id FROM contacts WHERE hidden = 1")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     pub fn set_status(&self, id: &str, status: MessageStatus) -> Result<()> {
@@ -452,9 +584,9 @@ impl Store {
     /// Newest `limit` messages before `before` (exclusive), oldest first.
     pub fn messages(&self, chat_id: &str, before: Option<i64>, limit: u32) -> Result<Vec<MessageRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, chat_id, author_id, body, sent_at, status FROM messages
+            &format!("SELECT {MSG_COLS} FROM messages
              WHERE chat_id = ?1 AND sent_at < ?2
-             ORDER BY sent_at DESC, id DESC LIMIT ?3",
+             ORDER BY sent_at DESC, id DESC LIMIT ?3"),
         )?;
         let mut rows = stmt
             .query_map(params![chat_id, before.unwrap_or(i64::MAX), limit], message_from_row)?
@@ -469,7 +601,7 @@ impl Store {
 
     pub fn all_messages(&self) -> Result<Vec<MessageRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, chat_id, author_id, body, sent_at, status FROM messages ORDER BY sent_at",
+            &format!("SELECT {MSG_COLS} FROM messages ORDER BY sent_at"),
         )?;
         let rows = stmt.query_map([], message_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
@@ -789,8 +921,8 @@ impl Store {
     /// Your messages in a chat that haven't been encrypted yet, oldest first.
     pub fn unqueued(&self, chat_id: &str, me: &str) -> Result<Vec<MessageRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, chat_id, author_id, body, sent_at, status FROM messages
-             WHERE chat_id = ?1 AND author_id = ?2 AND queued = 0 AND status = 'waiting' ORDER BY sent_at, id",
+            &format!("SELECT {MSG_COLS} FROM messages
+             WHERE chat_id = ?1 AND author_id = ?2 AND queued = 0 AND status = 'waiting' ORDER BY sent_at, id"),
         )?;
         let rows = stmt.query_map(params![chat_id, me], message_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
@@ -804,9 +936,10 @@ impl Store {
     /// Stores a message from someone else. False if it was already here.
     pub fn insert_incoming(&self, m: &MessageRow) -> Result<bool> {
         let n = self.conn.execute(
-            "INSERT OR IGNORE INTO messages (id, chat_id, author_id, body, sent_at, status, queued)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)",
-            params![m.id, m.chat_id, m.author_id, m.body, m.sent_at, m.status],
+            "INSERT OR IGNORE INTO messages (id, chat_id, author_id, body, sent_at, status, reply_to, mentions,
+                attachments, embed, forwarded, edited_at, author_device, queued)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)",
+            message_params(m)?,
         )?;
         Ok(n == 1)
     }
@@ -952,6 +1085,9 @@ fn contact_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ContactRow> {
 }
 
 fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
+    fn json<T: serde::de::DeserializeOwned + Default>(v: Option<String>) -> T {
+        v.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+    }
     Ok(MessageRow {
         id: r.get(0)?,
         chat_id: r.get(1)?,
@@ -959,7 +1095,36 @@ fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
         body: r.get(3)?,
         sent_at: r.get(4)?,
         status: r.get(5)?,
+        reply_to: r.get(6)?,
+        mentions: json(r.get(7)?),
+        attachments: json(r.get(8)?),
+        embed: r.get::<_, Option<String>>(9)?.and_then(|j| serde_json::from_str(&j).ok()),
+        forwarded: r.get(10)?,
+        edited_at: r.get(11)?,
+        author_device: r.get(12)?,
     })
+}
+
+fn json_list<T: Serialize>(v: &[T]) -> Result<Option<String>> {
+    Ok(if v.is_empty() { None } else { Some(serde_json::to_string(v)?) })
+}
+
+fn message_params(m: &MessageRow) -> Result<impl rusqlite::Params> {
+    Ok((
+        m.id.clone(),
+        m.chat_id.clone(),
+        m.author_id.clone(),
+        m.body.clone(),
+        m.sent_at,
+        m.status.clone(),
+        m.reply_to.clone(),
+        json_list(&m.mentions)?,
+        json_list(&m.attachments)?,
+        m.embed.as_ref().map(serde_json::to_string).transpose()?,
+        m.forwarded,
+        m.edited_at,
+        m.author_device.clone(),
+    ))
 }
 
 #[cfg(test)]
@@ -995,6 +1160,7 @@ mod tests {
                 body: format!("hi {i}"),
                 sent_at: i,
                 status: "waiting".into(),
+                ..Default::default()
             })
             .unwrap();
         }

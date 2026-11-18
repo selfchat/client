@@ -13,6 +13,8 @@
 pub mod backup;
 pub mod crypto;
 mod devices;
+pub mod preview;
+mod rich;
 pub mod error;
 mod messaging;
 pub mod mls;
@@ -32,12 +34,13 @@ pub use error::{Error, Result};
 pub use selfchat_proto::{friend_link, identity};
 use identity::{safety_code, DeviceCert, DeviceKey, Identity, IdentityId, RecoveryWords};
 use secrets::SecretStore;
-use store::{ContactRow, MessageRow, Store};
+use store::{ContactRow, Store};
 pub use types::*;
 pub use devices::{this_device_name, LinkSetup};
+pub use rich::{BlobWant, MAX_FILE_BYTES};
 
 const DB_FILE: &str = "selfchat.db";
-const MAX_MESSAGE_CHARS: usize = 16_000;
+pub(crate) const MAX_MESSAGE_CHARS: usize = 16_000;
 const MAX_NAME_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 80;
 /// What a friend is called until their name arrives.
@@ -109,6 +112,10 @@ pub struct Core {
     idle: Mutex<bool>,
     /// (chat, friend) → until when they count as typing.
     typing: Mutex<std::collections::HashMap<(String, String), i64>>,
+    /// Files being fetched now.
+    fetching: Mutex<std::collections::HashSet<String>>,
+    /// Large files you asked to download.
+    wanted: Mutex<std::collections::HashSet<String>>,
 }
 
 /// A friend counts as typing for this long after their last signal.
@@ -172,6 +179,8 @@ impl Core {
             presence: Mutex::new(std::collections::HashMap::new()),
             idle: Mutex::new(false),
             typing: Mutex::new(std::collections::HashMap::new()),
+            fetching: Mutex::new(std::collections::HashSet::new()),
+            wanted: Mutex::new(std::collections::HashSet::new()),
         };
         if let Some(raw) = core.secrets.get()? {
             let s: DeviceSecrets = serde_json::from_str(&raw)?;
@@ -521,6 +530,7 @@ impl Core {
             let chat_id = direct_chat_id(&me, &them);
             s.store.transaction(|st| {
                 st.put_contact(&row)?;
+                st.set_contact_hidden(&them, false)?;
                 st.ensure_chat(&chat_id, ChatKind::Direct, &[&me, &them], now)
             })?;
             self.summary(s, &chat_id)
@@ -643,12 +653,15 @@ impl Core {
         }
     }
 
+    /// Your friends, without the ones you removed.
     pub fn contacts(&self) -> Result<Vec<Contact>> {
         self.with(|s| {
             let me = s.identity.id();
+            let hidden = s.store.hidden_contacts()?;
             s.store
                 .contacts()?
                 .into_iter()
+                .filter(|c| !hidden.contains(&c.identity_id))
                 .map(|c| Ok(self.with_presence(to_contact(&me, c))))
                 .collect()
         })
@@ -715,47 +728,14 @@ impl Core {
             if !s.store.chat_exists(chat_id)? {
                 return Err(Error::UnknownChat);
             }
-            let me = s.me();
-            Ok(s.store
-                .messages(chat_id, before, limit.clamp(1, 500))?
-                .into_iter()
-                .map(|m| m.into_message(&me))
-                .collect())
+            self.enrich(s, s.store.messages(chat_id, before, limit.clamp(1, 500))?)
         })
     }
 
     /// Saves the message and sends it. It shows "Waiting" until a device of
     /// each friend in the chat has it.
     pub fn send_message(&self, chat_id: &str, body: &str) -> Result<Message> {
-        let body = body.trim();
-        if body.is_empty() {
-            return Err(Error::EmptyMessage);
-        }
-        let body: String = body.chars().take(MAX_MESSAGE_CHARS).collect();
-        let msg = self.with(|s| {
-            if !s.store.chat_exists(chat_id)? {
-                return Err(Error::UnknownChat);
-            }
-            if s.store.chat_left_at(chat_id)?.is_some() {
-                return Err(Error::LeftChat);
-            }
-            let me = s.me();
-            let row = MessageRow {
-                id: uuid::Uuid::new_v4().to_string(),
-                chat_id: chat_id.to_owned(),
-                author_id: me.clone(),
-                body,
-                sent_at: now_ms(),
-                status: MessageStatus::Waiting.as_str().into(),
-            };
-            s.store.put_message(&row)?;
-            s.store.mark_read(chat_id, row.sent_at)?;
-            self.flush_unqueued(s, chat_id)?;
-            Ok(row.into_message(&me))
-        })?;
-        self.emit(CoreEvent::Chats);
-        self.wake();
-        Ok(msg)
+        self.send_message_with(chat_id, body, SendOptions::default())
     }
 
     /// Marks the chat read here, and tells the others you've read it.

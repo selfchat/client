@@ -252,3 +252,84 @@ async fn profile_pictures_reach_friends() {
     adam.core.set_avatar(None).unwrap();
     eventually("picture removed", || adam_of(&thando).is_none()).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replies_reactions_edits_files_and_forwards() {
+    use selfchat_core::{EmbedInfo, OutgoingFile, SendOptions};
+    let lookup = MemoryLookup::new();
+    let mut adam = Device::new("Adam");
+    let mut thando = Device::new("Thando");
+    adam.go_online(&lookup).await;
+    thando.go_online(&lookup).await;
+    let id = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap().id;
+    let first = adam.core.send_message(&id, "first").unwrap();
+    eventually("Thando gets it", || thando.bodies(&id).len() == 1).await;
+    let thando_id = thando.core.state().unwrap().profile.unwrap().identity_id;
+    let adam_id = adam.core.state().unwrap().profile.unwrap().identity_id;
+
+    // A reply with a mention.
+    let opts = SendOptions { reply_to: Some(first.id.clone()), mentions: vec![adam_id.clone()], ..Default::default() };
+    let reply = thando.core.send_message_with(&id, "@Adam yes", opts).unwrap();
+    eventually("Adam gets the reply", || adam.bodies(&id).len() == 2).await;
+    let got = adam.core.messages(&id, None, 10).unwrap().into_iter().find(|m| m.id == reply.id).unwrap();
+    assert_eq!(got.reply_to.as_ref().unwrap().snippet, "first");
+    assert_eq!(got.mentions, vec![adam_id.clone()]);
+
+    // Reactions both ways.
+    adam.core.react(&reply.id, "😂", true).unwrap();
+    let reactions = |d: &Device| {
+        d.core.messages(&id, None, 10).unwrap().into_iter().find(|m| m.id == reply.id).unwrap().reactions
+    };
+    eventually("Thando sees the reaction", || reactions(&thando).first().is_some_and(|r| r.emoji == "😂" && r.count == 1 && !r.mine)).await;
+    adam.core.react(&reply.id, "😂", false).unwrap();
+    eventually("and its removal", || reactions(&thando).is_empty()).await;
+
+    // An edit shows as edited; only the author can edit.
+    assert!(adam.core.edit_message(&reply.id, "hacked", vec![]).is_err());
+    thando.core.edit_message(&reply.id, "@Adam yes!", vec![adam_id.clone()]).unwrap();
+    eventually("Adam sees the edit", || {
+        adam.core.messages(&id, None, 10).unwrap().iter().any(|m| m.id == reply.id && m.body == "@Adam yes!" && m.edited_at.is_some())
+    })
+    .await;
+
+    // A file: stored encrypted here, fetched by Thando, the same bytes.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    let content: Vec<u8> = (0..1_300_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &content).unwrap();
+    let file = OutgoingFile { path: Some(path.display().to_string()), data: None, name: None, mime: None, width: None, height: None };
+    let sent = adam.core.send_message_with(&id, "", SendOptions { files: vec![file], ..Default::default() }).unwrap();
+    assert!(sent.attachments[0].ready);
+    let att = sent.attachments[0].id.clone();
+    eventually("Thando downloads the file", || {
+        thando.core.messages(&id, None, 10).unwrap().iter().any(|m| m.id == sent.id && m.attachments.first().is_some_and(|a| a.ready))
+    })
+    .await;
+    let (name, mime, bytes) = thando.core.attachment_bytes(&sent.id, &att).unwrap();
+    assert_eq!((name.as_str(), mime.as_str()), ("notes.txt", "text/plain"));
+    assert_eq!(bytes, content);
+
+    // Forwarding to a group keeps the file.
+    let group = thando.core.create_group_chat("Pals", std::slice::from_ref(&adam_id)).unwrap().id;
+    let fwd = thando.core.forward_message(&sent.id, &group).unwrap();
+    assert!(fwd.forwarded && fwd.attachments[0].id == att);
+
+    // A link preview from the author.
+    let link = adam.core.send_message(&id, "see https://example.com").unwrap();
+    let embed = EmbedInfo {
+        url: "https://example.com".into(),
+        title: Some("Example".into()),
+        description: None,
+        site: Some("example.com".into()),
+        image: None,
+        is_image: false,
+        video: None,
+    };
+    assert!(adam.core.set_embed(&link.id, EmbedInfo { url: "javascript:alert(1)".into(), ..embed.clone() }).is_err());
+    adam.core.set_embed(&link.id, embed).unwrap();
+    eventually("Thando sees the preview", || {
+        thando.core.messages(&id, None, 20).unwrap().iter().any(|m| m.id == link.id && m.embed.as_ref().is_some_and(|e| e.title.as_deref() == Some("Example")))
+    })
+    .await;
+    let _ = thando_id;
+}

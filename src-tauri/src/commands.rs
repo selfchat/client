@@ -2,9 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use selfchat_core::net::{LinkListener, LinkState, NetConfig};
+use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
     AppState, ChatSummary, CheckItem, Contact, Core, DeviceInfo, FriendLinks, Message, NetworkStatus, NewAccount,
-    PersonalNode, Profile, Settings, UserStatus,
+    EmbedInfo, PersonalNode, Profile, SendOptions, Settings, UserStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -118,8 +119,13 @@ pub async fn list_messages(core: CoreState<'_>, chat_id: String, before: Option<
 
 #[tauri::command]
 #[specta::specta]
-pub async fn send_message(core: CoreState<'_>, chat_id: String, body: String) -> R<Message> {
-    Ok(core.send_message(&chat_id, &body)?)
+pub async fn send_message(core: CoreState<'_>, chat_id: String, body: String, options: SendOptions) -> R<Message> {
+    let core = core.inner().clone();
+    // Files are read and encrypted here, off the UI thread.
+    tauri::async_runtime::spawn_blocking(move || core.send_message_with(&chat_id, &body, options))
+        .await
+        .map_err(|e| CommandError { message: e.to_string() })?
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -366,4 +372,69 @@ pub async fn typing_in(core: CoreState<'_>, chat_id: String) -> R<Vec<String>> {
 #[specta::specta]
 pub async fn set_avatar(core: CoreState<'_>, avatar: Option<String>) -> R<Profile> {
     Ok(core.set_avatar(avatar)?)
+}
+
+// Messages: edits, reactions, forwarding, files, previews ------------------------------
+
+#[tauri::command]
+#[specta::specta]
+pub async fn edit_message(core: CoreState<'_>, message_id: String, body: String, mentions: Vec<String>) -> R<Message> {
+    Ok(core.edit_message(&message_id, &body, mentions)?)
+}
+
+/// Adds (`on`) or removes your reaction.
+#[tauri::command]
+#[specta::specta]
+pub async fn react(core: CoreState<'_>, message_id: String, emoji: String, on: bool) -> R<()> {
+    Ok(core.react(&message_id, &emoji, on)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn forward_message(core: CoreState<'_>, message_id: String, to_chat: String) -> R<Message> {
+    Ok(core.forward_message(&message_id, &to_chat)?)
+}
+
+/// Fetches a preview of a link (from this device only). None if the page
+/// has nothing to show.
+#[tauri::command]
+#[specta::specta]
+pub async fn link_preview(url: String) -> R<Option<LinkPreview>> {
+    match selfchat_core::preview::link_preview(&url).await {
+        Ok(p) if p.title.is_some() || p.image.is_some() || p.video.is_some() => Ok(Some(p)),
+        Ok(_) => Ok(None),
+        Err(e) => {
+            tracing::debug!(error = %e, "no link preview");
+            Ok(None)
+        }
+    }
+}
+
+/// Attaches a (shrunk) preview to one of your messages.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_embed(core: CoreState<'_>, message_id: String, embed: EmbedInfo) -> R<()> {
+    Ok(core.set_embed(&message_id, embed)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_attachment(core: CoreState<'_>, message_id: String, attachment_id: String, path: String) -> R<()> {
+    Ok(core.save_attachment(&message_id, &attachment_id, &PathBuf::from(path))?)
+}
+
+/// Downloads a large file that doesn't download by itself.
+#[tauri::command]
+#[specta::specta]
+pub async fn download_attachment(core: CoreState<'_>, attachment_id: String) -> R<()> {
+    core.download_attachment(&attachment_id);
+    Ok(())
+}
+
+/// Takes someone off your friends list; your chats with them stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_friend(core: CoreState<'_>, identity: String) -> R<Vec<Contact>> {
+    core.remove_friend(&identity)?;
+    Ok(core.contacts()?)
 }

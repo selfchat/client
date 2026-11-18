@@ -111,9 +111,9 @@ async listMessages(chatId: string, before: number | null, limit: number) : Promi
     else return { status: "error", error: e  as any };
 }
 },
-async sendMessage(chatId: string, body: string) : Promise<Result<Message, CommandError>> {
+async sendMessage(chatId: string, body: string, options: SendOptions) : Promise<Result<Message, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("send_message", { chatId, body }) };
+    return { status: "ok", data: await TAURI_INVOKE("send_message", { chatId, body, options }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -321,6 +321,86 @@ async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> 
     else return { status: "error", error: e  as any };
 }
 },
+async editMessage(messageId: string, body: string, mentions: string[]) : Promise<Result<Message, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("edit_message", { messageId, body, mentions }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds (`on`) or removes your reaction.
+ */
+async react(messageId: string, emoji: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("react", { messageId, emoji, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async forwardMessage(messageId: string, toChat: string) : Promise<Result<Message, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("forward_message", { messageId, toChat }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Fetches a preview of a link (from this device only). None if the page
+ * has nothing to show.
+ */
+async linkPreview(url: string) : Promise<Result<LinkPreview | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_preview", { url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Attaches a (shrunk) preview to one of your messages.
+ */
+async setEmbed(messageId: string, embed: EmbedInfo) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_embed", { messageId, embed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveAttachment(messageId: string, attachmentId: string, path: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_attachment", { messageId, attachmentId, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Downloads a large file that doesn't download by itself.
+ */
+async downloadAttachment(attachmentId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_attachment", { attachmentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Takes someone off your friends list; your chats with them stay.
+ */
+async removeFriend(identity: string) : Promise<Result<Contact[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_friend", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Names of the friends typing in a chat right now.
  */
@@ -345,6 +425,18 @@ async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
 /** user-defined types **/
 
 export type AppState = { profile: Profile | null; settings: Settings }
+/**
+ * A file sent with a message.
+ */
+export type AttachmentInfo = { id: string; name: string; mime: string; size: number; width: number | null; height: number | null; 
+/**
+ * On this device and ready to show.
+ */
+ready: boolean; 
+/**
+ * Being fetched from the sender.
+ */
+fetching: boolean }
 export type ChatKind = "direct" | "group"
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
@@ -404,7 +496,7 @@ export type CoreEvent =
 /**
  * A new message from someone else, for a notification.
  */
-{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string } | 
+{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean } | 
 /**
  * Your profile changed on another of your devices.
  */
@@ -430,6 +522,14 @@ id: string; name: string;
  */
 thisDevice: boolean; addedAt: number; lastSeen: number | null; online: boolean }
 /**
+ * A link preview under a message.
+ */
+export type EmbedInfo = { url: string; title: string | null; description: string | null; site: string | null; image: string | null; isImage: boolean; 
+/**
+ * e.g. `youtube:dQw4w9WgXcQ`.
+ */
+video: string | null }
+/**
  * Your friend link in two forms.
  */
 export type FriendLinks = { 
@@ -442,6 +542,19 @@ short: string;
  * second. For copying and the QR code.
  */
 full: string }
+/**
+ * What a link points to, before the picture is shrunk.
+ */
+export type LinkPreview = { url: string; title: string | null; description: string | null; site: string | null; 
+/**
+ * The page's picture (or the picture the link points to), as a data
+ * URL, full size.
+ */
+image: string | null; isImage: boolean; 
+/**
+ * e.g. `youtube:dQw4w9WgXcQ`.
+ */
+video: string | null }
 /**
  * Where linking this device is up to.
  */
@@ -458,7 +571,19 @@ code: string | null;
  * Why it failed.
  */
 message: string | null }
-export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus }
+export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus; 
+/**
+ * The message this one replies to.
+ */
+replyTo: ReplyPreview | null; 
+/**
+ * Identities @-mentioned in `body`.
+ */
+mentions: string[]; attachments: AttachmentInfo[]; embed: EmbedInfo | null; forwarded: boolean; 
+/**
+ * When the author last changed it.
+ */
+editedAt: number | null; reactions: ReactionInfo[] }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's personal node.
@@ -497,6 +622,14 @@ outbox: number;
 tailscale?: boolean }
 export type NewAccount = { profile: Profile; words: string[] }
 /**
+ * A file to send: a path on this device, or bytes (pasted pictures).
+ */
+export type OutgoingFile = { path: string | null; 
+/**
+ * Base64, when there's no path.
+ */
+data: string | null; name: string | null; mime: string | null; width: number | null; height: number | null }
+/**
  * One of your personal nodes.
  */
 export type PersonalNode = { 
@@ -521,6 +654,34 @@ export type Profile = { identityId: string; name: string; color: string; recover
  * Your profile picture, a `data:image/...` URL.
  */
 avatar?: string | null }
+/**
+ * One emoji's reactions on a message.
+ */
+export type ReactionInfo = { emoji: string; count: number; 
+/**
+ * You reacted with it.
+ */
+mine: boolean; 
+/**
+ * Who reacted, oldest first.
+ */
+people: string[] }
+/**
+ * The message a reply points to, as shown above the reply.
+ */
+export type ReplyPreview = { id: string; 
+/**
+ * None when the original isn't on this device.
+ */
+authorId: string | null; 
+/**
+ * The start of its text, or a file's name.
+ */
+snippet: string }
+/**
+ * Options for sending a message.
+ */
+export type SendOptions = { replyTo: string | null; mentions: string[]; files: OutgoingFile[] }
 export type Settings = { theme: Theme; 
 /**
  * "Use this PC as my personal node".

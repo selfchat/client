@@ -88,7 +88,7 @@ impl Core {
 
     /// Encrypts an application message for the chat's active group and
     /// queues it for every other device. False if encryption isn't set up.
-    fn send_app(&self, s: &Session, chat_id: &str, msg: &AppMessage, message_id: Option<&str>) -> Result<bool> {
+    pub(crate) fn send_app(&self, s: &Session, chat_id: &str, msg: &AppMessage, message_id: Option<&str>) -> Result<bool> {
         let Some(group) = s.store.active_group(chat_id)? else {
             return Ok(false);
         };
@@ -106,7 +106,7 @@ impl Core {
     /// to be set up.
     pub(crate) fn flush_unqueued(&self, s: &Session, chat_id: &str) -> Result<()> {
         for m in s.store.unqueued(chat_id, &s.me())? {
-            let msg = AppMessage::Text { id: m.id.clone(), body: m.body.clone(), sent_at: m.sent_at };
+            let msg = Self::text_of(&m);
             if !self.send_app(s, chat_id, &msg, Some(&m.id))? {
                 break;
             }
@@ -673,6 +673,7 @@ impl Core {
                 }
                 Request::Welcome { welcome, chat, .. } => self.handle_welcome(s, &from, &welcome, chat),
                 Request::Mls { group, message, .. } => self.handle_mls(s, &group, &message),
+                Request::Blob { id, offset, .. } => Ok((self.blob_chunk(s, &from.identity, &id, offset)?, vec![])),
                 Request::Typing { chat, typing, .. } => {
                     if from.identity != s.me() && s.store.chat_members(&chat)?.contains(&from.identity) {
                         self.set_typing_from(&chat, &from.identity, typing);
@@ -888,10 +889,13 @@ impl Core {
         let me = s.me();
         let msg: AppMessage = serde_json::from_slice(data).map_err(|_| Error::Protocol("unreadable message".into()))?;
         match msg {
-            AppMessage::Text { id, body, sent_at } => {
+            AppMessage::Text { id, body, sent_at, reply_to, mentions, attachments, forwarded } => {
                 if id.len() > 64 {
                     return Ok(());
                 }
+                let (reply_to, mentions, attachments) =
+                    Self::incoming_extras(s, chat_id, reply_to, mentions, attachments)?;
+                let mentions_me = mentions.contains(&me);
                 let row = MessageRow {
                     id,
                     chat_id: chat_id.to_owned(),
@@ -899,6 +903,12 @@ impl Core {
                     body: body.chars().take(MAX_MESSAGE_CHARS).collect(),
                     sent_at,
                     status: "delivered".into(),
+                    reply_to,
+                    mentions,
+                    attachments,
+                    forwarded,
+                    author_device: Some(sender.device.clone()),
+                    ..Default::default()
                 };
                 let body = row.body.clone();
                 if sender.identity != me {
@@ -917,10 +927,33 @@ impl Core {
                             .find(|c| c.id == chat_id)
                             .and_then(|c| c.title)
                             .unwrap_or_else(|| author.clone());
-                        events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body });
+                        let body = if body.trim().is_empty() {
+                            row.attachments.first().map(|a| format!("Sent {}", a.name)).unwrap_or_default()
+                        } else {
+                            body
+                        };
+                        events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me });
+                        self.wake();
                     }
                 }
             }
+            AppMessage::Edit { id, body, edited_at, mentions } => {
+                if Self::apply_edit(s, chat_id, &sender.identity, &id, &body, mentions, edited_at)? {
+                    events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+                    events.push(CoreEvent::Chats);
+                }
+            }
+            AppMessage::React { id, emoji, on } => {
+                if self.apply_react(s, chat_id, &sender.identity, &id, &emoji, on)? {
+                    events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+                }
+            }
+            AppMessage::Embed { id, embed } => {
+                if self.apply_embed(s, chat_id, &sender.identity, &id, embed)? {
+                    events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+                }
+            }
+            AppMessage::Unknown => {}
             AppMessage::Read { up_to } => {
                 if sender.identity == me {
                     // Read on another of your devices: read here too.

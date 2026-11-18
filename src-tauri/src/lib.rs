@@ -61,6 +61,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_mailbox,
             set_typing,
             set_avatar,
+            edit_message,
+            react,
+            forward_message,
+            link_preview,
+            set_embed,
+            save_attachment,
+            download_attachment,
+            remove_friend,
             typing_in,
         ])
         .typ::<CoreEvent>()
@@ -101,6 +109,45 @@ pub async fn ensure_network(app: &AppHandle) {
     tauri::async_runtime::spawn(async move { mailbox::sync(&app).await });
 }
 
+fn attachment_response(core: &Core, request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let fail = |code: StatusCode| Response::builder().status(code).body(Vec::new()).expect("response");
+    let mut parts = request.uri().path().trim_start_matches('/').split('/');
+    let (Some(message), Some(file)) = (parts.next(), parts.next()) else { return fail(StatusCode::NOT_FOUND) };
+    let Ok((_, mime, bytes)) = core.attachment_bytes(message, file) else { return fail(StatusCode::NOT_FOUND) };
+    // Never let a file be read as a page of this app.
+    let mime = if mime.starts_with("text/html") || mime.contains("xml") || mime.contains("javascript") {
+        "application/octet-stream".to_owned()
+    } else {
+        mime
+    };
+    let total = bytes.len();
+    let range = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|r| r.strip_prefix("bytes="))
+        .and_then(|r| r.split_once('-'))
+        .and_then(|(a, b)| {
+            let start: usize = a.parse().ok()?;
+            let end: usize = if b.is_empty() { total.saturating_sub(1) } else { b.parse().ok()? };
+            (start <= end && end < total).then_some((start, end))
+        });
+    let builder = Response::builder()
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header("X-Content-Type-Options", "nosniff")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    match range {
+        Some((start, end)) => builder
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"))
+            .body(bytes[start..=end].to_vec())
+            .expect("response"),
+        None => builder.status(StatusCode::OK).body(bytes).expect("response"),
+    }
+}
+
 /// Lets two copies run on one computer for testing:
 /// `SELFCHAT_PROFILE=thando pnpm dev` keeps a separate account and data.
 fn profile_suffix() -> String {
@@ -132,6 +179,12 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(builder.invoke_handler())
+        // Files in messages, decrypted on the fly: attachment://localhost/<message>/<file>
+        // (http://attachment.localhost/... on Windows). Supports ranges, so videos can seek.
+        .register_asynchronous_uri_scheme_protocol("attachment", |ctx, request, responder| {
+            let core = ctx.app_handle().state::<Arc<Core>>().inner().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(attachment_response(&core, &request)));
+        })
         .manage(NetState::default())
         .manage(LinkSession::default())
         .setup(move |app| {

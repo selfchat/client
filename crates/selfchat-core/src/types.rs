@@ -132,6 +132,125 @@ pub struct Message {
     pub body: String,
     pub sent_at: i64,
     pub status: MessageStatus,
+    /// The message this one replies to.
+    pub reply_to: Option<ReplyPreview>,
+    /// Identities @-mentioned in `body`.
+    pub mentions: Vec<String>,
+    pub attachments: Vec<AttachmentInfo>,
+    pub embed: Option<EmbedInfo>,
+    pub forwarded: bool,
+    /// When the author last changed it.
+    pub edited_at: Option<i64>,
+    pub reactions: Vec<ReactionInfo>,
+}
+
+/// The message a reply points to, as shown above the reply.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplyPreview {
+    pub id: String,
+    /// None when the original isn't on this device.
+    pub author_id: Option<String>,
+    /// The start of its text, or a file's name.
+    pub snippet: String,
+}
+
+/// A file sent with a message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentInfo {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// On this device and ready to show.
+    pub ready: bool,
+    /// Being fetched from the sender.
+    pub fetching: bool,
+}
+
+/// A link preview under a message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct EmbedInfo {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub site: Option<String>,
+    pub image: Option<String>,
+    pub is_image: bool,
+    /// e.g. `youtube:dQw4w9WgXcQ`.
+    pub video: Option<String>,
+}
+
+impl From<selfchat_proto::dm::Embed> for EmbedInfo {
+    fn from(e: selfchat_proto::dm::Embed) -> Self {
+        Self {
+            url: e.url,
+            title: e.title,
+            description: e.description,
+            site: e.site,
+            image: e.image,
+            is_image: e.is_image,
+            video: e.video,
+        }
+    }
+}
+
+impl From<EmbedInfo> for selfchat_proto::dm::Embed {
+    fn from(e: EmbedInfo) -> Self {
+        Self {
+            url: e.url,
+            title: e.title,
+            description: e.description,
+            site: e.site,
+            image: e.image,
+            is_image: e.is_image,
+            video: e.video,
+        }
+    }
+}
+
+/// One emoji's reactions on a message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionInfo {
+    pub emoji: String,
+    pub count: u32,
+    /// You reacted with it.
+    pub mine: bool,
+    /// Who reacted, oldest first.
+    pub people: Vec<String>,
+}
+
+/// Options for sending a message.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct SendOptions {
+    pub reply_to: Option<String>,
+    pub mentions: Vec<String>,
+    pub files: Vec<OutgoingFile>,
+}
+
+/// A file to send: a path on this device, or bytes (pasted pictures).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingFile {
+    pub path: Option<String>,
+    /// Base64, when there's no path.
+    pub data: Option<String>,
+    pub name: Option<String>,
+    pub mime: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -251,7 +370,7 @@ pub enum CoreEvent {
     Network,
     /// A new message from someone else, for a notification.
     #[serde(rename_all = "camelCase")]
-    Incoming { chat_id: String, chat_title: String, author: String, body: String },
+    Incoming { chat_id: String, chat_title: String, author: String, body: String, mentions_me: bool },
     /// Your profile changed on another of your devices.
     Profile,
     /// Someone started or stopped typing in a chat.
