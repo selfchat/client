@@ -46,6 +46,15 @@ export const tauriApi: CoreApi = {
     await un(commands.setIdle(idle));
   },
   connectionCheck: () => un(commands.connectionCheck()),
+  startLink: () => un(commands.startLink()),
+  linkStatus: () => un(commands.linkStatus()),
+  cancelLink: async () => {
+    await un(commands.cancelLink());
+  },
+  linkDevice: (code) => un(commands.linkDevice(code)),
+  listDevices: () => un(commands.listDevices()),
+  removeDevice: (id) => un(commands.removeDevice(id)),
+  setMailbox: (on) => un(commands.setMailbox(on)),
 
   onEvent(cb) {
     const unlisten = listen<CoreEvent>("core", (e) => cb(e.payload));

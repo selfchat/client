@@ -12,6 +12,7 @@
 
 pub mod backup;
 pub mod crypto;
+mod devices;
 pub mod error;
 mod messaging;
 pub mod mls;
@@ -33,6 +34,7 @@ use identity::{safety_code, DeviceCert, DeviceKey, Identity, IdentityId, Recover
 use secrets::SecretStore;
 use store::{ContactRow, MessageRow, Store};
 pub use types::*;
+pub use devices::{this_device_name, LinkSetup};
 
 const DB_FILE: &str = "selfchat.db";
 const MAX_MESSAGE_CHARS: usize = 16_000;
@@ -242,7 +244,12 @@ impl Core {
     /// Starts a fresh device session for `words`, replacing any local data
     /// that has no profile yet.
     fn start_session(&self, words: RecoveryWords) -> Result<Session> {
-        let device = DeviceKey::generate();
+        self.start_session_with(words, DeviceKey::generate())
+    }
+
+    /// Like [`Self::start_session`], with a given device key (a linked
+    /// device keeps the key it used for the link).
+    fn start_session_with(&self, words: RecoveryWords, device: DeviceKey) -> Result<Session> {
         let db_key = crypto::random_key();
         let db_path = self.data_dir.join(DB_FILE);
         for ext in ["", "-wal", "-shm"] {
@@ -745,6 +752,17 @@ impl Core {
                 reach,
                 find,
                 CheckItem {
+                    id: "tailscale".into(),
+                    label: "Tailscale".into(),
+                    state: if net.tailscale { CheckState::Ok } else { CheckState::NotYet },
+                    detail: if net.tailscale {
+                        "Found. Your devices on it connect directly, wherever they are.".into()
+                    } else {
+                        "Not in use. Optional: with Tailscale, your devices connect directly from anywhere.".into()
+                    },
+                    fix: None,
+                },
+                CheckItem {
                     id: "calls".into(),
                     label: "Calls work".into(),
                     state: CheckState::NotYet,
@@ -755,30 +773,30 @@ impl Core {
                     let online = node.last_seen.is_some_and(|t| now_ms() - t < 2 * 60 * 1000);
                     CheckItem {
                         id: "node".into(),
-                        label: "Personal node is online".into(),
+                        label: "Mailbox is online".into(),
                         state: if online { CheckState::Ok } else { CheckState::Warning },
                         detail: if online {
                             "It holds your messages while you're away and collects them for you.".into()
                         } else {
-                            "Your personal node hasn't answered recently. Check it's switched on.".into()
+                            "Your mailbox hasn't answered recently. Check it's switched on.".into()
                         },
                         fix: None,
                     }
                 } else if settings.personal_node {
                     CheckItem {
                         id: "node".into(),
-                        label: "Personal node is online".into(),
-                        state: CheckState::NotYet,
-                        detail: "Running a personal node on this PC arrives in a later update.".into(),
+                        label: "Mailbox is online".into(),
+                        state: CheckState::Warning,
+                        detail: "The built-in mailbox is starting.".into(),
                         fix: None,
                     }
                 } else {
                     CheckItem {
                         id: "node".into(),
-                        label: "Personal node".into(),
+                        label: "Mailbox".into(),
                         state: CheckState::Warning,
                         detail: "Without one, messages wait until you and your friend are both online.".into(),
-                        fix: Some("Set one up".into()),
+                        fix: Some("Turn one on".into()),
                     }
                 },
             ])

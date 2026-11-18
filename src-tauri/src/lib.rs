@@ -2,10 +2,11 @@
 //! everything sensitive runs here, in Rust.
 
 mod commands;
+mod mailbox;
 
 use std::sync::Arc;
 
-use selfchat_core::net::{Net, NetConfig};
+use selfchat_core::net::{LinkListener, Net, NetConfig};
 use selfchat_core::{secrets::KeyringSecrets, Core, CoreEvent};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
@@ -13,6 +14,10 @@ use tokio::sync::Mutex;
 /// The running network layer, once there is an account.
 #[derive(Default)]
 pub struct NetState(pub Mutex<Option<Arc<Net>>>);
+
+/// On a new device: waiting for another device to send the account.
+#[derive(Default)]
+pub struct LinkSession(pub Mutex<Option<LinkListener>>);
 
 /// Builds the command list. Also used by `export_bindings` to write the
 /// TypeScript types the UI imports.
@@ -47,6 +52,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_idle,
             connection_check,
             export_backup,
+            start_link,
+            link_status,
+            cancel_link,
+            link_device,
+            list_devices,
+            remove_device,
+            set_mailbox,
         ])
         .typ::<CoreEvent>()
 }
@@ -68,15 +80,22 @@ pub async fn ensure_network(app: &AppHandle) {
     if !core.has_account() {
         return;
     }
-    let state = app.state::<NetState>();
-    let mut net = state.0.lock().await;
-    if net.is_some() {
-        return;
+    {
+        let state = app.state::<NetState>();
+        let mut net = state.0.lock().await;
+        if net.is_some() {
+            return;
+        }
+        match Net::start(core, NetConfig::default()).await {
+            Ok(n) => *net = Some(n),
+            Err(e) => {
+                tracing::error!(error = %e, "couldn't start networking");
+                return;
+            }
+        }
     }
-    match Net::start(core, NetConfig::default()).await {
-        Ok(n) => *net = Some(n),
-        Err(e) => tracing::error!(error = %e, "couldn't start networking"),
-    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { mailbox::sync(&app).await });
 }
 
 /// Lets two copies run on one computer for testing:
@@ -111,6 +130,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(builder.invoke_handler())
         .manage(NetState::default())
+        .manage(LinkSession::default())
         .setup(move |app| {
             builder.mount_events(app);
             let data_dir = app.path().app_data_dir()?;
@@ -121,6 +141,7 @@ pub fn run() {
             } else {
                 (format!("device{profile}"), format!("data{profile}"))
             };
+            app.manage(mailbox::Mailbox::new(data_dir.join(format!("{folder}-mailbox"))));
             let core = Arc::new(Core::open(data_dir.join(folder), Box::new(KeyringSecrets::new("selfchat", user)))?);
             let handle = app.handle().clone();
             core.set_event_sink(move |event| {

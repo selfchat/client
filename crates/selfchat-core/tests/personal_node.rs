@@ -63,7 +63,7 @@ async fn messages_wait_on_the_personal_node() {
     net_thando.shutdown().await;
     let chat = adam.add_friend(&thando_link).unwrap();
     let thando_id = chat.members[0].identity_id.clone();
-    adam.set_contact_nodes(&thando_id, &[node_id.clone()]).unwrap();
+    adam.set_contact_nodes(&thando_id, std::slice::from_ref(&node_id)).unwrap();
     net_adam.wake();
 
     // The chat starts from a key package Thando left on his node, and the

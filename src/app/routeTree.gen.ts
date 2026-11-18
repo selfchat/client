@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as LinkRouteImport } from './routes/link'
 import { Route as RestoreRouteImport } from './routes/restore'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
@@ -20,6 +21,11 @@ import { Route as AppDirectChatIdRouteImport } from './routes/_app/direct/$chatI
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LinkRoute = LinkRouteImport.update({
+  id: '/link',
+  path: '/link',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RestoreRoute = RestoreRouteImport.update({
@@ -60,6 +66,7 @@ const AppDirectChatIdRoute = AppDirectChatIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/link': typeof LinkRoute
   '/restore': typeof RestoreRoute
   '/welcome': typeof WelcomeRoute
   '/direct': typeof AppDirectRouteWithChildren
@@ -68,6 +75,7 @@ export interface FileRoutesByFullPath {
   '/direct/': typeof AppDirectIndexRoute
 }
 export interface FileRoutesByTo {
+  '/link': typeof LinkRoute
   '/restore': typeof RestoreRoute
   '/welcome': typeof WelcomeRoute
   '/settings': typeof AppSettingsRoute
@@ -78,6 +86,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
+  '/link': typeof LinkRoute
   '/restore': typeof RestoreRoute
   '/welcome': typeof WelcomeRoute
   '/_app/direct': typeof AppDirectRouteWithChildren
@@ -90,6 +99,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/link'
     | '/restore'
     | '/welcome'
     | '/direct'
@@ -98,10 +108,17 @@ export interface FileRouteTypes {
     | '/direct/'
   fileRoutesByTo: FileRoutesByTo
   to:
-    '/restore' | '/welcome' | '/settings' | '/' | '/direct/$chatId' | '/direct'
+    | '/link'
+    | '/restore'
+    | '/welcome'
+    | '/settings'
+    | '/'
+    | '/direct/$chatId'
+    | '/direct'
   id:
     | '__root__'
     | '/_app'
+    | '/link'
     | '/restore'
     | '/welcome'
     | '/_app/direct'
@@ -113,6 +130,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
+  LinkRoute: typeof LinkRoute
   RestoreRoute: typeof RestoreRoute
   WelcomeRoute: typeof WelcomeRoute
 }
@@ -124,6 +142,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/link': {
+      id: '/link'
+      path: '/link'
+      fullPath: '/link'
+      preLoaderRoute: typeof LinkRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/restore': {
@@ -208,6 +233,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  LinkRoute: LinkRoute,
   RestoreRoute: RestoreRoute,
   WelcomeRoute: WelcomeRoute,
 }
