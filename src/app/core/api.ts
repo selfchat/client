@@ -85,6 +85,10 @@ export interface CoreApi {
   removeDevice(id: string): Promise<DeviceInfo[]>;
   /** Turns the built-in mailbox on or off. */
   setMailbox(on: boolean): Promise<Settings>;
+  /** Tells the chat you're typing, or stopped. */
+  setTyping(chatId: string, typing: boolean): Promise<void>;
+  /** Names of the friends typing in a chat right now. */
+  typingIn(chatId: string): Promise<string[]>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
   /** Asks where to save, then writes the words. False if cancelled. */

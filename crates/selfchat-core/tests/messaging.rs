@@ -200,3 +200,30 @@ async fn status_reaches_friends() {
     thando.core.set_status(UserStatus::DoNotDisturb, Some(selfchat_core::now_ms() - 1)).unwrap();
     assert_eq!(thando.core.my_presence(), Presence::Online);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn typing_shows_and_clears() {
+    let lookup = MemoryLookup::new();
+    let mut adam = Device::new("Adam");
+    let mut thando = Device::new("Thando");
+    adam.go_online(&lookup).await;
+    thando.go_online(&lookup).await;
+    let id = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap().id;
+    adam.core.send_message(&id, "hi").unwrap();
+    eventually("Thando gets it", || thando.bodies(&id).len() == 1).await;
+
+    let net = adam.net.clone().unwrap();
+    net.send_typing(&id, true);
+    eventually("Thando sees Adam typing", || thando.core.typing_in(&id).unwrap() == vec!["Adam"]).await;
+    net.send_typing(&id, false);
+    eventually("and stop", || thando.core.typing_in(&id).unwrap().is_empty()).await;
+
+    // A message clears it too.
+    net.send_typing(&id, true);
+    eventually("typing again", || !thando.core.typing_in(&id).unwrap().is_empty()).await;
+    adam.core.send_message(&id, "done").unwrap();
+    eventually("cleared by the message", || {
+        thando.bodies(&id).len() == 2 && thando.core.typing_in(&id).unwrap().is_empty()
+    })
+    .await;
+}

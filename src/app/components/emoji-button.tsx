@@ -1,0 +1,95 @@
+import { useEffect, useRef, useState } from "react";
+import { EmojiPicker } from "frimousse";
+import { Smile } from "lucide-react";
+import { cn } from "@selfchat/ui";
+
+/**
+ * The smiley in the chat bar. Opens a searchable emoji picker above it.
+ * The emoji list ships with the app (see vite.config.ts), so it works
+ * offline.
+ */
+export function EmojiButton({ onPick }: { onPick: (emoji: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={box} className="relative">
+      <button
+        type="button"
+        aria-label="Emoji"
+        title="Emoji"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg",
+          open && "bg-hover text-fg",
+        )}
+      >
+        <Smile className="size-4" />
+      </button>
+      {open && (
+        <div className="absolute right-0 bottom-full z-40 mb-2 overflow-hidden rounded-[14px] border border-line bg-surface shadow-pane">
+          <EmojiPicker.Root
+            emojibaseUrl="/emojibase"
+            columns={9}
+            onEmojiSelect={({ emoji }) => onPick(emoji)}
+            className="isolate flex h-[340px] w-[324px] flex-col"
+          >
+            <EmojiPicker.Search
+              autoFocus
+              placeholder="Search emoji"
+              className="z-10 mx-2 mt-2 h-8 appearance-none rounded-lg border border-line bg-surface-2 px-2.5 text-[13px] text-fg outline-none placeholder:text-faint focus:border-line-strong"
+            />
+            <EmojiPicker.Viewport className="relative flex-1 outline-hidden">
+              <EmojiPicker.Loading className="absolute inset-0 flex items-center justify-center text-[13px] text-faint">
+                Loading…
+              </EmojiPicker.Loading>
+              <EmojiPicker.Empty className="absolute inset-0 flex items-center justify-center text-[13px] text-faint">
+                No emoji found.
+              </EmojiPicker.Empty>
+              <EmojiPicker.List
+                className="pb-1.5 select-none"
+                components={{
+                  CategoryHeader: ({ category, ...props }) => (
+                    <div className="bg-surface px-3 pt-3 pb-1.5 text-[11.5px] font-medium text-faint" {...props}>
+                      {category.label}
+                    </div>
+                  ),
+                  Row: ({ children, ...props }) => (
+                    <div className="scroll-my-1.5 px-1.5" {...props}>
+                      {children}
+                    </div>
+                  ),
+                  Emoji: ({ emoji, ...props }) => (
+                    <button
+                      className="flex size-8 items-center justify-center rounded-md text-[20px] data-[active]:bg-hover"
+                      {...props}
+                    >
+                      {emoji.emoji}
+                    </button>
+                  ),
+                }}
+              />
+            </EmojiPicker.Viewport>
+          </EmojiPicker.Root>
+        </div>
+      )}
+    </div>
+  );
+}

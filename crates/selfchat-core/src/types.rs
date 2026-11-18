@@ -240,6 +240,9 @@ pub enum CoreEvent {
     Incoming { chat_id: String, chat_title: String, author: String, body: String },
     /// Your profile changed on another of your devices.
     Profile,
+    /// Someone started or stopped typing in a chat.
+    #[serde(rename_all = "camelCase")]
+    Typing { chat_id: String },
     /// Your devices changed (one linked, removed or seen).
     Devices,
 }

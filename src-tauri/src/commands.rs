@@ -341,3 +341,22 @@ pub async fn set_mailbox(app: AppHandle, on: bool) -> R<Settings> {
     mailbox::sync(&app).await;
     Ok(settings)
 }
+
+// Typing --------------------------------------------------------------------------
+
+/// Tells the chat you're typing, or stopped. Best effort: never queued.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_typing(app: AppHandle, chat_id: String, typing: bool) -> R<()> {
+    if let Some(net) = app.state::<NetState>().0.lock().await.clone() {
+        net.send_typing(&chat_id, typing);
+    }
+    Ok(())
+}
+
+/// Names of the friends typing in a chat right now.
+#[tauri::command]
+#[specta::specta]
+pub async fn typing_in(core: CoreState<'_>, chat_id: String) -> R<Vec<String>> {
+    Ok(core.typing_in(&chat_id)?)
+}

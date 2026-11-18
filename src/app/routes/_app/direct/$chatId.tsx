@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { File, Lock, LogOut, PanelRight, Pencil, Phone, Pin, ShieldCheck, UserMinus, UserPlus, Video } from "lucide-react";
-import { Avatar, Button, Composer, Input, MessageItem, Pane, PaneHeader, Spinner } from "@selfchat/ui";
-import { errorMessage, type ChatSummary, type Contact, type Message } from "../../../core/api";
+import { Avatar, Button, Composer, Input, MessageItem, Pane, PaneHeader, Spinner, TypingLine } from "@selfchat/ui";
+import { EmojiButton } from "../../../components/emoji-button";
+import { api, errorMessage, type ChatSummary, type Contact, type Message } from "../../../core/api";
 import {
   useAppState,
   useChats,
@@ -12,6 +13,7 @@ import {
   useRemoveFromGroup,
   useRenameGroup,
   useSendMessage,
+  useTyping,
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { clockTime, dayLabel, isSameDay, longDate } from "../../../lib/format";
@@ -52,6 +54,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const messages = useMessages(chat.id);
   const send = useSendMessage(chat.id);
   const markRead = useMarkRead();
+  const typing = useTyping(chat.id).data ?? [];
   const toggleInspector = useUi((s) => s.toggleInspector);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -116,6 +119,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         {messages.data && profile && <MessageList messages={messages.data} me={profile} chat={chat} />}
       </div>
 
+      <TypingLine names={typing} />
       {chat.left ? (
         <div className="m-4 flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-muted">
           <LogOut className="size-4" /> You were removed from this group. You can still read what was said.
@@ -125,6 +129,8 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           ref={composer}
           placeholder={`Message ${name}`}
           onSend={(body) => send.mutate(body)}
+          onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
+          tools={(insert) => <EmojiButton onPick={insert} />}
           footer={
             send.error ? (
               <span className="text-danger">{errorMessage(send.error)}</span>
