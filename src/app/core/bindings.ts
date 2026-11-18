@@ -71,7 +71,7 @@ async updateSettings(settings: Settings) : Promise<Result<Settings, CommandError
     else return { status: "error", error: e  as any };
 }
 },
-async friendLink() : Promise<Result<string, CommandError>> {
+async friendLink() : Promise<Result<FriendLinks, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("friend_link") };
 } catch (e) {
@@ -244,6 +244,19 @@ export type CoreEvent =
  * Network status changed.
  */
 { kind: "network" }
+/**
+ * Your friend link in two forms.
+ */
+export type FriendLinks = { 
+/**
+ * Just your identity key: short enough to read.
+ */
+short: string; 
+/**
+ * The same, plus hints so a friend's first message arrives in about a
+ * second. For copying and the QR code.
+ */
+full: string }
 export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus }
 export type MessageStatus = 
 /**

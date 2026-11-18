@@ -38,6 +38,8 @@ const DB_FILE: &str = "selfchat.db";
 const MAX_MESSAGE_CHARS: usize = 16_000;
 const MAX_NAME_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 80;
+/// What a friend is called until their name arrives.
+const NEW_FRIEND: &str = "New friend";
 
 /// Avatar colours, picked for contacts from their key so every app agrees.
 pub const AVATAR_COLORS: &[&str] = &[
@@ -97,6 +99,8 @@ pub struct Core {
     relay_url: Mutex<Option<String>>,
     /// (device, relay URL) hints from friend links, for the network layer.
     hints: Mutex<Vec<(String, String)>>,
+    /// Friends whose devices to look up on the DHT right away.
+    lookups: Mutex<Vec<String>>,
 }
 
 pub fn now_ms() -> i64 {
@@ -153,6 +157,7 @@ impl Core {
             network: Mutex::new(NetworkStatus::default()),
             relay_url: Mutex::new(None),
             hints: Mutex::new(Vec::new()),
+            lookups: Mutex::new(Vec::new()),
         };
         if let Some(raw) = core.secrets.get()? {
             let s: DeviceSecrets = serde_json::from_str(&raw)?;
@@ -411,11 +416,16 @@ impl Core {
 
     // Friends ---------------------------------------------------------------
 
-    pub fn friend_link(&self) -> Result<String> {
+    /// Your friend link: the short form to show, and the same link with
+    /// connection hints to copy or put in the QR code.
+    pub fn friend_link(&self) -> Result<FriendLinks> {
         let relay = self.relay_url.lock().unwrap_or_else(|p| p.into_inner()).clone();
         self.with(|s| {
-            let p = s.profile()?;
-            Ok(friend_link::encode_with_relay(&s.identity, &s.device, &p.name, now_ms(), relay.as_deref()))
+            let id = s.identity.id();
+            Ok(FriendLinks {
+                short: friend_link::encode_short(&id),
+                full: friend_link::encode_hinted(&id, &s.device.public(), relay.as_deref()),
+            })
         })
     }
 
@@ -426,6 +436,11 @@ impl Core {
     /// Relay hints from friend links added since the last call.
     pub(crate) fn take_hints(&self) -> Vec<(String, String)> {
         std::mem::take(&mut *self.hints.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Friends to look up on the DHT now, added since the last call.
+    pub(crate) fn take_lookups(&self) -> Vec<String> {
+        std::mem::take(&mut *self.lookups.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
     /// Adds a friend from their link and opens the DM with them. Encryption
@@ -439,21 +454,28 @@ impl Core {
                 return Err(Error::OwnFriendLink);
             }
             let now = now_ms();
+            // Short links have no name: it arrives, authenticated, when the
+            // chat is set up.
             let mut row = s.store.contact(&them)?.unwrap_or(ContactRow {
                 identity_id: them.clone(),
-                name: link.name.clone(),
+                name: link.name.as_deref().map(clean_name).unwrap_or_else(|| NEW_FRIEND.into()),
                 color: color_for(&link.identity),
                 devices: Vec::new(),
                 added_at: now,
             });
-            row.name = link.name.clone();
-            let dev = link.device.encode();
-            if !row.devices.contains(&dev) {
-                row.devices.push(dev.clone());
+            if let Some(name) = &link.name {
+                row.name = clean_name(name);
             }
-            if let Some(relay) = &link.relay {
-                self.hints.lock().unwrap_or_else(|p| p.into_inner()).push((dev.clone(), relay.clone()));
+            if let Some(dev) = link.device.map(|d| d.encode()) {
+                if !row.devices.contains(&dev) {
+                    row.devices.push(dev.clone());
+                }
+                if let Some(relay) = &link.relay {
+                    self.hints.lock().unwrap_or_else(|p| p.into_inner()).push((dev, relay.clone()));
+                }
             }
+            // Always look them up: they may have more devices than the link names.
+            self.lookups.lock().unwrap_or_else(|p| p.into_inner()).push(them.clone());
             let chat_id = direct_chat_id(&me, &them);
             s.store.transaction(|st| {
                 st.put_contact(&row)?;
@@ -746,11 +768,13 @@ mod tests {
         a.create_account("Adam", "#c8f542").unwrap();
         b.create_account("Thando", "#42d6f5").unwrap();
 
-        assert!(matches!(a.add_friend(&a.friend_link().unwrap()), Err(Error::OwnFriendLink)));
-        let chat_a = a.add_friend(&b.friend_link().unwrap()).unwrap();
-        let chat_b = b.add_friend(&a.friend_link().unwrap()).unwrap();
+        assert!(matches!(a.add_friend(&a.friend_link().unwrap().short), Err(Error::OwnFriendLink)));
+        let links = b.friend_link().unwrap();
+        assert!(links.short.len() < 60, "short link is short: {}", links.short);
+        let chat_a = a.add_friend(&links.short).unwrap();
+        let chat_b = b.add_friend(&a.friend_link().unwrap().full).unwrap();
         assert_eq!(chat_a.id, chat_b.id, "both sides agree on the DM id");
-        assert_eq!(chat_a.title, "Thando");
+        assert_eq!(chat_a.title, "New friend", "the name comes later, authenticated");
         assert!(!chat_a.ready, "no encryption until Thando's device answers");
         assert_eq!(
             chat_a.members[0].safety_code,
@@ -776,7 +800,7 @@ mod tests {
         let (b, _) = core(dir2.path());
         let acct = a.create_account("Adam", "#c8f542").unwrap();
         b.create_account("Thando", "#42d6f5").unwrap();
-        let chat = a.add_friend(&b.friend_link().unwrap()).unwrap();
+        let chat = a.add_friend(&b.friend_link().unwrap().full).unwrap();
         a.send_message(&chat.id, "remember me").unwrap();
         let file = dir.path().join("my.selfchat-backup");
         a.export_backup(&file).unwrap();

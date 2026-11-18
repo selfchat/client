@@ -76,7 +76,7 @@ async fn two_people_chat_over_iroh() {
     thando.go_online(&lookup).await;
 
     // Adam pastes Thando's link. Thando never adds Adam by hand.
-    let chat = adam.core.add_friend(&thando.core.friend_link().unwrap()).unwrap();
+    let chat = adam.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap();
     let id = chat.id.clone();
     let sent = adam.core.send_message(&id, "hello from Adam").unwrap();
     assert_eq!(sent.status, MessageStatus::Waiting);
@@ -84,6 +84,7 @@ async fn two_people_chat_over_iroh() {
     eventually("Thando gets the message", || thando.bodies(&id) == vec!["hello from Adam"]).await;
     let t_chat = thando.chat(&id).unwrap();
     assert_eq!(t_chat.title, "Adam", "Thando learns Adam's name from the Welcome");
+    eventually("Adam learns Thando's name from his profile", || adam.chat(&id).unwrap().title == "Thando").await;
     assert!(t_chat.ready);
     assert_eq!(t_chat.unread, 1);
 
@@ -123,8 +124,8 @@ async fn both_add_each_other_at_once() {
     let mut b = Device::new("B");
     a.go_online(&lookup).await;
     b.go_online(&lookup).await;
-    let id = a.core.add_friend(&b.core.friend_link().unwrap()).unwrap().id;
-    b.core.add_friend(&a.core.friend_link().unwrap()).unwrap();
+    let id = a.core.add_friend(&b.core.friend_link().unwrap().full).unwrap().id;
+    b.core.add_friend(&a.core.friend_link().unwrap().full).unwrap();
     a.core.send_message(&id, "one").unwrap();
     b.core.send_message(&id, "two").unwrap();
     eventually("both see both messages", || a.bodies(&id).len() == 2 && b.bodies(&id).len() == 2).await;
@@ -143,8 +144,8 @@ async fn group_chat_add_and_remove() {
     for d in [&mut a, &mut b, &mut c] {
         d.go_online(&lookup).await;
     }
-    let b_id = a.core.add_friend(&b.core.friend_link().unwrap()).unwrap().members[0].identity_id.clone();
-    let c_id = a.core.add_friend(&c.core.friend_link().unwrap()).unwrap().members[0].identity_id.clone();
+    let b_id = a.core.add_friend(&b.core.friend_link().unwrap().full).unwrap().members[0].identity_id.clone();
+    let c_id = a.core.add_friend(&c.core.friend_link().unwrap().full).unwrap().members[0].identity_id.clone();
 
     let group = a.core.create_group_chat("Braai club", std::slice::from_ref(&b_id)).unwrap();
     let id = group.id.clone();
