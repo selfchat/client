@@ -103,13 +103,13 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             {group && ` · ${chat.members.length + 1} people`}
           </p>
         </div>
-        <Button variant="ghost" size="icon-sm" aria-label="Voice call" title="Calls arrive in a later update" disabled>
+        <Button variant="ghost" size="icon-sm" aria-label="Voice call" data-tooltip="Voice calls arrive in a later update" data-tooltip-side="bottom" disabled>
           <Phone />
         </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Video call" title="Calls arrive in a later update" disabled>
+        <Button variant="ghost" size="icon-sm" aria-label="Video call" data-tooltip="Video calls arrive in a later update" data-tooltip-side="bottom" disabled>
           <Video />
         </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Show details" title="Show details" onClick={toggleInspector}>
+        <Button variant="ghost" size="icon-sm" aria-label="Show details" data-tooltip="Show details" data-tooltip-side="bottom" onClick={toggleInspector}>
           <PanelRight />
         </Button>
       </PaneHeader>
@@ -278,6 +278,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
               <button
                 type="button"
                 aria-label="Rename group"
+                data-tooltip="Rename group"
                 onClick={() => setEditing(true)}
                 className="rounded-md p-1 text-faint hover:bg-hover hover:text-fg"
               >
@@ -312,7 +313,8 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
                 <button
                   type="button"
                   aria-label={`Remove ${m.name}`}
-                  title={`Remove ${m.name}`}
+                  data-tooltip={`Remove ${m.name}`}
+                  data-tooltip-side="left"
                   onClick={() => remove.mutate({ chatId: chat.id, identity: m.identityId })}
                   className="rounded-md p-1 text-faint opacity-0 group-hover:opacity-100 hover:text-danger"
                 >

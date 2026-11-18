@@ -31,8 +31,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       ref={ref}
       type={type}
       className={cn(
-        "inline-flex shrink-0 cursor-default items-center justify-center whitespace-nowrap transition-colors",
-        "disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
+        "inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap transition-colors",
+        "disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
         variants[variant],
         variant !== "link" && sizes[size],
         className,

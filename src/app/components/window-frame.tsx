@@ -13,15 +13,17 @@ export function WindowControls() {
   const btn = "flex h-full w-11 items-center justify-center text-muted hover:bg-hover hover:text-fg";
   return (
     <div className="-mr-2 flex h-11 items-stretch">
-      <button type="button" aria-label="Minimise window" className={btn} onClick={() => win.minimize()}>
+      <button type="button" aria-label="Minimise window" data-tooltip="Minimise" data-tooltip-side="bottom" className={btn} onClick={() => win.minimize()}>
         <Minus className="size-4" />
       </button>
-      <button type="button" aria-label="Maximise window" className={btn} onClick={() => win.toggleMaximize()}>
+      <button type="button" aria-label="Maximise window" data-tooltip="Maximise" data-tooltip-side="bottom" className={btn} onClick={() => win.toggleMaximize()}>
         <Square className="size-3.5" />
       </button>
       <button
         type="button"
         aria-label="Close window"
+        data-tooltip="Close"
+        data-tooltip-side="bottom"
         className={cn(btn, "hover:bg-danger hover:text-white")}
         onClick={() => win.close()}
       >

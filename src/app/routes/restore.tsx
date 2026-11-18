@@ -91,8 +91,14 @@ function Restore() {
                 if (picked) setFile(picked);
               }}
             />
-            <SourceOption icon={<Smartphone />} title="Another device" detail="Arrives in a later update" disabled />
-            <SourceOption icon={<HardDrive />} title="My personal node" detail="Arrives in a later update" disabled />
+            <SourceOption
+              icon={<Smartphone />}
+              title="Another device"
+              detail="Copy everything from a device you already use, with a code"
+              selected={false}
+              onSelect={() => navigate({ to: "/link" })}
+            />
+            <SourceOption icon={<HardDrive />} title="My mailbox" detail="Arrives in a later update" disabled />
             <SourceOption icon={<Server />} title="My community server" detail="Arrives with spaces" disabled />
             <SourceOption
               title="Just my account"
