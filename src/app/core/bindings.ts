@@ -311,6 +311,17 @@ async setTyping(chatId: string, typing: boolean) : Promise<Result<null, CommandE
 }
 },
 /**
+ * Sets or removes your profile picture (a small `data:image/...` URL).
+ */
+async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_avatar", { avatar }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Names of the friends typing in a chat right now.
  */
 async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
@@ -362,6 +373,10 @@ export type CheckState = "ok" | "warning" | "problem" |
  */
 export type CommandError = { message: string }
 export type Contact = { identityId: string; name: string; color: string; 
+/**
+ * Their profile picture, a `data:image/...` URL.
+ */
+avatar: string | null; 
 /**
  * Compare with the friend in person to check the keys are real.
  */
@@ -501,7 +516,11 @@ online: boolean }
  * What you see next to a friend's name.
  */
 export type Presence = "online" | "away" | "busy" | "offline"
-export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number }
+export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
+/**
+ * Your profile picture, a `data:image/...` URL.
+ */
+avatar?: string | null }
 export type Settings = { theme: Theme; 
 /**
  * "Use this PC as my personal node".

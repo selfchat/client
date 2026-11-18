@@ -124,7 +124,11 @@ impl Core {
     }
 
     pub(crate) fn broadcast_profile(&self, s: &Session, p: &crate::Profile) -> Result<()> {
-        let msg = AppMessage::Profile { name: p.name.clone(), color: p.color.clone() };
+        let msg = AppMessage::Profile {
+            name: p.name.clone(),
+            color: p.color.clone(),
+            avatar: Some(p.avatar.clone().unwrap_or_default()),
+        };
         for chat in s.store.chats()? {
             if s.store.chat_left_at(&chat.id)?.is_none() {
                 self.send_app(s, &chat.id, &msg, None)?;
@@ -745,6 +749,7 @@ impl Core {
                     .unwrap_or_else(|| IdentityId::decode(identity).map(|i| color_for(&i)).unwrap_or_default()),
                 devices: vec![],
                 added_at: now,
+                avatar: None,
             });
             // People describe themselves; trust that over our old copy.
             if let Some(n) = named.filter(|_| *identity == from.identity || from_me) {
@@ -789,7 +794,8 @@ impl Core {
         if take {
             self.flush_unqueued(s, &info.id)?;
             let p = s.profile()?;
-            self.send_app(s, &info.id, &AppMessage::Profile { name: p.name, color: p.color }, None)?;
+            let msg = AppMessage::Profile { name: p.name, color: p.color, avatar: Some(p.avatar.unwrap_or_default()) };
+            self.send_app(s, &info.id, &msg, None)?;
         }
         Ok((Response::Ok, vec![CoreEvent::Chats, CoreEvent::Messages { chat_id: info.id }]))
     }
@@ -841,6 +847,7 @@ impl Core {
                                 color: color_for(&id),
                                 devices: vec![c.device.clone()],
                                 added_at: now_ms(),
+                                avatar: None,
                             })?;
                         }
                     }
@@ -924,16 +931,24 @@ impl Core {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }
-            AppMessage::Profile { name, color } => {
+            AppMessage::Profile { name, color, avatar } => {
+                // Ignore a picture we wouldn't show; "" removes it.
+                let avatar = avatar.filter(|a| a.is_empty() || crate::valid_avatar(a));
                 if sender.identity != me {
-                    s.store.update_contact_profile(&sender.identity, &clean_name(&name), &color)?;
+                    s.store.update_contact_profile(&sender.identity, &clean_name(&name), &color, avatar.as_deref())?;
                     events.push(CoreEvent::Chats);
                 } else if let Some(mut p) = s.store.profile()? {
                     // Changed on another of your devices.
                     let name = clean_name(&name);
-                    if p.name != name || p.color != color {
+                    let pic = match avatar {
+                        Some(a) if a.is_empty() => None,
+                        Some(a) => Some(a),
+                        None => p.avatar.clone(),
+                    };
+                    if p.name != name || p.color != color || p.avatar != pic {
                         p.name = name;
                         p.color = color;
+                        p.avatar = pic;
                         s.store.put_profile(&p)?;
                         events.push(CoreEvent::Profile);
                     }
@@ -957,6 +972,7 @@ impl Core {
                             color: m.color.clone(),
                             devices: vec![],
                             added_at: now_ms(),
+                            avatar: None,
                         })?;
                     }
                 }

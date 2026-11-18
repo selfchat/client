@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
-import { Download, KeyRound, Laptop, Monitor, Moon, RefreshCw, Server, Smartphone, Sun, Users } from "lucide-react";
+import { Camera, Download, KeyRound, Laptop, Monitor, Moon, RefreshCw, Server, Smartphone, Sun, Users } from "lucide-react";
 import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, type DotState } from "@selfchat/ui";
 import { AVATAR_COLORS, api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
 import {
@@ -13,6 +13,7 @@ import {
   usePersonalNodes,
   useRemoveDevice,
   useRemoveNode,
+  useSetAvatar,
   useSetMailbox,
   useRecoveryWords,
   useUpdateProfile,
@@ -20,6 +21,7 @@ import {
 } from "../../core/queries";
 import { useUi } from "../../core/ui-store";
 import { useUpdates } from "../../core/updates";
+import { makeAvatar } from "../../lib/avatar-image";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -120,6 +122,8 @@ function useSetting() {
 function AccountSection() {
   const profile = useAppState().data?.profile;
   const update = useUpdateProfile();
+  const setAvatar = useSetAvatar();
+  const [picError, setPicError] = useState<string | null>(null);
   const [name, setName] = useState(profile?.name ?? "");
   const [details, setDetails] = useState(false);
   useEffect(() => setName(profile?.name ?? ""), [profile?.name]);
@@ -128,8 +132,39 @@ function AccountSection() {
   return (
     <Section id="account" title="Your account" description="No email or phone number. Your account is a key on your devices.">
       <div className="flex items-start gap-5">
-        <Avatar name={name || profile.name} color={profile.color} size="xl" />
+        <div className="flex flex-col items-center gap-1.5">
+          <label className="group relative cursor-pointer" title="Change your picture">
+            <Avatar name={name || profile.name} color={profile.color} src={profile.avatar} size="xl" />
+            <span className="absolute inset-0 flex items-center justify-center rounded-[27px] bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
+              <Camera className="size-5" />
+            </span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="sr-only"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (!file) return;
+                setPicError(null);
+                try {
+                  await setAvatar.mutateAsync(await makeAvatar(file));
+                } catch (err) {
+                  setPicError(errorMessage(err));
+                }
+              }}
+            />
+          </label>
+          {profile.avatar ? (
+            <Button variant="link" className="text-[12px]" onClick={() => setAvatar.mutate(null)}>
+              Remove
+            </Button>
+          ) : (
+            <span className="text-[12px] text-faint">Add a picture</span>
+          )}
+        </div>
         <div className="flex flex-1 flex-col gap-3">
+          {picError && <p className="text-[13px] text-danger">{picError}</p>}
           <form
             className="flex items-end gap-2"
             onSubmit={(e) => {

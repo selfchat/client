@@ -21,23 +21,30 @@ export function Avatar({
   color,
   size = "md",
   status,
+  src,
   className,
 }: {
   name: string;
   color: string;
+  /** A profile picture; initials on the colour when there isn't one. */
+  src?: string | null;
   size?: keyof typeof sizes;
   status?: "online" | "away" | "busy" | "offline";
   className?: string;
 }) {
   return (
     <span className={cn("relative inline-flex shrink-0", className)}>
-      <span
-        aria-hidden
-        className={cn("inline-flex items-center justify-center font-display font-semibold", sizes[size])}
-        style={{ background: color, color: "#141514" }}
-      >
-        {initials(name)}
-      </span>
+      {src ? (
+        <img src={src} alt="" aria-hidden draggable={false} className={cn("object-cover", sizes[size])} />
+      ) : (
+        <span
+          aria-hidden
+          className={cn("inline-flex items-center justify-center font-display font-semibold", sizes[size])}
+          style={{ background: color, color: "#141514" }}
+        >
+          {initials(name)}
+        </span>
+      )}
       {status && (
         <span
           aria-label={status}
@@ -60,7 +67,7 @@ export function GroupAvatar({
   size = "md",
   className,
 }: {
-  people: { name: string; color: string }[];
+  people: { name: string; color: string; avatar?: string | null }[];
   size?: "sm" | "md" | "lg" | "xl";
   className?: string;
 }) {
@@ -69,10 +76,11 @@ export function GroupAvatar({
   const inner = { sm: "xs", md: "sm", lg: "md", xl: "lg" }[size] as keyof typeof sizes;
   return (
     <span className={cn("relative inline-block shrink-0", outer, className)} aria-hidden>
-      <Avatar name={a.name} color={a.color} size={inner} className="absolute top-0 left-0" />
+      <Avatar name={a.name} color={a.color} src={a.avatar} size={inner} className="absolute top-0 left-0" />
       <Avatar
         name={b.name}
         color={b.color}
+        src={b.avatar}
         size={inner}
         className="absolute right-0 bottom-0 rounded-[10px] ring-2 ring-pane"
       />

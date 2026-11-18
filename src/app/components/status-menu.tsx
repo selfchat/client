@@ -186,7 +186,7 @@ export function MeCard() {
         className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-hover"
       >
         <span className="relative">
-          <Avatar name={state.profile.name} color={state.profile.color} size="sm" />
+          <Avatar name={state.profile.name} color={state.profile.color} src={state.profile.avatar} size="sm" />
           <span className="absolute -right-1 -bottom-1 rounded-full bg-pane p-[2px]">
             <StatusIcon status={net?.online === false ? "invisible" : shown} className="size-2.5" />
           </span>
