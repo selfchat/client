@@ -146,4 +146,9 @@ export const AVATAR_COLORS = [
   "#7aa2ff",
 ] as const;
 
+/** A colour from the palette at random, so new profiles don't all look the same. */
+export function randomAvatarColor(): string {
+  return AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)]!;
+}
+
 export const api: CoreApi = isTauri() ? tauriApi : mockApi;

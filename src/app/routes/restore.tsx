@@ -3,7 +3,7 @@ import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, FileArchive, HardDrive, Server, Smartphone } from "lucide-react";
 import { Button, Field, Input, Textarea, cn } from "@selfchat/ui";
-import { AVATAR_COLORS, api, errorMessage } from "../core/api";
+import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { WindowFrame } from "../components/window-frame";
 
@@ -34,7 +34,7 @@ function Restore() {
     setBusy(true);
     setError(null);
     try {
-      await api.restoreAccount(words, name, AVATAR_COLORS[0], source === "file" ? file : null);
+      await api.restoreAccount(words, name, randomAvatarColor(), source === "file" ? file : null);
       await qc.invalidateQueries({ queryKey: qk.state });
       await navigate({ to: "/direct" });
     } catch (e) {

@@ -3,7 +3,7 @@ import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Lock } from "lucide-react";
 import { Avatar, Button, Field, Input, Wordmark, cn } from "@selfchat/ui";
-import { AVATAR_COLORS, api, errorMessage } from "../core/api";
+import { AVATAR_COLORS, api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid } from "../components/recovery";
@@ -22,7 +22,7 @@ type Step = "hello" | "profile" | "words" | "confirm";
 function Welcome() {
   const [step, setStep] = useState<Step>("hello");
   const [name, setName] = useState("");
-  const [color, setColor] = useState<string>(AVATAR_COLORS[0]);
+  const [color, setColor] = useState<string>(randomAvatarColor);
   const [words, setWords] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
