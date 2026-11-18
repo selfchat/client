@@ -38,6 +38,9 @@ export const tauriApi: CoreApi = {
   removeFromGroup: (chatId, identity) => un(commands.removeFromGroup(chatId, identity)),
   renameGroup: (chatId, title) => un(commands.renameGroup(chatId, title)),
   networkStatus: () => un(commands.networkStatus()),
+  listPersonalNodes: () => un(commands.listPersonalNodes()),
+  pairPersonalNode: (link) => un(commands.pairPersonalNode(link)),
+  removePersonalNode: (id) => un(commands.removePersonalNode(id)),
   connectionCheck: () => un(commands.connectionCheck()),
 
   onEvent(cb) {

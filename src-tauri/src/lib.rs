@@ -40,6 +40,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remove_from_group,
             rename_group,
             network_status,
+            list_personal_nodes,
+            pair_personal_node,
+            remove_personal_node,
             connection_check,
             export_backup,
         ])

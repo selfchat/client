@@ -1,5 +1,5 @@
 import { forwardRef, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Paperclip } from "lucide-react";
+import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Paperclip, Server } from "lucide-react";
 import { Avatar } from "./avatar";
 import { cn } from "./cn";
 
@@ -95,10 +95,11 @@ export function RoomRow({
   );
 }
 
-export type DeliveryStatus = "waiting" | "delivered" | "read" | "failed";
+export type DeliveryStatus = "waiting" | "stored" | "delivered" | "read" | "failed";
 
 const statusText: Record<DeliveryStatus, string> = {
   waiting: "Waiting",
+  stored: "Sent to their personal node",
   delivered: "Delivered",
   read: "Read",
   failed: "Not sent",
@@ -107,6 +108,7 @@ const statusText: Record<DeliveryStatus, string> = {
 function StatusIcon({ status }: { status: DeliveryStatus }) {
   const cls = "size-3.5";
   if (status === "waiting") return <Clock className={cls} />;
+  if (status === "stored") return <Server className={cls} />;
   if (status === "delivered") return <Check className={cls} />;
   if (status === "read") return <CheckCheck className={cn(cls, "text-volt-text")} />;
   return <AlertCircle className={cn(cls, "text-danger")} />;

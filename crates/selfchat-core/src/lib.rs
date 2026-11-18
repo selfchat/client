@@ -675,7 +675,20 @@ impl Core {
                     detail: "Calls arrive in a later update.".into(),
                     fix: None,
                 },
-                if settings.personal_node {
+                if let Some(node) = s.store.nodes()?.into_iter().max_by_key(|n| n.last_seen) {
+                    let online = node.last_seen.is_some_and(|t| now_ms() - t < 2 * 60 * 1000);
+                    CheckItem {
+                        id: "node".into(),
+                        label: "Personal node is online".into(),
+                        state: if online { CheckState::Ok } else { CheckState::Warning },
+                        detail: if online {
+                            "It holds your messages while you're away and collects them for you.".into()
+                        } else {
+                            "Your personal node hasn't answered recently. Check it's switched on.".into()
+                        },
+                        fix: None,
+                    }
+                } else if settings.personal_node {
                     CheckItem {
                         id: "node".into(),
                         label: "Personal node is online".into(),

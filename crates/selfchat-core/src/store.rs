@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -99,6 +99,25 @@ CREATE TABLE inbox_pending (
     received_at  INTEGER NOT NULL
 );
 "#;
+
+/// Personal nodes: this identity's own, and where friends' mail can go.
+const MIGRATION_3: &str = r#"
+CREATE TABLE nodes (
+    id         TEXT PRIMARY KEY,
+    relay      TEXT,
+    added_at   INTEGER NOT NULL,
+    last_seen  INTEGER
+);
+ALTER TABLE contacts ADD COLUMN nodes TEXT NOT NULL DEFAULT '[]';
+"#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeRow {
+    pub id: String,
+    pub relay: Option<String>,
+    pub added_at: i64,
+    pub last_seen: Option<i64>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupRow {
@@ -194,6 +213,9 @@ impl Store {
         }
         if version < 2 {
             self.conn.execute_batch(MIGRATION_2)?;
+        }
+        if version < 3 {
+            self.conn.execute_batch(MIGRATION_3)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -435,6 +457,64 @@ impl Store {
 }
 
 impl Store {
+    // Personal nodes -----------------------------------------------------------
+
+    pub fn nodes(&self) -> Result<Vec<NodeRow>> {
+        let mut stmt = self.conn.prepare("SELECT id, relay, added_at, last_seen FROM nodes ORDER BY added_at")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(NodeRow { id: r.get(0)?, relay: r.get(1)?, added_at: r.get(2)?, last_seen: r.get(3)? })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn add_node(&self, id: &str, relay: Option<&str>, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO nodes (id, relay, added_at, last_seen) VALUES (?1, ?2, ?3, ?3)
+             ON CONFLICT(id) DO UPDATE SET relay = COALESCE(?2, relay), last_seen = ?3",
+            params![id, relay, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_node(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM nodes WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn node_seen(&self, id: &str, now: i64) -> Result<()> {
+        self.conn.execute("UPDATE nodes SET last_seen = ?2 WHERE id = ?1", params![id, now])?;
+        Ok(())
+    }
+
+    /// A friend's personal nodes, from their identity record.
+    pub fn contact_nodes(&self, identity: &str) -> Result<Vec<String>> {
+        let json: Option<String> = self
+            .conn
+            .query_row("SELECT nodes FROM contacts WHERE identity_id = ?1", [identity], |r| r.get(0))
+            .optional()?;
+        Ok(json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+    }
+
+    pub fn set_contact_nodes(&self, identity: &str, nodes: &[String]) -> Result<()> {
+        self.conn.execute(
+            "UPDATE contacts SET nodes = ?2 WHERE identity_id = ?1",
+            params![identity, serde_json::to_string(nodes)?],
+        )?;
+        Ok(())
+    }
+
+    /// The friend a device belongs to.
+    pub fn identity_of_device(&self, device: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT c.identity_id FROM contacts c, json_each(c.devices) d WHERE d.value = ?1",
+                [device],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     // MLS state ----------------------------------------------------------------
 
     pub fn mls_state(&self) -> Result<Option<Vec<u8>>> {
@@ -634,7 +714,7 @@ impl Store {
     pub fn mark_mine_read(&self, chat_id: &str, me: &str, up_to: i64) -> Result<usize> {
         Ok(self.conn.execute(
             "UPDATE messages SET status = 'read'
-             WHERE chat_id = ?1 AND author_id = ?2 AND sent_at <= ?3 AND status IN ('waiting', 'delivered')",
+             WHERE chat_id = ?1 AND author_id = ?2 AND sent_at <= ?3 AND status IN ('waiting', 'stored', 'delivered')",
             params![chat_id, me, up_to],
         )?)
     }
