@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { EmojiPicker } from "frimousse";
 import { Smile } from "lucide-react";
 import { cn } from "@selfchat/ui";
@@ -47,9 +47,10 @@ export function EmojiButton({ onPick }: { onPick: (emoji: string) => void }) {
         <div className="absolute right-0 bottom-full z-40 mb-2 overflow-hidden rounded-[14px] border border-line bg-surface shadow-pane">
           <EmojiPicker.Root
             emojibaseUrl="/emojibase"
-            columns={9}
+            columns={8}
             onEmojiSelect={({ emoji }) => onPick(emoji)}
-            className="isolate flex h-[340px] w-[324px] flex-col"
+            className="isolate flex h-[380px] w-[352px] flex-col"
+            style={{ "--frimousse-emoji-font": "var(--font-emoji)" } as CSSProperties}
           >
             <EmojiPicker.Search
               autoFocus
@@ -78,7 +79,7 @@ export function EmojiButton({ onPick }: { onPick: (emoji: string) => void }) {
                   ),
                   Emoji: ({ emoji, ...props }) => (
                     <button
-                      className="flex size-8 items-center justify-center rounded-md text-[20px] data-[active]:bg-hover"
+                      className="flex size-10 items-center justify-center rounded-lg text-[28px] leading-none data-[active]:bg-hover"
                       {...props}
                     >
                       {emoji.emoji}

@@ -72,12 +72,42 @@
   --color-warning: var(--sc-warning);
   --color-success: var(--sc-success);
 
-  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif, var(--font-emoji);
+  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif, var(--font-emoji);
+  /* Noto Color Emoji (vector, sharp at any size) where the engine can draw
+     COLRv1 (Windows, Linux); Apple's own emoji on Macs. */
+  --font-emoji: "selfchat emoji", "Apple Color Emoji", "Noto Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
 
   --shadow-pane: var(--sc-shadow);
   --radius-pane: 14px;
+}
+
+/* Noto Color Emoji, COLRv1 (SIL Open Font License, fonts/NOTO-EMOJI-LICENSE.txt).
+   Engines that can't draw COLRv1 skip this source and use the system's
+   emoji. Limited to emoji code points so digits and symbols in text keep
+   the text font. */
+@font-face {
+  font-family: "selfchat emoji";
+  src: url("./fonts/noto-color-emoji-colrv1.woff2") format("woff2") tech(color-COLRv1);
+  font-display: swap;
+  unicode-range:
+    U+00A9, U+00AE, U+200D, U+203C, U+2049, U+20E3, U+2122, U+2139, U+2194-21AA, U+231A-23FF, U+24C2,
+    U+25AA-27BF, U+2934-2935, U+2B05-2B55, U+3030, U+303D, U+3297, U+3299, U+FE0F, U+1F000-1FAFF,
+    U+E0020-E007F;
+}
+
+/* Emoji in messages: a little larger than the text around them. */
+.emoji {
+  font-family: var(--font-emoji);
+  font-size: 1.35em;
+  line-height: 1;
+  vertical-align: -0.12em;
+}
+/* A message that's only emoji: big. */
+.emoji-only .emoji {
+  font-size: 2.6em;
+  vertical-align: 0;
 }
 
 @layer base {

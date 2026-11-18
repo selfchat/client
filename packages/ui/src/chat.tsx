@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Paperclip } from "lucide-react";
 import { Avatar } from "./avatar";
+import { EmojiText, isEmojiOnly } from "./emoji-text";
 import { cn } from "./cn";
 
 /** A space in the titlebar. */
@@ -149,8 +150,11 @@ export function MessageItem({
             <span className="text-[11.5px] text-faint">{time}</span>
           </div>
         )}
-        <p data-selectable className="whitespace-pre-wrap break-words leading-relaxed text-fg/90">
-          {body}
+        <p
+          data-selectable
+          className={cn("whitespace-pre-wrap break-words leading-relaxed text-fg/90", isEmojiOnly(body) && "emoji-only py-0.5")}
+        >
+          <EmojiText text={body} />
         </p>
         {status && (
           <span
