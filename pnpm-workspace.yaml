@@ -2,10 +2,20 @@ packages:
   - src
   - packages/*
   - e2e
-  # Added when they start: the web client (phase 2) and the Next.js site.
+  # Added when they start: the web client (Phase 5: Spaces) and the site (Public release).
   # - web
   # - site
 
 onlyBuiltDependencies:
   - esbuild
   - '@tailwindcss/oxide'
+
+# Supply-chain safety:
+# - new releases wait a week before they can be installed (most malicious
+#   releases are found and pulled within days);
+# - a package can't quietly lose the provenance it had before;
+# - dependencies of dependencies come from the registry only, never git or
+#   tarball URLs.
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
+blockExoticSubdeps: true

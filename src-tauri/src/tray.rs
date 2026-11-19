@@ -199,6 +199,8 @@ fn keep_running<R: Runtime>(app: &AppHandle<R>) -> bool {
 /// Shows the window on start, unless selfchat started with the computer and
 /// "Start minimised" is on: then it waits in the tray.
 pub fn first_show<R: Runtime>(window: &WebviewWindow<R>) {
+    // Only decides whether the window opens; nothing about access.
+    // nosemgrep: rust.lang.security.args.args
     let by_itself = std::env::args().any(|a| a == AUTOSTART_ARG);
     let minimised = window
         .app_handle()
