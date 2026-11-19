@@ -694,7 +694,8 @@ function BackgroundSection() {
         >
           <Switch
             label="Start minimised"
-            checked={s.startMinimized}
+            // Only means something when selfchat starts with the computer.
+            checked={startsWithSystem && s.startMinimized}
             disabled={!startsWithSystem}
             onCheckedChange={(v) => set({ startMinimized: v })}
           />
