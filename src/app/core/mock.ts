@@ -78,11 +78,6 @@ function load(): Db {
 }
 
 let db = load();
-// Open the preview with ?demo to start signed in, with sample chats.
-if (typeof location !== "undefined" && new URLSearchParams(location.search).has("demo")) {
-  db = demo();
-  history.replaceState(null, "", location.pathname + location.hash);
-}
 const persist = () => {
   try {
     localStorage.setItem(KEY, JSON.stringify(db));
@@ -731,3 +726,16 @@ export function resetPreview() {
   localStorage.removeItem(KEY);
   db = load();
 }
+
+// Start signed in with sample chats: open the preview with ?demo (which
+// starts over each time), or run `pnpm demo` for the desktop window (which
+// keeps what you do until you start over).
+if (typeof location !== "undefined") {
+  if (new URLSearchParams(location.search).has("demo")) {
+    db = demo();
+    history.replaceState(null, "", location.pathname + location.hash);
+  } else if (import.meta.env.VITE_SELFCHAT_DEMO === "1" && !db.profile) {
+    db = demo();
+  }
+}
+

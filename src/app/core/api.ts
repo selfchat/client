@@ -235,4 +235,5 @@ export function randomAvatarColor(): string {
   return AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)]!;
 }
 
-export const api: CoreApi = isTauri() ? tauriApi : mockApi;
+/** The real core in the desktop app; sample data in the browser, and in `pnpm demo`. */
+export const api: CoreApi = isTauri() && import.meta.env.VITE_SELFCHAT_DEMO !== "1" ? tauriApi : mockApi;
