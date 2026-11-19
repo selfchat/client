@@ -103,7 +103,13 @@ pub struct ChatSummary {
     /// You closed it and nothing new has come since: off the chat list, but
     /// it opens again from your friends or the switcher.
     pub closed: bool,
+    /// Muted until then (ms): no notification or chime, except when you're
+    /// @-mentioned. [`MUTED_FOREVER`] until you unmute it.
+    pub muted_until: Option<i64>,
 }
+
+/// `muted_until` for "until I unmute it" (the year 9999, still exact in JavaScript).
+pub const MUTED_FOREVER: i64 = 253_402_300_799_000;
 
 /// What one member of a group may do besides talking.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -397,6 +403,8 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// When selfchat starts with the computer, open in the tray without a window.
     pub start_minimized: bool,
+    /// The one-time "selfchat is still running in the tray" note has shown.
+    pub tray_hint_shown: bool,
 }
 
 /// The status you choose in the status menu.
@@ -444,6 +452,7 @@ impl Default for Settings {
             auto_backup: true,
             close_to_tray: true,
             start_minimized: true,
+            tray_hint_shown: false,
         }
     }
 }
@@ -486,7 +495,7 @@ pub enum CoreEvent {
     Network,
     /// A new message from someone else, for a notification.
     #[serde(rename_all = "camelCase")]
-    Incoming { chat_id: String, chat_title: String, author: String, body: String, mentions_me: bool },
+    Incoming { chat_id: String, chat_title: String, author: String, body: String, mentions_me: bool, muted: bool },
     /// Your profile changed on another of your devices.
     Profile,
     /// Someone started or stopped typing in a chat.

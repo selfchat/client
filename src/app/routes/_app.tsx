@@ -3,7 +3,7 @@ import { KeyRound } from "lucide-react";
 import { Button } from "@selfchat/ui";
 import { stateQuery, useCoreEvents, useProfile } from "../core/queries";
 import { useAutoUpdates } from "../core/updates";
-import { useIdleTracking, useMessageNotifications } from "../core/presence";
+import { useIdleTracking, useMessageNotifications, useUnreadBadge } from "../core/presence";
 import { useUi } from "../core/ui-store";
 import { Titlebar } from "../components/titlebar";
 import { Dialogs } from "../components/dialogs";
@@ -22,6 +22,7 @@ function AppLayout() {
   useAutoUpdates();
   useIdleTracking();
   useMessageNotifications(useParams({ strict: false }).chatId ?? null);
+  useUnreadBadge();
   return (
     <div className="flex h-full flex-col bg-ground">
       <Titlebar />

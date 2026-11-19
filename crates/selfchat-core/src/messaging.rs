@@ -981,7 +981,8 @@ impl Core {
                         };
                         // Declined requests stay quiet.
                         if !s.store.is_declined(&sender.identity)? {
-                            events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me });
+                            let muted = s.store.chat_muted_until(chat_id)?.is_some_and(|t| t > now_ms());
+                            events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me, muted });
                         }
                         self.wake();
                     }

@@ -110,6 +110,8 @@ export const tauriApi: CoreApi = {
   },
   markUnread: (chatId, messageId) => un(commands.markUnread(chatId, messageId)),
   closeChat: (chatId, closed) => un(commands.closeChat(chatId, closed)),
+  muteChat: (chatId, until) => un(commands.muteChat(chatId, until)),
+  setUnreadBadge: (count) => un(commands.setUnreadBadge(count)),
   clearChat: (chatId, before) => un(commands.clearChat(chatId, before)),
   createGroupChat: (title, members) => un(commands.createGroupChat(title, members)),
   addToGroup: (chatId, identity) => un(commands.addToGroup(chatId, identity)),

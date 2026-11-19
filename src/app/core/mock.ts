@@ -24,7 +24,7 @@ interface Db {
   settings: Settings;
   words: string[];
   contacts: Contact[];
-  chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean; closedAt?: number }[];
+  chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean; closedAt?: number; mutedUntil?: number }[];
   messages: Message[];
   /** Friend requests you declined. */
   declined?: string[];
@@ -43,6 +43,7 @@ const defaultSettings: Settings = {
   autoBackup: true,
   closeToTray: true,
   startMinimized: true,
+  trayHintShown: false,
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -139,6 +140,7 @@ function summary(chatId: string): ChatSummary {
       msgs.some((m) => !m.mine) &&
       !msgs.some((m) => m.mine),
     closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
+    mutedUntil: chat.mutedUntil !== undefined && chat.mutedUntil > Date.now() ? chat.mutedUntil : null,
   };
 }
 
@@ -330,6 +332,14 @@ export const mockApi: CoreApi = {
     if (chat && from) chat.readUpTo = from.sentAt - 1;
     persist();
   },
+
+  async muteChat(chatId, until) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (chat) chat.mutedUntil = until ?? undefined;
+    persist();
+  },
+
+  async setUnreadBadge() {},
 
   async closeChat(chatId, closed) {
     const chat = db.chats.find((c) => c.id === chatId);

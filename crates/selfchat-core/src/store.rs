@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -195,6 +195,11 @@ ALTER TABLE chats ADD COLUMN closed_at INTEGER;
 ALTER TABLE chats ADD COLUMN cleared_up_to INTEGER NOT NULL DEFAULT 0;
 "#;
 
+/// Muted chats: no notification or chime until then, except @mentions.
+const MIGRATION_13: &str = r#"
+ALTER TABLE chats ADD COLUMN muted_until INTEGER;
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device";
@@ -365,6 +370,9 @@ impl Store {
         if version < 12 {
             self.conn.execute_batch(MIGRATION_12)?;
         }
+        if version < 13 {
+            self.conn.execute_batch(MIGRATION_13)?;
+        }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
@@ -533,6 +541,21 @@ impl Store {
             params![chat_id, up_to],
         )?;
         Ok(())
+    }
+
+    /// Mutes a chat until then (ms), or unmutes it (`None`).
+    pub fn set_chat_muted(&self, chat_id: &str, until: Option<i64>) -> Result<()> {
+        self.conn.execute("UPDATE chats SET muted_until = ?2 WHERE id = ?1", params![chat_id, until])?;
+        Ok(())
+    }
+
+    /// Until when a chat is muted, if it is.
+    pub fn chat_muted_until(&self, chat_id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT muted_until FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .flatten())
     }
 
     /// Closes a chat (`Some(when)`) or opens it again (`None`).

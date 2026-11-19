@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-type DialogName = "addFriend" | "newGroup" | "addPeople" | "createSpace" | "launcher" | "recovery" | "clearHistory" | null;
+type DialogName = "addFriend" | "newGroup" | "addPeople" | "createSpace" | "launcher" | "recovery" | "clearHistory" | "mute" | null;
 
 interface UiState {
   dialog: DialogName;

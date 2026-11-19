@@ -19,6 +19,20 @@ impl Core {
         Ok(())
     }
 
+    /// Mutes a chat until `until` (ms; [`crate::types::MUTED_FOREVER`] for
+    /// until you unmute it), or unmutes it (`None`). Muted chats don't
+    /// notify or chime, except when you're @-mentioned.
+    pub fn mute_chat(&self, chat_id: &str, until: Option<i64>) -> Result<()> {
+        self.with(|s| {
+            if !s.store.chat_exists(chat_id)? {
+                return Err(Error::UnknownChat);
+            }
+            s.store.set_chat_muted(chat_id, until)
+        })?;
+        self.emit(CoreEvent::Chats);
+        Ok(())
+    }
+
     /// Deletes every message in a chat from this device, with its files,
     /// pins and reactions, or only those sent before `before` (ms). The chat
     /// stays, and the others keep their copies.
@@ -57,6 +71,22 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(5));
         a.send_message(&chat.id, "back again").unwrap();
         assert!(!closed());
+    }
+
+    #[test]
+    fn muting_lasts_until_its_time() {
+        let (dir, dir2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a, _) = core(dir.path());
+        let (b, _) = core(dir2.path());
+        a.create_account("Alice", "#c8f542").unwrap();
+        b.create_account("Bob", "#42d6f5").unwrap();
+        let chat = a.add_friend(&b.friend_link().unwrap().full).unwrap();
+        let muted = || a.chats().unwrap().iter().find(|c| c.id == chat.id).unwrap().muted_until;
+        a.mute_chat(&chat.id, Some(crate::types::MUTED_FOREVER)).unwrap();
+        assert_eq!(muted(), Some(crate::types::MUTED_FOREVER));
+        // A mute that has run out counts as unmuted.
+        a.mute_chat(&chat.id, Some(crate::now_ms() - 1)).unwrap();
+        assert_eq!(muted(), None);
     }
 
     #[test]

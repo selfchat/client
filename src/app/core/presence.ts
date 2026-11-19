@@ -1,11 +1,14 @@
 /**
- * Away when idle, and notifications for new messages.
+ * Away when idle, notifications for new messages, and the unread count on
+ * the tray and taskbar.
  */
 import { useEffect, useRef } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { isTauri } from "@tauri-apps/api/core";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { create } from "zustand";
 import { api } from "./api";
+import { useChats } from "./queries";
 import { playSound } from "./sounds";
 
 /**
@@ -59,17 +62,39 @@ function canNotify() {
 }
 
 /**
+ * Clicking a notification brings selfchat to the front (from the tray too)
+ * but doesn't say which one was clicked, so coming back soon after one
+ * opens that chat.
+ */
+const OPEN_NOTIFIED_WITHIN_MS = 60 * 1000;
+
+/**
  * New messages: selfchat's own chime, unless you're reading that chat, and
  * a system notification while the app is in the background. The system
  * notification is silent (Windows makes it so when no sound is named), so
  * the chime is the one sound you hear, whether the app is open, behind
- * other windows or minimised. Nothing on Do not disturb. Mount once.
+ * other windows or minimised. Nothing on Do not disturb, or for muted chats
+ * unless you're @-mentioned. Mount once.
  */
 export function useMessageNotifications(currentChatId: string | null) {
   // Refs, so the listener stays subscribed while you switch chats and
   // never misses a message in between.
   const chat = useRef(currentChatId);
   chat.current = currentChatId;
+  const notified = useRef<{ chatId: string; at: number } | null>(null);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const onFocus = () => {
+      const n = notified.current;
+      notified.current = null;
+      if (n && Date.now() - n.at < OPEN_NOTIFIED_WITHIN_MS && chat.current !== n.chatId) {
+        void navigate({ to: "/direct/$chatId", params: { chatId: n.chatId } });
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [navigate]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -78,6 +103,7 @@ export function useMessageNotifications(currentChatId: string | null) {
       if (e.kind !== "incoming") return;
       const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === e.chatId;
       if (reading) return;
+      if (e.muted && !e.mentionsMe) return;
       // Checks Do not disturb and your sound settings itself.
       void playSound("message");
       if (document.hasFocus()) return;
@@ -89,9 +115,19 @@ export function useMessageNotifications(currentChatId: string | null) {
           title: group ? e.chatTitle : e.author,
           body: group ? `${e.author}: ${e.body}` : e.body,
         });
+        notified.current = { chatId: e.chatId, at: Date.now() };
       })();
     });
   }, []);
+}
+
+/** Keeps the unread count on the tray icon and taskbar up to date. Muted chats don't count. Mount once. */
+export function useUnreadBadge() {
+  const chats = useChats().data;
+  const count = (chats ?? []).reduce((n, c) => n + (c.mutedUntil ? 0 : c.unread), 0);
+  useEffect(() => {
+    if (isTauri()) void api.setUnreadBadge(count).catch(() => {});
+  }, [count]);
 }
 
 async function isDnd() {

@@ -44,6 +44,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             mark_read,
             mark_unread,
             close_chat,
+            mute_chat,
+            set_unread_badge,
             clear_chat,
             create_group_chat,
             add_to_group,

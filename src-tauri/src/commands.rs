@@ -141,6 +141,21 @@ pub async fn mark_unread(core: CoreState<'_>, chat_id: String, message_id: Optio
     Ok(core.mark_unread(&chat_id, message_id.as_deref())?)
 }
 
+/// Mutes a chat until `until` (ms), or unmutes it (`None`).
+#[tauri::command]
+#[specta::specta]
+pub async fn mute_chat(core: CoreState<'_>, chat_id: String, until: Option<i64>) -> R<()> {
+    Ok(core.mute_chat(&chat_id, until)?)
+}
+
+/// Shows the unread count on the tray icon and the taskbar or dock.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_unread_badge(app: tauri::AppHandle, count: u32) -> R<()> {
+    crate::tray::set_unread(&app, count);
+    Ok(())
+}
+
 /// Closes a chat, or opens it again. Nothing is deleted.
 #[tauri::command]
 #[specta::specta]

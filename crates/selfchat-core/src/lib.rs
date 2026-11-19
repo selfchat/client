@@ -758,6 +758,7 @@ impl Core {
             rights: groups::rights(s, &chat.id, &me)?,
             request: kind == ChatKind::Direct && self.is_request(s, &chat.id)?,
             closed: s.store.chat_closed(&chat.id)?,
+            muted_until: s.store.chat_muted_until(&chat.id)?.filter(|t| *t > now_ms()),
         })
     }
 

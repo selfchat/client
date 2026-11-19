@@ -1,13 +1,13 @@
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, MessageCircle, Plus, UserPlus, Users } from "lucide-react";
+import { BellOff, ChevronDown, MessageCircle, Plus, UserPlus, Users } from "lucide-react";
 import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, popDown, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
 import { useChats, useTyping } from "../../core/queries";
 import { MeCard } from "../../components/status-menu";
 import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
-import { useChatItems } from "../../components/chat-actions";
+import { mutedText, useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
 import { hasDraft, useDrafts } from "../../core/drafts";
 import { shortTime } from "../../lib/format";
@@ -93,7 +93,10 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
       unread={chat.unread}
       trailing={
         <span className="flex flex-col items-end gap-1 self-start pt-0.5">
-          {last && <span className="text-[11px] text-faint">{shortTime(last.sentAt)}</span>}
+          <span className="flex items-center gap-1">
+            {chat.mutedUntil && <BellOff className="size-3 text-faint" aria-label={mutedText(chat.mutedUntil)} data-tooltip={mutedText(chat.mutedUntil)} />}
+            {last && <span className="text-[11px] text-faint">{shortTime(last.sentAt)}</span>}
+          </span>
           {chat.kind === "group" && (
             <span
               className="flex items-center gap-0.5 rounded-md bg-surface-2 px-1 text-[10.5px] text-faint"

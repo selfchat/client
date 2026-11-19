@@ -147,6 +147,10 @@ export interface CoreApi {
   markRead(chatId: string): Promise<void>;
   /** Marks a chat unread from a message on (or its newest from someone else), on this device. */
   markUnread(chatId: string, messageId: string | null): Promise<void>;
+  /** Mutes a chat until `until` (ms), or unmutes it (null). */
+  muteChat(chatId: string, until: number | null): Promise<void>;
+  /** Shows the unread count on the tray icon and the taskbar or dock. */
+  setUnreadBadge(count: number): Promise<void>;
   /** Closes a chat (off the list until something new comes), or opens it again. */
   closeChat(chatId: string, closed: boolean): Promise<void>;
   /** Deletes a chat's messages and files from this device, or only those sent before `before` (ms). */
