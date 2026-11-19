@@ -9,7 +9,7 @@ Downloads and automatic updates come from
 
 ## Status
 
-Phases 1 (Encrypted DMs) and 2 (Offline delivery, sync and backup) are built. Next is phase 3, calls. The foundations:
+Phases 1 (Encrypted DMs) and 2 (Offline delivery, sync and backup) are built. Next is phase 3, everyday messaging (search, deleting messages, unread and older history, notifications), then phase 4, calls. The foundations:
 
 | Area | How |
 | --- | --- |
@@ -29,8 +29,7 @@ Messages show on the other screen in a fraction of a second once two devices
 have talked: connections stay open with QUIC keep-alives, and the UI is
 pushed every change instead of polling.
 
-Not yet: personal nodes (offline delivery while both are offline, milestone
-2), linking a second device, photos and files, calls (milestone 3).
+Not yet: calls (phase 4), spaces (phase 5) and phones (phase 6).
 
 ## Layout
 
@@ -41,8 +40,8 @@ src-tauri/           Tauri 2 shell: typed commands, events to the UI, networking
 crates/selfchat-core App engine: keys, SQLCipher store, MLS (mls.rs), chats (messaging.rs), iroh (net.rs)
 packages/ui/         selfchat design system: tokens, components
 scripts/release.mjs  Ships a version
-plugins/ios|android  Phone add-ons (phase 3)
-web/, site/, e2e/    Web client (phase 2), Next.js site (phase 4), end-to-end tests
+plugins/ios|android  Phone add-ons (phase 6)
+web/, site/, e2e/    Web client (phase 5), Next.js site (public release), end-to-end tests
 ```
 
 ## Develop
