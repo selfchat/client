@@ -14,6 +14,9 @@ export default defineConfig({
   timeout: 5 * 60 * 1000,
   expect: { timeout: 60 * 1000 },
   retries: process.env.CI ? 1 : 0,
+  // A step that can't happen (a click something covers) fails in 30 s, not
+  // at the end of the test.
+  use: { actionTimeout: 30 * 1000 },
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   outputDir: "test-results",
 });
