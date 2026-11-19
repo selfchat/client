@@ -1,0 +1,13 @@
+# Secret scan: gitleaks, run by the Security workflow over the whole git
+# history and over the built frontend. Allowed here: things that look like
+# keys but aren't, each with a reason.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Crate names in Cargo.lock (e.g. libcrux-secrets)"
+paths = ['''(^|/)Cargo\.lock$''']
+
+[[allowlists]]
+description = "The login example in a comment in @tauri-apps/api, kept in debug bundles"
+regexes = ['''^poiwe3h4r5ip3yrhtew9ty$''']

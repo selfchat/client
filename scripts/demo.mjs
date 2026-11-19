@@ -6,9 +6,12 @@
  */
 import { spawn } from "node:child_process";
 
+// pnpm is a .cmd script on Windows, which Node only starts through a shell.
+// The command is fixed text, nothing from outside.
+// nosemgrep: javascript.lang.security.detect-child-process.detect-child-process, spawn-shell-true
 const child = spawn("pnpm", ["tauri", "dev"], {
   stdio: "inherit",
-  shell: true,
+  shell: process.platform === "win32",
   env: { ...process.env, VITE_SELFCHAT_DEMO: "1", SELFCHAT_PROFILE: "demo" },
 });
 child.on("exit", (code) => process.exit(code ?? 0));
