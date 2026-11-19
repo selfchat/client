@@ -1,12 +1,13 @@
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { CheckCheck, ChevronDown, MailOpen, MessageCircle, Plus, UserPlus, Users } from "lucide-react";
+import { ChevronDown, MessageCircle, Plus, UserPlus, Users } from "lucide-react";
 import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, popDown, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
-import { useChats, useMarkRead, useMarkUnread, useTyping } from "../../core/queries";
+import { useChats, useTyping } from "../../core/queries";
 import { MeCard } from "../../components/status-menu";
-import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "../../components/people";
+import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
+import { useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
 import { hasDraft, useDrafts } from "../../core/drafts";
 import { shortTime } from "../../lib/format";
@@ -57,23 +58,8 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
   const typing = useTyping(chat.id).data ?? [];
   const actions = usePeopleActions();
   const menu = useContextMenu();
-  const navigate = useNavigate();
-  const markRead = useMarkRead();
-  const markUnread = useMarkUnread();
+  const chatItems = useChatItems();
   const person = chat.kind === "direct" ? chat.members[0] : undefined;
-  const chatItems = (): MenuItem[] => [
-    chat.unread > 0
-      ? { label: "Mark as read", icon: <CheckCheck />, run: () => markRead.mutate(chat.id) }
-      : {
-          label: "Mark as unread",
-          icon: <MailOpen />,
-          run: () => {
-            // An open chat would read itself again at once.
-            if (active) void navigate({ to: "/direct" });
-            markUnread.mutate({ chatId: chat.id });
-          },
-        },
-  ];
   const last = chat.lastMessage;
   const draft = useDrafts((s) => s.drafts[chat.id]);
   const files = draft ? draft.files.length + draft.paths.length : 0;
@@ -99,7 +85,7 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
     <>
     {menu.menu}
     <RoomRow
-      onContextMenu={(e) => menu.open(e, [...chatItems(), ...(person ? personItems(person, actions) : [])])}
+      onContextMenu={(e) => menu.open(e, [...chatItems(chat, active), ...(person ? personItems(person, actions) : [])])}
       title={chat.title || "Unknown"}
       leading={<ChatAvatar chat={chat} />}
       subtitle={subtitle}
@@ -237,8 +223,9 @@ function ChatList() {
     });
 
   const requests = (chats.data ?? []).filter((c) => c.request);
-  // Requests wait on the Friends page, unless you're reading one.
-  const all = (chats.data ?? []).filter((c) => !c.request || c.id === active);
+  // Requests wait on the Friends page, and closed chats stay off the list,
+  // unless you're reading one.
+  const all = (chats.data ?? []).filter((c) => (!c.request && !c.closed) || c.id === active);
   const groups = all.filter((c) => c.kind === "group");
   const people = all.filter((c) => c.kind !== "group");
   const row = (c: ChatSummary) => (

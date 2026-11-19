@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -187,6 +187,14 @@ const MIGRATION_11: &str = r#"
 CREATE TABLE declined (identity TEXT PRIMARY KEY, at INTEGER NOT NULL);
 "#;
 
+/// Chats you closed (hidden until something new arrives), and history you
+/// cleared for yourself: messages sent up to `cleared_up_to` are gone and
+/// stay gone if a copy arrives late.
+const MIGRATION_12: &str = r#"
+ALTER TABLE chats ADD COLUMN closed_at INTEGER;
+ALTER TABLE chats ADD COLUMN cleared_up_to INTEGER NOT NULL DEFAULT 0;
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device";
@@ -353,6 +361,9 @@ impl Store {
         }
         if version < 11 {
             self.conn.execute_batch(MIGRATION_11)?;
+        }
+        if version < 12 {
+            self.conn.execute_batch(MIGRATION_12)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -524,6 +535,60 @@ impl Store {
         Ok(())
     }
 
+    /// Closes a chat (`Some(when)`) or opens it again (`None`).
+    pub fn set_chat_closed(&self, chat_id: &str, at: Option<i64>) -> Result<()> {
+        self.conn.execute("UPDATE chats SET closed_at = ?2 WHERE id = ?1", params![chat_id, at])?;
+        Ok(())
+    }
+
+    /// Closed, with nothing new since: kept off the chat list.
+    pub fn chat_closed(&self, chat_id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM chats c WHERE c.id = ?1 AND c.closed_at IS NOT NULL
+                 AND COALESCE((SELECT MAX(sent_at) FROM messages WHERE chat_id = c.id), 0) <= c.closed_at",
+                [chat_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Deletes a chat's messages sent up to `up_to`, with their reactions
+    /// and pins, and keeps them from coming back. Returns the files those
+    /// messages had that no other message uses.
+    pub fn clear_chat(&self, chat_id: &str, up_to: i64) -> Result<Vec<String>> {
+        self.transaction(|st| {
+            let gone: Vec<MessageRow> = {
+                let mut stmt = st.conn.prepare(&format!("SELECT {MSG_COLS} FROM messages WHERE chat_id = ?1 AND sent_at <= ?2"))?;
+                let rows = stmt.query_map(params![chat_id, up_to], message_from_row)?;
+                rows.collect::<std::result::Result<_, _>>()?
+            };
+            for m in &gone {
+                st.conn.execute("DELETE FROM reactions WHERE message_id = ?1", [&m.id])?;
+                st.conn.execute("DELETE FROM pins WHERE message_id = ?1", [&m.id])?;
+            }
+            st.conn.execute("DELETE FROM messages WHERE chat_id = ?1 AND sent_at <= ?2", params![chat_id, up_to])?;
+            st.conn.execute(
+                "UPDATE chats SET cleared_up_to = MAX(cleared_up_to, ?2) WHERE id = ?1",
+                params![chat_id, up_to],
+            )?;
+            let mut files = Vec::new();
+            for a in gone.iter().flat_map(|m| m.attachments.iter()) {
+                let used: bool = st
+                    .conn
+                    .query_row("SELECT 1 FROM messages WHERE attachments LIKE ?1 LIMIT 1", [format!("%{}%", a.id)], |_| Ok(()))
+                    .optional()?
+                    .is_some();
+                if !used && !files.contains(&a.id) {
+                    files.push(a.id.clone());
+                }
+            }
+            Ok(files)
+        })
+    }
+
     /// Sets where reading got up to, even backwards (marking unread).
     pub fn set_read_up_to(&self, chat_id: &str, up_to: i64) -> Result<()> {
         self.conn.execute("UPDATE chats SET read_up_to = ?2 WHERE id = ?1", params![chat_id, up_to])?;
@@ -545,7 +610,8 @@ impl Store {
         self.conn.execute(
             "INSERT INTO messages (id, chat_id, author_id, body, sent_at, status, reply_to, mentions,
                 attachments, embed, forwarded, edited_at, author_device)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+             WHERE ?5 > COALESCE((SELECT cleared_up_to FROM chats WHERE id = ?2), 0)
              ON CONFLICT(id) DO UPDATE SET status = ?6",
             message_params(m)?,
         )?;
@@ -1147,7 +1213,8 @@ impl Store {
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO messages (id, chat_id, author_id, body, sent_at, status, reply_to, mentions,
                 attachments, embed, forwarded, edited_at, author_device, queued)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)",
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1
+             WHERE ?5 > COALESCE((SELECT cleared_up_to FROM chats WHERE id = ?2), 0)",
             message_params(m)?,
         )?;
         Ok(n == 1)

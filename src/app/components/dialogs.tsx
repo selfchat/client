@@ -34,6 +34,7 @@ import {
 import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid } from "./recovery";
 import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
+import { ClearHistoryDialog } from "./chat-actions";
 
 export function Dialogs() {
   const dialog = useUi((s) => s.dialog);
@@ -60,6 +61,7 @@ export function Dialogs() {
       <CreateSpaceDialog open={dialog === "createSpace"} onClose={close} />
       <Launcher open={dialog === "launcher"} onClose={close} />
       <RecoveryDialog open={dialog === "recovery"} onClose={close} />
+      <ClearHistoryDialog open={dialog === "clearHistory"} onClose={close} />
     </>
   );
 }

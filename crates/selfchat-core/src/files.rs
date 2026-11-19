@@ -94,6 +94,15 @@ impl Core {
         self.files_dir().join(id)
     }
 
+    /// Deletes files from this device (the encrypted copy and any partial
+    /// download), e.g. after clearing a chat.
+    pub(crate) fn remove_blobs(&self, ids: &[String]) {
+        for id in ids {
+            let _ = std::fs::remove_file(self.blob_path(id));
+            let _ = std::fs::remove_file(self.part_path(id));
+        }
+    }
+
     fn part_path(&self, id: &str) -> PathBuf {
         self.files_dir().join(format!("{id}.part"))
     }

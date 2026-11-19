@@ -24,7 +24,7 @@ interface Db {
   settings: Settings;
   words: string[];
   contacts: Contact[];
-  chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean }[];
+  chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean; closedAt?: number }[];
   messages: Message[];
   /** Friend requests you declined. */
   declined?: string[];
@@ -138,6 +138,7 @@ function summary(chatId: string): ChatSummary {
       members.some((m) => m.friend === false && !m.blocked && !declined().has(m.identityId)) &&
       msgs.some((m) => !m.mine) &&
       !msgs.some((m) => m.mine),
+    closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
   };
 }
 
@@ -327,6 +328,17 @@ export const mockApi: CoreApi = {
       ? db.messages.find((m) => m.id === messageId)
       : db.messages.filter((m) => m.chatId === chatId && !m.mine).at(-1);
     if (chat && from) chat.readUpTo = from.sentAt - 1;
+    persist();
+  },
+
+  async closeChat(chatId, closed) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (chat) chat.closedAt = closed ? Date.now() : undefined;
+    persist();
+  },
+
+  async clearChat(chatId, before) {
+    db.messages = db.messages.filter((m) => m.chatId !== chatId || (before !== null && m.sentAt >= before));
     persist();
   },
 

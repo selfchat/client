@@ -20,6 +20,7 @@ mod rich;
 pub mod error;
 mod messaging;
 mod people;
+mod tidy;
 pub use people::SEND_TIMEOUT_MS;
 pub mod mls;
 pub mod net;
@@ -756,6 +757,7 @@ impl Core {
             grants: s.store.chat_grants(&chat.id)?.into_iter().map(Into::into).collect(),
             rights: groups::rights(s, &chat.id, &me)?,
             request: kind == ChatKind::Direct && self.is_request(s, &chat.id)?,
+            closed: s.store.chat_closed(&chat.id)?,
         })
     }
 
@@ -989,7 +991,7 @@ mod tests {
 
     /// Lets a test reopen a Core with the same secrets, like an app restart.
     #[derive(Clone, Default)]
-    struct Shared(Arc<MemorySecrets>);
+    pub(crate) struct Shared(Arc<MemorySecrets>);
     impl SecretStore for Shared {
         fn get(&self) -> Result<Option<Zeroizing<String>>> {
             self.0.get()
@@ -1002,7 +1004,7 @@ mod tests {
         }
     }
 
-    fn core(dir: &Path) -> (Core, Shared) {
+    pub(crate) fn core(dir: &Path) -> (Core, Shared) {
         let secrets = Shared::default();
         (Core::open(dir, Box::new(secrets.clone())).unwrap(), secrets)
     }

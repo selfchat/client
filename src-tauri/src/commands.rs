@@ -141,6 +141,20 @@ pub async fn mark_unread(core: CoreState<'_>, chat_id: String, message_id: Optio
     Ok(core.mark_unread(&chat_id, message_id.as_deref())?)
 }
 
+/// Closes a chat, or opens it again. Nothing is deleted.
+#[tauri::command]
+#[specta::specta]
+pub async fn close_chat(core: CoreState<'_>, chat_id: String, closed: bool) -> R<()> {
+    Ok(core.close_chat(&chat_id, closed)?)
+}
+
+/// Deletes a chat's messages and files from this device, or only those sent before `before` (ms).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_chat(core: CoreState<'_>, chat_id: String, before: Option<i64>) -> R<()> {
+    Ok(core.clear_chat(&chat_id, before)?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn create_group_chat(core: CoreState<'_>, title: String, members: Vec<String>) -> R<ChatSummary> {

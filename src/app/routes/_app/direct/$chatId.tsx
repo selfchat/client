@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowDown, CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
@@ -32,6 +32,7 @@ import { useUi } from "../../../core/ui-store";
 import { useDraft, useDrafts } from "../../../core/drafts";
 import { dayLabel, isSameDay, longDate } from "../../../lib/format";
 import { ChatAvatar } from "../direct";
+import { useChatItems } from "../../../components/chat-actions";
 
 export const Route = createFileRoute("/_app/direct/$chatId")({
   component: ChatScreen,
@@ -47,6 +48,11 @@ function ChatScreen() {
   const { chatId } = Route.useParams();
   const chat = useChats().data?.find((c) => c.id === chatId);
   const inspectorOpen = useUi((s) => s.inspectorOpen);
+  // Opening a closed chat (from your friends or the switcher) puts it back on the list.
+  const closed = chat?.closed;
+  useEffect(() => {
+    if (closed) void api.closeChat(chatId, false).catch(() => {});
+  }, [chatId, closed]);
 
   if (!chat) {
     return (
@@ -78,6 +84,8 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const markRead = useMarkRead();
   const typing = useTyping(chat.id).data ?? [];
   const toggleInspector = useUi((s) => s.toggleInspector);
+  const chatItems = useChatItems();
+  const chatMenu = useContextMenu();
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const group = chat.kind === "group";
@@ -284,6 +292,20 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         <Button variant="ghost" size="icon-sm" aria-label="Show details" data-tooltip="Show details" data-tooltip-side="bottom" onClick={toggleInspector}>
           <PanelRight />
         </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="More"
+          data-tooltip="More"
+          data-tooltip-side="bottom"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            chatMenu.open({ ...e, preventDefault: () => {}, clientX: r.right - 192, clientY: r.bottom + 4 }, chatItems(chat, true));
+          }}
+        >
+          <MoreHorizontal />
+        </Button>
+        {chatMenu.menu}
       </PaneHeader>
 
       <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto py-3">
