@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 16;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -187,9 +187,75 @@ const MIGRATION_11: &str = r#"
 CREATE TABLE declined (identity TEXT PRIMARY KEY, at INTEGER NOT NULL);
 "#;
 
+/// Chats you closed (hidden until something new arrives), and history you
+/// cleared for yourself: messages sent up to `cleared_up_to` are gone and
+/// stay gone if a copy arrives late.
+const MIGRATION_12: &str = r#"
+ALTER TABLE chats ADD COLUMN closed_at INTEGER;
+ALTER TABLE chats ADD COLUMN cleared_up_to INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// Muted chats: no notification or chime until then, except @mentions.
+const MIGRATION_13: &str = r#"
+ALTER TABLE chats ADD COLUMN muted_until INTEGER;
+"#;
+
+/// Deleted messages: deleted for everyone keeps a row that says so;
+/// deleted for you leaves only its id, so a late copy stays gone.
+const MIGRATION_14: &str = r#"
+ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE deleted_for_me (message_id TEXT PRIMARY KEY);
+"#;
+
+/// Search: a full-text index of every message's text and file names, kept
+/// up to date by triggers. It lives in the same encrypted database, so
+/// nothing about it leaves the device.
+const MIGRATION_15: &str = r#"
+CREATE VIRTUAL TABLE messages_fts USING fts5(body, names, tokenize = 'unicode61 remove_diacritics 2');
+INSERT INTO messages_fts (rowid, body, names)
+    SELECT rowid, body, (SELECT group_concat(json_extract(value, '$.name'), ' ') FROM json_each(COALESCE(attachments, '[]')))
+    FROM messages WHERE deleted = 0;
+CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages WHEN new.deleted = 0 BEGIN
+    INSERT INTO messages_fts (rowid, body, names) VALUES (new.rowid, new.body,
+        (SELECT group_concat(json_extract(value, '$.name'), ' ') FROM json_each(COALESCE(new.attachments, '[]'))));
+END;
+CREATE TRIGGER messages_fts_update AFTER UPDATE OF body, attachments, deleted ON messages BEGIN
+    DELETE FROM messages_fts WHERE rowid = old.rowid;
+    INSERT INTO messages_fts (rowid, body, names)
+        SELECT new.rowid, new.body,
+            (SELECT group_concat(json_extract(value, '$.name'), ' ') FROM json_each(COALESCE(new.attachments, '[]')))
+        WHERE new.deleted = 0;
+END;
+CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+    DELETE FROM messages_fts WHERE rowid = old.rowid;
+END;
+"#;
+
+/// Mailboxes: friends' mailboxes from their records, offers to hold mail
+/// (yours to friends and theirs to you), and owner commands waiting to go
+/// to your mailboxes.
+const MIGRATION_16: &str = r#"
+ALTER TABLE contacts ADD COLUMN mailboxes TEXT;
+CREATE TABLE mailbox_offers (
+    id        TEXT PRIMARY KEY,
+    outgoing  INTEGER NOT NULL,
+    identity  TEXT NOT NULL,
+    mailbox   TEXT NOT NULL,
+    relay     TEXT,
+    state     TEXT NOT NULL,
+    inbox     TEXT,
+    at        INTEGER NOT NULL
+);
+CREATE TABLE node_commands (
+    seq      INTEGER PRIMARY KEY AUTOINCREMENT,
+    node     TEXT NOT NULL,
+    command  TEXT NOT NULL
+);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
-                        forwarded, edited_at, author_device";
+                        forwarded, edited_at, author_device, deleted";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyDeviceRow {
@@ -246,6 +312,49 @@ pub struct ChatRow {
     pub members: Vec<String>,
 }
 
+/// An offer to hold mail: yours to a friend (`outgoing`) or theirs to you.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OfferRow {
+    pub id: String,
+    pub outgoing: bool,
+    pub identity: String,
+    pub mailbox: String,
+    pub relay: Option<String>,
+    /// "pending", "accepted", "declined" or "stopped".
+    pub state: String,
+    /// Theirs, once they accepted yours.
+    pub inbox: Option<String>,
+    pub at: i64,
+}
+
+/// What a backup keeps about each chat beyond [`ChatRow`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ChatExtras {
+    pub id: String,
+    /// Groups: the owner.
+    pub creator: Option<String>,
+    /// Groups: what others may do, as stored (JSON).
+    pub grants: Option<String>,
+    pub left_at: Option<i64>,
+    pub closed_at: Option<i64>,
+    pub muted_until: Option<i64>,
+    pub cleared_up_to: i64,
+    pub read_sent_up_to: i64,
+}
+
+/// Where you stand with someone: friend or not, blocked, request declined.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PersonState {
+    pub identity: String,
+    /// Off your friends list.
+    pub hidden: bool,
+    pub blocked_at: Option<i64>,
+    pub declined_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct MessageRow {
     pub id: String,
@@ -269,6 +378,9 @@ pub struct MessageRow {
     /// The device that sent it, for fetching its files.
     #[serde(default)]
     pub author_device: Option<String>,
+    /// Deleted for everyone: only "This message was deleted" is left.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 impl MessageRow {
@@ -289,6 +401,7 @@ impl MessageRow {
             edited_at: self.edited_at,
             reactions: Vec::new(),
             pinned: false,
+            deleted: self.deleted,
         }
     }
 }
@@ -353,6 +466,21 @@ impl Store {
         }
         if version < 11 {
             self.conn.execute_batch(MIGRATION_11)?;
+        }
+        if version < 12 {
+            self.conn.execute_batch(MIGRATION_12)?;
+        }
+        if version < 13 {
+            self.conn.execute_batch(MIGRATION_13)?;
+        }
+        if version < 14 {
+            self.conn.execute_batch(MIGRATION_14)?;
+        }
+        if version < 15 {
+            self.conn.execute_batch(MIGRATION_15)?;
+        }
+        if version < 16 {
+            self.conn.execute_batch(MIGRATION_16)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -524,6 +652,146 @@ impl Store {
         Ok(())
     }
 
+    /// Mutes a chat until then (ms), or unmutes it (`None`).
+    pub fn set_chat_muted(&self, chat_id: &str, until: Option<i64>) -> Result<()> {
+        self.conn.execute("UPDATE chats SET muted_until = ?2 WHERE id = ?1", params![chat_id, until])?;
+        Ok(())
+    }
+
+    /// Until when a chat is muted, if it is.
+    pub fn chat_muted_until(&self, chat_id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT muted_until FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// Closes a chat (`Some(when)`) or opens it again (`None`).
+    pub fn set_chat_closed(&self, chat_id: &str, at: Option<i64>) -> Result<()> {
+        self.conn.execute("UPDATE chats SET closed_at = ?2 WHERE id = ?1", params![chat_id, at])?;
+        Ok(())
+    }
+
+    /// Closed, with nothing new since: kept off the chat list.
+    pub fn chat_closed(&self, chat_id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM chats c WHERE c.id = ?1 AND c.closed_at IS NOT NULL
+                 AND COALESCE((SELECT MAX(sent_at) FROM messages WHERE chat_id = c.id), 0) <= c.closed_at",
+                [chat_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Deletes a chat's messages sent up to `up_to`, with their reactions
+    /// and pins, and keeps them from coming back. Returns the files those
+    /// messages had that no other message uses.
+    pub fn clear_chat(&self, chat_id: &str, up_to: i64) -> Result<Vec<String>> {
+        self.transaction(|st| {
+            let gone: Vec<MessageRow> = {
+                let mut stmt = st.conn.prepare(&format!("SELECT {MSG_COLS} FROM messages WHERE chat_id = ?1 AND sent_at <= ?2"))?;
+                let rows = stmt.query_map(params![chat_id, up_to], message_from_row)?;
+                rows.collect::<std::result::Result<_, _>>()?
+            };
+            for m in &gone {
+                st.conn.execute("DELETE FROM reactions WHERE message_id = ?1", [&m.id])?;
+                st.conn.execute("DELETE FROM pins WHERE message_id = ?1", [&m.id])?;
+            }
+            st.conn.execute("DELETE FROM messages WHERE chat_id = ?1 AND sent_at <= ?2", params![chat_id, up_to])?;
+            st.conn.execute(
+                "UPDATE chats SET cleared_up_to = MAX(cleared_up_to, ?2) WHERE id = ?1",
+                params![chat_id, up_to],
+            )?;
+            let mut files = Vec::new();
+            for a in gone.iter().flat_map(|m| m.attachments.iter()) {
+                let used: bool = st
+                    .conn
+                    .query_row("SELECT 1 FROM messages WHERE attachments LIKE ?1 LIMIT 1", [format!("%{}%", a.id)], |_| Ok(()))
+                    .optional()?
+                    .is_some();
+                if !used && !files.contains(&a.id) {
+                    files.push(a.id.clone());
+                }
+            }
+            Ok(files)
+        })
+    }
+
+    /// Deletes a message for everyone: its text, files and link preview go,
+    /// with its pins and reactions; a row saying it was deleted stays.
+    /// Returns its files.
+    pub fn delete_for_everyone(&self, id: &str) -> Result<Vec<String>> {
+        let files = self.message(id)?.map(|m| m.attachments.into_iter().map(|a| a.id).collect()).unwrap_or_default();
+        self.conn.execute(
+            "UPDATE messages SET deleted = 1, body = '', attachments = NULL, embed = NULL, mentions = NULL, reply_to = NULL
+             WHERE id = ?1",
+            [id],
+        )?;
+        self.conn.execute("DELETE FROM reactions WHERE message_id = ?1", [id])?;
+        self.conn.execute("DELETE FROM pins WHERE message_id = ?1", [id])?;
+        Ok(files)
+    }
+
+    /// Deletes a message from this device for good. Returns its files.
+    pub fn delete_for_me(&self, id: &str) -> Result<Vec<String>> {
+        let files = self.message(id)?.map(|m| m.attachments.into_iter().map(|a| a.id).collect()).unwrap_or_default();
+        self.conn.execute("INSERT OR IGNORE INTO deleted_for_me (message_id) VALUES (?1)", [id])?;
+        self.conn.execute("DELETE FROM messages WHERE id = ?1", [id])?;
+        self.conn.execute("DELETE FROM reactions WHERE message_id = ?1", [id])?;
+        self.conn.execute("DELETE FROM pins WHERE message_id = ?1", [id])?;
+        self.conn.execute("DELETE FROM outbox WHERE message_id = ?1", [id])?;
+        Ok(files)
+    }
+
+    /// Of these files, the ones no message uses any more.
+    pub fn unused_files(&self, ids: Vec<String>) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for id in ids {
+            let used = self
+                .conn
+                .query_row("SELECT 1 FROM messages WHERE attachments LIKE ?1 LIMIT 1", [format!("%{id}%")], |_| Ok(()))
+                .optional()?
+                .is_some();
+            if !used && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Messages matching every word of `query` (each as a word start), newest
+    /// first, optionally only in one chat, from one person, or with files.
+    pub fn search(&self, query: &str, chat: Option<&str>, from: Option<&str>, files_only: bool, limit: u32) -> Result<Vec<MessageRow>> {
+        let words: Vec<String> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .take(12)
+            .map(|w| format!("\"{w}\"*"))
+            .collect();
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cols = MSG_COLS.split(", ").map(|c| format!("m.{}", c.trim())).collect::<Vec<_>>().join(", ");
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {cols} FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
+             WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR m.chat_id = ?2) AND (?3 IS NULL OR m.author_id = ?3)
+               AND (?4 = 0 OR m.attachments IS NOT NULL)
+             ORDER BY m.sent_at DESC LIMIT ?5"
+        ))?;
+        let rows = stmt.query_map(params![words.join(" "), chat, from, files_only, limit], message_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Sets where reading got up to, even backwards (marking unread).
+    pub fn set_read_up_to(&self, chat_id: &str, up_to: i64) -> Result<()> {
+        self.conn.execute("UPDATE chats SET read_up_to = ?2 WHERE id = ?1", params![chat_id, up_to])?;
+        Ok(())
+    }
+
     pub fn unread_count(&self, chat_id: &str, me: &str) -> Result<u32> {
         Ok(self.conn.query_row(
             "SELECT count(*) FROM messages m JOIN chats c ON c.id = m.chat_id
@@ -539,7 +807,9 @@ impl Store {
         self.conn.execute(
             "INSERT INTO messages (id, chat_id, author_id, body, sent_at, status, reply_to, mentions,
                 attachments, embed, forwarded, edited_at, author_device)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+             WHERE ?5 > COALESCE((SELECT cleared_up_to FROM chats WHERE id = ?2), 0)
+               AND NOT EXISTS (SELECT 1 FROM deleted_for_me WHERE message_id = ?1)
              ON CONFLICT(id) DO UPDATE SET status = ?6",
             message_params(m)?,
         )?;
@@ -687,6 +957,168 @@ impl Store {
             self.conn.prepare("SELECT identity, emoji FROM reactions WHERE message_id = ?1 ORDER BY at, rowid")?;
         let rows = stmt.query_map([message_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    // Mailboxes -----------------------------------------------------------------
+
+    pub fn contact_mailboxes(&self, identity: &str) -> Result<Vec<selfchat_proto::record::MailboxEntry>> {
+        let json: Option<String> = self
+            .conn
+            .query_row("SELECT mailboxes FROM contacts WHERE identity_id = ?1", [identity], |r| r.get(0))
+            .optional()?
+            .flatten();
+        let pairs: Vec<(String, String)> = json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        Ok(pairs.into_iter().map(|(inbox, mailbox)| selfchat_proto::record::MailboxEntry { inbox, mailbox }).collect())
+    }
+
+    pub fn set_contact_mailboxes(&self, identity: &str, list: &[selfchat_proto::record::MailboxEntry]) -> Result<()> {
+        let pairs: Vec<(&str, &str)> = list.iter().map(|m| (m.inbox.as_str(), m.mailbox.as_str())).collect();
+        self.conn.execute(
+            "UPDATE contacts SET mailboxes = ?2 WHERE identity_id = ?1",
+            params![identity, serde_json::to_string(&pairs)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn offers(&self) -> Result<Vec<OfferRow>> {
+        let mut stmt = self.conn.prepare("SELECT id, outgoing, identity, mailbox, relay, state, inbox, at FROM mailbox_offers")?;
+        let rows = stmt.query_map([], offer_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn offer(&self, id: &str) -> Result<Option<OfferRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, outgoing, identity, mailbox, relay, state, inbox, at FROM mailbox_offers WHERE id = ?1",
+                [id],
+                offer_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn put_offer(&self, o: &OfferRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO mailbox_offers (id, outgoing, identity, mailbox, relay, state, inbox, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![o.id, o.outgoing, o.identity, o.mailbox, o.relay, o.state, o.inbox, o.at],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_offer_state(&self, id: &str, state: &str, inbox: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE mailbox_offers SET state = ?2, inbox = COALESCE(?3, inbox) WHERE id = ?1",
+            params![id, state, inbox],
+        )?;
+        Ok(())
+    }
+
+    /// Queues an owner command for one of your mailboxes, unless the same
+    /// one is already waiting.
+    pub fn queue_command(&self, node: &str, cmd: &selfchat_proto::mailbox::OwnerCommand) -> Result<()> {
+        let json = serde_json::to_string(cmd)?;
+        self.conn.execute(
+            "INSERT INTO node_commands (node, command) SELECT ?1, ?2
+             WHERE NOT EXISTS (SELECT 1 FROM node_commands WHERE node = ?1 AND command = ?2)",
+            params![node, json],
+        )?;
+        Ok(())
+    }
+
+    pub fn queued_commands(&self) -> Result<Vec<(i64, String, selfchat_proto::mailbox::OwnerCommand)>> {
+        let mut stmt = self.conn.prepare("SELECT seq, node, command FROM node_commands ORDER BY seq")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (seq, node, json) = row?;
+            match serde_json::from_str(&json) {
+                Ok(cmd) => out.push((seq, node, cmd)),
+                Err(_) => self.drop_command(seq)?,
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn drop_command(&self, seq: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM node_commands WHERE seq = ?1", [seq])?;
+        Ok(())
+    }
+
+    /// Every reaction: (message, identity, emoji, when).
+    pub fn all_reactions(&self) -> Result<Vec<(String, String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT message_id, identity, emoji, at FROM reactions ORDER BY at, rowid")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn chat_extras(&self) -> Result<Vec<ChatExtras>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, creator, grants, left_at, closed_at, muted_until, cleared_up_to, read_sent_up_to FROM chats",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ChatExtras {
+                id: r.get(0)?,
+                creator: r.get(1)?,
+                grants: r.get(2)?,
+                left_at: r.get(3)?,
+                closed_at: r.get(4)?,
+                muted_until: r.get(5)?,
+                cleared_up_to: r.get(6)?,
+                read_sent_up_to: r.get(7)?,
+            })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn put_chat_extras(&self, e: &ChatExtras) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET creator = COALESCE(?2, creator), grants = COALESCE(?3, grants), left_at = ?4,
+                closed_at = ?5, muted_until = ?6, cleared_up_to = MAX(cleared_up_to, ?7),
+                read_sent_up_to = MAX(read_sent_up_to, ?8)
+             WHERE id = ?1",
+            params![e.id, e.creator, e.grants, e.left_at, e.closed_at, e.muted_until, e.cleared_up_to, e.read_sent_up_to],
+        )?;
+        Ok(())
+    }
+
+    /// Everyone you're not plainly friends with: off the list, blocked or declined.
+    pub fn people_state(&self) -> Result<Vec<PersonState>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.identity, COALESCE(c.hidden, 0), b.at, d.at FROM (
+                SELECT identity_id AS identity FROM contacts WHERE hidden = 1
+                UNION SELECT identity FROM blocked UNION SELECT identity FROM declined) p
+             LEFT JOIN contacts c ON c.identity_id = p.identity
+             LEFT JOIN blocked b ON b.identity = p.identity
+             LEFT JOIN declined d ON d.identity = p.identity",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PersonState { identity: r.get(0)?, hidden: r.get(1)?, blocked_at: r.get(2)?, declined_at: r.get(3)? })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn put_person_state(&self, p: &PersonState) -> Result<()> {
+        self.set_contact_hidden(&p.identity, p.hidden)?;
+        if let Some(at) = p.blocked_at {
+            self.set_blocked(&p.identity, true, at)?;
+        }
+        if let Some(at) = p.declined_at {
+            self.set_declined(&p.identity, true, at)?;
+        }
+        Ok(())
+    }
+
+    /// Messages deleted for you, so a late copy stays gone.
+    pub fn deleted_for_me_ids(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT message_id FROM deleted_for_me")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn put_deleted_for_me(&self, id: &str) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO deleted_for_me (message_id) VALUES (?1)", [id])?;
+        Ok(())
     }
 
     /// Hides a friend from the friends list (their chats stay).
@@ -1141,7 +1573,9 @@ impl Store {
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO messages (id, chat_id, author_id, body, sent_at, status, reply_to, mentions,
                 attachments, embed, forwarded, edited_at, author_device, queued)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)",
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1
+             WHERE ?5 > COALESCE((SELECT cleared_up_to FROM chats WHERE id = ?2), 0)
+               AND NOT EXISTS (SELECT 1 FROM deleted_for_me WHERE message_id = ?1)",
             message_params(m)?,
         )?;
         Ok(n == 1)
@@ -1341,6 +1775,20 @@ fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
         forwarded: r.get(10)?,
         edited_at: r.get(11)?,
         author_device: r.get(12)?,
+        deleted: r.get(13)?,
+    })
+}
+
+fn offer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OfferRow> {
+    Ok(OfferRow {
+        id: r.get(0)?,
+        outgoing: r.get(1)?,
+        identity: r.get(2)?,
+        mailbox: r.get(3)?,
+        relay: r.get(4)?,
+        state: r.get(5)?,
+        inbox: r.get(6)?,
+        at: r.get(7)?,
     })
 }
 
@@ -1408,5 +1856,20 @@ mod tests {
         assert_eq!(s.unread_count("c", "me").unwrap(), 2);
         s.mark_read("c", 4).unwrap();
         assert_eq!(s.unread_count("c", "me").unwrap(), 0);
+        // Search finds whole words and word starts, in this chat or from one person.
+        assert_eq!(s.search("hi 3", None, None, false, 10).unwrap().len(), 1);
+        assert_eq!(s.search("h", Some("c"), Some("you"), false, 10).unwrap().len(), 2);
+        assert!(s.search("hi", Some("elsewhere"), None, false, 10).unwrap().is_empty());
+        assert!(s.search("hi", None, None, true, 10).unwrap().is_empty());
+        assert!(s.search("  \"*  ", None, None, false, 10).unwrap().is_empty());
+        // Deleted messages drop out.
+        s.delete_for_everyone("m3").unwrap();
+        assert!(s.search("hi 3", None, None, false, 10).unwrap().is_empty());
+        // Marking unread from the message sent at 3 brings back just that one.
+        s.set_read_up_to("c", 2).unwrap();
+        assert_eq!(s.unread_count("c", "me").unwrap(), 1);
+        // Reading never goes backwards by itself.
+        s.mark_read("c", 1).unwrap();
+        assert_eq!(s.unread_count("c", "me").unwrap(), 1);
     }
 }

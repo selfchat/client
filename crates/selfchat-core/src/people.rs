@@ -9,8 +9,10 @@
 use crate::{now_ms, ChatKind, ChatSummary, Contact, Core, CoreEvent, Error, Result, Session};
 
 /// A message nobody received within this long is marked as not sent, so
-/// you can send it again.
-pub const SEND_TIMEOUT_MS: i64 = 5 * 60 * 1000;
+/// you can send it again. Until then it waits: a friend who's offline for a
+/// few days isn't a failure, and the outbox keeps trying every device and
+/// mailbox of theirs. A device that refuses a message fails it at once.
+pub const SEND_TIMEOUT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 impl Core {
     /// Adds someone you know from a group as a friend, and opens a direct

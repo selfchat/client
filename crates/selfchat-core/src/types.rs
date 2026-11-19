@@ -83,6 +83,9 @@ pub struct ChatSummary {
     pub members: Vec<Contact>,
     pub last_message: Option<Message>,
     pub unread: u32,
+    /// Messages from others sent after this (ms) are unread. The chat opens
+    /// at the first of them, below a "New messages" divider.
+    pub read_up_to: i64,
     /// End-to-end encryption is set up with at least one other device.
     pub ready: bool,
     /// You were removed from this group.
@@ -97,7 +100,16 @@ pub struct ChatSummary {
     /// A direct chat someone who isn't your friend started: a friend request,
     /// waiting for you to approve or decline it.
     pub request: bool,
+    /// You closed it and nothing new has come since: off the chat list, but
+    /// it opens again from your friends or the switcher.
+    pub closed: bool,
+    /// Muted until then (ms): no notification or chime, except when you're
+    /// @-mentioned. [`MUTED_FOREVER`] until you unmute it.
+    pub muted_until: Option<i64>,
 }
+
+/// `muted_until` for "until I unmute it" (the year 9999, still exact in JavaScript).
+pub const MUTED_FOREVER: i64 = 253_402_300_799_000;
 
 /// What one member of a group may do besides talking.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -182,6 +194,8 @@ pub struct Message {
     pub reactions: Vec<ReactionInfo>,
     /// Pinned in its chat.
     pub pinned: bool,
+    /// Deleted for everyone: show "This message was deleted".
+    pub deleted: bool,
 }
 
 /// Your 6-digit friend code, while it works.
@@ -391,6 +405,39 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// When selfchat starts with the computer, open in the tray without a window.
     pub start_minimized: bool,
+    /// The one-time "selfchat is still running in the tray" note has shown.
+    pub tray_hint_shown: bool,
+    /// Show as Away after this many minutes without using the computer; 0
+    /// for never. You're also Away while the computer is locked.
+    pub away_after_min: u32,
+    /// Holding messages for friends on your mailboxes.
+    pub hold: HoldSettings,
+}
+
+/// "Hold messages for my friends" and its details. Limits left unset are
+/// unlimited.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct HoldSettings {
+    pub on: bool,
+    /// All friends, or only `chosen`.
+    pub everyone: bool,
+    pub chosen: Vec<String>,
+    /// Space for each person, in MB.
+    pub per_person_mb: Option<u32>,
+    /// Space for everyone together, in MB.
+    pub total_mb: Option<u32>,
+    /// Keep mail this many days; None keeps it until it's collected.
+    pub keep_days: Option<u32>,
+    /// When full: delete the oldest mail (true) or refuse new mail.
+    pub delete_oldest: bool,
+}
+
+impl Default for HoldSettings {
+    fn default() -> Self {
+        Self { on: false, everyone: true, chosen: Vec::new(), per_person_mb: Some(1024), total_mb: Some(10 * 1024), keep_days: Some(30), delete_oldest: false }
+    }
 }
 
 /// The status you choose in the status menu.
@@ -438,6 +485,9 @@ impl Default for Settings {
             auto_backup: true,
             close_to_tray: true,
             start_minimized: true,
+            tray_hint_shown: false,
+            away_after_min: 10,
+            hold: HoldSettings::default(),
         }
     }
 }
@@ -480,7 +530,7 @@ pub enum CoreEvent {
     Network,
     /// A new message from someone else, for a notification.
     #[serde(rename_all = "camelCase")]
-    Incoming { chat_id: String, chat_title: String, author: String, body: String, mentions_me: bool },
+    Incoming { chat_id: String, chat_title: String, author: String, body: String, mentions_me: bool, muted: bool },
     /// Your profile changed on another of your devices.
     Profile,
     /// Someone started or stopped typing in a chat.

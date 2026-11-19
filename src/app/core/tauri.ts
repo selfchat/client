@@ -108,6 +108,45 @@ export const tauriApi: CoreApi = {
   markRead: async (chatId) => {
     await un(commands.markRead(chatId));
   },
+  markUnread: async (chatId, messageId) => {
+    await un(commands.markUnread(chatId, messageId));
+  },
+  closeChat: async (chatId, closed) => {
+    await un(commands.closeChat(chatId, closed));
+  },
+  mailboxOffers: () => un(commands.mailboxOffers()),
+  answerMailboxOffer: async (offerId, accept) => {
+    await un(commands.answerMailboxOffer(offerId, accept));
+  },
+  stopFriendHoldingMine: async (identity) => {
+    await un(commands.stopFriendHoldingMine(identity));
+  },
+  syncMailboxOffers: async () => {
+    await un(commands.syncMailboxOffers());
+  },
+  clearHeldFor: async (identity) => {
+    await un(commands.clearHeldFor(identity));
+  },
+  heldFor: () => un(commands.heldFor()),
+  searchMessages: (query, chatId, from, filesOnly) => un(commands.searchMessages(query, chatId, from, filesOnly)),
+  deleteMessage: async (messageId, forEveryone) => {
+    await un(commands.deleteMessage(messageId, forEveryone));
+  },
+  muteChat: async (chatId, until) => {
+    await un(commands.muteChat(chatId, until));
+  },
+  requestAttention: async () => {
+    await un(commands.requestAttention());
+  },
+  showWindow: async () => {
+    await un(commands.showWindow());
+  },
+  setUnreadBadge: async (count) => {
+    await un(commands.setUnreadBadge(count));
+  },
+  clearChat: async (chatId, before) => {
+    await un(commands.clearChat(chatId, before));
+  },
   createGroupChat: (title, members) => un(commands.createGroupChat(title, members)),
   addToGroup: (chatId, identity) => un(commands.addToGroup(chatId, identity)),
   removeFromGroup: (chatId, identity) => un(commands.removeFromGroup(chatId, identity)),
@@ -118,6 +157,7 @@ export const tauriApi: CoreApi = {
   removePersonalNode: (id) => un(commands.removePersonalNode(id)),
   setStatus: (status, until) => un(commands.setStatus(status, until)),
   systemIdleSeconds: () => commands.systemIdleSeconds(),
+  screenLocked: () => commands.screenLocked(),
   setIdle: async (idle) => {
     await un(commands.setIdle(idle));
   },

@@ -283,6 +283,7 @@ impl Core {
                     .chain(s.store.my_devices()?.into_iter().map(|d| d.device))
                     .collect(),
                 nodes: s.store.nodes()?.into_iter().map(|n| n.id).collect(),
+                mailboxes: self.my_mailboxes(s)?,
             })
         })
     }
@@ -705,6 +706,7 @@ impl Core {
                     }
                     Ok((Response::Ok, vec![]))
                 }
+                Request::Own { sealed, .. } => Ok((Response::Ok, self.handle_own(s, &from, &sealed)?)),
             }
         });
         match result {
@@ -981,7 +983,8 @@ impl Core {
                         };
                         // Declined requests stay quiet.
                         if !s.store.is_declined(&sender.identity)? {
-                            events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me });
+                            let muted = s.store.chat_muted_until(chat_id)?.is_some_and(|t| t > now_ms());
+                            events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me, muted });
                         }
                         self.wake();
                     }
@@ -1006,6 +1009,17 @@ impl Core {
             AppMessage::Embed { id, embed } => {
                 if self.apply_embed(s, chat_id, &sender.identity, &id, embed)? {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+                }
+            }
+            AppMessage::Delete { id } => {
+                if self.apply_delete(s, chat_id, &sender.identity, &id)? {
+                    events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+                    events.push(CoreEvent::Chats);
+                }
+            }
+            m @ (AppMessage::MailboxOffer(_) | AppMessage::MailboxReply(_) | AppMessage::MailboxStop { .. }) => {
+                if self.handle_mailbox_message(s, chat_id, &sender.identity, m)? {
+                    events.push(CoreEvent::Network);
                 }
             }
             AppMessage::Unknown => {}

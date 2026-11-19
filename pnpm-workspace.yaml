@@ -1,6 +1,7 @@
 packages:
   - src
   - packages/*
+  - e2e
   # Added when they start: the web client (phase 2) and the Next.js site.
   # - web
   # - site

@@ -21,6 +21,9 @@ selfchat-proto.workspace = true
 rand = "0.8"
 chacha20poly1305 = "0.10"
 blake3 = "1"
+# Sealing mail to a friend's identity key, so mailboxes can't see who sent it.
+ed25519-dalek = "2"
+x25519-dalek = "2"
 base64 = "0.22"
 hex = "0.4"
 zeroize = { version = "1", features = ["derive"] }
@@ -62,5 +65,5 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [dev-dependencies]
 tempfile = "3"
 # A real personal node for the offline-delivery tests.
-selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.9.0", default-features = false, features = ["iroh"] }
+selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.11.0", default-features = false, features = ["iroh"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

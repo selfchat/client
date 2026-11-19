@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::crypto;
 use crate::error::{Error, Result};
 use crate::identity::RecoveryWords;
-use crate::store::{ChatRow, ContactRow, MessageRow, Store};
+use crate::store::{ChatExtras, ChatRow, ContactRow, MessageRow, PersonState, Store};
 use crate::types::{ChatKind, Profile, Settings};
 
 const MAGIC: &[u8] = b"SELFCHAT-BACKUP\x01";
@@ -23,6 +23,18 @@ pub(crate) struct BackupData {
     /// Pinned messages: (chat, message, pinned by, when).
     #[serde(default)]
     pub pins: Vec<(String, String, String, i64)>,
+    /// Reactions: (message, identity, emoji, when).
+    #[serde(default)]
+    pub reactions: Vec<(String, String, String, i64)>,
+    /// Group owners and permissions, and chats you left, closed, muted or cleared.
+    #[serde(default)]
+    pub chat_extras: Vec<ChatExtras>,
+    /// People off your friends list, blocked, or whose request you declined.
+    #[serde(default)]
+    pub people: Vec<PersonState>,
+    /// Messages you deleted for yourself.
+    #[serde(default)]
+    pub deleted_for_me: Vec<String>,
 }
 
 impl BackupData {
@@ -34,6 +46,10 @@ impl BackupData {
             chats: store.chats()?,
             messages: store.all_messages()?,
             pins: store.all_pins()?,
+            reactions: store.all_reactions()?,
+            chat_extras: store.chat_extras()?,
+            people: store.people_state()?,
+            deleted_for_me: store.deleted_for_me_ids()?,
         })
     }
 
@@ -50,11 +66,23 @@ impl BackupData {
                 s.ensure_chat(&c.id, kind, &members, c.created_at)?;
                 s.mark_read(&c.id, c.read_up_to)?;
             }
+            for id in &self.deleted_for_me {
+                s.put_deleted_for_me(id)?;
+            }
             for m in &self.messages {
                 s.put_message(m)?;
             }
             for (chat, message, by, at) in &self.pins {
                 s.set_pin(chat, message, by, true, *at)?;
+            }
+            for (message, identity, emoji, at) in &self.reactions {
+                s.set_reaction(message, identity, emoji, true, *at)?;
+            }
+            for e in &self.chat_extras {
+                s.put_chat_extras(e)?;
+            }
+            for p in &self.people {
+                s.put_person_state(p)?;
             }
             Ok(())
         })

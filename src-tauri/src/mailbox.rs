@@ -8,9 +8,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use selfchat_core::secrets::{KeyringSecrets, SecretStore};
 use selfchat_core::Core;
 use selfchat_node::iroh_api::{id_string, IrohConfig, NodeEndpoint};
-use selfchat_node::{Node, NodeConfig};
+use selfchat_node::{Node, NodeConfig, StorageKey};
 use selfchat_proto::pairing::PairingLink;
 use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex;
@@ -19,12 +20,25 @@ use crate::NetState;
 
 pub struct Mailbox {
     pub dir: PathBuf,
+    /// Where the key that encrypts the mailbox's storage lives: the OS key
+    /// store, never the data folder.
+    key: KeyringSecrets,
     running: Mutex<Option<(String, NodeEndpoint)>>,
 }
 
 impl Mailbox {
-    pub fn new(dir: PathBuf) -> Self {
-        Self { dir, running: Mutex::new(None) }
+    pub fn new(dir: PathBuf, key: KeyringSecrets) -> Self {
+        Self { dir, key, running: Mutex::new(None) }
+    }
+
+    /// The storage key, made the first time.
+    fn storage_key(&self) -> Result<StorageKey, String> {
+        if let Some(saved) = self.key.get().map_err(|e| e.to_string())? {
+            return StorageKey::decode(&saved).ok_or_else(|| "The mailbox's storage key is damaged.".to_owned());
+        }
+        let key = StorageKey::generate();
+        self.key.set(&key.encode()).map_err(|e| e.to_string())?;
+        Ok(key)
     }
 }
 
@@ -40,7 +54,11 @@ pub async fn sync(app: &AppHandle) {
     let mailbox = app.state::<Mailbox>();
     let mut running = mailbox.running.lock().await;
     if want && running.is_none() {
-        match start(&mailbox.dir, &core, &net).await {
+        let key = match mailbox.storage_key() {
+            Ok(k) => k,
+            Err(e) => return tracing::warn!(error = %e, "couldn't get the built-in mailbox's storage key"),
+        };
+        match start(&mailbox.dir, key, &core, &net).await {
             Ok(r) => *running = Some(r),
             Err(e) => tracing::warn!(error = %e, "couldn't start the built-in mailbox"),
         }
@@ -55,10 +73,13 @@ pub async fn sync(app: &AppHandle) {
 
 async fn start(
     dir: &std::path::Path,
+    key: StorageKey,
     core: &Core,
     net: &selfchat_core::net::Net,
 ) -> Result<(String, NodeEndpoint), String> {
-    let node = Node::open(NodeConfig::new(dir)).await.map_err(|e| e.to_string())?;
+    let mut config = NodeConfig::new(dir);
+    config.storage_key = Some(key);
+    let node = Node::open(config).await.map_err(|e| e.to_string())?;
     let cfg = IrohConfig { relays: true, dht: true, mdns: true, localhost_only: false };
     let endpoint = NodeEndpoint::start(node.clone(), cfg).await.map_err(|e| e.to_string())?;
     let id = id_string(&endpoint.id());

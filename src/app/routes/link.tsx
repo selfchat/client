@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, KeyRound, Loader2, Lock, MonitorSmartphone } from "lucide-react";
+import { ArrowLeft, Check, Copy, KeyRound, Loader2, Lock, MonitorSmartphone } from "lucide-react";
 import { Button } from "@selfchat/ui";
 import { api, errorMessage, type LinkStatus } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
@@ -97,8 +97,11 @@ function LinkScreen() {
 
               <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-surface px-6 py-8">
                 {status?.code ? (
-                  <div className="font-mono text-[44px] leading-none font-semibold tracking-[0.12em] select-all">
-                    {status.code}
+                  <div className="flex items-center gap-3">
+                    <div className="font-mono text-[44px] leading-none font-semibold tracking-[0.12em] select-all">
+                      {status.code}
+                    </div>
+                    <CopyCode code={status.code} />
                   </div>
                 ) : (
                   <Loader2 className="size-8 animate-spin text-muted" />
@@ -142,5 +145,25 @@ function LinkScreen() {
         </div>
       </div>
     </WindowFrame>
+  );
+}
+
+/** Copies the code, and says so for a moment. */
+function CopyCode({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      aria-label="Copy the code"
+      data-tooltip={copied ? undefined : "Copy the code"}
+      onClick={async () => {
+        await navigator.clipboard.writeText(code);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }}
+    >
+      {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy"}
+    </Button>
   );
 }

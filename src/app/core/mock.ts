@@ -4,6 +4,7 @@
  * nothing here is encrypted: it is for designing screens, not for chatting.
  */
 import type {
+  MailboxOfferInfo,
   AppState,
   ChatSummary,
   CheckItem,
@@ -24,7 +25,7 @@ interface Db {
   settings: Settings;
   words: string[];
   contacts: Contact[];
-  chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean }[];
+  chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean; closedAt?: number; mutedUntil?: number }[];
   messages: Message[];
   /** Friend requests you declined. */
   declined?: string[];
@@ -43,6 +44,9 @@ const defaultSettings: Settings = {
   autoBackup: true,
   closeToTray: true,
   startMinimized: true,
+  trayHintShown: false,
+  awayAfterMin: 10,
+  hold: { on: false, everyone: true, chosen: [], perPersonMb: 1024, totalMb: 10240, keepDays: 30, deleteOldest: false },
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -127,6 +131,7 @@ function summary(chatId: string): ChatSummary {
     members,
     lastMessage: msgs.at(-1) ?? null,
     unread: msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
+    readUpTo: chat.readUpTo,
     ready: true,
     left: false,
     owner: null,
@@ -137,6 +142,8 @@ function summary(chatId: string): ChatSummary {
       members.some((m) => m.friend === false && !m.blocked && !declined().has(m.identityId)) &&
       msgs.some((m) => !m.mine) &&
       !msgs.some((m) => m.mine),
+    closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
+    mutedUntil: chat.mutedUntil !== undefined && chat.mutedUntil > Date.now() ? chat.mutedUntil : null,
   };
 }
 
@@ -185,11 +192,105 @@ function seed() {
       editedAt: null,
       reactions: [],
       pinned: false,
+      deleted: false,
       sentAt: t + i * 1000 * 60 * 3,
       status: "read",
     }),
   );
 }
+
+/** One message for the demo. */
+function demoMessage(chatId: string, authorId: string, body: string, sentAt: number, extra: Partial<Message> = {}): Message {
+  return {
+    id: rid(),
+    chatId,
+    authorId,
+    mine: authorId === me(),
+    body,
+    replyTo: null,
+    mentions: [],
+    attachments: [],
+    embed: null,
+    forwarded: false,
+    editedAt: null,
+    reactions: [],
+    pinned: false,
+    deleted: false,
+    sentAt,
+    status: "read",
+    ...extra,
+  };
+}
+
+/**
+ * Signed in as Alice, with chats that show what's new: a long history to
+ * scroll back through with unread messages at the end, a muted friend, a
+ * group, a deleted message, and a friend offering to hold your messages.
+ */
+function demo(): Db {
+  db = { profile: null, settings: { ...defaultSettings, hold: { ...defaultSettings.hold, on: true } }, words: [], contacts: [], chats: [], messages: [] };
+  db.profile = { identityId: rid(), name: "Alice", color: "#c8f542", recoverySaved: true, createdAt: Date.now() - 90 * 864e5 };
+  db.words = Array.from({ length: 24 }, (_, i) => WORDS[i * 7]!);
+  const now = Date.now();
+  const minute = 60 * 1000;
+
+  // Bob: weeks of history, the last few unread.
+  const bobChat = addContact("Bob", "#42d6f5");
+  const bob = db.contacts[0]!.identityId;
+  const topics = [
+    "Did you see the match last night?",
+    "Lunch on Friday?",
+    "I'll bring the tent and the torch",
+    "Sending the photos now",
+    "Running ten minutes late",
+    "That recipe worked, thanks",
+    "Can you check the booking for the 14th?",
+    "Haha, yes",
+    "Remind me to call the plumber",
+    "Good morning!",
+  ];
+  const start = now - 30 * 864e5;
+  for (let i = 0; i < 260; i++) {
+    const mine = i % 3 === 1;
+    db.messages.push(demoMessage(bobChat, mine ? me() : bob, `${topics[i % topics.length]} (${i + 1})`, start + i * 2.7 * 3600 * 1000));
+  }
+  const fromMe = demoMessage(bobChat, me(), "Oops, wrong chat", now - 50 * minute);
+  db.messages.push({ ...fromMe, deleted: true, body: "" });
+  db.messages.push(demoMessage(bobChat, me(), "Are we still on for the weekend?", now - 40 * minute, { reactions: [{ emoji: "👍", count: 1, mine: false, people: [bob] }] }));
+  const bobChatRow = db.chats.find((c) => c.id === bobChat)!;
+  bobChatRow.readUpTo = now - 35 * minute;
+  db.messages.push(demoMessage(bobChat, bob, "Yes! I booked the campsite", now - 12 * minute));
+  db.messages.push(demoMessage(bobChat, bob, "Bring warm clothes, it gets cold at night", now - 11 * minute));
+  db.messages.push(demoMessage(bobChat, bob, "Carol is coming too", now - 10 * minute));
+
+  // Carol: muted for a week.
+  const carolChat = addContact("Carol", "#f5a742");
+  const carol = db.contacts[1]!.identityId;
+  db.chats.find((c) => c.id === carolChat)!.mutedUntil = now + 7 * 864e5;
+  db.messages.push(demoMessage(carolChat, carol, "Here's the packing list", now - 3 * 3600 * 1000, {
+    attachments: [{ id: "demo-file", name: "packing-list.pdf", mime: "application/pdf", size: 182_000, width: null, height: null, ready: true, fetching: false, progress: 1, thumb: null }],
+  }));
+  db.messages.push(demoMessage(carolChat, carol, "Did you get it?", now - 2 * 3600 * 1000));
+
+  // Dave: a friend who offered to hold your messages.
+  const daveChat = addContact("Dave", "#b07cf5");
+  const dave = db.contacts[2]!.identityId;
+  db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
+  demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
+
+  // A group Alice owns.
+  const groupId = "group-demo";
+  db.chats.push({ id: groupId, members: [bob, carol], readUpTo: now, createdAt: now - 5 * 864e5, title: "Weekend trip", group: true });
+  db.messages.push(demoMessage(groupId, me(), "Made a group for the trip", now - 5 * 864e5));
+  db.messages.push(demoMessage(groupId, bob, "Who's driving?", now - 4 * 864e5));
+  db.messages.push(demoMessage(groupId, carol, "I can drive", now - 4 * 864e5 + 5 * minute, { mentions: [] }));
+
+  persist();
+  return db;
+}
+
+/** Friends' offers to hold your messages (the demo has one). */
+let demoOffers: MailboxOfferInfo[] = [];
 
 function download(name: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
@@ -308,6 +409,7 @@ export const mockApi: CoreApi = {
       editedAt: null,
       reactions: [],
       pinned: false,
+      deleted: false,
     };
     db.messages.push(msg);
     persist();
@@ -317,6 +419,69 @@ export const mockApi: CoreApi = {
   async markRead(chatId) {
     const chat = db.chats.find((c) => c.id === chatId);
     if (chat) chat.readUpTo = Date.now();
+    persist();
+  },
+
+  async markUnread(chatId, messageId) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    const from = messageId
+      ? db.messages.find((m) => m.id === messageId)
+      : db.messages.filter((m) => m.chatId === chatId && !m.mine).at(-1);
+    if (chat && from) chat.readUpTo = from.sentAt - 1;
+    persist();
+  },
+
+  mailboxOffers: async () => delay(demoOffers),
+  answerMailboxOffer: async (offerId, accept) => {
+    demoOffers = demoOffers.map((o) => (o.id === offerId ? { ...o, state: accept ? "accepted" : "declined" } : o));
+  },
+  stopFriendHoldingMine: async () => {},
+  syncMailboxOffers: async () => {},
+  clearHeldFor: async () => {},
+  heldFor: async () => [],
+
+  async searchMessages(query, chatId, from, filesOnly) {
+    const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (!words.length) return [];
+    const hits = db.messages.filter((m) => {
+      const text = `${m.body} ${m.attachments.map((a) => a.name).join(" ")}`.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+      return (
+        !m.deleted &&
+        (!chatId || m.chatId === chatId) &&
+        (!from || m.authorId === from) &&
+        (!filesOnly || m.attachments.length > 0) &&
+        words.every((w) => text.some((t) => t.startsWith(w)))
+      );
+    });
+    return delay(hits.sort((a, b) => b.sentAt - a.sentAt).slice(0, 50));
+  },
+
+  async deleteMessage(messageId, forEveryone) {
+    const m = db.messages.find((x) => x.id === messageId);
+    if (!m) return;
+    if (forEveryone) Object.assign(m, { deleted: true, body: "", attachments: [], embed: null, reactions: [], pinned: false });
+    else db.messages = db.messages.filter((x) => x.id !== messageId);
+    persist();
+  },
+
+  async muteChat(chatId, until) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (chat) chat.mutedUntil = until ?? undefined;
+    persist();
+  },
+
+  async setUnreadBadge() {},
+  async showWindow() {},
+  async requestAttention() {},
+
+  async closeChat(chatId, closed) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (chat) chat.closedAt = closed ? Date.now() : undefined;
+    persist();
+  },
+
+  async clearChat(chatId, before) {
+    db.messages = db.messages.filter((m) => m.chatId !== chatId || (before !== null && m.sentAt >= before));
     persist();
   },
 
@@ -508,6 +673,7 @@ export const mockApi: CoreApi = {
   },
   setIdle: async () => {},
   systemIdleSeconds: async () => null,
+  screenLocked: async () => false,
 
   onEvent() {
     return () => {};
@@ -562,3 +728,16 @@ export function resetPreview() {
   localStorage.removeItem(KEY);
   db = load();
 }
+
+// Start signed in with sample chats: open the preview with ?demo (which
+// starts over each time), or run `pnpm demo` for the desktop window (which
+// keeps what you do until you start over).
+if (typeof location !== "undefined") {
+  if (new URLSearchParams(location.search).has("demo")) {
+    db = demo();
+    history.replaceState(null, "", location.pathname + location.hash);
+  } else if (import.meta.env.VITE_SELFCHAT_DEMO === "1" && !db.profile) {
+    db = demo();
+  }
+}
+

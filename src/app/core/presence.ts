@@ -1,19 +1,23 @@
 /**
- * Away when idle, and notifications for new messages.
+ * Away when idle, notifications for new messages, and the unread count on
+ * the tray and taskbar.
  */
 import { useEffect, useRef } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { isTauri } from "@tauri-apps/api/core";
-import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
+import { isPermissionGranted, onAction, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { create } from "zustand";
 import { api } from "./api";
+import { useChats } from "./queries";
 import { playSound } from "./sounds";
 
 /**
- * Away after this long with no keyboard or mouse use anywhere on the
- * computer. Where the system can't tell us, no use of selfchat itself
- * while it's in the background.
+ * Away after the time chosen in Settings with no keyboard or mouse use
+ * anywhere on the computer (where the system can't tell us, no use of
+ * selfchat itself while it's in the background), and while the computer is
+ * locked. Online again as soon as you're back.
  */
-const IDLE_AFTER_MS = 10 * 60 * 1000;
+const DEFAULT_AWAY_MIN = 10;
 
 const useIdleStore = create<{ idle: boolean }>(() => ({ idle: false }));
 
@@ -37,11 +41,15 @@ export function useIdleTracking() {
     const events = ["keydown", "mousedown", "mousemove", "wheel", "focus"] as const;
     events.forEach((e) => window.addEventListener(e, active, { passive: true }));
     const check = async () => {
+      if (await api.screenLocked().catch(() => false)) return setIdle(true);
+      const mins = (await api.getState().catch(() => null))?.settings.awayAfterMin ?? DEFAULT_AWAY_MIN;
+      if (mins === 0) return setIdle(false);
+      const after = mins * 60 * 1000;
       const secs = await api.systemIdleSeconds().catch(() => null);
-      if (secs !== null) setIdle(secs * 1000 >= IDLE_AFTER_MS);
-      else if (!document.hasFocus() && Date.now() - last > IDLE_AFTER_MS) setIdle(true);
+      if (secs !== null) setIdle(secs * 1000 >= after);
+      else if (!document.hasFocus() && Date.now() - last > after) setIdle(true);
     };
-    const timer = setInterval(() => void check(), 20 * 1000);
+    const timer = setInterval(() => void check(), 15 * 1000);
     return () => {
       events.forEach((e) => window.removeEventListener(e, active));
       clearInterval(timer);
@@ -59,17 +67,53 @@ function canNotify() {
 }
 
 /**
+ * Clicking a notification opens its chat, bringing selfchat to the front
+ * (from the tray too). Windows doesn't report clicks once a notification
+ * has moved to the Action Center, so coming back soon after one opens that
+ * chat as well.
+ */
+const OPEN_NOTIFIED_WITHIN_MS = 60 * 1000;
+
+/**
  * New messages: selfchat's own chime, unless you're reading that chat, and
- * a system notification while the app is in the background. The system
+ * a system notification and a flashing taskbar button while the app is in
+ * the background. The system
  * notification is silent (Windows makes it so when no sound is named), so
  * the chime is the one sound you hear, whether the app is open, behind
- * other windows or minimised. Nothing on Do not disturb. Mount once.
+ * other windows or minimised. Nothing on Do not disturb, or for muted chats
+ * unless you're @-mentioned. Mount once.
  */
 export function useMessageNotifications(currentChatId: string | null) {
   // Refs, so the listener stays subscribed while you switch chats and
   // never misses a message in between.
   const chat = useRef(currentChatId);
   chat.current = currentChatId;
+  const notified = useRef<{ chatId: string; at: number } | null>(null);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const listener = onAction((e) => {
+      const chatId = e.notification?.extra?.chatId;
+      if (e.actionId !== "tap" || typeof chatId !== "string") return;
+      notified.current = null;
+      void api.showWindow().catch(() => {});
+      void navigate({ to: "/direct/$chatId", params: { chatId } });
+    });
+    return () => void listener.then((l) => l.unregister()).catch(() => {});
+  }, [navigate]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      const n = notified.current;
+      notified.current = null;
+      if (n && Date.now() - n.at < OPEN_NOTIFIED_WITHIN_MS && chat.current !== n.chatId) {
+        void navigate({ to: "/direct/$chatId", params: { chatId: n.chatId } });
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [navigate]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -78,20 +122,34 @@ export function useMessageNotifications(currentChatId: string | null) {
       if (e.kind !== "incoming") return;
       const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === e.chatId;
       if (reading) return;
+      if (e.muted && !e.mentionsMe) return;
       // Checks Do not disturb and your sound settings itself.
       void playSound("message");
       if (document.hasFocus()) return;
       void (async () => {
         if (await isDnd()) return;
+        // The taskbar button flashes too (the Dock icon bounces on a Mac).
+        void api.requestAttention().catch(() => {});
         if (!(await canNotify())) return;
         const group = e.chatTitle !== e.author;
         sendNotification({
           title: group ? e.chatTitle : e.author,
           body: group ? `${e.author}: ${e.body}` : e.body,
+          extra: { chatId: e.chatId },
         });
+        notified.current = { chatId: e.chatId, at: Date.now() };
       })();
     });
   }, []);
+}
+
+/** Keeps the unread count on the tray icon and taskbar up to date. Muted chats don't count. Mount once. */
+export function useUnreadBadge() {
+  const chats = useChats().data;
+  const count = (chats ?? []).reduce((n, c) => n + (c.mutedUntil ? 0 : c.unread), 0);
+  useEffect(() => {
+    if (isTauri()) void api.setUnreadBadge(count).catch(() => {});
+  }, [count]);
 }
 
 async function isDnd() {

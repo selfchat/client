@@ -127,6 +127,171 @@ async markRead(chatId: string) : Promise<Result<null, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Marks a chat unread from a message on (or its newest from someone else), on this device.
+ */
+async markUnread(chatId: string, messageId: string | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mark_unread", { chatId, messageId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Closes a chat, or opens it again. Nothing is deleted.
+ */
+async closeChat(chatId: string, closed: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("close_chat", { chatId, closed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Mutes a chat until `until` (ms), or unmutes it (`None`).
+ */
+async muteChat(chatId: string, until: number | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mute_chat", { chatId, until }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a message from your devices, or for everyone.
+ */
+async deleteMessage(messageId: string, forEveryone: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_message", { messageId, forEveryone }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Finds messages on this device, newest first.
+ */
+async searchMessages(query: string, chatId: string | null, from: string | null, filesOnly: boolean) : Promise<Result<Message[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("search_messages", { query, chatId, from, filesOnly }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Offers to and from friends to hold mail, newest first.
+ */
+async mailboxOffers() : Promise<Result<MailboxOfferInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mailbox_offers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Accepts or declines a friend's offer to hold your mail.
+ */
+async answerMailboxOffer(offerId: string, accept: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("answer_mailbox_offer", { offerId, accept }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops letting a friend hold your mail.
+ */
+async stopFriendHoldingMine(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_friend_holding_mine", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Applies "Hold messages for my friends" after its settings change.
+ */
+async syncMailboxOffers() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sync_mailbox_offers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes what your mailboxes hold for a friend.
+ */
+async clearHeldFor(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_held_for", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What your mailboxes hold, and for whom.
+ */
+async heldFor() : Promise<Result<HeldFor[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("held_for") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Shows the unread count on the tray icon and the taskbar or dock.
+ */
+async setUnreadBadge(count: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_unread_badge", { count }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Brings the window to the front, also from the tray (a notification was clicked).
+ */
+async showWindow() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("show_window") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Flashes the taskbar button (bounces the Dock icon) for a new message.
+ */
+async requestAttention() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("request_attention") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a chat's messages and files from this device, or only those sent before `before` (ms).
+ */
+async clearChat(chatId: string, before: number | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_chat", { chatId, before }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async createGroupChat(title: string, members: string[]) : Promise<Result<ChatSummary, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("create_group_chat", { title, members }) };
@@ -468,6 +633,13 @@ async systemIdleSeconds() : Promise<number | null> {
     return await TAURI_INVOKE("system_idle_seconds");
 },
 /**
+ * Whether the computer is locked (Windows). Elsewhere, always false: Away
+ * then follows the idle time alone.
+ */
+async screenLocked() : Promise<boolean> {
+    return await TAURI_INVOKE("screen_locked");
+},
+/**
  * A chat's pinned messages, newest pin first.
  */
 async pinnedMessages(chatId: string) : Promise<Result<PinnedMessage[], CommandError>> {
@@ -658,6 +830,11 @@ thumb: string | null }
 export type ChatKind = "direct" | "group"
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
+ * Messages from others sent after this (ms) are unread. The chat opens
+ * at the first of them, below a "New messages" divider.
+ */
+readUpTo: number; 
+/**
  * End-to-end encryption is set up with at least one other device.
  */
 ready: boolean; 
@@ -682,7 +859,17 @@ rights: GroupRights;
  * A direct chat someone who isn't your friend started: a friend request,
  * waiting for you to approve or decline it.
  */
-request: boolean }
+request: boolean; 
+/**
+ * You closed it and nothing new has come since: off the chat list, but
+ * it opens again from your friends or the switcher.
+ */
+closed: boolean; 
+/**
+ * Muted until then (ms): no notification or chime, except when you're
+ * @-mentioned. [`MUTED_FOREVER`] until you unmute it.
+ */
+mutedUntil: number | null }
 /**
  * One line on the connection check screen.
  */
@@ -740,7 +927,7 @@ export type CoreEvent =
 /**
  * A new message from someone else, for a notification.
  */
-{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean } | 
+{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean; muted: boolean } | 
 /**
  * Your profile changed on another of your devices.
  */
@@ -815,6 +1002,39 @@ export type GroupRights = { addPeople: boolean; removePeople: boolean; editGroup
  */
 manage: boolean }
 /**
+ * How much one mailbox of yours holds for someone.
+ */
+export type HeldFor = { 
+/**
+ * The friend, or None for your own mail.
+ */
+identity: string | null; name: string; messages: number; bytes: number }
+/**
+ * "Hold messages for my friends" and its details. Limits left unset are
+ * unlimited.
+ */
+export type HoldSettings = { on: boolean; 
+/**
+ * All friends, or only `chosen`.
+ */
+everyone: boolean; chosen: string[]; 
+/**
+ * Space for each person, in MB.
+ */
+perPersonMb: number | null; 
+/**
+ * Space for everyone together, in MB.
+ */
+totalMb: number | null; 
+/**
+ * Keep mail this many days; None keeps it until it's collected.
+ */
+keepDays: number | null; 
+/**
+ * When full: delete the oldest mail (true) or refuse new mail.
+ */
+deleteOldest: boolean }
+/**
  * What a link points to, before the picture is shrunk.
  */
 export type LinkPreview = { url: string; title: string | null; description: string | null; site: string | null; 
@@ -843,6 +1063,22 @@ code: string | null;
  * Why it failed.
  */
 message: string | null }
+/**
+ * A friend's offer to hold your mail, or yours to hold theirs.
+ */
+export type MailboxOfferInfo = { id: string; 
+/**
+ * The friend.
+ */
+identity: string; name: string; 
+/**
+ * True: you offered to hold their mail. False: they offered to hold yours.
+ */
+outgoing: boolean; 
+/**
+ * "pending", "accepted", "declined" or "stopped".
+ */
+state: string; at: number }
 export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus; 
 /**
  * The message this one replies to.
@@ -859,7 +1095,11 @@ editedAt: number | null; reactions: ReactionInfo[];
 /**
  * Pinned in its chat.
  */
-pinned: boolean }
+pinned: boolean; 
+/**
+ * Deleted for everyone: show "This message was deleted".
+ */
+deleted: boolean }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's personal node.
@@ -1021,7 +1261,20 @@ closeToTray: boolean;
 /**
  * When selfchat starts with the computer, open in the tray without a window.
  */
-startMinimized: boolean }
+startMinimized: boolean; 
+/**
+ * The one-time "selfchat is still running in the tray" note has shown.
+ */
+trayHintShown: boolean; 
+/**
+ * Show as Away after this many minutes without using the computer; 0
+ * for never. You're also Away while the computer is locked.
+ */
+awayAfterMin: number; 
+/**
+ * Holding messages for friends on your mailboxes.
+ */
+hold: HoldSettings }
 /**
  * A file ready to preview and send.
  */

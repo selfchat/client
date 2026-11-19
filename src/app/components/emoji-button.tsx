@@ -1,13 +1,21 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { EmojiPicker } from "frimousse";
 import { Smile } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown, popUp } from "@selfchat/ui";
 
+/** The picker's size, border included. */
+const PICKER_W = 354;
+const PICKER_H = 382;
+/** Space kept between the picker and the window's edges. */
+const EDGE = 8;
+
 /**
  * The smiley in the chat bar. Opens a searchable emoji picker above it.
  * The emoji list ships with the app (see vite.config.ts), so it works
- * offline.
+ * offline. The picker floats over everything, next to its button but
+ * always inside the window, so it's never cut off.
  */
 export function EmojiButton({
   onPick,
@@ -33,11 +41,33 @@ export function EmojiButton({
       return next;
     });
   const box = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; up: boolean } | null>(null);
+
+  // Line up the right edges, then keep it inside the window: above the
+  // button (below with `below`), the other way when there's no room.
+  useLayoutEffect(() => {
+    if (!open) return setPos(null);
+    const place = () => {
+      const r = box.current?.getBoundingClientRect();
+      if (!r) return;
+      const left = Math.max(EDGE, Math.min(r.right - PICKER_W, window.innerWidth - PICKER_W - EDGE));
+      const roomAbove = r.top - EDGE - 8 >= PICKER_H;
+      const roomBelow = window.innerHeight - r.bottom - EDGE - 8 >= PICKER_H;
+      const up = below ? !roomBelow && roomAbove : roomAbove || !roomBelow;
+      const top = up ? Math.max(EDGE, r.top - 8 - PICKER_H) : Math.min(r.bottom + 8, window.innerHeight - PICKER_H - EDGE);
+      setPos({ left, top, up });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, below]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!box.current?.contains(t) && !panel.current?.contains(t)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -66,12 +96,14 @@ export function EmojiButton({
       >
         {icon ?? <Smile className="size-4" />}
       </button>
+      {createPortal(
       <AnimatePresence>
-      {open && (
+      {open && pos && (
         <motion.div
-          {...(below ? popDown : popUp)}
-          style={{ transformOrigin: below ? "top right" : "bottom right" }}
-          className={cn("absolute right-0 z-40 overflow-hidden", below ? "top-full mt-2" : "bottom-full mb-2", " rounded-[14px] border border-line bg-surface shadow-pane")}
+          ref={panel}
+          {...(pos.up ? popUp : popDown)}
+          style={{ left: pos.left, top: pos.top, transformOrigin: pos.up ? "bottom right" : "top right" }}
+          className="fixed z-50 overflow-hidden rounded-[14px] border border-line bg-surface shadow-pane"
         >
           <EmojiPicker.Root
             emojibaseUrl="/emojibase"
@@ -122,7 +154,9 @@ export function EmojiButton({
           </EmojiPicker.Root>
         </motion.div>
       )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body,
+      )}
     </div>
   );
 }

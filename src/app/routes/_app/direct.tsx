@@ -1,13 +1,15 @@
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, MessageCircle, Plus, UserPlus, Users } from "lucide-react";
+import { BellOff, ChevronDown, MessageCircle, Plus, UserPlus, Users } from "lucide-react";
 import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, popDown, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
 import { useChats, useTyping } from "../../core/queries";
 import { MeCard } from "../../components/status-menu";
 import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
+import { mutedText, useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
+import { hasDraft, useDrafts } from "../../core/drafts";
 import { shortTime } from "../../lib/format";
 
 export const Route = createFileRoute("/_app/direct")({
@@ -40,6 +42,7 @@ export function ChatAvatar({ chat, size = "md" }: { chat: ChatSummary; size?: "s
 function subtitleFor(chat: ChatSummary) {
   const last = chat.lastMessage;
   if (chat.left) return "You were removed";
+  if (last?.deleted) return "A message was deleted";
   if (last) {
     const who = last.mine
       ? "You: "
@@ -56,12 +59,20 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
   const typing = useTyping(chat.id).data ?? [];
   const actions = usePeopleActions();
   const menu = useContextMenu();
+  const chatItems = useChatItems();
   const person = chat.kind === "direct" ? chat.members[0] : undefined;
   const last = chat.lastMessage;
+  const draft = useDrafts((s) => s.drafts[chat.id]);
+  const files = draft ? draft.files.length + draft.paths.length : 0;
   const subtitle =
     typing.length > 0 ? (
       <span className="text-volt-text">
         {chat.kind === "group" ? `${typing[0]} is typing…` : "typing…"}
+      </span>
+    ) : !active && hasDraft(draft) ? (
+      <span className="truncate">
+        <span className="font-medium text-danger">Draft:</span>{" "}
+        {draft.text.trim() || (files === 1 ? "1 file" : `${files} files`)}
       </span>
     ) : last?.mine && !chat.left ? (
       <span className="flex items-center gap-1">
@@ -75,7 +86,7 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
     <>
     {menu.menu}
     <RoomRow
-      onContextMenu={person ? (e) => menu.open(e, personItems(person, actions)) : undefined}
+      onContextMenu={(e) => menu.open(e, [...chatItems(chat, active), ...(person ? personItems(person, actions) : [])])}
       title={chat.title || "Unknown"}
       leading={<ChatAvatar chat={chat} />}
       subtitle={subtitle}
@@ -83,7 +94,10 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
       unread={chat.unread}
       trailing={
         <span className="flex flex-col items-end gap-1 self-start pt-0.5">
-          {last && <span className="text-[11px] text-faint">{shortTime(last.sentAt)}</span>}
+          <span className="flex items-center gap-1">
+            {chat.mutedUntil && <BellOff className="size-3 text-faint" aria-label={mutedText(chat.mutedUntil)} data-tooltip={mutedText(chat.mutedUntil)} />}
+            {last && <span className="text-[11px] text-faint">{shortTime(last.sentAt)}</span>}
+          </span>
           {chat.kind === "group" && (
             <span
               className="flex items-center gap-0.5 rounded-md bg-surface-2 px-1 text-[10.5px] text-faint"
@@ -213,8 +227,9 @@ function ChatList() {
     });
 
   const requests = (chats.data ?? []).filter((c) => c.request);
-  // Requests wait on the Friends page, unless you're reading one.
-  const all = (chats.data ?? []).filter((c) => !c.request || c.id === active);
+  // Requests wait on the Friends page, and closed chats stay off the list,
+  // unless you're reading one.
+  const all = (chats.data ?? []).filter((c) => (!c.request && !c.closed) || c.id === active);
   const groups = all.filter((c) => c.kind === "group");
   const people = all.filter((c) => c.kind !== "group");
   const row = (c: ChatSummary) => (

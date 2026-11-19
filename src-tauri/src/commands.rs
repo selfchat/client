@@ -134,6 +134,78 @@ pub async fn mark_read(core: CoreState<'_>, chat_id: String) -> R<()> {
     Ok(core.mark_read(&chat_id)?)
 }
 
+/// Marks a chat unread from a message on (or its newest from someone else), on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn mark_unread(core: CoreState<'_>, chat_id: String, message_id: Option<String>) -> R<()> {
+    Ok(core.mark_unread(&chat_id, message_id.as_deref())?)
+}
+
+/// Finds messages on this device, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn search_messages(
+    core: CoreState<'_>,
+    query: String,
+    chat_id: Option<String>,
+    from: Option<String>,
+    files_only: bool,
+) -> R<Vec<selfchat_core::Message>> {
+    Ok(core.search_messages(&query, chat_id.as_deref(), from.as_deref(), files_only, 50)?)
+}
+
+/// Deletes a message from your devices, or for everyone.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_message(core: CoreState<'_>, message_id: String, for_everyone: bool) -> R<()> {
+    Ok(core.delete_message(&message_id, for_everyone)?)
+}
+
+/// Mutes a chat until `until` (ms), or unmutes it (`None`).
+#[tauri::command]
+#[specta::specta]
+pub async fn mute_chat(core: CoreState<'_>, chat_id: String, until: Option<i64>) -> R<()> {
+    Ok(core.mute_chat(&chat_id, until)?)
+}
+
+/// Flashes the taskbar button (bounces the Dock icon) for a new message.
+#[tauri::command]
+#[specta::specta]
+pub async fn request_attention(app: tauri::AppHandle) -> R<()> {
+    crate::tray::request_attention(&app);
+    Ok(())
+}
+
+/// Brings the window to the front, also from the tray (a notification was clicked).
+#[tauri::command]
+#[specta::specta]
+pub async fn show_window(app: tauri::AppHandle) -> R<()> {
+    crate::tray::show_main(&app);
+    Ok(())
+}
+
+/// Shows the unread count on the tray icon and the taskbar or dock.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_unread_badge(app: tauri::AppHandle, count: u32) -> R<()> {
+    crate::tray::set_unread(&app, count);
+    Ok(())
+}
+
+/// Closes a chat, or opens it again. Nothing is deleted.
+#[tauri::command]
+#[specta::specta]
+pub async fn close_chat(core: CoreState<'_>, chat_id: String, closed: bool) -> R<()> {
+    Ok(core.close_chat(&chat_id, closed)?)
+}
+
+/// Deletes a chat's messages and files from this device, or only those sent before `before` (ms).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_chat(core: CoreState<'_>, chat_id: String, before: Option<i64>) -> R<()> {
+    Ok(core.clear_chat(&chat_id, before)?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn create_group_chat(core: CoreState<'_>, title: String, members: Vec<String>) -> R<ChatSummary> {
@@ -483,6 +555,54 @@ pub async fn clear_received_files(core: CoreState<'_>) -> R<u64> {
     Ok(core.clear_received_files()?)
 }
 
+// Holding mail for friends ---------------------------------------------------------------
+
+/// Offers to and from friends to hold mail, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn mailbox_offers(core: CoreState<'_>) -> R<Vec<selfchat_core::MailboxOfferInfo>> {
+    Ok(core.mailbox_offers()?)
+}
+
+/// Accepts or declines a friend's offer to hold your mail.
+#[tauri::command]
+#[specta::specta]
+pub async fn answer_mailbox_offer(core: CoreState<'_>, offer_id: String, accept: bool) -> R<()> {
+    Ok(core.answer_mailbox_offer(&offer_id, accept)?)
+}
+
+/// Stops letting a friend hold your mail.
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_friend_holding_mine(core: CoreState<'_>, identity: String) -> R<()> {
+    Ok(core.stop_friend_holding_mine(&identity)?)
+}
+
+/// Applies "Hold messages for my friends" after its settings change.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_mailbox_offers(core: CoreState<'_>) -> R<()> {
+    Ok(core.sync_mailbox_offers()?)
+}
+
+/// Deletes what your mailboxes hold for a friend.
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_held_for(core: CoreState<'_>, identity: String) -> R<()> {
+    Ok(core.clear_held_for(&identity)?)
+}
+
+/// What your mailboxes hold, and for whom.
+#[tauri::command]
+#[specta::specta]
+pub async fn held_for(app: AppHandle) -> R<Vec<selfchat_core::HeldFor>> {
+    let net = app.state::<NetState>().0.lock().await.clone();
+    Ok(match net {
+        Some(net) => net.held_for().await,
+        None => Vec::new(),
+    })
+}
+
 // Backups on your mailbox ---------------------------------------------------------------
 
 #[tauri::command]
@@ -605,4 +725,27 @@ pub async fn set_start_at_login(app: AppHandle, on: bool) -> R<bool> {
 #[specta::specta]
 pub async fn system_idle_seconds() -> Option<u32> {
     user_idle::UserIdle::get_time().ok().map(|t| t.as_seconds().min(u64::from(u32::MAX)) as u32)
+}
+
+/// Whether the computer is locked (Windows). Elsewhere, always false: Away
+/// then follows the idle time alone.
+#[tauri::command]
+#[specta::specta]
+pub async fn screen_locked() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop, DESKTOP_SWITCHDESKTOP};
+        // The lock screen runs on its own desktop, which we can't open.
+        // SAFETY: plain Win32 calls; the handle is closed before returning.
+        unsafe {
+            let desk = OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP);
+            if desk.is_null() {
+                return true;
+            }
+            CloseDesktop(desk);
+        }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    false
 }

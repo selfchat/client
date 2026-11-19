@@ -20,6 +20,10 @@ mod rich;
 pub mod error;
 mod messaging;
 mod people;
+mod tidy;
+mod mailboxes;
+pub use mailboxes::{HeldFor, MailboxOfferInfo};
+mod own;
 pub use people::SEND_TIMEOUT_MS;
 pub mod mls;
 pub mod net;
@@ -121,6 +125,8 @@ pub struct Core {
     checked: Mutex<std::collections::HashSet<String>>,
     /// "Back up now" was clicked.
     backup_now: std::sync::atomic::AtomicBool,
+    /// The identity record changed and should be published again.
+    republish: std::sync::atomic::AtomicBool,
     /// Files being fetched now.
     fetching: Mutex<std::collections::HashSet<String>>,
     /// Large files you asked to download.
@@ -190,6 +196,7 @@ impl Core {
             typing: Mutex::new(std::collections::HashMap::new()),
             checked: Mutex::new(std::collections::HashSet::new()),
             backup_now: std::sync::atomic::AtomicBool::new(false),
+            republish: std::sync::atomic::AtomicBool::new(false),
             fetching: Mutex::new(std::collections::HashSet::new()),
             wanted: Mutex::new(std::collections::HashSet::new()),
         };
@@ -749,12 +756,15 @@ impl Core {
             members,
             last_message: s.store.last_message(&chat.id)?.map(|m| m.into_message(&me)),
             unread: s.store.unread_count(&chat.id, &me)?,
+            read_up_to: chat.read_up_to,
             ready,
             left: s.store.chat_left_at(&chat.id)?.is_some(),
             owner: if kind == ChatKind::Group { s.store.chat_creator(&chat.id)? } else { None },
             grants: s.store.chat_grants(&chat.id)?.into_iter().map(Into::into).collect(),
             rights: groups::rights(s, &chat.id, &me)?,
             request: kind == ChatKind::Direct && self.is_request(s, &chat.id)?,
+            closed: s.store.chat_closed(&chat.id)?,
+            muted_until: s.store.chat_muted_until(&chat.id)?.filter(|t| *t > now_ms()),
         })
     }
 
@@ -794,6 +804,27 @@ impl Core {
             self.send_read_receipt(s, chat_id)
         })?;
         self.wake();
+        Ok(())
+    }
+
+    /// Marks a chat unread again from this message on, on this device only.
+    /// Without a message, from its newest message from someone else.
+    pub fn mark_unread(&self, chat_id: &str, message_id: Option<&str>) -> Result<()> {
+        self.with(|s| {
+            if !s.store.chat_exists(chat_id)? {
+                return Err(Error::UnknownChat);
+            }
+            let me = s.me();
+            let from = match message_id {
+                Some(id) => s.store.message(id)?.filter(|m| m.chat_id == chat_id).map(|m| m.sent_at),
+                None => s.store.messages(chat_id, None, 500)?.iter().rev().find(|m| m.author_id != me).map(|m| m.sent_at),
+            };
+            if let Some(at) = from {
+                s.store.set_read_up_to(chat_id, at - 1)?;
+            }
+            Ok(())
+        })?;
+        self.emit(CoreEvent::Chats);
         Ok(())
     }
 
@@ -967,7 +998,7 @@ mod tests {
 
     /// Lets a test reopen a Core with the same secrets, like an app restart.
     #[derive(Clone, Default)]
-    struct Shared(Arc<MemorySecrets>);
+    pub(crate) struct Shared(Arc<MemorySecrets>);
     impl SecretStore for Shared {
         fn get(&self) -> Result<Option<Zeroizing<String>>> {
             self.0.get()
@@ -980,7 +1011,7 @@ mod tests {
         }
     }
 
-    fn core(dir: &Path) -> (Core, Shared) {
+    pub(crate) fn core(dir: &Path) -> (Core, Shared) {
         let secrets = Shared::default();
         (Core::open(dir, Box::new(secrets.clone())).unwrap(), secrets)
     }
@@ -1091,6 +1122,61 @@ mod tests {
         assert!(msgs[0].mine);
         assert!(msgs[0].pinned);
         assert_eq!(restored.pinned(&chat.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_backup_brings_everything_back() {
+        let dirs: Vec<_> = (0..5).map(|_| tempfile::tempdir().unwrap()).collect();
+        let (a, _) = core(dirs[0].path());
+        let acct = a.create_account("Alice", "#c8f542").unwrap();
+        let mut friends = Vec::new();
+        for (i, name) in ["Bob", "Carol", "Dave"].iter().enumerate() {
+            let (f, _) = core(dirs[i + 1].path());
+            f.create_account(name, "#42d6f5").unwrap();
+            a.add_friend(&f.friend_link().unwrap().full).unwrap();
+            friends.push(f.state().unwrap().profile.unwrap().identity_id);
+        }
+        let (bob, carol, dave) = (&friends[0], &friends[1], &friends[2]);
+        let direct = a.chats().unwrap().into_iter().find(|c| c.members.iter().any(|m| m.identity_id == *bob)).unwrap();
+        let m = a.send_message(&direct.id, "first try").unwrap();
+        a.edit_message(&m.id, "second try", vec![]).unwrap();
+        a.react(&m.id, "👍", true).unwrap();
+        a.mute_chat(&direct.id, Some(crate::types::MUTED_FOREVER)).unwrap();
+        let group = a.create_group_chat("Trip", &[bob.clone(), carol.clone()]).unwrap();
+        a.set_group_grant(&group.id, GroupGrant { identity: bob.clone(), add_people: true, remove_people: false, edit_group: true })
+            .unwrap();
+        a.close_chat(&group.id, true).unwrap();
+        a.block(carol).unwrap();
+        a.decline_request(dave).unwrap();
+        let file = dirs[0].path().join("all.selfchat-backup");
+        a.export_backup(&file).unwrap();
+
+        let restored_dir = tempfile::tempdir().unwrap();
+        let (r, _) = core(restored_dir.path());
+        r.restore_account(&acct.words.join(" "), "x", "#fff", Some(&file)).unwrap();
+        let msg = &r.messages(&direct.id, None, 10).unwrap()[0];
+        assert_eq!(msg.body, "second try");
+        assert!(msg.edited_at.is_some());
+        assert_eq!(msg.reactions.len(), 1);
+        let chats = r.chats().unwrap();
+        let summary = |id: &str| chats.iter().find(|c| c.id == id).unwrap().clone();
+        assert_eq!(summary(&direct.id).muted_until, Some(crate::types::MUTED_FOREVER));
+        let g = summary(&group.id);
+        assert!(g.closed);
+        assert_eq!(g.owner.as_deref(), Some(acct.profile.identity_id.as_str()));
+        assert!(g.grants.iter().any(|x| x.identity == *bob && x.add_people && x.edit_group));
+        assert_eq!(r.blocked_people().unwrap().iter().map(|c| c.identity_id.clone()).collect::<Vec<_>>(), vec![carol.clone()]);
+        r.with(|s| {
+            assert!(s.store.is_declined(dave)?);
+            Ok(())
+        })
+        .unwrap();
+        // The original and the restore agree on every chat.
+        let before = a.chats().unwrap();
+        for c in &before {
+            let after = summary(&c.id);
+            assert_eq!((c.unread, c.read_up_to, c.closed, c.muted_until, &c.owner), (after.unread, after.read_up_to, after.closed, after.muted_until, &after.owner));
+        }
     }
 
     #[test]

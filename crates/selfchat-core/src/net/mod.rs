@@ -239,6 +239,7 @@ impl Net {
         }
         let mut tasks = vec![
             tokio::spawn(Self::mail_loop(Arc::downgrade(&net))),
+            tokio::spawn(Self::mailbox_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::hello_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::accept_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::work_loop(Arc::downgrade(&net))),
@@ -454,6 +455,84 @@ impl Net {
         }
     }
 
+    /// Mailboxes: collects from every inbox you have (your own mailboxes and
+    /// friends' you accepted), sends owner commands to your mailboxes,
+    /// republishes your record when it changes, and keeps offers to friends
+    /// up to date.
+    async fn mailbox_loop(net: Weak<Net>) {
+        let mut last_sync: Option<std::time::Instant> = None;
+        loop {
+            let Some(n) = net.upgrade() else { return };
+            if n.core.take_republish() {
+                n.republish().await;
+            }
+            for (seq, node, command) in n.core.signed_commands().unwrap_or_default() {
+                match n.node_call(&node, &NodeRequest::Owner { command }).await {
+                    Ok(NodeResponse::Ok) | Ok(NodeResponse::Error { retry: false, .. }) => {
+                        let _ = n.core.command_done(seq);
+                    }
+                    other => tracing::debug!(%node, ?other, "a mailbox didn't take a command yet"),
+                }
+            }
+            for (mailbox, key) in n.core.inboxes_to_collect().unwrap_or_default() {
+                n.collect_inbox(&mailbox, &key).await;
+            }
+            if last_sync.is_none_or(|t| t.elapsed() >= Duration::from_secs(60 * 60)) {
+                last_sync = Some(std::time::Instant::now());
+                if let Err(e) = n.core.sync_mailbox_offers() {
+                    tracing::debug!(error = %e, "couldn't update mailbox offers");
+                }
+            }
+            drop(n);
+            tokio::time::sleep(MAIL_EVERY).await;
+        }
+    }
+
+    /// What each of your mailboxes holds, and for whom (owner-only).
+    pub async fn held_for(&self) -> Vec<crate::HeldFor> {
+        let Ok(cert) = self.core.net_identity().map(|i| i.cert) else { return vec![] };
+        let mut out: Vec<crate::HeldFor> = Vec::new();
+        for (node, _) in self.core.node_addresses().unwrap_or_default() {
+            let Ok(NodeResponse::MailboxStatus { status }) = self.node_call(&node, &NodeRequest::MailboxStatus { cert: cert.clone() }).await else {
+                continue;
+            };
+            let held = status.inboxes.into_iter().map(|i| (i.rule.inbox, i.messages as u32, i.bytes)).collect();
+            for h in self.core.name_held(&node, held).unwrap_or_default() {
+                match out.iter_mut().find(|o| o.identity == h.identity) {
+                    Some(o) => {
+                        o.messages += h.messages;
+                        o.bytes += h.bytes;
+                    }
+                    None => out.push(h),
+                }
+            }
+        }
+        out
+    }
+
+    /// Collects one inbox's mail from a mailbox and acks it.
+    async fn collect_inbox(&self, mailbox: &str, key: &str) {
+        let items = match self.node_call(mailbox, &NodeRequest::FetchInbox { key: key.to_owned(), limit: 200 }).await {
+            Ok(NodeResponse::Mail { items }) => items,
+            other => {
+                tracing::debug!(?other, "couldn't fetch an inbox");
+                return;
+            }
+        };
+        if items.is_empty() {
+            return;
+        }
+        let mut ids = Vec::new();
+        for item in items {
+            ids.push(item.id.clone());
+            let Some(bytes) = item.envelope.payload().and_then(|p| self.core.open_deposit(&p).ok()) else { continue };
+            let Ok(req) = serde_json::from_slice::<Request>(&bytes) else { continue };
+            let core = self.core.clone();
+            let _ = tokio::task::spawn_blocking(move || core.handle_relayed(req)).await;
+        }
+        let _ = self.node_call(mailbox, &NodeRequest::AckInbox { key: key.to_owned(), ids }).await;
+    }
+
     async fn collect_from(&self, node_id: &str) {
         let Ok(cert) = self.core.net_identity().map(|i| i.cert) else { return };
         let items = match self.node_call(node_id, &NodeRequest::Fetch { cert: cert.clone(), limit: 200 }).await {
@@ -468,7 +547,7 @@ impl Net {
             let mut ids = Vec::new();
             for item in items {
                 ids.push(item.id.clone());
-                let Some(bytes) = item.envelope.ciphertext_bytes() else { continue };
+                let Some(bytes) = item.envelope.payload() else { continue };
                 let Ok(req) = serde_json::from_slice::<Request>(&bytes) else { continue };
                 let core = self.core.clone();
                 let _ = tokio::task::spawn_blocking(move || core.handle_relayed(req)).await;
@@ -486,13 +565,27 @@ impl Net {
         }
     }
 
-    /// Leaves a request on the recipient's personal nodes. True if any took it.
+    /// Leaves a request for a device that's off: in its person's inboxes, in
+    /// the order their record lists them (their own mailboxes, then
+    /// friends'), padded to a fixed size; one that takes it is enough. Then,
+    /// for mailboxes from before inboxes, by identity on their personal
+    /// nodes. True if any took it.
     async fn deposit(&self, device: &str, req: &Request) -> bool {
+        let Ok(json) = serde_json::to_vec(req) else { return false };
+        let inboxes = self.core.inboxes_for_device(device).unwrap_or_default();
+        let sealed = if inboxes.is_empty() { None } else { self.core.seal_for_device(device, &json).ok() };
+        for (inbox, mailbox) in sealed.as_ref().map(|_| inboxes).unwrap_or_default() {
+            let Ok(envelope) = Envelope::for_inbox(&inbox, sealed.as_deref().unwrap_or_default(), now_ms()) else { continue };
+            match self.node_call(&mailbox, &NodeRequest::Deposit { envelope }).await {
+                Ok(NodeResponse::Ok) => return true,
+                // Full, not held there, or unreachable: try the next one.
+                other => tracing::debug!(%mailbox, ?other, "a mailbox didn't take mail"),
+            }
+        }
         let nodes = self.core.nodes_for_device(device).unwrap_or_default();
         let Some(identity) = self.core.identity_of_device(device).ok().flatten().and_then(|i| IdentityId::decode(&i)) else {
             return false;
         };
-        let Ok(json) = serde_json::to_vec(req) else { return false };
         let Ok(envelope) = Envelope::new(&identity, &json, now_ms()) else { return false };
         let mut stored = false;
         for node_id in nodes {
@@ -631,14 +724,27 @@ impl Net {
     /// personal nodes. True once it's complete and matches its id.
     async fn fetch_blob(&self, want: &crate::BlobWant) -> bool {
         let Ok(ids) = self.core.net_identity() else { return false };
-        let total = want.sealed_size;
+        // Padded, or the size it had if it was sent before padding: the
+        // first answer says which.
+        let mut total = if self.core.part_len(&want.id) > 0 && self.core.is_legacy(&want.id) { want.legacy_size } else { want.sealed_size };
+        let take = |t: u64, total: &mut u64| {
+            if t == *total {
+                return true;
+            }
+            if t == want.legacy_size && self.core.part_len(&want.id) == 0 {
+                *total = t;
+                self.core.mark_legacy(&want.id);
+                return true;
+            }
+            false
+        };
         for device in &want.sources {
             let mut ok = true;
             while self.core.part_len(&want.id) < total {
                 let offset = self.core.part_len(&want.id);
                 let req = Request::Blob { from: ids.cert.clone(), id: want.id.clone(), offset };
                 let part = match self.request_within(device, &req, QUICK_CONNECT_TIMEOUT).await {
-                    Ok(Response::Blob { data, total: t }) if t == total => dm::decode_bytes(&data).ok(),
+                    Ok(Response::Blob { data, total: t }) if take(t, &mut total) => dm::decode_bytes(&data).ok(),
                     _ => None,
                 };
                 match part {
@@ -660,7 +766,7 @@ impl Net {
             while self.core.part_len(&want.id) < total {
                 let offset = self.core.part_len(&want.id);
                 let part = match self.node_call(node, &NodeRequest::GetBlob { id: want.id.clone(), offset }).await {
-                    Ok(NodeResponse::Part { data, total: t, .. }) if t == total => dm::decode_bytes(&data).ok(),
+                    Ok(NodeResponse::Part { data, total: t, .. }) if take(t, &mut total) => dm::decode_bytes(&data).ok(),
                     _ => None,
                 };
                 match part {
@@ -757,6 +863,13 @@ impl Net {
         }
     }
 
+    /// Tells friends your status now (e.g. Away, before the computer sleeps).
+    pub async fn announce_presence(self: &Arc<Self>) {
+        let now = self.core.my_presence();
+        *self.sent_presence.lock().expect("presence lock") = Some(now);
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(now)).await;
+    }
+
     /// Tells friends this device is going offline. Call when the app quits.
     pub async fn announce_offline(self: &Arc<Self>) {
         let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(crate::Presence::Offline)).await;
@@ -789,6 +902,7 @@ impl Net {
                         Ok(Some(record)) => {
                             let _ = n.core.add_contact_devices(&identity, &record.devices);
                             let _ = n.core.set_contact_nodes(&identity, &record.nodes);
+                            let _ = n.core.set_contact_mailboxes(&identity, &record.mailboxes);
                         }
                         Ok(None) => tracing::info!(%identity, "no identity record on the DHT yet"),
                         Err(e) => tracing::debug!(error = %e, "couldn't look up a friend"),
@@ -903,7 +1017,7 @@ impl Net {
             };
             // Can't reach the device: leave it on their personal node.
             if matches!(outcome, Delivery::RetryLater)
-                && matches!(req, Request::Welcome { .. } | Request::Mls { .. })
+                && matches!(req, Request::Welcome { .. } | Request::Mls { .. } | Request::Own { .. })
                 && self.deposit(device, &req).await
             {
                 outcome = Delivery::Stored;
@@ -1040,6 +1154,7 @@ impl Net {
                         Ok(Some(record)) => {
                             let _ = n.core.add_contact_devices(&identity, &record.devices);
                             let _ = n.core.set_contact_nodes(&identity, &record.nodes);
+                            let _ = n.core.set_contact_mailboxes(&identity, &record.mailboxes);
                         }
                         Ok(None) => {}
                         Err(e) => tracing::debug!(error = %e, "couldn't look up a friend's record"),
