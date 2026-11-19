@@ -16,13 +16,13 @@ test("adding a friend with a 6-digit code", async ({}, info) => {
 
   // Bob reads out his code.
   await bob.page.getByRole("button", { name: "Start something new" }).click();
-  await bob.page.getByRole("button", { name: /Add a friend/ }).click();
+  await bob.page.getByRole("menuitem", { name: /Add a friend/ }).click();
   const shown = bob.page.getByText(/^\d{3} \d{3}$/);
   await expect(shown).toBeVisible({ timeout: 3 * 60 * 1000 });
   const code = (await shown.innerText()).replace(/\s/g, "");
 
   await alice.page.getByRole("button", { name: "Start something new" }).click();
-  await alice.page.getByRole("button", { name: /Add a friend/ }).click();
+  await alice.page.getByRole("menuitem", { name: /Add a friend/ }).click();
   await alice.page.getByPlaceholder("123 456, or paste a link").fill(code);
   await alice.page.getByRole("button", { name: "Find" }).click();
   await alice.page.getByRole("button", { name: /Add Bob/ }).click({ timeout: 3 * 60 * 1000 });
@@ -44,7 +44,7 @@ test("linking a second device brings the chats", async ({}, info) => {
     return (await t.invoke("friend_link")).full;
   });
   await alice.page.getByRole("button", { name: "Start something new" }).click();
-  await alice.page.getByRole("button", { name: /Add a friend/ }).click();
+  await alice.page.getByRole("menuitem", { name: /Add a friend/ }).click();
   await alice.page.getByPlaceholder("123 456, or paste a link").fill(link);
   await alice.page.getByRole("button", { name: "Add", exact: true }).click();
   await send(alice, "Before the laptop");

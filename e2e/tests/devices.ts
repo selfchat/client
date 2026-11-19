@@ -130,7 +130,7 @@ async function friendLink(d: Device): Promise<string> {
 export async function addFriend(a: Device, b: Device) {
   const link = await friendLink(b);
   await a.page.getByRole("button", { name: "Start something new" }).click();
-  await a.page.getByRole("button", { name: /Add a friend/ }).click();
+  await a.page.getByRole("menuitem", { name: /Add a friend/ }).click();
   await a.page.getByPlaceholder("123 456, or paste a link").fill(link);
   await a.page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(a.page.getByPlaceholder(`Message ${b.name}`)).toBeVisible();
