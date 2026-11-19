@@ -724,14 +724,27 @@ impl Net {
     /// personal nodes. True once it's complete and matches its id.
     async fn fetch_blob(&self, want: &crate::BlobWant) -> bool {
         let Ok(ids) = self.core.net_identity() else { return false };
-        let total = want.sealed_size;
+        // Padded, or the size it had if it was sent before padding: the
+        // first answer says which.
+        let mut total = if self.core.part_len(&want.id) > 0 && self.core.is_legacy(&want.id) { want.legacy_size } else { want.sealed_size };
+        let take = |t: u64, total: &mut u64| {
+            if t == *total {
+                return true;
+            }
+            if t == want.legacy_size && self.core.part_len(&want.id) == 0 {
+                *total = t;
+                self.core.mark_legacy(&want.id);
+                return true;
+            }
+            false
+        };
         for device in &want.sources {
             let mut ok = true;
             while self.core.part_len(&want.id) < total {
                 let offset = self.core.part_len(&want.id);
                 let req = Request::Blob { from: ids.cert.clone(), id: want.id.clone(), offset };
                 let part = match self.request_within(device, &req, QUICK_CONNECT_TIMEOUT).await {
-                    Ok(Response::Blob { data, total: t }) if t == total => dm::decode_bytes(&data).ok(),
+                    Ok(Response::Blob { data, total: t }) if take(t, &mut total) => dm::decode_bytes(&data).ok(),
                     _ => None,
                 };
                 match part {
@@ -753,7 +766,7 @@ impl Net {
             while self.core.part_len(&want.id) < total {
                 let offset = self.core.part_len(&want.id);
                 let part = match self.node_call(node, &NodeRequest::GetBlob { id: want.id.clone(), offset }).await {
-                    Ok(NodeResponse::Part { data, total: t, .. }) if t == total => dm::decode_bytes(&data).ok(),
+                    Ok(NodeResponse::Part { data, total: t, .. }) if take(t, &mut total) => dm::decode_bytes(&data).ok(),
                     _ => None,
                 };
                 match part {
