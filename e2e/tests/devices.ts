@@ -1,0 +1,164 @@
+/**
+ * Starting selfchat as several devices on one computer, and the steps every
+ * test needs: making an account, becoming friends, sending.
+ *
+ * Each device is the debug build (`pnpm tauri build --debug --no-bundle`)
+ * started with:
+ * - SELFCHAT_PROFILE: its own data folder and key-store entry. Debug builds
+ *   only ever use `dev-…` names, so an installed copy is never touched.
+ * - WEBVIEW2_USER_DATA_FOLDER: its own web view, so each one gets its own
+ *   debugging port.
+ * - WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: the debugging port Playwright
+ *   connects to.
+ */
+import { spawn, type ChildProcess } from "node:child_process";
+import { createWriteStream, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, expect, type Browser, type Page, type TestInfo } from "@playwright/test";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const APP = process.env.SELFCHAT_APP ?? path.join(root, "target", "debug", process.platform === "win32" ? "selfchat-app.exe" : "selfchat-app");
+const RUN = Date.now().toString(36);
+let nextPort = 9300 + Math.floor(Math.random() * 200);
+
+export interface Device {
+  name: string;
+  page: Page;
+  browser: Browser;
+  child: ChildProcess;
+  dir: string;
+  log: string;
+}
+
+const running: Device[] = [];
+
+/** Starts one device and waits for its window. */
+async function start(name: string, info: TestInfo): Promise<Device> {
+  if (!existsSync(APP)) throw new Error(`No app at ${APP}. Build it with: pnpm tauri build --debug --no-bundle`);
+  const port = nextPort++;
+  const dir = mkdtempSync(path.join(tmpdir(), `selfchat-e2e-${name}-`));
+  const log = info.outputPath(`${name}.log`);
+  const child = spawn(APP, [], {
+    // Debug builds write bindings to ../src/app/core relative to here.
+    cwd: path.join(root, "src-tauri"),
+    env: {
+      ...process.env,
+      SELFCHAT_PROFILE: `e2e-${name.toLowerCase()}-${RUN}`,
+      WEBVIEW2_USER_DATA_FOLDER: dir,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      RUST_LOG: "warn,selfchat_core=info,selfchat_app_lib=info",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const out = createWriteStream(log);
+  child.stdout?.pipe(out);
+  child.stderr?.pipe(out);
+
+  let browser: Browser | undefined;
+  for (let i = 0; i < 120 && !browser; i++) {
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => undefined);
+    if (!browser) await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (!browser) throw new Error(`${name}'s window never opened (see ${log})`);
+  let page: Page | undefined;
+  for (let i = 0; i < 60 && !page; i++) {
+    page = browser.contexts()[0]?.pages()[0];
+    if (!page) await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!page) throw new Error(`${name} has no page`);
+  // Confirms ("Delete this message?", "Block?") are answered yes.
+  page.on("dialog", (d) => void d.accept());
+  const device = { name, page, browser, child, dir, log };
+  running.push(device);
+  return device;
+}
+
+/** Starts a device for each name, one after another. */
+export async function devices(info: TestInfo, ...names: string[]): Promise<Device[]> {
+  const out: Device[] = [];
+  for (const n of names) out.push(await start(n, info));
+  return out;
+}
+
+/** Screenshots of every device when a test fails, then stops them all. */
+export async function stopAll(info: TestInfo) {
+  for (const d of running.splice(0)) {
+    if (info.status !== info.expectedStatus) {
+      const shot = await d.page.screenshot().catch(() => null);
+      if (shot) await info.attach(`${d.name}.png`, { body: shot, contentType: "image/png" });
+      await info.attach(`${d.name}.log`, { path: d.log, contentType: "text/plain" }).catch(() => {});
+    }
+    await d.browser.close().catch(() => {});
+    d.child.kill();
+    rmSync(d.dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+/** Makes an account through the welcome screens, skipping the recovery words. */
+export async function createAccount(d: Device) {
+  const { page } = d;
+  await page.getByRole("button", { name: /Get started/ }).click();
+  await page.getByPlaceholder("e.g. Alice").fill(d.name);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Remind me later" }).click();
+  await expect(page.getByRole("heading", { name: "Direct messages" })).toBeVisible();
+}
+
+/** The device's friend link, from the app itself. */
+async function friendLink(d: Device): Promise<string> {
+  return d.page.evaluate(async () => {
+    const t = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string) => Promise<{ full: string }> } })
+      .__TAURI_INTERNALS__;
+    return (await t.invoke("friend_link")).full;
+  });
+}
+
+/** `a` adds `b` with b's link, through the Add a friend dialog. */
+export async function addFriend(a: Device, b: Device) {
+  const link = await friendLink(b);
+  await a.page.getByRole("button", { name: "Start something new" }).click();
+  await a.page.getByRole("button", { name: /Add a friend/ }).click();
+  await a.page.getByPlaceholder("123 456, or paste a link").fill(link);
+  await a.page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(a.page.getByPlaceholder(`Message ${b.name}`)).toBeVisible();
+}
+
+/** Both add each other, so neither sees a request. */
+export async function befriend(a: Device, b: Device) {
+  await addFriend(a, b);
+  await addFriend(b, a);
+}
+
+/** Opens a chat from the chat list. */
+export async function openChat(d: Device, title: string) {
+  await d.page.locator("button[aria-current], button").filter({ hasText: title }).first().click();
+}
+
+/** Types and sends a message in the open chat. */
+export async function send(d: Device, text: string) {
+  const box = d.page.locator("textarea[placeholder^='Message ']");
+  await box.fill(text);
+  await box.press("Enter");
+}
+
+/** Pastes a small text file into the open chat's message box and sends it. */
+export async function sendFile(d: Device, name: string, content: string) {
+  const box = d.page.locator("textarea[placeholder^='Message ']");
+  await box.evaluate(
+    (el, [name, content]) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([content], name, { type: "text/plain" }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    },
+    [name, content],
+  );
+  await expect(d.page.getByText(name).first()).toBeVisible();
+  await box.press("Enter");
+}
+
+/** A message in the open chat, by its text. */
+export function message(d: Device, text: string) {
+  return d.page.locator("[id^='msg-']").filter({ hasText: text }).first();
+}

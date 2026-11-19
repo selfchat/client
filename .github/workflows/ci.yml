@@ -37,5 +37,38 @@ jobs:
       - run: pnpm --filter @selfchat/app exec vite build
       - run: pnpm typecheck
 
+  # Two and three copies of the debug app, each its own device, driven by
+  # Playwright. See e2e/README.md.
+  e2e:
+    name: UI tests
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read access to selfchat/server (selfchat-proto)
+        uses: webfactory/ssh-agent@v0.9.1
+        with:
+          ssh-private-key: ${{ secrets.SERVER_DEPLOY_KEY }}
+      - run: git config --global url."git@github.com:selfchat/server".insteadOf "https://github.com/selfchat/server"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build --debug --no-bundle
+      - run: pnpm --filter @selfchat/e2e test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ui-test-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+
   # Release builds for Windows, macOS and Linux run in selfchat/releases:
   # see scripts/release.mjs.
