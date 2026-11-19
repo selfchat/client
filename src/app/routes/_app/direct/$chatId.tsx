@@ -194,7 +194,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   // divider sits there until you leave the chat. Messages that arrive while
   // the window is in the background start one too.
   const [unreadAfter, setUnreadAfter] = useState<number | null>(chat.unread > 0 ? chat.readUpTo : null);
-  useEffect(() => setUnreadAfter(chat.unread > 0 ? chat.readUpTo : null), [chat.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setUnreadAfter(chat.unread > 0 ? chat.readUpTo : null);
+  }, [chat.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (chat.unread > 0 && unreadAfter === null && !document.hasFocus()) setUnreadAfter(chat.readUpTo);
   }, [chat.unread]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -251,7 +253,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   // Showing a message from search: load back to it if needed, then go there.
   const [searching, setSearching] = useState(false);
-  useEffect(() => setSearching(false), [chat.id]);
+  useEffect(() => {
+    setSearching(false);
+  }, [chat.id]);
   const jumpTarget = useUi((s) => s.jump);
   const clearJump = useUi((s) => s.jumpTo);
   useEffect(() => {

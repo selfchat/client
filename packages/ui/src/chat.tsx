@@ -274,7 +274,10 @@ export const Composer = forwardRef<
     const [text, setText] = useState(initialText ?? "");
     const onTextRef = useRef(onTextChange);
     onTextRef.current = onTextChange;
-    useEffect(() => onTextRef.current?.(text), [text]);
+    // Braces: an effect may only return a clean-up function.
+    useEffect(() => {
+      onTextRef.current?.(text);
+    }, [text]);
     const [cursor, setCursor] = useState(0);
     const [pick, setPick] = useState(0);
     const [dismissed, setDismissed] = useState<number | null>(null);
