@@ -9,7 +9,7 @@ Downloads and automatic updates come from
 
 ## Status
 
-Phase 1 (POC), milestone 1 "Encrypted DMs" is built:
+Phases 1 (Encrypted DMs) and 2 (Offline delivery, sync and backup) are built. Next is phase 3, calls. The foundations:
 
 | Area | How |
 | --- | --- |
