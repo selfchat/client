@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = 16;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -231,6 +231,28 @@ CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
 END;
 "#;
 
+/// Mailboxes: friends' mailboxes from their records, offers to hold mail
+/// (yours to friends and theirs to you), and owner commands waiting to go
+/// to your mailboxes.
+const MIGRATION_16: &str = r#"
+ALTER TABLE contacts ADD COLUMN mailboxes TEXT;
+CREATE TABLE mailbox_offers (
+    id        TEXT PRIMARY KEY,
+    outgoing  INTEGER NOT NULL,
+    identity  TEXT NOT NULL,
+    mailbox   TEXT NOT NULL,
+    relay     TEXT,
+    state     TEXT NOT NULL,
+    inbox     TEXT,
+    at        INTEGER NOT NULL
+);
+CREATE TABLE node_commands (
+    seq      INTEGER PRIMARY KEY AUTOINCREMENT,
+    node     TEXT NOT NULL,
+    command  TEXT NOT NULL
+);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -288,6 +310,22 @@ pub struct ChatRow {
     pub created_at: i64,
     pub read_up_to: i64,
     pub members: Vec<String>,
+}
+
+/// An offer to hold mail: yours to a friend (`outgoing`) or theirs to you.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OfferRow {
+    pub id: String,
+    pub outgoing: bool,
+    pub identity: String,
+    pub mailbox: String,
+    pub relay: Option<String>,
+    /// "pending", "accepted", "declined" or "stopped".
+    pub state: String,
+    /// Theirs, once they accepted yours.
+    pub inbox: Option<String>,
+    pub at: i64,
 }
 
 /// What a backup keeps about each chat beyond [`ChatRow`].
@@ -440,6 +478,9 @@ impl Store {
         }
         if version < 15 {
             self.conn.execute_batch(MIGRATION_15)?;
+        }
+        if version < 16 {
+            self.conn.execute_batch(MIGRATION_16)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -916,6 +957,92 @@ impl Store {
             self.conn.prepare("SELECT identity, emoji FROM reactions WHERE message_id = ?1 ORDER BY at, rowid")?;
         let rows = stmt.query_map([message_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    // Mailboxes -----------------------------------------------------------------
+
+    pub fn contact_mailboxes(&self, identity: &str) -> Result<Vec<selfchat_proto::record::MailboxEntry>> {
+        let json: Option<String> = self
+            .conn
+            .query_row("SELECT mailboxes FROM contacts WHERE identity_id = ?1", [identity], |r| r.get(0))
+            .optional()?
+            .flatten();
+        let pairs: Vec<(String, String)> = json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        Ok(pairs.into_iter().map(|(inbox, mailbox)| selfchat_proto::record::MailboxEntry { inbox, mailbox }).collect())
+    }
+
+    pub fn set_contact_mailboxes(&self, identity: &str, list: &[selfchat_proto::record::MailboxEntry]) -> Result<()> {
+        let pairs: Vec<(&str, &str)> = list.iter().map(|m| (m.inbox.as_str(), m.mailbox.as_str())).collect();
+        self.conn.execute(
+            "UPDATE contacts SET mailboxes = ?2 WHERE identity_id = ?1",
+            params![identity, serde_json::to_string(&pairs)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn offers(&self) -> Result<Vec<OfferRow>> {
+        let mut stmt = self.conn.prepare("SELECT id, outgoing, identity, mailbox, relay, state, inbox, at FROM mailbox_offers")?;
+        let rows = stmt.query_map([], offer_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn offer(&self, id: &str) -> Result<Option<OfferRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, outgoing, identity, mailbox, relay, state, inbox, at FROM mailbox_offers WHERE id = ?1",
+                [id],
+                offer_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn put_offer(&self, o: &OfferRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO mailbox_offers (id, outgoing, identity, mailbox, relay, state, inbox, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![o.id, o.outgoing, o.identity, o.mailbox, o.relay, o.state, o.inbox, o.at],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_offer_state(&self, id: &str, state: &str, inbox: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE mailbox_offers SET state = ?2, inbox = COALESCE(?3, inbox) WHERE id = ?1",
+            params![id, state, inbox],
+        )?;
+        Ok(())
+    }
+
+    /// Queues an owner command for one of your mailboxes, unless the same
+    /// one is already waiting.
+    pub fn queue_command(&self, node: &str, cmd: &selfchat_proto::mailbox::OwnerCommand) -> Result<()> {
+        let json = serde_json::to_string(cmd)?;
+        self.conn.execute(
+            "INSERT INTO node_commands (node, command) SELECT ?1, ?2
+             WHERE NOT EXISTS (SELECT 1 FROM node_commands WHERE node = ?1 AND command = ?2)",
+            params![node, json],
+        )?;
+        Ok(())
+    }
+
+    pub fn queued_commands(&self) -> Result<Vec<(i64, String, selfchat_proto::mailbox::OwnerCommand)>> {
+        let mut stmt = self.conn.prepare("SELECT seq, node, command FROM node_commands ORDER BY seq")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (seq, node, json) = row?;
+            match serde_json::from_str(&json) {
+                Ok(cmd) => out.push((seq, node, cmd)),
+                Err(_) => self.drop_command(seq)?,
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn drop_command(&self, seq: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM node_commands WHERE seq = ?1", [seq])?;
+        Ok(())
     }
 
     /// Every reaction: (message, identity, emoji, when).
@@ -1649,6 +1776,19 @@ fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
         edited_at: r.get(11)?,
         author_device: r.get(12)?,
         deleted: r.get(13)?,
+    })
+}
+
+fn offer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OfferRow> {
+    Ok(OfferRow {
+        id: r.get(0)?,
+        outgoing: r.get(1)?,
+        identity: r.get(2)?,
+        mailbox: r.get(3)?,
+        relay: r.get(4)?,
+        state: r.get(5)?,
+        inbox: r.get(6)?,
+        at: r.get(7)?,
     })
 }
 

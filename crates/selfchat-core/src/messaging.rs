@@ -283,7 +283,7 @@ impl Core {
                     .chain(s.store.my_devices()?.into_iter().map(|d| d.device))
                     .collect(),
                 nodes: s.store.nodes()?.into_iter().map(|n| n.id).collect(),
-                mailboxes: Vec::new(),
+                mailboxes: self.my_mailboxes(s)?,
             })
         })
     }
@@ -1017,8 +1017,11 @@ impl Core {
                     events.push(CoreEvent::Chats);
                 }
             }
-            // Mailboxes for friends.
-            AppMessage::MailboxOffer(_) | AppMessage::MailboxReply(_) | AppMessage::MailboxStop { .. } => {}
+            m @ (AppMessage::MailboxOffer(_) | AppMessage::MailboxReply(_) | AppMessage::MailboxStop { .. }) => {
+                if self.handle_mailbox_message(s, chat_id, &sender.identity, m)? {
+                    events.push(CoreEvent::Network);
+                }
+            }
             AppMessage::Unknown => {}
             AppMessage::Read { up_to } => {
                 if sender.identity == me {

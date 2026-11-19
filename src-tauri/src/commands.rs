@@ -539,6 +539,54 @@ pub async fn clear_received_files(core: CoreState<'_>) -> R<u64> {
     Ok(core.clear_received_files()?)
 }
 
+// Holding mail for friends ---------------------------------------------------------------
+
+/// Offers to and from friends to hold mail, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn mailbox_offers(core: CoreState<'_>) -> R<Vec<selfchat_core::MailboxOfferInfo>> {
+    Ok(core.mailbox_offers()?)
+}
+
+/// Accepts or declines a friend's offer to hold your mail.
+#[tauri::command]
+#[specta::specta]
+pub async fn answer_mailbox_offer(core: CoreState<'_>, offer_id: String, accept: bool) -> R<()> {
+    Ok(core.answer_mailbox_offer(&offer_id, accept)?)
+}
+
+/// Stops letting a friend hold your mail.
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_friend_holding_mine(core: CoreState<'_>, identity: String) -> R<()> {
+    Ok(core.stop_friend_holding_mine(&identity)?)
+}
+
+/// Applies "Hold messages for my friends" after its settings change.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_mailbox_offers(core: CoreState<'_>) -> R<()> {
+    Ok(core.sync_mailbox_offers()?)
+}
+
+/// Deletes what your mailboxes hold for a friend.
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_held_for(core: CoreState<'_>, identity: String) -> R<()> {
+    Ok(core.clear_held_for(&identity)?)
+}
+
+/// What your mailboxes hold, and for whom.
+#[tauri::command]
+#[specta::specta]
+pub async fn held_for(app: AppHandle) -> R<Vec<selfchat_core::HeldFor>> {
+    let net = app.state::<NetState>().0.lock().await.clone();
+    Ok(match net {
+        Some(net) => net.held_for().await,
+        None => Vec::new(),
+    })
+}
+
 // Backups on your mailbox ---------------------------------------------------------------
 
 #[tauri::command]

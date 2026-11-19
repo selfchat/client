@@ -1,5 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type {
+  HeldFor,
+  MailboxOfferInfo,
   FoundFriend,
   FriendCode,
   PinnedMessage,
@@ -29,6 +31,9 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  HeldFor,
+  HoldSettings,
+  MailboxOfferInfo,
   FoundFriend,
   FriendCode,
   PinnedMessage,
@@ -147,6 +152,18 @@ export interface CoreApi {
   markRead(chatId: string): Promise<void>;
   /** Marks a chat unread from a message on (or its newest from someone else), on this device. */
   markUnread(chatId: string, messageId: string | null): Promise<void>;
+  /** Offers to and from friends to hold mail, newest first. */
+  mailboxOffers(): Promise<MailboxOfferInfo[]>;
+  /** Accepts or declines a friend's offer to hold your mail. */
+  answerMailboxOffer(offerId: string, accept: boolean): Promise<void>;
+  /** Stops letting a friend hold your mail. */
+  stopFriendHoldingMine(identity: string): Promise<void>;
+  /** Applies "Hold messages for my friends" after its settings change. */
+  syncMailboxOffers(): Promise<void>;
+  /** Deletes what your mailboxes hold for a friend. */
+  clearHeldFor(identity: string): Promise<void>;
+  /** What your mailboxes hold, and for whom. */
+  heldFor(): Promise<HeldFor[]>;
   /** Finds messages on this device, newest first: every word must start a word in the text or a file's name. */
   searchMessages(query: string, chatId: string | null, from: string | null, filesOnly: boolean): Promise<Message[]>;
   /** Deletes a message from your devices, or for everyone (your own, or as a group's moderator). */

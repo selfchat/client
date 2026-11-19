@@ -280,6 +280,7 @@ export function useCoreEvents() {
           void qc.invalidateQueries({ queryKey: ["network"] });
           void qc.invalidateQueries({ queryKey: ["personal-nodes"] });
           void qc.invalidateQueries({ queryKey: qk.check });
+          void qc.invalidateQueries({ queryKey: ["mailbox-offers"] });
         }
       }),
     [qc],

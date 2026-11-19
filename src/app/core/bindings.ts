@@ -183,6 +183,72 @@ async searchMessages(query: string, chatId: string | null, from: string | null, 
 }
 },
 /**
+ * Offers to and from friends to hold mail, newest first.
+ */
+async mailboxOffers() : Promise<Result<MailboxOfferInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mailbox_offers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Accepts or declines a friend's offer to hold your mail.
+ */
+async answerMailboxOffer(offerId: string, accept: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("answer_mailbox_offer", { offerId, accept }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops letting a friend hold your mail.
+ */
+async stopFriendHoldingMine(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_friend_holding_mine", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Applies "Hold messages for my friends" after its settings change.
+ */
+async syncMailboxOffers() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sync_mailbox_offers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes what your mailboxes hold for a friend.
+ */
+async clearHeldFor(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_held_for", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What your mailboxes hold, and for whom.
+ */
+async heldFor() : Promise<Result<HeldFor[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("held_for") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Shows the unread count on the tray icon and the taskbar or dock.
  */
 async setUnreadBadge(count: number) : Promise<Result<null, CommandError>> {
@@ -914,6 +980,39 @@ export type GroupRights = { addPeople: boolean; removePeople: boolean; editGroup
  */
 manage: boolean }
 /**
+ * How much one mailbox of yours holds for someone.
+ */
+export type HeldFor = { 
+/**
+ * The friend, or None for your own mail.
+ */
+identity: string | null; name: string; messages: number; bytes: number }
+/**
+ * "Hold messages for my friends" and its details. Limits left unset are
+ * unlimited.
+ */
+export type HoldSettings = { on: boolean; 
+/**
+ * All friends, or only `chosen`.
+ */
+everyone: boolean; chosen: string[]; 
+/**
+ * Space for each person, in MB.
+ */
+perPersonMb: number | null; 
+/**
+ * Space for everyone together, in MB.
+ */
+totalMb: number | null; 
+/**
+ * Keep mail this many days; None keeps it until it's collected.
+ */
+keepDays: number | null; 
+/**
+ * When full: delete the oldest mail (true) or refuse new mail.
+ */
+deleteOldest: boolean }
+/**
  * What a link points to, before the picture is shrunk.
  */
 export type LinkPreview = { url: string; title: string | null; description: string | null; site: string | null; 
@@ -942,6 +1041,22 @@ code: string | null;
  * Why it failed.
  */
 message: string | null }
+/**
+ * A friend's offer to hold your mail, or yours to hold theirs.
+ */
+export type MailboxOfferInfo = { id: string; 
+/**
+ * The friend.
+ */
+identity: string; name: string; 
+/**
+ * True: you offered to hold their mail. False: they offered to hold yours.
+ */
+outgoing: boolean; 
+/**
+ * "pending", "accepted", "declined" or "stopped".
+ */
+state: string; at: number }
 export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus; 
 /**
  * The message this one replies to.
@@ -1133,7 +1248,11 @@ trayHintShown: boolean;
  * Show as Away after this many minutes without using the computer; 0
  * for never. You're also Away while the computer is locked.
  */
-awayAfterMin: number }
+awayAfterMin: number; 
+/**
+ * Holding messages for friends on your mailboxes.
+ */
+hold: HoldSettings }
 /**
  * A file ready to preview and send.
  */

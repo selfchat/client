@@ -21,6 +21,8 @@ pub mod error;
 mod messaging;
 mod people;
 mod tidy;
+mod mailboxes;
+pub use mailboxes::{HeldFor, MailboxOfferInfo};
 mod own;
 pub use people::SEND_TIMEOUT_MS;
 pub mod mls;
@@ -123,6 +125,8 @@ pub struct Core {
     checked: Mutex<std::collections::HashSet<String>>,
     /// "Back up now" was clicked.
     backup_now: std::sync::atomic::AtomicBool,
+    /// The identity record changed and should be published again.
+    republish: std::sync::atomic::AtomicBool,
     /// Files being fetched now.
     fetching: Mutex<std::collections::HashSet<String>>,
     /// Large files you asked to download.
@@ -192,6 +196,7 @@ impl Core {
             typing: Mutex::new(std::collections::HashMap::new()),
             checked: Mutex::new(std::collections::HashSet::new()),
             backup_now: std::sync::atomic::AtomicBool::new(false),
+            republish: std::sync::atomic::AtomicBool::new(false),
             fetching: Mutex::new(std::collections::HashSet::new()),
             wanted: Mutex::new(std::collections::HashSet::new()),
         };

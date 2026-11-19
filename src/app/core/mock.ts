@@ -45,6 +45,7 @@ const defaultSettings: Settings = {
   startMinimized: true,
   trayHintShown: false,
   awayAfterMin: 10,
+  hold: { on: false, everyone: true, chosen: [], perPersonMb: 1024, totalMb: 10240, keepDays: 30, deleteOldest: false },
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -335,6 +336,13 @@ export const mockApi: CoreApi = {
     if (chat && from) chat.readUpTo = from.sentAt - 1;
     persist();
   },
+
+  mailboxOffers: async () => [],
+  answerMailboxOffer: async () => {},
+  stopFriendHoldingMine: async () => {},
+  syncMailboxOffers: async () => {},
+  clearHeldFor: async () => {},
+  heldFor: async () => [],
 
   async searchMessages(query, chatId, from, filesOnly) {
     const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);

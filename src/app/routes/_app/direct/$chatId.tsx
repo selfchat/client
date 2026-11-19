@@ -34,6 +34,7 @@ import { dayLabel, isSameDay, longDate } from "../../../lib/format";
 import { ChatAvatar } from "../direct";
 import { useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
+import { FriendHoldsMine } from "../../../components/mailbox-friends";
 
 export const Route = createFileRoute("/_app/direct/$chatId")({
   component: ChatScreen,
@@ -637,6 +638,7 @@ function PersonInspector({ contact }: { contact: Contact }) {
       </div>
       <div className="flex-1 overflow-y-auto">
         <SafetyCode contact={contact} />
+        <FriendHoldsMine contact={contact} />
         <PinnedSection chatId={useInspectedChat(contact)} />
         <FilesSection chatId={useInspectedChat(contact)} />
       </div>

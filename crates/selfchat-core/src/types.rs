@@ -410,6 +410,34 @@ pub struct Settings {
     /// Show as Away after this many minutes without using the computer; 0
     /// for never. You're also Away while the computer is locked.
     pub away_after_min: u32,
+    /// Holding messages for friends on your mailboxes.
+    pub hold: HoldSettings,
+}
+
+/// "Hold messages for my friends" and its details. Limits left unset are
+/// unlimited.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct HoldSettings {
+    pub on: bool,
+    /// All friends, or only `chosen`.
+    pub everyone: bool,
+    pub chosen: Vec<String>,
+    /// Space for each person, in MB.
+    pub per_person_mb: Option<u32>,
+    /// Space for everyone together, in MB.
+    pub total_mb: Option<u32>,
+    /// Keep mail this many days; None keeps it until it's collected.
+    pub keep_days: Option<u32>,
+    /// When full: delete the oldest mail (true) or refuse new mail.
+    pub delete_oldest: bool,
+}
+
+impl Default for HoldSettings {
+    fn default() -> Self {
+        Self { on: false, everyone: true, chosen: Vec::new(), per_person_mb: Some(1024), total_mb: Some(10 * 1024), keep_days: Some(30), delete_oldest: false }
+    }
 }
 
 /// The status you choose in the status menu.
@@ -459,6 +487,7 @@ impl Default for Settings {
             start_minimized: true,
             tray_hint_shown: false,
             away_after_min: 10,
+            hold: HoldSettings::default(),
         }
     }
 }

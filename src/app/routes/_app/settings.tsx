@@ -29,6 +29,8 @@ import { makeAvatar } from "../../lib/avatar-image";
 import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
+import { HoldForFriends } from "../../components/mailbox-friends";
+
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -414,6 +416,8 @@ function NodeSection() {
         </Row>
       </div>
       {mailbox.error && <p className="mt-2 text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
+
+      <HoldForFriends hasMailbox={s.personalNode || nodes.length > 0} />
 
       {nodes.length > 0 && (
         <>

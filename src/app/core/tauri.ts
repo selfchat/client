@@ -114,6 +114,20 @@ export const tauriApi: CoreApi = {
   closeChat: async (chatId, closed) => {
     await un(commands.closeChat(chatId, closed));
   },
+  mailboxOffers: () => un(commands.mailboxOffers()),
+  answerMailboxOffer: async (offerId, accept) => {
+    await un(commands.answerMailboxOffer(offerId, accept));
+  },
+  stopFriendHoldingMine: async (identity) => {
+    await un(commands.stopFriendHoldingMine(identity));
+  },
+  syncMailboxOffers: async () => {
+    await un(commands.syncMailboxOffers());
+  },
+  clearHeldFor: async (identity) => {
+    await un(commands.clearHeldFor(identity));
+  },
+  heldFor: () => un(commands.heldFor()),
   searchMessages: (query, chatId, from, filesOnly) => un(commands.searchMessages(query, chatId, from, filesOnly)),
   deleteMessage: async (messageId, forEveryone) => {
     await un(commands.deleteMessage(messageId, forEveryone));

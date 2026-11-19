@@ -1,0 +1,406 @@
+//! Mailboxes: what holds your mail while your devices are off, and holding
+//! mail for friends.
+//!
+//! Each person has an opaque inbox on every mailbox that holds their mail
+//! (`selfchat_proto::inbox`): their own personal nodes and built-in mailbox
+//! first, then friends' mailboxes they accepted. Every device derives the
+//! same inboxes from the recovery words, lists them in the identity record
+//! in that order, collects from all of them, and senders try them in turn.
+//! Mail is padded to fixed sizes, and a mailbox never learns whose inbox is
+//! whose.
+//!
+//! Holding mail for friends: with "Hold messages for my friends" on, your
+//! app offers each chosen friend a place on each of your mailboxes. Their
+//! app shows the offer like a friend request; accepting sends back their
+//! inbox id, which your device adds to the mailbox's allow-list. Changes to
+//! a mailbox are signed owner commands, queued here and sent by the network
+//! layer.
+
+use selfchat_proto::dm::AppMessage;
+use selfchat_proto::inbox::InboxKey;
+use selfchat_proto::mailbox::{InboxRule, Keep, MailboxLimits, MailboxOffer, MailboxReply, OwnerCommand, WhenFull};
+use selfchat_proto::record::MailboxEntry;
+use serde::{Deserialize, Serialize};
+
+use crate::store::OfferRow;
+use crate::{direct_chat_id, now_ms, Core, CoreEvent, Error, HoldSettings, Result, Session};
+
+const MB: u64 = 1024 * 1024;
+
+/// A friend's offer to hold your mail, or yours to hold theirs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct MailboxOfferInfo {
+    pub id: String,
+    /// The friend.
+    pub identity: String,
+    pub name: String,
+    /// True: you offered to hold their mail. False: they offered to hold yours.
+    pub outgoing: bool,
+    /// "pending", "accepted", "declined" or "stopped".
+    pub state: String,
+    pub at: i64,
+}
+
+/// How much one mailbox of yours holds for someone.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct HeldFor {
+    /// The friend, or None for your own mail.
+    pub identity: Option<String>,
+    pub name: String,
+    pub messages: u32,
+    pub bytes: u64,
+}
+
+impl HoldSettings {
+    fn limits(&self) -> MailboxLimits {
+        MailboxLimits {
+            total_bytes: self.total_mb.map(|m| u64::from(m) * MB),
+            per_inbox_bytes: self.per_person_mb.map(|m| u64::from(m) * MB),
+            keep: self.keep(),
+            when_full: if self.delete_oldest { WhenFull::DeleteOldest } else { WhenFull::Refuse },
+            ..Default::default()
+        }
+    }
+
+    fn keep(&self) -> Keep {
+        self.keep_days.map_or(Keep::Forever, Keep::Days)
+    }
+}
+
+impl Core {
+    /// Your inbox on `mailbox`.
+    pub(crate) fn inbox_key(s: &Session, mailbox: &str) -> InboxKey {
+        InboxKey::derive(&s.words.inbox_root(), mailbox)
+    }
+
+    /// Every mailbox holding your mail, in the order senders should try
+    /// them: your own first, then friends' you accepted.
+    pub(crate) fn my_mailboxes(&self, s: &Session) -> Result<Vec<MailboxEntry>> {
+        let mut out: Vec<MailboxEntry> = s
+            .store
+            .nodes()?
+            .into_iter()
+            .map(|n| MailboxEntry { inbox: Self::inbox_key(s, &n.id).id(), mailbox: n.id })
+            .collect();
+        for o in s.store.offers()? {
+            if !o.outgoing && o.state == "accepted" && !out.iter().any(|m| m.mailbox == o.mailbox) {
+                out.push(MailboxEntry { inbox: Self::inbox_key(s, &o.mailbox).id(), mailbox: o.mailbox });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Where to collect your mail: each mailbox with your key for it.
+    pub fn inboxes_to_collect(&self) -> Result<Vec<(String, String)>> {
+        self.with(|s| {
+            Ok(self.my_mailboxes(s)?.into_iter().map(|m| (m.mailbox.clone(), Self::inbox_key(s, &m.mailbox).encode())).collect())
+        })
+    }
+
+    /// Where to leave mail for the person a device belongs to, in order:
+    /// (inbox id, mailbox). Yours for your own devices.
+    pub fn inboxes_for_device(&self, device: &str) -> Result<Vec<(String, String)>> {
+        self.with(|s| {
+            let list = if s.store.is_my_device(device)? {
+                self.my_mailboxes(s)?
+            } else {
+                match s.store.identity_of_device(device)? {
+                    Some(identity) => s.store.contact_mailboxes(&identity)?,
+                    None => vec![],
+                }
+            };
+            Ok(list.into_iter().map(|m| (m.inbox, m.mailbox)).collect())
+        })
+    }
+
+    /// A friend's mailboxes, from their identity record.
+    pub fn set_contact_mailboxes(&self, identity: &str, mailboxes: &[MailboxEntry]) -> Result<()> {
+        self.with(|s| s.store.set_contact_mailboxes(identity, mailboxes))
+    }
+
+    /// Offers to and from friends, newest first.
+    pub fn mailbox_offers(&self) -> Result<Vec<MailboxOfferInfo>> {
+        self.with(|s| {
+            let mut out = Vec::new();
+            for o in s.store.offers()? {
+                let name = s.store.contact(&o.identity)?.map(|c| c.name).unwrap_or_else(|| "Someone".into());
+                out.push(MailboxOfferInfo { id: o.id, identity: o.identity, name, outgoing: o.outgoing, state: o.state, at: o.at });
+            }
+            out.sort_by(|a, b| b.at.cmp(&a.at));
+            Ok(out)
+        })
+    }
+
+    /// Accepts or declines a friend's offer to hold your mail.
+    pub fn answer_mailbox_offer(&self, offer_id: &str, accept: bool) -> Result<()> {
+        self.with(|s| {
+            let o = s.store.offer(offer_id)?.filter(|o| !o.outgoing).ok_or(Error::Protocol("That offer is gone.".into()))?;
+            let inbox = accept.then(|| Self::inbox_key(s, &o.mailbox).id());
+            s.store.set_offer_state(offer_id, if accept { "accepted" } else { "declined" }, None)?;
+            let chat = direct_chat_id(&s.me(), &o.identity);
+            self.send_app(s, &chat, &AppMessage::MailboxReply(MailboxReply { id: o.id, accept, inbox }), None)?;
+            Ok(())
+        })?;
+        self.republish_soon();
+        self.emit(CoreEvent::Network);
+        self.wake();
+        Ok(())
+    }
+
+    /// Stops letting a friend hold your mail (their mailboxes leave your record).
+    pub fn stop_friend_holding_mine(&self, identity: &str) -> Result<()> {
+        self.with(|s| {
+            for o in s.store.offers()? {
+                if !o.outgoing && o.identity == identity && o.state == "accepted" {
+                    s.store.set_offer_state(&o.id, "stopped", None)?;
+                    let chat = direct_chat_id(&s.me(), identity);
+                    self.send_app(s, &chat, &AppMessage::MailboxStop { mailbox: o.mailbox }, None)?;
+                }
+            }
+            Ok(())
+        })?;
+        self.republish_soon();
+        self.emit(CoreEvent::Network);
+        self.wake();
+        Ok(())
+    }
+
+    /// After "Hold messages for my friends" or its details change: offers
+    /// for friends newly in scope, stops for those no longer, and the limits
+    /// and your own inbox on each of your mailboxes.
+    pub fn sync_mailbox_offers(&self) -> Result<()> {
+        self.with(|s| {
+            let hold = s.store.settings()?.hold;
+            let me = s.me();
+            let nodes = s.store.nodes()?;
+            let friends: Vec<String> = s
+                .store
+                .contacts()?
+                .into_iter()
+                .map(|c| c.identity_id)
+                .filter(|id| *id != me)
+                .filter(|id| !s.store.is_contact_hidden(id).unwrap_or(true) && !s.store.is_blocked(id).unwrap_or(false))
+                .filter(|id| hold.everyone || hold.chosen.contains(id))
+                .collect();
+            let offers = s.store.offers()?;
+            for n in &nodes {
+                // Your own inbox always, and the limits.
+                s.store.queue_command(&n.id, &OwnerCommand::Hold { rule: InboxRule { inbox: Self::inbox_key(s, &n.id).id(), limit_bytes: None, keep: Some(Keep::Forever) } })?;
+                s.store.queue_command(&n.id, &OwnerCommand::SetLimits { limits: hold.limits() })?;
+                for f in &friends {
+                    let live = offers.iter().find(|o| o.outgoing && o.identity == *f && o.mailbox == n.id && (o.state == "pending" || o.state == "accepted"));
+                    // Pending: ask again, in case it didn't reach them (they ignore repeats).
+                    if let Some(o) = live.filter(|o| hold.on && o.state == "pending") {
+                        let offer = MailboxOffer {
+                            id: o.id.clone(),
+                            mailbox: n.id.clone(),
+                            relay: n.relay.clone(),
+                            limit_bytes: hold.per_person_mb.map(|m| u64::from(m) * MB),
+                            keep: Some(hold.keep()),
+                        };
+                        self.send_app(s, &direct_chat_id(&me, f), &AppMessage::MailboxOffer(offer), None)?;
+                    }
+                    if hold.on && live.is_none() {
+                        let id = uuid_like();
+                        s.store.put_offer(&OfferRow { id: id.clone(), outgoing: true, identity: f.clone(), mailbox: n.id.clone(), relay: n.relay.clone(), state: "pending".into(), inbox: None, at: now_ms() })?;
+                        let offer = MailboxOffer {
+                            id,
+                            mailbox: n.id.clone(),
+                            relay: n.relay.clone(),
+                            limit_bytes: hold.per_person_mb.map(|m| u64::from(m) * MB),
+                            keep: Some(hold.keep()),
+                        };
+                        self.send_app(s, &direct_chat_id(&me, f), &AppMessage::MailboxOffer(offer), None)?;
+                    }
+                }
+            }
+            // Offers for people no longer in scope, or everyone when it's off.
+            for o in offers.iter().filter(|o| o.outgoing && (o.state == "pending" || o.state == "accepted")) {
+                if hold.on && friends.contains(&o.identity) && nodes.iter().any(|n| n.id == o.mailbox) {
+                    if let Some(inbox) = &o.inbox {
+                        let rule = InboxRule { inbox: inbox.clone(), limit_bytes: hold.per_person_mb.map(|m| u64::from(m) * MB), keep: Some(hold.keep()) };
+                        s.store.queue_command(&o.mailbox, &OwnerCommand::Hold { rule })?;
+                    }
+                    continue;
+                }
+                s.store.set_offer_state(&o.id, "stopped", None)?;
+                if let Some(inbox) = &o.inbox {
+                    s.store.queue_command(&o.mailbox, &OwnerCommand::Release { inbox: inbox.clone() })?;
+                }
+                self.send_app(s, &direct_chat_id(&me, &o.identity), &AppMessage::MailboxStop { mailbox: o.mailbox.clone() }, None)?;
+            }
+            Ok(())
+        })?;
+        self.emit(CoreEvent::Network);
+        self.wake();
+        Ok(())
+    }
+
+    /// Deletes what your mailboxes hold for a friend (they stay allowed).
+    pub fn clear_held_for(&self, identity: &str) -> Result<()> {
+        self.with(|s| {
+            for o in s.store.offers()? {
+                if o.outgoing && o.identity == identity {
+                    if let Some(inbox) = o.inbox {
+                        s.store.queue_command(&o.mailbox, &OwnerCommand::Clear { inbox })?;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        self.wake();
+        Ok(())
+    }
+
+    /// Owner commands waiting to go to your mailboxes, signed now:
+    /// (queue position, mailbox, command).
+    pub fn signed_commands(&self) -> Result<Vec<(i64, String, selfchat_proto::mailbox::SignedCommand)>> {
+        self.with(|s| {
+            let now = now_ms();
+            Ok(s.store
+                .queued_commands()?
+                .into_iter()
+                .enumerate()
+                .map(|(i, (seq, node, cmd))| {
+                    // Each later than the last, so the mailbox never takes one as a replay.
+                    let signed = selfchat_proto::mailbox::SignedCommand::sign(&s.device, &s.cert, &node, &cmd, now + i as i64);
+                    (seq, node, signed)
+                })
+                .collect())
+        })
+    }
+
+    pub fn command_done(&self, seq: i64) -> Result<()> {
+        self.with(|s| s.store.drop_command(seq))
+    }
+
+    /// Names for your mailboxes' inboxes, to show what's held for whom.
+    pub fn name_held(&self, mailbox: &str, held: Vec<(String, u32, u64)>) -> Result<Vec<HeldFor>> {
+        self.with(|s| {
+            let mine = Self::inbox_key(s, mailbox).id();
+            let offers = s.store.offers()?;
+            let mut out = Vec::new();
+            for (inbox, messages, bytes) in held {
+                if inbox == mine {
+                    out.push(HeldFor { identity: None, name: "You".into(), messages, bytes });
+                } else if let Some(o) = offers.iter().find(|o| o.outgoing && o.inbox.as_deref() == Some(&inbox)) {
+                    let name = s.store.contact(&o.identity)?.map(|c| c.name).unwrap_or_else(|| "Someone".into());
+                    out.push(HeldFor { identity: Some(o.identity.clone()), name, messages, bytes });
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// Asks the network layer to publish your identity record again.
+    pub(crate) fn republish_soon(&self) {
+        self.republish.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// Whether the identity record should be published again.
+    pub fn take_republish(&self) -> bool {
+        self.republish.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// An offer, reply or stop about mailboxes, in a direct chat.
+    pub(crate) fn handle_mailbox_message(&self, s: &Session, chat_id: &str, from: &str, msg: AppMessage) -> Result<bool> {
+        let me = s.me();
+        if from == me || chat_id != direct_chat_id(&me, from) || s.store.is_contact_hidden(from)? {
+            return Ok(false);
+        }
+        match msg {
+            AppMessage::MailboxOffer(offer) => {
+                if offer.id.len() > 64 || offer.mailbox.len() > 128 || s.store.offer(&offer.id)?.is_some() {
+                    return Ok(false);
+                }
+                s.store.put_offer(&OfferRow {
+                    id: offer.id,
+                    outgoing: false,
+                    identity: from.to_owned(),
+                    mailbox: offer.mailbox,
+                    relay: offer.relay,
+                    state: "pending".into(),
+                    inbox: None,
+                    at: now_ms(),
+                })?;
+            }
+            AppMessage::MailboxReply(reply) => {
+                let Some(o) = s.store.offer(&reply.id)?.filter(|o| o.outgoing && o.identity == from && o.state == "pending") else {
+                    return Ok(false);
+                };
+                match reply.inbox.filter(|i| reply.accept && selfchat_proto::inbox::valid_id(i)) {
+                    Some(inbox) => {
+                        let hold = s.store.settings()?.hold;
+                        s.store.set_offer_state(&o.id, "accepted", Some(&inbox))?;
+                        let rule = InboxRule { inbox, limit_bytes: hold.per_person_mb.map(|m| u64::from(m) * MB), keep: Some(hold.keep()) };
+                        s.store.queue_command(&o.mailbox, &OwnerCommand::Hold { rule })?;
+                    }
+                    None => s.store.set_offer_state(&o.id, "declined", None)?,
+                }
+            }
+            AppMessage::MailboxStop { mailbox } => {
+                for o in s.store.offers()? {
+                    if o.identity == from && o.mailbox == mailbox && o.state != "stopped" {
+                        s.store.set_offer_state(&o.id, "stopped", None)?;
+                        if o.outgoing {
+                            if let Some(inbox) = o.inbox {
+                                s.store.queue_command(&o.mailbox, &OwnerCommand::Release { inbox })?;
+                            }
+                        } else {
+                            self.republish_soon();
+                        }
+                    }
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}
+
+/// A random id for an offer.
+fn uuid_like() -> String {
+    hex::encode(&crate::crypto::random_key()[..16])
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tests::core;
+    use crate::types::HoldSettings;
+
+    #[test]
+    fn offers_go_to_friends_in_scope_and_stop_when_turned_off() {
+        let (dir, dir2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a, _) = core(dir.path());
+        let (b, _) = core(dir2.path());
+        a.create_account("Alice", "#c8f542").unwrap();
+        b.create_account("Bob", "#42d6f5").unwrap();
+        a.add_friend(&b.friend_link().unwrap().full).unwrap();
+        a.add_node("aW5ib3gtbm9kZS1mb3ItdGVzdHMtb25seS0xMjM0NTY", None).unwrap();
+        let mut s = a.state().unwrap().settings;
+        s.hold = HoldSettings { on: true, ..Default::default() };
+        a.update_settings(s.clone()).unwrap();
+        a.sync_mailbox_offers().unwrap();
+        let offers = a.mailbox_offers().unwrap();
+        assert_eq!(offers.len(), 1);
+        assert!(offers[0].outgoing && offers[0].state == "pending");
+        // Again changes nothing.
+        a.sync_mailbox_offers().unwrap();
+        assert_eq!(a.mailbox_offers().unwrap().len(), 1);
+        // Your own inbox and the limits are queued for the mailbox.
+        assert!(a.signed_commands().unwrap().len() >= 2);
+        s.hold.on = false;
+        a.update_settings(s).unwrap();
+        a.sync_mailbox_offers().unwrap();
+        assert_eq!(a.mailbox_offers().unwrap()[0].state, "stopped");
+        // Your record lists your own mailbox, with an inbox that isn't your identity.
+        let record = a.identity_record().unwrap();
+        assert_eq!(record.mailboxes.len(), 1);
+        assert_eq!(record.mailboxes[0].inbox.len(), selfchat_proto::inbox::ID_LEN);
+    }
+}
