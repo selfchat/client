@@ -27,6 +27,7 @@ impl Core {
             let chat_id = crate::direct_chat_id(&me, identity);
             s.store.transaction(|st| {
                 st.set_blocked(identity, false, now_ms())?;
+                st.set_declined(identity, false, now_ms())?;
                 st.set_contact_hidden(identity, false)?;
                 st.ensure_chat(&chat_id, ChatKind::Direct, &[&me, identity], now_ms())
             })?;
@@ -58,6 +59,39 @@ impl Core {
         self.emit(CoreEvent::Chats);
         self.wake();
         Ok(())
+    }
+
+    /// Approves a friend request: they become your friend.
+    pub fn approve_request(&self, identity: &str) -> Result<ChatSummary> {
+        self.befriend(identity)
+    }
+
+    /// Declines a friend request: the chat goes away, and they aren't told.
+    /// Adding them later brings it back.
+    pub fn decline_request(&self, identity: &str) -> Result<()> {
+        self.with(|s| s.store.set_declined(identity, true, now_ms()))?;
+        self.emit(CoreEvent::Chats);
+        Ok(())
+    }
+
+    /// A direct chat started by someone who isn't your friend, that you
+    /// haven't answered.
+    pub(crate) fn is_request(&self, s: &Session, chat_id: &str) -> Result<bool> {
+        let me = s.me();
+        let Some(them) = s.store.chat_members(chat_id)?.into_iter().find(|m| *m != me) else { return Ok(false) };
+        Ok(s.store.is_contact_hidden(&them)?
+            && !s.store.is_blocked(&them)?
+            && !s.store.is_declined(&them)?
+            && s.store.has_message_from(chat_id, &them)?
+            && !s.store.has_message_from(chat_id, &me)?)
+    }
+
+    /// A direct chat with someone whose request you declined (and who isn't
+    /// your friend since).
+    pub(crate) fn declined_in_direct(&self, s: &Session, chat_id: &str) -> Result<bool> {
+        let me = s.me();
+        let Some(them) = s.store.chat_members(chat_id)?.into_iter().find(|m| *m != me) else { return Ok(false) };
+        Ok(s.store.is_declined(&them)? && s.store.is_contact_hidden(&them)?)
     }
 
     /// The people you've blocked.

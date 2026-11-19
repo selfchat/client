@@ -94,6 +94,9 @@ pub struct ChatSummary {
     pub grants: Vec<GroupGrant>,
     /// What you may do here.
     pub rights: GroupRights,
+    /// A direct chat someone who isn't your friend started: a friend request,
+    /// waiting for you to approve or decline it.
+    pub request: bool,
 }
 
 /// What one member of a group may do besides talking.

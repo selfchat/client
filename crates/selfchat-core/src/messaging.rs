@@ -979,7 +979,10 @@ impl Core {
                         } else {
                             body
                         };
-                        events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me });
+                        // Declined requests stay quiet.
+                        if !s.store.is_declined(&sender.identity)? {
+                            events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me });
+                        }
                         self.wake();
                     }
                 }

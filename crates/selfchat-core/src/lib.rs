@@ -754,16 +754,21 @@ impl Core {
             owner: if kind == ChatKind::Group { s.store.chat_creator(&chat.id)? } else { None },
             grants: s.store.chat_grants(&chat.id)?.into_iter().map(Into::into).collect(),
             rights: groups::rights(s, &chat.id, &me)?,
+            request: kind == ChatKind::Direct && self.is_request(s, &chat.id)?,
         })
     }
 
+    /// Your chats, without requests you declined.
     pub fn chats(&self) -> Result<Vec<ChatSummary>> {
         self.with(|s| {
-            s.store
-                .chats()?
-                .iter()
-                .map(|c| self.summary(s, &c.id))
-                .collect()
+            let mut out = Vec::new();
+            for c in s.store.chats()? {
+                if c.kind != "group" && self.declined_in_direct(s, &c.id)? {
+                    continue;
+                }
+                out.push(self.summary(s, &c.id)?);
+            }
+            Ok(out)
         })
     }
 

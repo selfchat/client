@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -182,6 +182,11 @@ ALTER TABLE messages ADD COLUMN reached INTEGER NOT NULL DEFAULT 0;
 UPDATE messages SET reached = 1 WHERE status != 'waiting';
 "#;
 
+/// Friend requests you declined.
+const MIGRATION_11: &str = r#"
+CREATE TABLE declined (identity TEXT PRIMARY KEY, at INTEGER NOT NULL);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device";
@@ -345,6 +350,9 @@ impl Store {
         }
         if version < 10 {
             self.conn.execute_batch(MIGRATION_10)?;
+        }
+        if version < 11 {
+            self.conn.execute_batch(MIGRATION_11)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -693,6 +701,33 @@ impl Store {
             .query_row("SELECT hidden FROM contacts WHERE identity_id = ?1", [identity], |r| r.get::<_, bool>(0))
             .optional()?
             .unwrap_or(true))
+    }
+
+    // Requests ----------------------------------------------------------------------
+
+    pub fn set_declined(&self, identity: &str, on: bool, now: i64) -> Result<()> {
+        if on {
+            self.conn.execute(
+                "INSERT INTO declined (identity, at) VALUES (?1, ?2) ON CONFLICT(identity) DO NOTHING",
+                params![identity, now],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM declined WHERE identity = ?1", [identity])?;
+        }
+        Ok(())
+    }
+
+    pub fn is_declined(&self, identity: &str) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT 1 FROM declined WHERE identity = ?1", [identity], |_| Ok(())).optional()?.is_some())
+    }
+
+    /// Whether `author` has written anything in a chat.
+    pub fn has_message_from(&self, chat_id: &str, author: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT 1 FROM messages WHERE chat_id = ?1 AND author_id = ?2 LIMIT 1", [chat_id, author], |_| Ok(()))
+            .optional()?
+            .is_some())
     }
 
     // Blocking ----------------------------------------------------------------------

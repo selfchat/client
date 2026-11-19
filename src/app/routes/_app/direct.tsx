@@ -139,7 +139,9 @@ function ChatList() {
       return next;
     });
 
-  const all = chats.data ?? [];
+  const requests = (chats.data ?? []).filter((c) => c.request);
+  // Requests wait on the Friends page, unless you're reading one.
+  const all = (chats.data ?? []).filter((c) => !c.request || c.id === active);
   const groups = all.filter((c) => c.kind === "group");
   const people = all.filter((c) => c.kind !== "group");
   const row = (c: ChatSummary) => (
@@ -167,6 +169,8 @@ function ChatList() {
       <div className="flex-1 overflow-y-auto p-2">
         <RoomRow
           title="Friends"
+          subtitle={requests.length > 0 ? `${requests.length} friend request${requests.length === 1 ? "" : "s"}` : undefined}
+          unread={requests.length}
           leading={<span className="flex size-9 items-center justify-center rounded-[12px] bg-surface-2 text-muted"><Users className="size-4" /></span>}
           active={!active}
           onClick={() => navigate({ to: "/direct" })}

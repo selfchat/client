@@ -472,8 +472,15 @@ async fn people_from_groups_friend_requests_and_blocking() {
     eventually("Carol gets Bob's request", || carol.bodies(&dm) == ["hi Carol, from the trip"]).await;
     assert!(!is_friend(&carol, &bob_id));
     assert!(!carol.chat(&dm).unwrap().members[0].friend);
-    carol.core.befriend(&bob_id).unwrap();
+    assert!(carol.chat(&dm).unwrap().request);
+    assert!(!bob.chat(&dm).unwrap().request);
+
+    // Declining hides it; approving later brings it back as a friend's chat.
+    carol.core.decline_request(&bob_id).unwrap();
+    assert!(carol.chat(&dm).is_none());
+    carol.core.approve_request(&bob_id).unwrap();
     assert!(is_friend(&carol, &bob_id));
+    assert!(!carol.chat(&dm).unwrap().request);
 
     // Carol blocks Bob: he's off her list, she can't write to him, and his
     // messages don't show.

@@ -127,6 +127,10 @@ export interface CoreApi {
   unblock(identity: string): Promise<void>;
   /** The people you've blocked. */
   blockedPeople(): Promise<Contact[]>;
+  /** Approves a friend request: they become your friend. */
+  approveRequest(identity: string): Promise<ChatSummary>;
+  /** Declines a friend request; the chat goes away and they aren't told. */
+  declineRequest(identity: string): Promise<void>;
   /** Sends a message that wasn't sent again. */
   resendMessage(messageId: string): Promise<void>;
   markRead(chatId: string): Promise<void>;

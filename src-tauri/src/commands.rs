@@ -544,3 +544,17 @@ pub async fn blocked_people(core: CoreState<'_>) -> R<Vec<Contact>> {
 pub async fn resend_message(core: CoreState<'_>, message_id: String) -> R<()> {
     Ok(core.resend(&message_id)?)
 }
+
+/// Approves a friend request.
+#[tauri::command]
+#[specta::specta]
+pub async fn approve_request(core: CoreState<'_>, identity: String) -> R<ChatSummary> {
+    Ok(core.approve_request(&identity)?)
+}
+
+/// Declines a friend request; they aren't told.
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_request(core: CoreState<'_>, identity: String) -> R<()> {
+    Ok(core.decline_request(&identity)?)
+}

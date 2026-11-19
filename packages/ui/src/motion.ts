@@ -11,6 +11,7 @@ import type { Transition } from "motion/react";
 /** Quick ease-out for things appearing; slightly quicker for leaving. */
 export const ease: Transition = { duration: 0.16, ease: [0.2, 0, 0, 1] };
 const leave: Transition = { duration: 0.11, ease: [0.4, 0, 1, 1] };
+const panelLeave: Transition = { duration: 0.18, ease: [0.4, 0, 1, 1] };
 
 /** Springs: `snappy` for presses and small things, `smooth` for panels and layout. */
 export const spring = {
@@ -51,6 +52,26 @@ export const arrive = {
   initial: { opacity: 0, y: 8 },
   animate: { opacity: 1, y: 0, transition: spring.smooth },
 };
+
+/**
+ * A side panel sliding in from the right edge (the chat's details). The
+ * wrapper grows to `width` and takes back the 8px gap between panes; its
+ * contents slide in a little behind it.
+ */
+export function sidePanel(width: number, gap = 8) {
+  return {
+    panel: {
+      initial: { width: 0, marginLeft: -gap, opacity: 0 },
+      animate: { width, marginLeft: 0, opacity: 1, transition: spring.smooth },
+      exit: { width: 0, marginLeft: -gap, opacity: 0, transition: panelLeave },
+    },
+    content: {
+      initial: { x: 24 },
+      animate: { x: 0, transition: spring.smooth },
+      exit: { x: 24, transition: leave },
+    },
+  };
+}
 
 /** Content that opens and closes in place (bars above the composer). */
 export const collapse = {

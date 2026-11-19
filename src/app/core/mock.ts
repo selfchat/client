@@ -26,6 +26,8 @@ interface Db {
   contacts: Contact[];
   chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean }[];
   messages: Message[];
+  /** Friend requests you declined. */
+  declined?: string[];
   /** Who pinned which message, and when. */
   pins?: Record<string, { by: string; at: number }>;
 }
@@ -97,6 +99,16 @@ function safetyCode(a: string, b: string) {
   return out.join(" ");
 }
 
+/** Declined requests, as a set that writes through to the saved preview. */
+function declined() {
+  const list = (db.declined ??= []);
+  return {
+    has: (id: string) => list.includes(id),
+    add: (id: string) => void (list.includes(id) || list.push(id)),
+    delete: (id: string) => void (db.declined = list.filter((x) => x !== id)),
+  };
+}
+
 function summary(chatId: string): ChatSummary {
   const chat = db.chats.find((c) => c.id === chatId);
   if (!chat) throw new CoreError("That chat doesn't exist.");
@@ -114,6 +126,11 @@ function summary(chatId: string): ChatSummary {
     owner: null,
     grants: [],
     rights: { addPeople: true, removePeople: true, editGroup: true, manage: true },
+    request:
+      !chat.group &&
+      members.some((m) => m.friend === false && !m.blocked && !declined().has(m.identityId)) &&
+      msgs.some((m) => !m.mine) &&
+      !msgs.some((m) => m.mine),
   };
 }
 
@@ -412,6 +429,7 @@ export const mockApi: CoreApi = {
     if (!c) throw new CoreError("You don't know this person yet.");
     c.friend = true;
     c.blocked = false;
+    declined().delete(identity);
     const chatId = `dm-${identity}`;
     if (!db.chats.some((x) => x.id === chatId)) db.chats.push({ id: chatId, members: [identity], readUpTo: 0, createdAt: Date.now() });
     persist();
@@ -428,6 +446,11 @@ export const mockApi: CoreApi = {
     persist();
   },
   blockedPeople: async () => db.contacts.filter((c) => c.blocked),
+  approveRequest: (identity) => mockApi.befriend(identity),
+  async declineRequest(identity) {
+    declined().add(identity);
+    persist();
+  },
   async resendMessage(id) {
     const m = db.messages.find((x) => x.id === id);
     if (m) Object.assign(m, { status: "waiting", sentAt: Date.now() });

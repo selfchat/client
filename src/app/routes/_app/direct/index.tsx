@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Ban, MessageCircle, MoreVertical, Search, ShieldCheck, UserMinus, UserPlus, Users } from "lucide-react";
+import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMinus, UserPlus, Users } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, LogoMark, Pane, PaneHeader, cn, popDown, spring } from "@selfchat/ui";
-import type { Contact } from "../../../core/api";
+import { Avatar, Button, LogoMark, Pane, PaneHeader, cn, collapse, popDown, spring } from "@selfchat/ui";
+import type { ChatSummary, Contact } from "../../../core/api";
 import { useChats, useContacts } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { PresenceLabel } from "../../../components/presence-label";
@@ -20,6 +20,7 @@ type Tab = "online" | "all";
 function Friends() {
   const open = useUi((s) => s.open);
   const contacts = useContacts().data ?? [];
+  const requests = (useChats().data ?? []).filter((c) => c.request);
   const [tab, setTab] = useState<Tab>("online");
   const [query, setQuery] = useState("");
   const shown = contacts
@@ -44,7 +45,9 @@ function Friends() {
       </PaneHeader>
 
       <div className="flex-1 overflow-y-auto px-5 py-4">
+        <Requests requests={requests} />
         {contacts.length === 0 ? (
+          requests.length === 0 &&
           <Empty onAdd={() => open("addFriend")} />
         ) : (
           <>
@@ -75,6 +78,68 @@ function Friends() {
         )}
       </div>
     </Pane>
+  );
+}
+
+/** Friend requests: people who wrote to you but aren't your friends yet. */
+function Requests({ requests }: { requests: ChatSummary[] }) {
+  const navigate = useNavigate();
+  const actions = usePeopleActions();
+  return (
+    <AnimatePresence initial={false}>
+      {requests.length > 0 && (
+        <motion.section key="requests" {...collapse} className="mb-5 overflow-hidden">
+          <h3 className="mb-1 px-1 text-[12px] font-medium tracking-wide text-muted uppercase">Friend requests — {requests.length}</h3>
+          <ul className="flex flex-col gap-1.5">
+            <AnimatePresence initial={false}>
+              {requests.map((chat) => {
+                const c = chat.members[0];
+                if (!c) return null;
+                const open = () => navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
+                return (
+                  <motion.li
+                    key={chat.id}
+                    layout
+                    {...collapse}
+                    className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5"
+                  >
+                    <button type="button" onClick={open} className="flex min-w-0 flex-1 items-center gap-3 text-left" data-tooltip="Read their message">
+                      <Avatar name={c.name} color={c.color} src={c.avatar} />
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium text-fg">{c.name}</span>
+                        <span className="block truncate text-[12.5px] text-muted">
+                          {chat.lastMessage?.body || "Wants to be friends"}
+                        </span>
+                      </span>
+                    </button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Decline ${c.name}`}
+                      data-tooltip="Decline"
+                      onClick={() => void actions.decline(c)}
+                      className="rounded-full bg-surface-2 hover:text-danger"
+                    >
+                      <X />
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="icon"
+                      aria-label={`Approve ${c.name}`}
+                      data-tooltip="Approve"
+                      onClick={() => void actions.approve(c)}
+                      className="rounded-full"
+                    >
+                      <Check />
+                    </Button>
+                  </motion.li>
+                );
+              })}
+            </AnimatePresence>
+          </ul>
+        </motion.section>
+      )}
+    </AnimatePresence>
   );
 }
 

@@ -51,6 +51,12 @@ export function usePeopleActions() {
       confirm(`Block ${c.name}? They won't be able to message you or see your status, and they won't be told.`) &&
       run(() => api.block(c.identityId)),
     unblock: (c: Contact) => run(() => api.unblock(c.identityId)),
+    approve: (c: Contact) => run(() => api.approveRequest(c.identityId)),
+    decline: (c: Contact) =>
+      run(async () => {
+        await api.declineRequest(c.identityId);
+        void navigate({ to: "/direct" });
+      }),
   };
 }
 

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { createFileRoute } from "@tanstack/react-router";
 import { CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, fade, popDown, type Mentionable } from "@selfchat/ui";
+import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
 import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
@@ -38,6 +38,8 @@ export const Route = createFileRoute("/_app/direct/$chatId")({
 // Messages from the same person within this gap are grouped.
 const GROUP_MS = 5 * 60 * 1000;
 
+const details = sidePanel(300);
+
 function ChatScreen() {
   const { chatId } = Route.useParams();
   const chat = useChats().data?.find((c) => c.id === chatId);
@@ -53,8 +55,15 @@ function ChatScreen() {
   return (
     <>
       <ChatPane chat={chat} />
-      {inspectorOpen &&
-        (chat.kind === "group" ? <GroupInspector chat={chat} /> : chat.members[0] && <PersonInspector contact={chat.members[0]} />)}
+      <AnimatePresence initial={false}>
+        {inspectorOpen && (
+          <motion.div key="details" {...details.panel} className="flex shrink-0 overflow-hidden">
+            <motion.div {...details.content} className="flex w-[300px] shrink-0">
+              {chat.kind === "group" ? <GroupInspector chat={chat} /> : chat.members[0] && <PersonInspector contact={chat.members[0]} />}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }
@@ -237,7 +246,13 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       ) : (
         <>
         {other && !other.friend && (
-          <RequestBanner name={other.name} onAdd={() => void actions.befriend(other)} onBlock={() => void actions.block(other)} />
+          <RequestBanner
+            name={other.name}
+            request={chat.request}
+            onAdd={() => void (chat.request ? actions.approve(other) : actions.befriend(other))}
+            onDecline={() => void actions.decline(other)}
+            onBlock={() => void actions.block(other)}
+          />
         )}
         <Composer
           ref={composer}
@@ -730,16 +745,41 @@ function FilesSection({ chatId }: { chatId: string }) {
 }
 
 /** A direct chat with someone who isn't your friend: theirs is a request. */
-function RequestBanner({ name, onAdd, onBlock }: { name: string; onAdd: () => void; onBlock: () => void }) {
+function RequestBanner({
+  name,
+  request,
+  onAdd,
+  onDecline,
+  onBlock,
+}: {
+  name: string;
+  request: boolean;
+  onAdd: () => void;
+  onDecline: () => void;
+  onBlock: () => void;
+}) {
   return (
     <motion.div {...collapse} className="mx-4 mb-2 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-[13px]">
       <UserPlus className="size-4 shrink-0 text-faint" />
       <span className="flex-1 text-muted">
-        <span className="font-medium text-fg">{name}</span> isn't in your friends. Add them to see their status and let them see yours.
+        {request ? (
+          <>
+            <span className="font-medium text-fg">{name}</span> wants to be friends. They won't see your status or that you've read this until you approve.
+          </>
+        ) : (
+          <>
+            <span className="font-medium text-fg">{name}</span> isn't in your friends. Add them to see their status and let them see yours.
+          </>
+        )}
       </span>
       <Button size="sm" variant="primary" onClick={onAdd}>
-        Add friend
+        {request ? "Approve" : "Add friend"}
       </Button>
+      {request && (
+        <Button size="sm" variant="ghost" onClick={onDecline}>
+          Decline
+        </Button>
+      )}
       <Button size="sm" variant="ghost" className="text-danger" onClick={onBlock}>
         Block
       </Button>

@@ -93,6 +93,10 @@ export const tauriApi: CoreApi = {
     await un(commands.unblock(identity));
   },
   blockedPeople: () => un(commands.blockedPeople()),
+  approveRequest: (identity) => un(commands.approveRequest(identity)),
+  declineRequest: async (identity) => {
+    await un(commands.declineRequest(identity));
+  },
   resendMessage: async (id) => {
     await un(commands.resendMessage(id));
   },

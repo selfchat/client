@@ -398,6 +398,28 @@ async resendMessage(messageId: string) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Approves a friend request.
+ */
+async approveRequest(identity: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("approve_request", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Declines a friend request; they aren't told.
+ */
+async declineRequest(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decline_request", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * A chat's pinned messages, newest pin first.
  */
 async pinnedMessages(chatId: string) : Promise<Result<PinnedMessage[], CommandError>> {
@@ -607,7 +629,12 @@ grants: GroupGrant[];
 /**
  * What you may do here.
  */
-rights: GroupRights }
+rights: GroupRights; 
+/**
+ * A direct chat someone who isn't your friend started: a friend request,
+ * waiting for you to approve or decline it.
+ */
+request: boolean }
 /**
  * One line on the connection check screen.
  */

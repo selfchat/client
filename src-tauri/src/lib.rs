@@ -70,6 +70,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             unblock,
             blocked_people,
             resend_message,
+            approve_request,
+            decline_request,
             pinned_messages,
             forward_message,
             link_preview,
