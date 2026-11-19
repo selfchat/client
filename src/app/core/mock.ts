@@ -44,6 +44,7 @@ const defaultSettings: Settings = {
   closeToTray: true,
   startMinimized: true,
   trayHintShown: false,
+  awayAfterMin: 10,
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -540,6 +541,7 @@ export const mockApi: CoreApi = {
   },
   setIdle: async () => {},
   systemIdleSeconds: async () => null,
+  screenLocked: async () => false,
 
   onEvent() {
     return () => {};

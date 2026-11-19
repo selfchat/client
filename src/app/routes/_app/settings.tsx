@@ -127,6 +127,8 @@ function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode
   );
 }
 
+const select = "h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none";
+
 function useSetting() {
   const settings = useAppState().data?.settings;
   const update = useUpdateSettings();
@@ -700,6 +702,22 @@ function BackgroundSection() {
             onCheckedChange={(v) => set({ startMinimized: v })}
           />
         </Row>
+        <Row
+          title="Show as Away"
+          detail={
+            s.awayAfterMin === 0
+              ? "You stay Online while selfchat runs, unless you pick another status."
+              : `Friends see you as Away after ${s.awayAfterMin} minutes without using the computer, and while it's locked. You're Online again as soon as you're back.`
+          }
+        >
+          <select aria-label="Show as Away" className={select} value={s.awayAfterMin} onChange={(e) => set({ awayAfterMin: Number(e.target.value) })}>
+            <option value={5}>After 5 minutes</option>
+            <option value={10}>After 10 minutes</option>
+            <option value={15}>After 15 minutes</option>
+            <option value={30}>After 30 minutes</option>
+            <option value={0}>Never</option>
+          </select>
+        </Row>
       </div>
     </Section>
   );
@@ -821,7 +839,6 @@ function StorageSection() {
 function MediaSection() {
   const [s, set] = useSetting();
   if (!s) return null;
-  const select = "h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none";
   return (
     <Section
       id="media"

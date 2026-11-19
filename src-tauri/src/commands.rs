@@ -642,3 +642,26 @@ pub async fn set_start_at_login(app: AppHandle, on: bool) -> R<bool> {
 pub async fn system_idle_seconds() -> Option<u32> {
     user_idle::UserIdle::get_time().ok().map(|t| t.as_seconds().min(u64::from(u32::MAX)) as u32)
 }
+
+/// Whether the computer is locked (Windows). Elsewhere, always false: Away
+/// then follows the idle time alone.
+#[tauri::command]
+#[specta::specta]
+pub async fn screen_locked() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop, DESKTOP_SWITCHDESKTOP};
+        // The lock screen runs on its own desktop, which we can't open.
+        // SAFETY: plain Win32 calls; the handle is closed before returning.
+        unsafe {
+            let desk = OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP);
+            if desk.is_null() {
+                return true;
+            }
+            CloseDesktop(desk);
+        }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    false
+}

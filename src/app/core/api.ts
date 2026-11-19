@@ -169,6 +169,8 @@ export interface CoreApi {
   setIdle(idle: boolean): Promise<void>;
   /** Seconds since any keyboard or mouse input on the computer, or null if unknown. */
   systemIdleSeconds(): Promise<number | null>;
+  /** Whether the computer is locked (Windows; false elsewhere). */
+  screenLocked(): Promise<boolean>;
   connectionCheck(): Promise<CheckItem[]>;
   /** New device: shows a code and waits for another device to send the account. */
   startLink(): Promise<LinkStatus>;

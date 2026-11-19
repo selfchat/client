@@ -48,3 +48,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
 specta-typescript = "=0.0.9"
+
+[target.'cfg(windows)'.dependencies]
+# Telling whether the computer is locked, for Away.
+windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops"] }

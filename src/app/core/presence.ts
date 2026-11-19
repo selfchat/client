@@ -12,11 +12,12 @@ import { useChats } from "./queries";
 import { playSound } from "./sounds";
 
 /**
- * Away after this long with no keyboard or mouse use anywhere on the
- * computer. Where the system can't tell us, no use of selfchat itself
- * while it's in the background.
+ * Away after the time chosen in Settings with no keyboard or mouse use
+ * anywhere on the computer (where the system can't tell us, no use of
+ * selfchat itself while it's in the background), and while the computer is
+ * locked. Online again as soon as you're back.
  */
-const IDLE_AFTER_MS = 10 * 60 * 1000;
+const DEFAULT_AWAY_MIN = 10;
 
 const useIdleStore = create<{ idle: boolean }>(() => ({ idle: false }));
 
@@ -40,11 +41,15 @@ export function useIdleTracking() {
     const events = ["keydown", "mousedown", "mousemove", "wheel", "focus"] as const;
     events.forEach((e) => window.addEventListener(e, active, { passive: true }));
     const check = async () => {
+      if (await api.screenLocked().catch(() => false)) return setIdle(true);
+      const mins = (await api.getState().catch(() => null))?.settings.awayAfterMin ?? DEFAULT_AWAY_MIN;
+      if (mins === 0) return setIdle(false);
+      const after = mins * 60 * 1000;
       const secs = await api.systemIdleSeconds().catch(() => null);
-      if (secs !== null) setIdle(secs * 1000 >= IDLE_AFTER_MS);
-      else if (!document.hasFocus() && Date.now() - last > IDLE_AFTER_MS) setIdle(true);
+      if (secs !== null) setIdle(secs * 1000 >= after);
+      else if (!document.hasFocus() && Date.now() - last > after) setIdle(true);
     };
-    const timer = setInterval(() => void check(), 20 * 1000);
+    const timer = setInterval(() => void check(), 15 * 1000);
     return () => {
       events.forEach((e) => window.removeEventListener(e, active));
       clearInterval(timer);

@@ -83,6 +83,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             start_at_login,
             set_start_at_login,
             system_idle_seconds,
+            screen_locked,
             pinned_messages,
             forward_message,
             link_preview,

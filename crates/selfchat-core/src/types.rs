@@ -405,6 +405,9 @@ pub struct Settings {
     pub start_minimized: bool,
     /// The one-time "selfchat is still running in the tray" note has shown.
     pub tray_hint_shown: bool,
+    /// Show as Away after this many minutes without using the computer; 0
+    /// for never. You're also Away while the computer is locked.
+    pub away_after_min: u32,
 }
 
 /// The status you choose in the status menu.
@@ -453,6 +456,7 @@ impl Default for Settings {
             close_to_tray: true,
             start_minimized: true,
             tray_hint_shown: false,
+            away_after_min: 10,
         }
     }
 }
