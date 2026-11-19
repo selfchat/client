@@ -184,6 +184,25 @@ pub struct Message {
     pub pinned: bool,
 }
 
+/// Your 6-digit friend code, while it works.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FriendCode {
+    pub code: String,
+    /// When it stops working (ms since the epoch).
+    pub expires_at: i64,
+}
+
+/// Whose friend code it is: their name, to check, and their link, to add.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FoundFriend {
+    pub name: String,
+    pub link: String,
+}
+
 /// A pinned message, with who pinned it and when.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

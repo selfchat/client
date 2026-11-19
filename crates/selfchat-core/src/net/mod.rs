@@ -34,6 +34,7 @@ use selfchat_proto::record::{IdentityRecord, RECORD_NAME};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+mod friend_code;
 mod linking;
 mod restore;
 pub use linking::{LinkBoard, LinkListener, LinkState};
@@ -130,6 +131,8 @@ pub struct Net {
     answered: Mutex<HashSet<String>>,
     /// Files being fetched, and when to try a file again after failing.
     blobs: Mutex<(HashSet<String>, HashMap<String, i64>)>,
+    /// Your friend code, and the task keeping it published.
+    friend_code: Mutex<Option<(crate::FriendCode, JoinHandle<()>)>>,
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -220,6 +223,7 @@ impl Net {
             dialing: Mutex::new(HashMap::new()),
             answered: Mutex::new(HashSet::new()),
             blobs: Mutex::new((HashSet::new(), HashMap::new())),
+            friend_code: Mutex::new(None),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);

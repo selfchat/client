@@ -1,5 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type {
+  FoundFriend,
+  FriendCode,
   PinnedMessage,
   AppState,
   ChatSummary,
@@ -27,6 +29,8 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  FoundFriend,
+  FriendCode,
   PinnedMessage,
   AppState,
   ChatSummary,
@@ -127,6 +131,10 @@ export interface CoreApi {
   unblock(identity: string): Promise<void>;
   /** The people you've blocked. */
   blockedPeople(): Promise<Contact[]>;
+  /** Your 6-digit friend code; `fresh` asks for a new one. */
+  friendCode(fresh: boolean): Promise<FriendCode>;
+  /** Whose friend code this is (their name, to check, and link, to add). */
+  findFriendCode(code: string): Promise<FoundFriend>;
   /** Approves a friend request: they become your friend. */
   approveRequest(identity: string): Promise<ChatSummary>;
   /** Declines a friend request; the chat goes away and they aren't told. */

@@ -72,6 +72,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             resend_message,
             approve_request,
             decline_request,
+            friend_code,
+            find_friend_code,
             pinned_messages,
             forward_message,
             link_preview,

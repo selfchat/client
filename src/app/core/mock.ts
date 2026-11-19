@@ -109,6 +109,8 @@ function declined() {
   };
 }
 
+let mockCode: { code: string; expiresAt: number } | null = null;
+
 function summary(chatId: string): ChatSummary {
   const chat = db.chats.find((c) => c.id === chatId);
   if (!chat) throw new CoreError("That chat doesn't exist.");
@@ -447,6 +449,20 @@ export const mockApi: CoreApi = {
   },
   blockedPeople: async () => db.contacts.filter((c) => c.blocked),
   approveRequest: (identity) => mockApi.befriend(identity),
+  async friendCode(fresh) {
+    if (fresh || !mockCode || mockCode.expiresAt < Date.now() + 120_000) {
+      mockCode = { code: String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0"), expiresAt: Date.now() + 15 * 60_000 };
+    }
+    return delay(mockCode, 300);
+  },
+  async findFriendCode(code) {
+    const digits = code.replace(/[\s-]/g, "");
+    if (!/^\d{6}$/.test(digits)) throw new CoreError("A friend code is 6 digits.");
+    if (digits === mockCode?.code) throw new CoreError("That's your own code. Give it to your friend instead.");
+    // In the preview, any code finds a made-up friend.
+    const name = "Dana";
+    return delay({ name, link: LINK_PREFIX + btoa(JSON.stringify({ id: `code-${digits}`, name })) }, 600);
+  },
   async declineRequest(identity) {
     declined().add(identity);
     persist();

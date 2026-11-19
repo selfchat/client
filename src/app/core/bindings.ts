@@ -420,6 +420,28 @@ async declineRequest(identity: string) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Your 6-digit friend code; `fresh` asks for a new one.
+ */
+async friendCode(fresh: boolean) : Promise<Result<FriendCode, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("friend_code", { fresh }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whose friend code this is.
+ */
+async findFriendCode(code: string) : Promise<Result<FoundFriend, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("find_friend_code", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * A chat's pinned messages, newest pin first.
  */
 async pinnedMessages(chatId: string) : Promise<Result<PinnedMessage[], CommandError>> {
@@ -725,6 +747,18 @@ export type EmbedInfo = { url: string; title: string | null; description: string
  * e.g. `youtube:dQw4w9WgXcQ`.
  */
 video: string | null }
+/**
+ * Whose friend code it is: their name, to check, and their link, to add.
+ */
+export type FoundFriend = { name: string; link: string }
+/**
+ * Your 6-digit friend code, while it works.
+ */
+export type FriendCode = { code: string; 
+/**
+ * When it stops working (ms since the epoch).
+ */
+expiresAt: number }
 /**
  * Your friend link in two forms.
  */

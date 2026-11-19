@@ -146,3 +146,33 @@ async fn link_over_the_dht() {
     listener.stop().await;
     net.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn add_a_friend_with_a_six_digit_code() {
+    let lookup = MemoryLookup::new();
+    let board = LinkBoard::default();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup, &board).await;
+    bob.go_online(&lookup, &board).await;
+    let (alice_net, bob_net) = (alice.net.clone().unwrap(), bob.net.clone().unwrap());
+
+    // Alice's code stays the same while it's fresh, and can be renewed.
+    let code = alice_net.friend_code(false).unwrap();
+    assert_eq!(code.code.len(), 6);
+    assert_eq!(alice_net.friend_code(false).unwrap(), code);
+    assert!(alice_net.find_friend_code(&code.code).await.is_err(), "your own code isn't a friend");
+
+    // Bob types it with a space, sees it's Alice, and adds her.
+    let spaced = format!("{} {}", &code.code[..3], &code.code[3..]);
+    let found = bob_net.find_friend_code(&spaced).await.unwrap();
+    assert_eq!(found.name, "Alice");
+    let chat = bob.core.add_friend(&found.link).unwrap().id;
+    bob.core.send_message(&chat, "found you by code").unwrap();
+    eventually("Alice gets it", || alice.bodies(&chat) == ["found you by code"]).await;
+
+    // Wrong codes say so.
+    assert!(bob_net.find_friend_code("12345").await.is_err());
+    let other = if code.code == "000000" { "000001" } else { "000000" };
+    assert!(bob_net.find_friend_code(other).await.is_err());
+}

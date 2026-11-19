@@ -4,7 +4,9 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   ArrowRight,
   Check,
+  ChevronDown,
   Copy,
+  RefreshCw,
   Laptop,
   MessageCircle,
   Moon,
@@ -16,8 +18,9 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import { Avatar, Button, Dialog, Field, Input, Kbd, cn } from "@selfchat/ui";
-import { errorMessage } from "../core/api";
+import { AnimatePresence, motion } from "motion/react";
+import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse } from "@selfchat/ui";
+import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";
 import {
   useAddFriend,
   useAppState,
@@ -61,93 +64,199 @@ export function Dialogs() {
 }
 
 function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const link = useFriendLink();
   const add = useAddFriend();
   const navigate = useNavigate();
-  const [paste, setPaste] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [input, setInput] = useState("");
+  const [found, setFound] = useState<FoundFriend | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
-      setPaste("");
-      setCopied(false);
+      setInput("");
+      setFound(null);
+      setError(null);
       add.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const submit = async () => {
+  const addLink = async (link: string) => {
     try {
-      const chat = await add.mutateAsync(paste);
+      const chat = await add.mutateAsync(link);
       onClose();
       await navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
-    } catch {
-      // Shown below the field.
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  const submit = async () => {
+    setError(null);
+    const digits = input.replace(/[\s-]/g, "");
+    if (/^\d+$/.test(digits)) {
+      // A code: find whose it is, and show them before adding.
+      setFinding(true);
+      try {
+        setFound(await api.findFriendCode(digits));
+      } catch (e) {
+        setError(errorMessage(e));
+      } finally {
+        setFinding(false);
+      }
+    } else {
+      await addLink(input.trim());
     }
   };
 
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="Add a friend"
-      description="Swap links or QR codes. Keys are exchanged and your chat opens."
-      className="max-w-lg"
-    >
-      <div className="flex gap-5">
-        <div className="rounded-xl bg-white p-2.5">
-          {link.data ? (
-            <QRCodeSVG value={link.data.full} size={132} level="M" bgColor="#ffffff" fgColor="#141514" />
-          ) : (
-            <div className="size-[132px]" />
+    <Dialog open={open} onClose={onClose} title="Add a friend" description="Give them your code, or type theirs." className="max-w-lg">
+      <MyCode />
+
+      <form
+        className="mt-5 flex flex-col gap-3 border-t border-line pt-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (input.trim() && !found) void submit();
+        }}
+      >
+        <Field label="Their code or link" error={error ?? undefined}>
+          <div className="flex gap-2">
+            <Input
+              autoFocus
+              placeholder="123 456, or paste a link"
+              className="font-mono text-[14px] tracking-wide"
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setFound(null);
+                setError(null);
+              }}
+            />
+            <Button variant="primary" type="submit" disabled={!input.trim() || finding || add.isPending || !!found}>
+              {finding ? <Spinner className="size-4" /> : /^[\d\s-]+$/.test(input.trim()) ? <Search /> : <UserPlus />}
+              {finding ? "Finding…" : /^[\d\s-]+$/.test(input.trim()) ? "Find" : "Add"}
+            </Button>
+          </div>
+        </Field>
+        <AnimatePresence initial={false}>
+          {found && (
+            <motion.div {...collapse} className="overflow-hidden">
+              <div className="flex items-center gap-3 rounded-xl border border-volt/40 bg-volt-soft px-3.5 py-3">
+                <Avatar name={found.name || "?"} color="#8a8f98" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{found.name || "Someone"}</span>
+                  <span className="block text-[12.5px] text-muted">Is this who you meant? Only add people you know.</span>
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => setFound(null)}>
+                  Not them
+                </Button>
+                <Button variant="primary" size="sm" disabled={add.isPending} onClick={() => void addLink(found.link)}>
+                  <UserPlus /> Add {found.name ? found.name.split(" ")[0] : ""}
+                </Button>
+              </div>
+            </motion.div>
           )}
+        </AnimatePresence>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Your friend code, big and easy to read out, with your link as a fallback. */
+function MyCode() {
+  const link = useFriendLink();
+  const [code, setCode] = useState<FriendCode | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const [copied, setCopied] = useState<"code" | "link" | null>(null);
+  const [showLink, setShowLink] = useState(false);
+
+  const load = (fresh: boolean) => {
+    setError(null);
+    api.friendCode(fresh).then(setCode, (e) => setError(errorMessage(e)));
+  };
+  useEffect(() => load(false), []);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  // A new code when this one runs out.
+  useEffect(() => {
+    if (code && code.expiresAt <= now) load(true);
+  }, [code, now]);
+
+  const copy = async (what: "code" | "link", text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopied(what);
+    setTimeout(() => setCopied(null), 2000);
+  };
+  const left = code ? Math.max(0, Math.round((code.expiresAt - now) / 1000)) : 0;
+
+  return (
+    <div>
+      <div className="flex items-center gap-4 rounded-2xl border border-line bg-surface px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <div className="text-[12.5px] font-medium text-muted">Your code</div>
+          <div className="mt-0.5 font-mono text-[34px] leading-tight font-semibold tracking-[0.12em] text-fg" data-selectable>
+            {code ? `${code.code.slice(0, 3)} ${code.code.slice(3)}` : error ? "—" : "··· ···"}
+          </div>
+          <div className="mt-0.5 text-[12px] text-faint">
+            {error ?? (code ? `Works for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Making your code…")}
+          </div>
         </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <span className="text-[13px] font-medium text-muted">Your link</span>
-          <code
-            data-selectable
-            className="rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-[11.5px] break-all text-muted"
-          >
-            {link.data?.short ?? "…"}
-          </code>
-          <Button
-            className="w-fit"
-            disabled={!link.data}
-            onClick={async () => {
-              // The copied link adds a connection hint so a first message
-              // arrives in about a second.
-              await navigator.clipboard.writeText(link.data!.full);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 2000);
-            }}
-          >
-            {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy link"}
+        <div className="flex flex-col gap-1.5">
+          <Button size="sm" disabled={!code} onClick={() => code && void copy("code", code.code)}>
+            {copied === "code" ? <Check /> : <Copy />} {copied === "code" ? "Copied" : "Copy"}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => load(true)} data-tooltip="Make a new code; this one stops working">
+            <RefreshCw /> New code
           </Button>
         </div>
       </div>
 
-      <form
-        className="mt-6 flex flex-col gap-3 border-t border-line pt-5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (paste.trim()) void submit();
-        }}
+      <button
+        type="button"
+        onClick={() => setShowLink((s) => !s)}
+        className="mt-2.5 flex items-center gap-1 text-[12.5px] text-muted hover:text-fg"
+        aria-expanded={showLink}
       >
-        <Field label="Got a friend's link?" error={add.error ? errorMessage(add.error) : undefined}>
-          <div className="flex gap-2">
-            <Input
-              placeholder="Paste it here"
-              className="font-mono text-[13px]"
-              value={paste}
-              onChange={(e) => setPaste(e.target.value)}
-            />
-            <Button variant="primary" type="submit" disabled={!paste.trim() || add.isPending}>
-              <UserPlus /> Add
-            </Button>
-          </div>
-        </Field>
-      </form>
-    </Dialog>
+        <ChevronDown className={cn("size-3.5 transition-transform", showLink && "rotate-180")} />
+        Share a link or QR code instead
+      </button>
+      <AnimatePresence initial={false}>
+        {showLink && (
+          <motion.div {...collapse} className="overflow-hidden">
+            <div className="mt-3 flex gap-4">
+              <div className="rounded-xl bg-white p-2">
+                {link.data ? (
+                  <QRCodeSVG value={link.data.full} size={108} level="M" bgColor="#ffffff" fgColor="#141514" />
+                ) : (
+                  <div className="size-[108px]" />
+                )}
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <code
+                  data-selectable
+                  className="rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-[11.5px] break-all text-muted"
+                >
+                  {link.data?.short ?? "…"}
+                </code>
+                <Button
+                  size="sm"
+                  className="w-fit"
+                  disabled={!link.data}
+                  // The copied link adds a connection hint so a first message arrives in about a second.
+                  onClick={() => link.data && void copy("link", link.data.full)}
+                >
+                  {copied === "link" ? <Check /> : <Copy />} {copied === "link" ? "Copied" : "Copy link"}
+                </Button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 
