@@ -578,3 +578,23 @@ pub async fn find_friend_code(app: AppHandle, code: String) -> R<selfchat_core::
     let net = app.state::<NetState>().0.lock().await.clone().ok_or_else(not_started)?;
     Ok(net.find_friend_code(&code).await?)
 }
+
+// Starting with the computer ----------------------------------------------------------
+
+/// Whether selfchat starts (in the tray) when you sign in to your computer.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_at_login(app: AppHandle) -> R<bool> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| CommandError { message: e.to_string() })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_start_at_login(app: AppHandle, on: bool) -> R<bool> {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    let done = if on { launcher.enable() } else { launcher.disable() };
+    done.map_err(|e| CommandError { message: format!("Couldn't change that: {e}") })?;
+    launcher.is_enabled().map_err(|e| CommandError { message: e.to_string() })
+}

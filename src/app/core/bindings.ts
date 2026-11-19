@@ -442,6 +442,25 @@ async findFriendCode(code: string) : Promise<Result<FoundFriend, CommandError>> 
 }
 },
 /**
+ * Whether selfchat starts (in the tray) when you sign in to your computer.
+ */
+async startAtLogin() : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_at_login") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setStartAtLogin(on: boolean) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_start_at_login", { on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * A chat's pinned messages, newest pin first.
  */
 async pinnedMessages(chatId: string) : Promise<Result<PinnedMessage[], CommandError>> {
@@ -986,7 +1005,12 @@ soundVolume: number;
 /**
  * Back up to your personal nodes every day.
  */
-autoBackup: boolean }
+autoBackup: boolean; 
+/**
+ * Closing the window keeps selfchat running in the tray, so messages
+ * and your mailbox keep working.
+ */
+closeToTray: boolean }
 /**
  * A file ready to preview and send.
  */

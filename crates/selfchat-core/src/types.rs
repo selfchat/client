@@ -386,6 +386,9 @@ pub struct Settings {
     pub sound_volume: u8,
     /// Back up to your personal nodes every day.
     pub auto_backup: bool,
+    /// Closing the window keeps selfchat running in the tray, so messages
+    /// and your mailbox keep working.
+    pub close_to_tray: bool,
 }
 
 /// The status you choose in the status menu.
@@ -431,6 +434,7 @@ impl Default for Settings {
             sound_sent: false,
             sound_volume: 60,
             auto_backup: true,
+            close_to_tray: true,
         }
     }
 }

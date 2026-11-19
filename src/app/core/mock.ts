@@ -41,6 +41,7 @@ const defaultSettings: Settings = {
   status: "online",
   statusUntil: null,
   autoBackup: true,
+  closeToTray: true,
   soundMessages: true,
   soundSent: false,
   soundVolume: 60,
@@ -57,7 +58,8 @@ function load(): Db {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const saved = JSON.parse(raw) as Db;
-      // Older previews didn't track friends or blocking.
+      // Older previews lack newer settings, friends and blocking.
+      saved.settings = { ...defaultSettings, ...saved.settings };
       saved.contacts.forEach((c) => {
         c.friend ??= true;
         c.blocked ??= false;
@@ -110,6 +112,7 @@ function declined() {
 }
 
 let mockCode: { code: string; expiresAt: number } | null = null;
+let mockStartAtLogin = false;
 
 function summary(chatId: string): ChatSummary {
   const chat = db.chats.find((c) => c.id === chatId);
@@ -449,6 +452,11 @@ export const mockApi: CoreApi = {
   },
   blockedPeople: async () => db.contacts.filter((c) => c.blocked),
   approveRequest: (identity) => mockApi.befriend(identity),
+  startAtLogin: async () => mockStartAtLogin,
+  async setStartAtLogin(on) {
+    mockStartAtLogin = on;
+    return on;
+  },
   async friendCode(fresh) {
     if (fresh || !mockCode || mockCode.expiresAt < Date.now() + 120_000) {
       mockCode = { code: String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0"), expiresAt: Date.now() + 15 * 60_000 };

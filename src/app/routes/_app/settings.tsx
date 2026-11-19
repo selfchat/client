@@ -41,6 +41,7 @@ const sections = [
   ["connection", "Connection check"],
   ["backups", "Backups"],
   ["blocked", "Blocked people"],
+  ["background", "Running in the background"],
   ["sounds", "Sounds"],
   ["media", "Files"],
   ["storage", "Storage"],
@@ -90,6 +91,7 @@ function SettingsScreen() {
             <ConnectionSection />
             <BackupsSection />
             <BlockedSection />
+            <BackgroundSection />
             <SoundsSection />
             <MediaSection />
             <StorageSection />
@@ -624,6 +626,53 @@ function BackupsSection() {
           <Download /> Save a backup file
         </Button>
         {note && <span className="text-[13px] text-muted">{note}</span>}
+      </div>
+    </Section>
+  );
+}
+
+function BackgroundSection() {
+  const [s, set] = useSetting();
+  const qc = useQueryClient();
+  const login = useQuery({ queryKey: ["start-at-login"], queryFn: () => api.startAtLogin() });
+  const [error, setError] = useState<string | null>(null);
+  const nodes = usePersonalNodes().data ?? [];
+  const mailboxOn = s?.personalNode || nodes.length > 0;
+  if (!s) return null;
+  return (
+    <Section
+      id="background"
+      title="Running in the background"
+      description="While selfchat runs, messages reach you and your mailbox keeps working, even with the window closed. Quit from the selfchat icon in the tray (the menu bar on a Mac)."
+    >
+      <div className="rounded-xl border border-line px-4">
+        <Row
+          title="Keep running when you close the window"
+          detail={
+            s.closeToTray
+              ? "Closing the window leaves selfchat in the tray."
+              : mailboxOn
+                ? "Closing the window quits selfchat, and your mailbox stops until you open it again."
+                : "Closing the window quits selfchat."
+          }
+        >
+          <Switch label="Keep running when you close the window" checked={s.closeToTray} onCheckedChange={(v) => set({ closeToTray: v })} />
+        </Row>
+        <Row title="Start when you sign in to this computer" detail={error ?? "selfchat opens quietly in the tray, without a window."}>
+          <Switch
+            label="Start when you sign in to this computer"
+            checked={login.data ?? false}
+            disabled={login.isLoading}
+            onCheckedChange={async (v) => {
+              setError(null);
+              try {
+                qc.setQueryData(["start-at-login"], await api.setStartAtLogin(v));
+              } catch (e) {
+                setError(errorMessage(e));
+              }
+            }}
+          />
+        </Row>
       </div>
     </Section>
   );

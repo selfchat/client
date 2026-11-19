@@ -135,6 +135,9 @@ export interface CoreApi {
   friendCode(fresh: boolean): Promise<FriendCode>;
   /** Whose friend code this is (their name, to check, and link, to add). */
   findFriendCode(code: string): Promise<FoundFriend>;
+  /** Whether selfchat starts, in the tray, when you sign in to your computer. */
+  startAtLogin(): Promise<boolean>;
+  setStartAtLogin(on: boolean): Promise<boolean>;
   /** Approves a friend request: they become your friend. */
   approveRequest(identity: string): Promise<ChatSummary>;
   /** Declines a friend request; the chat goes away and they aren't told. */
