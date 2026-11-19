@@ -6377,7 +6377,7 @@ dependencies = [
 
 [[package]]
 name = "selfchat-app"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "selfchat-core",
  "selfchat-node",
@@ -6405,7 +6405,7 @@ dependencies = [
 
 [[package]]
 name = "selfchat-core"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
