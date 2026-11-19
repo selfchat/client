@@ -110,11 +110,11 @@ export async function createAccount(d: Device) {
   await page.getByPlaceholder("e.g. Alice").fill(d.name);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Remind me later" }).click();
-  await expect(page.getByRole("heading", { name: "Direct messages" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Direct messages", exact: true })).toBeVisible();
   // A new account opens "Add a friend" by itself; tests open it when they need it.
-  await expect(page.getByRole("heading", { name: "Add a friend" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Add a friend", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("heading", { name: "Add a friend" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Add a friend", exact: true })).toHaveCount(0);
 }
 
 /** The device's friend link, from the app itself. */

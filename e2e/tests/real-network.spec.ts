@@ -62,7 +62,7 @@ test("linking a second device brings the chats", async ({}, info) => {
   await alice.page.getByPlaceholder("7KQ2-M9XD").fill(code);
   await alice.page.getByRole("button", { name: "Add", exact: true }).click();
 
-  await expect(laptop.page.getByRole("heading", { name: "Direct messages" })).toBeVisible({ timeout: 3 * 60 * 1000 });
+  await expect(laptop.page.getByRole("heading", { name: "Direct messages", exact: true })).toBeVisible({ timeout: 3 * 60 * 1000 });
   await laptop.page.getByRole("button").filter({ hasText: "Bob" }).first().click();
   await expect(message(laptop, "Before the laptop")).toBeVisible();
 });
