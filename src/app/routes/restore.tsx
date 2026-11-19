@@ -95,18 +95,18 @@ function Restore() {
             <SourceOption
               icon={<Smartphone />}
               title="Another device"
-              detail="Copy everything from a device you already use, with a code"
+              detail="Use a code to copy everything from a device you already use."
               selected={false}
               onSelect={() => navigate({ to: "/link" })}
             />
             <SourceOption
               icon={<HardDrive />}
               title="My mailbox"
-              detail="The daily backup your mailbox keeps. Found with just your recovery words."
+              detail="The daily backup on your mailbox. All you need is your recovery words."
               selected={source === "mailbox"}
               onSelect={() => setSource("mailbox")}
             />
-            <SourceOption icon={<Server />} title="My community server" detail="Arrives with spaces" disabled />
+            <SourceOption icon={<Server />} title="My community server" detail="Coming with spaces" disabled />
             <SourceOption
               title="Just my account"
               detail="Start with no history. Friends can still find you."

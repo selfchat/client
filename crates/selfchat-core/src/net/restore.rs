@@ -114,7 +114,7 @@ pub async fn fetch_backup(words: &RecoveryWords, cfg: NetConfig, known_nodes: Ve
     }
     if nodes.is_empty() {
         endpoint.close().await;
-        return Err(Error::Protocol("No mailbox was found for these recovery words. Is your mailbox on, and was it set up?".into()));
+        return Err(Error::Protocol("No mailbox was found for these recovery words. Check that your mailbox is on and set up.".into()));
     }
 
     let mut last_err = Error::Protocol("Your mailbox has no backup yet.".into());
@@ -150,7 +150,7 @@ async fn fetch_from(endpoint: &Endpoint, node_id: &str, cert: &selfchat_proto::i
             NodeResponse::Part { data, total, .. } => {
                 let bytes = dm::decode_bytes(&data)?;
                 if bytes.is_empty() && (out.len() as u64) < total {
-                    return Err(Error::Network("The backup stopped short.".into()));
+                    return Err(Error::Network("The backup didn't download completely. Try again.".into()));
                 }
                 out.extend_from_slice(&bytes);
                 if out.len() as u64 >= total {

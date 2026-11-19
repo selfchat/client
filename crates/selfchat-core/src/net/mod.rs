@@ -136,12 +136,12 @@ pub struct Net {
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
-    Error::Network(e.to_string())
+    Error::Network(format!("Couldn't connect: {e}"))
 }
 
 /// A device id (base64url) as an iroh endpoint id.
 pub fn endpoint_id(device: &str) -> Result<EndpointId> {
-    let id = IdentityId::decode(device).ok_or_else(|| Error::Network("bad device id".into()))?;
+    let id = IdentityId::decode(device).ok_or_else(|| Error::Network("That device ID isn't valid.".into()))?;
     EndpointId::from_bytes(&id.0).map_err(net_err)
 }
 
@@ -165,11 +165,11 @@ fn device_of(id: &EndpointId) -> String {
 async fn read_frame(recv: &mut iroh::endpoint::RecvStream) -> Result<Vec<u8>> {
     let buf = recv.read_to_end(dm::MAX_FRAME + 4).await.map_err(net_err)?;
     if buf.len() < 4 {
-        return Err(Error::Network("short frame".into()));
+        return Err(Error::Network("A message arrived incomplete.".into()));
     }
     let len = dm::frame_len(buf[..4].try_into().expect("4 bytes"))?;
     if buf.len() != 4 + len {
-        return Err(Error::Network("frame length mismatch".into()));
+        return Err(Error::Network("A message arrived incomplete.".into()));
     }
     Ok(buf[4..].to_vec())
 }
@@ -314,7 +314,7 @@ impl Net {
         }
         let conn = tokio::time::timeout(connect_timeout, self.endpoint.connect(id, dm::ALPN))
             .await
-            .map_err(|_| Error::Network("timed out connecting".into()))?
+            .map_err(|_| Error::Network("Couldn't connect: it took too long.".into()))?
             .map_err(net_err)?;
         self.conns.lock().expect("conns lock").insert(id, conn.clone());
         tokio::spawn(Self::serve(self.weak(), conn.clone()));
@@ -333,7 +333,7 @@ impl Net {
         if has_node {
             let until = self.unreachable.lock().expect("unreachable lock").get(device).copied();
             if until.is_some_and(|t| t > now_ms()) {
-                return Err(Error::Network("recently unreachable".into()));
+                return Err(Error::Network("Couldn't connect: that device was unreachable a moment ago.".into()));
             }
         }
         let timeout = if has_node { QUICK_CONNECT_TIMEOUT } else { CONNECT_TIMEOUT };
@@ -353,11 +353,11 @@ impl Net {
             send.finish().map_err(net_err)?;
             let body = tokio::time::timeout(REQUEST_TIMEOUT, read_frame(&mut recv))
                 .await
-                .map_err(|_| Error::Network("timed out waiting for an answer".into()))??;
+                .map_err(|_| Error::Network("The other device took too long to answer.".into()))??;
             Ok::<_, Error>(dm::decode_frame_body::<Response>(&body)?)
         })
         .await
-        .map_err(|_| Error::Network("timed out".into()))
+        .map_err(|_| Error::Network("That took too long. Try again.".into()))
         .and_then(|r| r);
         if result.is_err() {
             self.conns.lock().expect("conns lock").remove(&id);
@@ -381,7 +381,7 @@ impl Net {
                 None => {
                     let c = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(id, node::ALPN))
                         .await
-                        .map_err(|_| Error::Network("timed out connecting to the node".into()))?
+                        .map_err(|_| Error::Network("Couldn't reach your mailbox: it took too long.".into()))?
                         .map_err(net_err)?;
                     self.node_conns.lock().expect("node conns lock").insert(id, c.clone());
                     c
@@ -392,11 +392,11 @@ impl Net {
             send.finish().map_err(net_err)?;
             let body = tokio::time::timeout(REQUEST_TIMEOUT, read_frame(&mut recv))
                 .await
-                .map_err(|_| Error::Network("timed out waiting for the node".into()))??;
+                .map_err(|_| Error::Network("Your mailbox took too long to answer.".into()))??;
             Ok::<_, Error>(dm::decode_frame_body::<NodeResponse>(&body)?)
         })
         .await
-        .map_err(|_| Error::Network("timed out".into()))
+        .map_err(|_| Error::Network("That took too long. Try again.".into()))
         .and_then(|r| r);
         if result.is_err() {
             self.node_conns.lock().expect("node conns lock").remove(&id);
@@ -416,7 +416,7 @@ impl Net {
         match self.node_call(&node_id, &NodeRequest::Pair { code: link.code.clone(), cert }).await? {
             NodeResponse::Paired { .. } => {}
             NodeResponse::Error { message, .. } => return Err(Error::Protocol(message)),
-            _ => return Err(Error::Protocol("The node gave an unexpected answer.".into())),
+            _ => return Err(Error::Protocol("Your mailbox gave an unexpected answer.".into())),
         }
         self.core.add_node(&node_id, link.relay.as_deref())?;
         self.restock(&node_id).await;
@@ -1052,7 +1052,7 @@ impl Net {
     }
 
     async fn publish_record(&self) -> Result<()> {
-        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("DHT is off".into()))?;
+        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding devices online is turned off.".into()))?;
         let ids = self.core.net_identity()?;
         let key = SecretKey::from_bytes(&ids.identity_secret);
         let txt = self.core.identity_record()?.to_txt()?;
@@ -1070,8 +1070,8 @@ impl Net {
 
     /// Looks up a friend's identity record on the DHT.
     pub async fn resolve_record(&self, identity: &str) -> Result<Option<IdentityRecord>> {
-        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("DHT is off".into()))?;
-        let id = IdentityId::decode(identity).ok_or_else(|| Error::Network("bad identity".into()))?;
+        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding devices online is turned off.".into()))?;
+        let id = IdentityId::decode(identity).ok_or_else(|| Error::Network("That account ID isn't valid.".into()))?;
         let Some(item) = dht.get_mutable_most_recent(&id.0, None).await.map_err(net_err)? else {
             return Ok(None);
         };

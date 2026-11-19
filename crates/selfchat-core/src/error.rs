@@ -49,10 +49,10 @@ pub enum Error {
     #[error("Couldn't encrypt or decrypt a message: {0}")]
     Mls(String),
 
-    #[error("Someone in this chat has keys that don't check out, so it was refused.")]
+    #[error("Someone in this chat has keys that don't check out, so the chat was refused.")]
     UntrustedMember,
 
-    #[error("Couldn't connect: {0}")]
+    #[error("{0}")]
     Network(String),
 
     #[error("{0}")]

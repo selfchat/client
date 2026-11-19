@@ -77,7 +77,7 @@ impl Core {
                 return Err(Error::Protocol("Only the group's owner can change what people may do.".into()));
             }
             if !s.store.chat_members(chat_id)?.contains(&grant.identity) || Some(&grant.identity) == s.store.chat_creator(chat_id)?.as_ref() {
-                return Err(Error::Protocol("They aren't someone whose permissions can change.".into()));
+                return Err(Error::Protocol("Their permissions can't be changed.".into()));
             }
             let mut grants = s.store.chat_grants(chat_id)?;
             grants.retain(|g| g.identity != grant.identity);

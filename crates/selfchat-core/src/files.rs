@@ -127,7 +127,7 @@ impl Core {
                 let len = b.len() as u64;
                 (Box::new(std::io::Cursor::new(b)), len, "pasted".into())
             }
-            (None, None) => return Err(Error::Protocol("No file given.".into())),
+            (None, None) => return Err(Error::Protocol("Choose a file to send.".into())),
         };
         let name = clean_name(f.name.as_deref().unwrap_or(&default_name));
         let mime = clean_mime(f.mime.as_deref().filter(|m| !m.is_empty()).unwrap_or_else(|| crate::rich::mime_for(&name)));
@@ -173,7 +173,7 @@ impl Core {
             row.attachments
                 .into_iter()
                 .find(|a| a.id == attachment_id)
-                .ok_or_else(|| Error::Protocol("No such file.".into()))
+                .ok_or_else(|| Error::Protocol("That file can't be found.".into()))
         })
     }
 
@@ -197,7 +197,7 @@ impl Core {
             .decode(&a.key)
             .ok()
             .and_then(|k| k.try_into().ok())
-            .ok_or_else(|| Error::Protocol("That file's key is broken.".into()))?;
+            .ok_or_else(|| Error::Protocol("That file can't be opened.".into()))?;
         let end = end.min(a.size.saturating_sub(1));
         let mut out = Vec::with_capacity((end + 1).saturating_sub(start) as usize);
         if a.size > 0 && start <= end {
@@ -343,7 +343,7 @@ impl Core {
     pub(crate) fn blob_chunk(&self, s: &Session, requester: &str, id: &str, offset: u64) -> Result<dm::Response> {
         let allowed = requester == s.me() || s.store.contact(requester)?.is_some();
         if !allowed || !is_hex_id(id) || !s.store.has_attachment(id)? {
-            return Ok(dm::Response::Error { message: "No such file.".into(), retry: false });
+            return Ok(dm::Response::Error { message: "That file can't be found.".into(), retry: false });
         }
         let path = self.blob_path(id);
         let Ok(mut f) = std::fs::File::open(&path) else {

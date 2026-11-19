@@ -255,7 +255,7 @@ impl Net {
         let id = endpoint_id(&device)?;
         let conn = tokio::time::timeout(LINK_TIMEOUT, self.endpoint.connect(id, link::ALPN))
             .await
-            .map_err(|_| Error::Network("Couldn't reach the new device. Check it's still showing the code.".into()))?
+            .map_err(|_| Error::Network("Couldn't reach the new device. Check that it's still showing the code.".into()))?
             .map_err(net_err)?;
         let ids = self.core.net_identity()?;
         let me = ids.cert.device.clone();
@@ -302,7 +302,7 @@ impl Net {
                 .cloned()
                 .ok_or_else(|| Error::Protocol("No device is showing that code.".into()));
         }
-        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("DHT is off".into()))?;
+        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding devices online is turned off.".into()))?;
         let key = SecretKey::from_bytes(&link::rendezvous_secret(code)).public();
         let started = std::time::Instant::now();
         loop {

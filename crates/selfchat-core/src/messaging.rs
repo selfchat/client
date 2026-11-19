@@ -926,7 +926,7 @@ impl Core {
 
     fn handle_app(&self, s: &Session, chat_id: &str, sender: &DeviceCert, data: &[u8], events: &mut Vec<CoreEvent>) -> Result<()> {
         let me = s.me();
-        let msg: AppMessage = serde_json::from_slice(data).map_err(|_| Error::Protocol("unreadable message".into()))?;
+        let msg: AppMessage = serde_json::from_slice(data).map_err(|_| Error::Protocol("A message couldn't be read.".into()))?;
         // Nothing from people you blocked, except what keeps a group working.
         if sender.identity != me
             && Self::is_blocked(s, &sender.identity)

@@ -210,7 +210,7 @@ function MyCode() {
           <Button size="sm" disabled={!code} onClick={() => code && void copy("code", code.code)}>
             {copied === "code" ? <Check /> : <Copy />} {copied === "code" ? "Copied" : "Copy"}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => load(true)} data-tooltip="Make a new code; this one stops working">
+          <Button size="sm" variant="ghost" onClick={() => load(true)} data-tooltip="Make a new code. The current one stops working.">
             <RefreshCw /> New code
           </Button>
         </div>
@@ -299,7 +299,7 @@ function CreateSpaceDialog({ open, onClose }: { open: boolean; onClose: () => vo
         ))}
       </div>
       <p className="mt-4 text-[13px] text-faint">
-        Spaces arrive in the next phase, after private messages and calls are solid.
+        Spaces are coming in a later update, once private messages and calls are finished.
       </p>
     </Dialog>
   );

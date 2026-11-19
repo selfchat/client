@@ -178,7 +178,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         <motion.div {...fade} className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-volt bg-ground/85 text-center">
           <Upload className="size-8 text-volt-text" />
           <p className="font-display text-xl font-semibold">Drop to send to {name}</p>
-          <p className="text-[13px] text-muted">Up to 10 files, 100 MB each. Encrypted on the way.</p>
+          <p className="text-[13px] text-muted">Up to 10 files, 100 MB each, end-to-end encrypted.</p>
         </motion.div>
       )}
       </AnimatePresence>
@@ -332,7 +332,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                     {files.some((f) => f.kind === "image") && (
                       <label
                         className="ml-1 flex shrink-0 items-center gap-1.5 text-[12px] text-muted"
-                        data-tooltip={original ? "Photos go as they are, with their details" : `Photos are shrunk to ${settings?.photoMaxPx ?? 2560} px, and location and camera details are removed`}
+                        data-tooltip={original ? "Photos are sent as they are, including location and camera details." : `Photos are resized to ${settings?.photoMaxPx ?? 2560} px, and location and camera details are removed.`}
                       >
                         <input type="checkbox" checked={original} onChange={(e) => setOriginal(e.target.checked)} className="accent-[var(--color-volt)]" />
                         Original quality
@@ -620,7 +620,7 @@ function RoleBadge({ chat, identity }: { chat: ChatSummary; identity: string }) 
   if (chat.kind !== "group") return null;
   if (identity === chat.owner) {
     return (
-      <span className="flex items-center gap-1 rounded-md bg-volt-soft px-1.5 py-0.5 text-[11px] font-medium text-volt-text" data-tooltip="Started the group; can do everything">
+      <span className="flex items-center gap-1 rounded-md bg-volt-soft px-1.5 py-0.5 text-[11px] font-medium text-volt-text" data-tooltip="Started the group, and can do everything">
         <Crown className="size-3" /> Owner
       </span>
     );
@@ -676,7 +676,7 @@ function PermissionsButton({ chat, identity, name }: { chat: ChatSummary; identi
             className="absolute top-full right-2 z-30 mt-1 w-64 rounded-xl border border-line bg-surface p-3 shadow-pane"
           >
             <p className="text-[13px] font-medium">{name} may</p>
-            <p className="mb-2 text-[12px] text-faint">Everyone can send messages. You can always do everything.</p>
+            <p className="mb-2 text-[12px] text-faint">Everyone can send messages. As the owner, you can always do everything.</p>
             {(
               [
                 ["addPeople", "Add people", UserPlus],

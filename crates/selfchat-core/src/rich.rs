@@ -187,7 +187,7 @@ impl Core {
     pub fn forward_message(&self, message_id: &str, to_chat: &str) -> Result<Message> {
         let row = self.with(|s| s.store.message(message_id)?.ok_or(Error::UnknownChat))?;
         if row.attachments.iter().any(|a| !self.has_blob(&a.id)) {
-            return Err(Error::Protocol("Its files haven't finished downloading yet.".into()));
+            return Err(Error::Protocol("That message's files haven't finished downloading yet.".into()));
         }
         self.send_row(to_chat, &row.body, None, Vec::new(), row.attachments, true)
     }
@@ -277,7 +277,7 @@ impl Core {
         self.with(|s| {
             let row = s.store.message(message_id)?.ok_or(Error::UnknownChat)?;
             if row.author_id != s.me() {
-                return Err(Error::Protocol("Only the author adds a preview.".into()));
+                return Err(Error::Protocol("Only the person who sent a message can add its preview.".into()));
             }
             s.store.set_embed(message_id, &embed)?;
             self.send_app(s, &row.chat_id, &AppMessage::Embed { id: message_id.to_owned(), embed }, None)?;

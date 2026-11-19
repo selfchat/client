@@ -71,11 +71,11 @@ fn client() -> Result<reqwest::Client> {
         .redirect(reqwest::redirect::Policy::limited(5))
         .user_agent("Mozilla/5.0 (compatible; selfchat link preview)")
         .build()
-        .map_err(|e| Error::Network(e.to_string()))
+        .map_err(|e| Error::Network(format!("Couldn't load the page: {e}")))
 }
 
 async fn get_limited(client: &reqwest::Client, url: &str, max: usize) -> Result<(String, Vec<u8>)> {
-    let mut resp = client.get(url).send().await.map_err(|e| Error::Network(e.to_string()))?;
+    let mut resp = client.get(url).send().await.map_err(|e| Error::Network(format!("Couldn't load the page: {e}")))?;
     if !resp.status().is_success() {
         return Err(Error::Network(format!("the site answered {}", resp.status())));
     }
@@ -90,13 +90,13 @@ async fn get_limited(client: &reqwest::Client, url: &str, max: usize) -> Result<
         .trim()
         .to_ascii_lowercase();
     let mut body = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| Error::Network(e.to_string()))? {
+    while let Some(chunk) = resp.chunk().await.map_err(|e| Error::Network(format!("Couldn't load the page: {e}")))? {
         body.extend_from_slice(&chunk);
         if body.len() > max {
             if mime.starts_with("text/html") {
                 break; // The head is enough.
             }
-            return Err(Error::Network("too large".into()));
+            return Err(Error::Network("That page is too large to preview.".into()));
         }
     }
     Ok((mime, body))

@@ -41,7 +41,7 @@ impl Net {
             board.lock().expect("board lock").insert(format!("friend:{}", code.code), txt.join("\n"));
             tokio::spawn(async {})
         } else {
-            let dht = self.dht.clone().ok_or_else(|| Error::Network("Finding friends online is off.".into()))?;
+            let dht = self.dht.clone().ok_or_else(|| Error::Network("Friend codes need finding devices online, which is turned off.".into()))?;
             let key = SecretKey::from_bytes(&friend_code::rendezvous_secret(&code.code));
             let expires_at = code.expires_at;
             tokio::spawn(async move {
@@ -71,12 +71,12 @@ impl Net {
 
     /// Whose code this is, and their link.
     pub async fn find_friend_code(&self, input: &str) -> Result<FoundFriend> {
-        let code = friend_code::normalize(input).ok_or_else(|| Error::Protocol("A friend code is 6 digits.".into()))?;
+        let code = friend_code::normalize(input).ok_or_else(|| Error::Protocol("A friend code has 6 digits.".into()))?;
         let txt: Vec<String> = if let Some(board) = &self.link_board {
             let found = board.lock().expect("board lock").get(&format!("friend:{code}")).cloned();
             found.map(|s| s.lines().map(str::to_owned).collect()).unwrap_or_default()
         } else {
-            let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding friends online is off.".into()))?;
+            let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Friend codes need finding devices online, which is turned off.".into()))?;
             let key = SecretKey::from_bytes(&friend_code::rendezvous_secret(&code)).public();
             let started = std::time::Instant::now();
             loop {

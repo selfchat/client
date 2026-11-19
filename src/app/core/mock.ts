@@ -366,7 +366,7 @@ export const mockApi: CoreApi = {
   setTyping: async () => {},
   async editMessage(id, body, mentions) {
     const m = db.messages.find((x) => x.id === id);
-    if (!m) throw new CoreError("No such message.");
+    if (!m) throw new CoreError("That message can't be found.");
     Object.assign(m, { body, mentions, editedAt: Date.now() });
     persist();
     return delay(m);
@@ -403,7 +403,7 @@ export const mockApi: CoreApi = {
   },
   async forwardMessage(id, to) {
     const m = db.messages.find((x) => x.id === id);
-    if (!m) throw new CoreError("No such message.");
+    if (!m) throw new CoreError("That message can't be found.");
     const sent = await mockApi.sendMessage(to, m.body);
     sent.forwarded = true;
     return sent;
