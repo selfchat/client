@@ -1120,6 +1120,61 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_brings_everything_back() {
+        let dirs: Vec<_> = (0..5).map(|_| tempfile::tempdir().unwrap()).collect();
+        let (a, _) = core(dirs[0].path());
+        let acct = a.create_account("Alice", "#c8f542").unwrap();
+        let mut friends = Vec::new();
+        for (i, name) in ["Bob", "Carol", "Dave"].iter().enumerate() {
+            let (f, _) = core(dirs[i + 1].path());
+            f.create_account(name, "#42d6f5").unwrap();
+            a.add_friend(&f.friend_link().unwrap().full).unwrap();
+            friends.push(f.state().unwrap().profile.unwrap().identity_id);
+        }
+        let (bob, carol, dave) = (&friends[0], &friends[1], &friends[2]);
+        let direct = a.chats().unwrap().into_iter().find(|c| c.members.iter().any(|m| m.identity_id == *bob)).unwrap();
+        let m = a.send_message(&direct.id, "first try").unwrap();
+        a.edit_message(&m.id, "second try", vec![]).unwrap();
+        a.react(&m.id, "👍", true).unwrap();
+        a.mute_chat(&direct.id, Some(crate::types::MUTED_FOREVER)).unwrap();
+        let group = a.create_group_chat("Trip", &[bob.clone(), carol.clone()]).unwrap();
+        a.set_group_grant(&group.id, GroupGrant { identity: bob.clone(), add_people: true, remove_people: false, edit_group: true })
+            .unwrap();
+        a.close_chat(&group.id, true).unwrap();
+        a.block(carol).unwrap();
+        a.decline_request(dave).unwrap();
+        let file = dirs[0].path().join("all.selfchat-backup");
+        a.export_backup(&file).unwrap();
+
+        let restored_dir = tempfile::tempdir().unwrap();
+        let (r, _) = core(restored_dir.path());
+        r.restore_account(&acct.words.join(" "), "x", "#fff", Some(&file)).unwrap();
+        let msg = &r.messages(&direct.id, None, 10).unwrap()[0];
+        assert_eq!(msg.body, "second try");
+        assert!(msg.edited_at.is_some());
+        assert_eq!(msg.reactions.len(), 1);
+        let chats = r.chats().unwrap();
+        let summary = |id: &str| chats.iter().find(|c| c.id == id).unwrap().clone();
+        assert_eq!(summary(&direct.id).muted_until, Some(crate::types::MUTED_FOREVER));
+        let g = summary(&group.id);
+        assert!(g.closed);
+        assert_eq!(g.owner.as_deref(), Some(acct.profile.identity_id.as_str()));
+        assert!(g.grants.iter().any(|x| x.identity == *bob && x.add_people && x.edit_group));
+        assert_eq!(r.blocked_people().unwrap().iter().map(|c| c.identity_id.clone()).collect::<Vec<_>>(), vec![carol.clone()]);
+        r.with(|s| {
+            assert!(s.store.is_declined(dave)?);
+            Ok(())
+        })
+        .unwrap();
+        // The original and the restore agree on every chat.
+        let before = a.chats().unwrap();
+        for c in &before {
+            let after = summary(&c.id);
+            assert_eq!((c.unread, c.read_up_to, c.closed, c.muted_until, &c.owner), (after.unread, after.read_up_to, after.closed, after.muted_until, &after.owner));
+        }
+    }
+
+    #[test]
     fn restore_without_backup_gives_same_identity() {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, _) = core(d1.path());

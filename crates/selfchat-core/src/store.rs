@@ -290,6 +290,33 @@ pub struct ChatRow {
     pub members: Vec<String>,
 }
 
+/// What a backup keeps about each chat beyond [`ChatRow`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ChatExtras {
+    pub id: String,
+    /// Groups: the owner.
+    pub creator: Option<String>,
+    /// Groups: what others may do, as stored (JSON).
+    pub grants: Option<String>,
+    pub left_at: Option<i64>,
+    pub closed_at: Option<i64>,
+    pub muted_until: Option<i64>,
+    pub cleared_up_to: i64,
+    pub read_sent_up_to: i64,
+}
+
+/// Where you stand with someone: friend or not, blocked, request declined.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PersonState {
+    pub identity: String,
+    /// Off your friends list.
+    pub hidden: bool,
+    pub blocked_at: Option<i64>,
+    pub declined_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct MessageRow {
     pub id: String,
@@ -889,6 +916,82 @@ impl Store {
             self.conn.prepare("SELECT identity, emoji FROM reactions WHERE message_id = ?1 ORDER BY at, rowid")?;
         let rows = stmt.query_map([message_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Every reaction: (message, identity, emoji, when).
+    pub fn all_reactions(&self) -> Result<Vec<(String, String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT message_id, identity, emoji, at FROM reactions ORDER BY at, rowid")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn chat_extras(&self) -> Result<Vec<ChatExtras>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, creator, grants, left_at, closed_at, muted_until, cleared_up_to, read_sent_up_to FROM chats",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ChatExtras {
+                id: r.get(0)?,
+                creator: r.get(1)?,
+                grants: r.get(2)?,
+                left_at: r.get(3)?,
+                closed_at: r.get(4)?,
+                muted_until: r.get(5)?,
+                cleared_up_to: r.get(6)?,
+                read_sent_up_to: r.get(7)?,
+            })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn put_chat_extras(&self, e: &ChatExtras) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET creator = COALESCE(?2, creator), grants = COALESCE(?3, grants), left_at = ?4,
+                closed_at = ?5, muted_until = ?6, cleared_up_to = MAX(cleared_up_to, ?7),
+                read_sent_up_to = MAX(read_sent_up_to, ?8)
+             WHERE id = ?1",
+            params![e.id, e.creator, e.grants, e.left_at, e.closed_at, e.muted_until, e.cleared_up_to, e.read_sent_up_to],
+        )?;
+        Ok(())
+    }
+
+    /// Everyone you're not plainly friends with: off the list, blocked or declined.
+    pub fn people_state(&self) -> Result<Vec<PersonState>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.identity, COALESCE(c.hidden, 0), b.at, d.at FROM (
+                SELECT identity_id AS identity FROM contacts WHERE hidden = 1
+                UNION SELECT identity FROM blocked UNION SELECT identity FROM declined) p
+             LEFT JOIN contacts c ON c.identity_id = p.identity
+             LEFT JOIN blocked b ON b.identity = p.identity
+             LEFT JOIN declined d ON d.identity = p.identity",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PersonState { identity: r.get(0)?, hidden: r.get(1)?, blocked_at: r.get(2)?, declined_at: r.get(3)? })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn put_person_state(&self, p: &PersonState) -> Result<()> {
+        self.set_contact_hidden(&p.identity, p.hidden)?;
+        if let Some(at) = p.blocked_at {
+            self.set_blocked(&p.identity, true, at)?;
+        }
+        if let Some(at) = p.declined_at {
+            self.set_declined(&p.identity, true, at)?;
+        }
+        Ok(())
+    }
+
+    /// Messages deleted for you, so a late copy stays gone.
+    pub fn deleted_for_me_ids(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT message_id FROM deleted_for_me")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn put_deleted_for_me(&self, id: &str) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO deleted_for_me (message_id) VALUES (?1)", [id])?;
+        Ok(())
     }
 
     /// Hides a friend from the friends list (their chats stay).
