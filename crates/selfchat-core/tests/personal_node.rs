@@ -1,6 +1,6 @@
-//! Offline delivery through a real personal node: Thando pairs his node,
-//! goes offline, and Adam still adds him, starts the chat and sends him
-//! messages. When Thando comes back, he collects everything from his node.
+//! Offline delivery through a real personal node: Bob pairs his node,
+//! goes offline, and Alice still adds him, starts the chat and sends him
+//! messages. When Bob comes back, he collects everything from his node.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,7 +36,7 @@ fn device(name: &str) -> (Arc<Core>, tempfile::TempDir) {
 async fn messages_wait_on_the_personal_node() {
     let lookup = MemoryLookup::new();
 
-    // Thando's personal node.
+    // Bob's personal node.
     let node_dir = tempfile::tempdir().unwrap();
     let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
     let cfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
@@ -44,45 +44,45 @@ async fn messages_wait_on_the_personal_node() {
     lookup.set_endpoint_info(endpoint.addr());
     let node_id = id_string(&endpoint.id());
 
-    let (adam, _a) = device("Adam");
-    let (thando, _t) = device("Thando");
-    let net_adam = Net::start(adam.clone(), NetConfig::local(lookup.clone())).await.unwrap();
+    let (alice, _a) = device("Alice");
+    let (bob, _t) = device("Bob");
+    let net_adam = Net::start(alice.clone(), NetConfig::local(lookup.clone())).await.unwrap();
     lookup.set_endpoint_info(net_adam.addr());
-    let net_thando = Net::start(thando.clone(), NetConfig::local(lookup.clone())).await.unwrap();
+    let net_thando = Net::start(bob.clone(), NetConfig::local(lookup.clone())).await.unwrap();
     lookup.set_endpoint_info(net_thando.addr());
 
-    // Thando pairs his node.
+    // Bob pairs his node.
     let link = PairingLink { v: 1, code: node.new_pairing_code().await.unwrap(), node: Some(node_id.clone()), relay: None, url: None };
     net_thando.pair_node(&link.encode()).await.unwrap();
-    assert_eq!(thando.personal_nodes().unwrap().len(), 1);
-    assert_eq!(thando.identity_record().unwrap().nodes, vec![node_id.clone()]);
+    assert_eq!(bob.personal_nodes().unwrap().len(), 1);
+    assert_eq!(bob.identity_record().unwrap().nodes, vec![node_id.clone()]);
 
-    // Thando goes offline. Adam adds him; Adam's app would learn Thando's
+    // Bob goes offline. Alice adds him; Alice's app would learn Bob's
     // node from his identity record on the DHT (no DHT in this test).
-    let thando_link = thando.friend_link().unwrap().full;
+    let thando_link = bob.friend_link().unwrap().full;
     net_thando.shutdown().await;
-    let chat = adam.add_friend(&thando_link).unwrap();
+    let chat = alice.add_friend(&thando_link).unwrap();
     let thando_id = chat.members[0].identity_id.clone();
-    adam.set_contact_nodes(&thando_id, std::slice::from_ref(&node_id)).unwrap();
+    alice.set_contact_nodes(&thando_id, std::slice::from_ref(&node_id)).unwrap();
     net_adam.wake();
 
-    // The chat starts from a key package Thando left on his node, and the
+    // The chat starts from a key package Bob left on his node, and the
     // message waits there.
     eventually("encryption set up from the node's key package", 60, || {
-        adam.chats().unwrap().iter().any(|c| c.id == chat.id && c.ready)
+        alice.chats().unwrap().iter().any(|c| c.id == chat.id && c.ready)
     })
     .await;
-    adam.send_message(&chat.id, "see this when you're back").unwrap();
-    eventually("Adam sees Sent to their personal node", 60, || {
-        adam.messages(&chat.id, None, 10).unwrap().last().map(|m| m.status) == Some(MessageStatus::Stored)
+    alice.send_message(&chat.id, "see this when you're back").unwrap();
+    eventually("Alice sees Sent to their personal node", 60, || {
+        alice.messages(&chat.id, None, 10).unwrap().last().map(|m| m.status) == Some(MessageStatus::Stored)
     })
     .await;
 
-    // Thando comes back: his app collects from the node straight away.
-    let net_thando = Net::start(thando.clone(), NetConfig::local(lookup.clone())).await.unwrap();
+    // Bob comes back: his app collects from the node straight away.
+    let net_thando = Net::start(bob.clone(), NetConfig::local(lookup.clone())).await.unwrap();
     lookup.set_endpoint_info(net_thando.addr());
-    eventually("Thando gets the message from his node", 30, || {
-        thando
+    eventually("Bob gets the message from his node", 30, || {
+        bob
             .messages(&chat.id, None, 10)
             .map(|m| m.iter().any(|m| m.body == "see this when you're back"))
             .unwrap_or(false)
@@ -90,15 +90,92 @@ async fn messages_wait_on_the_personal_node() {
     .await;
 
     // And the chat carries on directly.
-    thando.send_message(&chat.id, "back now").unwrap();
-    eventually("Adam gets the reply", 30, || adam.messages(&chat.id, None, 10).unwrap().iter().any(|m| m.body == "back now")).await;
-    thando.mark_read(&chat.id).unwrap();
-    eventually("Adam sees Read", 30, || {
-        adam.messages(&chat.id, None, 10).unwrap().iter().any(|m| m.mine && m.status == MessageStatus::Read)
+    bob.send_message(&chat.id, "back now").unwrap();
+    eventually("Alice gets the reply", 30, || alice.messages(&chat.id, None, 10).unwrap().iter().any(|m| m.body == "back now")).await;
+    bob.mark_read(&chat.id).unwrap();
+    eventually("Alice sees Read", 30, || {
+        alice.messages(&chat.id, None, 10).unwrap().iter().any(|m| m.mine && m.status == MessageStatus::Read)
     })
     .await;
 
-    net_adam.shutdown().await;
+    // A file from Bob is copied to his node, so Alice gets it even after
+    // Bob's device goes offline.
+    let mut settings = alice.state().unwrap().settings;
+    settings.auto_download_mb = 0;
+    alice.update_settings(settings).unwrap();
+    let content: Vec<u8> = (0..1_500_000u32).map(|i| (i % 249) as u8).collect();
+    let file = selfchat_core::OutgoingFile {
+        path: None,
+        data: Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &content)),
+        name: Some("notes.txt".into()),
+        mime: Some("text/plain".into()),
+        width: None,
+        height: None,
+        thumb: None,
+    };
+    let sent = bob.send_message_with(&chat.id, "", selfchat_core::SendOptions { files: vec![file], ..Default::default() }).unwrap();
+    let att = sent.attachments[0].id.clone();
+    eventually("Alice gets the message (not the file yet)", 30, || {
+        alice.messages(&chat.id, None, 20).unwrap().iter().any(|m| m.id == sent.id && !m.attachments[0].ready)
+    })
+    .await;
+    for _ in 0..300 {
+        if node.read_blob(&att, 0, 1).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(node.read_blob(&att, 0, 1).await.is_ok(), "Bob's app copied the file to his node");
     net_thando.shutdown().await;
+    alice.download_attachment(&att);
+    eventually("Alice downloads it from Bob's node", 30, || {
+        alice.messages(&chat.id, None, 20).unwrap().iter().any(|m| m.id == sent.id && m.attachments[0].ready)
+    })
+    .await;
+    assert_eq!(alice.attachment_bytes(&sent.id, &att).unwrap().2, content);
+
+    net_adam.shutdown().await;
+    endpoint.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backup_on_the_mailbox_restores_a_new_device() {
+    let lookup = MemoryLookup::new();
+    let node_dir = tempfile::tempdir().unwrap();
+    let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
+    let cfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
+    let endpoint = NodeEndpoint::start(node.clone(), cfg).await.unwrap();
+    lookup.set_endpoint_info(endpoint.addr());
+    let node_id = id_string(&endpoint.id());
+
+    let (alice, _a) = device("Alice");
+    let (bob, _b) = device("Bob");
+    let net = Net::start(alice.clone(), NetConfig::local(lookup.clone())).await.unwrap();
+    lookup.set_endpoint_info(net.addr());
+    let link = PairingLink { v: 1, code: node.new_pairing_code().await.unwrap(), node: Some(node_id.clone()), relay: None, url: None };
+    net.pair_node(&link.encode()).await.unwrap();
+    let chat = alice.add_friend(&bob.friend_link().unwrap().full).unwrap();
+    alice.send_message(&chat.id, "kept in the backup").unwrap();
+
+    alice.back_up_now();
+    eventually("the backup reaches the mailbox", 30, || alice.last_mailbox_backup().unwrap().is_some()).await;
+    let identity = alice.state().unwrap().profile.unwrap().identity_id;
+    assert!(node.backup(&identity).await.is_ok());
+
+    // A new device with only the recovery words.
+    let words = alice.recovery_words().unwrap().join(" ");
+    let dir = tempfile::tempdir().unwrap();
+    let fresh = Core::open(dir.path(), Box::<MemorySecrets>::default()).unwrap();
+    let parsed = selfchat_proto::identity::RecoveryWords::parse(&words).unwrap();
+    let bytes = selfchat_core::net::fetch_backup(&parsed, NetConfig::local(lookup.clone()), vec![node_id.clone()]).await.unwrap();
+    let profile = fresh.restore_from_backup_bytes(&words, &bytes).unwrap();
+    assert_eq!(profile.name, "Alice");
+    assert!(fresh.messages(&chat.id, None, 10).unwrap().iter().any(|m| m.body == "kept in the backup"));
+
+    // Someone else's words can't get it.
+    let other = selfchat_proto::identity::RecoveryWords::generate();
+    assert!(selfchat_core::net::fetch_backup(&other, NetConfig::local(lookup.clone()), vec![node_id]).await.is_err());
+
+    net.shutdown().await;
     endpoint.shutdown().await;
 }

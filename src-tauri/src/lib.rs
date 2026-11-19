@@ -2,7 +2,9 @@
 //! everything sensitive runs here, in Rust.
 
 mod commands;
+mod files;
 mod mailbox;
+mod tray;
 
 use std::sync::Arc;
 
@@ -61,6 +63,35 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_mailbox,
             set_typing,
             set_avatar,
+            edit_message,
+            react,
+            pin_message,
+            befriend,
+            block,
+            unblock,
+            blocked_people,
+            resend_message,
+            approve_request,
+            decline_request,
+            friend_code,
+            find_friend_code,
+            start_at_login,
+            set_start_at_login,
+            system_idle_seconds,
+            pinned_messages,
+            forward_message,
+            link_preview,
+            set_embed,
+            save_attachment,
+            download_attachment,
+            remove_friend,
+            set_group_grant,
+            stage_files,
+            storage_info,
+            clear_received_files,
+            back_up_now,
+            last_mailbox_backup,
+            restore_from_mailbox,
             typing_in,
         ])
         .typ::<CoreEvent>()
@@ -102,7 +133,7 @@ pub async fn ensure_network(app: &AppHandle) {
 }
 
 /// Lets two copies run on one computer for testing:
-/// `SELFCHAT_PROFILE=thando pnpm dev` keeps a separate account and data.
+/// `SELFCHAT_PROFILE=bob pnpm dev` keeps a separate account and data.
 fn profile_suffix() -> String {
     std::env::var("SELFCHAT_PROFILE")
         .ok()
@@ -125,17 +156,41 @@ pub fn run() {
     #[cfg(debug_assertions)]
     export_bindings("../src/app/core/bindings.ts");
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default();
+    // One copy at a time: opening selfchat again shows the running one.
+    // Dev builds skip this so test profiles can run side by side.
+    #[cfg(not(debug_assertions))]
+    let app = app.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    app.plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![tray::AUTOSTART_ARG]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(builder.invoke_handler())
+        // Files in messages, decrypted on the fly: attachment://localhost/<message>/<file>
+        // (http://attachment.localhost/... on Windows). Supports ranges, so videos can seek.
+        .register_asynchronous_uri_scheme_protocol("attachment", |ctx, request, responder| {
+            let core = ctx.app_handle().state::<Arc<Core>>().inner().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(files::attachment_response(&core, &request)));
+        })
+        // Files picked or dropped, before sending: localfile://localhost/<token>.
+        .register_asynchronous_uri_scheme_protocol("localfile", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(files::localfile_response(&app.state::<files::Staged>(), &request))
+            });
+        })
         .manage(NetState::default())
         .manage(LinkSession::default())
+        .manage(files::Staged::default())
+        .on_window_event(tray::on_window_event)
         .setup(move |app| {
             builder.mount_events(app);
+            tray::install(app.handle())?;
             let data_dir = app.path().app_data_dir()?;
             // Dev builds keep their own account so they never touch a real one.
             let profile = profile_suffix();
@@ -153,11 +208,19 @@ pub fn run() {
             app.manage(core);
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { ensure_network(&handle).await });
+            if let Some(window) = app.get_webview_window("main") {
+                tray::first_show(&window);
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building selfchat")
         .run(|app, event| {
+            // macOS: clicking the Dock icon brings the window back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                tray::show_main(app);
+            }
             // Tell friends we're going offline before the app closes.
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 let state = app.state::<NetState>();

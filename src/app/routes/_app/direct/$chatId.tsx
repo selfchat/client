@@ -1,32 +1,44 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { File, Lock, LogOut, PanelRight, Pencil, Phone, Pin, ShieldCheck, UserMinus, UserPlus, Video } from "lucide-react";
-import { Avatar, Button, Composer, Input, MessageItem, Pane, PaneHeader, Spinner, TypingLine } from "@selfchat/ui";
+import { CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
-import { api, errorMessage, type ChatSummary, type Contact, type Message } from "../../../core/api";
+import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
+import { ForwardDialog } from "../../../components/forward-dialog";
+import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
+import { PresenceLabel } from "../../../components/presence-label";
+import { api, errorMessage, type ChatSummary, type Contact, type Message, type OutgoingFile } from "../../../core/api";
+import { addLinkPreview } from "../../../lib/link-preview";
+import { formatSize } from "../../../lib/images";
+import { fromBlobs, fromPaths, prepare, type Pending } from "../../../lib/outgoing";
 import {
   useAppState,
   useChats,
   useMarkRead,
   useMessages,
+  usePinMessage,
+  usePinned,
   useProfile,
   useRemoveFromGroup,
   useRenameGroup,
   useSendMessage,
+  useSetGroupGrant,
   useTyping,
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
-import { clockTime, dayLabel, isSameDay, longDate } from "../../../lib/format";
+import { dayLabel, isSameDay, longDate } from "../../../lib/format";
 import { ChatAvatar } from "../direct";
 
 export const Route = createFileRoute("/_app/direct/$chatId")({
   component: ChatScreen,
 });
 
-const PRESENCE_TEXT = { online: "Online", away: "Away", busy: "Do not disturb", offline: "Offline" } as const;
 
 // Messages from the same person within this gap are grouped.
 const GROUP_MS = 5 * 60 * 1000;
+
+const details = sidePanel(300);
 
 function ChatScreen() {
   const { chatId } = Route.useParams();
@@ -43,8 +55,15 @@ function ChatScreen() {
   return (
     <>
       <ChatPane chat={chat} />
-      {inspectorOpen &&
-        (chat.kind === "group" ? <GroupInspector chat={chat} /> : chat.members[0] && <PersonInspector contact={chat.members[0]} />)}
+      <AnimatePresence initial={false}>
+        {inspectorOpen && (
+          <motion.div key="details" {...details.panel} className="flex shrink-0 overflow-hidden">
+            <motion.div {...details.content} className="flex w-[300px] shrink-0">
+              {chat.kind === "group" ? <GroupInspector chat={chat} /> : chat.members[0] && <PersonInspector contact={chat.members[0]} />}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }
@@ -60,10 +79,77 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const composer = useRef<HTMLTextAreaElement>(null);
   const group = chat.kind === "group";
   const name = group ? chat.title : (chat.members[0]?.name ?? chat.title);
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [forwarding, setForwarding] = useState<Message | null>(null);
+  const [files, setFiles] = useState<Pending[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [original, setOriginal] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const settings = useAppState().data?.settings;
+
+  const people = useMemo(() => {
+    const map = new Map<string, Person>(chat.members.map((m) => [m.identityId, m]));
+    if (profile) map.set(profile.identityId, profile);
+    return map;
+  }, [chat.members, profile]);
+  const mentionable: Mentionable[] = chat.members.map((m) => ({ id: m.identityId, name: m.name, color: m.color, avatar: m.avatar }));
 
   useEffect(() => {
     composer.current?.focus();
+    setReplyTo(null);
+    setEditing(null);
+    setFiles([]);
   }, [chat.id]);
+
+  // Files dropped anywhere on the window go to this chat.
+  useEffect(
+    () =>
+      api.onFileDrop((e) => {
+        if (e.type === "over") setDragging(true);
+        else if (e.type === "leave") setDragging(false);
+        else if (e.type === "drop") {
+          setDragging(false);
+          void fromPaths(e.paths).then(addFiles);
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [chat.id],
+  );
+
+  const addFiles = (more: Pending[]) => setFiles((f) => [...f, ...more].slice(0, 10));
+
+  const pasted = (list: File[]) => addFiles(fromBlobs(list.filter((f) => f.size <= 100 * 1024 * 1024)));
+
+  const submit = async (text: string) => {
+    const waiting = files;
+    const replying = replyTo;
+    setReplyTo(null);
+    setFiles([]);
+    let prepared: OutgoingFile[] = [];
+    if (waiting.length) {
+      setPreparing(true);
+      const maxPx = settings?.photoMaxPx ?? 2560;
+      prepared = await Promise.all(waiting.map((f) => prepare(f, { original, maxPx })));
+      waiting.forEach((f) => f.blob && f.preview && URL.revokeObjectURL(f.preview));
+      setPreparing(false);
+    }
+    send.mutate(
+      { body: text, options: { replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: prepared } },
+      { onSuccess: (m) => void addLinkPreview(m) },
+    );
+  };
+
+  const editLast = () => {
+    const last = [...(messages.data ?? [])].reverse().find((m) => m.mine && !m.id.startsWith("local-") && m.body);
+    if (last) setEditing(last.id);
+  };
+
+  const jump = jumpTo;
+  const actions = usePeopleActions();
+  // The other person in a direct chat.
+  const other = chat.kind === "direct" ? chat.members[0] : undefined;
+  const pin = usePinMessage(chat.id);
 
   // Reading a chat clears its unread count and tells the others.
   useEffect(() => {
@@ -86,7 +172,17 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const waiting = messages.data?.some((m) => m.mine && m.status === "waiting");
 
   return (
-    <Pane className="min-w-0 flex-1">
+    <Pane className="relative min-w-0 flex-1">
+      <AnimatePresence>
+      {dragging && !chat.left && (
+        <motion.div {...fade} className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-volt bg-ground/85 text-center">
+          <Upload className="size-8 text-volt-text" />
+          <p className="font-display text-xl font-semibold">Drop to send to {name}</p>
+          <p className="text-[13px] text-muted">Up to 10 files, 100 MB each, end-to-end encrypted.</p>
+        </motion.div>
+      )}
+      </AnimatePresence>
+      <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <PaneHeader>
         <ChatAvatar chat={chat} size="sm" />
         <div className="min-w-0 flex-1">
@@ -94,7 +190,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           <p className="flex items-center gap-1 text-[11.5px] text-faint">
             {!group && chat.members[0] && (
               <>
-                {PRESENCE_TEXT[chat.members[0].presence]}
+                <PresenceLabel presence={chat.members[0].presence} />
                 <span aria-hidden>·</span>
               </>
             )}
@@ -116,23 +212,142 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
       <div ref={scroller} className="flex-1 overflow-y-auto py-3">
         <ChatStart chat={chat} name={name} />
-        {messages.data && profile && <MessageList messages={messages.data} me={profile} chat={chat} />}
+        {messages.data && profile && (
+          <MessageList
+            messages={messages.data}
+            me={profile.identityId}
+            people={people}
+            editing={editing}
+            onEdit={(id, on) => setEditing(on ? id : null)}
+            onReply={(m) => {
+              setReplyTo(m);
+              composer.current?.focus();
+            }}
+            onForward={setForwarding}
+            onJump={jump}
+            onPin={chat.rights.editGroup ? (id, on) => pin.mutate({ id, on }) : undefined}
+          />
+        )}
       </div>
 
       <TypingLine names={typing} />
-      {chat.left ? (
+      {other?.blocked ? (
+        <div className="m-4 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-muted">
+          <Ban className="size-4 shrink-0" />
+          <span className="flex-1">You blocked {other.name}. They can't message you, and you can't message them.</span>
+          <Button size="sm" variant="ghost" onClick={() => void actions.unblock(other)}>
+            Unblock
+          </Button>
+        </div>
+      ) : chat.left ? (
         <div className="m-4 flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-muted">
           <LogOut className="size-4" /> You were removed from this group. You can still read what was said.
         </div>
       ) : (
+        <>
+        {other && !other.friend && (
+          <RequestBanner
+            name={other.name}
+            request={chat.request}
+            onAdd={() => void (chat.request ? actions.approve(other) : actions.befriend(other))}
+            onDecline={() => void actions.decline(other)}
+            onBlock={() => void actions.block(other)}
+          />
+        )}
         <Composer
           ref={composer}
           placeholder={`Message ${name}`}
-          onSend={(body) => send.mutate(body)}
+          onSend={(t) => void submit(t)}
+          canSendEmpty={files.length > 0}
+          people={mentionable}
+          onPasteFiles={pasted}
+          onEditLast={editLast}
+          onEscape={() => setReplyTo(null)}
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
           tools={(insert) => <EmojiButton onPick={insert} />}
+          leading={
+            <button
+              type="button"
+              aria-label="Attach files"
+              data-tooltip="Attach files"
+              onClick={async () => {
+                const paths = await api.pickFiles();
+                if (paths.length) addFiles(await fromPaths(paths));
+              }}
+              className="flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
+            >
+              <Paperclip className="size-4" />
+            </button>
+          }
+          above={
+            <AnimatePresence initial={false}>
+            {(replyTo || files.length > 0) && (
+              <motion.div key="above" {...collapse} className="overflow-hidden border-b border-line">
+                {replyTo && (
+                  <div className="flex items-center gap-2 px-3 py-1.5 text-[12.5px] text-muted">
+                    <CornerUpLeft className="size-3.5 shrink-0 -scale-x-100" />
+                    <span className="truncate">
+                      Replying to <span className="font-medium text-fg">{replyTo.mine ? "yourself" : (people.get(replyTo.authorId)?.name ?? "Someone")}</span>
+                      {replyTo.body && <span className="text-faint"> — {replyTo.body.slice(0, 80)}</span>}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Stop replying"
+                      data-tooltip="Stop replying (Esc)"
+                      onClick={() => setReplyTo(null)}
+                      className="ml-auto rounded-md p-0.5 text-faint hover:bg-hover hover:text-fg"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                )}
+                {files.length > 0 && (
+                  <div className="flex items-center gap-2 overflow-x-auto px-3 py-2">
+                    {files.map((f, i) => (
+                      <div key={f.key} className="group relative flex h-16 w-44 shrink-0 items-center gap-2 rounded-xl border border-line bg-surface-2 p-2">
+                        {f.preview ? (
+                          <img src={f.preview} alt="" className="size-12 rounded-lg object-cover" />
+                        ) : f.kind === "video" ? (
+                          <Film className="size-8 shrink-0 text-faint" />
+                        ) : (
+                          <FileText className="size-8 shrink-0 text-faint" />
+                        )}
+                        <div className="min-w-0 text-[12px]">
+                          <div className="truncate text-fg" data-tooltip={f.label}>
+                            {f.label}
+                          </div>
+                          <div className="text-faint">{formatSize(f.size)}</div>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${f.label}`}
+                          data-tooltip="Remove"
+                          onClick={() => setFiles((all) => all.filter((_, j) => j !== i))}
+                          className="absolute -top-1.5 -right-1.5 hidden rounded-full border border-line bg-surface p-0.5 text-faint group-hover:block hover:text-danger"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                    ))}
+                    {files.some((f) => f.kind === "image") && (
+                      <label
+                        className="ml-1 flex shrink-0 items-center gap-1.5 text-[12px] text-muted"
+                        data-tooltip={original ? "Photos are sent as they are, including location and camera details." : `Photos are resized to ${settings?.photoMaxPx ?? 2560} px, and location and camera details are removed.`}
+                      >
+                        <input type="checkbox" checked={original} onChange={(e) => setOriginal(e.target.checked)} className="accent-[var(--color-volt)]" />
+                        Original quality
+                      </label>
+                    )}
+                  </div>
+                )}
+              </motion.div>
+            )}
+            </AnimatePresence>
+          }
           footer={
-            send.error ? (
+            preparing ? (
+              "Preparing files…"
+            ) : send.error ? (
               <span className="text-danger">{errorMessage(send.error)}</span>
             ) : !chat.ready ? (
               group
@@ -143,6 +358,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             ) : undefined
           }
         />
+        </>
       )}
     </Pane>
   );
@@ -166,13 +382,30 @@ function ChatStart({ chat, name }: { chat: ChatSummary; name: string }) {
 function MessageList({
   messages,
   me,
-  chat,
+  people,
+  editing,
+  onEdit,
+  onReply,
+  onForward,
+  onJump,
+  onPin,
 }: {
   messages: Message[];
-  me: { name: string; color: string; avatar?: string | null };
-  chat: ChatSummary;
+  me: string;
+  people: Map<string, Person>;
+  editing: string | null;
+  onEdit: (id: string, on: boolean) => void;
+  onReply: (m: Message) => void;
+  onForward: (m: Message) => void;
+  onJump: (id: string) => void;
+  /** Missing when you may not pin here. */
+  onPin?: (id: string, on: boolean) => void;
 }) {
-  const people = new Map(chat.members.map((m) => [m.identityId, m]));
+  // Messages already here when the chat opened stay still; new ones slide in.
+  const shown = useRef<{ chat: string; ids: Set<string> } | null>(null);
+  const chat = messages[0]?.chatId ?? "";
+  if (!shown.current || shown.current.chat !== chat) shown.current = { chat, ids: new Set(messages.map((m) => m.id)) };
+  const initial = shown.current.ids;
   return (
     <>
       {messages.map((m, i) => {
@@ -180,7 +413,7 @@ function MessageList({
         const newDay = !prev || !isSameDay(prev.sentAt, m.sentAt);
         const continued =
           !newDay && prev?.authorId === m.authorId && prev.mine === m.mine && m.sentAt - prev.sentAt < GROUP_MS;
-        const author = m.mine ? me : (people.get(m.authorId) ?? { name: "Someone", color: "#6c7168", avatar: null });
+        const author = people.get(m.mine ? me : m.authorId) ?? { name: "Someone", color: "#6c7168", avatar: null };
         // Only the last of your messages in a run shows its status.
         const next = messages[i + 1];
         const showStatus = m.mine && (!next || !next.mine || next.status !== m.status);
@@ -193,14 +426,20 @@ function MessageList({
                 <span className="h-px flex-1 bg-line" />
               </div>
             )}
-            <MessageItem
-              author={author.name}
-              color={author.color}
-              avatar={author.avatar}
-              time={clockTime(m.sentAt)}
-              body={m.body}
+            <ChatMessage
+              m={m}
+              author={author}
+              me={me}
+              people={people}
               continued={continued}
-              status={showStatus ? m.status : undefined}
+              showStatus={showStatus}
+              editing={editing === m.id}
+              onEdit={(on) => onEdit(m.id, on)}
+              onReply={() => onReply(m)}
+              onForward={() => onForward(m)}
+              onJump={onJump}
+              onPin={onPin && ((on) => onPin(m.id, on))}
+              fresh={!initial.has(m.id) && (!m.mine || m.id.startsWith("local-"))}
             />
           </Fragment>
         );
@@ -208,6 +447,7 @@ function MessageList({
     </>
   );
 }
+
 
 function PersonInspector({ contact }: { contact: Contact }) {
   return (
@@ -219,8 +459,8 @@ function PersonInspector({ contact }: { contact: Contact }) {
       </div>
       <div className="flex-1 overflow-y-auto">
         <SafetyCode contact={contact} />
-        <InspectorSection icon={<Pin />} title="Pinned" empty="Nothing pinned yet" />
-        <InspectorSection icon={<File />} title="Files" empty="Photos, videos and files arrive in a later update" />
+        <PinnedSection chatId={useInspectedChat(contact)} />
+        <FilesSection chatId={useInspectedChat(contact)} />
       </div>
     </Pane>
   );
@@ -252,9 +492,16 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(chat.title);
   useEffect(() => setTitle(chat.title), [chat.title]);
+  const can = chat.rights;
+  const live = !chat.left;
+  const people = usePeopleActions();
+  const menu = useContextMenu();
+  const ownerName =
+    chat.owner === profile?.identityId ? "you" : (chat.members.find((m) => m.identityId === chat.owner)?.name ?? "the owner");
 
   return (
     <Pane className="w-[300px] shrink-0">
+      {menu.menu}
       <div className="flex flex-col items-center border-b border-line px-5 pt-8 pb-6 text-center">
         <ChatAvatar chat={chat} size="xl" />
         {editing ? (
@@ -274,7 +521,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
         ) : (
           <h3 className="mt-3 flex items-center gap-1.5 font-display text-lg font-semibold tracking-tight">
             {chat.title}
-            {!chat.left && (
+            {live && can.editGroup && (
               <button
                 type="button"
                 aria-label="Rename group"
@@ -293,7 +540,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
         <section className="border-b border-line px-3 py-3">
           <div className="flex items-center justify-between px-2 pb-1.5">
             <h4 className="text-[13px] font-medium">People</h4>
-            {!chat.left && (
+            {live && can.addPeople && (
               <Button size="sm" variant="ghost" onClick={() => open("addPeople", chat.id)}>
                 <UserPlus /> Add
               </Button>
@@ -303,40 +550,311 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
             <div className="flex items-center gap-2.5 px-2 py-1.5">
               <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="sm" />
               <span className="flex-1 truncate text-[13.5px]">{profile.name} (you)</span>
+              <RoleBadge chat={chat} identity={profile.identityId} />
             </div>
           )}
-          {chat.members.map((m) => (
-            <div key={m.identityId} className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover">
-              <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.presence !== "offline" ? m.presence : undefined} />
-              <span className="flex-1 truncate text-[13.5px]">{m.name}</span>
-              {!chat.left && (
-                <button
-                  type="button"
-                  aria-label={`Remove ${m.name}`}
-                  data-tooltip={`Remove ${m.name}`}
-                  data-tooltip-side="left"
-                  onClick={() => remove.mutate({ chatId: chat.id, identity: m.identityId })}
-                  className="rounded-md p-1 text-faint opacity-0 group-hover:opacity-100 hover:text-danger"
-                >
-                  <UserMinus className="size-4" />
-                </button>
-              )}
-            </div>
-          ))}
+          {chat.members.map((m) => {
+            const isOwner = m.identityId === chat.owner;
+            return (
+              <div
+                key={m.identityId}
+                onContextMenu={(e) => menu.open(e, personItems(m, people))}
+                className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover"
+              >
+                <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.presence} />
+                <span className="flex-1 truncate text-[13.5px]">
+                  {m.name}
+                  {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
+                </span>
+                <RoleBadge chat={chat} identity={m.identityId} />
+                {!m.friend && !m.blocked && (
+                  <button
+                    type="button"
+                    aria-label={`Add ${m.name} as a friend`}
+                    data-tooltip="Add friend"
+                    data-tooltip-side="left"
+                    onClick={() => void people.befriend(m)}
+                    className="rounded-md p-1 text-faint hover:bg-hover hover:text-volt-text"
+                  >
+                    <UserPlus className="size-4" />
+                  </button>
+                )}
+                {live && can.manage && !isOwner && <PermissionsButton chat={chat} identity={m.identityId} name={m.name} />}
+                {live && can.removePeople && !isOwner && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${m.name}`}
+                    data-tooltip={`Remove ${m.name}`}
+                    data-tooltip-side="left"
+                    onClick={() => remove.mutate({ chatId: chat.id, identity: m.identityId })}
+                    className="rounded-md p-1 text-faint opacity-0 group-hover:opacity-100 hover:text-danger"
+                  >
+                    <UserMinus className="size-4" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {chat.owner && !can.manage && (
+            <p className="px-2 pt-2 text-[12px] text-faint">
+              {can.addPeople || can.removePeople || can.editGroup
+                ? `${ownerName === "the owner" ? "The owner" : ownerName[0]!.toUpperCase() + ownerName.slice(1)} lets you ${describe(can)}.`
+                : `Only ${ownerName} and people they allow can add or remove people, rename the group and pin messages.`}
+            </p>
+          )}
         </section>
-        <InspectorSection icon={<Pin />} title="Pinned" empty="Nothing pinned yet" />
+        <PinnedSection chatId={chat.id} />
+        <FilesSection chatId={chat.id} />
       </div>
     </Pane>
   );
 }
 
-function InspectorSection({ icon, title, empty }: { icon: React.ReactNode; title: string; empty: string }) {
+function describe(r: { addPeople: boolean; removePeople: boolean; editGroup: boolean }) {
+  const parts = [r.addPeople && "add people", r.removePeople && "remove people", r.editGroup && "rename the group and pin messages"].filter(Boolean) as string[];
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? "");
+}
+
+/** Owner, or what a member may do, as small badges. */
+function RoleBadge({ chat, identity }: { chat: ChatSummary; identity: string }) {
+  if (chat.kind !== "group") return null;
+  if (identity === chat.owner) {
+    return (
+      <span className="flex items-center gap-1 rounded-md bg-volt-soft px-1.5 py-0.5 text-[11px] font-medium text-volt-text" data-tooltip="Started the group, and can do everything">
+        <Crown className="size-3" /> Owner
+      </span>
+    );
+  }
+  const g = chat.grants.find((x) => x.identity === identity);
+  if (!g) return null;
+  return (
+    <span className="flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted" data-tooltip={`Can ${describe(g)}`}>
+      <ShieldCheck className="size-3" /> Admin
+    </span>
+  );
+}
+
+/** The owner's menu for what one member may do. */
+function PermissionsButton({ chat, identity, name }: { chat: ChatSummary; identity: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  const set = useSetGroupGrant();
+  const box = useRef<HTMLDivElement>(null);
+  const g = chat.grants.find((x) => x.identity === identity) ?? { identity, addPeople: false, removePeople: false, editGroup: false };
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  const toggle = (k: "addPeople" | "removePeople" | "editGroup", v: boolean) =>
+    set.mutate({ chatId: chat.id, grant: { ...g, [k]: v } });
+  return (
+    <div ref={box} className={cn(!open && "opacity-0 group-hover:opacity-100")}>
+      <button
+        type="button"
+        aria-label={`What ${name} may do`}
+        aria-expanded={open}
+        data-tooltip="Permissions"
+        data-tooltip-side="left"
+        onClick={() => setOpen((o) => !o)}
+        className="rounded-md p-1 text-faint hover:bg-hover hover:text-fg"
+      >
+        <SlidersHorizontal className="size-4" />
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            {...popDown}
+            style={{ transformOrigin: "top right" }}
+            role="dialog"
+            aria-label={`What ${name} may do`}
+            className="absolute top-full right-2 z-30 mt-1 w-64 rounded-xl border border-line bg-surface p-3 shadow-pane"
+          >
+            <p className="text-[13px] font-medium">{name} may</p>
+            <p className="mb-2 text-[12px] text-faint">Everyone can send messages. As the owner, you can always do everything.</p>
+            {(
+              [
+                ["addPeople", "Add people", UserPlus],
+                ["removePeople", "Remove people", UserMinus],
+                ["editGroup", "Rename the group and pin messages", Pencil],
+              ] as const
+            ).map(([k, label, Icon]) => (
+              <label key={k} className="flex items-center gap-2.5 rounded-lg px-1 py-1.5">
+                <Icon className="size-4 text-faint" />
+                <span className="flex-1 text-[13.5px]">{label}</span>
+                <Switch label={label} checked={g[k]} onCheckedChange={(v) => toggle(k, v)} />
+              </label>
+            ))}
+            {set.error && <p className="mt-1 text-[12px] text-danger">{errorMessage(set.error)}</p>}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** The chat a friend's details panel belongs to. */
+function useInspectedChat(contact: Contact) {
+  return Route.useParams().chatId ?? contact.identityId;
+}
+
+/** Recent files in the chat; click one to see the message it came in. */
+function FilesSection({ chatId }: { chatId: string }) {
+  const messages = useMessages(chatId).data ?? [];
+  const files = messages
+    .flatMap((m) => m.attachments.filter((a) => !a.id.startsWith("local-")).map((a) => ({ m, a })))
+    .reverse()
+    .slice(0, 8);
   return (
     <section className="border-b border-line px-5 py-4">
       <h4 className="flex items-center gap-1.5 text-[13px] font-medium [&_svg]:size-4 [&_svg]:text-faint">
-        {icon} {title}
+        <File /> Files
       </h4>
-      <p className="mt-1.5 text-[12.5px] text-faint">{empty}</p>
+      {files.length === 0 ? (
+        <p className="mt-1.5 text-[12.5px] text-faint">Pictures, videos and files in this chat show up here.</p>
+      ) : (
+        <ul className="mt-2 flex flex-col gap-0.5">
+          {files.map(({ m, a }) => (
+            <li key={`${m.id}${a.id}`}>
+              <button
+                type="button"
+                onClick={() => document.getElementById(`msg-${m.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-hover"
+              >
+                {a.ready && a.mime.startsWith("image/") ? (
+                  <img src={api.attachmentUrl(m.id, a.id)} alt="" className="size-8 shrink-0 rounded-md object-cover" />
+                ) : (
+                  <FileText className="size-8 shrink-0 p-1 text-faint" />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] text-fg">{a.name}</span>
+                  <span className="block text-[11.5px] text-faint">{formatSize(a.size)}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A direct chat with someone who isn't your friend: theirs is a request. */
+function RequestBanner({
+  name,
+  request,
+  onAdd,
+  onDecline,
+  onBlock,
+}: {
+  name: string;
+  request: boolean;
+  onAdd: () => void;
+  onDecline: () => void;
+  onBlock: () => void;
+}) {
+  return (
+    <motion.div {...collapse} className="mx-4 mb-2 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-[13px]">
+      <UserPlus className="size-4 shrink-0 text-faint" />
+      <span className="flex-1 text-muted">
+        {request ? (
+          <>
+            <span className="font-medium text-fg">{name}</span> wants to be friends. They won't see your status or that you've read this until you approve.
+          </>
+        ) : (
+          <>
+            <span className="font-medium text-fg">{name}</span> isn't in your friends. Add them to see their status and let them see yours.
+          </>
+        )}
+      </span>
+      <Button size="sm" variant="primary" onClick={onAdd}>
+        {request ? "Approve" : "Add friend"}
+      </Button>
+      {request && (
+        <Button size="sm" variant="ghost" onClick={onDecline}>
+          Decline
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" className="text-danger" onClick={onBlock}>
+        Block
+      </Button>
+    </motion.div>
+  );
+}
+
+/** Scrolls to a message and flashes it. */
+function jumpTo(id: string) {
+  const el = document.getElementById(`msg-${id}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.add("bg-volt-soft");
+  setTimeout(() => el.classList.remove("bg-volt-soft"), 1200);
+}
+
+/** Pinned messages; click one to see it in the chat. */
+function PinnedSection({ chatId }: { chatId: string }) {
+  const pinned = usePinned(chatId).data ?? [];
+  const chat = useChats().data?.find((c) => c.id === chatId);
+  const profile = useProfile();
+  const pin = usePinMessage(chatId);
+  const canPin = chat?.rights.editGroup ?? false;
+  const person = (id: string): Person =>
+    id === profile?.identityId ? profile : (chat?.members.find((m) => m.identityId === id) ?? { name: "Someone", color: "#8a8f98", avatar: null });
+  return (
+    <section className="border-b border-line px-5 py-4">
+      <h4 className="flex items-center gap-1.5 text-[13px] font-medium [&_svg]:size-4 [&_svg]:text-faint">
+        <Pin /> Pinned
+        {pinned.length > 0 && <span className="text-[12px] font-normal text-faint">{pinned.length}</span>}
+      </h4>
+      {pinned.length === 0 ? (
+        <p className="mt-1.5 text-[12.5px] text-faint">
+          {canPin ? "Pin a message from its menu to keep it here." : "Nothing pinned yet"}
+        </p>
+      ) : (
+        <ul className="mt-2 flex flex-col gap-1.5">
+          <AnimatePresence initial={false}>
+            {pinned.map(({ message: m, pinnedBy, pinnedAt }) => {
+              const author = person(m.authorId);
+              const text = m.body.trim() || m.attachments[0]?.name || "A message";
+              return (
+                <motion.li key={m.id} layout {...collapse} className="group/pin relative">
+                  <button
+                    type="button"
+                    onClick={() => jumpTo(m.id)}
+                    data-tooltip={`Pinned by ${pinnedBy === profile?.identityId ? "you" : person(pinnedBy).name}, ${longDate(pinnedAt)}`}
+                    className="flex w-full gap-2.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong"
+                  >
+                    <Avatar name={author.name} color={author.color} src={author.avatar} size="xs" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-1.5 pr-5">
+                        <span className="truncate text-[12.5px] font-medium text-fg">{author.name}</span>
+                        <span className="shrink-0 text-[11px] text-faint">{dayLabel(m.sentAt)}</span>
+                      </span>
+                      <span className="line-clamp-2 text-[12.5px] break-words text-muted">{text}</span>
+                    </span>
+                  </button>
+                  {canPin && (
+                    <button
+                      type="button"
+                      aria-label="Unpin"
+                      data-tooltip="Unpin"
+                      onClick={() => pin.mutate({ id: m.id, on: false })}
+                      className="absolute top-1.5 right-1.5 hidden size-6 items-center justify-center rounded-md text-faint group-hover/pin:flex hover:bg-hover hover:text-fg"
+                    >
+                      <PinOff className="size-3.5" />
+                    </button>
+                  )}
+                </motion.li>
+              );
+            })}
+          </AnimatePresence>
+        </ul>
+      )}
     </section>
   );
 }

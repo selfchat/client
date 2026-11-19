@@ -1,13 +1,13 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { MessageCircle, Plus, Search, Settings } from "lucide-react";
-import { Button, Kbd, LogoMark, SpaceTab } from "@selfchat/ui";
+import { MessageCircle, Plus, Search } from "lucide-react";
+import { Kbd, LogoMark, SpaceTab } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useChats } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { WindowControls } from "./window-frame";
 import { UpdatePill } from "./update-pill";
 
-/** Spaces are tabs here. Direct (DMs) is always the first tab. */
+/** Spaces are tabs here. Direct messages is always the first tab. */
 export function Titlebar() {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -22,7 +22,7 @@ export function Titlebar() {
       </div>
       <nav className="flex items-center gap-1" aria-label="Spaces">
         <SpaceTab
-          label="Direct"
+          label="Direct messages"
           icon={<MessageCircle className="size-4" />}
           active={path.startsWith("/direct")}
           unread={unread}
@@ -65,18 +65,6 @@ export function Titlebar() {
         <Kbd>K</Kbd>
       </button>
 
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Settings"
-        data-tooltip="Settings"
-        data-tooltip-side="bottom"
-        aria-current={path.startsWith("/settings") ? "page" : undefined}
-        className="ml-1 aria-[current=page]:bg-surface-2 aria-[current=page]:text-fg"
-        onClick={() => navigate({ to: "/settings" })}
-      >
-        <Settings />
-      </Button>
       <WindowControls />
     </header>
   );

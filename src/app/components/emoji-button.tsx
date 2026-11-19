@@ -1,15 +1,37 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { EmojiPicker } from "frimousse";
 import { Smile } from "lucide-react";
-import { cn } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { cn, popDown, popUp } from "@selfchat/ui";
 
 /**
  * The smiley in the chat bar. Opens a searchable emoji picker above it.
  * The emoji list ships with the app (see vite.config.ts), so it works
  * offline.
  */
-export function EmojiButton({ onPick }: { onPick: (emoji: string) => void }) {
-  const [open, setOpen] = useState(false);
+export function EmojiButton({
+  onPick,
+  label = "Emoji",
+  icon,
+  className,
+  below,
+  onOpenChange,
+}: {
+  onPick: (emoji: string) => void;
+  label?: string;
+  icon?: React.ReactNode;
+  className?: string;
+  /** Open below the button instead of above. */
+  below?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const [open, setOpenState] = useState(false);
+  const setOpen = (v: boolean | ((o: boolean) => boolean)) =>
+    setOpenState((o) => {
+      const next = typeof v === "function" ? v(o) : v;
+      if (next !== o) onOpenChange?.(next);
+      return next;
+    });
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -32,23 +54,32 @@ export function EmojiButton({ onPick }: { onPick: (emoji: string) => void }) {
     <div ref={box} className="relative">
       <button
         type="button"
-        aria-label="Emoji"
-        data-tooltip="Emoji"
+        aria-label={label}
+        data-tooltip={label}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cn(
           "flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg",
           open && "bg-hover text-fg",
+          className,
         )}
       >
-        <Smile className="size-4" />
+        {icon ?? <Smile className="size-4" />}
       </button>
+      <AnimatePresence>
       {open && (
-        <div className="absolute right-0 bottom-full z-40 mb-2 overflow-hidden rounded-[14px] border border-line bg-surface shadow-pane">
+        <motion.div
+          {...(below ? popDown : popUp)}
+          style={{ transformOrigin: below ? "top right" : "bottom right" }}
+          className={cn("absolute right-0 z-40 overflow-hidden", below ? "top-full mt-2" : "bottom-full mb-2", " rounded-[14px] border border-line bg-surface shadow-pane")}
+        >
           <EmojiPicker.Root
             emojibaseUrl="/emojibase"
             columns={8}
-            onEmojiSelect={({ emoji }) => onPick(emoji)}
+            onEmojiSelect={({ emoji }) => {
+              onPick(emoji);
+              setOpen(false);
+            }}
             className="isolate flex h-[380px] w-[352px] flex-col"
             style={{ "--frimousse-emoji-font": "var(--font-emoji)" } as CSSProperties}
           >
@@ -89,8 +120,9 @@ export function EmojiButton({ onPick }: { onPick: (emoji: string) => void }) {
               />
             </EmojiPicker.Viewport>
           </EmojiPicker.Root>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }

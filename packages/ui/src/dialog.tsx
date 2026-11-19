@@ -1,3 +1,5 @@
+import { AnimatePresence, motion } from "motion/react";
+import { fade, pop } from "./motion";
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -39,11 +41,13 @@ export function Dialog({
     };
   }, [open]);
 
-  if (!open) return null;
   return createPortal(
+    <AnimatePresence>
+      {open && (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
-      <div className="absolute inset-0 bg-black/55" onClick={onClose} />
-      <div
+      <motion.div {...fade} className="absolute inset-0 bg-black/55" onClick={onClose} />
+      <motion.div
+        {...pop}
         ref={panel}
         role="dialog"
         aria-modal="true"
@@ -65,8 +69,10 @@ export function Dialog({
         {title && <h2 className="pr-8 font-display text-xl font-semibold tracking-tight">{title}</h2>}
         {description && <p className="mt-1.5 text-muted">{description}</p>}
         <div className={cn(title || description ? "mt-5" : undefined)}>{children}</div>
-      </div>
-    </div>,
+      </motion.div>
+    </div>
+      )}
+    </AnimatePresence>,
     document.body,
   );
 }

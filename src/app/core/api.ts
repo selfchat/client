@@ -1,34 +1,55 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type {
+  FoundFriend,
+  FriendCode,
+  PinnedMessage,
   AppState,
   ChatSummary,
   CheckItem,
   Contact,
   CoreEvent,
   DeviceInfo,
+  EmbedInfo,
   FriendLinks,
+  GroupGrant,
+  LinkPreview,
   LinkStatus,
+  SendOptions,
   Message,
   NetworkStatus,
   NewAccount,
   PersonalNode,
   Profile,
   Settings,
+  StagedFile,
+  StorageInfo,
   UserStatus,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  FoundFriend,
+  FriendCode,
+  PinnedMessage,
   AppState,
   ChatSummary,
   CheckItem,
   CheckState,
   Contact,
   CoreEvent,
+  AttachmentInfo,
   DeviceInfo,
+  EmbedInfo,
+  GroupGrant,
+  GroupRights,
+  LinkPreview,
   LinkStatus,
   Message,
+  OutgoingFile,
+  ReactionInfo,
+  ReplyPreview,
+  SendOptions,
   MessageStatus,
   NetworkStatus,
   NewAccount,
@@ -36,6 +57,9 @@ export type {
   Presence,
   Profile,
   Settings,
+  StagedFile,
+  StorageChat,
+  StorageInfo,
   Theme,
   UserStatus,
 } from "./bindings";
@@ -60,7 +84,66 @@ export interface CoreApi {
   listContacts(): Promise<Contact[]>;
   listChats(): Promise<ChatSummary[]>;
   listMessages(chatId: string, before: number | null, limit: number): Promise<Message[]>;
-  sendMessage(chatId: string, body: string): Promise<Message>;
+  sendMessage(chatId: string, body: string, options?: SendOptions): Promise<Message>;
+  /** Changes the text of one of your messages. */
+  editMessage(messageId: string, body: string, mentions: string[]): Promise<Message>;
+  /** Adds (on) or removes your reaction. */
+  react(messageId: string, emoji: string, on: boolean): Promise<void>;
+  /** Pins (`on`) or unpins a message for everyone in the chat. */
+  pinMessage(messageId: string, on: boolean): Promise<void>;
+  /** A chat's pinned messages, newest pin first. */
+  pinnedMessages(chatId: string): Promise<PinnedMessage[]>;
+  forwardMessage(messageId: string, toChat: string): Promise<Message>;
+  /** A preview of a link, fetched by this device. Null if there's nothing to show. */
+  linkPreview(url: string): Promise<LinkPreview | null>;
+  setEmbed(messageId: string, embed: EmbedInfo): Promise<void>;
+  /** Where the UI can load a file in a message. */
+  attachmentUrl(messageId: string, attachmentId: string): string;
+  /** Asks where to save, then writes the file. False if cancelled. */
+  saveAttachmentAs(messageId: string, attachmentId: string, name: string): Promise<boolean>;
+  downloadAttachment(attachmentId: string): Promise<void>;
+  /** Lets the user pick files to send. Paths; empty if cancelled. */
+  pickFiles(): Promise<string[]>;
+  /** Backs up to your mailbox now. */
+  backUpNow(): Promise<void>;
+  /** When your last backup reached your mailbox. */
+  lastMailboxBackup(): Promise<number | null>;
+  /** Restores with only the recovery words, from your mailbox. */
+  restoreFromMailbox(words: string): Promise<Profile>;
+  /** Registers picked or dropped files so they can be previewed before sending. */
+  stageFiles(paths: string[]): Promise<StagedFile[]>;
+  /** Where the UI can load a staged file. */
+  localFileUrl(token: string): string;
+  /** Space files take on this device. */
+  storageInfo(): Promise<StorageInfo>;
+  /** Deletes files others sent you; returns the bytes freed. */
+  clearReceivedFiles(): Promise<number>;
+  /** Files dropped on the window: called with "over" while dragging, then the paths. Returns an unsubscribe. */
+  onFileDrop(cb: (e: { type: "over" | "leave" } | { type: "drop"; paths: string[] }) => void): () => void;
+  /** Changes what a member of a group may do (the owner only). */
+  setGroupGrant(chatId: string, grant: GroupGrant): Promise<ChatSummary>;
+  /** Takes someone off your friends list; chats stay. */
+  removeFriend(identity: string): Promise<Contact[]>;
+  /** Adds someone you know from a group as a friend; opens a chat with them. */
+  befriend(identity: string): Promise<ChatSummary>;
+  /** Blocks someone: nothing more from them, nothing to them. */
+  block(identity: string): Promise<void>;
+  unblock(identity: string): Promise<void>;
+  /** The people you've blocked. */
+  blockedPeople(): Promise<Contact[]>;
+  /** Your 6-digit friend code; `fresh` asks for a new one. */
+  friendCode(fresh: boolean): Promise<FriendCode>;
+  /** Whose friend code this is (their name, to check, and link, to add). */
+  findFriendCode(code: string): Promise<FoundFriend>;
+  /** Whether selfchat starts, in the tray, when you sign in to your computer. */
+  startAtLogin(): Promise<boolean>;
+  setStartAtLogin(on: boolean): Promise<boolean>;
+  /** Approves a friend request: they become your friend. */
+  approveRequest(identity: string): Promise<ChatSummary>;
+  /** Declines a friend request; the chat goes away and they aren't told. */
+  declineRequest(identity: string): Promise<void>;
+  /** Sends a message that wasn't sent again. */
+  resendMessage(messageId: string): Promise<void>;
   markRead(chatId: string): Promise<void>;
   createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
   addToGroup(chatId: string, identity: string): Promise<ChatSummary>;
@@ -74,6 +157,8 @@ export interface CoreApi {
   /** Sets your status; `until` is milliseconds since the epoch, or null for until you change it. */
   setStatus(status: UserStatus, until: number | null): Promise<Settings>;
   setIdle(idle: boolean): Promise<void>;
+  /** Seconds since any keyboard or mouse input on the computer, or null if unknown. */
+  systemIdleSeconds(): Promise<number | null>;
   connectionCheck(): Promise<CheckItem[]>;
   /** New device: shows a code and waits for another device to send the account. */
   startLink(): Promise<LinkStatus>;
@@ -111,5 +196,10 @@ export const AVATAR_COLORS = [
   "#f5e642",
   "#7aa2ff",
 ] as const;
+
+/** A colour from the palette at random, so new profiles don't all look the same. */
+export function randomAvatarColor(): string {
+  return AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)]!;
+}
 
 export const api: CoreApi = isTauri() ? tauriApi : mockApi;

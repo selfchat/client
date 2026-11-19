@@ -97,6 +97,31 @@
     U+E0020-E007F;
 }
 
+/* Text that's waiting on something: a soft light sweeps across it. */
+.shimmer-text {
+  background: linear-gradient(90deg, var(--sc-faint) 0%, var(--sc-faint) 35%, var(--sc-fg) 50%, var(--sc-faint) 65%, var(--sc-faint) 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.8s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-text {
+    animation: none;
+    background: none;
+    color: var(--sc-faint);
+  }
+}
+
 /* Emoji in messages: a little larger than the text around them. */
 .emoji {
   font-family: var(--font-emoji);

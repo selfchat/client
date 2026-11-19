@@ -34,8 +34,11 @@ use selfchat_proto::record::{IdentityRecord, RECORD_NAME};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+mod friend_code;
 mod linking;
+mod restore;
 pub use linking::{LinkBoard, LinkListener, LinkState};
+pub use restore::fetch_backup;
 
 use crate::messaging::Delivery;
 use crate::{now_ms, Core, Error, Result};
@@ -55,6 +58,13 @@ const HELLO_EVERY: Duration = Duration::from_secs(2 * 60);
 /// How long friends trust a presence before treating us as offline.
 const PRESENCE_TTL_SECS: u32 = 6 * 60;
 /// How often to collect mail from your personal nodes.
+/// A friend whose device answered but who hasn't sent a status shows as
+/// Checking for at most this long.
+const CHECKING_FOR_AT_MOST: Duration = Duration::from_secs(15);
+/// Files fetched at once.
+const BLOB_PARALLEL: usize = 2;
+/// After failing to fetch a file from any device, wait this long.
+const BLOB_RETRY_MS: i64 = 60 * 1000;
 const MAIL_EVERY: Duration = Duration::from_secs(20);
 /// How often to refresh the key packages left on your nodes.
 const RESTOCK_EVERY_MS: i64 = 6 * 60 * 60 * 1000;
@@ -115,15 +125,23 @@ pub struct Net {
     /// Addresses learned from friend links' relay hints.
     hints: MemoryLookup,
     link_board: Option<LinkBoard>,
+    /// A lock per device being dialled, so concurrent requests share a dial.
+    dialing: Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Devices this device has answered with its status this run.
+    answered: Mutex<HashSet<String>>,
+    /// Files being fetched, and when to try a file again after failing.
+    blobs: Mutex<(HashSet<String>, HashMap<String, i64>)>,
+    /// Your friend code, and the task keeping it published.
+    friend_code: Mutex<Option<(crate::FriendCode, JoinHandle<()>)>>,
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
-    Error::Network(e.to_string())
+    Error::Network(format!("Couldn't connect: {e}"))
 }
 
 /// A device id (base64url) as an iroh endpoint id.
 pub fn endpoint_id(device: &str) -> Result<EndpointId> {
-    let id = IdentityId::decode(device).ok_or_else(|| Error::Network("bad device id".into()))?;
+    let id = IdentityId::decode(device).ok_or_else(|| Error::Network("That device ID isn't valid.".into()))?;
     EndpointId::from_bytes(&id.0).map_err(net_err)
 }
 
@@ -147,11 +165,11 @@ fn device_of(id: &EndpointId) -> String {
 async fn read_frame(recv: &mut iroh::endpoint::RecvStream) -> Result<Vec<u8>> {
     let buf = recv.read_to_end(dm::MAX_FRAME + 4).await.map_err(net_err)?;
     if buf.len() < 4 {
-        return Err(Error::Network("short frame".into()));
+        return Err(Error::Network("A message arrived incomplete.".into()));
     }
     let len = dm::frame_len(buf[..4].try_into().expect("4 bytes"))?;
     if buf.len() != 4 + len {
-        return Err(Error::Network("frame length mismatch".into()));
+        return Err(Error::Network("A message arrived incomplete.".into()));
     }
     Ok(buf[4..].to_vec())
 }
@@ -202,6 +220,10 @@ impl Net {
             me: Mutex::new(Weak::new()),
             hints,
             link_board: cfg.link_board.clone(),
+            dialing: Mutex::new(HashMap::new()),
+            answered: Mutex::new(HashSet::new()),
+            blobs: Mutex::new((HashSet::new(), HashMap::new())),
+            friend_code: Mutex::new(None),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -221,6 +243,9 @@ impl Net {
             tokio::spawn(Self::accept_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::work_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::status_loop(Arc::downgrade(&net))),
+            tokio::spawn(Self::blob_loop(Arc::downgrade(&net))),
+            tokio::spawn(Self::upload_loop(Arc::downgrade(&net))),
+            tokio::spawn(Self::backup_loop(Arc::downgrade(&net))),
         ];
         if net.dht.is_some() {
             tasks.push(tokio::spawn(Self::record_loop(Arc::downgrade(&net))));
@@ -273,15 +298,23 @@ impl Net {
     // Outgoing ---------------------------------------------------------------
 
     async fn connection(&self, id: EndpointId, connect_timeout: Duration) -> Result<Connection> {
-        let cached = self.conns.lock().expect("conns lock").get(&id).cloned();
-        if let Some(c) = cached {
-            if c.close_reason().is_none() {
-                return Ok(c);
-            }
+        let live = |n: &Self| {
+            n.conns.lock().expect("conns lock").get(&id).filter(|c| c.close_reason().is_none()).cloned()
+        };
+        if let Some(c) = live(self) {
+            return Ok(c);
+        }
+        // One dial per device at a time: requests that arrive together (a
+        // status update and a key package request for a new friend) share
+        // it, instead of racing two connections and losing one.
+        let gate = self.dialing.lock().expect("dialing lock").entry(id).or_default().clone();
+        let _turn = gate.lock().await;
+        if let Some(c) = live(self) {
+            return Ok(c);
         }
         let conn = tokio::time::timeout(connect_timeout, self.endpoint.connect(id, dm::ALPN))
             .await
-            .map_err(|_| Error::Network("timed out connecting".into()))?
+            .map_err(|_| Error::Network("Couldn't connect: it took too long.".into()))?
             .map_err(net_err)?;
         self.conns.lock().expect("conns lock").insert(id, conn.clone());
         tokio::spawn(Self::serve(self.weak(), conn.clone()));
@@ -300,7 +333,7 @@ impl Net {
         if has_node {
             let until = self.unreachable.lock().expect("unreachable lock").get(device).copied();
             if until.is_some_and(|t| t > now_ms()) {
-                return Err(Error::Network("recently unreachable".into()));
+                return Err(Error::Network("Couldn't connect: that device was unreachable a moment ago.".into()));
             }
         }
         let timeout = if has_node { QUICK_CONNECT_TIMEOUT } else { CONNECT_TIMEOUT };
@@ -320,11 +353,11 @@ impl Net {
             send.finish().map_err(net_err)?;
             let body = tokio::time::timeout(REQUEST_TIMEOUT, read_frame(&mut recv))
                 .await
-                .map_err(|_| Error::Network("timed out waiting for an answer".into()))??;
+                .map_err(|_| Error::Network("The other device took too long to answer.".into()))??;
             Ok::<_, Error>(dm::decode_frame_body::<Response>(&body)?)
         })
         .await
-        .map_err(|_| Error::Network("timed out".into()))
+        .map_err(|_| Error::Network("That took too long. Try again.".into()))
         .and_then(|r| r);
         if result.is_err() {
             self.conns.lock().expect("conns lock").remove(&id);
@@ -348,7 +381,7 @@ impl Net {
                 None => {
                     let c = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(id, node::ALPN))
                         .await
-                        .map_err(|_| Error::Network("timed out connecting to the node".into()))?
+                        .map_err(|_| Error::Network("Couldn't reach your mailbox: it took too long.".into()))?
                         .map_err(net_err)?;
                     self.node_conns.lock().expect("node conns lock").insert(id, c.clone());
                     c
@@ -359,11 +392,11 @@ impl Net {
             send.finish().map_err(net_err)?;
             let body = tokio::time::timeout(REQUEST_TIMEOUT, read_frame(&mut recv))
                 .await
-                .map_err(|_| Error::Network("timed out waiting for the node".into()))??;
+                .map_err(|_| Error::Network("Your mailbox took too long to answer.".into()))??;
             Ok::<_, Error>(dm::decode_frame_body::<NodeResponse>(&body)?)
         })
         .await
-        .map_err(|_| Error::Network("timed out".into()))
+        .map_err(|_| Error::Network("That took too long. Try again.".into()))
         .and_then(|r| r);
         if result.is_err() {
             self.node_conns.lock().expect("node conns lock").remove(&id);
@@ -383,7 +416,7 @@ impl Net {
         match self.node_call(&node_id, &NodeRequest::Pair { code: link.code.clone(), cert }).await? {
             NodeResponse::Paired { .. } => {}
             NodeResponse::Error { message, .. } => return Err(Error::Protocol(message)),
-            _ => return Err(Error::Protocol("The node gave an unexpected answer.".into())),
+            _ => return Err(Error::Protocol("Your mailbox gave an unexpected answer.".into())),
         }
         self.core.add_node(&node_id, link.relay.as_deref())?;
         self.restock(&node_id).await;
@@ -484,7 +517,7 @@ impl Net {
             crate::Presence::Online => dm::PresenceState::Online,
             crate::Presence::Away => dm::PresenceState::Away,
             crate::Presence::Busy => dm::PresenceState::Busy,
-            crate::Presence::Offline => dm::PresenceState::Offline,
+            crate::Presence::Offline | crate::Presence::Checking => dm::PresenceState::Offline,
         };
         let from = self.core.net_identity().ok()?.cert;
         Some(Request::Presence { from, presence: dm::Presence { state, ttl: PRESENCE_TTL_SECS } })
@@ -492,7 +525,11 @@ impl Net {
 
     /// Sends a presence to every friend's devices, in parallel.
     async fn broadcast_presence(self: &Arc<Self>, presence: crate::Presence) {
-        let Some(req) = self.presence_request(presence) else { return };
+        let friends = self.core.contact_identities().unwrap_or_default();
+        let Some(req) = self.presence_request(presence) else {
+            self.core.mark_checked(friends);
+            return;
+        };
         let sends: Vec<_> = self
             .core
             .contact_devices()
@@ -502,16 +539,197 @@ impl Net {
                 let n = self.clone();
                 let req = req.clone();
                 tokio::spawn(async move {
-                    if n.request_within(&d, &req, QUICK_CONNECT_TIMEOUT).await.is_ok() {
+                    let ok = n.request_within(&d, &req, QUICK_CONNECT_TIMEOUT).await.is_ok();
+                    if ok {
                         n.core.device_seen(&d);
                         n.wake();
                     }
+                    (d, ok)
                 })
             })
             .collect();
+        let mut answered = HashSet::new();
         for t in sends {
-            let _ = t.await;
+            if let Ok((d, true)) = t.await {
+                if let Ok(Some(identity)) = self.core.identity_of_device(&d) {
+                    answered.insert(identity);
+                }
+            }
         }
+        // Friends whose devices didn't answer are offline. Those that did
+        // send their own status back within moments; if one doesn't (an
+        // older app), stop showing Checking after a while anyway.
+        let (up, down): (Vec<String>, Vec<String>) = friends.into_iter().partition(|f| answered.contains(f));
+        self.core.mark_checked(down);
+        if !up.is_empty() {
+            let core = self.core.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(CHECKING_FOR_AT_MOST).await;
+                core.mark_checked(up);
+            });
+        }
+    }
+
+    /// Sends this device's status to one device that just sent theirs, once
+    /// per run, so a friend who restarted sees you without waiting for the
+    /// next round.
+    fn answer_presence(self: &Arc<Self>, device: &str) {
+        if !self.answered.lock().expect("answered lock").insert(device.to_owned()) {
+            return;
+        }
+        let presence = self.core.my_presence();
+        let Some(req) = self.presence_request(presence) else { return };
+        let n = self.clone();
+        let device = device.to_owned();
+        tokio::spawn(async move {
+            let _ = n.request_within(&device, &req, QUICK_CONNECT_TIMEOUT).await;
+        });
+    }
+
+    // Files --------------------------------------------------------------------
+
+    /// Fetches files that messages carry, a couple at a time.
+    async fn blob_loop(net: Weak<Net>) {
+        loop {
+            let Some(n) = net.upgrade() else { return };
+            let wants = n.core.blob_wants().unwrap_or_default();
+            let now = now_ms();
+            for want in wants {
+                let start = {
+                    let mut b = n.blobs.lock().expect("blobs lock");
+                    let (running, retry) = &mut *b;
+                    let ok = running.len() < BLOB_PARALLEL
+                        && !running.contains(&want.id)
+                        && retry.get(&want.id).is_none_or(|t| *t <= now);
+                    if ok {
+                        running.insert(want.id.clone());
+                    }
+                    ok
+                };
+                if start {
+                    let weak = Arc::downgrade(&n);
+                    tokio::spawn(async move {
+                        let Some(n) = weak.upgrade() else { return };
+                        n.core.set_fetching(&want.id, true, &want.chat_id);
+                        let ok = n.fetch_blob(&want).await;
+                        n.core.set_fetching(&want.id, false, &want.chat_id);
+                        let mut b = n.blobs.lock().expect("blobs lock");
+                        b.0.remove(&want.id);
+                        if !ok {
+                            b.1.insert(want.id.clone(), now_ms() + BLOB_RETRY_MS);
+                        }
+                    });
+                }
+            }
+            drop(n);
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    }
+
+    /// Fetches a file into `files/<id>.part`, carrying on from whatever
+    /// already arrived: from devices that may have it, then the sender's
+    /// personal nodes. True once it's complete and matches its id.
+    async fn fetch_blob(&self, want: &crate::BlobWant) -> bool {
+        let Ok(ids) = self.core.net_identity() else { return false };
+        let total = want.sealed_size;
+        for device in &want.sources {
+            let mut ok = true;
+            while self.core.part_len(&want.id) < total {
+                let offset = self.core.part_len(&want.id);
+                let req = Request::Blob { from: ids.cert.clone(), id: want.id.clone(), offset };
+                let part = match self.request_within(device, &req, QUICK_CONNECT_TIMEOUT).await {
+                    Ok(Response::Blob { data, total: t }) if t == total => dm::decode_bytes(&data).ok(),
+                    _ => None,
+                };
+                match part {
+                    Some(bytes) if !bytes.is_empty() && self.core.append_part(&want.id, offset, &bytes).is_ok() => {
+                        self.core.emit_progress(&want.chat_id);
+                    }
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                return self.finish(want);
+            }
+        }
+        for node in &want.nodes {
+            let mut ok = true;
+            while self.core.part_len(&want.id) < total {
+                let offset = self.core.part_len(&want.id);
+                let part = match self.node_call(node, &NodeRequest::GetBlob { id: want.id.clone(), offset }).await {
+                    Ok(NodeResponse::Part { data, total: t, .. }) if t == total => dm::decode_bytes(&data).ok(),
+                    _ => None,
+                };
+                match part {
+                    Some(bytes) if !bytes.is_empty() && self.core.append_part(&want.id, offset, &bytes).is_ok() => {
+                        self.core.emit_progress(&want.chat_id);
+                    }
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                return self.finish(want);
+            }
+        }
+        false
+    }
+
+    fn finish(&self, want: &crate::BlobWant) -> bool {
+        match self.core.finish_part(&want.id, &want.chat_id) {
+            Ok(true) => true,
+            Ok(false) => {
+                tracing::warn!(id = %want.id, "a file didn't match its id; fetching it again");
+                false
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't store a file");
+                false
+            }
+        }
+    }
+
+    /// Copies files you sent to your personal nodes, so friends can fetch
+    /// them while your devices are off.
+    async fn upload_loop(net: Weak<Net>) {
+        loop {
+            let Some(n) = net.upgrade() else { return };
+            let Ok(ids) = n.core.net_identity() else { return };
+            for node in n.core.personal_nodes().unwrap_or_default() {
+                for (id, total) in n.core.uploads_due(&node.id).unwrap_or_default() {
+                    if n.upload_blob(&node.id, &ids.cert, &id, total).await {
+                        let _ = n.core.mark_uploaded(&id, &node.id);
+                    } else {
+                        break; // Node unreachable or full: try again later.
+                    }
+                }
+            }
+            drop(n);
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
+    }
+
+    async fn upload_blob(&self, node: &str, cert: &selfchat_proto::identity::DeviceCert, id: &str, total: u64) -> bool {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut f) = std::fs::File::open(self.core.blob_file(id)) else { return false };
+        let mut offset = 0u64;
+        while offset < total {
+            let mut buf = vec![0u8; node::PART_BYTES.min((total - offset) as usize)];
+            if f.seek(SeekFrom::Start(offset)).is_err() || f.read_exact(&mut buf).is_err() {
+                return false;
+            }
+            let req = NodeRequest::PutBlob { cert: cert.clone(), id: id.to_owned(), offset, data: dm::encode_bytes(&buf), total };
+            match self.node_call(node, &req).await {
+                Ok(NodeResponse::Ok) => offset += buf.len() as u64,
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// Tells friends in a chat that you're typing, or stopped. Uses the
@@ -545,6 +763,8 @@ impl Net {
     }
 
     fn tick(self: &Arc<Self>) {
+        // Messages nobody got in time show as not sent, with a way to resend.
+        self.core.expire_unsent();
         // Tell friends when your status changes.
         let now = self.core.my_presence();
         let changed = {
@@ -633,7 +853,7 @@ impl Net {
                     tracing::debug!(%device, ?other, "no key package yet");
                     let mut b = self.kp_backoff.lock().expect("backoff lock");
                     let fails = b.get(device).map_or(0, |(f, _)| *f) + 1;
-                    let wait = (5_000i64 << fails.min(6)).min(5 * 60 * 1000);
+                    let wait = (2_500i64 << fails.min(7)).min(5 * 60 * 1000);
                     b.insert(device.clone(), (fails, now_ms() + wait));
                 }
             }
@@ -677,7 +897,7 @@ impl Net {
                 }
             };
             let mut outcome = match self.request_or_fallback(device, &req).await {
-                Ok(Response::Ok) | Ok(Response::KeyPackage { .. }) => Delivery::Delivered,
+                Ok(Response::Ok) | Ok(Response::KeyPackage { .. }) | Ok(Response::Blob { .. }) => Delivery::Delivered,
                 Ok(Response::Error { message, retry: false }) => Delivery::Rejected(message),
                 Ok(Response::Error { .. }) | Err(_) => Delivery::RetryLater,
             };
@@ -741,6 +961,9 @@ impl Net {
             tokio::spawn(async move {
                 let response = match read_frame(&mut recv).await.and_then(|b| Ok(dm::decode_frame_body::<Request>(&b)?)) {
                     Ok(req) => {
+                        if matches!(req, Request::Presence { .. }) {
+                            n.answer_presence(&remote);
+                        }
                         let core = n.core.clone();
                         tokio::task::spawn_blocking(move || core.handle_request(&remote, req))
                             .await
@@ -759,13 +982,23 @@ impl Net {
     /// Tells friends' devices this one is online, on start and every few
     /// minutes, so their outboxes send to it straight away.
     async fn hello_loop(net: Weak<Net>) {
+        let mut known: HashSet<String> = HashSet::new();
+        let mut last = std::time::Instant::now() - HELLO_EVERY;
         loop {
             let Some(n) = net.upgrade() else { return };
-            let presence = n.core.my_presence();
-            *n.sent_presence.lock().expect("presence lock") = Some(presence);
-            n.broadcast_presence(presence).await;
+            // Everyone every couple of minutes, and a new friend (or a new
+            // device of theirs) straight away, so they see you online.
+            let devices: HashSet<String> = n.core.contact_devices().unwrap_or_default().into_iter().collect();
+            let new_device = devices.iter().any(|d| !known.contains(d));
+            if new_device || last.elapsed() >= HELLO_EVERY {
+                let presence = n.core.my_presence();
+                *n.sent_presence.lock().expect("presence lock") = Some(presence);
+                n.broadcast_presence(presence).await;
+                known = devices;
+                last = std::time::Instant::now();
+            }
             drop(n);
-            tokio::time::sleep(HELLO_EVERY).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
         }
     }
 
@@ -819,7 +1052,7 @@ impl Net {
     }
 
     async fn publish_record(&self) -> Result<()> {
-        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("DHT is off".into()))?;
+        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding devices online is turned off.".into()))?;
         let ids = self.core.net_identity()?;
         let key = SecretKey::from_bytes(&ids.identity_secret);
         let txt = self.core.identity_record()?.to_txt()?;
@@ -837,8 +1070,8 @@ impl Net {
 
     /// Looks up a friend's identity record on the DHT.
     pub async fn resolve_record(&self, identity: &str) -> Result<Option<IdentityRecord>> {
-        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("DHT is off".into()))?;
-        let id = IdentityId::decode(identity).ok_or_else(|| Error::Network("bad identity".into()))?;
+        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding devices online is turned off.".into()))?;
+        let id = IdentityId::decode(identity).ok_or_else(|| Error::Network("That account ID isn't valid.".into()))?;
         let Some(item) = dht.get_mutable_most_recent(&id.0, None).await.map_err(net_err)? else {
             return Ok(None);
         };

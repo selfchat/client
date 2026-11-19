@@ -3,7 +3,7 @@ import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, FileArchive, HardDrive, Server, Smartphone } from "lucide-react";
 import { Button, Field, Input, Textarea, cn } from "@selfchat/ui";
-import { AVATAR_COLORS, api, errorMessage } from "../core/api";
+import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { WindowFrame } from "../components/window-frame";
 
@@ -15,7 +15,7 @@ export const Route = createFileRoute("/restore")({
   component: Restore,
 });
 
-type Source = "file" | "none";
+type Source = "file" | "mailbox" | "none";
 
 function Restore() {
   const [words, setWords] = useState("");
@@ -28,13 +28,14 @@ function Restore() {
   const qc = useQueryClient();
 
   const count = words.trim() ? words.trim().split(/\s+/).length : 0;
-  const ready = count === 24 && (source === "file" ? !!file : !!name.trim());
+  const ready = count === 24 && (source === "file" ? !!file : source === "mailbox" ? true : !!name.trim());
 
   const restore = async () => {
     setBusy(true);
     setError(null);
     try {
-      await api.restoreAccount(words, name, AVATAR_COLORS[0], source === "file" ? file : null);
+      if (source === "mailbox") await api.restoreFromMailbox(words);
+      else await api.restoreAccount(words, name, randomAvatarColor(), source === "file" ? file : null);
       await qc.invalidateQueries({ queryKey: qk.state });
       await navigate({ to: "/direct" });
     } catch (e) {
@@ -94,12 +95,18 @@ function Restore() {
             <SourceOption
               icon={<Smartphone />}
               title="Another device"
-              detail="Copy everything from a device you already use, with a code"
+              detail="Use a code to copy everything from a device you already use."
               selected={false}
               onSelect={() => navigate({ to: "/link" })}
             />
-            <SourceOption icon={<HardDrive />} title="My mailbox" detail="Arrives in a later update" disabled />
-            <SourceOption icon={<Server />} title="My community server" detail="Arrives with spaces" disabled />
+            <SourceOption
+              icon={<HardDrive />}
+              title="My mailbox"
+              detail="The daily backup on your mailbox. All you need is your recovery words."
+              selected={source === "mailbox"}
+              onSelect={() => setSource("mailbox")}
+            />
+            <SourceOption icon={<Server />} title="My community server" detail="Coming with spaces" disabled />
             <SourceOption
               title="Just my account"
               detail="Start with no history. Friends can still find you."

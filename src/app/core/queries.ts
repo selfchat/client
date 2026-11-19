@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { playSound } from "./sounds";
-import { api, type ChatSummary, type Message, type Settings, type UserStatus } from "./api";
+import { api, type ChatSummary, type GroupGrant, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
 
 export const qk = {
   state: ["state"] as const,
@@ -31,6 +31,40 @@ export function useMessages(chatId: string) {
   return useQuery({ queryKey: qk.messages(chatId), queryFn: () => api.listMessages(chatId, null, 200) });
 }
 
+/** The people you've blocked. */
+export function useBlocked() {
+  return useQuery({ queryKey: ["blocked"], queryFn: () => api.blockedPeople() });
+}
+
+/** Sends a message that wasn't sent again. */
+export function useResend(chatId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.resendMessage(id),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.messages(chatId) });
+      void qc.invalidateQueries({ queryKey: qk.chats });
+    },
+  });
+}
+
+/** A chat's pinned messages, newest pin first. */
+export function usePinned(chatId: string) {
+  return useQuery({ queryKey: ["pinned", chatId], queryFn: () => api.pinnedMessages(chatId) });
+}
+
+/** Pins or unpins a message, and refreshes the chat. */
+export function usePinMessage(chatId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => api.pinMessage(id, on),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["pinned", chatId] });
+      void qc.invalidateQueries({ queryKey: qk.messages(chatId) });
+    },
+  });
+}
+
 export function useFriendLink() {
   return useQuery({ queryKey: qk.friendLink, queryFn: () => api.friendLink(), staleTime: 60_000 });
 }
@@ -43,12 +77,19 @@ export function useRecoveryWords(enabled: boolean) {
   return useQuery({ queryKey: qk.words, queryFn: () => api.recoveryWords(), enabled, staleTime: Infinity, gcTime: 0 });
 }
 
+export interface Outgoing {
+  body: string;
+  options?: SendOptions;
+}
+
 export function useSendMessage(chatId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: string) => api.sendMessage(chatId, body),
+    mutationFn: ({ body, options }: Outgoing) => api.sendMessage(chatId, body, options),
     // Show the message the instant it's sent; the core confirms a moment later.
-    onMutate: (body: string) => {
+    onMutate: ({ body, options }: Outgoing) => {
+      const old = qc.getQueryData<Message[]>(qk.messages(chatId)) ?? [];
+      const reply = options?.replyTo ? old.find((m) => m.id === options.replyTo) : undefined;
       const temp: Message = {
         id: `local-${crypto.randomUUID()}`,
         chatId,
@@ -57,6 +98,25 @@ export function useSendMessage(chatId: string) {
         body: body.trim(),
         sentAt: Date.now(),
         status: "waiting",
+        replyTo: reply ? { id: reply.id, authorId: reply.authorId, snippet: reply.body.slice(0, 140) } : null,
+        mentions: options?.mentions ?? [],
+        attachments: (options?.files ?? []).map((f, i) => ({
+          id: `local-${i}`,
+          name: f.name ?? f.path?.split(/[\\/]/).pop() ?? "file",
+          mime: f.mime ?? "application/octet-stream",
+          size: 0,
+          width: f.width,
+          height: f.height,
+          ready: false,
+          fetching: true,
+          progress: 0,
+          thumb: f.thumb ?? null,
+        })),
+        embed: null,
+        forwarded: false,
+        editedAt: null,
+        reactions: [],
+        pinned: false,
       };
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => [...(old ?? []), temp]);
       return { tempId: temp.id };
@@ -149,10 +209,12 @@ export function useCoreEvents() {
       api.onEvent((e) => {
         if (e.kind === "messages") {
           void qc.invalidateQueries({ queryKey: qk.messages(e.chatId) });
+          void qc.invalidateQueries({ queryKey: ["pinned", e.chatId] });
           void qc.invalidateQueries({ queryKey: qk.chats });
         } else if (e.kind === "chats") {
           void qc.invalidateQueries({ queryKey: qk.chats });
           void qc.invalidateQueries({ queryKey: qk.contacts });
+          void qc.invalidateQueries({ queryKey: ["blocked"] });
         } else if (e.kind === "profile") {
           void qc.invalidateQueries({ queryKey: qk.state });
         } else if (e.kind === "typing") {
@@ -278,5 +340,13 @@ export function useSetAvatar() {
   return useMutation({
     mutationFn: (avatar: string | null) => api.setAvatar(avatar),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
+  });
+}
+
+export function useSetGroupGrant() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ chatId, grant }: { chatId: string; grant: GroupGrant }) => api.setGroupGrant(chatId, grant),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.chats }),
   });
 }
