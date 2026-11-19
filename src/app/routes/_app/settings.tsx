@@ -29,6 +29,7 @@ import { makeAvatar } from "../../lib/avatar-image";
 import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { HoldForFriends } from "../../components/mailbox-friends";
 
 
@@ -128,6 +129,9 @@ function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode
     </div>
   );
 }
+
+/** The server's setup guide, published with each server release. */
+const SERVER_SETUP_URL = "https://github.com/selfchat/releases/releases?q=server-v&expanded=true";
 
 const select = "h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none";
 
@@ -478,7 +482,15 @@ function NodeSection() {
         >
           <Field
             label="Pairing link"
-            hint="On your server, run selfchat-server pair and paste the link it shows here."
+            hint={
+              <>
+                On your server, run <code>selfchat-server pair</code> and paste the link it shows here. No server yet?{" "}
+                <button type="button" className="text-volt-text underline-offset-2 hover:underline" onClick={() => void openUrl(SERVER_SETUP_URL)}>
+                  How to set one up
+                </button>{" "}
+                on a Raspberry Pi, a NAS, a rented server or with Docker.
+              </>
+            }
             error={pair.error ? errorMessage(pair.error) : undefined}
           >
             <div className="flex gap-2">
