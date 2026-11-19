@@ -1,12 +1,12 @@
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, MessageCircle, Plus, UserPlus, Users } from "lucide-react";
+import { CheckCheck, ChevronDown, MailOpen, MessageCircle, Plus, UserPlus, Users } from "lucide-react";
 import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, popDown, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
-import { useChats, useTyping } from "../../core/queries";
+import { useChats, useMarkRead, useMarkUnread, useTyping } from "../../core/queries";
 import { MeCard } from "../../components/status-menu";
-import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
+import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "../../components/people";
 import { useUi } from "../../core/ui-store";
 import { shortTime } from "../../lib/format";
 
@@ -56,7 +56,23 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
   const typing = useTyping(chat.id).data ?? [];
   const actions = usePeopleActions();
   const menu = useContextMenu();
+  const navigate = useNavigate();
+  const markRead = useMarkRead();
+  const markUnread = useMarkUnread();
   const person = chat.kind === "direct" ? chat.members[0] : undefined;
+  const chatItems = (): MenuItem[] => [
+    chat.unread > 0
+      ? { label: "Mark as read", icon: <CheckCheck />, run: () => markRead.mutate(chat.id) }
+      : {
+          label: "Mark as unread",
+          icon: <MailOpen />,
+          run: () => {
+            // An open chat would read itself again at once.
+            if (active) void navigate({ to: "/direct" });
+            markUnread.mutate({ chatId: chat.id });
+          },
+        },
+  ];
   const last = chat.lastMessage;
   const subtitle =
     typing.length > 0 ? (
@@ -75,7 +91,7 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
     <>
     {menu.menu}
     <RoomRow
-      onContextMenu={person ? (e) => menu.open(e, personItems(person, actions)) : undefined}
+      onContextMenu={(e) => menu.open(e, [...chatItems(), ...(person ? personItems(person, actions) : [])])}
       title={chat.title || "Unknown"}
       leading={<ChatAvatar chat={chat} />}
       subtitle={subtitle}

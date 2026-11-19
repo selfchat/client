@@ -749,6 +749,7 @@ impl Core {
             members,
             last_message: s.store.last_message(&chat.id)?.map(|m| m.into_message(&me)),
             unread: s.store.unread_count(&chat.id, &me)?,
+            read_up_to: chat.read_up_to,
             ready,
             left: s.store.chat_left_at(&chat.id)?.is_some(),
             owner: if kind == ChatKind::Group { s.store.chat_creator(&chat.id)? } else { None },
@@ -794,6 +795,27 @@ impl Core {
             self.send_read_receipt(s, chat_id)
         })?;
         self.wake();
+        Ok(())
+    }
+
+    /// Marks a chat unread again from this message on, on this device only.
+    /// Without a message, from its newest message from someone else.
+    pub fn mark_unread(&self, chat_id: &str, message_id: Option<&str>) -> Result<()> {
+        self.with(|s| {
+            if !s.store.chat_exists(chat_id)? {
+                return Err(Error::UnknownChat);
+            }
+            let me = s.me();
+            let from = match message_id {
+                Some(id) => s.store.message(id)?.filter(|m| m.chat_id == chat_id).map(|m| m.sent_at),
+                None => s.store.messages(chat_id, None, 500)?.iter().rev().find(|m| m.author_id != me).map(|m| m.sent_at),
+            };
+            if let Some(at) = from {
+                s.store.set_read_up_to(chat_id, at - 1)?;
+            }
+            Ok(())
+        })?;
+        self.emit(CoreEvent::Chats);
         Ok(())
     }
 

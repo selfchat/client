@@ -108,6 +108,7 @@ export const tauriApi: CoreApi = {
   markRead: async (chatId) => {
     await un(commands.markRead(chatId));
   },
+  markUnread: (chatId, messageId) => un(commands.markUnread(chatId, messageId)),
   createGroupChat: (title, members) => un(commands.createGroupChat(title, members)),
   addToGroup: (chatId, identity) => un(commands.addToGroup(chatId, identity)),
   removeFromGroup: (chatId, identity) => un(commands.removeFromGroup(chatId, identity)),

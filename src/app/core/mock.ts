@@ -127,6 +127,7 @@ function summary(chatId: string): ChatSummary {
     members,
     lastMessage: msgs.at(-1) ?? null,
     unread: msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
+    readUpTo: chat.readUpTo,
     ready: true,
     left: false,
     owner: null,
@@ -317,6 +318,15 @@ export const mockApi: CoreApi = {
   async markRead(chatId) {
     const chat = db.chats.find((c) => c.id === chatId);
     if (chat) chat.readUpTo = Date.now();
+    persist();
+  },
+
+  async markUnread(chatId, messageId) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    const from = messageId
+      ? db.messages.find((m) => m.id === messageId)
+      : db.messages.filter((m) => m.chatId === chatId && !m.mine).at(-1);
+    if (chat && from) chat.readUpTo = from.sentAt - 1;
     persist();
   },
 

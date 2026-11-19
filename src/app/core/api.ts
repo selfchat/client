@@ -145,6 +145,8 @@ export interface CoreApi {
   /** Sends a message that wasn't sent again. */
   resendMessage(messageId: string): Promise<void>;
   markRead(chatId: string): Promise<void>;
+  /** Marks a chat unread from a message on (or its newest from someone else), on this device. */
+  markUnread(chatId: string, messageId: string | null): Promise<void>;
   createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
   addToGroup(chatId: string, identity: string): Promise<ChatSummary>;
   removeFromGroup(chatId: string, identity: string): Promise<ChatSummary>;

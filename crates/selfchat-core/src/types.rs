@@ -83,6 +83,9 @@ pub struct ChatSummary {
     pub members: Vec<Contact>,
     pub last_message: Option<Message>,
     pub unread: u32,
+    /// Messages from others sent after this (ms) are unread. The chat opens
+    /// at the first of them, below a "New messages" divider.
+    pub read_up_to: i64,
     /// End-to-end encryption is set up with at least one other device.
     pub ready: bool,
     /// You were removed from this group.

@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { ArrowDown, CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, type Mentionable } from "@selfchat/ui";
+import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
 import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
@@ -13,8 +13,10 @@ import { addLinkPreview } from "../../../lib/link-preview";
 import { formatSize } from "../../../lib/images";
 import { fromBlobs, fromPaths, prepare, type Pending } from "../../../lib/outgoing";
 import {
+  hasOlder,
   useAppState,
   useChats,
+  useLoadOlder,
   useMarkRead,
   useMessages,
   usePinMessage,
@@ -163,11 +165,70 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.id]);
 
-  // Stay pinned to the newest message.
+  // Where unread messages started when the chat opened: a "New messages"
+  // divider sits there until you leave the chat. Messages that arrive while
+  // the window is in the background start one too.
+  const [unreadAfter, setUnreadAfter] = useState<number | null>(chat.unread > 0 ? chat.readUpTo : null);
+  useEffect(() => setUnreadAfter(chat.unread > 0 ? chat.readUpTo : null), [chat.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (chat.unread > 0 && unreadAfter === null && !document.hasFocus()) setUnreadAfter(chat.readUpTo);
+  }, [chat.unread]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Scrolling: open at the divider (or the bottom), follow new messages
+  // while you're at the bottom, load older ones near the top, and offer a
+  // way back down when new ones arrive while you're scrolled up.
+  const loadOlder = useLoadOlder(chat.id);
+  const atBottom = useRef(true);
+  const opened = useRef<string | null>(null);
+  const lastSeen = useRef<string | undefined>(undefined);
+  const keep = useRef<{ height: number; top: number } | null>(null);
+  const loadingOlder = useRef(false);
+  const [newBelow, setNewBelow] = useState(0);
+  const list = messages.data;
+  const lastId = list?.at(-1)?.id;
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.data?.length, chat.id]);
+    if (!el || !list) return;
+    if (keep.current) {
+      el.scrollTop = el.scrollHeight - keep.current.height + keep.current.top;
+      keep.current = null;
+    } else if (opened.current !== chat.id) {
+      opened.current = chat.id;
+      const divider = el.querySelector<HTMLElement>("[data-unread-divider]");
+      el.scrollTop = divider ? divider.offsetTop - 12 : el.scrollHeight;
+      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      setNewBelow(0);
+    } else if (lastId !== lastSeen.current) {
+      if (atBottom.current || list.at(-1)?.mine) {
+        el.scrollTop = el.scrollHeight;
+        setNewBelow(0);
+      } else {
+        setNewBelow((n) => n + 1);
+      }
+    }
+    lastSeen.current = lastId;
+  }, [list, lastId, chat.id]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (atBottom.current) setNewBelow(0);
+    if (el.scrollTop < 400 && hasOlder(chat.id) && !loadingOlder.current) {
+      loadingOlder.current = true;
+      keep.current = { height: el.scrollHeight, top: el.scrollTop };
+      void loadOlder().finally(() => {
+        loadingOlder.current = false;
+        requestAnimationFrame(() => (keep.current = null));
+      });
+    }
+  };
+
+  const toLatest = () => {
+    const el = scroller.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    setNewBelow(0);
+  };
 
   const waiting = messages.data?.some((m) => m.mine && m.status === "waiting");
 
@@ -210,11 +271,17 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         </Button>
       </PaneHeader>
 
-      <div ref={scroller} className="flex-1 overflow-y-auto py-3">
-        <ChatStart chat={chat} name={name} />
-        {messages.data && profile && (
+      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto py-3">
+        {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
+        {list && hasOlder(chat.id) && (
+          <div className="flex justify-center py-2">
+            <Spinner />
+          </div>
+        )}
+        {list && profile && (
           <MessageList
-            messages={messages.data}
+            messages={list}
+            unreadAfter={unreadAfter}
             me={profile.identityId}
             people={people}
             editing={editing}
@@ -230,6 +297,22 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         )}
       </div>
 
+      <div className="relative">
+        <AnimatePresence>
+          {newBelow > 0 && (
+            <motion.button
+              key="latest"
+              type="button"
+              {...popUp}
+              style={{ transformOrigin: "bottom center" }}
+              onClick={toLatest}
+              className="absolute -top-11 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium shadow-pane hover:border-line-strong"
+            >
+              <ArrowDown className="size-3.5" /> {newBelow === 1 ? "New message" : "New messages"} · Jump to latest
+            </motion.button>
+          )}
+        </AnimatePresence>
+      </div>
       <TypingLine names={typing} />
       {other?.blocked ? (
         <div className="m-4 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-muted">
@@ -381,6 +464,7 @@ function ChatStart({ chat, name }: { chat: ChatSummary; name: string }) {
 
 function MessageList({
   messages,
+  unreadAfter,
   me,
   people,
   editing,
@@ -391,6 +475,8 @@ function MessageList({
   onPin,
 }: {
   messages: Message[];
+  /** Messages from others after this are new: a divider goes before the first. */
+  unreadAfter: number | null;
   me: string;
   people: Map<string, Person>;
   editing: string | null;
@@ -406,6 +492,7 @@ function MessageList({
   const chat = messages[0]?.chatId ?? "";
   if (!shown.current || shown.current.chat !== chat) shown.current = { chat, ids: new Set(messages.map((m) => m.id)) };
   const initial = shown.current.ids;
+  const firstUnread = unreadAfter === null ? undefined : messages.find((m) => !m.mine && m.sentAt > unreadAfter)?.id;
   return (
     <>
       {messages.map((m, i) => {
@@ -424,6 +511,13 @@ function MessageList({
                 <span className="h-px flex-1 bg-line" />
                 {dayLabel(m.sentAt)}
                 <span className="h-px flex-1 bg-line" />
+              </div>
+            )}
+            {m.id === firstUnread && (
+              <div data-unread-divider className="my-2 flex items-center gap-3 px-4 text-[11.5px] font-medium text-danger">
+                <span className="h-px flex-1 bg-danger/40" />
+                New messages
+                <span className="h-px flex-1 bg-danger/40" />
               </div>
             )}
             <ChatMessage

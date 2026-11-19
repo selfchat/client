@@ -27,8 +27,61 @@ export function useChats() {
   return useQuery({ queryKey: qk.chats, queryFn: () => api.listChats() });
 }
 
+const PAGE = 200;
+
+/**
+ * How much of each chat's history is loaded: the newest page, more after
+ * scrolling back, or back to a message you jumped to. Kept outside the
+ * query so every refresh loads the same amount.
+ */
+const history = new Map<string, { count: number; since: number | null; more: boolean }>();
+
+async function loadHistory(chatId: string): Promise<Message[]> {
+  const want = history.get(chatId) ?? { count: PAGE, since: null, more: true };
+  let out: Message[] = [];
+  let before: number | null = null;
+  let more = true;
+  for (;;) {
+    const page = await api.listMessages(chatId, before, PAGE);
+    out = [...page, ...out];
+    if (page.length < PAGE) {
+      more = false;
+      break;
+    }
+    before = page[0]!.sentAt;
+    if (out.length >= want.count && (want.since === null || before <= want.since)) break;
+  }
+  history.set(chatId, { ...want, more });
+  return out;
+}
+
 export function useMessages(chatId: string) {
-  return useQuery({ queryKey: qk.messages(chatId), queryFn: () => api.listMessages(chatId, null, 200) });
+  return useQuery({ queryKey: qk.messages(chatId), queryFn: () => loadHistory(chatId) });
+}
+
+/** Whether a chat has older messages than the ones loaded. */
+export function hasOlder(chatId: string): boolean {
+  return history.get(chatId)?.more ?? false;
+}
+
+/** Loads another page of older messages, or back to `since` (ms) when given. */
+export function useLoadOlder(chatId: string) {
+  const qc = useQueryClient();
+  return async (since?: number) => {
+    const loaded = qc.getQueryData<Message[]>(qk.messages(chatId))?.length ?? 0;
+    const was = history.get(chatId) ?? { count: PAGE, since: null, more: true };
+    history.set(chatId, since === undefined ? { ...was, count: loaded + PAGE } : { ...was, since: Math.min(since, was.since ?? since) });
+    await qc.refetchQueries({ queryKey: qk.messages(chatId), exact: true });
+  };
+}
+
+/** Marks a chat unread from a message on, or from its newest message from someone else. */
+export function useMarkUnread() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ chatId, messageId }: { chatId: string; messageId?: string }) => api.markUnread(chatId, messageId ?? null),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.chats }),
+  });
 }
 
 /** The people you've blocked. */

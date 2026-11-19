@@ -134,6 +134,13 @@ pub async fn mark_read(core: CoreState<'_>, chat_id: String) -> R<()> {
     Ok(core.mark_read(&chat_id)?)
 }
 
+/// Marks a chat unread from a message on (or its newest from someone else), on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn mark_unread(core: CoreState<'_>, chat_id: String, message_id: Option<String>) -> R<()> {
+    Ok(core.mark_unread(&chat_id, message_id.as_deref())?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn create_group_chat(core: CoreState<'_>, title: String, members: Vec<String>) -> R<ChatSummary> {

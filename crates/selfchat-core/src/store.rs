@@ -524,6 +524,12 @@ impl Store {
         Ok(())
     }
 
+    /// Sets where reading got up to, even backwards (marking unread).
+    pub fn set_read_up_to(&self, chat_id: &str, up_to: i64) -> Result<()> {
+        self.conn.execute("UPDATE chats SET read_up_to = ?2 WHERE id = ?1", params![chat_id, up_to])?;
+        Ok(())
+    }
+
     pub fn unread_count(&self, chat_id: &str, me: &str) -> Result<u32> {
         Ok(self.conn.query_row(
             "SELECT count(*) FROM messages m JOIN chats c ON c.id = m.chat_id
@@ -1408,5 +1414,11 @@ mod tests {
         assert_eq!(s.unread_count("c", "me").unwrap(), 2);
         s.mark_read("c", 4).unwrap();
         assert_eq!(s.unread_count("c", "me").unwrap(), 0);
+        // Marking unread from the message sent at 3 brings back just that one.
+        s.set_read_up_to("c", 2).unwrap();
+        assert_eq!(s.unread_count("c", "me").unwrap(), 1);
+        // Reading never goes backwards by itself.
+        s.mark_read("c", 1).unwrap();
+        assert_eq!(s.unread_count("c", "me").unwrap(), 1);
     }
 }
