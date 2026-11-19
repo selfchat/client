@@ -78,6 +78,21 @@ fn first_close_hint<R: Runtime>(app: &AppHandle<R>) {
         .show();
 }
 
+/// Draws attention to selfchat's taskbar button when a message notifies:
+/// Windows flashes it until you open the window, macOS bounces the Dock
+/// icon, and Linux desktops highlight it. Nothing while the window is in
+/// front, or when it's hidden in the tray (the tray icon shows the unread
+/// dot instead).
+pub fn request_attention<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(w) = app.get_webview_window("main") {
+        let visible = w.is_visible().unwrap_or(false);
+        let focused = w.is_focused().unwrap_or(false);
+        if visible && !focused {
+            let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+        }
+    }
+}
+
 /// Shows how many messages are unread: a dot on the tray icon (and the
 /// count in its tooltip), and the count on the taskbar or dock icon.
 pub fn set_unread<R: Runtime>(app: &AppHandle<R>, count: u32) {

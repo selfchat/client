@@ -76,7 +76,8 @@ const OPEN_NOTIFIED_WITHIN_MS = 60 * 1000;
 
 /**
  * New messages: selfchat's own chime, unless you're reading that chat, and
- * a system notification while the app is in the background. The system
+ * a system notification and a flashing taskbar button while the app is in
+ * the background. The system
  * notification is silent (Windows makes it so when no sound is named), so
  * the chime is the one sound you hear, whether the app is open, behind
  * other windows or minimised. Nothing on Do not disturb, or for muted chats
@@ -127,6 +128,8 @@ export function useMessageNotifications(currentChatId: string | null) {
       if (document.hasFocus()) return;
       void (async () => {
         if (await isDnd()) return;
+        // The taskbar button flashes too (the Dock icon bounces on a Mac).
+        void api.requestAttention().catch(() => {});
         if (!(await canNotify())) return;
         const group = e.chatTitle !== e.author;
         sendNotification({

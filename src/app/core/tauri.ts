@@ -135,6 +135,9 @@ export const tauriApi: CoreApi = {
   muteChat: async (chatId, until) => {
     await un(commands.muteChat(chatId, until));
   },
+  requestAttention: async () => {
+    await un(commands.requestAttention());
+  },
   showWindow: async () => {
     await un(commands.showWindow());
   },

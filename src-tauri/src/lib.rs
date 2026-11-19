@@ -56,6 +56,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             held_for,
             set_unread_badge,
             show_window,
+            request_attention,
             clear_chat,
             create_group_chat,
             add_to_group,

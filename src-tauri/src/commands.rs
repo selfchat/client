@@ -168,6 +168,14 @@ pub async fn mute_chat(core: CoreState<'_>, chat_id: String, until: Option<i64>)
     Ok(core.mute_chat(&chat_id, until)?)
 }
 
+/// Flashes the taskbar button (bounces the Dock icon) for a new message.
+#[tauri::command]
+#[specta::specta]
+pub async fn request_attention(app: tauri::AppHandle) -> R<()> {
+    crate::tray::request_attention(&app);
+    Ok(())
+}
+
 /// Brings the window to the front, also from the tray (a notification was clicked).
 #[tauri::command]
 #[specta::specta]

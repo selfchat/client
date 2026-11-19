@@ -472,6 +472,7 @@ export const mockApi: CoreApi = {
 
   async setUnreadBadge() {},
   async showWindow() {},
+  async requestAttention() {},
 
   async closeChat(chatId, closed) {
     const chat = db.chats.find((c) => c.id === chatId);

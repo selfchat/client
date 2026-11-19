@@ -271,6 +271,17 @@ async showWindow() : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Flashes the taskbar button (bounces the Dock icon) for a new message.
+ */
+async requestAttention() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("request_attention") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Deletes a chat's messages and files from this device, or only those sent before `before` (ms).
  */
 async clearChat(chatId: string, before: number | null) : Promise<Result<null, CommandError>> {
