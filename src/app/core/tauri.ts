@@ -108,11 +108,21 @@ export const tauriApi: CoreApi = {
   markRead: async (chatId) => {
     await un(commands.markRead(chatId));
   },
-  markUnread: (chatId, messageId) => un(commands.markUnread(chatId, messageId)),
-  closeChat: (chatId, closed) => un(commands.closeChat(chatId, closed)),
-  muteChat: (chatId, until) => un(commands.muteChat(chatId, until)),
-  setUnreadBadge: (count) => un(commands.setUnreadBadge(count)),
-  clearChat: (chatId, before) => un(commands.clearChat(chatId, before)),
+  markUnread: async (chatId, messageId) => {
+    await un(commands.markUnread(chatId, messageId));
+  },
+  closeChat: async (chatId, closed) => {
+    await un(commands.closeChat(chatId, closed));
+  },
+  muteChat: async (chatId, until) => {
+    await un(commands.muteChat(chatId, until));
+  },
+  setUnreadBadge: async (count) => {
+    await un(commands.setUnreadBadge(count));
+  },
+  clearChat: async (chatId, before) => {
+    await un(commands.clearChat(chatId, before));
+  },
   createGroupChat: (title, members) => un(commands.createGroupChat(title, members)),
   addToGroup: (chatId, identity) => un(commands.addToGroup(chatId, identity)),
   removeFromGroup: (chatId, identity) => un(commands.removeFromGroup(chatId, identity)),

@@ -127,6 +127,61 @@ async markRead(chatId: string) : Promise<Result<null, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Marks a chat unread from a message on (or its newest from someone else), on this device.
+ */
+async markUnread(chatId: string, messageId: string | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mark_unread", { chatId, messageId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Closes a chat, or opens it again. Nothing is deleted.
+ */
+async closeChat(chatId: string, closed: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("close_chat", { chatId, closed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Mutes a chat until `until` (ms), or unmutes it (`None`).
+ */
+async muteChat(chatId: string, until: number | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mute_chat", { chatId, until }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Shows the unread count on the tray icon and the taskbar or dock.
+ */
+async setUnreadBadge(count: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_unread_badge", { count }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a chat's messages and files from this device, or only those sent before `before` (ms).
+ */
+async clearChat(chatId: string, before: number | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_chat", { chatId, before }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async createGroupChat(title: string, members: string[]) : Promise<Result<ChatSummary, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("create_group_chat", { title, members }) };
@@ -468,6 +523,13 @@ async systemIdleSeconds() : Promise<number | null> {
     return await TAURI_INVOKE("system_idle_seconds");
 },
 /**
+ * Whether the computer is locked (Windows). Elsewhere, always false: Away
+ * then follows the idle time alone.
+ */
+async screenLocked() : Promise<boolean> {
+    return await TAURI_INVOKE("screen_locked");
+},
+/**
  * A chat's pinned messages, newest pin first.
  */
 async pinnedMessages(chatId: string) : Promise<Result<PinnedMessage[], CommandError>> {
@@ -658,6 +720,11 @@ thumb: string | null }
 export type ChatKind = "direct" | "group"
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
+ * Messages from others sent after this (ms) are unread. The chat opens
+ * at the first of them, below a "New messages" divider.
+ */
+readUpTo: number; 
+/**
  * End-to-end encryption is set up with at least one other device.
  */
 ready: boolean; 
@@ -682,7 +749,17 @@ rights: GroupRights;
  * A direct chat someone who isn't your friend started: a friend request,
  * waiting for you to approve or decline it.
  */
-request: boolean }
+request: boolean; 
+/**
+ * You closed it and nothing new has come since: off the chat list, but
+ * it opens again from your friends or the switcher.
+ */
+closed: boolean; 
+/**
+ * Muted until then (ms): no notification or chime, except when you're
+ * @-mentioned. [`MUTED_FOREVER`] until you unmute it.
+ */
+mutedUntil: number | null }
 /**
  * One line on the connection check screen.
  */
@@ -740,7 +817,7 @@ export type CoreEvent =
 /**
  * A new message from someone else, for a notification.
  */
-{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean } | 
+{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean; muted: boolean } | 
 /**
  * Your profile changed on another of your devices.
  */
@@ -1021,7 +1098,16 @@ closeToTray: boolean;
 /**
  * When selfchat starts with the computer, open in the tray without a window.
  */
-startMinimized: boolean }
+startMinimized: boolean; 
+/**
+ * The one-time "selfchat is still running in the tray" note has shown.
+ */
+trayHintShown: boolean; 
+/**
+ * Show as Away after this many minutes without using the computer; 0
+ * for never. You're also Away while the computer is locked.
+ */
+awayAfterMin: number }
 /**
  * A file ready to preview and send.
  */
