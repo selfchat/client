@@ -31,6 +31,23 @@ export function useMessages(chatId: string) {
   return useQuery({ queryKey: qk.messages(chatId), queryFn: () => api.listMessages(chatId, null, 200) });
 }
 
+/** The people you've blocked. */
+export function useBlocked() {
+  return useQuery({ queryKey: ["blocked"], queryFn: () => api.blockedPeople() });
+}
+
+/** Sends a message that wasn't sent again. */
+export function useResend(chatId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.resendMessage(id),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.messages(chatId) });
+      void qc.invalidateQueries({ queryKey: qk.chats });
+    },
+  });
+}
+
 /** A chat's pinned messages, newest pin first. */
 export function usePinned(chatId: string) {
   return useQuery({ queryKey: ["pinned", chatId], queryFn: () => api.pinnedMessages(chatId) });
@@ -197,6 +214,7 @@ export function useCoreEvents() {
         } else if (e.kind === "chats") {
           void qc.invalidateQueries({ queryKey: qk.chats });
           void qc.invalidateQueries({ queryKey: qk.contacts });
+          void qc.invalidateQueries({ queryKey: ["blocked"] });
         } else if (e.kind === "profile") {
           void qc.invalidateQueries({ queryKey: qk.state });
         } else if (e.kind === "typing") {

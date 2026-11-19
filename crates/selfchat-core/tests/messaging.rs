@@ -437,3 +437,59 @@ async fn pins_reach_everyone_and_follow_group_rights() {
     .await;
     assert_eq!(carol.core.pinned(&group).unwrap()[0].pinned_by, alice_id);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn people_from_groups_friend_requests_and_blocking() {
+    use selfchat_core::MessageStatus;
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    let mut carol = Device::new("Carol");
+    for d in [&mut alice, &mut bob, &mut carol] {
+        d.go_online(&lookup).await;
+    }
+    let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
+    let (bob_id, carol_id) = (id(&bob), id(&carol));
+    alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap();
+    alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
+    let group = alice.core.create_group_chat("Trip", &[bob_id.clone(), carol_id.clone()]).unwrap().id;
+    alice.core.send_message(&group, "hi both").unwrap();
+    eventually("everyone is in the group", || {
+        bob.chat(&group).is_some_and(|c| c.ready && c.members.len() == 2) && carol.chat(&group).is_some_and(|c| c.ready && c.members.len() == 2)
+    })
+    .await;
+    let is_friend = |d: &Device, who: &str| d.core.contacts().unwrap().iter().any(|c| c.identity_id == who);
+
+    // Meeting someone in a group doesn't make them a friend.
+    assert!(!is_friend(&bob, &carol_id));
+    let in_group = bob.chat(&group).unwrap().members.into_iter().find(|m| m.identity_id == carol_id).unwrap();
+    assert!(!in_group.friend && !in_group.blocked);
+
+    // Bob adds Carol; she gets his message as a request.
+    let dm = bob.core.befriend(&carol_id).unwrap().id;
+    assert!(is_friend(&bob, &carol_id));
+    bob.core.send_message(&dm, "hi Carol, from the trip").unwrap();
+    eventually("Carol gets Bob's request", || carol.bodies(&dm) == ["hi Carol, from the trip"]).await;
+    assert!(!is_friend(&carol, &bob_id));
+    assert!(!carol.chat(&dm).unwrap().members[0].friend);
+    carol.core.befriend(&bob_id).unwrap();
+    assert!(is_friend(&carol, &bob_id));
+
+    // Carol blocks Bob: he's off her list, she can't write to him, and his
+    // messages don't show.
+    carol.core.block(&bob_id).unwrap();
+    assert!(!is_friend(&carol, &bob_id));
+    assert!(carol.chat(&dm).unwrap().members[0].blocked);
+    assert_eq!(carol.core.blocked_people().unwrap()[0].identity_id, bob_id);
+    assert!(carol.core.send_message(&dm, "nope").is_err());
+    let ignored = bob.core.send_message(&dm, "are you there?").unwrap();
+    let status = |d: &Device, chat: &str, mid: &str| d.core.messages(chat, None, 50).unwrap().into_iter().find(|m| m.id == mid).map(|m| m.status);
+    eventually("Bob's message reaches Carol's device", || status(&bob, &dm, &ignored.id) == Some(MessageStatus::Delivered)).await;
+    assert_eq!(carol.bodies(&dm), ["hi Carol, from the trip"]);
+
+    // Unblocking lets her write again.
+    carol.core.unblock(&bob_id).unwrap();
+    assert!(carol.core.blocked_people().unwrap().is_empty());
+    carol.core.send_message(&dm, "sorry, I'm back").unwrap();
+    eventually("Bob gets it", || bob.bodies(&dm).contains(&"sorry, I'm back".to_string())).await;
+}

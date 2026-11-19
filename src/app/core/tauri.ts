@@ -85,6 +85,17 @@ export const tauriApi: CoreApi = {
     };
   },
   removeFriend: (identity) => un(commands.removeFriend(identity)),
+  befriend: (identity) => un(commands.befriend(identity)),
+  block: async (identity) => {
+    await un(commands.block(identity));
+  },
+  unblock: async (identity) => {
+    await un(commands.unblock(identity));
+  },
+  blockedPeople: () => un(commands.blockedPeople()),
+  resendMessage: async (id) => {
+    await un(commands.resendMessage(id));
+  },
   setGroupGrant: (chatId, grant) => un(commands.setGroupGrant(chatId, grant)),
   markRead: async (chatId) => {
     await un(commands.markRead(chatId));

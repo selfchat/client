@@ -510,3 +510,37 @@ pub async fn restore_from_mailbox(app: AppHandle, words: String) -> R<Profile> {
     ensure_network(&app).await;
     Ok(profile)
 }
+
+// People: friends from groups, blocking, resending ---------------------------------------
+
+/// Adds someone you know from a group as a friend, and opens a chat with them.
+#[tauri::command]
+#[specta::specta]
+pub async fn befriend(core: CoreState<'_>, identity: String) -> R<ChatSummary> {
+    Ok(core.befriend(&identity)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn block(core: CoreState<'_>, identity: String) -> R<()> {
+    Ok(core.block(&identity)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn unblock(core: CoreState<'_>, identity: String) -> R<()> {
+    Ok(core.unblock(&identity)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn blocked_people(core: CoreState<'_>) -> R<Vec<Contact>> {
+    Ok(core.blocked_people()?)
+}
+
+/// Sends a message that wasn't sent again.
+#[tauri::command]
+#[specta::specta]
+pub async fn resend_message(core: CoreState<'_>, message_id: String) -> R<()> {
+    Ok(core.resend(&message_id)?)
+}

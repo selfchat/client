@@ -53,7 +53,15 @@ const WORDS =
 function load(): Db {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as Db;
+    if (raw) {
+      const saved = JSON.parse(raw) as Db;
+      // Older previews didn't track friends or blocking.
+      saved.contacts.forEach((c) => {
+        c.friend ??= true;
+        c.blocked ??= false;
+      });
+      return saved;
+    }
   } catch {
     // Fall through to an empty preview.
   }
@@ -118,6 +126,8 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     safetyCode: safetyCode(me(), identityId),
     presence: "online",
     addedAt: Date.now(),
+    friend: true,
+    blocked: false,
   };
   db.contacts.push(contact);
   const chatId = `dm-${identityId}`;
@@ -239,7 +249,7 @@ export const mockApi: CoreApi = {
     return delay(summary(chatId));
   },
 
-  listContacts: async () => delay(db.contacts),
+  listContacts: async () => delay(db.contacts.filter((c) => c.friend !== false)),
 
   async listChats() {
     const list = db.chats.map((c) => summary(c.id));
@@ -254,6 +264,9 @@ export const mockApi: CoreApi = {
 
   async sendMessage(chatId, body, options) {
     requireProfile();
+    const them = db.chats.find((c) => c.id === chatId);
+    const blocked = !them?.group && db.contacts.find((c) => them?.members.includes(c.identityId) && c.blocked);
+    if (blocked) throw new CoreError(`You blocked ${blocked.name}. Unblock them to send messages.`);
     if (!body.trim()) throw new CoreError("Type a message first.");
     const reply = options?.replyTo ? db.messages.find((m) => m.id === options.replyTo) : undefined;
     const msg: Message = {
@@ -388,7 +401,38 @@ export const mockApi: CoreApi = {
   storageInfo: async () => ({ sentBytes: 0, receivedBytes: 0, chats: [] }),
   clearReceivedFiles: async () => 0,
   onFileDrop: () => () => {},
-  removeFriend: async () => [],
+  async removeFriend(identity) {
+    const c = db.contacts.find((x) => x.identityId === identity);
+    if (c) c.friend = false;
+    persist();
+    return db.contacts.filter((x) => x.friend !== false);
+  },
+  async befriend(identity) {
+    const c = db.contacts.find((x) => x.identityId === identity);
+    if (!c) throw new CoreError("You don't know this person yet.");
+    c.friend = true;
+    c.blocked = false;
+    const chatId = `dm-${identity}`;
+    if (!db.chats.some((x) => x.id === chatId)) db.chats.push({ id: chatId, members: [identity], readUpTo: 0, createdAt: Date.now() });
+    persist();
+    return summary(chatId);
+  },
+  async block(identity) {
+    const c = db.contacts.find((x) => x.identityId === identity);
+    if (c) Object.assign(c, { blocked: true, friend: false });
+    persist();
+  },
+  async unblock(identity) {
+    const c = db.contacts.find((x) => x.identityId === identity);
+    if (c) c.blocked = false;
+    persist();
+  },
+  blockedPeople: async () => db.contacts.filter((c) => c.blocked),
+  async resendMessage(id) {
+    const m = db.messages.find((x) => x.id === id);
+    if (m) Object.assign(m, { status: "waiting", sentAt: Date.now() });
+    persist();
+  },
   async setGroupGrant(chatId) {
     return delay(summary(chatId));
   },

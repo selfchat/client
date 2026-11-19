@@ -48,6 +48,7 @@ export function RoomRow({
   unread = 0,
   trailing,
   onClick,
+  onContextMenu,
 }: {
   title: string;
   subtitle?: ReactNode;
@@ -59,11 +60,13 @@ export function RoomRow({
   unread?: number;
   trailing?: ReactNode;
   onClick?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      onContextMenu={onContextMenu}
       aria-current={active ? "page" : undefined}
       className={cn(
         "group flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors",

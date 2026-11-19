@@ -143,6 +143,7 @@ impl Core {
             if s.store.chat_left_at(chat_id)?.is_some() {
                 return Err(Error::LeftChat);
             }
+            self.require_unblocked(s, chat_id)?;
             let me = s.me();
             let members = s.store.chat_members(chat_id)?;
             let row = MessageRow {

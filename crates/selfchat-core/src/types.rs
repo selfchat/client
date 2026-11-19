@@ -59,6 +59,10 @@ pub struct Contact {
     /// Their status, as far as this device has heard.
     pub presence: Presence,
     pub added_at: i64,
+    /// On your friends list. People you only know from a group aren't.
+    pub friend: bool,
+    /// You blocked them.
+    pub blocked: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

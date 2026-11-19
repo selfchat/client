@@ -19,6 +19,8 @@ pub mod preview;
 mod rich;
 pub mod error;
 mod messaging;
+mod people;
+pub use people::SEND_TIMEOUT_MS;
 pub mod mls;
 pub mod net;
 pub mod secrets;
@@ -722,7 +724,7 @@ impl Core {
             .iter()
             .filter(|m| **m != me)
             .filter_map(|m| s.store.contact(m).transpose())
-            .map(|c| c.map(|c| self.with_presence(to_contact(&me_id, c))))
+            .map(|c| c.and_then(|c| Self::with_flags(s, self.with_presence(to_contact(&me_id, c)))))
             .collect::<Result<Vec<_>>>()?;
         let kind = if chat.kind == "group" { ChatKind::Group } else { ChatKind::Direct };
         let title = chat.title.clone().unwrap_or_else(|| {
@@ -943,6 +945,8 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
     Contact {
         presence: Presence::Offline,
         safety_code: them.map(|t| safety_code(me, &t)).unwrap_or_default(),
+        friend: true,
+        blocked: false,
         identity_id: c.identity_id,
         name: c.name,
         color: c.color,
@@ -1028,6 +1032,24 @@ mod tests {
         let chats = a.chats().unwrap();
         assert_eq!(chats[0].last_message.as_ref().unwrap().id, m.id);
         assert_eq!(a.messages(&chat_a.id, None, 50).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unsent_messages_fail_after_a_while_and_can_be_resent() {
+        let (dir, dir2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a, _) = core(dir.path());
+        let (b, _) = core(dir2.path());
+        a.create_account("Alice", "#c8f542").unwrap();
+        b.create_account("Bob", "#42d6f5").unwrap();
+        let chat = a.add_friend(&b.friend_link().unwrap().full).unwrap();
+        let m = a.send_message(&chat.id, "anyone?").unwrap();
+        let status = || a.messages(&chat.id, None, 10).unwrap()[0].status;
+        a.expire_unsent_at(m.sent_at + 1000);
+        assert_eq!(status(), MessageStatus::Waiting);
+        a.expire_unsent_at(m.sent_at + SEND_TIMEOUT_MS + 1000);
+        assert_eq!(status(), MessageStatus::Failed);
+        a.resend(&m.id).unwrap();
+        assert_eq!(status(), MessageStatus::Waiting);
     }
 
     #[test]

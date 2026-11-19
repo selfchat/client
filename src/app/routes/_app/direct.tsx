@@ -6,6 +6,7 @@ import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn,
 import type { ChatSummary } from "../../core/api";
 import { useChats, useTyping } from "../../core/queries";
 import { MeCard } from "../../components/status-menu";
+import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
 import { useUi } from "../../core/ui-store";
 import { shortTime } from "../../lib/format";
 
@@ -53,6 +54,9 @@ function subtitleFor(chat: ChatSummary) {
 
 function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean; onClick: () => void }) {
   const typing = useTyping(chat.id).data ?? [];
+  const actions = usePeopleActions();
+  const menu = useContextMenu();
+  const person = chat.kind === "direct" ? chat.members[0] : undefined;
   const last = chat.lastMessage;
   const subtitle =
     typing.length > 0 ? (
@@ -68,7 +72,10 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
       subtitleFor(chat)
     );
   return (
+    <>
+    {menu.menu}
     <RoomRow
+      onContextMenu={person ? (e) => menu.open(e, personItems(person, actions)) : undefined}
       title={chat.title || "Unknown"}
       leading={<ChatAvatar chat={chat} />}
       subtitle={subtitle}
@@ -90,6 +97,7 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
       }
       onClick={onClick}
     />
+    </>
   );
 }
 

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -175,6 +175,13 @@ CREATE TABLE pins (
 CREATE INDEX pins_by_chat ON pins (chat_id, at);
 "#;
 
+/// People you blocked; whether anyone has received each of your messages.
+const MIGRATION_10: &str = r#"
+CREATE TABLE blocked (identity TEXT PRIMARY KEY, at INTEGER NOT NULL);
+ALTER TABLE messages ADD COLUMN reached INTEGER NOT NULL DEFAULT 0;
+UPDATE messages SET reached = 1 WHERE status != 'waiting';
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device";
@@ -335,6 +342,9 @@ impl Store {
         }
         if version < 9 {
             self.conn.execute_batch(MIGRATION_9)?;
+        }
+        if version < 10 {
+            self.conn.execute_batch(MIGRATION_10)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -675,6 +685,39 @@ impl Store {
     pub fn set_contact_hidden(&self, identity: &str, hidden: bool) -> Result<()> {
         self.conn.execute("UPDATE contacts SET hidden = ?2 WHERE identity_id = ?1", params![identity, hidden])?;
         Ok(())
+    }
+
+    pub fn is_contact_hidden(&self, identity: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT hidden FROM contacts WHERE identity_id = ?1", [identity], |r| r.get::<_, bool>(0))
+            .optional()?
+            .unwrap_or(true))
+    }
+
+    // Blocking ----------------------------------------------------------------------
+
+    pub fn set_blocked(&self, identity: &str, on: bool, now: i64) -> Result<()> {
+        if on {
+            self.conn.execute(
+                "INSERT INTO blocked (identity, at) VALUES (?1, ?2) ON CONFLICT(identity) DO NOTHING",
+                params![identity, now],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM blocked WHERE identity = ?1", [identity])?;
+        }
+        Ok(())
+    }
+
+    pub fn is_blocked(&self, identity: &str) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT 1 FROM blocked WHERE identity = ?1", [identity], |_| Ok(())).optional()?.is_some())
+    }
+
+    /// Blocked people, most recent first.
+    pub fn blocked(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT identity FROM blocked ORDER BY at DESC")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     pub fn hidden_contacts(&self) -> Result<Vec<String>> {
@@ -1140,6 +1183,42 @@ impl Store {
     /// Lets a device's queue run now, e.g. because it just got in touch.
     pub fn outbox_wake(&self, device: &str) -> Result<()> {
         self.conn.execute("UPDATE outbox SET next_try = 0 WHERE device = ?1", [device])?;
+        Ok(())
+    }
+
+    /// Someone has received this message.
+    pub fn mark_reached(&self, message_id: &str) -> Result<()> {
+        self.conn.execute("UPDATE messages SET reached = 1 WHERE id = ?1", [message_id])?;
+        Ok(())
+    }
+
+    /// Your messages sent before `before` that nobody has received become
+    /// failed, and stop being tried. Returns the chats that changed.
+    pub fn expire_unsent(&self, me: &str, before: i64) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, chat_id FROM messages
+             WHERE author_id = ?1 AND status = 'waiting' AND reached = 0 AND sent_at < ?2",
+        )?;
+        let rows: Vec<(String, String)> =
+            stmt.query_map(params![me, before], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        let mut chats = Vec::new();
+        for (id, chat) in rows {
+            self.conn.execute("DELETE FROM outbox WHERE message_id = ?1", [&id])?;
+            self.conn.execute("UPDATE messages SET status = 'failed' WHERE id = ?1", [&id])?;
+            if !chats.contains(&chat) {
+                chats.push(chat);
+            }
+        }
+        Ok(chats)
+    }
+
+    /// Gets a failed message ready to go again, as if sent now.
+    pub fn reset_for_resend(&self, message_id: &str, now: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM outbox WHERE message_id = ?1", [message_id])?;
+        self.conn.execute(
+            "UPDATE messages SET status = 'waiting', queued = 0, reached = 0, sent_at = ?2 WHERE id = ?1",
+            params![message_id, now],
+        )?;
         Ok(())
     }
 

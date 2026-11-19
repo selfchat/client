@@ -116,6 +116,9 @@ impl Core {
     }
 
     pub(crate) fn send_read_receipt(&self, s: &Session, chat_id: &str) -> Result<()> {
+        if self.blocked_in_direct(s, chat_id)?.is_some() {
+            return Ok(());
+        }
         let latest = s.store.latest_incoming(chat_id, &s.me())?;
         if latest > s.store.read_sent_up_to(chat_id)? && self.send_app(s, chat_id, &AppMessage::Read { up_to: latest }, None)? {
             s.store.set_read_sent_up_to(chat_id, latest)?;
@@ -290,6 +293,7 @@ impl Core {
             Ok(s.store
                 .contacts()?
                 .into_iter()
+                .filter(|c| !Self::is_blocked(s, &c.identity_id))
                 .flat_map(|c| c.devices)
                 .chain(s.store.my_devices()?.into_iter().map(|d| d.device))
                 .collect())
@@ -305,12 +309,12 @@ impl Core {
                     .mls
                     .members(&gid_bytes(&g.group_id)?)?
                     .into_iter()
-                    .filter(|c| c.identity != me)
+                    .filter(|c| c.identity != me && !Self::is_blocked(s, &c.identity))
                     .map(|c| c.device)
                     .collect());
             }
             let mut out = Vec::new();
-            for id in s.store.chat_members(chat_id)?.into_iter().filter(|m| *m != me) {
+            for id in s.store.chat_members(chat_id)?.into_iter().filter(|m| *m != me && !Self::is_blocked(s, m)) {
                 out.extend(s.store.contact(&id)?.map(|c| c.devices).unwrap_or_default());
             }
             Ok(out)
@@ -323,7 +327,7 @@ impl Core {
     }
 
     pub fn contact_identities(&self) -> Result<Vec<String>> {
-        self.with(|s| Ok(s.store.contacts()?.into_iter().map(|c| c.identity_id).collect()))
+        self.with(|s| Ok(s.store.contacts()?.into_iter().map(|c| c.identity_id).filter(|i| !Self::is_blocked(s, i)).collect()))
     }
 
     /// Remembers a friend's personal nodes, from their identity record.
@@ -597,6 +601,7 @@ impl Core {
                 Delivery::Delivered => {
                     s.store.outbox_delete(row.seq)?;
                     if let Some(id) = &row.message_id {
+                        s.store.mark_reached(id)?;
                         if s.store.outbox_left_for_message(id)? == 0 && s.store.message_status(id)?.as_deref() == Some("waiting") {
                             s.store.set_status(id, MessageStatus::Delivered)?;
                             changed = s.store.message_chat(id)?;
@@ -606,6 +611,7 @@ impl Core {
                 Delivery::Stored => {
                     s.store.outbox_delete(row.seq)?;
                     if let Some(id) = &row.message_id {
+                        s.store.mark_reached(id)?;
                         if s.store.outbox_left_for_message(id)? == 0 && s.store.message_status(id)?.as_deref() == Some("waiting") {
                             s.store.set_status(id, MessageStatus::Stored)?;
                             changed = s.store.message_chat(id)?;
@@ -666,8 +672,15 @@ impl Core {
                 }
                 s.store.my_device_seen(&from.device, now_ms())?;
             }
+            let blocked = from.identity != s.me() && Self::is_blocked(s, &from.identity);
             match req {
                 Request::Ping { .. } => Ok((Response::Ok, vec![])),
+                Request::Presence { .. } if blocked => Ok((Response::Ok, vec![])),
+                Request::Typing { .. } if blocked => Ok((Response::Ok, vec![])),
+                Request::KeyPackage { .. } | Request::Blob { .. } if blocked => Ok((refuse("Not available."), vec![])),
+                Request::Welcome { ref chat, .. } if blocked && chat.kind == dm::ChatKind::Direct => {
+                    Ok((refuse("Not available."), vec![]))
+                }
                 Request::Presence { presence, .. } => {
                     let p = match presence.state {
                         dm::PresenceState::Online => crate::Presence::Online,
@@ -754,6 +767,7 @@ impl Core {
         for identity in members.iter().filter(|m| **m != me) {
             let named = info.members.iter().find(|m| m.identity == *identity);
             let devices: Vec<String> = roster.iter().filter(|c| c.identity == *identity).map(|c| c.device.clone()).collect();
+            let known = s.store.contact(identity)?.is_some();
             let mut row = s.store.contact(identity)?.unwrap_or_else(|| ContactRow {
                 identity_id: identity.clone(),
                 name: named.map(|n| clean_name(&n.name)).unwrap_or_else(|| "Someone".into()),
@@ -775,6 +789,10 @@ impl Core {
                 }
             }
             s.store.put_contact(&row)?;
+            // People you meet in a group aren't your friends until you add them.
+            if !known && kind == ChatKind::Group {
+                s.store.set_contact_hidden(identity, true)?;
+            }
         }
         let refs: Vec<&str> = members.iter().map(String::as_str).collect();
         s.store.ensure_chat(&info.id, kind, &refs, now)?;
@@ -870,6 +888,7 @@ impl Core {
                                 added_at: now_ms(),
                                 avatar: None,
                             })?;
+                            s.store.set_contact_hidden(&c.identity, true)?;
                         }
                     }
                 }
@@ -908,6 +927,14 @@ impl Core {
     fn handle_app(&self, s: &Session, chat_id: &str, sender: &DeviceCert, data: &[u8], events: &mut Vec<CoreEvent>) -> Result<()> {
         let me = s.me();
         let msg: AppMessage = serde_json::from_slice(data).map_err(|_| Error::Protocol("unreadable message".into()))?;
+        // Nothing from people you blocked, except what keeps a group working.
+        if sender.identity != me
+            && Self::is_blocked(s, &sender.identity)
+            && !matches!(msg, AppMessage::Profile { .. } | AppMessage::Unknown)
+            && !matches!(msg, AppMessage::Chat { .. })
+        {
+            return Ok(());
+        }
         match msg {
             AppMessage::Text { id, body, sent_at, reply_to, mentions, attachments, forwarded } => {
                 if id.len() > 64 {
@@ -1051,6 +1078,7 @@ impl Core {
                             added_at: now_ms(),
                             avatar: None,
                         })?;
+                        s.store.set_contact_hidden(&m.identity, true)?;
                     }
                 }
                 for existing in s.store.chat_members(chat_id)? {

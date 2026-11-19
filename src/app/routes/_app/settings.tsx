@@ -7,6 +7,7 @@ import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, type DotStat
 import { AVATAR_COLORS, api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
 import {
   useAppState,
+  useBlocked,
   useConnectionCheck,
   useDevices,
   useLinkDevice,
@@ -26,6 +27,7 @@ import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
 import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
+import { usePeopleActions } from "../../components/people";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -38,6 +40,7 @@ const sections = [
   ["node", "Mailbox"],
   ["connection", "Connection check"],
   ["backups", "Backups"],
+  ["blocked", "Blocked people"],
   ["sounds", "Sounds"],
   ["media", "Files"],
   ["storage", "Storage"],
@@ -86,6 +89,7 @@ function SettingsScreen() {
             <NodeSection />
             <ConnectionSection />
             <BackupsSection />
+            <BlockedSection />
             <SoundsSection />
             <MediaSection />
             <StorageSection />
@@ -531,6 +535,30 @@ function ConnectionSection() {
       <Button className="mt-3" size="sm" variant="ghost" onClick={() => check.refetch()} disabled={check.isFetching}>
         <RefreshCw className={cn(check.isFetching && "animate-spin")} /> Check again
       </Button>
+    </Section>
+  );
+}
+
+function BlockedSection() {
+  const blocked = useBlocked().data ?? [];
+  const actions = usePeopleActions();
+  return (
+    <Section id="blocked" title="Blocked people" description="People you block can't message you or see your status. They aren't told.">
+      {blocked.length === 0 ? (
+        <p className="text-[13px] text-faint">You haven't blocked anyone. Block someone from their chat, or by right-clicking them.</p>
+      ) : (
+        <div className="rounded-xl border border-line px-4">
+          {blocked.map((c) => (
+            <div key={c.identityId} className="flex items-center gap-3 border-b border-line py-2.5 last:border-b-0">
+              <Avatar name={c.name} color={c.color} src={c.avatar} size="sm" />
+              <span className="min-w-0 flex-1 truncate font-medium">{c.name}</span>
+              <Button size="sm" variant="ghost" onClick={() => void actions.unblock(c)}>
+                Unblock
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
     </Section>
   );
 }

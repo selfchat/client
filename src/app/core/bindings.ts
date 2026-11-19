@@ -352,6 +352,52 @@ async pinMessage(messageId: string, on: boolean) : Promise<Result<null, CommandE
 }
 },
 /**
+ * Adds someone you know from a group as a friend, and opens a chat with them.
+ */
+async befriend(identity: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("befriend", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async block(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("block", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async unblock(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("unblock", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async blockedPeople() : Promise<Result<Contact[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("blocked_people") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sends a message that wasn't sent again.
+ */
+async resendMessage(messageId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resend_message", { messageId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * A chat's pinned messages, newest pin first.
  */
 async pinnedMessages(chatId: string) : Promise<Result<PinnedMessage[], CommandError>> {
@@ -591,7 +637,15 @@ safetyCode: string;
 /**
  * Their status, as far as this device has heard.
  */
-presence: Presence; addedAt: number }
+presence: Presence; addedAt: number; 
+/**
+ * On your friends list. People you only know from a group aren't.
+ */
+friend: boolean; 
+/**
+ * You blocked them.
+ */
+blocked: boolean }
 /**
  * Pushed to the UI when something changes, so it can refresh.
  */

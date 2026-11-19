@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { MessageCircle, MoreVertical, Search, ShieldCheck, UserMinus, UserPlus, Users } from "lucide-react";
+import { Ban, MessageCircle, MoreVertical, Search, ShieldCheck, UserMinus, UserPlus, Users } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, LogoMark, Pane, PaneHeader, cn, popDown, spring } from "@selfchat/ui";
-import { api, type Contact } from "../../../core/api";
-import { qk, useChats, useContacts } from "../../../core/queries";
+import type { Contact } from "../../../core/api";
+import { useChats, useContacts } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { PresenceLabel } from "../../../components/presence-label";
+import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
 
 export const Route = createFileRoute("/_app/direct/")({
   component: Friends,
@@ -101,8 +101,12 @@ function FriendRow({ contact: c }: { contact: Contact }) {
   const chats = useChats().data ?? [];
   const chat = chats.find((x) => x.kind === "direct" && x.members.some((m) => m.identityId === c.identityId));
   const message = () => chat && navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
+  const actions = usePeopleActions();
+  const menu = useContextMenu();
   return (
-    <li className="group flex items-center gap-3 border-t border-line px-1 py-2.5 hover:rounded-xl hover:border-transparent hover:bg-hover [&+li]:hover:border-transparent">
+    <li
+      onContextMenu={(e) => menu.open(e, personItems(c, actions, { chatId: chat?.id }))}
+      className="group flex items-center gap-3 border-t border-line px-1 py-2.5 hover:rounded-xl hover:border-transparent hover:bg-hover [&+li]:hover:border-transparent">
       <button type="button" onClick={message} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <Avatar
           name={c.name}
@@ -126,13 +130,14 @@ function FriendRow({ contact: c }: { contact: Contact }) {
         <MessageCircle />
       </Button>
       <FriendMenu contact={c} />
+      {menu.menu}
     </li>
   );
 }
 
 function FriendMenu({ contact: c }: { contact: Contact }) {
   const [open, setOpen] = useState(false);
-  const qc = useQueryClient();
+  const actions = usePeopleActions();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -176,14 +181,23 @@ function FriendMenu({ contact: c }: { contact: Contact }) {
             type="button"
             role="menuitem"
             className={cn(item, "text-danger")}
-            onClick={async () => {
+            onClick={() => {
               setOpen(false);
-              if (!confirm(`Remove ${c.name} from your friends? Your chats with them stay.`)) return;
-              await api.removeFriend(c.identityId);
-              void qc.invalidateQueries({ queryKey: qk.contacts });
+              void actions.removeFriend(c);
             }}
           >
             <UserMinus className="size-4" /> Remove friend
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={cn(item, "text-danger")}
+            onClick={() => {
+              setOpen(false);
+              void actions.block(c);
+            }}
+          >
+            <Ban className="size-4" /> Block
           </button>
         </motion.div>
       )}

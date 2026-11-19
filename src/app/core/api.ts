@@ -120,6 +120,15 @@ export interface CoreApi {
   setGroupGrant(chatId: string, grant: GroupGrant): Promise<ChatSummary>;
   /** Takes someone off your friends list; chats stay. */
   removeFriend(identity: string): Promise<Contact[]>;
+  /** Adds someone you know from a group as a friend; opens a chat with them. */
+  befriend(identity: string): Promise<ChatSummary>;
+  /** Blocks someone: nothing more from them, nothing to them. */
+  block(identity: string): Promise<void>;
+  unblock(identity: string): Promise<void>;
+  /** The people you've blocked. */
+  blockedPeople(): Promise<Contact[]>;
+  /** Sends a message that wasn't sent again. */
+  resendMessage(messageId: string): Promise<void>;
   markRead(chatId: string): Promise<void>;
   createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
   addToGroup(chatId: string, identity: string): Promise<ChatSummary>;

@@ -759,6 +759,8 @@ impl Net {
     }
 
     fn tick(self: &Arc<Self>) {
+        // Messages nobody got in time show as not sent, with a way to resend.
+        self.core.expire_unsent();
         // Tell friends when your status changes.
         let now = self.core.my_presence();
         let changed = {

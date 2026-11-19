@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, SmilePlus } from "lucide-react";
+import { Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus } from "lucide-react";
+import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
@@ -120,6 +121,8 @@ export function ChatMessage({
   const [hover, setHover] = useState(false);
   const [picker, setPicker] = useState(false);
   const local = m.id.startsWith("local-");
+  const failed = m.mine && m.status === "failed";
+  const resend = useResend(m.chatId);
   const mentionsMe = !m.mine && m.mentions.includes(me);
   const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
   const react = (emoji: string, on: boolean) => {
@@ -201,7 +204,8 @@ export function ChatMessage({
             <p
               data-selectable
               className={cn(
-                "whitespace-pre-wrap break-words leading-relaxed text-fg/90",
+                "whitespace-pre-wrap break-words leading-relaxed",
+                failed ? "text-danger" : "text-fg/90",
                 isEmojiOnly(m.body) && "emoji-only py-0.5",
               )}
             >
@@ -251,9 +255,18 @@ export function ChatMessage({
             />
           </div>
         )}
-        {m.mine && m.status === "failed" && (
-          <span className="mt-0.5 inline-flex items-center gap-1 text-[11.5px] text-danger">
+        {failed && (
+          <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-danger">
             <StatusIcon status="failed" /> Not sent
+            <button
+              type="button"
+              onClick={() => resend.mutate(m.id)}
+              disabled={resend.isPending}
+              data-tooltip="Send it again"
+              className="ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium hover:bg-danger/10"
+            >
+              <RotateCw className={cn("size-3.5", resend.isPending && "animate-spin")} /> Resend
+            </button>
           </span>
         )}
       </div>

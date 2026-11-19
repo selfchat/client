@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, fade, popDown, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
 import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
+import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
 import { PresenceLabel } from "../../../components/presence-label";
 import { api, errorMessage, type ChatSummary, type Contact, type Message, type OutgoingFile } from "../../../core/api";
 import { addLinkPreview } from "../../../lib/link-preview";
@@ -136,6 +137,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   };
 
   const jump = jumpTo;
+  const actions = usePeopleActions();
+  // The other person in a direct chat.
+  const other = chat.kind === "direct" ? chat.members[0] : undefined;
   const pin = usePinMessage(chat.id);
 
   // Reading a chat clears its unread count and tells the others.
@@ -218,11 +222,23 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       </div>
 
       <TypingLine names={typing} />
-      {chat.left ? (
+      {other?.blocked ? (
+        <div className="m-4 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-muted">
+          <Ban className="size-4 shrink-0" />
+          <span className="flex-1">You blocked {other.name}. They can't message you, and you can't message them.</span>
+          <Button size="sm" variant="ghost" onClick={() => void actions.unblock(other)}>
+            Unblock
+          </Button>
+        </div>
+      ) : chat.left ? (
         <div className="m-4 flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-muted">
           <LogOut className="size-4" /> You were removed from this group. You can still read what was said.
         </div>
       ) : (
+        <>
+        {other && !other.friend && (
+          <RequestBanner name={other.name} onAdd={() => void actions.befriend(other)} onBlock={() => void actions.block(other)} />
+        )}
         <Composer
           ref={composer}
           placeholder={`Message ${name}`}
@@ -327,6 +343,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             ) : undefined
           }
         />
+        </>
       )}
     </Pane>
   );
@@ -462,11 +479,14 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
   useEffect(() => setTitle(chat.title), [chat.title]);
   const can = chat.rights;
   const live = !chat.left;
+  const people = usePeopleActions();
+  const menu = useContextMenu();
   const ownerName =
     chat.owner === profile?.identityId ? "you" : (chat.members.find((m) => m.identityId === chat.owner)?.name ?? "the owner");
 
   return (
     <Pane className="w-[300px] shrink-0">
+      {menu.menu}
       <div className="flex flex-col items-center border-b border-line px-5 pt-8 pb-6 text-center">
         <ChatAvatar chat={chat} size="xl" />
         {editing ? (
@@ -521,10 +541,29 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
           {chat.members.map((m) => {
             const isOwner = m.identityId === chat.owner;
             return (
-              <div key={m.identityId} className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover">
+              <div
+                key={m.identityId}
+                onContextMenu={(e) => menu.open(e, personItems(m, people))}
+                className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover"
+              >
                 <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.presence} />
-                <span className="flex-1 truncate text-[13.5px]">{m.name}</span>
+                <span className="flex-1 truncate text-[13.5px]">
+                  {m.name}
+                  {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
+                </span>
                 <RoleBadge chat={chat} identity={m.identityId} />
+                {!m.friend && !m.blocked && (
+                  <button
+                    type="button"
+                    aria-label={`Add ${m.name} as a friend`}
+                    data-tooltip="Add friend"
+                    data-tooltip-side="left"
+                    onClick={() => void people.befriend(m)}
+                    className="rounded-md p-1 text-faint hover:bg-hover hover:text-volt-text"
+                  >
+                    <UserPlus className="size-4" />
+                  </button>
+                )}
                 {live && can.manage && !isOwner && <PermissionsButton chat={chat} identity={m.identityId} name={m.name} />}
                 {live && can.removePeople && !isOwner && (
                   <button
@@ -687,6 +726,24 @@ function FilesSection({ chatId }: { chatId: string }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/** A direct chat with someone who isn't your friend: theirs is a request. */
+function RequestBanner({ name, onAdd, onBlock }: { name: string; onAdd: () => void; onBlock: () => void }) {
+  return (
+    <motion.div {...collapse} className="mx-4 mb-2 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-[13px]">
+      <UserPlus className="size-4 shrink-0 text-faint" />
+      <span className="flex-1 text-muted">
+        <span className="font-medium text-fg">{name}</span> isn't in your friends. Add them to see their status and let them see yours.
+      </span>
+      <Button size="sm" variant="primary" onClick={onAdd}>
+        Add friend
+      </Button>
+      <Button size="sm" variant="ghost" className="text-danger" onClick={onBlock}>
+        Block
+      </Button>
+    </motion.div>
   );
 }
 
