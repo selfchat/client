@@ -213,7 +213,10 @@ pub fn run() {
             } else {
                 (format!("device{profile}"), format!("data{profile}"))
             };
-            app.manage(mailbox::Mailbox::new(data_dir.join(format!("{folder}-mailbox"))));
+            app.manage(mailbox::Mailbox::new(
+                data_dir.join(format!("{folder}-mailbox")),
+                KeyringSecrets::new("selfchat", format!("mailbox-{user}")),
+            ));
             let core = Arc::new(Core::open(data_dir.join(folder), Box::new(KeyringSecrets::new("selfchat", user)))?);
             let handle = app.handle().clone();
             core.set_event_sink(move |event| {

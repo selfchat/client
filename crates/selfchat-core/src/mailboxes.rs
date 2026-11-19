@@ -117,6 +117,24 @@ impl Core {
         })
     }
 
+    /// `request` (JSON) sealed to the identity a device belongs to, for a
+    /// mailbox: only that person's devices can open it, and the mailbox
+    /// can't see who sent it.
+    pub fn seal_for_device(&self, device: &str, request: &[u8]) -> Result<Vec<u8>> {
+        let identity = self.identity_of_device(device)?.ok_or(Error::UnknownChat)?;
+        let key = selfchat_proto::identity::IdentityId::decode(&identity)
+            .and_then(|i| i.verifying_key())
+            .ok_or(Error::Crypto)?;
+        crate::crypto::seal_to(&key, request)
+    }
+
+    /// Opens mail collected from an inbox: sealed to you, or (from a
+    /// mailbox that held it before sealing) as it was sent.
+    pub fn open_deposit(&self, payload: &[u8]) -> Result<Vec<u8>> {
+        let seed = self.with(|s| Ok(s.words.derive(selfchat_proto::identity::LABEL_IDENTITY)))?;
+        Ok(crate::crypto::open_sealed(&seed, payload).unwrap_or_else(|_| payload.to_vec()))
+    }
+
     /// A friend's mailboxes, from their identity record.
     pub fn set_contact_mailboxes(&self, identity: &str, mailboxes: &[MailboxEntry]) -> Result<()> {
         self.with(|s| s.store.set_contact_mailboxes(identity, mailboxes))

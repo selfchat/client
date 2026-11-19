@@ -525,7 +525,7 @@ impl Net {
         let mut ids = Vec::new();
         for item in items {
             ids.push(item.id.clone());
-            let Some(bytes) = item.envelope.payload() else { continue };
+            let Some(bytes) = item.envelope.payload().and_then(|p| self.core.open_deposit(&p).ok()) else { continue };
             let Ok(req) = serde_json::from_slice::<Request>(&bytes) else { continue };
             let core = self.core.clone();
             let _ = tokio::task::spawn_blocking(move || core.handle_relayed(req)).await;
@@ -572,8 +572,10 @@ impl Net {
     /// nodes. True if any took it.
     async fn deposit(&self, device: &str, req: &Request) -> bool {
         let Ok(json) = serde_json::to_vec(req) else { return false };
-        for (inbox, mailbox) in self.core.inboxes_for_device(device).unwrap_or_default() {
-            let Ok(envelope) = Envelope::for_inbox(&inbox, &json, now_ms()) else { continue };
+        let inboxes = self.core.inboxes_for_device(device).unwrap_or_default();
+        let sealed = if inboxes.is_empty() { None } else { self.core.seal_for_device(device, &json).ok() };
+        for (inbox, mailbox) in sealed.as_ref().map(|_| inboxes).unwrap_or_default() {
+            let Ok(envelope) = Envelope::for_inbox(&inbox, sealed.as_deref().unwrap_or_default(), now_ms()) else { continue };
             match self.node_call(&mailbox, &NodeRequest::Deposit { envelope }).await {
                 Ok(NodeResponse::Ok) => return true,
                 // Full, not held there, or unreachable: try the next one.
