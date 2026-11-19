@@ -72,7 +72,7 @@ jobs:
           $env:SELFCHAT_PROFILE = "e2e-smoke"
           $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "smoke-webview"
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9399"
-          $p = Start-Process ..	arget\debug\selfchat-app.exe -PassThru -RedirectStandardOutput smoke.out -RedirectStandardError smoke.err
+          $p = Start-Process ../target/debug/selfchat-app.exe -PassThru -RedirectStandardOutput smoke.out -RedirectStandardError smoke.err
           $ok = $false
           foreach ($i in 1..60) {
             Start-Sleep 1
