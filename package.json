@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "tauri dev",
     "dev:browser": "pnpm --filter @selfchat/app dev",
+    "demo": "node scripts/demo.mjs",
     "build": "tauri build",
     "tauri": "tauri",
     "bindings": "cargo run -p selfchat-app --features export-bindings --bin export-bindings",

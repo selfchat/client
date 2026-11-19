@@ -1,5 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type {
+  HeldFor,
+  MailboxOfferInfo,
   FoundFriend,
   FriendCode,
   PinnedMessage,
@@ -29,6 +31,9 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  HeldFor,
+  HoldSettings,
+  MailboxOfferInfo,
   FoundFriend,
   FriendCode,
   PinnedMessage,
@@ -145,6 +150,36 @@ export interface CoreApi {
   /** Sends a message that wasn't sent again. */
   resendMessage(messageId: string): Promise<void>;
   markRead(chatId: string): Promise<void>;
+  /** Marks a chat unread from a message on (or its newest from someone else), on this device. */
+  markUnread(chatId: string, messageId: string | null): Promise<void>;
+  /** Offers to and from friends to hold mail, newest first. */
+  mailboxOffers(): Promise<MailboxOfferInfo[]>;
+  /** Accepts or declines a friend's offer to hold your mail. */
+  answerMailboxOffer(offerId: string, accept: boolean): Promise<void>;
+  /** Stops letting a friend hold your mail. */
+  stopFriendHoldingMine(identity: string): Promise<void>;
+  /** Applies "Hold messages for my friends" after its settings change. */
+  syncMailboxOffers(): Promise<void>;
+  /** Deletes what your mailboxes hold for a friend. */
+  clearHeldFor(identity: string): Promise<void>;
+  /** What your mailboxes hold, and for whom. */
+  heldFor(): Promise<HeldFor[]>;
+  /** Finds messages on this device, newest first: every word must start a word in the text or a file's name. */
+  searchMessages(query: string, chatId: string | null, from: string | null, filesOnly: boolean): Promise<Message[]>;
+  /** Deletes a message from your devices, or for everyone (your own, or as a group's moderator). */
+  deleteMessage(messageId: string, forEveryone: boolean): Promise<void>;
+  /** Mutes a chat until `until` (ms), or unmutes it (null). */
+  muteChat(chatId: string, until: number | null): Promise<void>;
+  /** Flashes the taskbar button (bounces the Dock icon) for a new message. */
+  requestAttention(): Promise<void>;
+  /** Brings the window to the front, also from the tray. */
+  showWindow(): Promise<void>;
+  /** Shows the unread count on the tray icon and the taskbar or dock. */
+  setUnreadBadge(count: number): Promise<void>;
+  /** Closes a chat (off the list until something new comes), or opens it again. */
+  closeChat(chatId: string, closed: boolean): Promise<void>;
+  /** Deletes a chat's messages and files from this device, or only those sent before `before` (ms). */
+  clearChat(chatId: string, before: number | null): Promise<void>;
   createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
   addToGroup(chatId: string, identity: string): Promise<ChatSummary>;
   removeFromGroup(chatId: string, identity: string): Promise<ChatSummary>;
@@ -159,6 +194,8 @@ export interface CoreApi {
   setIdle(idle: boolean): Promise<void>;
   /** Seconds since any keyboard or mouse input on the computer, or null if unknown. */
   systemIdleSeconds(): Promise<number | null>;
+  /** Whether the computer is locked (Windows; false elsewhere). */
+  screenLocked(): Promise<boolean>;
   connectionCheck(): Promise<CheckItem[]>;
   /** New device: shows a code and waits for another device to send the account. */
   startLink(): Promise<LinkStatus>;
@@ -202,4 +239,5 @@ export function randomAvatarColor(): string {
   return AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)]!;
 }
 
-export const api: CoreApi = isTauri() ? tauriApi : mockApi;
+/** The real core in the desktop app; sample data in the browser, and in `pnpm demo`. */
+export const api: CoreApi = isTauri() && import.meta.env.VITE_SELFCHAT_DEMO !== "1" ? tauriApi : mockApi;

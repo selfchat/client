@@ -4,6 +4,7 @@
 mod commands;
 mod files;
 mod mailbox;
+mod power;
 mod tray;
 
 use std::sync::Arc;
@@ -42,6 +43,21 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_messages,
             send_message,
             mark_read,
+            mark_unread,
+            close_chat,
+            mute_chat,
+            delete_message,
+            search_messages,
+            mailbox_offers,
+            answer_mailbox_offer,
+            stop_friend_holding_mine,
+            sync_mailbox_offers,
+            clear_held_for,
+            held_for,
+            set_unread_badge,
+            show_window,
+            request_attention,
+            clear_chat,
             create_group_chat,
             add_to_group,
             remove_from_group,
@@ -78,6 +94,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             start_at_login,
             set_start_at_login,
             system_idle_seconds,
+            screen_locked,
             pinned_messages,
             forward_message,
             link_preview,
@@ -130,6 +147,30 @@ pub async fn ensure_network(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move { mailbox::sync(&app).await });
+}
+
+/// The main window, from tauri.conf.json. Debug builds started by the UI
+/// tests (`SELFCHAT_DEBUG_PORT`) also open the web view's debugging port
+/// for Playwright; on Windows the web view only takes it from the window.
+fn main_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .unwrap_or_default();
+    #[allow(unused_mut)]
+    let mut builder = tauri::WebviewWindowBuilder::from_config(app, &config)?;
+    #[cfg(all(debug_assertions, windows))]
+    if let Some(port) = std::env::var("SELFCHAT_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
+        // Keep the arguments the web view gets by default, and add the port.
+        builder = builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+        ));
+    }
+    builder.build()
 }
 
 /// Lets two copies run on one computer for testing:
@@ -199,7 +240,10 @@ pub fn run() {
             } else {
                 (format!("device{profile}"), format!("data{profile}"))
             };
-            app.manage(mailbox::Mailbox::new(data_dir.join(format!("{folder}-mailbox"))));
+            app.manage(mailbox::Mailbox::new(
+                data_dir.join(format!("{folder}-mailbox")),
+                KeyringSecrets::new("selfchat", format!("mailbox-{user}")),
+            ));
             let core = Arc::new(Core::open(data_dir.join(folder), Box::new(KeyringSecrets::new("selfchat", user)))?);
             let handle = app.handle().clone();
             core.set_event_sink(move |event| {
@@ -208,9 +252,9 @@ pub fn run() {
             app.manage(core);
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { ensure_network(&handle).await });
-            if let Some(window) = app.get_webview_window("main") {
-                tray::first_show(&window);
-            }
+            power::watch(app.handle());
+            let window = main_window(app.handle())?;
+            tray::first_show(&window);
             Ok(())
         })
         .build(tauri::generate_context!())

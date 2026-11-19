@@ -261,13 +261,23 @@ export const Composer = forwardRef<
     onEditLast?: () => void;
     /** Escape in the box (e.g. stop replying). */
     onEscape?: () => void;
+    /** Text to start with (a saved draft). Read once: give the box a new `key` to start over. */
+    initialText?: string;
+    /** Called whenever the text changes, to keep it as a draft. */
+    onTextChange?: (text: string) => void;
   }
 >(
   (
-    { placeholder, onSend, disabled, footer, above, canSendEmpty, onTyping, tools, leading, people, onPasteFiles, onEditLast, onEscape },
+    { placeholder, onSend, disabled, footer, above, canSendEmpty, onTyping, tools, leading, people, onPasteFiles, onEditLast, onEscape, initialText, onTextChange },
     ref,
   ) => {
-    const [text, setText] = useState("");
+    const [text, setText] = useState(initialText ?? "");
+    const onTextRef = useRef(onTextChange);
+    onTextRef.current = onTextChange;
+    // Braces: an effect may only return a clean-up function.
+    useEffect(() => {
+      onTextRef.current?.(text);
+    }, [text]);
     const [cursor, setCursor] = useState(0);
     const [pick, setPick] = useState(0);
     const [dismissed, setDismissed] = useState<number | null>(null);

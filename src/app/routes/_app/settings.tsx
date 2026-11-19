@@ -29,6 +29,9 @@ import { makeAvatar } from "../../lib/avatar-image";
 import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { HoldForFriends } from "../../components/mailbox-friends";
+
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -126,6 +129,11 @@ function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode
     </div>
   );
 }
+
+/** The server's setup guide, published with each server release. */
+const SERVER_SETUP_URL = "https://github.com/selfchat/releases/releases?q=server-v&expanded=true";
+
+const select = "h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none";
 
 function useSetting() {
   const settings = useAppState().data?.settings;
@@ -413,6 +421,8 @@ function NodeSection() {
       </div>
       {mailbox.error && <p className="mt-2 text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
 
+      <HoldForFriends hasMailbox={s.personalNode || nodes.length > 0} />
+
       {nodes.length > 0 && (
         <>
           <h4 className="mt-6 mb-2 text-[13px] font-medium text-muted">Mailboxes in use</h4>
@@ -472,7 +482,15 @@ function NodeSection() {
         >
           <Field
             label="Pairing link"
-            hint="On your server, run selfchat-server pair and paste the link it shows here."
+            hint={
+              <>
+                On your server, run <code>selfchat-server pair</code> and paste the link it shows here. No server yet?{" "}
+                <button type="button" className="text-volt-text underline-offset-2 hover:underline" onClick={() => void openUrl(SERVER_SETUP_URL)}>
+                  How to set one up
+                </button>{" "}
+                on a Raspberry Pi, a NAS, a rented server or with Docker.
+              </>
+            }
             error={pair.error ? errorMessage(pair.error) : undefined}
           >
             <div className="flex gap-2">
@@ -700,6 +718,22 @@ function BackgroundSection() {
             onCheckedChange={(v) => set({ startMinimized: v })}
           />
         </Row>
+        <Row
+          title="Show as Away"
+          detail={
+            s.awayAfterMin === 0
+              ? "You stay Online while selfchat runs, unless you pick another status."
+              : `Friends see you as Away after ${s.awayAfterMin} minutes without using the computer, and while it's locked. You're Online again as soon as you're back.`
+          }
+        >
+          <select aria-label="Show as Away" className={select} value={s.awayAfterMin} onChange={(e) => set({ awayAfterMin: Number(e.target.value) })}>
+            <option value={5}>After 5 minutes</option>
+            <option value={10}>After 10 minutes</option>
+            <option value={15}>After 15 minutes</option>
+            <option value={30}>After 30 minutes</option>
+            <option value={0}>Never</option>
+          </select>
+        </Row>
       </div>
     </Section>
   );
@@ -821,7 +855,6 @@ function StorageSection() {
 function MediaSection() {
   const [s, set] = useSetting();
   if (!s) return null;
-  const select = "h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none";
   return (
     <Section
       id="media"

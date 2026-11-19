@@ -8,6 +8,7 @@ import { useChats, useContacts } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { PresenceLabel } from "../../../components/presence-label";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
+import { MailboxOffersBanner } from "../../../components/mailbox-friends";
 
 export const Route = createFileRoute("/_app/direct/")({
   component: Friends,
@@ -43,6 +44,7 @@ function Friends() {
 
       <div className="flex-1 overflow-y-auto px-5 py-4">
         <Requests requests={requests} />
+        <MailboxOffersBanner />
         {contacts.length === 0 ? (
           requests.length === 0 &&
           <Empty onAdd={() => open("addFriend")} />

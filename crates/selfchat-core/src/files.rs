@@ -10,6 +10,12 @@
 //! Recipients fetch a file from any device that has it, or from the
 //! sender's personal nodes, where the sender's devices copy every file
 //! they send.
+//!
+//! Files are padded with zeros to one of a few sizes before they're sealed
+//! (`selfchat_proto::padding::file_size`), so a mailbox or anyone watching
+//! can't tell a file's exact size. The message carries the real size, and
+//! nothing past it is ever shown or saved. Files sent before padding are
+//! told apart by their length and still open.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -37,6 +43,8 @@ pub struct BlobWant {
     pub id: String,
     /// Encrypted size, what's transferred.
     pub sealed_size: u64,
+    /// The encrypted size of the same file sent before padding.
+    pub legacy_size: u64,
     pub chat_id: String,
     /// Devices that may have it.
     pub sources: Vec<String>,
@@ -52,9 +60,14 @@ fn pieces(size: u64) -> u64 {
     size.div_ceil(CHUNK).max(1)
 }
 
-/// Encrypted size of a file of `size` bytes.
+/// Encrypted size of `size` plain bytes, laid out in pieces.
 pub fn sealed_size(size: u64) -> u64 {
     size + pieces(size) * OVERHEAD
+}
+
+/// The size a file of `size` bytes is padded to before it's sealed.
+pub fn padded_size(size: u64) -> u64 {
+    selfchat_proto::padding::file_size(size).max(size)
 }
 
 fn aad(i: u64) -> Vec<u8> {
@@ -92,6 +105,38 @@ impl Core {
 
     fn blob_path(&self, id: &str) -> PathBuf {
         self.files_dir().join(id)
+    }
+
+    /// Deletes files from this device (the encrypted copy and any partial
+    /// download), e.g. after clearing a chat.
+    pub(crate) fn remove_blobs(&self, ids: &[String]) {
+        for id in ids {
+            let _ = std::fs::remove_file(self.blob_path(id));
+            let _ = std::fs::remove_file(self.part_path(id));
+            let _ = std::fs::remove_file(self.files_dir().join(format!("{id}.legacy")));
+        }
+    }
+
+    pub(crate) fn is_legacy(&self, id: &str) -> bool {
+        self.files_dir().join(format!("{id}.legacy")).exists()
+    }
+
+    /// Marks a download as a file sent before padding.
+    pub(crate) fn mark_legacy(&self, id: &str) {
+        let _ = std::fs::write(self.files_dir().join(format!("{id}.legacy")), b"");
+    }
+
+    /// The plain size a stored (or partly downloaded) file is laid out
+    /// over: padded, or the real size for files sent before padding.
+    fn layout_of(&self, id: &str, size: u64) -> u64 {
+        if let Ok(m) = std::fs::metadata(self.blob_path(id)) {
+            return if m.len() == sealed_size(size) { size } else { padded_size(size) };
+        }
+        if self.files_dir().join(format!("{id}.legacy")).exists() {
+            size
+        } else {
+            padded_size(size)
+        }
     }
 
     fn part_path(&self, id: &str) -> PathBuf {
@@ -137,9 +182,13 @@ impl Core {
         let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
         let mut hasher = blake3::Hasher::new();
         let mut buf = vec![0u8; CHUNK as usize];
-        for i in 0..pieces(size) {
-            let want = (size - i * CHUNK).min(CHUNK) as usize;
-            reader.read_exact(&mut buf[..want])?;
+        let padded = padded_size(size);
+        for i in 0..pieces(padded) {
+            let want = (padded - i * CHUNK).min(CHUNK) as usize;
+            // The real bytes, then zeros up to the padded size.
+            let real = size.saturating_sub(i * CHUNK).min(want as u64) as usize;
+            reader.read_exact(&mut buf[..real])?;
+            buf[real..want].fill(0);
             let sealed = crypto::seal(&key, &buf[..want], &aad(i))?;
             hasher.update(&sealed);
             out.write_all(&sealed)?;
@@ -199,10 +248,11 @@ impl Core {
             .and_then(|k| k.try_into().ok())
             .ok_or_else(|| Error::Protocol("That file can't be opened.".into()))?;
         let end = end.min(a.size.saturating_sub(1));
+        let layout = self.layout_of(&a.id, a.size);
         let mut out = Vec::with_capacity((end + 1).saturating_sub(start) as usize);
         if a.size > 0 && start <= end {
             for i in start / CHUNK..=end / CHUNK {
-                let Some(sealed) = read_piece(&path, a.size, i)? else {
+                let Some(sealed) = read_piece(&path, layout, i)? else {
                     return Ok((a.name, a.mime, a.size, None));
                 };
                 let plain = crypto::open(&key, &sealed, &aad(i))?;
@@ -289,7 +339,11 @@ impl Core {
                     sources.extend(mine.iter().cloned());
                     let mut uniq = HashSet::new();
                     sources.retain(|d| *d != s.my_device() && uniq.insert(d.clone()));
-                    out.push(BlobWant { id: a.id.clone(), sealed_size: sealed_size(a.size), chat_id: row.chat_id.clone(), sources, nodes });
+                    out.push(BlobWant {
+                        id: a.id.clone(),
+                        sealed_size: sealed_size(padded_size(a.size)),
+                        legacy_size: sealed_size(a.size),
+                        chat_id: row.chat_id.clone(), sources, nodes });
                 }
             }
             Ok(out)
@@ -333,6 +387,7 @@ impl Core {
             return Ok(false);
         }
         std::fs::rename(&part, self.blob_path(id))?;
+        let _ = std::fs::remove_file(self.files_dir().join(format!("{id}.legacy")));
         self.wanted.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
         self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
         Ok(true)
@@ -368,7 +423,8 @@ impl Core {
             for row in s.store.messages_with_files(200)?.into_iter().filter(|r| r.author_id == me) {
                 for a in row.attachments {
                     if self.has_blob(&a.id) && !done.contains(&a.id) && seen.insert(a.id.clone()) {
-                        out.push((a.id, sealed_size(a.size)));
+                        let len = std::fs::metadata(self.blob_path(&a.id)).map(|m| m.len()).unwrap_or_else(|_| sealed_size(a.size));
+                        out.push((a.id, len));
                     }
                 }
             }
@@ -404,7 +460,7 @@ impl Core {
                     if !self.has_blob(&a.id) || !seen.insert(a.id.clone()) {
                         continue;
                     }
-                    let bytes = sealed_size(a.size);
+                    let bytes = std::fs::metadata(self.blob_path(&a.id)).map(|m| m.len()).unwrap_or_else(|_| sealed_size(a.size));
                     if row.author_id == me {
                         sent += bytes;
                     } else {
@@ -473,5 +529,43 @@ impl Core {
         if due {
             self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::core;
+    use crate::{OutgoingFile, SendOptions};
+
+    #[test]
+    fn files_are_padded_and_open_at_their_real_size() {
+        let (dir, dir2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a, _) = core(dir.path());
+        let (b, _) = core(dir2.path());
+        a.create_account("Alice", "#c8f542").unwrap();
+        b.create_account("Bob", "#42d6f5").unwrap();
+        let chat = a.add_friend(&b.friend_link().unwrap().full).unwrap();
+        let text = b"Things to bring: tent, torch.";
+        let file = OutgoingFile {
+            data: Some(B64.encode(text)),
+            name: Some("notes.txt".into()),
+            path: None,
+            mime: None,
+            width: None,
+            height: None,
+            thumb: None,
+        };
+        let m = a.send_message_with(&chat.id, "", SendOptions { files: vec![file], ..Default::default() }).unwrap();
+        let att = &m.attachments[0];
+        assert_eq!(att.size, text.len() as u64);
+        // On disk it's padded, so its length doesn't give the size away.
+        let on_disk = std::fs::metadata(a.blob_path(&att.id)).unwrap().len();
+        assert_eq!(on_disk, sealed_size(padded_size(text.len() as u64)));
+        assert!(padded_size(text.len() as u64) > text.len() as u64);
+        // It opens at exactly its real size.
+        let (_, _, size, bytes) = a.attachment_range(&m.id, &att.id, 0, u64::MAX).unwrap();
+        assert_eq!(size, text.len() as u64);
+        assert_eq!(bytes.unwrap(), text);
     }
 }
