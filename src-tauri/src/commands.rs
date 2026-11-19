@@ -598,3 +598,11 @@ pub async fn set_start_at_login(app: AppHandle, on: bool) -> R<bool> {
     done.map_err(|e| CommandError { message: format!("Couldn't change that: {e}") })?;
     launcher.is_enabled().map_err(|e| CommandError { message: e.to_string() })
 }
+
+/// Seconds since the last keyboard or mouse input anywhere on the computer,
+/// or None when the system can't say.
+#[tauri::command]
+#[specta::specta]
+pub async fn system_idle_seconds() -> Option<u32> {
+    user_idle::UserIdle::get_time().ok().map(|t| t.as_seconds().min(u64::from(u32::MAX)) as u32)
+}

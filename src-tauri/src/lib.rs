@@ -77,6 +77,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             find_friend_code,
             start_at_login,
             set_start_at_login,
+            system_idle_seconds,
             pinned_messages,
             forward_message,
             link_preview,

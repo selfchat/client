@@ -461,6 +461,13 @@ async setStartAtLogin(on: boolean) : Promise<Result<boolean, CommandError>> {
 }
 },
 /**
+ * Seconds since the last keyboard or mouse input anywhere on the computer,
+ * or None when the system can't say.
+ */
+async systemIdleSeconds() : Promise<number | null> {
+    return await TAURI_INVOKE("system_idle_seconds");
+},
+/**
  * A chat's pinned messages, newest pin first.
  */
 async pinnedMessages(chatId: string) : Promise<Result<PinnedMessage[], CommandError>> {

@@ -117,6 +117,7 @@ export const tauriApi: CoreApi = {
   pairPersonalNode: (link) => un(commands.pairPersonalNode(link)),
   removePersonalNode: (id) => un(commands.removePersonalNode(id)),
   setStatus: (status, until) => un(commands.setStatus(status, until)),
+  systemIdleSeconds: () => commands.systemIdleSeconds(),
   setIdle: async (idle) => {
     await un(commands.setIdle(idle));
   },

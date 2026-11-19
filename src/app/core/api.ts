@@ -157,6 +157,8 @@ export interface CoreApi {
   /** Sets your status; `until` is milliseconds since the epoch, or null for until you change it. */
   setStatus(status: UserStatus, until: number | null): Promise<Settings>;
   setIdle(idle: boolean): Promise<void>;
+  /** Seconds since any keyboard or mouse input on the computer, or null if unknown. */
+  systemIdleSeconds(): Promise<number | null>;
   connectionCheck(): Promise<CheckItem[]>;
   /** New device: shows a code and waits for another device to send the account. */
   startLink(): Promise<LinkStatus>;

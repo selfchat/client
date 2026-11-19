@@ -35,6 +35,9 @@ specta.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
+# Time since the last keyboard or mouse input anywhere on the computer, for Away.
+# On Linux, ask the desktop over D-Bus (no X11 screensaver library needed).
+user-idle = { version = "0.6", default-features = false, features = ["dbus"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"

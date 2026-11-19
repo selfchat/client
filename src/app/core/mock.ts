@@ -507,6 +507,7 @@ export const mockApi: CoreApi = {
     return delay(db.settings);
   },
   setIdle: async () => {},
+  systemIdleSeconds: async () => null,
 
   onEvent() {
     return () => {};
