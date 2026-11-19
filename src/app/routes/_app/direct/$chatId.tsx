@@ -29,6 +29,7 @@ import {
   useTyping,
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
+import { useDraft, useDrafts } from "../../../core/drafts";
 import { dayLabel, isSameDay, longDate } from "../../../lib/format";
 import { ChatAvatar } from "../direct";
 
@@ -81,10 +82,17 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const composer = useRef<HTMLTextAreaElement>(null);
   const group = chat.kind === "group";
   const name = group ? chat.title : (chat.members[0]?.name ?? chat.title);
-  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  // The reply and files waiting to go belong to the chat's draft, so they
+  // stay when you switch chats.
+  const draft = useDraft(chat.id);
+  const updateDraft = useDrafts((s) => s.update);
+  const replyTo = draft.replyTo;
+  const files = draft.files;
+  const setReplyTo = (m: Message | null) => updateDraft(chat.id, { replyTo: m });
+  const setFiles = (f: Pending[] | ((was: Pending[]) => Pending[])) =>
+    updateDraft(chat.id, (d) => ({ files: typeof f === "function" ? f(d.files) : f }));
   const [editing, setEditing] = useState<string | null>(null);
   const [forwarding, setForwarding] = useState<Message | null>(null);
-  const [files, setFiles] = useState<Pending[]>([]);
   const [dragging, setDragging] = useState(false);
   const [original, setOriginal] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -99,9 +107,16 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   useEffect(() => {
     composer.current?.focus();
-    setReplyTo(null);
     setEditing(null);
-    setFiles([]);
+    // Files kept from before a restart: get them ready again.
+    const { paths } = useDrafts.getState().drafts[chat.id] ?? { paths: [] };
+    if (paths.length) {
+      updateDraft(chat.id, { paths: [] });
+      void fromPaths(paths)
+        .then((more) => updateDraft(chat.id, (d) => ({ files: [...d.files, ...more].slice(0, 10) })))
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.id]);
 
   // Files dropped anywhere on the window go to this chat.
@@ -338,7 +353,10 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           />
         )}
         <Composer
+          key={chat.id}
           ref={composer}
+          initialText={draft.text}
+          onTextChange={(text) => text !== draft.text && updateDraft(chat.id, { text })}
           placeholder={`Message ${name}`}
           onSend={(t) => void submit(t)}
           canSendEmpty={files.length > 0}

@@ -8,6 +8,7 @@ import { useChats, useMarkRead, useMarkUnread, useTyping } from "../../core/quer
 import { MeCard } from "../../components/status-menu";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "../../components/people";
 import { useUi } from "../../core/ui-store";
+import { hasDraft, useDrafts } from "../../core/drafts";
 import { shortTime } from "../../lib/format";
 
 export const Route = createFileRoute("/_app/direct")({
@@ -74,10 +75,17 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
         },
   ];
   const last = chat.lastMessage;
+  const draft = useDrafts((s) => s.drafts[chat.id]);
+  const files = draft ? draft.files.length + draft.paths.length : 0;
   const subtitle =
     typing.length > 0 ? (
       <span className="text-volt-text">
         {chat.kind === "group" ? `${typing[0]} is typing…` : "typing…"}
+      </span>
+    ) : !active && hasDraft(draft) ? (
+      <span className="truncate">
+        <span className="font-medium text-danger">Draft:</span>{" "}
+        {draft.text.trim() || (files === 1 ? "1 file" : `${files} files`)}
       </span>
     ) : last?.mine && !chat.left ? (
       <span className="flex items-center gap-1">
