@@ -260,6 +260,17 @@ async setUnreadBadge(count: number) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Brings the window to the front, also from the tray (a notification was clicked).
+ */
+async showWindow() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("show_window") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Deletes a chat's messages and files from this device, or only those sent before `before` (ms).
  */
 async clearChat(chatId: string, before: number | null) : Promise<Result<null, CommandError>> {

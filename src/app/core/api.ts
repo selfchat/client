@@ -170,6 +170,8 @@ export interface CoreApi {
   deleteMessage(messageId: string, forEveryone: boolean): Promise<void>;
   /** Mutes a chat until `until` (ms), or unmutes it (null). */
   muteChat(chatId: string, until: number | null): Promise<void>;
+  /** Brings the window to the front, also from the tray. */
+  showWindow(): Promise<void>;
   /** Shows the unread count on the tray icon and the taskbar or dock. */
   setUnreadBadge(count: number): Promise<void>;
   /** Closes a chat (off the list until something new comes), or opens it again. */

@@ -168,6 +168,14 @@ pub async fn mute_chat(core: CoreState<'_>, chat_id: String, until: Option<i64>)
     Ok(core.mute_chat(&chat_id, until)?)
 }
 
+/// Brings the window to the front, also from the tray (a notification was clicked).
+#[tauri::command]
+#[specta::specta]
+pub async fn show_window(app: tauri::AppHandle) -> R<()> {
+    crate::tray::show_main(&app);
+    Ok(())
+}
+
 /// Shows the unread count on the tray icon and the taskbar or dock.
 #[tauri::command]
 #[specta::specta]

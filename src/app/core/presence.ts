@@ -5,7 +5,7 @@
 import { useEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { isTauri } from "@tauri-apps/api/core";
-import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
+import { isPermissionGranted, onAction, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { create } from "zustand";
 import { api } from "./api";
 import { useChats } from "./queries";
@@ -67,9 +67,10 @@ function canNotify() {
 }
 
 /**
- * Clicking a notification brings selfchat to the front (from the tray too)
- * but doesn't say which one was clicked, so coming back soon after one
- * opens that chat.
+ * Clicking a notification opens its chat, bringing selfchat to the front
+ * (from the tray too). Windows doesn't report clicks once a notification
+ * has moved to the Action Center, so coming back soon after one opens that
+ * chat as well.
  */
 const OPEN_NOTIFIED_WITHIN_MS = 60 * 1000;
 
@@ -88,6 +89,18 @@ export function useMessageNotifications(currentChatId: string | null) {
   chat.current = currentChatId;
   const notified = useRef<{ chatId: string; at: number } | null>(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const listener = onAction((e) => {
+      const chatId = e.notification?.extra?.chatId;
+      if (e.actionId !== "tap" || typeof chatId !== "string") return;
+      notified.current = null;
+      void api.showWindow().catch(() => {});
+      void navigate({ to: "/direct/$chatId", params: { chatId } });
+    });
+    return () => void listener.then((l) => l.unregister()).catch(() => {});
+  }, [navigate]);
 
   useEffect(() => {
     const onFocus = () => {
@@ -119,6 +132,7 @@ export function useMessageNotifications(currentChatId: string | null) {
         sendNotification({
           title: group ? e.chatTitle : e.author,
           body: group ? `${e.author}: ${e.body}` : e.body,
+          extra: { chatId: e.chatId },
         });
         notified.current = { chatId: e.chatId, at: Date.now() };
       })();
