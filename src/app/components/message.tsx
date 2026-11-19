@@ -16,7 +16,13 @@ export interface Person {
   avatar?: string | null;
 }
 
-const STATUS_TEXT = { waiting: "Not sent yet", stored: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" } as const;
+const STATUS_TEXT = { waiting: "Waiting", stored: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" } as const;
+
+/** Who a waiting message is waiting for: the friend's name, or "the others" in a group. */
+function waitingText(people: Map<string, Person>, me: string): string {
+  const others = [...people.entries()].filter(([id]) => id !== me);
+  return others.length === 1 ? `Waiting for ${others[0][1].name} to come online` : "Waiting for the others to come online";
+}
 
 /** Quick reactions in the hover bar: your most recent, then these. */
 const DEFAULT_QUICK = ["😂", "👍", "❤️"];
@@ -274,7 +280,7 @@ export function ChatMessage({
           last of a run always shows; the others on hover. */}
       <div className="flex w-4 shrink-0 items-end justify-center pb-[5px]">
         {m.mine && m.status !== "failed" && (showStatus || hover) && (
-          <span data-tooltip={STATUS_TEXT[m.status]} className={cn("text-faint", !showStatus && "opacity-60")}>
+          <span data-tooltip={m.status === "waiting" ? waitingText(people, me) : STATUS_TEXT[m.status]} className={cn("text-faint", !showStatus && "opacity-60")}>
             <StatusIcon status={m.status} />
           </span>
         )}
