@@ -1,6 +1,6 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { MessageCircle, Plus, Search, Settings } from "lucide-react";
-import { Button, Kbd, LogoMark, SpaceTab } from "@selfchat/ui";
+import { MessageCircle, Plus, Search } from "lucide-react";
+import { Kbd, LogoMark, SpaceTab } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useChats } from "../core/queries";
 import { useUi } from "../core/ui-store";
@@ -65,18 +65,6 @@ export function Titlebar() {
         <Kbd>K</Kbd>
       </button>
 
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Settings"
-        data-tooltip="Settings"
-        data-tooltip-side="bottom"
-        aria-current={path.startsWith("/settings") ? "page" : undefined}
-        className="ml-1 aria-[current=page]:bg-surface-2 aria-[current=page]:text-fg"
-        onClick={() => navigate({ to: "/settings" })}
-      >
-        <Settings />
-      </Button>
       <WindowControls />
     </header>
   );

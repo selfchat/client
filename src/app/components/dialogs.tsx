@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  QrCode,
   RefreshCw,
   Laptop,
   MessageCircle,
@@ -19,7 +20,7 @@ import {
   Users,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, spring } from "@selfchat/ui";
 import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";
 import {
   useAddFriend,
@@ -215,19 +216,28 @@ function MyCode() {
         </div>
       </div>
 
+      <div className="mt-2.5 rounded-2xl border border-line bg-surface">
       <button
         type="button"
         onClick={() => setShowLink((s) => !s)}
-        className="mt-2.5 flex items-center gap-1 text-[12.5px] text-muted hover:text-fg"
+        className="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left hover:bg-hover"
         aria-expanded={showLink}
       >
-        <ChevronDown className={cn("size-3.5 transition-transform", showLink && "rotate-180")} />
-        Share a link or QR code instead
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted">
+          <QrCode className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13.5px] font-medium text-fg">Share a link or QR code instead</span>
+          <span className="block text-[12px] text-faint">For friends who'd rather scan or paste</span>
+        </span>
+        <motion.span animate={{ rotate: showLink ? 180 : 0 }} transition={spring.snappy} className="flex text-muted">
+          <ChevronDown className="size-4" />
+        </motion.span>
       </button>
       <AnimatePresence initial={false}>
         {showLink && (
           <motion.div {...collapse} className="overflow-hidden">
-            <div className="mt-3 flex gap-4">
+            <div className="flex gap-4 border-t border-line px-4 py-4">
               <div className="rounded-xl bg-white p-2">
                 {link.data ? (
                   <QRCodeSVG value={link.data.full} size={108} level="M" bgColor="#ffffff" fgColor="#141514" />
@@ -256,6 +266,7 @@ function MyCode() {
           </motion.div>
         )}
       </AnimatePresence>
+      </div>
     </div>
   );
 }
