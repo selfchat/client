@@ -15,6 +15,8 @@ export interface Person {
   avatar?: string | null;
 }
 
+const STATUS_TEXT = { waiting: "Not sent yet", stored: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" } as const;
+
 /** Quick reactions in the hover bar: your most recent, then these. */
 const DEFAULT_QUICK = ["😂", "👍", "❤️"];
 const RECENT_KEY = "selfchat.recentReactions";
@@ -241,10 +243,18 @@ export function ChatMessage({
             />
           </div>
         )}
-        {showStatus && (
-          <span className="mt-0.5 inline-flex items-center gap-1 text-[11.5px] text-faint">
+        {m.mine && m.status === "failed" && (
+          <span className="mt-0.5 inline-flex items-center gap-1 text-[11.5px] text-danger">
+            <StatusIcon status="failed" /> Not sent
+          </span>
+        )}
+      </div>
+      {/* Ticks sit on the right, level with the message's last line. The
+          last of a run always shows; the others on hover. */}
+      <div className="flex w-4 shrink-0 items-end justify-center pb-[5px]">
+        {m.mine && m.status !== "failed" && (showStatus || hover) && (
+          <span data-tooltip={STATUS_TEXT[m.status]} className={cn("text-faint", !showStatus && "opacity-60")}>
             <StatusIcon status={m.status} />
-            {{ waiting: "Not sent yet", stored: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" }[m.status]}
           </span>
         )}
       </div>
