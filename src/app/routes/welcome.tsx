@@ -3,7 +3,7 @@ import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Lock } from "lucide-react";
 import { Avatar, Button, Field, Input, Wordmark, cn } from "@selfchat/ui";
-import { AVATAR_COLORS, api, errorMessage, randomAvatarColor } from "../core/api";
+import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid } from "../components/recovery";
@@ -22,7 +22,8 @@ type Step = "hello" | "profile" | "words" | "confirm";
 function Welcome() {
   const [step, setStep] = useState<Step>("hello");
   const [name, setName] = useState("");
-  const [color, setColor] = useState<string>(randomAvatarColor);
+  // A random colour for the initials until a picture is added.
+  const [color] = useState<string>(randomAvatarColor);
   const [words, setWords] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,26 +90,8 @@ function Welcome() {
                 <h1 className="font-display text-3xl font-semibold tracking-tight">What should friends call you?</h1>
                 <p className="mt-2 text-muted">You can change this any time.</p>
               </div>
-              <div className="flex items-center gap-4">
-                <Avatar name={name || "?"} color={color} size="xl" />
-                <div className="flex flex-wrap gap-2">
-                  {AVATAR_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      aria-label={`Colour ${c}`}
-                      aria-pressed={c === color}
-                      onClick={() => setColor(c)}
-                      className={cn(
-                        "size-7 rounded-[9px] ring-offset-2 ring-offset-ground transition",
-                        c === color && "ring-2 ring-fg",
-                      )}
-                      style={{ background: c }}
-                    />
-                  ))}
-                </div>
-              </div>
-              <Field label="Your name" error={error}>
+              <Avatar name={name || "?"} color={color} size="xl" />
+              <Field label="Username" error={error}>
                 <Input
                   autoFocus
                   maxLength={64}

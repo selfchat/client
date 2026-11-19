@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -19,6 +19,7 @@ import {
   Monitor,
   Moon,
   Palette,
+  Pencil,
   Paperclip,
   Power,
   RefreshCw,
@@ -32,7 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { AVATAR_COLORS, api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
+import { api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
 import {
   useAppState,
   useBlocked,
@@ -77,7 +78,7 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: "You",
     pages: [
-      { id: "profile", label: "Profile", icon: UserRound, keywords: "name picture photo avatar colour color identity key", body: () => <ProfileSection /> },
+      { id: "profile", label: "Profile", icon: UserRound, keywords: "username name picture photo avatar identity key", body: () => <ProfileSection /> },
       { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase", body: () => <RecoverySection /> },
       { id: "devices", label: "Your devices", icon: Laptop, keywords: "phone laptop computer link add sync", body: () => <DevicesSection /> },
     ],
@@ -299,16 +300,13 @@ function useSetting() {
 
 function ProfileSection() {
   const profile = useAppState().data?.profile;
-  const update = useUpdateProfile();
   const setAvatar = useSetAvatar();
   const [picError, setPicError] = useState<string | null>(null);
-  const [name, setName] = useState(profile?.name ?? "");
   const [details, setDetails] = useState(false);
-  useEffect(() => setName(profile?.name ?? ""), [profile?.name]);
   if (!profile) return null;
 
   return (
-    <Section id="profile" title="Profile" description="How friends see you: your name, colour and picture. selfchat never asks for an email address or phone number.">
+    <Section id="profile" title="Profile" description="How friends see you: your username and picture. selfchat never asks for an email address or phone number.">
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
         <div
           aria-hidden
@@ -317,9 +315,9 @@ function ProfileSection() {
             background: `linear-gradient(120deg, color-mix(in oklab, ${profile.color} 70%, var(--color-surface)), color-mix(in oklab, ${profile.color} 25%, var(--color-surface)))`,
           }}
         />
-        <div className="flex items-end gap-4 px-5">
+        <div className="flex items-end gap-4 px-5 pb-5">
           <label className="group relative -mt-10 cursor-pointer rounded-[31px] bg-surface p-1" data-tooltip="Change your picture">
-            <Avatar name={name || profile.name} color={profile.color} src={profile.avatar} size="xl" />
+            <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="xl" />
             <span className="absolute inset-1 flex items-center justify-center rounded-[27px] bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
               <Camera className="size-5" />
             </span>
@@ -341,7 +339,7 @@ function ProfileSection() {
             />
           </label>
           <div className="min-w-0 flex-1 pb-1">
-            <div className="truncate font-display text-xl font-semibold tracking-tight">{name.trim() || profile.name}</div>
+            <UsernameEditor name={profile.name} color={profile.color} />
             <div className="text-[13px] text-faint">This is how friends see you</div>
           </div>
           {profile.avatar && (
@@ -350,44 +348,7 @@ function ProfileSection() {
             </Button>
           )}
         </div>
-        {picError && <p className="px-5 pt-2 text-[13px] text-danger">{picError}</p>}
-        <div className="mt-5 flex flex-col gap-5 border-t border-line px-5 py-5">
-          <form
-            className="flex items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              update.mutate({ name, color: profile.color });
-            }}
-          >
-            <Field label="Name" className="flex-1">
-              <Input maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
-            </Field>
-            <Button type="submit" variant="primary" disabled={!name.trim() || name === profile.name}>
-              Save
-            </Button>
-          </form>
-          <div className="flex flex-col gap-2">
-            <span className="text-[13px] font-medium text-muted">Colour</span>
-            <div className="flex flex-wrap gap-2">
-              {AVATAR_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  aria-label={`Colour ${c}`}
-                  aria-pressed={c === profile.color}
-                  onClick={() => update.mutate({ name: profile.name, color: c })}
-                  className={cn(
-                    "flex size-8 items-center justify-center rounded-[10px] text-[#141514] ring-offset-2 ring-offset-surface",
-                    c === profile.color ? "ring-2 ring-fg" : "hover:scale-105",
-                  )}
-                  style={{ background: c }}
-                >
-                  {c === profile.color && <Check className="size-4" />}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+        {picError && <p className="px-5 pb-4 text-[13px] text-danger">{picError}</p>}
       </div>
 
       <div className={card}>
@@ -407,6 +368,62 @@ function ProfileSection() {
         </AnimatePresence>
       </div>
     </Section>
+  );
+}
+
+/** Your username, with a pencil to change it in place. Enter saves, Escape cancels. */
+function UsernameEditor({ name, color }: { name: string; color: string }) {
+  const update = useUpdateProfile();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const save = () => {
+    const next = draft.trim();
+    if (next && next !== name) update.mutate({ name: next, color });
+    setEditing(false);
+  };
+
+  if (editing)
+    return (
+      <form
+        className="flex items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <Input
+          autoFocus
+          aria-label="Username"
+          maxLength={64}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
+          onFocus={(e) => e.target.select()}
+          className="-my-1 h-9 max-w-[280px] font-display text-lg font-semibold"
+        />
+        <Button size="icon" variant="primary" type="submit" aria-label="Save username" disabled={!draft.trim()}>
+          <Check />
+        </Button>
+        <Button size="icon" variant="ghost" type="button" aria-label="Cancel" onClick={() => setEditing(false)}>
+          <X />
+        </Button>
+      </form>
+    );
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setDraft(name);
+        setEditing(true);
+      }}
+      className="group flex max-w-full items-center gap-2 rounded-lg text-left"
+      aria-label={`Username: ${name}. Change it`}
+      data-tooltip="Change your username"
+    >
+      <span className="truncate font-display text-xl font-semibold tracking-tight">{name}</span>
+      <Pencil className="size-4 shrink-0 text-faint group-hover:text-fg" />
+    </button>
   );
 }
 
