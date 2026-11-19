@@ -42,9 +42,10 @@ const defaultSettings: Settings = {
   statusUntil: null,
   autoBackup: true,
   closeToTray: true,
+  startMinimized: true,
   soundMessages: true,
   soundSent: false,
-  soundVolume: 60,
+  soundVolume: 100,
 };
 
 // A slice of the BIP-39 list, enough to look real in the preview.

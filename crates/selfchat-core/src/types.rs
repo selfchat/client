@@ -389,6 +389,8 @@ pub struct Settings {
     /// Closing the window keeps selfchat running in the tray, so messages
     /// and your mailbox keep working.
     pub close_to_tray: bool,
+    /// When selfchat starts with the computer, open in the tray without a window.
+    pub start_minimized: bool,
 }
 
 /// The status you choose in the status menu.
@@ -432,9 +434,10 @@ impl Default for Settings {
             status_until: None,
             sound_messages: true,
             sound_sent: false,
-            sound_volume: 60,
+            sound_volume: 100,
             auto_backup: true,
             close_to_tray: true,
+            start_minimized: true,
         }
     }
 }

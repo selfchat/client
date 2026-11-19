@@ -9,8 +9,8 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WindowEvent};
 
-/// The argument autostart launches with: start in the tray, no window.
-pub const HIDDEN_ARG: &str = "--hidden";
+/// The argument selfchat is started with when it starts with the computer.
+pub const AUTOSTART_ARG: &str = "--autostart";
 
 /// Shows the main window and brings it to the front.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
@@ -65,9 +65,17 @@ fn keep_running<R: Runtime>(app: &AppHandle<R>) -> bool {
         .unwrap_or(true)
 }
 
-/// Shows the window on start, unless autostart opened selfchat in the tray.
+/// Shows the window on start, unless selfchat started with the computer and
+/// "Start minimised" is on: then it waits in the tray.
 pub fn first_show<R: Runtime>(window: &WebviewWindow<R>) {
-    if !std::env::args().any(|a| a == HIDDEN_ARG) {
+    let by_itself = std::env::args().any(|a| a == AUTOSTART_ARG);
+    let minimised = window
+        .app_handle()
+        .try_state::<Arc<Core>>()
+        .and_then(|core| core.state().ok())
+        .map(|s| s.settings.start_minimized)
+        .unwrap_or(true);
+    if !(by_itself && minimised) {
         let _ = window.show();
     }
 }

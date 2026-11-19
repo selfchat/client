@@ -1010,7 +1010,11 @@ autoBackup: boolean;
  * Closing the window keeps selfchat running in the tray, so messages
  * and your mailbox keep working.
  */
-closeToTray: boolean }
+closeToTray: boolean; 
+/**
+ * When selfchat starts with the computer, open in the tray without a window.
+ */
+startMinimized: boolean }
 /**
  * A file ready to preview and send.
  */
