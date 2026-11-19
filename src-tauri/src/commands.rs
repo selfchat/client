@@ -737,6 +737,7 @@ pub async fn screen_locked() -> bool {
         use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop, DESKTOP_SWITCHDESKTOP};
         // The lock screen runs on its own desktop, which we can't open.
         // SAFETY: plain Win32 calls; the handle is closed before returning.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         unsafe {
             let desk = OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP);
             if desk.is_null() {

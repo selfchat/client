@@ -36,6 +36,7 @@ pub fn watch(app: &AppHandle) {
     let mut handle = std::ptr::null_mut();
     // SAFETY: `params` lives for the rest of the program, and the callback
     // only reads the app handle set above.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     let err = unsafe { PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, params as *mut _ as _, &mut handle) };
     if err != 0 {
         tracing::warn!(err, "couldn't watch for sleep");
