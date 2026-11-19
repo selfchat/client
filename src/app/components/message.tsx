@@ -157,7 +157,7 @@ export function ChatMessage({
                   size="2xs"
                 />
                 <span className="shrink-0 font-medium text-muted hover:underline">
-                  @{replyAuthor}
+                  {replyAuthor}
                 </span>
                 <span className="truncate text-fg/80 group-hover/reply:text-fg">{m.replyTo.snippet}</span>
               </>
