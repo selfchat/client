@@ -194,6 +194,8 @@ pub struct Message {
     pub reactions: Vec<ReactionInfo>,
     /// Pinned in its chat.
     pub pinned: bool,
+    /// Deleted for everyone: show "This message was deleted".
+    pub deleted: bool,
 }
 
 /// Your 6-digit friend code, while it works.

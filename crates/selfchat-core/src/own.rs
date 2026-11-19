@@ -1,0 +1,141 @@
+//! Notes between your own devices: closing a chat, clearing its history,
+//! deleting messages for yourself and muting reach all your devices, and
+//! nobody else. Each note is sealed with a key only your devices have
+//! (derived from your recovery words) and sent as `Request::Own`, through
+//! the outbox like everything else, so a device that's off gets it later.
+
+use selfchat_proto::dm::{self, Request};
+use selfchat_proto::identity::DeviceCert;
+use serde::{Deserialize, Serialize};
+
+use crate::{crypto, now_ms, Core, CoreEvent, Error, Result, Session};
+
+const LABEL_OWN: &str = "selfchat/own-notes/v1";
+const AAD: &[u8] = b"selfchat/own-note/v1";
+
+/// What one of your devices tells the others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub(crate) enum OwnNote {
+    /// Closed (`closed`) or opened again.
+    #[serde(rename_all = "camelCase")]
+    Close { chat: String, closed: bool },
+    /// Messages sent up to `up_to` (ms) were cleared.
+    #[serde(rename_all = "camelCase")]
+    Clear { chat: String, up_to: i64 },
+    /// These messages were deleted for you.
+    DeleteForMe { ids: Vec<String> },
+    /// Muted until then (ms), or unmuted.
+    Mute { chat: String, until: Option<i64> },
+    /// A kind from a newer app.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Core {
+    /// Sends a note to your other devices. Does nothing when you have none.
+    pub(crate) fn tell_own(&self, s: &Session, note: &OwnNote) -> Result<()> {
+        let mine = s.my_device();
+        let devices: Vec<String> = s.store.my_devices()?.into_iter().map(|d| d.device).filter(|d| *d != mine).collect();
+        if devices.is_empty() {
+            return Ok(());
+        }
+        let req = Request::Own { from: s.cert.clone(), sealed: Self::seal_own(s, note)? };
+        let json = serde_json::to_string(&req)?;
+        let now = now_ms();
+        for d in devices {
+            s.store.enqueue(&d, &json, None, now)?;
+        }
+        self.wake();
+        Ok(())
+    }
+
+    pub(crate) fn seal_own(s: &Session, note: &OwnNote) -> Result<String> {
+        let key = s.words.derive(LABEL_OWN);
+        Ok(dm::encode_bytes(&crypto::seal(&key, &serde_json::to_vec(note)?, AAD)?))
+    }
+
+    /// A note from another of your devices. Anyone else's is refused.
+    pub(crate) fn handle_own(&self, s: &Session, from: &DeviceCert, sealed: &str) -> Result<Vec<CoreEvent>> {
+        if from.identity != s.me() {
+            return Err(Error::Protocol("Only your own devices can send this.".into()));
+        }
+        let key = s.words.derive(LABEL_OWN);
+        let plain = crypto::open(&key, &dm::decode_bytes(sealed)?, AAD)?;
+        let note: OwnNote = serde_json::from_slice(&plain).map_err(|_| Error::Protocol("A note couldn't be read.".into()))?;
+        let mut events = vec![CoreEvent::Chats];
+        match note {
+            OwnNote::Close { chat, closed } => {
+                if s.store.chat_exists(&chat)? {
+                    s.store.set_chat_closed(&chat, closed.then(now_ms))?;
+                }
+            }
+            OwnNote::Clear { chat, up_to } => {
+                if s.store.chat_exists(&chat)? {
+                    let files = s.store.clear_chat(&chat, up_to)?;
+                    self.remove_blobs(&files);
+                    events.push(CoreEvent::Messages { chat_id: chat });
+                }
+            }
+            OwnNote::DeleteForMe { ids } => {
+                let mut chats = Vec::new();
+                let mut files = Vec::new();
+                for id in ids.iter().take(500) {
+                    if let Some(chat) = s.store.message_chat(id)? {
+                        if !chats.contains(&chat) {
+                            chats.push(chat);
+                        }
+                    }
+                    files.extend(s.store.delete_for_me(id)?);
+                }
+                self.remove_blobs(&s.store.unused_files(files)?);
+                events.extend(chats.into_iter().map(|chat_id| CoreEvent::Messages { chat_id }));
+            }
+            OwnNote::Mute { chat, until } => {
+                if s.store.chat_exists(&chat)? {
+                    s.store.set_chat_muted(&chat, until)?;
+                }
+            }
+            OwnNote::Unknown => {}
+        }
+        Ok(events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::core;
+
+    #[test]
+    fn a_note_from_your_other_device_applies_and_nobody_elses_does() {
+        let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+        let (phone, _) = core(dirs[0].path());
+        let (laptop, _) = core(dirs[1].path());
+        let (bob, _) = core(dirs[2].path());
+        let acct = phone.create_account("Alice", "#c8f542").unwrap();
+        bob.create_account("Bob", "#42d6f5").unwrap();
+        laptop.restore_account(&acct.words.join(" "), "Alice", "#c8f542", None).unwrap();
+        let chat = laptop.add_friend(&bob.friend_link().unwrap().full).unwrap();
+        laptop.send_message(&chat.id, "hello").unwrap();
+
+        let note = OwnNote::Clear { chat: chat.id.clone(), up_to: crate::now_ms() };
+        let (cert, sealed) = phone.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &note)?))).unwrap();
+        laptop.with(|s| laptop.handle_own(s, &cert, &sealed)).unwrap();
+        assert!(laptop.messages(&chat.id, None, 10).unwrap().is_empty());
+
+        // Bob can't send one, and can't read Alice's.
+        let (bob_cert, bob_sealed) = bob.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &note)?))).unwrap();
+        assert!(laptop.with(|s| laptop.handle_own(s, &bob_cert, &bob_sealed)).is_err());
+        assert!(bob.with(|s| bob.handle_own(s, &cert, &sealed)).is_err());
+    }
+
+    #[test]
+    fn notes_are_tagged_and_unknown_kinds_are_ignored() {
+        let note = OwnNote::Clear { chat: "c".into(), up_to: 5 };
+        let json = serde_json::to_string(&note).unwrap();
+        assert_eq!(json, r#"{"type":"clear","chat":"c","upTo":5}"#);
+        assert_eq!(serde_json::from_str::<OwnNote>(&json).unwrap(), note);
+        assert_eq!(serde_json::from_str::<OwnNote>(r#"{"type":"fromTheFuture"}"#).unwrap(), OwnNote::Unknown);
+    }
+}

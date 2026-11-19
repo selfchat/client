@@ -161,6 +161,17 @@ async muteChat(chatId: string, until: number | null) : Promise<Result<null, Comm
 }
 },
 /**
+ * Deletes a message from your devices, or for everyone.
+ */
+async deleteMessage(messageId: string, forEveryone: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_message", { messageId, forEveryone }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Shows the unread count on the tray icon and the taskbar or dock.
  */
 async setUnreadBadge(count: number) : Promise<Result<null, CommandError>> {
@@ -936,7 +947,11 @@ editedAt: number | null; reactions: ReactionInfo[];
 /**
  * Pinned in its chat.
  */
-pinned: boolean }
+pinned: boolean; 
+/**
+ * Deleted for everyone: show "This message was deleted".
+ */
+deleted: boolean }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's personal node.

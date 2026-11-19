@@ -283,6 +283,7 @@ impl Core {
                     .chain(s.store.my_devices()?.into_iter().map(|d| d.device))
                     .collect(),
                 nodes: s.store.nodes()?.into_iter().map(|n| n.id).collect(),
+                mailboxes: Vec::new(),
             })
         })
     }
@@ -705,6 +706,7 @@ impl Core {
                     }
                     Ok((Response::Ok, vec![]))
                 }
+                Request::Own { sealed, .. } => Ok((Response::Ok, self.handle_own(s, &from, &sealed)?)),
             }
         });
         match result {
@@ -1009,6 +1011,14 @@ impl Core {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }
+            AppMessage::Delete { id } => {
+                if self.apply_delete(s, chat_id, &sender.identity, &id)? {
+                    events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+                    events.push(CoreEvent::Chats);
+                }
+            }
+            // Mailboxes for friends.
+            AppMessage::MailboxOffer(_) | AppMessage::MailboxReply(_) | AppMessage::MailboxStop { .. } => {}
             AppMessage::Unknown => {}
             AppMessage::Read { up_to } => {
                 if sender.identity == me {

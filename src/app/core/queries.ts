@@ -170,6 +170,7 @@ export function useSendMessage(chatId: string) {
         editedAt: null,
         reactions: [],
         pinned: false,
+        deleted: false,
       };
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => [...(old ?? []), temp]);
       return { tempId: temp.id };

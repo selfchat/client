@@ -6443,8 +6443,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-node"
-version = "0.9.0"
-source = "git+https://github.com/selfchat/server?tag=v0.9.0#14c3609d49b9acd84dde4b98a5add86581ce7ba9"
+version = "0.10.0"
+source = "git+https://github.com/selfchat/server?branch=phase-3-protocol#58ed05b4f64dbeea5effcee93541c4221d5799eb"
 dependencies = [
  "blake3",
  "bytes",
@@ -6465,8 +6465,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-proto"
-version = "0.9.0"
-source = "git+https://github.com/selfchat/server?tag=v0.9.0#14c3609d49b9acd84dde4b98a5add86581ce7ba9"
+version = "0.10.0"
+source = "git+https://github.com/selfchat/server?branch=phase-3-protocol#58ed05b4f64dbeea5effcee93541c4221d5799eb"
 dependencies = [
  "base64 0.22.1",
  "bip39",

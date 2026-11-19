@@ -42,6 +42,7 @@ export function ChatAvatar({ chat, size = "md" }: { chat: ChatSummary; size?: "s
 function subtitleFor(chat: ChatSummary) {
   const last = chat.lastMessage;
   if (chat.left) return "You were removed";
+  if (last?.deleted) return "A message was deleted";
   if (last) {
     const who = last.mine
       ? "You: "

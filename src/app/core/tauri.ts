@@ -114,6 +114,9 @@ export const tauriApi: CoreApi = {
   closeChat: async (chatId, closed) => {
     await un(commands.closeChat(chatId, closed));
   },
+  deleteMessage: async (messageId, forEveryone) => {
+    await un(commands.deleteMessage(messageId, forEveryone));
+  },
   muteChat: async (chatId, until) => {
     await un(commands.muteChat(chatId, until));
   },

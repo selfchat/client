@@ -190,6 +190,7 @@ function seed() {
       editedAt: null,
       reactions: [],
       pinned: false,
+      deleted: false,
       sentAt: t + i * 1000 * 60 * 3,
       status: "read",
     }),
@@ -313,6 +314,7 @@ export const mockApi: CoreApi = {
       editedAt: null,
       reactions: [],
       pinned: false,
+      deleted: false,
     };
     db.messages.push(msg);
     persist();
@@ -331,6 +333,14 @@ export const mockApi: CoreApi = {
       ? db.messages.find((m) => m.id === messageId)
       : db.messages.filter((m) => m.chatId === chatId && !m.mine).at(-1);
     if (chat && from) chat.readUpTo = from.sentAt - 1;
+    persist();
+  },
+
+  async deleteMessage(messageId, forEveryone) {
+    const m = db.messages.find((x) => x.id === messageId);
+    if (!m) return;
+    if (forEveryone) Object.assign(m, { deleted: true, body: "", attachments: [], embed: null, reactions: [], pinned: false });
+    else db.messages = db.messages.filter((x) => x.id !== messageId);
     persist();
   },
 

@@ -21,6 +21,7 @@ pub mod error;
 mod messaging;
 mod people;
 mod tidy;
+mod own;
 pub use people::SEND_TIMEOUT_MS;
 pub mod mls;
 pub mod net;

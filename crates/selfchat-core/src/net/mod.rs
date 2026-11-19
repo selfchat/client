@@ -903,7 +903,7 @@ impl Net {
             };
             // Can't reach the device: leave it on their personal node.
             if matches!(outcome, Delivery::RetryLater)
-                && matches!(req, Request::Welcome { .. } | Request::Mls { .. })
+                && matches!(req, Request::Welcome { .. } | Request::Mls { .. } | Request::Own { .. })
                 && self.deposit(device, &req).await
             {
                 outcome = Delivery::Stored;

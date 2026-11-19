@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, spring } from "@selfchat/ui";
@@ -106,6 +106,7 @@ export function ChatMessage({
   onJump,
   onPin,
   fresh,
+  moderator,
 }: {
   m: Message;
   author: Person;
@@ -122,6 +123,8 @@ export function ChatMessage({
   onPin?: (on: boolean) => void;
   /** Arrived while the chat was open: slides in. */
   fresh?: boolean;
+  /** You may delete someone else's message for everyone here (a group owner, or someone they allow). */
+  moderator?: boolean;
 }) {
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState(false);
@@ -136,6 +139,12 @@ export function ChatMessage({
     void api.react(m.id, emoji, on);
   };
   const toggle = (emoji: string) => react(emoji, !m.reactions.find((r) => r.emoji === emoji)?.mine);
+  const remove = (forEveryone: boolean) => {
+    const ask = forEveryone
+      ? "Delete this message for everyone? They'll see that a message was deleted."
+      : "Delete this message from your devices? The others keep their copy.";
+    if (confirm(ask)) void api.deleteMessage(m.id, forEveryone).catch((e) => alert(errorMessage(e)));
+  };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
 
@@ -203,7 +212,11 @@ export function ChatMessage({
             <Forward className="size-3" /> Forwarded
           </div>
         )}
-        {editing ? (
+        {m.deleted ? (
+          <p className="flex items-center gap-1.5 text-[13.5px] text-faint italic">
+            <Ban className="size-3.5" /> This message was deleted
+          </p>
+        ) : editing ? (
           <EditBox m={m} people={people} onDone={() => onEdit(false)} />
         ) : (
           m.body && (
@@ -287,7 +300,20 @@ export function ChatMessage({
       </div>
 
       <AnimatePresence>
-      {!local && !editing && (hover || menu || picker) && (
+      {!local && !editing && m.deleted && (hover || menu) && (
+        <motion.div
+          key="bar"
+          initial={{ opacity: 0, y: 4, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1, transition: ease }}
+          exit={{ opacity: 0, y: 2, transition: { duration: 0.08 } }}
+          className="absolute -top-4 right-4 z-10 flex items-center gap-0.5 rounded-xl border border-line bg-surface p-0.5 shadow-pane"
+        >
+          <ToolButton label="Delete for me" onClick={() => remove(false)}>
+            <Trash2 className="size-4" />
+          </ToolButton>
+        </motion.div>
+      )}
+      {!local && !editing && !m.deleted && (hover || menu || picker) && (
         <motion.div
           key="bar"
           initial={{ opacity: 0, y: 4, scale: 0.98 }}
@@ -338,6 +364,8 @@ export function ChatMessage({
                       ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }
                       : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
                   m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
+                  { label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true },
+                  (m.mine || moderator) && { label: "Delete for everyone", icon: <Trash2 />, run: () => remove(true), danger: true },
                 ]}
               />
             )}
@@ -368,7 +396,7 @@ function MoreMenu({
   items,
   onClose,
 }: {
-  items: (false | "" | undefined | { label: string; icon: ReactNode; run: () => void })[];
+  items: (false | "" | undefined | { label: string; icon: ReactNode; run: () => void; danger?: boolean })[];
   onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -387,7 +415,8 @@ function MoreMenu({
       {...popDown}
       ref={box}
       role="menu"
-      className="absolute top-full right-0 z-30 mt-1 w-44 rounded-xl border border-line bg-surface p-1 shadow-pane"
+      style={{ transformOrigin: "top right" }}
+      className="absolute top-full right-0 z-30 mt-1 w-48 rounded-xl border border-line bg-surface p-1 shadow-pane"
     >
       {items.map(
         (it) =>
@@ -400,7 +429,10 @@ function MoreMenu({
                 onClose();
                 it.run();
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover [&_svg]:size-4 [&_svg]:text-faint"
+              className={cn(
+                "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover [&_svg]:size-4",
+                it.danger ? "text-danger [&_svg]:text-danger" : "[&_svg]:text-faint",
+              )}
             >
               {it.icon} {it.label}
             </button>

@@ -1,8 +1,12 @@
-//! Tidying the chat list: closing a chat (it goes away until something new
-//! arrives, and the friend stays) and clearing a chat's history for
-//! yourself (the others keep their copies).
+//! Tidying up: closing a chat (it goes away until something new arrives,
+//! and the friend stays), muting it, clearing its history for yourself (the
+//! others keep their copies), and deleting messages for you or everyone.
+//! What's only for you reaches your other devices as an own-device note.
 
-use crate::{now_ms, Core, CoreEvent, Error, Result};
+use selfchat_proto::dm::AppMessage;
+
+use crate::own::OwnNote;
+use crate::{now_ms, Core, CoreEvent, Error, Result, Session};
 
 impl Core {
     /// Closes a chat (`closed`) or opens it again. Nothing is deleted, and
@@ -13,7 +17,8 @@ impl Core {
             if !s.store.chat_exists(chat_id)? {
                 return Err(Error::UnknownChat);
             }
-            s.store.set_chat_closed(chat_id, closed.then(now_ms))
+            s.store.set_chat_closed(chat_id, closed.then(now_ms))?;
+            self.tell_own(s, &OwnNote::Close { chat: chat_id.to_owned(), closed })
         })?;
         self.emit(CoreEvent::Chats);
         Ok(())
@@ -27,7 +32,8 @@ impl Core {
             if !s.store.chat_exists(chat_id)? {
                 return Err(Error::UnknownChat);
             }
-            s.store.set_chat_muted(chat_id, until)
+            s.store.set_chat_muted(chat_id, until)?;
+            self.tell_own(s, &OwnNote::Mute { chat: chat_id.to_owned(), until })
         })?;
         self.emit(CoreEvent::Chats);
         Ok(())
@@ -41,12 +47,66 @@ impl Core {
             if !s.store.chat_exists(chat_id)? {
                 return Err(Error::UnknownChat);
             }
-            s.store.clear_chat(chat_id, before.map_or_else(now_ms, |b| b - 1))
+            let up_to = before.map_or_else(now_ms, |b| b - 1);
+            let files = s.store.clear_chat(chat_id, up_to)?;
+            self.tell_own(s, &OwnNote::Clear { chat: chat_id.to_owned(), up_to })?;
+            Ok(files)
         })?;
         self.remove_blobs(&files);
         self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
         self.emit(CoreEvent::Chats);
         Ok(())
+    }
+}
+
+impl Core {
+    /// Deletes a message. For you: from this device and your other devices.
+    /// For everyone: your own messages, or anyone's in a group with an owner
+    /// when you may edit it; the others see "This message was deleted".
+    pub fn delete_message(&self, message_id: &str, for_everyone: bool) -> Result<()> {
+        let chat_id = self.with(|s| {
+            let row = s.store.message(message_id)?.ok_or(Error::UnknownChat)?;
+            if for_everyone {
+                if !Self::may_delete(s, &row.chat_id, &row.author_id, &s.me())? {
+                    return Err(Error::Protocol("You can only delete your own messages for everyone.".into()));
+                }
+                if !row.deleted {
+                    let files = s.store.delete_for_everyone(message_id)?;
+                    self.remove_blobs(&s.store.unused_files(files)?);
+                    self.send_app(s, &row.chat_id, &AppMessage::Delete { id: message_id.to_owned() }, None)?;
+                }
+            } else {
+                let files = s.store.delete_for_me(message_id)?;
+                self.remove_blobs(&s.store.unused_files(files)?);
+                self.tell_own(s, &OwnNote::DeleteForMe { ids: vec![message_id.to_owned()] })?;
+            }
+            Ok(row.chat_id)
+        })?;
+        self.emit(CoreEvent::Messages { chat_id });
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(())
+    }
+
+    /// Whether `who` may delete `author`'s message in this chat for everyone.
+    pub(crate) fn may_delete(s: &Session, chat_id: &str, author: &str, who: &str) -> Result<bool> {
+        if author == who {
+            return Ok(true);
+        }
+        let group = s.store.chats()?.iter().any(|c| c.id == chat_id && c.kind == "group");
+        let owned = group && s.store.chat_creator(chat_id)?.is_some();
+        Ok(owned && crate::groups::rights(s, chat_id, who)?.edit_group)
+    }
+
+    /// Someone deleted a message for everyone. Ignored unless they may.
+    pub(crate) fn apply_delete(&self, s: &Session, chat_id: &str, who: &str, id: &str) -> Result<bool> {
+        let Some(row) = s.store.message(id)? else { return Ok(false) };
+        if row.chat_id != chat_id || row.deleted || !Self::may_delete(s, chat_id, &row.author_id, who)? {
+            return Ok(false);
+        }
+        let files = s.store.delete_for_everyone(id)?;
+        self.remove_blobs(&s.store.unused_files(files)?);
+        Ok(true)
     }
 }
 
@@ -71,6 +131,25 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(5));
         a.send_message(&chat.id, "back again").unwrap();
         assert!(!closed());
+    }
+
+    #[test]
+    fn deleting_for_me_and_for_everyone() {
+        let (dir, dir2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a, _) = core(dir.path());
+        let (b, _) = core(dir2.path());
+        a.create_account("Alice", "#c8f542").unwrap();
+        b.create_account("Bob", "#42d6f5").unwrap();
+        let chat = a.add_friend(&b.friend_link().unwrap().full).unwrap();
+        let gone = a.send_message(&chat.id, "oops").unwrap();
+        let kept = a.send_message(&chat.id, "fine").unwrap();
+        a.delete_message(&gone.id, false).unwrap();
+        let left = a.messages(&chat.id, None, 10).unwrap();
+        assert_eq!(left.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![kept.id.as_str()]);
+        a.delete_message(&kept.id, true).unwrap();
+        let left = a.messages(&chat.id, None, 10).unwrap();
+        assert!(left[0].deleted);
+        assert_eq!(left[0].body, "");
     }
 
     #[test]

@@ -330,6 +330,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             onForward={setForwarding}
             onJump={jump}
             onPin={chat.rights.editGroup ? (id, on) => pin.mutate({ id, on }) : undefined}
+            moderator={chat.kind === "group" && !!chat.owner && chat.rights.editGroup}
           />
         )}
       </div>
@@ -513,6 +514,7 @@ function MessageList({
   onForward,
   onJump,
   onPin,
+  moderator,
 }: {
   messages: Message[];
   /** Messages from others after this are new: a divider goes before the first. */
@@ -526,6 +528,7 @@ function MessageList({
   onJump: (id: string) => void;
   /** Missing when you may not pin here. */
   onPin?: (id: string, on: boolean) => void;
+  moderator: boolean;
 }) {
   // Messages already here when the chat opened stay still; new ones slide in.
   const shown = useRef<{ chat: string; ids: Set<string> } | null>(null);
@@ -574,6 +577,7 @@ function MessageList({
               onJump={onJump}
               onPin={onPin && ((on) => onPin(m.id, on))}
               fresh={!initial.has(m.id) && (!m.mine || m.id.startsWith("local-"))}
+              moderator={moderator}
             />
           </Fragment>
         );

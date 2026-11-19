@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -200,9 +200,16 @@ const MIGRATION_13: &str = r#"
 ALTER TABLE chats ADD COLUMN muted_until INTEGER;
 "#;
 
+/// Deleted messages: deleted for everyone keeps a row that says so;
+/// deleted for you leaves only its id, so a late copy stays gone.
+const MIGRATION_14: &str = r#"
+ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE deleted_for_me (message_id TEXT PRIMARY KEY);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
-                        forwarded, edited_at, author_device";
+                        forwarded, edited_at, author_device, deleted";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyDeviceRow {
@@ -282,6 +289,9 @@ pub struct MessageRow {
     /// The device that sent it, for fetching its files.
     #[serde(default)]
     pub author_device: Option<String>,
+    /// Deleted for everyone: only "This message was deleted" is left.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 impl MessageRow {
@@ -302,6 +312,7 @@ impl MessageRow {
             edited_at: self.edited_at,
             reactions: Vec::new(),
             pinned: false,
+            deleted: self.deleted,
         }
     }
 }
@@ -372,6 +383,9 @@ impl Store {
         }
         if version < 13 {
             self.conn.execute_batch(MIGRATION_13)?;
+        }
+        if version < 14 {
+            self.conn.execute_batch(MIGRATION_14)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -612,6 +626,48 @@ impl Store {
         })
     }
 
+    /// Deletes a message for everyone: its text, files and link preview go,
+    /// with its pins and reactions; a row saying it was deleted stays.
+    /// Returns its files.
+    pub fn delete_for_everyone(&self, id: &str) -> Result<Vec<String>> {
+        let files = self.message(id)?.map(|m| m.attachments.into_iter().map(|a| a.id).collect()).unwrap_or_default();
+        self.conn.execute(
+            "UPDATE messages SET deleted = 1, body = '', attachments = NULL, embed = NULL, mentions = NULL, reply_to = NULL
+             WHERE id = ?1",
+            [id],
+        )?;
+        self.conn.execute("DELETE FROM reactions WHERE message_id = ?1", [id])?;
+        self.conn.execute("DELETE FROM pins WHERE message_id = ?1", [id])?;
+        Ok(files)
+    }
+
+    /// Deletes a message from this device for good. Returns its files.
+    pub fn delete_for_me(&self, id: &str) -> Result<Vec<String>> {
+        let files = self.message(id)?.map(|m| m.attachments.into_iter().map(|a| a.id).collect()).unwrap_or_default();
+        self.conn.execute("INSERT OR IGNORE INTO deleted_for_me (message_id) VALUES (?1)", [id])?;
+        self.conn.execute("DELETE FROM messages WHERE id = ?1", [id])?;
+        self.conn.execute("DELETE FROM reactions WHERE message_id = ?1", [id])?;
+        self.conn.execute("DELETE FROM pins WHERE message_id = ?1", [id])?;
+        self.conn.execute("DELETE FROM outbox WHERE message_id = ?1", [id])?;
+        Ok(files)
+    }
+
+    /// Of these files, the ones no message uses any more.
+    pub fn unused_files(&self, ids: Vec<String>) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for id in ids {
+            let used = self
+                .conn
+                .query_row("SELECT 1 FROM messages WHERE attachments LIKE ?1 LIMIT 1", [format!("%{id}%")], |_| Ok(()))
+                .optional()?
+                .is_some();
+            if !used && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
     /// Sets where reading got up to, even backwards (marking unread).
     pub fn set_read_up_to(&self, chat_id: &str, up_to: i64) -> Result<()> {
         self.conn.execute("UPDATE chats SET read_up_to = ?2 WHERE id = ?1", params![chat_id, up_to])?;
@@ -635,6 +691,7 @@ impl Store {
                 attachments, embed, forwarded, edited_at, author_device)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
              WHERE ?5 > COALESCE((SELECT cleared_up_to FROM chats WHERE id = ?2), 0)
+               AND NOT EXISTS (SELECT 1 FROM deleted_for_me WHERE message_id = ?1)
              ON CONFLICT(id) DO UPDATE SET status = ?6",
             message_params(m)?,
         )?;
@@ -1237,7 +1294,8 @@ impl Store {
             "INSERT OR IGNORE INTO messages (id, chat_id, author_id, body, sent_at, status, reply_to, mentions,
                 attachments, embed, forwarded, edited_at, author_device, queued)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1
-             WHERE ?5 > COALESCE((SELECT cleared_up_to FROM chats WHERE id = ?2), 0)",
+             WHERE ?5 > COALESCE((SELECT cleared_up_to FROM chats WHERE id = ?2), 0)
+               AND NOT EXISTS (SELECT 1 FROM deleted_for_me WHERE message_id = ?1)",
             message_params(m)?,
         )?;
         Ok(n == 1)
@@ -1437,6 +1495,7 @@ fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
         forwarded: r.get(10)?,
         edited_at: r.get(11)?,
         author_device: r.get(12)?,
+        deleted: r.get(13)?,
     })
 }
 

@@ -141,6 +141,13 @@ pub async fn mark_unread(core: CoreState<'_>, chat_id: String, message_id: Optio
     Ok(core.mark_unread(&chat_id, message_id.as_deref())?)
 }
 
+/// Deletes a message from your devices, or for everyone.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_message(core: CoreState<'_>, message_id: String, for_everyone: bool) -> R<()> {
+    Ok(core.delete_message(&message_id, for_everyone)?)
+}
+
 /// Mutes a chat until `until` (ms), or unmutes it (`None`).
 #[tauri::command]
 #[specta::specta]
