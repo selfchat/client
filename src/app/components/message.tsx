@@ -156,10 +156,10 @@ export function ChatMessage({
                   src={replyPerson?.avatar}
                   size="2xs"
                 />
-                <span className="shrink-0 font-medium hover:underline" style={{ color: replyPerson?.color }}>
+                <span className="shrink-0 font-medium text-muted hover:underline">
                   @{replyAuthor}
                 </span>
-                <span className="truncate group-hover/reply:text-fg">{m.replyTo.snippet}</span>
+                <span className="truncate text-fg/80 group-hover/reply:text-fg">{m.replyTo.snippet}</span>
               </>
             ) : (
               <span className="italic text-faint">Original message isn't on this device</span>
