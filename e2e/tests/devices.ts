@@ -8,8 +8,8 @@
  *   only ever use `dev-…` names, so an installed copy is never touched.
  * - WEBVIEW2_USER_DATA_FOLDER: its own web view, so each one gets its own
  *   debugging port.
- * - WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: the debugging port Playwright
- *   connects to.
+ * - SELFCHAT_DEBUG_PORT: the web view's debugging port, which Playwright
+ *   connects to (debug builds only).
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -47,7 +47,8 @@ async function start(name: string, info: TestInfo): Promise<Device> {
       ...process.env,
       SELFCHAT_PROFILE: `e2e-${name.toLowerCase()}-${RUN}`,
       WEBVIEW2_USER_DATA_FOLDER: dir,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      // Debug builds open the web view's debugging port on this.
+      SELFCHAT_DEBUG_PORT: String(port),
       RUST_LOG: "warn,selfchat_core=info,selfchat_app_lib=info",
       RUST_BACKTRACE: "1",
     },

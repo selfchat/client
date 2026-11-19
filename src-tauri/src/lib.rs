@@ -146,6 +146,30 @@ pub async fn ensure_network(app: &AppHandle) {
     tauri::async_runtime::spawn(async move { mailbox::sync(&app).await });
 }
 
+/// The main window, from tauri.conf.json. Debug builds started by the UI
+/// tests (`SELFCHAT_DEBUG_PORT`) also open the web view's debugging port
+/// for Playwright; on Windows the web view only takes it from the window.
+fn main_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .unwrap_or_default();
+    #[allow(unused_mut)]
+    let mut builder = tauri::WebviewWindowBuilder::from_config(app, &config)?;
+    #[cfg(all(debug_assertions, windows))]
+    if let Some(port) = std::env::var("SELFCHAT_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
+        // Keep the arguments the web view gets by default, and add the port.
+        builder = builder.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+        ));
+    }
+    builder.build()
+}
+
 /// Lets two copies run on one computer for testing:
 /// `SELFCHAT_PROFILE=bob pnpm dev` keeps a separate account and data.
 fn profile_suffix() -> String {
@@ -225,9 +249,8 @@ pub fn run() {
             app.manage(core);
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { ensure_network(&handle).await });
-            if let Some(window) = app.get_webview_window("main") {
-                tray::first_show(&window);
-            }
+            let window = main_window(app.handle())?;
+            tray::first_show(&window);
             Ok(())
         })
         .build(tauri::generate_context!())

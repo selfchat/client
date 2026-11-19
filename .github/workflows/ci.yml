@@ -71,7 +71,7 @@ jobs:
         run: |
           $env:SELFCHAT_PROFILE = "e2e-smoke"
           $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "smoke-webview"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9399"
+          $env:SELFCHAT_DEBUG_PORT = "9399"
           $env:RUST_LOG = "debug,hyper=info,iroh=info,rustls=info"
           $p = Start-Process ../target/debug/selfchat-app.exe -PassThru -RedirectStandardOutput smoke.out -RedirectStandardError smoke.err
           $ok = $false
