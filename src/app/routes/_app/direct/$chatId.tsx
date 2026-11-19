@@ -533,15 +533,25 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   );
 }
 
+/**
+ * Where the chat's history starts. The header already says it's end-to-end
+ * encrypted, so this only says who it's with, and while encryption is
+ * still being set up, when that happens.
+ */
 function ChatStart({ chat, name }: { chat: ChatSummary; name: string }) {
-  const who = chat.kind === "group" ? "the people in this group" : name;
   return (
-    <div className="mx-4 mb-4 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-volt-soft text-volt-text">
-        <Lock className="size-4" />
-      </span>
+    <div className="mx-4 mb-4 flex flex-col items-start gap-2 pt-2">
+      <ChatAvatar chat={chat} size="lg" />
       <p className="text-[13px] text-muted">
-        <span className="font-medium text-fg">End-to-end encrypted.</span> Only you and {who} can read these messages.
+        {chat.kind === "group" ? (
+          <>
+            This is the start of <span className="font-medium text-fg">{name}</span>.
+          </>
+        ) : (
+          <>
+            This is the start of your chat with <span className="font-medium text-fg">{name}</span>.
+          </>
+        )}
         {!chat.ready && " Encryption is set up the first time their device is online."}
       </p>
     </div>
