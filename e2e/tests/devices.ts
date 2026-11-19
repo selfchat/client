@@ -49,6 +49,7 @@ async function start(name: string, info: TestInfo): Promise<Device> {
       WEBVIEW2_USER_DATA_FOLDER: dir,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
       RUST_LOG: "warn,selfchat_core=info,selfchat_app_lib=info",
+      RUST_BACKTRACE: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -56,12 +57,17 @@ async function start(name: string, info: TestInfo): Promise<Device> {
   child.stdout?.pipe(out);
   child.stderr?.pipe(out);
 
-  let browser: Browser | undefined;
-  for (let i = 0; i < 120 && !browser; i++) {
-    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => undefined);
-    if (!browser) await new Promise((r) => setTimeout(r, 1000));
+  let exited: string | null = null;
+  child.on("exit", (code, signal) => (exited = `exited with ${code ?? signal}`));
+  child.on("error", (e) => (exited = `couldn't start: ${e.message}`));
+  // Wait for the web view's debugging port, then connect.
+  let up = false;
+  for (let i = 0; i < 120 && !up && !exited; i++) {
+    up = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
+    if (!up) await new Promise((r) => setTimeout(r, 1000));
   }
-  if (!browser) throw new Error(`${name}'s window never opened (see ${log})`);
+  if (!up) throw new Error(`${name}'s window never opened: the app ${exited ?? "kept running but its web view had no debugging port"} (see ${log})`);
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   let page: Page | undefined;
   for (let i = 0; i < 60 && !page; i++) {
     page = browser.contexts()[0]?.pages()[0];
