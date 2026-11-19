@@ -173,6 +173,18 @@ pub struct Message {
     /// When the author last changed it.
     pub edited_at: Option<i64>,
     pub reactions: Vec<ReactionInfo>,
+    /// Pinned in its chat.
+    pub pinned: bool,
+}
+
+/// A pinned message, with who pinned it and when.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedMessage {
+    pub message: Message,
+    pub pinned_by: String,
+    pub pinned_at: i64,
 }
 
 /// The message a reply points to, as shown above the reply.

@@ -20,6 +20,9 @@ pub(crate) struct BackupData {
     pub contacts: Vec<ContactRow>,
     pub chats: Vec<ChatRow>,
     pub messages: Vec<MessageRow>,
+    /// Pinned messages: (chat, message, pinned by, when).
+    #[serde(default)]
+    pub pins: Vec<(String, String, String, i64)>,
 }
 
 impl BackupData {
@@ -30,6 +33,7 @@ impl BackupData {
             contacts: store.contacts()?,
             chats: store.chats()?,
             messages: store.all_messages()?,
+            pins: store.all_pins()?,
         })
     }
 
@@ -48,6 +52,9 @@ impl BackupData {
             }
             for m in &self.messages {
                 s.put_message(m)?;
+            }
+            for (chat, message, by, at) in &self.pins {
+                s.set_pin(chat, message, by, true, *at)?;
             }
             Ok(())
         })

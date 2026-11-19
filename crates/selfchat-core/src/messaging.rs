@@ -968,6 +968,11 @@ impl Core {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }
+            AppMessage::Pin { id, on } => {
+                if self.apply_pin(s, chat_id, &sender.identity, &id, on)? {
+                    events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+                }
+            }
             AppMessage::Embed { id, embed } => {
                 if self.apply_embed(s, chat_id, &sender.identity, &id, embed)? {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });

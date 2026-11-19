@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, ShieldCheck, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { CornerUpLeft, Crown, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, fade, popDown, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
@@ -16,6 +16,8 @@ import {
   useChats,
   useMarkRead,
   useMessages,
+  usePinMessage,
+  usePinned,
   useProfile,
   useRemoveFromGroup,
   useRenameGroup,
@@ -133,13 +135,8 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     if (last) setEditing(last.id);
   };
 
-  const jump = (id: string) => {
-    const el = document.getElementById(`msg-${id}`);
-    if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    el.classList.add("bg-volt-soft");
-    setTimeout(() => el.classList.remove("bg-volt-soft"), 1200);
-  };
+  const jump = jumpTo;
+  const pin = usePinMessage(chat.id);
 
   // Reading a chat clears its unread count and tells the others.
   useEffect(() => {
@@ -215,6 +212,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             }}
             onForward={setForwarding}
             onJump={jump}
+            onPin={chat.rights.editGroup ? (id, on) => pin.mutate({ id, on }) : undefined}
           />
         )}
       </div>
@@ -358,6 +356,7 @@ function MessageList({
   onReply,
   onForward,
   onJump,
+  onPin,
 }: {
   messages: Message[];
   me: string;
@@ -367,6 +366,8 @@ function MessageList({
   onReply: (m: Message) => void;
   onForward: (m: Message) => void;
   onJump: (id: string) => void;
+  /** Missing when you may not pin here. */
+  onPin?: (id: string, on: boolean) => void;
 }) {
   // Messages already here when the chat opened stay still; new ones slide in.
   const shown = useRef<{ chat: string; ids: Set<string> } | null>(null);
@@ -405,6 +406,7 @@ function MessageList({
               onReply={() => onReply(m)}
               onForward={() => onForward(m)}
               onJump={onJump}
+              onPin={onPin && ((on) => onPin(m.id, on))}
               fresh={!initial.has(m.id) && (!m.mine || m.id.startsWith("local-"))}
             />
           </Fragment>
@@ -425,7 +427,7 @@ function PersonInspector({ contact }: { contact: Contact }) {
       </div>
       <div className="flex-1 overflow-y-auto">
         <SafetyCode contact={contact} />
-        <InspectorSection icon={<Pin />} title="Pinned" empty="Nothing pinned yet" />
+        <PinnedSection chatId={useInspectedChat(contact)} />
         <FilesSection chatId={useInspectedChat(contact)} />
       </div>
     </Pane>
@@ -543,11 +545,11 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
             <p className="px-2 pt-2 text-[12px] text-faint">
               {can.addPeople || can.removePeople || can.editGroup
                 ? `${ownerName === "the owner" ? "The owner" : ownerName[0]!.toUpperCase() + ownerName.slice(1)} lets you ${describe(can)}.`
-                : `Only ${ownerName} and people they allow can add or remove people and rename the group.`}
+                : `Only ${ownerName} and people they allow can add or remove people, rename the group and pin messages.`}
             </p>
           )}
         </section>
-        <InspectorSection icon={<Pin />} title="Pinned" empty="Nothing pinned yet" />
+        <PinnedSection chatId={chat.id} />
         <FilesSection chatId={chat.id} />
       </div>
     </Pane>
@@ -555,7 +557,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
 }
 
 function describe(r: { addPeople: boolean; removePeople: boolean; editGroup: boolean }) {
-  const parts = [r.addPeople && "add people", r.removePeople && "remove people", r.editGroup && "rename the group"].filter(Boolean) as string[];
+  const parts = [r.addPeople && "add people", r.removePeople && "remove people", r.editGroup && "rename the group and pin messages"].filter(Boolean) as string[];
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? "");
 }
 
@@ -625,7 +627,7 @@ function PermissionsButton({ chat, identity, name }: { chat: ChatSummary; identi
               [
                 ["addPeople", "Add people", UserPlus],
                 ["removePeople", "Remove people", UserMinus],
-                ["editGroup", "Rename the group", Pencil],
+                ["editGroup", "Rename the group and pin messages", Pencil],
               ] as const
             ).map(([k, label, Icon]) => (
               <label key={k} className="flex items-center gap-2.5 rounded-lg px-1 py-1.5">
@@ -688,13 +690,74 @@ function FilesSection({ chatId }: { chatId: string }) {
   );
 }
 
-function InspectorSection({ icon, title, empty }: { icon: React.ReactNode; title: string; empty: string }) {
+/** Scrolls to a message and flashes it. */
+function jumpTo(id: string) {
+  const el = document.getElementById(`msg-${id}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.add("bg-volt-soft");
+  setTimeout(() => el.classList.remove("bg-volt-soft"), 1200);
+}
+
+/** Pinned messages; click one to see it in the chat. */
+function PinnedSection({ chatId }: { chatId: string }) {
+  const pinned = usePinned(chatId).data ?? [];
+  const chat = useChats().data?.find((c) => c.id === chatId);
+  const profile = useProfile();
+  const pin = usePinMessage(chatId);
+  const canPin = chat?.rights.editGroup ?? false;
+  const person = (id: string): Person =>
+    id === profile?.identityId ? profile : (chat?.members.find((m) => m.identityId === id) ?? { name: "Someone", color: "#8a8f98", avatar: null });
   return (
     <section className="border-b border-line px-5 py-4">
       <h4 className="flex items-center gap-1.5 text-[13px] font-medium [&_svg]:size-4 [&_svg]:text-faint">
-        {icon} {title}
+        <Pin /> Pinned
+        {pinned.length > 0 && <span className="text-[12px] font-normal text-faint">{pinned.length}</span>}
       </h4>
-      <p className="mt-1.5 text-[12.5px] text-faint">{empty}</p>
+      {pinned.length === 0 ? (
+        <p className="mt-1.5 text-[12.5px] text-faint">
+          {canPin ? "Pin a message from its menu to keep it here." : "Nothing pinned yet"}
+        </p>
+      ) : (
+        <ul className="mt-2 flex flex-col gap-1.5">
+          <AnimatePresence initial={false}>
+            {pinned.map(({ message: m, pinnedBy, pinnedAt }) => {
+              const author = person(m.authorId);
+              const text = m.body.trim() || m.attachments[0]?.name || "A message";
+              return (
+                <motion.li key={m.id} layout {...collapse} className="group/pin relative">
+                  <button
+                    type="button"
+                    onClick={() => jumpTo(m.id)}
+                    data-tooltip={`Pinned by ${pinnedBy === profile?.identityId ? "you" : person(pinnedBy).name}, ${longDate(pinnedAt)}`}
+                    className="flex w-full gap-2.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong"
+                  >
+                    <Avatar name={author.name} color={author.color} src={author.avatar} size="xs" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-1.5 pr-5">
+                        <span className="truncate text-[12.5px] font-medium text-fg">{author.name}</span>
+                        <span className="shrink-0 text-[11px] text-faint">{dayLabel(m.sentAt)}</span>
+                      </span>
+                      <span className="line-clamp-2 text-[12.5px] break-words text-muted">{text}</span>
+                    </span>
+                  </button>
+                  {canPin && (
+                    <button
+                      type="button"
+                      aria-label="Unpin"
+                      data-tooltip="Unpin"
+                      onClick={() => pin.mutate({ id: m.id, on: false })}
+                      className="absolute top-1.5 right-1.5 hidden size-6 items-center justify-center rounded-md text-faint group-hover/pin:flex hover:bg-hover hover:text-fg"
+                    >
+                      <PinOff className="size-3.5" />
+                    </button>
+                  )}
+                </motion.li>
+              );
+            })}
+          </AnimatePresence>
+        </ul>
+      )}
     </section>
   );
 }

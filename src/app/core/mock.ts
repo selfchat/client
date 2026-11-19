@@ -26,6 +26,8 @@ interface Db {
   contacts: Contact[];
   chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean }[];
   messages: Message[];
+  /** Who pinned which message, and when. */
+  pins?: Record<string, { by: string; at: number }>;
 }
 
 const defaultSettings: Settings = {
@@ -149,6 +151,7 @@ function seed() {
       forwarded: false,
       editedAt: null,
       reactions: [],
+      pinned: false,
       sentAt: t + i * 1000 * 60 * 3,
       status: "read",
     }),
@@ -268,6 +271,7 @@ export const mockApi: CoreApi = {
       forwarded: false,
       editedAt: null,
       reactions: [],
+      pinned: false,
     };
     db.messages.push(msg);
     persist();
@@ -344,6 +348,22 @@ export const mockApi: CoreApi = {
     }
     m.reactions = m.reactions.filter((x) => x.count > 0);
     persist();
+  },
+  async pinMessage(id, on) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) return;
+    db.pins ??= {};
+    if (on) db.pins[id] ??= { by: me(), at: Date.now() };
+    else delete db.pins[id];
+    m.pinned = on;
+    persist();
+  },
+  async pinnedMessages(chatId) {
+    const pins = db.pins ?? {};
+    return db.messages
+      .filter((m) => m.chatId === chatId && pins[m.id])
+      .map((m) => ({ message: { ...m, pinned: true }, pinnedBy: pins[m.id]!.by, pinnedAt: pins[m.id]!.at }))
+      .sort((a, b) => b.pinnedAt - a.pinnedAt);
   },
   async forwardMessage(id, to) {
     const m = db.messages.find((x) => x.id === id);

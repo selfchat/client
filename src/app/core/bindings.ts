@@ -340,6 +340,28 @@ async react(messageId: string, emoji: string, on: boolean) : Promise<Result<null
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Pins (`on`) or unpins a message for everyone in the chat.
+ */
+async pinMessage(messageId: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pin_message", { messageId, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A chat's pinned messages, newest pin first.
+ */
+async pinnedMessages(chatId: string) : Promise<Result<PinnedMessage[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pinned_messages", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async forwardMessage(messageId: string, toChat: string) : Promise<Result<Message, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("forward_message", { messageId, toChat }) };
@@ -692,7 +714,11 @@ mentions: string[]; attachments: AttachmentInfo[]; embed: EmbedInfo | null; forw
 /**
  * When the author last changed it.
  */
-editedAt: number | null; reactions: ReactionInfo[] }
+editedAt: number | null; reactions: ReactionInfo[]; 
+/**
+ * Pinned in its chat.
+ */
+pinned: boolean }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's personal node.
@@ -758,6 +784,10 @@ lastSeen: number | null;
  * Reached in the last few minutes.
  */
 online: boolean }
+/**
+ * A pinned message, with who pinned it and when.
+ */
+export type PinnedMessage = { message: Message; pinnedBy: string; pinnedAt: number }
 /**
  * What you see next to a friend's name.
  */

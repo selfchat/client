@@ -1,5 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type {
+  PinnedMessage,
   AppState,
   ChatSummary,
   CheckItem,
@@ -26,6 +27,7 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  PinnedMessage,
   AppState,
   ChatSummary,
   CheckItem,
@@ -83,6 +85,10 @@ export interface CoreApi {
   editMessage(messageId: string, body: string, mentions: string[]): Promise<Message>;
   /** Adds (on) or removes your reaction. */
   react(messageId: string, emoji: string, on: boolean): Promise<void>;
+  /** Pins (`on`) or unpins a message for everyone in the chat. */
+  pinMessage(messageId: string, on: boolean): Promise<void>;
+  /** A chat's pinned messages, newest pin first. */
+  pinnedMessages(chatId: string): Promise<PinnedMessage[]>;
   forwardMessage(messageId: string, toChat: string): Promise<Message>;
   /** A preview of a link, fetched by this device. Null if there's nothing to show. */
   linkPreview(url: string): Promise<LinkPreview | null>;

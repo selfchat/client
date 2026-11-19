@@ -32,6 +32,10 @@ export const tauriApi: CoreApi = {
   listMessages: (chatId, before, limit) => un(commands.listMessages(chatId, before, limit)),
   sendMessage: (chatId, body, options) => un(commands.sendMessage(chatId, body, options ?? { replyTo: null, mentions: [], files: [] })),
   editMessage: (id, body, mentions) => un(commands.editMessage(id, body, mentions)),
+  pinMessage: async (id, on) => {
+    await un(commands.pinMessage(id, on));
+  },
+  pinnedMessages: (chatId) => un(commands.pinnedMessages(chatId)),
   react: async (id, emoji, on) => {
     await un(commands.react(id, emoji, on));
   },

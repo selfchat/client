@@ -64,6 +64,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_avatar,
             edit_message,
             react,
+            pin_message,
+            pinned_messages,
             forward_message,
             link_preview,
             set_embed,

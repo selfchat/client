@@ -5,7 +5,7 @@ use selfchat_core::net::{LinkListener, LinkState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
     AppState, ChatSummary, CheckItem, Contact, Core, DeviceInfo, FriendLinks, Message, NetworkStatus, NewAccount,
-    EmbedInfo, GroupGrant, PersonalNode, Profile, SendOptions, Settings, UserStatus,
+    EmbedInfo, GroupGrant, PersonalNode, PinnedMessage, Profile, SendOptions, Settings, UserStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -387,6 +387,20 @@ pub async fn edit_message(core: CoreState<'_>, message_id: String, body: String,
 #[specta::specta]
 pub async fn react(core: CoreState<'_>, message_id: String, emoji: String, on: bool) -> R<()> {
     Ok(core.react(&message_id, &emoji, on)?)
+}
+
+/// Pins (`on`) or unpins a message for everyone in the chat.
+#[tauri::command]
+#[specta::specta]
+pub async fn pin_message(core: CoreState<'_>, message_id: String, on: bool) -> R<()> {
+    Ok(core.pin(&message_id, on)?)
+}
+
+/// A chat's pinned messages, newest pin first.
+#[tauri::command]
+#[specta::specta]
+pub async fn pinned_messages(core: CoreState<'_>, chat_id: String) -> R<Vec<PinnedMessage>> {
+    Ok(core.pinned(&chat_id)?)
 }
 
 #[tauri::command]

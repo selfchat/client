@@ -1038,7 +1038,8 @@ mod tests {
         let acct = a.create_account("Alice", "#c8f542").unwrap();
         b.create_account("Bob", "#42d6f5").unwrap();
         let chat = a.add_friend(&b.friend_link().unwrap().full).unwrap();
-        a.send_message(&chat.id, "remember me").unwrap();
+        let kept = a.send_message(&chat.id, "remember me").unwrap();
+        a.pin(&kept.id, true).unwrap();
         let file = dir.path().join("my.selfchat-backup");
         a.export_backup(&file).unwrap();
 
@@ -1061,6 +1062,8 @@ mod tests {
         let msgs = restored.messages(&chat.id, None, 10).unwrap();
         assert_eq!(msgs[0].body, "remember me");
         assert!(msgs[0].mine);
+        assert!(msgs[0].pinned);
+        assert_eq!(restored.pinned(&chat.id).unwrap().len(), 1);
     }
 
     #[test]

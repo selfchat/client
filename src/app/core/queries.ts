@@ -31,6 +31,23 @@ export function useMessages(chatId: string) {
   return useQuery({ queryKey: qk.messages(chatId), queryFn: () => api.listMessages(chatId, null, 200) });
 }
 
+/** A chat's pinned messages, newest pin first. */
+export function usePinned(chatId: string) {
+  return useQuery({ queryKey: ["pinned", chatId], queryFn: () => api.pinnedMessages(chatId) });
+}
+
+/** Pins or unpins a message, and refreshes the chat. */
+export function usePinMessage(chatId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => api.pinMessage(id, on),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["pinned", chatId] });
+      void qc.invalidateQueries({ queryKey: qk.messages(chatId) });
+    },
+  });
+}
+
 export function useFriendLink() {
   return useQuery({ queryKey: qk.friendLink, queryFn: () => api.friendLink(), staleTime: 60_000 });
 }
@@ -82,6 +99,7 @@ export function useSendMessage(chatId: string) {
         forwarded: false,
         editedAt: null,
         reactions: [],
+        pinned: false,
       };
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => [...(old ?? []), temp]);
       return { tempId: temp.id };
@@ -174,6 +192,7 @@ export function useCoreEvents() {
       api.onEvent((e) => {
         if (e.kind === "messages") {
           void qc.invalidateQueries({ queryKey: qk.messages(e.chatId) });
+          void qc.invalidateQueries({ queryKey: ["pinned", e.chatId] });
           void qc.invalidateQueries({ queryKey: qk.chats });
         } else if (e.kind === "chats") {
           void qc.invalidateQueries({ queryKey: qk.chats });

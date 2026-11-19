@@ -14,7 +14,7 @@ use selfchat_proto::dm::{self, AppMessage, Attachment};
 
 use crate::store::MessageRow;
 use crate::{
-    now_ms, AttachmentInfo, Core, CoreEvent, EmbedInfo, Error, Message, MessageStatus,
+    now_ms, AttachmentInfo, Core, CoreEvent, EmbedInfo, Error, Message, MessageStatus, PinnedMessage,
     ReactionInfo, ReplyPreview, Result, SendOptions, Session, MAX_MESSAGE_CHARS,
 };
 
@@ -22,6 +22,8 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 const MAX_FILES: usize = 10;
 const MAX_MENTIONS: usize = 50;
 const MAX_EMOJI_CHARS: usize = 16;
+/// Most pinned messages in one chat.
+pub const MAX_PINS: usize = 50;
 
 fn clean_file_name(name: &str) -> String {
     let n: String = name
@@ -233,6 +235,38 @@ impl Core {
         Ok(())
     }
 
+    /// Pins (`on`) or unpins a message for everyone in its chat. In a group
+    /// with an owner, you need the right to edit the group.
+    pub fn pin(&self, message_id: &str, on: bool) -> Result<()> {
+        self.with(|s| {
+            let chat_id = s.store.message_chat(message_id)?.ok_or(Error::UnknownChat)?;
+            self.require(s, &chat_id, |r| r.edit_group, "Only people who may edit this group can pin messages.")?;
+            if on && !s.store.is_pinned(message_id)? && s.store.pins(&chat_id)?.len() >= MAX_PINS {
+                return Err(Error::Protocol(format!("A chat can have up to {MAX_PINS} pinned messages. Unpin one first.")));
+            }
+            s.store.set_pin(&chat_id, message_id, &s.me(), on, now_ms())?;
+            self.send_app(s, &chat_id, &AppMessage::Pin { id: message_id.to_owned(), on }, None)?;
+            self.emit(CoreEvent::Messages { chat_id });
+            Ok(())
+        })?;
+        self.wake();
+        Ok(())
+    }
+
+    /// A chat's pinned messages, newest pin first.
+    pub fn pinned(&self, chat_id: &str) -> Result<Vec<PinnedMessage>> {
+        self.with(|s| {
+            let mut out = Vec::new();
+            for (id, by, at) in s.store.pins(chat_id)? {
+                let Some(row) = s.store.message(&id)? else { continue };
+                if let Some(message) = self.enrich(s, vec![row])?.pop() {
+                    out.push(PinnedMessage { message, pinned_by: by, pinned_at: at });
+                }
+            }
+            Ok(out)
+        })
+    }
+
     /// Adds a link preview to one of your messages and sends it on.
     pub fn set_embed(&self, message_id: &str, embed: EmbedInfo) -> Result<()> {
         let embed = clean_embed(embed.into());
@@ -311,6 +345,17 @@ impl Core {
         Ok(true)
     }
 
+    pub(crate) fn apply_pin(&self, s: &Session, chat_id: &str, who: &str, id: &str, on: bool) -> Result<bool> {
+        if s.store.message_chat(id)?.as_deref() != Some(chat_id) || !crate::groups::rights(s, chat_id, who)?.edit_group {
+            return Ok(false);
+        }
+        if on && !s.store.is_pinned(id)? && s.store.pins(chat_id)?.len() >= MAX_PINS {
+            return Ok(false);
+        }
+        s.store.set_pin(chat_id, id, who, on, now_ms())?;
+        Ok(true)
+    }
+
     pub(crate) fn apply_embed(&self, s: &Session, chat_id: &str, author: &str, id: &str, embed: dm::Embed) -> Result<bool> {
         let embed = clean_embed(embed);
         if !valid_embed(&embed) {
@@ -382,6 +427,7 @@ impl Core {
                 m.reply_to = reply;
                 m.attachments = attachments;
                 m.reactions = grouped;
+                m.pinned = s.store.is_pinned(&m.id)?;
                 Ok(m)
             })
             .collect()

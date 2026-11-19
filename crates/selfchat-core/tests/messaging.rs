@@ -264,16 +264,16 @@ async fn replies_reactions_edits_files_and_forwards() {
     let id = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
     let first = alice.core.send_message(&id, "first").unwrap();
     eventually("Bob gets it", || bob.bodies(&id).len() == 1).await;
-    let thando_id = bob.core.state().unwrap().profile.unwrap().identity_id;
-    let adam_id = alice.core.state().unwrap().profile.unwrap().identity_id;
+    let bob_id = bob.core.state().unwrap().profile.unwrap().identity_id;
+    let alice_id = alice.core.state().unwrap().profile.unwrap().identity_id;
 
     // A reply with a mention.
-    let opts = SendOptions { reply_to: Some(first.id.clone()), mentions: vec![adam_id.clone()], ..Default::default() };
+    let opts = SendOptions { reply_to: Some(first.id.clone()), mentions: vec![alice_id.clone()], ..Default::default() };
     let reply = bob.core.send_message_with(&id, "@Alice yes", opts).unwrap();
     eventually("Alice gets the reply", || alice.bodies(&id).len() == 2).await;
     let got = alice.core.messages(&id, None, 10).unwrap().into_iter().find(|m| m.id == reply.id).unwrap();
     assert_eq!(got.reply_to.as_ref().unwrap().snippet, "first");
-    assert_eq!(got.mentions, vec![adam_id.clone()]);
+    assert_eq!(got.mentions, vec![alice_id.clone()]);
 
     // Reactions both ways.
     alice.core.react(&reply.id, "😂", true).unwrap();
@@ -286,7 +286,7 @@ async fn replies_reactions_edits_files_and_forwards() {
 
     // An edit shows as edited; only the author can edit.
     assert!(alice.core.edit_message(&reply.id, "hacked", vec![]).is_err());
-    bob.core.edit_message(&reply.id, "@Alice yes!", vec![adam_id.clone()]).unwrap();
+    bob.core.edit_message(&reply.id, "@Alice yes!", vec![alice_id.clone()]).unwrap();
     eventually("Alice sees the edit", || {
         alice.core.messages(&id, None, 10).unwrap().iter().any(|m| m.id == reply.id && m.body == "@Alice yes!" && m.edited_at.is_some())
     })
@@ -310,7 +310,7 @@ async fn replies_reactions_edits_files_and_forwards() {
     assert_eq!(bytes, content);
 
     // Forwarding to a group keeps the file.
-    let group = bob.core.create_group_chat("Pals", std::slice::from_ref(&adam_id)).unwrap().id;
+    let group = bob.core.create_group_chat("Pals", std::slice::from_ref(&alice_id)).unwrap().id;
     let fwd = bob.core.forward_message(&sent.id, &group).unwrap();
     assert!(fwd.forwarded && fwd.attachments[0].id == att);
 
@@ -331,7 +331,7 @@ async fn replies_reactions_edits_files_and_forwards() {
         bob.core.messages(&id, None, 20).unwrap().iter().any(|m| m.id == link.id && m.embed.as_ref().is_some_and(|e| e.title.as_deref() == Some("Example")))
     })
     .await;
-    let _ = thando_id;
+    let _ = bob_id;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -346,11 +346,11 @@ async fn new_friends_show_checking_then_their_status() {
     alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap();
     alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
     let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
-    let (thando_id, lindi_id) = (id(&bob), id(&carol));
+    let (bob_id, carol_id) = (id(&bob), id(&carol));
     let presence = |who: &str| alice.core.contacts().unwrap().into_iter().find(|c| c.identity_id == who).unwrap().presence;
-    assert_eq!(presence(&thando_id), Presence::Checking);
-    eventually("an unreachable friend shows Offline", || presence(&thando_id) == Presence::Offline).await;
-    eventually("a reachable friend shows Online", || presence(&lindi_id) == Presence::Online).await;
+    assert_eq!(presence(&bob_id), Presence::Checking);
+    eventually("an unreachable friend shows Offline", || presence(&bob_id) == Presence::Offline).await;
+    eventually("a reachable friend shows Online", || presence(&carol_id) == Presence::Online).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -364,37 +364,76 @@ async fn group_owner_and_permissions() {
         d.go_online(&lookup).await;
     }
     let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
-    let (adam_id, thando_id, lindi_id) = (id(&alice), id(&bob), id(&carol));
+    let (alice_id, bob_id, carol_id) = (id(&alice), id(&bob), id(&carol));
     alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap();
     alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
     bob.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
-    let group = alice.core.create_group_chat("Pals", &[thando_id.clone(), lindi_id.clone()]).unwrap().id;
+    let group = alice.core.create_group_chat("Pals", &[bob_id.clone(), carol_id.clone()]).unwrap().id;
     alice.core.send_message(&group, "hi all").unwrap();
     let chat = |d: &Device| d.chat(&group);
     eventually("everyone is in the group", || chat(&bob).is_some_and(|c| c.ready) && chat(&carol).is_some_and(|c| c.ready)).await;
 
     // The owner may do everything; others may only talk.
     let a = chat(&alice).unwrap();
-    assert_eq!(a.owner.as_deref(), Some(adam_id.as_str()));
+    assert_eq!(a.owner.as_deref(), Some(alice_id.as_str()));
     assert!(a.rights.manage && a.rights.add_people);
     let t = chat(&bob).unwrap();
-    assert_eq!(t.owner.as_deref(), Some(adam_id.as_str()));
+    assert_eq!(t.owner.as_deref(), Some(alice_id.as_str()));
     assert!(!t.rights.add_people && !t.rights.remove_people && !t.rights.edit_group && !t.rights.manage);
     assert!(bob.core.rename_group(&group, "Mine now").is_err());
-    assert!(bob.core.remove_from_group(&group, &lindi_id).is_err());
-    assert!(bob.core.set_group_grant(&group, GroupGrant { identity: lindi_id.clone(), add_people: true, remove_people: true, edit_group: true }).is_err());
+    assert!(bob.core.remove_from_group(&group, &carol_id).is_err());
+    assert!(bob.core.set_group_grant(&group, GroupGrant { identity: carol_id.clone(), add_people: true, remove_people: true, edit_group: true }).is_err());
 
     // The owner lets Bob rename the group; everyone sees it.
     alice.core
-        .set_group_grant(&group, GroupGrant { identity: thando_id.clone(), add_people: false, remove_people: false, edit_group: true })
+        .set_group_grant(&group, GroupGrant { identity: bob_id.clone(), add_people: false, remove_people: false, edit_group: true })
         .unwrap();
     eventually("Bob may now rename", || chat(&bob).is_some_and(|c| c.rights.edit_group && !c.rights.add_people)).await;
-    eventually("Carol knows too", || chat(&carol).is_some_and(|c| c.grants.iter().any(|g| g.identity == thando_id && g.edit_group))).await;
+    eventually("Carol knows too", || chat(&carol).is_some_and(|c| c.grants.iter().any(|g| g.identity == bob_id && g.edit_group))).await;
     bob.core.rename_group(&group, "Best pals").unwrap();
     eventually("the rename reaches the others", || {
         chat(&alice).is_some_and(|c| c.title == "Best pals") && chat(&carol).is_some_and(|c| c.title == "Best pals")
     })
     .await;
     // The owner can't be removed.
-    assert!(alice.core.remove_from_group(&group, &adam_id).is_err());
+    assert!(alice.core.remove_from_group(&group, &alice_id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pins_reach_everyone_and_follow_group_rights() {
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    let mut carol = Device::new("Carol");
+    for d in [&mut alice, &mut bob, &mut carol] {
+        d.go_online(&lookup).await;
+    }
+    let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
+    let (alice_id, bob_id, carol_id) = (id(&alice), id(&bob), id(&carol));
+    let pins = |d: &Device, chat: &str| d.core.pinned(chat).unwrap().into_iter().map(|p| p.message.body).collect::<Vec<_>>();
+
+    // In a direct chat, either of you pins and unpins.
+    let dm = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    let note = alice.core.send_message(&dm, "the address is 12 Main St").unwrap();
+    eventually("Bob gets it", || bob.bodies(&dm).len() == 1).await;
+    bob.core.pin(&note.id, true).unwrap();
+    eventually("Alice sees Bob's pin", || pins(&alice, &dm) == ["the address is 12 Main St"]).await;
+    let pinned = alice.core.pinned(&dm).unwrap().remove(0);
+    assert_eq!(pinned.pinned_by, bob_id);
+    assert!(pinned.message.pinned);
+    alice.core.pin(&note.id, false).unwrap();
+    eventually("Bob sees it unpinned", || pins(&bob, &dm).is_empty()).await;
+
+    // In a group with an owner, only people who may edit the group pin.
+    alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
+    let group = alice.core.create_group_chat("Trip", &[bob_id.clone(), carol_id.clone()]).unwrap().id;
+    let plan = alice.core.send_message(&group, "flights on Friday").unwrap();
+    eventually("everyone has the plan", || bob.bodies(&group).len() == 1 && carol.bodies(&group).len() == 1).await;
+    assert!(carol.core.pin(&plan.id, true).is_err());
+    alice.core.pin(&plan.id, true).unwrap();
+    eventually("the owner's pin reaches everyone", || {
+        pins(&bob, &group) == ["flights on Friday"] && pins(&carol, &group) == ["flights on Friday"]
+    })
+    .await;
+    assert_eq!(carol.core.pinned(&group).unwrap()[0].pinned_by, alice_id);
 }

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -164,6 +164,17 @@ CREATE TABLE cleared_blobs (blob_id TEXT PRIMARY KEY);
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#;
 
+/// Pinned messages.
+const MIGRATION_9: &str = r#"
+CREATE TABLE pins (
+    message_id  TEXT PRIMARY KEY,
+    chat_id     TEXT NOT NULL,
+    pinned_by   TEXT NOT NULL,
+    at          INTEGER NOT NULL
+);
+CREATE INDEX pins_by_chat ON pins (chat_id, at);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device";
@@ -265,6 +276,7 @@ impl MessageRow {
             forwarded: self.forwarded,
             edited_at: self.edited_at,
             reactions: Vec::new(),
+            pinned: false,
         }
     }
 }
@@ -320,6 +332,9 @@ impl Store {
         }
         if version < 8 {
             self.conn.execute_batch(MIGRATION_8)?;
+        }
+        if version < 9 {
+            self.conn.execute_batch(MIGRATION_9)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -613,6 +628,39 @@ impl Store {
             )?;
         }
         Ok(())
+    }
+
+    // Pins ------------------------------------------------------------------------
+
+    pub fn set_pin(&self, chat_id: &str, message_id: &str, by: &str, on: bool, now: i64) -> Result<()> {
+        if on {
+            self.conn.execute(
+                "INSERT INTO pins (message_id, chat_id, pinned_by, at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(message_id) DO NOTHING",
+                params![message_id, chat_id, by, now],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM pins WHERE message_id = ?1", [message_id])?;
+        }
+        Ok(())
+    }
+
+    /// (message id, pinned by, when) in a chat, newest first.
+    pub fn pins(&self, chat_id: &str) -> Result<Vec<(String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT message_id, pinned_by, at FROM pins WHERE chat_id = ?1 ORDER BY at DESC")?;
+        let rows = stmt.query_map([chat_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Every pin: (chat, message, pinned by, when).
+    pub fn all_pins(&self) -> Result<Vec<(String, String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT chat_id, message_id, pinned_by, at FROM pins")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn is_pinned(&self, message_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT 1 FROM pins WHERE message_id = ?1", [message_id], |_| Ok(())).optional()?.is_some())
     }
 
     /// (identity, emoji) for a message, oldest first.

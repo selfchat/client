@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, SmilePlus } from "lucide-react";
+import { Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, SmilePlus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
@@ -97,6 +97,7 @@ export function ChatMessage({
   onReply,
   onForward,
   onJump,
+  onPin,
   fresh,
 }: {
   m: Message;
@@ -110,6 +111,8 @@ export function ChatMessage({
   onReply: () => void;
   onForward: () => void;
   onJump: (id: string) => void;
+  /** Pins or unpins; missing when you may not pin here. */
+  onPin?: (on: boolean) => void;
   /** Arrived while the chat was open: slides in. */
   fresh?: boolean;
 }) {
@@ -179,6 +182,11 @@ export function ChatMessage({
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
               {clockTime(m.sentAt)}
             </span>
+            {m.pinned && (
+              <span className="flex items-center gap-0.5 self-center text-[11px] text-faint" data-tooltip="Pinned in this chat">
+                <Pin className="size-3" /> Pinned
+              </span>
+            )}
           </div>
         )}
         {m.forwarded && (
@@ -306,6 +314,10 @@ export function ChatMessage({
                   m.mine && m.body !== undefined && { label: "Edit", icon: <Pencil />, run: () => onEdit(true) },
                   { label: "Reply", icon: <CornerUpLeft />, run: onReply },
                   { label: "Forward", icon: <Forward />, run: onForward },
+                  onPin &&
+                    (m.pinned
+                      ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }
+                      : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
                   m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
                 ]}
               />
