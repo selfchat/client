@@ -22,6 +22,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const APP = process.env.SELFCHAT_APP ?? path.join(root, "target", "debug", process.platform === "win32" ? "selfchat-app.exe" : "selfchat-app");
 const RUN = Date.now().toString(36);
 let nextPort = 9300 + Math.floor(Math.random() * 200);
+/** Every device started gets its own profile, so each test starts with fresh accounts. */
+let started = 0;
 
 export interface Device {
   name: string;
@@ -45,7 +47,7 @@ async function start(name: string, info: TestInfo): Promise<Device> {
     cwd: path.join(root, "src-tauri"),
     env: {
       ...process.env,
-      SELFCHAT_PROFILE: `e2e-${name.toLowerCase()}-${RUN}`,
+      SELFCHAT_PROFILE: `e2e-${name.toLowerCase()}-${RUN}-${++started}`,
       WEBVIEW2_USER_DATA_FOLDER: dir,
       // Debug builds open the web view's debugging port on this.
       SELFCHAT_DEBUG_PORT: String(port),
