@@ -4,6 +4,7 @@
  * nothing here is encrypted: it is for designing screens, not for chatting.
  */
 import type {
+  MailboxOfferInfo,
   AppState,
   ChatSummary,
   CheckItem,
@@ -77,6 +78,11 @@ function load(): Db {
 }
 
 let db = load();
+// Open the preview with ?demo to start signed in, with sample chats.
+if (typeof location !== "undefined" && new URLSearchParams(location.search).has("demo")) {
+  db = demo();
+  history.replaceState(null, "", location.pathname + location.hash);
+}
 const persist = () => {
   try {
     localStorage.setItem(KEY, JSON.stringify(db));
@@ -197,6 +203,99 @@ function seed() {
     }),
   );
 }
+
+/** One message for the demo. */
+function demoMessage(chatId: string, authorId: string, body: string, sentAt: number, extra: Partial<Message> = {}): Message {
+  return {
+    id: rid(),
+    chatId,
+    authorId,
+    mine: authorId === me(),
+    body,
+    replyTo: null,
+    mentions: [],
+    attachments: [],
+    embed: null,
+    forwarded: false,
+    editedAt: null,
+    reactions: [],
+    pinned: false,
+    deleted: false,
+    sentAt,
+    status: "read",
+    ...extra,
+  };
+}
+
+/**
+ * Signed in as Alice, with chats that show what's new: a long history to
+ * scroll back through with unread messages at the end, a muted friend, a
+ * group, a deleted message, and a friend offering to hold your messages.
+ */
+function demo(): Db {
+  db = { profile: null, settings: { ...defaultSettings, hold: { ...defaultSettings.hold, on: true } }, words: [], contacts: [], chats: [], messages: [] };
+  db.profile = { identityId: rid(), name: "Alice", color: "#c8f542", recoverySaved: true, createdAt: Date.now() - 90 * 864e5 };
+  db.words = Array.from({ length: 24 }, (_, i) => WORDS[i * 7]!);
+  const now = Date.now();
+  const minute = 60 * 1000;
+
+  // Bob: weeks of history, the last few unread.
+  const bobChat = addContact("Bob", "#42d6f5");
+  const bob = db.contacts[0]!.identityId;
+  const topics = [
+    "Did you see the match last night?",
+    "Lunch on Friday?",
+    "I'll bring the tent and the torch",
+    "Sending the photos now",
+    "Running ten minutes late",
+    "That recipe worked, thanks",
+    "Can you check the booking for the 14th?",
+    "Haha, yes",
+    "Remind me to call the plumber",
+    "Good morning!",
+  ];
+  const start = now - 30 * 864e5;
+  for (let i = 0; i < 260; i++) {
+    const mine = i % 3 === 1;
+    db.messages.push(demoMessage(bobChat, mine ? me() : bob, `${topics[i % topics.length]} (${i + 1})`, start + i * 2.7 * 3600 * 1000));
+  }
+  const fromMe = demoMessage(bobChat, me(), "Oops, wrong chat", now - 50 * minute);
+  db.messages.push({ ...fromMe, deleted: true, body: "" });
+  db.messages.push(demoMessage(bobChat, me(), "Are we still on for the weekend?", now - 40 * minute, { reactions: [{ emoji: "👍", count: 1, mine: false, people: [bob] }] }));
+  const bobChatRow = db.chats.find((c) => c.id === bobChat)!;
+  bobChatRow.readUpTo = now - 35 * minute;
+  db.messages.push(demoMessage(bobChat, bob, "Yes! I booked the campsite", now - 12 * minute));
+  db.messages.push(demoMessage(bobChat, bob, "Bring warm clothes, it gets cold at night", now - 11 * minute));
+  db.messages.push(demoMessage(bobChat, bob, "Carol is coming too", now - 10 * minute));
+
+  // Carol: muted for a week.
+  const carolChat = addContact("Carol", "#f5a742");
+  const carol = db.contacts[1]!.identityId;
+  db.chats.find((c) => c.id === carolChat)!.mutedUntil = now + 7 * 864e5;
+  db.messages.push(demoMessage(carolChat, carol, "Here's the packing list", now - 3 * 3600 * 1000, {
+    attachments: [{ id: "demo-file", name: "packing-list.pdf", mime: "application/pdf", size: 182_000, width: null, height: null, ready: true, fetching: false, progress: 1, thumb: null }],
+  }));
+  db.messages.push(demoMessage(carolChat, carol, "Did you get it?", now - 2 * 3600 * 1000));
+
+  // Dave: a friend who offered to hold your messages.
+  const daveChat = addContact("Dave", "#b07cf5");
+  const dave = db.contacts[2]!.identityId;
+  db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
+  demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
+
+  // A group Alice owns.
+  const groupId = "group-demo";
+  db.chats.push({ id: groupId, members: [bob, carol], readUpTo: now, createdAt: now - 5 * 864e5, title: "Weekend trip", group: true });
+  db.messages.push(demoMessage(groupId, me(), "Made a group for the trip", now - 5 * 864e5));
+  db.messages.push(demoMessage(groupId, bob, "Who's driving?", now - 4 * 864e5));
+  db.messages.push(demoMessage(groupId, carol, "I can drive", now - 4 * 864e5 + 5 * minute, { mentions: [] }));
+
+  persist();
+  return db;
+}
+
+/** Friends' offers to hold your messages (the demo has one). */
+let demoOffers: MailboxOfferInfo[] = [];
 
 function download(name: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
@@ -337,8 +436,10 @@ export const mockApi: CoreApi = {
     persist();
   },
 
-  mailboxOffers: async () => [],
-  answerMailboxOffer: async () => {},
+  mailboxOffers: async () => delay(demoOffers),
+  answerMailboxOffer: async (offerId, accept) => {
+    demoOffers = demoOffers.map((o) => (o.id === offerId ? { ...o, state: accept ? "accepted" : "declined" } : o));
+  },
   stopFriendHoldingMine: async () => {},
   syncMailboxOffers: async () => {},
   clearHeldFor: async () => {},
