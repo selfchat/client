@@ -59,6 +59,10 @@ pub struct Contact {
     /// Their status, as far as this device has heard.
     pub presence: Presence,
     pub added_at: i64,
+    /// On your friends list. People you only know from a group aren't.
+    pub friend: bool,
+    /// You blocked them.
+    pub blocked: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -83,6 +87,40 @@ pub struct ChatSummary {
     pub ready: bool,
     /// You were removed from this group.
     pub left: bool,
+    /// Groups: who owns it (may do everything). None for chats with one
+    /// person, and groups from before owners.
+    pub owner: Option<String>,
+    /// Groups: what members other than the owner may do.
+    pub grants: Vec<GroupGrant>,
+    /// What you may do here.
+    pub rights: GroupRights,
+    /// A direct chat someone who isn't your friend started: a friend request,
+    /// waiting for you to approve or decline it.
+    pub request: bool,
+}
+
+/// What one member of a group may do besides talking.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GroupGrant {
+    pub identity: String,
+    pub add_people: bool,
+    pub remove_people: bool,
+    /// Change the group's name.
+    pub edit_group: bool,
+}
+
+/// What you may do in a chat.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GroupRights {
+    pub add_people: bool,
+    pub remove_people: bool,
+    pub edit_group: bool,
+    /// Change what others may do (the owner).
+    pub manage: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -132,6 +170,184 @@ pub struct Message {
     pub body: String,
     pub sent_at: i64,
     pub status: MessageStatus,
+    /// The message this one replies to.
+    pub reply_to: Option<ReplyPreview>,
+    /// Identities @-mentioned in `body`.
+    pub mentions: Vec<String>,
+    pub attachments: Vec<AttachmentInfo>,
+    pub embed: Option<EmbedInfo>,
+    pub forwarded: bool,
+    /// When the author last changed it.
+    pub edited_at: Option<i64>,
+    pub reactions: Vec<ReactionInfo>,
+    /// Pinned in its chat.
+    pub pinned: bool,
+}
+
+/// Your 6-digit friend code, while it works.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FriendCode {
+    pub code: String,
+    /// When it stops working (ms since the epoch).
+    pub expires_at: i64,
+}
+
+/// Whose friend code it is: their name, to check, and their link, to add.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FoundFriend {
+    pub name: String,
+    pub link: String,
+}
+
+/// A pinned message, with who pinned it and when.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedMessage {
+    pub message: Message,
+    pub pinned_by: String,
+    pub pinned_at: i64,
+}
+
+/// The message a reply points to, as shown above the reply.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplyPreview {
+    pub id: String,
+    /// None when the original isn't on this device.
+    pub author_id: Option<String>,
+    /// The start of its text, or a file's name.
+    pub snippet: String,
+}
+
+/// A file sent with a message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentInfo {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// On this device and ready to show.
+    pub ready: bool,
+    /// Being fetched from the sender.
+    pub fetching: bool,
+    /// How much has arrived, 0 to 1.
+    pub progress: f32,
+    /// A small preview: a blurred placeholder, or a video's first frame.
+    pub thumb: Option<String>,
+}
+
+/// Space files take on this device.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct StorageInfo {
+    pub sent_bytes: u64,
+    pub received_bytes: u64,
+    /// Biggest first.
+    pub chats: Vec<StorageChat>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct StorageChat {
+    pub chat_id: String,
+    pub title: String,
+    pub bytes: u64,
+    pub files: u32,
+}
+
+/// A link preview under a message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct EmbedInfo {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub site: Option<String>,
+    pub image: Option<String>,
+    pub is_image: bool,
+    /// e.g. `youtube:dQw4w9WgXcQ`.
+    pub video: Option<String>,
+}
+
+impl From<selfchat_proto::dm::Embed> for EmbedInfo {
+    fn from(e: selfchat_proto::dm::Embed) -> Self {
+        Self {
+            url: e.url,
+            title: e.title,
+            description: e.description,
+            site: e.site,
+            image: e.image,
+            is_image: e.is_image,
+            video: e.video,
+        }
+    }
+}
+
+impl From<EmbedInfo> for selfchat_proto::dm::Embed {
+    fn from(e: EmbedInfo) -> Self {
+        Self {
+            url: e.url,
+            title: e.title,
+            description: e.description,
+            site: e.site,
+            image: e.image,
+            is_image: e.is_image,
+            video: e.video,
+        }
+    }
+}
+
+/// One emoji's reactions on a message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionInfo {
+    pub emoji: String,
+    pub count: u32,
+    /// You reacted with it.
+    pub mine: bool,
+    /// Who reacted, oldest first.
+    pub people: Vec<String>,
+}
+
+/// Options for sending a message.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct SendOptions {
+    pub reply_to: Option<String>,
+    pub mentions: Vec<String>,
+    pub files: Vec<OutgoingFile>,
+}
+
+/// A file to send: a path on this device, or bytes (pasted pictures).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingFile {
+    pub path: Option<String>,
+    /// Base64, when there's no path.
+    pub data: Option<String>,
+    pub name: Option<String>,
+    pub mime: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// A small preview (`data:image/...`, up to 24 KB).
+    #[serde(default)]
+    pub thumb: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -168,6 +384,13 @@ pub struct Settings {
     pub sound_sent: bool,
     /// Volume for the app's sounds, 0 to 100.
     pub sound_volume: u8,
+    /// Back up to your personal nodes every day.
+    pub auto_backup: bool,
+    /// Closing the window keeps selfchat running in the tray, so messages
+    /// and your mailbox keep working.
+    pub close_to_tray: bool,
+    /// When selfchat starts with the computer, open in the tray without a window.
+    pub start_minimized: bool,
 }
 
 /// The status you choose in the status menu.
@@ -194,6 +417,9 @@ pub enum Presence {
     Busy,
     #[default]
     Offline,
+    /// Not heard from yet since this app started (or since they were
+    /// added); becomes Offline once their devices have been tried.
+    Checking,
 }
 
 impl Default for Settings {
@@ -208,7 +434,10 @@ impl Default for Settings {
             status_until: None,
             sound_messages: true,
             sound_sent: false,
-            sound_volume: 60,
+            sound_volume: 100,
+            auto_backup: true,
+            close_to_tray: true,
+            start_minimized: true,
         }
     }
 }
@@ -251,7 +480,7 @@ pub enum CoreEvent {
     Network,
     /// A new message from someone else, for a notification.
     #[serde(rename_all = "camelCase")]
-    Incoming { chat_id: String, chat_title: String, author: String, body: String },
+    Incoming { chat_id: String, chat_title: String, author: String, body: String, mentions_me: bool },
     /// Your profile changed on another of your devices.
     Profile,
     /// Someone started or stopped typing in a chat.

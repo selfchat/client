@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Outlet, createRootRouteWithContext } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
 import { TooltipLayer } from "@selfchat/ui";
+import { MotionConfig } from "motion/react";
 import { useAppState } from "../core/queries";
 import type { Theme } from "../core/api";
 
@@ -35,9 +36,10 @@ function Root() {
   }, []);
 
   return (
-    <>
+    // Movement follows the system's reduced-motion setting everywhere.
+    <MotionConfig reducedMotion="user">
       <Outlet />
       <TooltipLayer />
-    </>
+    </MotionConfig>
   );
 }

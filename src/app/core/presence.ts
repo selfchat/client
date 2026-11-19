@@ -8,7 +8,11 @@ import { create } from "zustand";
 import { api } from "./api";
 import { playSound } from "./sounds";
 
-/** No typing, clicking or scrolling in the app for this long, while it's in the background. */
+/**
+ * Away after this long with no keyboard or mouse use anywhere on the
+ * computer. Where the system can't tell us, no use of selfchat itself
+ * while it's in the background.
+ */
 const IDLE_AFTER_MS = 10 * 60 * 1000;
 
 const useIdleStore = create<{ idle: boolean }>(() => ({ idle: false }));
@@ -32,9 +36,12 @@ export function useIdleTracking() {
     };
     const events = ["keydown", "mousedown", "mousemove", "wheel", "focus"] as const;
     events.forEach((e) => window.addEventListener(e, active, { passive: true }));
-    const timer = setInterval(() => {
-      if (!document.hasFocus() && Date.now() - last > IDLE_AFTER_MS) setIdle(true);
-    }, 30 * 1000);
+    const check = async () => {
+      const secs = await api.systemIdleSeconds().catch(() => null);
+      if (secs !== null) setIdle(secs * 1000 >= IDLE_AFTER_MS);
+      else if (!document.hasFocus() && Date.now() - last > IDLE_AFTER_MS) setIdle(true);
+    };
+    const timer = setInterval(() => void check(), 20 * 1000);
     return () => {
       events.forEach((e) => window.removeEventListener(e, active));
       clearInterval(timer);

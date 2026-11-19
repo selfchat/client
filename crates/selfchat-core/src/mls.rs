@@ -264,6 +264,20 @@ impl Mls {
     }
 
     pub fn process(&self, group_id: &[u8], bytes: &[u8]) -> Result<Processed> {
+        self.process_checked(group_id, bytes, &|_, _, _, _| true)
+    }
+
+    /// Like [`Self::process`], but a commit is only applied if `allow`
+    /// says its sender may add and remove those people: `allow(sender,
+    /// identities in the group now, identities added, identities removed)`.
+    /// A commit that isn't allowed is ignored.
+    #[allow(clippy::type_complexity)]
+    pub fn process_checked(
+        &self,
+        group_id: &[u8],
+        bytes: &[u8],
+        allow: &dyn Fn(&DeviceCert, &[String], &[String], &[String]) -> bool,
+    ) -> Result<Processed> {
         let mut group = self.load(group_id)?;
         let msg = MlsMessageIn::tls_deserialize_exact(bytes)
             .map_err(mls)?
@@ -291,9 +305,26 @@ impl Mls {
         match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(app) => Ok(Processed::App { sender, data: app.into_bytes() }),
             ProcessedMessageContent::StagedCommitMessage(staged) => {
+                let mut added = Vec::new();
                 for add in staged.add_proposals() {
                     let leaf = add.add_proposal().key_package().leaf_node();
-                    cert_for(leaf.credential(), leaf.signature_key().as_slice())?;
+                    added.push(cert_for(leaf.credential(), leaf.signature_key().as_slice())?.identity);
+                }
+                let certs: Vec<(openmls::prelude::LeafNodeIndex, DeviceCert)> = group
+                    .members()
+                    .filter_map(|m| cert_for(&m.credential, &m.signature_key).ok().map(|c| (m.index, c)))
+                    .collect();
+                let roster: Vec<String> = certs.iter().map(|(_, c)| c.identity.clone()).collect();
+                let removed: Vec<String> = staged
+                    .remove_proposals()
+                    .filter_map(|r| {
+                        let idx = r.remove_proposal().removed();
+                        certs.iter().find(|(i, _)| *i == idx).map(|(_, c)| c.identity.clone())
+                    })
+                    .collect();
+                if !allow(&sender, &roster, &added, &removed) {
+                    tracing::warn!(sender = %sender.identity, "ignored a group change the sender wasn't allowed to make");
+                    return Ok(Processed::Ignored);
                 }
                 let removed_me = staged.self_removed();
                 group.merge_staged_commit(&self.provider, *staged).map_err(mls)?;

@@ -26,6 +26,10 @@ interface Db {
   contacts: Contact[];
   chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean }[];
   messages: Message[];
+  /** Friend requests you declined. */
+  declined?: string[];
+  /** Who pinned which message, and when. */
+  pins?: Record<string, { by: string; at: number }>;
 }
 
 const defaultSettings: Settings = {
@@ -36,9 +40,12 @@ const defaultSettings: Settings = {
   photoMaxPx: 2560,
   status: "online",
   statusUntil: null,
+  autoBackup: true,
+  closeToTray: true,
+  startMinimized: true,
   soundMessages: true,
   soundSent: false,
-  soundVolume: 60,
+  soundVolume: 100,
 };
 
 // A slice of the BIP-39 list, enough to look real in the preview.
@@ -50,7 +57,16 @@ const WORDS =
 function load(): Db {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as Db;
+    if (raw) {
+      const saved = JSON.parse(raw) as Db;
+      // Older previews lack newer settings, friends and blocking.
+      saved.settings = { ...defaultSettings, ...saved.settings };
+      saved.contacts.forEach((c) => {
+        c.friend ??= true;
+        c.blocked ??= false;
+      });
+      return saved;
+    }
   } catch {
     // Fall through to an empty preview.
   }
@@ -86,6 +102,19 @@ function safetyCode(a: string, b: string) {
   return out.join(" ");
 }
 
+/** Declined requests, as a set that writes through to the saved preview. */
+function declined() {
+  const list = (db.declined ??= []);
+  return {
+    has: (id: string) => list.includes(id),
+    add: (id: string) => void (list.includes(id) || list.push(id)),
+    delete: (id: string) => void (db.declined = list.filter((x) => x !== id)),
+  };
+}
+
+let mockCode: { code: string; expiresAt: number } | null = null;
+let mockStartAtLogin = false;
+
 function summary(chatId: string): ChatSummary {
   const chat = db.chats.find((c) => c.id === chatId);
   if (!chat) throw new CoreError("That chat doesn't exist.");
@@ -100,6 +129,14 @@ function summary(chatId: string): ChatSummary {
     unread: msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
     ready: true,
     left: false,
+    owner: null,
+    grants: [],
+    rights: { addPeople: true, removePeople: true, editGroup: true, manage: true },
+    request:
+      !chat.group &&
+      members.some((m) => m.friend === false && !m.blocked && !declined().has(m.identityId)) &&
+      msgs.some((m) => !m.mine) &&
+      !msgs.some((m) => m.mine),
   };
 }
 
@@ -112,6 +149,8 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     safetyCode: safetyCode(me(), identityId),
     presence: "online",
     addedAt: Date.now(),
+    friend: true,
+    blocked: false,
   };
   db.contacts.push(contact);
   const chatId = `dm-${identityId}`;
@@ -121,7 +160,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
 
 /** A friend with a short history, so the preview has something to show. */
 function seed() {
-  const chatId = addContact("Thando", "#42d6f5");
+  const chatId = addContact("Bob", "#42d6f5");
   const them = db.contacts[0]!.identityId;
   const t = Date.now() - 1000 * 60 * 42;
   const lines: [boolean, string][] = [
@@ -138,6 +177,14 @@ function seed() {
       authorId: mine ? me() : them,
       mine,
       body,
+      replyTo: null,
+      mentions: [],
+      attachments: [],
+      embed: null,
+      forwarded: false,
+      editedAt: null,
+      reactions: [],
+      pinned: false,
       sentAt: t + i * 1000 * 60 * 3,
       status: "read",
     }),
@@ -225,7 +272,7 @@ export const mockApi: CoreApi = {
     return delay(summary(chatId));
   },
 
-  listContacts: async () => delay(db.contacts),
+  listContacts: async () => delay(db.contacts.filter((c) => c.friend !== false)),
 
   async listChats() {
     const list = db.chats.map((c) => summary(c.id));
@@ -238,9 +285,13 @@ export const mockApi: CoreApi = {
     return delay(all.slice(-limit));
   },
 
-  async sendMessage(chatId, body) {
+  async sendMessage(chatId, body, options) {
     requireProfile();
+    const them = db.chats.find((c) => c.id === chatId);
+    const blocked = !them?.group && db.contacts.find((c) => them?.members.includes(c.identityId) && c.blocked);
+    if (blocked) throw new CoreError(`You blocked ${blocked.name}. Unblock them to send messages.`);
     if (!body.trim()) throw new CoreError("Type a message first.");
+    const reply = options?.replyTo ? db.messages.find((m) => m.id === options.replyTo) : undefined;
     const msg: Message = {
       id: rid(),
       chatId,
@@ -249,6 +300,14 @@ export const mockApi: CoreApi = {
       body: body.trim(),
       sentAt: Date.now(),
       status: "waiting",
+      replyTo: reply ? { id: reply.id, authorId: reply.authorId, snippet: reply.body.slice(0, 140) } : null,
+      mentions: options?.mentions ?? [],
+      attachments: [],
+      embed: null,
+      forwarded: false,
+      editedAt: null,
+      reactions: [],
+      pinned: false,
     };
     db.messages.push(msg);
     persist();
@@ -305,6 +364,126 @@ export const mockApi: CoreApi = {
   ],
   removeDevice: async () => [],
   setTyping: async () => {},
+  async editMessage(id, body, mentions) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) throw new CoreError("That message can't be found.");
+    Object.assign(m, { body, mentions, editedAt: Date.now() });
+    persist();
+    return delay(m);
+  },
+  async react(id, emoji, on) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) return;
+    const mine = me();
+    let r = m.reactions.find((x) => x.emoji === emoji);
+    if (on && !r) m.reactions.push((r = { emoji, count: 0, mine: false, people: [] }));
+    if (r) {
+      r.people = on ? [...new Set([...r.people, mine])] : r.people.filter((p) => p !== mine);
+      r.count = r.people.length;
+      r.mine = r.people.includes(mine);
+    }
+    m.reactions = m.reactions.filter((x) => x.count > 0);
+    persist();
+  },
+  async pinMessage(id, on) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) return;
+    db.pins ??= {};
+    if (on) db.pins[id] ??= { by: me(), at: Date.now() };
+    else delete db.pins[id];
+    m.pinned = on;
+    persist();
+  },
+  async pinnedMessages(chatId) {
+    const pins = db.pins ?? {};
+    return db.messages
+      .filter((m) => m.chatId === chatId && pins[m.id])
+      .map((m) => ({ message: { ...m, pinned: true }, pinnedBy: pins[m.id]!.by, pinnedAt: pins[m.id]!.at }))
+      .sort((a, b) => b.pinnedAt - a.pinnedAt);
+  },
+  async forwardMessage(id, to) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) throw new CoreError("That message can't be found.");
+    const sent = await mockApi.sendMessage(to, m.body);
+    sent.forwarded = true;
+    return sent;
+  },
+  linkPreview: async () => null,
+  setEmbed: async () => {},
+  attachmentUrl: () => "",
+  saveAttachmentAs: async () => false,
+  downloadAttachment: async () => {},
+  pickFiles: async () => [],
+  stageFiles: async () => [],
+  backUpNow: async () => {},
+  lastMailboxBackup: async () => null,
+  async restoreFromMailbox() {
+    throw new CoreError("Restoring from a mailbox needs the desktop app.");
+  },
+  localFileUrl: () => "",
+  storageInfo: async () => ({ sentBytes: 0, receivedBytes: 0, chats: [] }),
+  clearReceivedFiles: async () => 0,
+  onFileDrop: () => () => {},
+  async removeFriend(identity) {
+    const c = db.contacts.find((x) => x.identityId === identity);
+    if (c) c.friend = false;
+    persist();
+    return db.contacts.filter((x) => x.friend !== false);
+  },
+  async befriend(identity) {
+    const c = db.contacts.find((x) => x.identityId === identity);
+    if (!c) throw new CoreError("You don't know this person yet.");
+    c.friend = true;
+    c.blocked = false;
+    declined().delete(identity);
+    const chatId = `dm-${identity}`;
+    if (!db.chats.some((x) => x.id === chatId)) db.chats.push({ id: chatId, members: [identity], readUpTo: 0, createdAt: Date.now() });
+    persist();
+    return summary(chatId);
+  },
+  async block(identity) {
+    const c = db.contacts.find((x) => x.identityId === identity);
+    if (c) Object.assign(c, { blocked: true, friend: false });
+    persist();
+  },
+  async unblock(identity) {
+    const c = db.contacts.find((x) => x.identityId === identity);
+    if (c) c.blocked = false;
+    persist();
+  },
+  blockedPeople: async () => db.contacts.filter((c) => c.blocked),
+  approveRequest: (identity) => mockApi.befriend(identity),
+  startAtLogin: async () => mockStartAtLogin,
+  async setStartAtLogin(on) {
+    mockStartAtLogin = on;
+    return on;
+  },
+  async friendCode(fresh) {
+    if (fresh || !mockCode || mockCode.expiresAt < Date.now() + 120_000) {
+      mockCode = { code: String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0"), expiresAt: Date.now() + 15 * 60_000 };
+    }
+    return delay(mockCode, 300);
+  },
+  async findFriendCode(code) {
+    const digits = code.replace(/[\s-]/g, "");
+    if (!/^\d{6}$/.test(digits)) throw new CoreError("A friend code is 6 digits.");
+    if (digits === mockCode?.code) throw new CoreError("That's your own code. Give it to your friend instead.");
+    // In the preview, any code finds a made-up friend.
+    const name = "Dana";
+    return delay({ name, link: LINK_PREFIX + btoa(JSON.stringify({ id: `code-${digits}`, name })) }, 600);
+  },
+  async declineRequest(identity) {
+    declined().add(identity);
+    persist();
+  },
+  async resendMessage(id) {
+    const m = db.messages.find((x) => x.id === id);
+    if (m) Object.assign(m, { status: "waiting", sentAt: Date.now() });
+    persist();
+  },
+  async setGroupGrant(chatId) {
+    return delay(summary(chatId));
+  },
   async setAvatar(avatar) {
     if (db.profile) db.profile = { ...db.profile, avatar };
     persist();
@@ -328,6 +507,7 @@ export const mockApi: CoreApi = {
     return delay(db.settings);
   },
   setIdle: async () => {},
+  systemIdleSeconds: async () => null,
 
   onEvent() {
     return () => {};

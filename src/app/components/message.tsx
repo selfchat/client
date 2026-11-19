@@ -1,0 +1,454 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus } from "lucide-react";
+import { useResend } from "../core/queries";
+import { AnimatePresence, motion } from "motion/react";
+import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, spring } from "@selfchat/ui";
+import { api, errorMessage, type Message } from "../core/api";
+import { clockTime, longDate } from "../lib/format";
+import { EmojiButton } from "./emoji-button";
+import { Attachments } from "./attachments";
+import { EmbedCard } from "./embed";
+
+export interface Person {
+  name: string;
+  color: string;
+  avatar?: string | null;
+}
+
+const STATUS_TEXT = { waiting: "Not sent yet", stored: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" } as const;
+
+/** Quick reactions in the hover bar: your most recent, then these. */
+const DEFAULT_QUICK = ["😂", "👍", "❤️"];
+const RECENT_KEY = "selfchat.recentReactions";
+
+function recentReactions(): string[] {
+  try {
+    const r = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
+    return [...new Set([...r, ...DEFAULT_QUICK])].slice(0, 3);
+  } catch {
+    return DEFAULT_QUICK;
+  }
+}
+
+function rememberReaction(emoji: string) {
+  try {
+    const r = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
+    localStorage.setItem(RECENT_KEY, JSON.stringify([emoji, ...r.filter((e) => e !== emoji)].slice(0, 8)));
+  } catch {
+    // Not remembered; the defaults still work.
+  }
+}
+
+/** Links, @mentions and emoji in a message's text. */
+export function MessageText({ text, mentionNames }: { text: string; mentionNames: string[] }) {
+  const names = [...mentionNames].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp(
+    `(https?://[^\\s<>]+[^\\s<>.,;:!?'")\\]])${names.length ? `|(@(?:${names.join("|")}))` : ""}`,
+    "gu",
+  );
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(pattern)) {
+    const i = m.index ?? 0;
+    if (i > last) out.push(<EmojiText key={`t${last}`} text={text.slice(last, i)} />);
+    if (m[1]) {
+      const url = m[1];
+      out.push(
+        <a
+          key={`l${i}`}
+          href={url}
+          onClick={(e) => {
+            e.preventDefault();
+            void openUrl(url);
+          }}
+          data-tooltip={url.length > 80 ? `${url.slice(0, 80)}…` : url}
+          className="text-volt-text underline-offset-2 hover:underline"
+        >
+          {url}
+        </a>,
+      );
+    } else {
+      out.push(
+        <span key={`m${i}`} className="rounded-md bg-volt-soft px-1 font-medium text-volt-text">
+          {m[2]}
+        </span>,
+      );
+    }
+    last = i + m[0].length;
+  }
+  if (last < text.length) out.push(<EmojiText key={`t${last}`} text={text.slice(last)} />);
+  return <>{out}</>;
+}
+
+/** Who's @-mentioned in some text, from the people in the chat. */
+export function mentionsIn(text: string, people: Map<string, Person>): string[] {
+  return [...people.entries()].filter(([, p]) => text.includes(`@${p.name}`)).map(([id]) => id);
+}
+
+export function ChatMessage({
+  m,
+  author,
+  me,
+  people,
+  continued,
+  showStatus,
+  editing,
+  onEdit,
+  onReply,
+  onForward,
+  onJump,
+  onPin,
+  fresh,
+}: {
+  m: Message;
+  author: Person;
+  me: string;
+  people: Map<string, Person>;
+  continued: boolean;
+  showStatus: boolean;
+  editing: boolean;
+  onEdit: (on: boolean) => void;
+  onReply: () => void;
+  onForward: () => void;
+  onJump: (id: string) => void;
+  /** Pins or unpins; missing when you may not pin here. */
+  onPin?: (on: boolean) => void;
+  /** Arrived while the chat was open: slides in. */
+  fresh?: boolean;
+}) {
+  const [menu, setMenu] = useState(false);
+  const [hover, setHover] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const local = m.id.startsWith("local-");
+  const failed = m.mine && m.status === "failed";
+  const resend = useResend(m.chatId);
+  const mentionsMe = !m.mine && m.mentions.includes(me);
+  const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
+  const react = (emoji: string, on: boolean) => {
+    if (on) rememberReaction(emoji);
+    void api.react(m.id, emoji, on);
+  };
+  const toggle = (emoji: string) => react(emoji, !m.reactions.find((r) => r.emoji === emoji)?.mine);
+  const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
+  const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
+
+  return (
+    <motion.div
+      {...(fresh ? arrive : {})}
+      id={`msg-${m.id}`}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      className={cn(
+        "group relative flex gap-3 px-4 transition-colors",
+        continued && !m.replyTo ? "py-0.5" : "mt-2 pt-1.5 pb-0.5",
+        mentionsMe ? "border-l-2 border-warning bg-warning/8 pl-[14px]" : "hover:bg-hover/60",
+        (menu || picker) && "bg-hover/60",
+      )}
+    >
+      {m.replyTo && (
+        <>
+          {/* The line from this message's avatar up to the one it answers. */}
+          <span aria-hidden className="pointer-events-none absolute top-[10px] left-[33px] h-[13px] w-[15px] rounded-tl-[8px] border-t-2 border-l-2 border-line-strong" />
+          <button
+            type="button"
+            onClick={() => onJump(m.replyTo!.id)}
+            data-tooltip="Go to the message"
+            className="group/reply absolute top-0.5 left-[52px] flex max-w-[75%] items-center gap-1.5 text-[13px] leading-[18px] text-muted"
+          >
+            {replyAuthor ? (
+              <>
+                <Avatar
+                  name={replyAuthor}
+                  color={replyPerson?.color ?? "#8a8f98"}
+                  src={replyPerson?.avatar}
+                  size="2xs"
+                />
+                <span className="shrink-0 font-medium text-muted hover:underline">
+                  {replyAuthor}
+                </span>
+                <span className="truncate text-fg/80 group-hover/reply:text-fg">{m.replyTo.snippet}</span>
+              </>
+            ) : (
+              <span className="italic text-faint">Original message isn't on this device</span>
+            )}
+          </button>
+        </>
+      )}
+      <div className={cn("w-9 shrink-0", m.replyTo && "pt-4")}>
+        {(!continued || m.replyTo) && <Avatar name={author.name} color={author.color} src={author.avatar} />}
+      </div>
+      <div className={cn("min-w-0 flex-1", m.replyTo && "pt-4")}>
+        {(!continued || m.replyTo) && (
+          <div className="flex items-baseline gap-2">
+            <span className="font-medium text-fg">{author.name}</span>
+            <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
+              {clockTime(m.sentAt)}
+            </span>
+            {m.pinned && (
+              <span className="flex items-center gap-0.5 self-center text-[11px] text-faint" data-tooltip="Pinned in this chat">
+                <Pin className="size-3" /> Pinned
+              </span>
+            )}
+          </div>
+        )}
+        {m.forwarded && (
+          <div className="mt-0.5 flex items-center gap-1 text-[12px] text-faint italic">
+            <Forward className="size-3" /> Forwarded
+          </div>
+        )}
+        {editing ? (
+          <EditBox m={m} people={people} onDone={() => onEdit(false)} />
+        ) : (
+          m.body && (
+            <p
+              data-selectable
+              className={cn(
+                "whitespace-pre-wrap break-words leading-relaxed",
+                failed ? "text-danger" : "text-fg/90",
+                isEmojiOnly(m.body) && "emoji-only py-0.5",
+              )}
+            >
+              <MessageText text={m.body} mentionNames={mentionNames} />
+              {m.editedAt && (
+                <span className="ml-1.5 text-[11px] text-faint" data-tooltip={`Edited ${longDate(m.editedAt)}`}>
+                  (edited)
+                </span>
+              )}
+            </p>
+          )
+        )}
+        {m.attachments.length > 0 && <Attachments m={m} />}
+        {m.embed && <EmbedCard embed={m.embed} />}
+        {m.reactions.length > 0 && (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            <AnimatePresence initial={false} mode="popLayout">
+            {m.reactions.map((r) => (
+              <motion.button
+                key={r.emoji}
+                layout
+                initial={{ opacity: 0, scale: 0.6 }}
+                animate={{ opacity: 1, scale: 1, transition: spring.snappy }}
+                exit={{ opacity: 0, scale: 0.6, transition: { duration: 0.1 } }}
+                whileTap={{ scale: 0.9 }}
+                type="button"
+                onClick={() => toggle(r.emoji)}
+                aria-pressed={r.mine}
+                data-tooltip={r.people.map((p) => (p === me ? "You" : (people.get(p)?.name ?? "Someone"))).join(", ")}
+                className={cn(
+                  "flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[12.5px]",
+                  r.mine ? "border-volt/60 bg-volt-soft text-fg" : "border-line bg-surface text-muted hover:border-line-strong",
+                )}
+              >
+                <span className="emoji text-[15px]">{r.emoji}</span>
+                <motion.span key={r.count} initial={{ y: -6, opacity: 0 }} animate={{ y: 0, opacity: 1, transition: ease }} className="font-medium">
+                  {r.count}
+                </motion.span>
+              </motion.button>
+            ))}
+            </AnimatePresence>
+            <EmojiButton
+              onPick={(e) => react(e, true)}
+              label="Add reaction"
+              icon={<SmilePlus className="size-3.5" />}
+              className="size-6 rounded-lg border border-line bg-surface"
+            />
+          </div>
+        )}
+        {failed && (
+          <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-danger">
+            <StatusIcon status="failed" /> Not sent
+            <button
+              type="button"
+              onClick={() => resend.mutate(m.id)}
+              disabled={resend.isPending}
+              data-tooltip="Send it again"
+              className="ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium hover:bg-danger/10"
+            >
+              <RotateCw className={cn("size-3.5", resend.isPending && "animate-spin")} /> Resend
+            </button>
+          </span>
+        )}
+      </div>
+      {/* Ticks sit on the right, level with the message's last line. The
+          last of a run always shows; the others on hover. */}
+      <div className="flex w-4 shrink-0 items-end justify-center pb-[5px]">
+        {m.mine && m.status !== "failed" && (showStatus || hover) && (
+          <span data-tooltip={STATUS_TEXT[m.status]} className={cn("text-faint", !showStatus && "opacity-60")}>
+            <StatusIcon status={m.status} />
+          </span>
+        )}
+      </div>
+
+      <AnimatePresence>
+      {!local && !editing && (hover || menu || picker) && (
+        <motion.div
+          key="bar"
+          initial={{ opacity: 0, y: 4, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1, transition: ease }}
+          exit={{ opacity: 0, y: 2, transition: { duration: 0.08 } }}
+          className="absolute -top-4 right-4 z-10 flex items-center gap-0.5 rounded-xl border border-line bg-surface p-0.5 shadow-pane"
+        >
+          {recentReactions().map((e) => (
+            <button
+              key={e}
+              type="button"
+              aria-label={`React ${e}`}
+              data-tooltip={`React ${e}`}
+              onClick={() => react(e, true)}
+              className="emoji flex size-8 items-center justify-center rounded-lg text-[18px] hover:bg-hover"
+            >
+              {e}
+            </button>
+          ))}
+          <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />
+          <EmojiButton
+            onPick={(e) => react(e, true)}
+            label="Add reaction"
+            icon={<SmilePlus className="size-4" />}
+            below
+            onOpenChange={setPicker}
+          />
+          <ToolButton label="Reply" onClick={onReply}>
+            <CornerUpLeft className="size-4" />
+          </ToolButton>
+          <ToolButton label="Forward" onClick={onForward}>
+            <Forward className="size-4" />
+          </ToolButton>
+          <div className="relative">
+            <ToolButton label="More" onClick={() => setMenu((o) => !o)}>
+              <MoreHorizontal className="size-4" />
+            </ToolButton>
+            <AnimatePresence>
+            {menu && (
+              <MoreMenu
+                onClose={() => setMenu(false)}
+                items={[
+                  m.mine && m.body !== undefined && { label: "Edit", icon: <Pencil />, run: () => onEdit(true) },
+                  { label: "Reply", icon: <CornerUpLeft />, run: onReply },
+                  { label: "Forward", icon: <Forward />, run: onForward },
+                  onPin &&
+                    (m.pinned
+                      ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }
+                      : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
+                  m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
+                ]}
+              />
+            )}
+            </AnimatePresence>
+          </div>
+        </motion.div>
+      )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}
+
+function ToolButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      data-tooltip={label}
+      onClick={onClick}
+      className="flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
+    >
+      {children}
+    </button>
+  );
+}
+
+function MoreMenu({
+  items,
+  onClose,
+}: {
+  items: (false | "" | undefined | { label: string; icon: ReactNode; run: () => void })[];
+  onClose: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const close = (e: PointerEvent) => !box.current?.parentElement?.contains(e.target as Node) && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", key);
+    };
+  }, [onClose]);
+  return (
+    <motion.div
+      {...popDown}
+      ref={box}
+      role="menu"
+      className="absolute top-full right-0 z-30 mt-1 w-44 rounded-xl border border-line bg-surface p-1 shadow-pane"
+    >
+      {items.map(
+        (it) =>
+          it && (
+            <button
+              key={it.label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                it.run();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover [&_svg]:size-4 [&_svg]:text-faint"
+            >
+              {it.icon} {it.label}
+            </button>
+          ),
+      )}
+    </motion.div>
+  );
+}
+
+/** Editing one of your messages in place: Enter saves, Escape cancels. */
+function EditBox({ m, people, onDone }: { m: Message; people: Map<string, Person>; onDone: () => void }) {
+  const [text, setText] = useState(m.body);
+  const [error, setError] = useState<string | null>(null);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    el.selectionStart = el.selectionEnd = el.value.length;
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  }, [text]);
+  const save = async () => {
+    if (text.trim() === m.body) return onDone();
+    try {
+      await api.editMessage(m.id, text, mentionsIn(text, people));
+      onDone();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+  return (
+    <div className="mt-1">
+      <textarea
+        ref={ref}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onDone();
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void save();
+          }
+        }}
+        className="w-full resize-none rounded-xl border border-line-strong bg-surface px-3 py-2 leading-relaxed text-fg outline-none"
+      />
+      <p className="mt-1 text-[12px] text-faint">
+        {error ? <span className="text-danger">{error}</span> : <>Escape to cancel · Enter to save</>}
+      </p>
+    </div>
+  );
+}
+

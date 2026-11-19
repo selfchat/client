@@ -63,16 +63,16 @@ async fn link_a_device_and_stay_in_sync() {
         .try_init();
     let lookup = MemoryLookup::new();
     let board = LinkBoard::default();
-    let mut phone = Device::new("Adam");
-    let mut thando = Device::new("Thando");
+    let mut phone = Device::new("Alice");
+    let mut bob = Device::new("Bob");
     phone.go_online(&lookup, &board).await;
-    thando.go_online(&lookup, &board).await;
+    bob.go_online(&lookup, &board).await;
 
-    let id = phone.core.add_friend(&thando.core.friend_link().unwrap().full).unwrap().id;
+    let id = phone.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
     phone.core.send_message(&id, "first").unwrap();
-    eventually("Thando gets it", || thando.bodies(&id).len() == 1).await;
-    thando.core.send_message(&id, "reply").unwrap();
-    eventually("Adam gets the reply", || phone.bodies(&id).len() == 2).await;
+    eventually("Bob gets it", || bob.bodies(&id).len() == 1).await;
+    bob.core.send_message(&id, "reply").unwrap();
+    eventually("Alice gets the reply", || phone.bodies(&id).len() == 2).await;
 
     // A new laptop shows a code; the phone types it in.
     let mut laptop = Device::blank();
@@ -91,7 +91,7 @@ async fn link_a_device_and_stay_in_sync() {
 
     // The laptop has the account and the history straight away.
     assert!(laptop.core.has_account());
-    assert_eq!(laptop.core.state().unwrap().profile.unwrap().name, "Adam");
+    assert_eq!(laptop.core.state().unwrap().profile.unwrap().name, "Alice");
     assert_eq!(laptop.bodies(&id), vec!["first", "reply"]);
     assert_eq!(phone.core.devices().unwrap().len(), 2);
     assert_eq!(laptop.core.devices().unwrap().len(), 2);
@@ -102,20 +102,20 @@ async fn link_a_device_and_stay_in_sync() {
     })
     .await;
 
-    // Thando's message reaches both of Adam's devices.
-    thando.core.send_message(&id, "hi both").unwrap();
+    // Bob's message reaches both of Alice's devices.
+    bob.core.send_message(&id, "hi both").unwrap();
     eventually("the phone gets it", || phone.bodies(&id).len() == 3).await;
     eventually("the laptop gets it", || laptop.bodies(&id).len() == 3).await;
 
-    // Sent from the laptop: Thando gets it, and the phone shows it as Adam's.
+    // Sent from the laptop: Bob gets it, and the phone shows it as Alice's.
     laptop.core.send_message(&id, "from my laptop").unwrap();
-    eventually("Thando gets the laptop's message", || thando.bodies(&id).len() == 4).await;
+    eventually("Bob gets the laptop's message", || bob.bodies(&id).len() == 4).await;
     eventually("the phone gets it too", || phone.bodies(&id).len() == 4).await;
     let on_phone = phone.core.messages(&id, None, 10).unwrap();
     assert!(on_phone.iter().find(|m| m.body == "from my laptop").unwrap().mine);
 
     // Read on the laptop: read on the phone.
-    thando.core.send_message(&id, "unread?").unwrap();
+    bob.core.send_message(&id, "unread?").unwrap();
     eventually("both get it", || phone.bodies(&id).len() == 5 && laptop.bodies(&id).len() == 5).await;
     assert!(phone.core.chats().unwrap().iter().find(|c| c.id == id).unwrap().unread > 0);
     laptop.core.mark_read(&id).unwrap();
@@ -125,8 +125,8 @@ async fn link_a_device_and_stay_in_sync() {
     .await;
 
     // Renamed on the phone: renamed on the laptop.
-    phone.core.update_profile("Adam G", "#42d6f5").unwrap();
-    eventually("the laptop follows", || laptop.core.state().unwrap().profile.unwrap().name == "Adam G").await;
+    phone.core.update_profile("Alice G", "#42d6f5").unwrap();
+    eventually("the laptop follows", || laptop.core.state().unwrap().profile.unwrap().name == "Alice G").await;
 }
 
 /// Linking over the internet: the code is found on the Mainline DHT and the
@@ -134,7 +134,7 @@ async fn link_a_device_and_stay_in_sync() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "uses the internet: Mainline DHT and public relays"]
 async fn link_over_the_dht() {
-    let phone = Device::new("Adam");
+    let phone = Device::new("Alice");
     let net = Net::start(phone.core.clone(), NetConfig::default()).await.unwrap();
     let laptop = Device::blank();
     let listener = LinkListener::start(laptop.core.clone(), NetConfig::default()).await.unwrap();
@@ -145,4 +145,34 @@ async fn link_over_the_dht() {
     assert!(laptop.core.has_account());
     listener.stop().await;
     net.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn add_a_friend_with_a_six_digit_code() {
+    let lookup = MemoryLookup::new();
+    let board = LinkBoard::default();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup, &board).await;
+    bob.go_online(&lookup, &board).await;
+    let (alice_net, bob_net) = (alice.net.clone().unwrap(), bob.net.clone().unwrap());
+
+    // Alice's code stays the same while it's fresh, and can be renewed.
+    let code = alice_net.friend_code(false).unwrap();
+    assert_eq!(code.code.len(), 6);
+    assert_eq!(alice_net.friend_code(false).unwrap(), code);
+    assert!(alice_net.find_friend_code(&code.code).await.is_err(), "your own code isn't a friend");
+
+    // Bob types it with a space, sees it's Alice, and adds her.
+    let spaced = format!("{} {}", &code.code[..3], &code.code[3..]);
+    let found = bob_net.find_friend_code(&spaced).await.unwrap();
+    assert_eq!(found.name, "Alice");
+    let chat = bob.core.add_friend(&found.link).unwrap().id;
+    bob.core.send_message(&chat, "found you by code").unwrap();
+    eventually("Alice gets it", || alice.bodies(&chat) == ["found you by code"]).await;
+
+    // Wrong codes say so.
+    assert!(bob_net.find_friend_code("12345").await.is_err());
+    let other = if code.code == "000000" { "000001" } else { "000000" };
+    assert!(bob_net.find_friend_code(other).await.is_err());
 }

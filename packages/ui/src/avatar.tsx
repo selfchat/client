@@ -8,6 +8,7 @@ function initials(name: string) {
 }
 
 const sizes = {
+  "2xs": "size-4 text-[7px] rounded-full",
   xs: "size-5 text-[9px] rounded-[7px]",
   sm: "size-7 text-[11px] rounded-[9px]",
   md: "size-9 text-[13px] rounded-[12px]",
@@ -29,7 +30,8 @@ export function Avatar({
   /** A profile picture; initials on the colour when there isn't one. */
   src?: string | null;
   size?: keyof typeof sizes;
-  status?: "online" | "away" | "busy" | "offline";
+  /** Offline shows a grey dot; checking a softly pulsing one. */
+  status?: "online" | "away" | "busy" | "offline" | "checking";
   className?: string;
 }) {
   return (
@@ -54,6 +56,7 @@ export function Avatar({
             status === "away" && "bg-warning",
             status === "busy" && "bg-danger",
             status === "offline" && "bg-faint",
+            status === "checking" && "animate-pulse bg-faint/60 motion-reduce:animate-none",
           )}
         />
       )}

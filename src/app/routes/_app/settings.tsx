@@ -1,10 +1,14 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatSize } from "../../lib/images";
 import { useEffect, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { Camera, Download, KeyRound, Laptop, Monitor, Moon, RefreshCw, Server, Smartphone, Sun, Users, Volume2 } from "lucide-react";
-import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, type DotState } from "@selfchat/ui";
+import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, popUp, type DotState } from "@selfchat/ui";
 import { AVATAR_COLORS, api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
 import {
   useAppState,
+  useBlocked,
   useConnectionCheck,
   useDevices,
   useLinkDevice,
@@ -24,6 +28,7 @@ import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
 import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
+import { usePeopleActions } from "../../components/people";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -36,8 +41,11 @@ const sections = [
   ["node", "Mailbox"],
   ["connection", "Connection check"],
   ["backups", "Backups"],
+  ["blocked", "Blocked people"],
+  ["background", "Running in the background"],
   ["sounds", "Sounds"],
-  ["media", "Photos and videos"],
+  ["media", "Files"],
+  ["storage", "Storage"],
   ["appearance", "Appearance"],
   ["about", "About and updates"],
 ] as const;
@@ -83,8 +91,11 @@ function SettingsScreen() {
             <NodeSection />
             <ConnectionSection />
             <BackupsSection />
+            <BlockedSection />
+            <BackgroundSection />
             <SoundsSection />
             <MediaSection />
+            <StorageSection />
             <AppearanceSection />
             <AboutSection />
           </div>
@@ -133,7 +144,7 @@ function ProfileSection() {
   if (!profile) return null;
 
   return (
-    <Section id="profile" title="Profile" description="Your name, colour and picture, as friends see them. No email or phone number: your account is a key on your devices.">
+    <Section id="profile" title="Profile" description="How friends see you: your name, colour and picture. selfchat never asks for an email address or phone number.">
       <div className="flex items-start gap-5">
         <div className="flex flex-col items-center gap-1.5">
           <label className="group relative cursor-pointer" data-tooltip="Change your picture">
@@ -222,7 +233,7 @@ function RecoverySection() {
     <Section
       id="recovery"
       title="Recovery words"
-      description="The only way back into your account if you lose your devices. With them, any backup brings everything back."
+      description="24 words that get your account back if you lose all your devices. Write them down and keep them somewhere private."
     >
       <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3">
         <KeyRound className={cn("size-4", profile.recoverySaved ? "text-success" : "text-warning")} />
@@ -257,7 +268,7 @@ function DevicesSection() {
     <Section
       id="devices"
       title="Your devices"
-      description="Use selfchat on as many devices as you like. Each one has all your friends, chats and history, and stays in step with the others."
+      description="Use selfchat on your computer, laptop and phone. Every device gets all your friends and chats, and they stay in sync."
     >
       <div className="rounded-xl border border-line px-4">
         {devices.map((d) => (
@@ -271,7 +282,7 @@ function DevicesSection() {
             }
             detail={
               d.thisDevice
-                ? "You're using it now."
+                ? "The device you're using now."
                 : d.online
                   ? "Online"
                   : d.lastSeen
@@ -289,7 +300,7 @@ function DevicesSection() {
                 variant="ghost"
                 disabled={remove.isPending}
                 onClick={() => {
-                  if (confirm(`Remove ${d.name}? It stops getting your messages. To use it again, add it again.`))
+                  if (confirm(`Remove ${d.name}? It will stop getting your messages. You can add it again later.`))
                     remove.mutate(d.id);
                 }}
               >
@@ -385,12 +396,12 @@ function NodeSection() {
     <Section
       id="node"
       title="Mailbox"
-      description="Your devices pass messages straight to each other. A mailbox catches messages while they're switched off, so nothing waits on your phone being on."
+      description="Messages go straight from device to device. A mailbox holds them while your devices are off, so nothing gets missed."
     >
       <div className="rounded-xl border border-line px-4">
         <Row
           title="Built-in mailbox"
-          detail="While this computer is on, it holds messages for your other devices and lets friends start chats with you while they're offline. It can't read anything."
+          detail="Use this computer as your mailbox while it's on. It holds messages for your other devices, and from friends who write while you're away. It can't read them."
         >
           <Switch
             label="Built-in mailbox"
@@ -417,10 +428,10 @@ function NodeSection() {
                 }
                 detail={
                   n.online
-                    ? "Online. Holding your messages while you're away."
+                    ? "Online, and holding your messages while you're away."
                     : n.lastSeen
                       ? `Last reached ${new Date(n.lastSeen).toLocaleString()}.`
-                      : "Not reached yet."
+                      : "Not connected yet."
                 }
               >
                 <Button size="sm" variant="ghost" onClick={() => remove.mutate(n.id)}>
@@ -436,12 +447,12 @@ function NodeSection() {
         <Explainer
           icon={<Server className="size-4" />}
           title="A server that's always on"
-          body="Run selfchat-server on a home server, NAS or VPS (one Docker command). Same mailbox, but it never sleeps. Only for you; it can't read your messages."
+          body="Your own mailbox on a home server, NAS or rented server, set up with one Docker command. It never switches off, it's only for you, and it can't read your messages."
         />
         <Explainer
           icon={<Users className="size-4" />}
           title="Community servers"
-          body="Shared spaces with channels, run by whoever hosts them. Join one to talk with a group. Your direct messages don't go through them."
+          body="Servers other people run for group spaces with channels. Your direct messages never go through them."
         />
       </div>
 
@@ -461,7 +472,7 @@ function NodeSection() {
         >
           <Field
             label="Pairing link"
-            hint="On the server, run selfchat-server pair, then paste the link it shows."
+            hint="On your server, run selfchat-server pair and paste the link it shows here."
             error={pair.error ? errorMessage(pair.error) : undefined}
           >
             <div className="flex gap-2">
@@ -503,7 +514,7 @@ const dot: Record<CheckState, DotState> = { ok: "ok", warning: "warning", proble
 function ConnectionSection() {
   const check = useConnectionCheck();
   return (
-    <Section id="connection" title="Connection check" description="What works right now, in plain words.">
+    <Section id="connection" title="Connection check" description="A quick look at what's working right now.">
       <div className="rounded-xl border border-line px-4">
         {check.data?.map((item) => (
           <Row
@@ -531,14 +542,77 @@ function ConnectionSection() {
   );
 }
 
+function BlockedSection() {
+  const blocked = useBlocked().data ?? [];
+  const actions = usePeopleActions();
+  return (
+    <Section id="blocked" title="Blocked people" description="Blocked people can't message you or see when you're online. They aren't told you blocked them.">
+      {blocked.length === 0 ? (
+        <p className="text-[13px] text-faint">You haven't blocked anyone. To block someone, right-click their name or open their chat.</p>
+      ) : (
+        <div className="rounded-xl border border-line px-4">
+          {blocked.map((c) => (
+            <div key={c.identityId} className="flex items-center gap-3 border-b border-line py-2.5 last:border-b-0">
+              <Avatar name={c.name} color={c.color} src={c.avatar} size="sm" />
+              <span className="min-w-0 flex-1 truncate font-medium">{c.name}</span>
+              <Button size="sm" variant="ghost" onClick={() => void actions.unblock(c)}>
+                Unblock
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
 function BackupsSection() {
   const [note, setNote] = useState<string | null>(null);
+  const [s, set] = useSetting();
+  const nodes = usePersonalNodes().data ?? [];
+  const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
+  const [asked, setAsked] = useState(false);
   return (
     <Section
       id="backups"
       title="Backups"
-      description="A backup file holds your chats and contacts, locked with your recovery words. Without the words, nobody can open it."
+      description="A copy of your chats and contacts, locked with your recovery words. Nobody can open it without them."
     >
+      <div className="mb-3 rounded-xl border border-line px-4">
+        <Row
+          title="Back up to your mailbox every day"
+          detail={
+            nodes.length === 0
+              ? "You need a mailbox first (see Mailbox above). With one, a new device can get everything back with just your recovery words."
+              : last.data
+                ? `Last backup ${new Date(last.data).toLocaleString()}.`
+                : "Not backed up yet."
+          }
+        >
+          {nodes.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={asked}
+              onClick={async () => {
+                setAsked(true);
+                await api.backUpNow();
+                setTimeout(() => setAsked(false), 5000);
+              }}
+            >
+              {asked ? "Backing up…" : "Back up now"}
+            </Button>
+          )}
+          {s && (
+            <Switch
+              label="Back up to your mailbox every day"
+              checked={s.autoBackup}
+              disabled={nodes.length === 0}
+              onCheckedChange={(v) => set({ autoBackup: v })}
+            />
+          )}
+        </Row>
+      </div>
       <div className="flex items-center gap-3">
         <Button
           onClick={async () => {
@@ -554,7 +628,79 @@ function BackupsSection() {
         </Button>
         {note && <span className="text-[13px] text-muted">{note}</span>}
       </div>
-      <p className="mt-2 text-[13px] text-faint">Automatic backups to your mailbox arrive in a later update.</p>
+    </Section>
+  );
+}
+
+/** "Windows", "your Mac" or "your computer", for start-up wording. */
+function systemName() {
+  const ua = navigator.userAgent;
+  return ua.includes("Windows") ? "Windows" : ua.includes("Mac") ? "your Mac" : "your computer";
+}
+
+function BackgroundSection() {
+  const [s, set] = useSetting();
+  const qc = useQueryClient();
+  const login = useQuery({ queryKey: ["start-at-login"], queryFn: () => api.startAtLogin() });
+  const [error, setError] = useState<string | null>(null);
+  const nodes = usePersonalNodes().data ?? [];
+  const mailboxOn = s?.personalNode || nodes.length > 0;
+  if (!s) return null;
+  const system = systemName();
+  const startsWithSystem = login.data ?? false;
+  return (
+    <Section
+      id="background"
+      title="Running in the background"
+      description="Keep selfchat running so messages reach you and your mailbox keeps working, even with the window closed. To quit completely, right-click the selfchat icon in the tray (the menu bar on a Mac) and choose Quit."
+    >
+      <div className="rounded-xl border border-line px-4">
+        <Row
+          title="Keep running when you close the window"
+          detail={
+            s.closeToTray
+              ? "Closing the window hides selfchat in the tray. It keeps running there."
+              : mailboxOn
+                ? "Closing the window quits selfchat, and your mailbox stops until you open it again."
+                : "Closing the window quits selfchat."
+          }
+        >
+          <Switch label="Keep running when you close the window" checked={s.closeToTray} onCheckedChange={(v) => set({ closeToTray: v })} />
+        </Row>
+        <Row title={`Start with ${system}`} detail={error ?? `Open selfchat when you sign in to ${system === "Windows" ? "your PC" : system}.`}>
+          <Switch
+            label={`Start with ${system}`}
+            checked={startsWithSystem}
+            disabled={login.isLoading}
+            onCheckedChange={async (v) => {
+              setError(null);
+              try {
+                qc.setQueryData(["start-at-login"], await api.setStartAtLogin(v));
+              } catch (e) {
+                setError(errorMessage(e));
+              }
+            }}
+          />
+        </Row>
+        <Row
+          title="Start minimised"
+          detail={
+            startsWithSystem
+              ? s.startMinimized
+                ? "When selfchat starts by itself, it opens in the tray without a window."
+                : "When selfchat starts by itself, its window opens."
+              : `Turn on Start with ${system} to use this.`
+          }
+        >
+          <Switch
+            label="Start minimised"
+            // Only means something when selfchat starts with the computer.
+            checked={startsWithSystem && s.startMinimized}
+            disabled={!startsWithSystem}
+            onCheckedChange={(v) => set({ startMinimized: v })}
+          />
+        </Row>
+      </div>
     </Section>
   );
 }
@@ -566,35 +712,108 @@ function SoundsSection() {
     <Section
       id="sounds"
       title="Sounds"
-      description="Played by selfchat whether it's open, behind other windows or minimised. In the background you also get a system notification, without a second sound. Do not disturb silences everything."
+      description="Sounds play whether selfchat is in front, behind other windows or minimised. Do not disturb turns them all off."
     >
       <div className="rounded-xl border border-line px-4">
-        <Row title="New messages" detail="A soft chime for every new message, except in the chat you're reading.">
+        <Row title="New message" detail="A soft chime when a message arrives, unless you're already reading that chat.">
           <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)}>
             <Volume2 /> Play
           </Button>
-          <Switch label="New messages" checked={s.soundMessages} onCheckedChange={(v) => set({ soundMessages: v })} />
+          <Switch label="New message" checked={s.soundMessages} onCheckedChange={(v) => set({ soundMessages: v })} />
         </Row>
-        <Row title="Sending" detail="A quiet blip when you send.">
+        <Row title="Message sent" detail="A quiet sound when you send a message.">
           <Button size="sm" variant="ghost" onClick={() => playRaw("sent", s.soundVolume)}>
             <Volume2 /> Play
           </Button>
-          <Switch label="Sending" checked={s.soundSent} onCheckedChange={(v) => set({ soundSent: v })} />
+          <Switch label="Message sent" checked={s.soundSent} onCheckedChange={(v) => set({ soundSent: v })} />
         </Row>
-        <Row title="Volume">
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            aria-label="Volume"
-            value={s.soundVolume}
-            onChange={(e) => set({ soundVolume: Number(e.target.value) })}
-            onPointerUp={() => playRaw("message", s.soundVolume)}
-            className="w-40 accent-[var(--color-volt)]"
-          />
+        <Row title="Volume" detail="How loud selfchat's sounds are.">
+          <VolumeSlider value={s.soundVolume} onChange={(v) => set({ soundVolume: v })} />
         </Row>
       </div>
+    </Section>
+  );
+}
+
+/** A volume slider that shows its value while you drag it. */
+function VolumeSlider({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const [live, setLive] = useState<number | null>(null);
+  const shown = live ?? value;
+  return (
+    <div className="flex items-center gap-3">
+      <div className="relative w-44">
+        <AnimatePresence>
+          {live !== null && (
+            <motion.span
+              {...popUp}
+              className="pointer-events-none absolute -top-8 -translate-x-1/2 rounded-lg border border-line-strong bg-surface-2 px-2 py-0.5 text-[12px] font-medium text-fg tabular-nums shadow-pane"
+              style={{ left: `calc(${shown}% + ${8 - shown * 0.16}px)` }}
+            >
+              {shown}
+            </motion.span>
+          )}
+        </AnimatePresence>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          aria-label="Volume"
+          aria-valuetext={`${shown}%`}
+          value={shown}
+          onChange={(e) => setLive(Number(e.target.value))}
+          onPointerUp={() => {
+            if (live !== null) {
+              onChange(live);
+              playRaw("message", live);
+            }
+            setLive(null);
+          }}
+          onKeyUp={() => {
+            if (live !== null) onChange(live);
+            setLive(null);
+          }}
+          className="w-full accent-[var(--color-volt)]"
+        />
+      </div>
+      <span className="w-9 text-right text-[13px] text-muted tabular-nums">{shown}%</span>
+    </div>
+  );
+}
+
+function StorageSection() {
+  const qc = useQueryClient();
+  const info = useQuery({ queryKey: ["storage"], queryFn: () => api.storageInfo() });
+  const [freed, setFreed] = useState<number | null>(null);
+  const d = info.data;
+  return (
+    <Section id="storage" title="Storage" description="How much space files use on this device. Messages themselves take up very little.">
+      <div className="rounded-xl border border-line px-4">
+        <Row title="Files you sent" detail="Kept so friends can still download them from you.">
+          <span className="text-[13px] text-muted">{d ? formatSize(d.sentBytes) : "…"}</span>
+        </Row>
+        <Row title="Files you received" detail="Clear them to free up space. You can download them again from the chat.">
+          <span className="text-[13px] text-muted">{d ? formatSize(d.receivedBytes) : "…"}</span>
+          <Button
+            size="sm"
+            disabled={!d || d.receivedBytes === 0}
+            onClick={async () => {
+              if (!confirm("Remove files friends sent you from this device? You can download them again from the chat.")) return;
+              setFreed(await api.clearReceivedFiles());
+              void qc.invalidateQueries({ queryKey: ["storage"] });
+              void qc.invalidateQueries({ queryKey: ["messages"] });
+            }}
+          >
+            Clear
+          </Button>
+        </Row>
+        {d?.chats.slice(0, 6).map((c) => (
+          <Row key={c.chatId} title={c.title || "Chat"} detail={`${c.files} file${c.files === 1 ? "" : "s"}`}>
+            <span className="text-[13px] text-muted">{formatSize(c.bytes)}</span>
+          </Row>
+        ))}
+      </div>
+      {freed !== null && <p className="mt-2 text-[13px] text-muted">Freed {formatSize(freed)}.</p>}
     </Section>
   );
 }
@@ -604,16 +823,23 @@ function MediaSection() {
   if (!s) return null;
   const select = "h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none";
   return (
-    <Section id="media" title="Photos and videos" description="Applies when photos and files arrive in a later update.">
+    <Section
+      id="media"
+      title="Files"
+      description="Send files up to 100 MB each, end-to-end encrypted. Friends download them from your device, or from your mailbox when you're offline."
+    >
       <div className="rounded-xl border border-line px-4">
-        <Row title="Photo size" detail="Photos are resized and location data is removed, unless you pick Send original.">
+        <Row title="Photo size" detail="Photos are resized to this before sending, and their location and camera details are removed. To send a photo as it is, tick Original quality.">
           <select className={select} value={s.photoMaxPx} onChange={(e) => set({ photoMaxPx: Number(e.target.value) })}>
             <option value={1600}>1,600 px</option>
             <option value={2560}>2,560 px</option>
             <option value={4096}>4,096 px</option>
           </select>
         </Row>
-        <Row title="Download videos and files automatically" detail="Photos always download. Larger files wait for a tap.">
+        <Row
+          title="Download files automatically"
+          detail="Files up to this size download as soon as they arrive. Bigger ones wait until you click Download."
+        >
           <select className={select} value={s.autoDownloadMb} onChange={(e) => set({ autoDownloadMb: Number(e.target.value) })}>
             <option value={0}>Never</option>
             <option value={10}>Up to 10 MB</option>
@@ -635,7 +861,7 @@ function AppearanceSection() {
     { id: "system", label: "Match system", icon: <Monitor /> },
   ];
   return (
-    <Section id="appearance" title="Appearance">
+    <Section id="appearance" title="Appearance" description="Choose how selfchat looks.">
       <div className="grid grid-cols-3 gap-2">
         {options.map((o) => (
           <button
@@ -665,19 +891,19 @@ function AboutSection() {
       : phase === "downloading"
         ? `Downloading selfchat ${next}… ${Math.round(progress * 100)}%`
         : phase === "ready"
-          ? `selfchat ${next} is ready. Restart to install it, or it installs next time you open selfchat.`
+          ? `selfchat ${next} is ready. Restart now to install it, or it installs the next time you open selfchat.`
           : phase === "installing"
             ? "Installing and restarting…"
             : phase === "upToDate"
               ? `You have the latest version.${checked}`
               : phase === "error"
                 ? `The update didn't finish: ${error}`
-                : `Checks when it opens and every 30 minutes, and downloads updates in the background.${checked}`;
+                : `selfchat checks when it opens and every 30 minutes, and downloads updates in the background.${checked}`;
   return (
     <Section
       id="about"
       title="About and updates"
-      description="selfchat keeps itself up to date. Every update is signed, and this app checks the signature before installing."
+      description="selfchat updates itself. Every update is signed, and selfchat checks the signature before installing it."
     >
       <div className="rounded-xl border border-line px-4">
         <Row title={`selfchat ${version ?? (api.kind === "preview" ? "browser preview" : "")}`} detail={status}>

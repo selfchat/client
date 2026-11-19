@@ -1,0 +1,477 @@
+//! Files in messages: encrypted in pieces, stored, fetched and shown.
+//!
+//! A file is cut into 1 MiB pieces; each is sealed on its own
+//! (XChaCha20-Poly1305 with the file's key, bound to its position), and the
+//! sealed pieces are stored back to back under `files/`, named by the BLAKE3
+//! hash of the whole. Because pieces stand alone, a video can be decrypted
+//! and played piece by piece while the rest is still downloading, and a
+//! download that stopped carries on from where it got to.
+//!
+//! Recipients fetch a file from any device that has it, or from the
+//! sender's personal nodes, where the sender's devices copy every file
+//! they send.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use base64::Engine as _;
+use selfchat_proto::dm::{self, Attachment};
+
+use crate::{crypto, Core, CoreEvent, Error, OutgoingFile, Result, Session, StorageInfo, StorageChat};
+
+const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+const FILE_AAD: &[u8] = b"selfchat/file/v2";
+/// Plain bytes per piece.
+pub(crate) const CHUNK: u64 = 1024 * 1024;
+/// A nonce and a tag per piece.
+const OVERHEAD: u64 = 24 + 16;
+/// Largest file you can send.
+pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+/// Pictures and videos up to this size download by themselves.
+const AUTO_MEDIA_BYTES: u64 = 50 * 1024 * 1024;
+
+/// A file to fetch: its id, sizes, and where it may be.
+#[derive(Debug, Clone)]
+pub struct BlobWant {
+    pub id: String,
+    /// Encrypted size, what's transferred.
+    pub sealed_size: u64,
+    pub chat_id: String,
+    /// Devices that may have it.
+    pub sources: Vec<String>,
+    /// Personal nodes that may have it (the sender's).
+    pub nodes: Vec<String>,
+}
+
+pub(crate) fn is_hex_id(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn pieces(size: u64) -> u64 {
+    size.div_ceil(CHUNK).max(1)
+}
+
+/// Encrypted size of a file of `size` bytes.
+pub fn sealed_size(size: u64) -> u64 {
+    size + pieces(size) * OVERHEAD
+}
+
+fn aad(i: u64) -> Vec<u8> {
+    [FILE_AAD, &i.to_be_bytes()].concat()
+}
+
+/// A preview we'd keep: a small base64 image data URL.
+pub(crate) fn valid_thumb(t: &str) -> bool {
+    t.len() <= dm::MAX_THUMB_BYTES
+        && ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"]
+            .iter()
+            .any(|p| t.starts_with(p) && t[p.len()..].bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)))
+}
+
+/// The bytes of piece `i` from a stored (or partly downloaded) file, if
+/// they're there yet.
+fn read_piece(path: &Path, size: u64, i: u64) -> Result<Option<Vec<u8>>> {
+    let plain = (size - (i * CHUNK).min(size)).min(CHUNK);
+    let len = plain + OVERHEAD;
+    let at = i * (CHUNK + OVERHEAD);
+    let mut f = std::fs::File::open(path)?;
+    if f.metadata()?.len() < at + len {
+        return Ok(None);
+    }
+    f.seek(SeekFrom::Start(at))?;
+    let mut buf = vec![0u8; len as usize];
+    f.read_exact(&mut buf)?;
+    Ok(Some(buf))
+}
+
+impl Core {
+    pub(crate) fn files_dir(&self) -> PathBuf {
+        self.data_dir.join("files")
+    }
+
+    fn blob_path(&self, id: &str) -> PathBuf {
+        self.files_dir().join(id)
+    }
+
+    fn part_path(&self, id: &str) -> PathBuf {
+        self.files_dir().join(format!("{id}.part"))
+    }
+
+    pub fn has_blob(&self, id: &str) -> bool {
+        is_hex_id(id) && self.blob_path(id).is_file()
+    }
+
+    // Sending -----------------------------------------------------------------
+
+    /// Encrypts a file piece by piece and keeps it under `files/`.
+    pub(crate) fn store_file(&self, f: &OutgoingFile, clean_name: impl Fn(&str) -> String, clean_mime: impl Fn(&str) -> String) -> Result<Attachment> {
+        let (mut reader, size, default_name): (Box<dyn Read>, u64, String) = match (&f.path, &f.data) {
+            (Some(path), _) => {
+                let p = PathBuf::from(path);
+                let meta = std::fs::metadata(&p)?;
+                if !meta.is_file() {
+                    return Err(Error::Protocol("Only files can be sent, not folders.".into()));
+                }
+                if meta.len() > MAX_FILE_BYTES {
+                    return Err(Error::Protocol("Files can be up to 100 MB.".into()));
+                }
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                (Box::new(std::io::BufReader::new(std::fs::File::open(&p)?)), meta.len(), name)
+            }
+            (None, Some(data)) => {
+                let b = B64.decode(data).map_err(|_| Error::Protocol("That file couldn't be read.".into()))?;
+                if b.len() as u64 > MAX_FILE_BYTES {
+                    return Err(Error::Protocol("Files can be up to 100 MB.".into()));
+                }
+                let len = b.len() as u64;
+                (Box::new(std::io::Cursor::new(b)), len, "pasted".into())
+            }
+            (None, None) => return Err(Error::Protocol("Choose a file to send.".into())),
+        };
+        let name = clean_name(f.name.as_deref().unwrap_or(&default_name));
+        let mime = clean_mime(f.mime.as_deref().filter(|m| !m.is_empty()).unwrap_or_else(|| crate::rich::mime_for(&name)));
+        let key = crypto::random_key();
+        std::fs::create_dir_all(self.files_dir())?;
+        let tmp = self.files_dir().join(format!("sending-{}.tmp", uuid::Uuid::new_v4()));
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = vec![0u8; CHUNK as usize];
+        for i in 0..pieces(size) {
+            let want = (size - i * CHUNK).min(CHUNK) as usize;
+            reader.read_exact(&mut buf[..want])?;
+            let sealed = crypto::seal(&key, &buf[..want], &aad(i))?;
+            hasher.update(&sealed);
+            out.write_all(&sealed)?;
+        }
+        out.flush()?;
+        drop(out);
+        let id = hasher.finalize().to_hex().to_string();
+        let path = self.blob_path(&id);
+        if path.exists() {
+            std::fs::remove_file(&tmp)?;
+        } else {
+            std::fs::rename(&tmp, &path)?;
+        }
+        Ok(Attachment {
+            id,
+            name,
+            mime,
+            size,
+            key: B64.encode(*key),
+            width: f.width,
+            height: f.height,
+            thumb: f.thumb.clone().filter(|t| valid_thumb(t)),
+        })
+    }
+
+    // Showing and saving --------------------------------------------------------
+
+    fn attachment(&self, message_id: &str, attachment_id: &str) -> Result<Attachment> {
+        self.with(|s| {
+            let row = s.store.message(message_id)?.ok_or(Error::UnknownChat)?;
+            row.attachments
+                .into_iter()
+                .find(|a| a.id == attachment_id)
+                .ok_or_else(|| Error::Protocol("That file can't be found.".into()))
+        })
+    }
+
+    /// Plain bytes `start..=end` of a file, decrypting only the pieces
+    /// needed. Works while it's still downloading, as far as it's got; None
+    /// if those pieces haven't arrived yet. Also returns its name, type and
+    /// size.
+    pub fn attachment_range(
+        &self,
+        message_id: &str,
+        attachment_id: &str,
+        start: u64,
+        end: u64,
+    ) -> Result<(String, String, u64, Option<Vec<u8>>)> {
+        let a = self.attachment(message_id, attachment_id)?;
+        let path = if self.has_blob(&a.id) { self.blob_path(&a.id) } else { self.part_path(&a.id) };
+        if !path.is_file() {
+            return Ok((a.name, a.mime, a.size, None));
+        }
+        let key: [u8; 32] = B64
+            .decode(&a.key)
+            .ok()
+            .and_then(|k| k.try_into().ok())
+            .ok_or_else(|| Error::Protocol("That file can't be opened.".into()))?;
+        let end = end.min(a.size.saturating_sub(1));
+        let mut out = Vec::with_capacity((end + 1).saturating_sub(start) as usize);
+        if a.size > 0 && start <= end {
+            for i in start / CHUNK..=end / CHUNK {
+                let Some(sealed) = read_piece(&path, a.size, i)? else {
+                    return Ok((a.name, a.mime, a.size, None));
+                };
+                let plain = crypto::open(&key, &sealed, &aad(i))?;
+                let from = if i == start / CHUNK { (start % CHUNK) as usize } else { 0 };
+                let to = if i == end / CHUNK { (end % CHUNK) as usize + 1 } else { plain.len() };
+                out.extend_from_slice(&plain[from..to.min(plain.len())]);
+            }
+        }
+        Ok((a.name, a.mime, a.size, Some(out)))
+    }
+
+    /// A whole file, decrypted.
+    pub fn attachment_bytes(&self, message_id: &str, attachment_id: &str) -> Result<(String, String, Vec<u8>)> {
+        let (name, mime, size, bytes) = self.attachment_range(message_id, attachment_id, 0, u64::MAX)?;
+        let bytes = bytes.ok_or_else(|| Error::Protocol("That file hasn't downloaded yet.".into()))?;
+        if bytes.len() as u64 != size {
+            return Err(Error::Protocol("That file hasn't finished downloading.".into()));
+        }
+        Ok((name, mime, bytes))
+    }
+
+    /// Writes a file you received to `path`, a piece at a time.
+    pub fn save_attachment(&self, message_id: &str, attachment_id: &str, path: &Path) -> Result<()> {
+        let a = self.attachment(message_id, attachment_id)?;
+        if !self.has_blob(&a.id) {
+            return Err(Error::Protocol("That file hasn't downloaded yet.".into()));
+        }
+        let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+        let mut at = 0;
+        while at < a.size {
+            let end = (at + CHUNK).min(a.size) - 1;
+            let (_, _, _, bytes) = self.attachment_range(message_id, attachment_id, at, end)?;
+            out.write_all(&bytes.ok_or(Error::Crypto)?)?;
+            at = end + 1;
+        }
+        out.flush()?;
+        Ok(())
+    }
+
+    /// Asks for a large file that doesn't download by itself.
+    pub fn download_attachment(&self, attachment_id: &str) {
+        let _ = self.with(|s| s.store.set_cleared(attachment_id, false));
+        self.wanted.lock().unwrap_or_else(|p| p.into_inner()).insert(attachment_id.to_owned());
+        self.wake();
+    }
+
+    // Fetching ---------------------------------------------------------------------
+
+    /// Files to fetch now: pictures and videos up to 50 MB, anything up to
+    /// your auto-download size, and anything you asked for.
+    pub fn blob_wants(&self) -> Result<Vec<BlobWant>> {
+        let wanted = self.wanted.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        self.with(|s| {
+            let auto = u64::from(s.store.settings()?.auto_download_mb) * 1024 * 1024;
+            let me = s.me();
+            let mine: Vec<String> = s.store.my_devices()?.into_iter().map(|d| d.device).collect();
+            let my_nodes: Vec<String> = s.store.nodes()?.into_iter().map(|n| n.id).collect();
+            let cleared: HashSet<String> = s.store.cleared_blobs()?.into_iter().collect();
+            let mut seen = HashSet::new();
+            let mut out = Vec::new();
+            for row in s.store.messages_with_files(500)? {
+                for a in &row.attachments {
+                    if self.has_blob(&a.id) || !seen.insert(a.id.clone()) {
+                        continue;
+                    }
+                    let media = a.mime.starts_with("image/") || a.mime.starts_with("video/");
+                    let auto_ok = !cleared.contains(&a.id) && (a.size <= auto || (media && a.size <= AUTO_MEDIA_BYTES));
+                    if !(wanted.contains(&a.id) || auto_ok) {
+                        continue;
+                    }
+                    let mut sources = Vec::new();
+                    if let Some(d) = &row.author_device {
+                        sources.push(d.clone());
+                    }
+                    let nodes = if row.author_id == me {
+                        sources.extend(mine.iter().cloned());
+                        my_nodes.clone()
+                    } else {
+                        if let Some(c) = s.store.contact(&row.author_id)? {
+                            sources.extend(c.devices);
+                        }
+                        s.store.contact_nodes(&row.author_id)?
+                    };
+                    sources.extend(mine.iter().cloned());
+                    let mut uniq = HashSet::new();
+                    sources.retain(|d| *d != s.my_device() && uniq.insert(d.clone()));
+                    out.push(BlobWant { id: a.id.clone(), sealed_size: sealed_size(a.size), chat_id: row.chat_id.clone(), sources, nodes });
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    pub(crate) fn set_fetching(&self, id: &str, on: bool, chat_id: &str) {
+        {
+            let mut f = self.fetching.lock().unwrap_or_else(|p| p.into_inner());
+            if on {
+                f.insert(id.to_owned());
+            } else {
+                f.remove(id);
+            }
+        }
+        self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+    }
+
+    /// How much of a file has arrived so far (to carry on from there).
+    pub(crate) fn part_len(&self, id: &str) -> u64 {
+        std::fs::metadata(self.part_path(id)).map(|m| m.len()).unwrap_or(0)
+    }
+
+    /// Adds the next bytes of a file being fetched, at `offset`.
+    pub(crate) fn append_part(&self, id: &str, offset: u64, bytes: &[u8]) -> Result<()> {
+        std::fs::create_dir_all(self.files_dir())?;
+        let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.part_path(id))?;
+        f.set_len(offset)?;
+        f.seek(SeekFrom::Start(offset))?;
+        f.write_all(bytes)?;
+        Ok(())
+    }
+
+    /// Keeps a fetched file once its hash matches; otherwise throws it away.
+    pub(crate) fn finish_part(&self, id: &str, chat_id: &str) -> Result<bool> {
+        let part = self.part_path(id);
+        let mut hasher = blake3::Hasher::new();
+        hasher.update_reader(std::fs::File::open(&part)?)?;
+        if hasher.finalize().to_hex().as_str() != id {
+            std::fs::remove_file(&part)?;
+            return Ok(false);
+        }
+        std::fs::rename(&part, self.blob_path(id))?;
+        self.wanted.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
+        self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        Ok(true)
+    }
+
+    /// Answers another device asking for part of a file: only friends and
+    /// your own devices, only files in your messages.
+    pub(crate) fn blob_chunk(&self, s: &Session, requester: &str, id: &str, offset: u64) -> Result<dm::Response> {
+        let allowed = requester == s.me() || s.store.contact(requester)?.is_some();
+        if !allowed || !is_hex_id(id) || !s.store.has_attachment(id)? {
+            return Ok(dm::Response::Error { message: "That file can't be found.".into(), retry: false });
+        }
+        let path = self.blob_path(id);
+        let Ok(mut f) = std::fs::File::open(&path) else {
+            return Ok(dm::Response::Error { message: "Not here yet.".into(), retry: true });
+        };
+        let total = f.metadata()?.len();
+        f.seek(SeekFrom::Start(offset.min(total)))?;
+        let mut buf = Vec::with_capacity(dm::BLOB_CHUNK);
+        f.take(dm::BLOB_CHUNK as u64).read_to_end(&mut buf)?;
+        Ok(dm::Response::Blob { data: dm::encode_bytes(&buf), total })
+    }
+
+    // Copies on your personal nodes ------------------------------------------------
+
+    /// Files you sent that one of your nodes doesn't have yet: (id, size).
+    pub fn uploads_due(&self, node: &str) -> Result<Vec<(String, u64)>> {
+        self.with(|s| {
+            let me = s.me();
+            let done: HashSet<String> = s.store.uploaded_blobs(node)?.into_iter().collect();
+            let mut out = Vec::new();
+            let mut seen = HashSet::new();
+            for row in s.store.messages_with_files(200)?.into_iter().filter(|r| r.author_id == me) {
+                for a in row.attachments {
+                    if self.has_blob(&a.id) && !done.contains(&a.id) && seen.insert(a.id.clone()) {
+                        out.push((a.id, sealed_size(a.size)));
+                    }
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    pub(crate) fn blob_file(&self, id: &str) -> PathBuf {
+        self.blob_path(id)
+    }
+
+    pub(crate) fn mark_uploaded(&self, id: &str, node: &str) -> Result<()> {
+        self.with(|s| s.store.mark_uploaded(id, node))
+    }
+
+    // Storage --------------------------------------------------------------------------
+
+    /// Space files take on this device, in total and by chat.
+    pub fn storage_info(&self) -> Result<StorageInfo> {
+        self.with(|s| {
+            let me = s.me();
+            let titles: HashMap<String, String> = s
+                .store
+                .chats()?
+                .into_iter()
+                .map(|c| (c.id.clone(), c.title.unwrap_or_default()))
+                .collect();
+            let mut seen = HashSet::new();
+            let mut by_chat: HashMap<String, (u64, u32)> = HashMap::new();
+            let (mut sent, mut received) = (0u64, 0u64);
+            for row in s.store.messages_with_files(u32::MAX)? {
+                for a in &row.attachments {
+                    if !self.has_blob(&a.id) || !seen.insert(a.id.clone()) {
+                        continue;
+                    }
+                    let bytes = sealed_size(a.size);
+                    if row.author_id == me {
+                        sent += bytes;
+                    } else {
+                        received += bytes;
+                    }
+                    let e = by_chat.entry(row.chat_id.clone()).or_default();
+                    e.0 += bytes;
+                    e.1 += 1;
+                }
+            }
+            let mut chats: Vec<StorageChat> = by_chat
+                .into_iter()
+                .map(|(id, (bytes, files))| StorageChat { title: titles.get(&id).cloned().unwrap_or_default(), chat_id: id, bytes, files })
+                .collect();
+            chats.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+            Ok(StorageInfo { sent_bytes: sent, received_bytes: received, chats })
+        })
+    }
+
+    /// Deletes files others sent you (they download again when you open
+    /// them). Files you sent stay: friends may still fetch them from you.
+    /// Returns the bytes freed.
+    pub fn clear_received_files(&self) -> Result<u64> {
+        let ids: Vec<String> = self.with(|s| {
+            let me = s.me();
+            let rows = s.store.messages_with_files(u32::MAX)?;
+            let mine: HashSet<String> =
+                rows.iter().filter(|r| r.author_id == me).flat_map(|r| r.attachments.iter().map(|a| a.id.clone())).collect();
+            Ok(rows
+                .iter()
+                .filter(|r| r.author_id != me)
+                .flat_map(|r| r.attachments.iter().map(|a| a.id.clone()))
+                .filter(|id| !mine.contains(id))
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect())
+        })?;
+        let mut freed = 0;
+        self.with(|s| ids.iter().try_for_each(|id| s.store.set_cleared(id, true)))?;
+        for id in ids {
+            let p = self.blob_path(&id);
+            if let Ok(m) = std::fs::metadata(&p) {
+                if std::fs::remove_file(&p).is_ok() {
+                    freed += m.len();
+                }
+            }
+        }
+        self.emit(CoreEvent::Chats);
+        Ok(freed)
+    }
+}
+
+impl Core {
+    /// Tells the UI a download moved on (at most four times a second).
+    pub(crate) fn emit_progress(&self, chat_id: &str) {
+        static LAST: std::sync::Mutex<i64> = std::sync::Mutex::new(0);
+        let now = crate::now_ms();
+        let due = {
+            let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+            let due = now - *last > 250;
+            if due {
+                *last = now;
+            }
+            due
+        };
+        if due {
+            self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        }
+    }
+}

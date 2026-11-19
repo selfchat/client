@@ -111,9 +111,9 @@ async listMessages(chatId: string, before: number | null, limit: number) : Promi
     else return { status: "error", error: e  as any };
 }
 },
-async sendMessage(chatId: string, body: string) : Promise<Result<Message, CommandError>> {
+async sendMessage(chatId: string, body: string, options: SendOptions) : Promise<Result<Message, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("send_message", { chatId, body }) };
+    return { status: "ok", data: await TAURI_INVOKE("send_message", { chatId, body, options }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -321,6 +321,296 @@ async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> 
     else return { status: "error", error: e  as any };
 }
 },
+async editMessage(messageId: string, body: string, mentions: string[]) : Promise<Result<Message, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("edit_message", { messageId, body, mentions }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds (`on`) or removes your reaction.
+ */
+async react(messageId: string, emoji: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("react", { messageId, emoji, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Pins (`on`) or unpins a message for everyone in the chat.
+ */
+async pinMessage(messageId: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pin_message", { messageId, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds someone you know from a group as a friend, and opens a chat with them.
+ */
+async befriend(identity: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("befriend", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async block(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("block", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async unblock(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("unblock", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async blockedPeople() : Promise<Result<Contact[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("blocked_people") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sends a message that wasn't sent again.
+ */
+async resendMessage(messageId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resend_message", { messageId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Approves a friend request.
+ */
+async approveRequest(identity: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("approve_request", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Declines a friend request; they aren't told.
+ */
+async declineRequest(identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decline_request", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Your 6-digit friend code; `fresh` asks for a new one.
+ */
+async friendCode(fresh: boolean) : Promise<Result<FriendCode, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("friend_code", { fresh }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whose friend code this is.
+ */
+async findFriendCode(code: string) : Promise<Result<FoundFriend, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("find_friend_code", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether selfchat starts (in the tray) when you sign in to your computer.
+ */
+async startAtLogin() : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_at_login") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setStartAtLogin(on: boolean) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_start_at_login", { on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Seconds since the last keyboard or mouse input anywhere on the computer,
+ * or None when the system can't say.
+ */
+async systemIdleSeconds() : Promise<number | null> {
+    return await TAURI_INVOKE("system_idle_seconds");
+},
+/**
+ * A chat's pinned messages, newest pin first.
+ */
+async pinnedMessages(chatId: string) : Promise<Result<PinnedMessage[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pinned_messages", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async forwardMessage(messageId: string, toChat: string) : Promise<Result<Message, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("forward_message", { messageId, toChat }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Fetches a preview of a link (from this device only). None if the page
+ * has nothing to show.
+ */
+async linkPreview(url: string) : Promise<Result<LinkPreview | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("link_preview", { url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Attaches a (shrunk) preview to one of your messages.
+ */
+async setEmbed(messageId: string, embed: EmbedInfo) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_embed", { messageId, embed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveAttachment(messageId: string, attachmentId: string, path: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_attachment", { messageId, attachmentId, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Downloads a large file that doesn't download by itself.
+ */
+async downloadAttachment(attachmentId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_attachment", { attachmentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Takes someone off your friends list; your chats with them stay.
+ */
+async removeFriend(identity: string) : Promise<Result<Contact[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_friend", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Changes what a member of a group may do. Only the owner can.
+ */
+async setGroupGrant(chatId: string, grant: GroupGrant) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_group_grant", { chatId, grant }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Registers files you picked or dropped so the UI can preview them
+ * (localfile://localhost/<token>).
+ */
+async stageFiles(paths: string[]) : Promise<Result<StagedFile[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stage_files", { paths }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async storageInfo() : Promise<Result<StorageInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("storage_info") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes files others sent you; returns the bytes freed.
+ */
+async clearReceivedFiles() : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_received_files") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backUpNow() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("back_up_now") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * When your last backup reached your mailbox (ms since the epoch).
+ */
+async lastMailboxBackup() : Promise<Result<number | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("last_mailbox_backup") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Restores with only the recovery words, from the backup on your mailbox.
+ */
+async restoreFromMailbox(words: string) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_from_mailbox", { words }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Names of the friends typing in a chat right now.
  */
@@ -345,6 +635,26 @@ async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
 /** user-defined types **/
 
 export type AppState = { profile: Profile | null; settings: Settings }
+/**
+ * A file sent with a message.
+ */
+export type AttachmentInfo = { id: string; name: string; mime: string; size: number; width: number | null; height: number | null; 
+/**
+ * On this device and ready to show.
+ */
+ready: boolean; 
+/**
+ * Being fetched from the sender.
+ */
+fetching: boolean; 
+/**
+ * How much has arrived, 0 to 1.
+ */
+progress: number; 
+/**
+ * A small preview: a blurred placeholder, or a video's first frame.
+ */
+thumb: string | null }
 export type ChatKind = "direct" | "group"
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
@@ -354,7 +664,25 @@ ready: boolean;
 /**
  * You were removed from this group.
  */
-left: boolean }
+left: boolean; 
+/**
+ * Groups: who owns it (may do everything). None for chats with one
+ * person, and groups from before owners.
+ */
+owner: string | null; 
+/**
+ * Groups: what members other than the owner may do.
+ */
+grants: GroupGrant[]; 
+/**
+ * What you may do here.
+ */
+rights: GroupRights; 
+/**
+ * A direct chat someone who isn't your friend started: a friend request,
+ * waiting for you to approve or decline it.
+ */
+request: boolean }
 /**
  * One line on the connection check screen.
  */
@@ -384,7 +712,15 @@ safetyCode: string;
 /**
  * Their status, as far as this device has heard.
  */
-presence: Presence; addedAt: number }
+presence: Presence; addedAt: number; 
+/**
+ * On your friends list. People you only know from a group aren't.
+ */
+friend: boolean; 
+/**
+ * You blocked them.
+ */
+blocked: boolean }
 /**
  * Pushed to the UI when something changes, so it can refresh.
  */
@@ -404,7 +740,7 @@ export type CoreEvent =
 /**
  * A new message from someone else, for a notification.
  */
-{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string } | 
+{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean } | 
 /**
  * Your profile changed on another of your devices.
  */
@@ -430,6 +766,26 @@ id: string; name: string;
  */
 thisDevice: boolean; addedAt: number; lastSeen: number | null; online: boolean }
 /**
+ * A link preview under a message.
+ */
+export type EmbedInfo = { url: string; title: string | null; description: string | null; site: string | null; image: string | null; isImage: boolean; 
+/**
+ * e.g. `youtube:dQw4w9WgXcQ`.
+ */
+video: string | null }
+/**
+ * Whose friend code it is: their name, to check, and their link, to add.
+ */
+export type FoundFriend = { name: string; link: string }
+/**
+ * Your 6-digit friend code, while it works.
+ */
+export type FriendCode = { code: string; 
+/**
+ * When it stops working (ms since the epoch).
+ */
+expiresAt: number }
+/**
  * Your friend link in two forms.
  */
 export type FriendLinks = { 
@@ -442,6 +798,35 @@ short: string;
  * second. For copying and the QR code.
  */
 full: string }
+/**
+ * What one member of a group may do besides talking.
+ */
+export type GroupGrant = { identity: string; addPeople: boolean; removePeople: boolean; 
+/**
+ * Change the group's name.
+ */
+editGroup: boolean }
+/**
+ * What you may do in a chat.
+ */
+export type GroupRights = { addPeople: boolean; removePeople: boolean; editGroup: boolean; 
+/**
+ * Change what others may do (the owner).
+ */
+manage: boolean }
+/**
+ * What a link points to, before the picture is shrunk.
+ */
+export type LinkPreview = { url: string; title: string | null; description: string | null; site: string | null; 
+/**
+ * The page's picture (or the picture the link points to), as a data
+ * URL, full size.
+ */
+image: string | null; isImage: boolean; 
+/**
+ * e.g. `youtube:dQw4w9WgXcQ`.
+ */
+video: string | null }
 /**
  * Where linking this device is up to.
  */
@@ -458,7 +843,23 @@ code: string | null;
  * Why it failed.
  */
 message: string | null }
-export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus }
+export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus; 
+/**
+ * The message this one replies to.
+ */
+replyTo: ReplyPreview | null; 
+/**
+ * Identities @-mentioned in `body`.
+ */
+mentions: string[]; attachments: AttachmentInfo[]; embed: EmbedInfo | null; forwarded: boolean; 
+/**
+ * When the author last changed it.
+ */
+editedAt: number | null; reactions: ReactionInfo[]; 
+/**
+ * Pinned in its chat.
+ */
+pinned: boolean }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's personal node.
@@ -497,6 +898,18 @@ outbox: number;
 tailscale?: boolean }
 export type NewAccount = { profile: Profile; words: string[] }
 /**
+ * A file to send: a path on this device, or bytes (pasted pictures).
+ */
+export type OutgoingFile = { path: string | null; 
+/**
+ * Base64, when there's no path.
+ */
+data: string | null; name: string | null; mime: string | null; width: number | null; height: number | null; 
+/**
+ * A small preview (`data:image/...`, up to 24 KB).
+ */
+thumb?: string | null }
+/**
  * One of your personal nodes.
  */
 export type PersonalNode = { 
@@ -513,14 +926,51 @@ lastSeen: number | null;
  */
 online: boolean }
 /**
+ * A pinned message, with who pinned it and when.
+ */
+export type PinnedMessage = { message: Message; pinnedBy: string; pinnedAt: number }
+/**
  * What you see next to a friend's name.
  */
-export type Presence = "online" | "away" | "busy" | "offline"
+export type Presence = "online" | "away" | "busy" | "offline" | 
+/**
+ * Not heard from yet since this app started (or since they were
+ * added); becomes Offline once their devices have been tried.
+ */
+"checking"
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.
  */
 avatar?: string | null }
+/**
+ * One emoji's reactions on a message.
+ */
+export type ReactionInfo = { emoji: string; count: number; 
+/**
+ * You reacted with it.
+ */
+mine: boolean; 
+/**
+ * Who reacted, oldest first.
+ */
+people: string[] }
+/**
+ * The message a reply points to, as shown above the reply.
+ */
+export type ReplyPreview = { id: string; 
+/**
+ * None when the original isn't on this device.
+ */
+authorId: string | null; 
+/**
+ * The start of its text, or a file's name.
+ */
+snippet: string }
+/**
+ * Options for sending a message.
+ */
+export type SendOptions = { replyTo: string | null; mentions: string[]; files: OutgoingFile[] }
 export type Settings = { theme: Theme; 
 /**
  * "Use this PC as my personal node".
@@ -558,7 +1008,33 @@ soundSent: boolean;
 /**
  * Volume for the app's sounds, 0 to 100.
  */
-soundVolume: number }
+soundVolume: number; 
+/**
+ * Back up to your personal nodes every day.
+ */
+autoBackup: boolean; 
+/**
+ * Closing the window keeps selfchat running in the tray, so messages
+ * and your mailbox keep working.
+ */
+closeToTray: boolean; 
+/**
+ * When selfchat starts with the computer, open in the tray without a window.
+ */
+startMinimized: boolean }
+/**
+ * A file ready to preview and send.
+ */
+export type StagedFile = { token: string; path: string; name: string; size: number }
+export type StorageChat = { chatId: string; title: string; bytes: number; files: number }
+/**
+ * Space files take on this device.
+ */
+export type StorageInfo = { sentBytes: number; receivedBytes: number; 
+/**
+ * Biggest first.
+ */
+chats: StorageChat[] }
 export type Theme = "graphite" | "paper" | "system"
 /**
  * The status you choose in the status menu.

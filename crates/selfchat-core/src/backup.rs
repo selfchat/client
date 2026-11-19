@@ -20,6 +20,9 @@ pub(crate) struct BackupData {
     pub contacts: Vec<ContactRow>,
     pub chats: Vec<ChatRow>,
     pub messages: Vec<MessageRow>,
+    /// Pinned messages: (chat, message, pinned by, when).
+    #[serde(default)]
+    pub pins: Vec<(String, String, String, i64)>,
 }
 
 impl BackupData {
@@ -30,6 +33,7 @@ impl BackupData {
             contacts: store.contacts()?,
             chats: store.chats()?,
             messages: store.all_messages()?,
+            pins: store.all_pins()?,
         })
     }
 
@@ -49,17 +53,34 @@ impl BackupData {
             for m in &self.messages {
                 s.put_message(m)?;
             }
+            for (chat, message, by, at) in &self.pins {
+                s.set_pin(chat, message, by, true, *at)?;
+            }
             Ok(())
         })
     }
 }
 
-pub(crate) fn write(path: &Path, words: &RecoveryWords, data: &BackupData) -> Result<()> {
+/// A backup as bytes: the same as a backup file.
+pub(crate) fn seal(words: &RecoveryWords, data: &BackupData) -> Result<Vec<u8>> {
     let json = zeroize::Zeroizing::new(serde_json::to_vec(data)?);
     let sealed = crypto::seal(&words.backup_key(), &json, MAGIC)?;
     let mut out = Vec::with_capacity(MAGIC.len() + sealed.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&sealed);
+    Ok(out)
+}
+
+/// Opens backup bytes with the recovery words.
+pub(crate) fn open(raw: &[u8], words: &RecoveryWords) -> Result<BackupData> {
+    let body = raw.strip_prefix(MAGIC).ok_or(Error::NotABackup)?;
+    let json = crypto::open(&words.backup_key(), body, MAGIC).map_err(|_| Error::BackupLocked)?;
+    let json = zeroize::Zeroizing::new(json);
+    Ok(serde_json::from_slice(&json)?)
+}
+
+pub(crate) fn write(path: &Path, words: &RecoveryWords, data: &BackupData) -> Result<()> {
+    let out = seal(words, data)?;
     // Write next to the target, then rename, so a crash never leaves half a file.
     let tmp = path.with_extension("partial");
     std::fs::write(&tmp, out)?;
@@ -68,9 +89,5 @@ pub(crate) fn write(path: &Path, words: &RecoveryWords, data: &BackupData) -> Re
 }
 
 pub(crate) fn read(path: &Path, words: &RecoveryWords) -> Result<BackupData> {
-    let raw = std::fs::read(path)?;
-    let body = raw.strip_prefix(MAGIC).ok_or(Error::NotABackup)?;
-    let json = crypto::open(&words.backup_key(), body, MAGIC).map_err(|_| Error::BackupLocked)?;
-    let json = zeroize::Zeroizing::new(json);
-    Ok(serde_json::from_slice(&json)?)
+    open(&std::fs::read(path)?, words)
 }

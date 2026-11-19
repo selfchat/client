@@ -1,0 +1,62 @@
+/**
+ * Shrinks a picture to fit `maxW` × `maxH` and `maxBytes` (as a data URL),
+ * WebP where the browser can make it, JPEG otherwise. Redrawing also drops
+ * location and other metadata. Null if it can't be made small enough.
+ */
+export async function shrinkImage(
+  source: Blob | string,
+  { maxW, maxH, maxBytes }: { maxW: number; maxH: number; maxBytes: number },
+): Promise<string | null> {
+  const blob = typeof source === "string" ? await (await fetch(source)).blob() : source;
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(blob);
+  } catch {
+    return null;
+  }
+  try {
+    for (const [scale, quality] of [
+      [1, 0.82],
+      [1, 0.68],
+      [0.75, 0.68],
+      [0.5, 0.65],
+      [0.35, 0.6],
+    ] as const) {
+      const fit = Math.min(1, maxW / bitmap.width, maxH / bitmap.height) * scale;
+      const w = Math.max(1, Math.round(bitmap.width * fit));
+      const h = Math.max(1, Math.round(bitmap.height * fit));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const g = canvas.getContext("2d");
+      if (!g) return null;
+      g.imageSmoothingQuality = "high";
+      g.drawImage(bitmap, 0, 0, w, h);
+      let url = canvas.toDataURL("image/webp", quality);
+      if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", quality);
+      if (url.length <= maxBytes) return url;
+    }
+    return null;
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** A picture's size, or nulls if it isn't one. */
+export async function imageSize(blob: Blob): Promise<{ width: number | null; height: number | null }> {
+  try {
+    const b = await createImageBitmap(blob);
+    const size = { width: b.width, height: b.height };
+    b.close();
+    return size;
+  } catch {
+    return { width: null, height: null };
+  }
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}

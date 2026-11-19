@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Pencil, Settings as SettingsIcon } from "lucide-react";
-import { Avatar, cn } from "@selfchat/ui";
+import { Avatar, cn, ease, popUp } from "@selfchat/ui";
 import type { Presence, UserStatus } from "../core/api";
 import { useAppState, useNetworkStatus, useSetStatus } from "../core/queries";
 import { useIdle } from "../core/presence";
@@ -102,10 +103,11 @@ export function MeCard() {
       {open &&
         pos &&
         createPortal(
-        <div
+        <motion.div
+          {...popUp}
           ref={menuRef}
           role="menu"
-          style={{ position: "fixed", left: pos.left, bottom: pos.bottom }}
+          style={{ position: "fixed", left: pos.left, bottom: pos.bottom, transformOrigin: "bottom left" }}
           className="z-50 w-[264px] rounded-xl border border-line bg-pane p-1.5 shadow-pane"
         >
           {OPTIONS.map((o) => (
@@ -128,7 +130,11 @@ export function MeCard() {
                 {o.status !== "online" && <ChevronRight className="size-4 text-faint" />}
               </button>
               {sub === o.status && o.status !== "online" && (
-                <div role="menu" className="absolute top-0 left-full z-50 ml-1.5 w-44 rounded-xl border border-line bg-pane p-1.5 shadow-pane">
+                <motion.div
+                  initial={{ opacity: 0, x: -4 }}
+                  animate={{ opacity: 1, x: 0, transition: ease }}
+                  role="menu"
+                  className="absolute top-0 left-full z-50 ml-1.5 w-44 rounded-xl border border-line bg-pane p-1.5 shadow-pane">
                   {DURATIONS.map((d) => (
                     <button
                       key={d.label}
@@ -140,7 +146,7 @@ export function MeCard() {
                       {d.label}
                     </button>
                   ))}
-                </div>
+                </motion.div>
               )}
             </div>
           ))}
@@ -169,7 +175,7 @@ export function MeCard() {
           >
             <SettingsIcon className="size-4 text-faint" /> Settings
           </button>
-        </div>,
+        </motion.div>,
           document.body,
         )}
       <button
