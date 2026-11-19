@@ -100,8 +100,16 @@ export async function stopAll(info: TestInfo) {
       await info.attach(`${d.name}.log`, { path: d.log, contentType: "text/plain" }).catch(() => {});
     }
     await d.browser.close().catch(() => {});
+    const exited = new Promise((r) => (d.child.exitCode !== null ? r(null) : d.child.once("exit", r)));
     d.child.kill();
-    rmSync(d.dir, { recursive: true, force: true, maxRetries: 5 });
+    await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
+    // The web view's own processes can hold its folder a little longer.
+    // It's a temporary folder, so a leftover never fails a test.
+    try {
+      rmSync(d.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    } catch {
+      // Left for the system to clear.
+    }
   }
 }
 
