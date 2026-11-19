@@ -6446,7 +6446,7 @@ dependencies = [
 [[package]]
 name = "selfchat-node"
 version = "0.11.0"
-source = "git+https://github.com/selfchat/server?branch=phase-3-everyday-messaging#e50edd6a0f8fc62a4c3b532cdccdf9f17943d23f"
+source = "git+https://github.com/selfchat/server?tag=v0.11.0#ae1fcbef43f77b5a19dec05c22af70be33dc4f23"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6473,7 +6473,7 @@ dependencies = [
 [[package]]
 name = "selfchat-proto"
 version = "0.11.0"
-source = "git+https://github.com/selfchat/server?branch=phase-3-everyday-messaging#e50edd6a0f8fc62a4c3b532cdccdf9f17943d23f"
+source = "git+https://github.com/selfchat/server?tag=v0.11.0#ae1fcbef43f77b5a19dec05c22af70be33dc4f23"
 dependencies = [
  "base64 0.22.1",
  "bip39",
