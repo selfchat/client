@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = 15;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -207,6 +207,30 @@ ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE deleted_for_me (message_id TEXT PRIMARY KEY);
 "#;
 
+/// Search: a full-text index of every message's text and file names, kept
+/// up to date by triggers. It lives in the same encrypted database, so
+/// nothing about it leaves the device.
+const MIGRATION_15: &str = r#"
+CREATE VIRTUAL TABLE messages_fts USING fts5(body, names, tokenize = 'unicode61 remove_diacritics 2');
+INSERT INTO messages_fts (rowid, body, names)
+    SELECT rowid, body, (SELECT group_concat(json_extract(value, '$.name'), ' ') FROM json_each(COALESCE(attachments, '[]')))
+    FROM messages WHERE deleted = 0;
+CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages WHEN new.deleted = 0 BEGIN
+    INSERT INTO messages_fts (rowid, body, names) VALUES (new.rowid, new.body,
+        (SELECT group_concat(json_extract(value, '$.name'), ' ') FROM json_each(COALESCE(new.attachments, '[]'))));
+END;
+CREATE TRIGGER messages_fts_update AFTER UPDATE OF body, attachments, deleted ON messages BEGIN
+    DELETE FROM messages_fts WHERE rowid = old.rowid;
+    INSERT INTO messages_fts (rowid, body, names)
+        SELECT new.rowid, new.body,
+            (SELECT group_concat(json_extract(value, '$.name'), ' ') FROM json_each(COALESCE(new.attachments, '[]')))
+        WHERE new.deleted = 0;
+END;
+CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+    DELETE FROM messages_fts WHERE rowid = old.rowid;
+END;
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -386,6 +410,9 @@ impl Store {
         }
         if version < 14 {
             self.conn.execute_batch(MIGRATION_14)?;
+        }
+        if version < 15 {
+            self.conn.execute_batch(MIGRATION_15)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -666,6 +693,29 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// Messages matching every word of `query` (each as a word start), newest
+    /// first, optionally only in one chat, from one person, or with files.
+    pub fn search(&self, query: &str, chat: Option<&str>, from: Option<&str>, files_only: bool, limit: u32) -> Result<Vec<MessageRow>> {
+        let words: Vec<String> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .take(12)
+            .map(|w| format!("\"{w}\"*"))
+            .collect();
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cols = MSG_COLS.split(", ").map(|c| format!("m.{}", c.trim())).collect::<Vec<_>>().join(", ");
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {cols} FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
+             WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR m.chat_id = ?2) AND (?3 IS NULL OR m.author_id = ?3)
+               AND (?4 = 0 OR m.attachments IS NOT NULL)
+             ORDER BY m.sent_at DESC LIMIT ?5"
+        ))?;
+        let rows = stmt.query_map(params![words.join(" "), chat, from, files_only, limit], message_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     /// Sets where reading got up to, even backwards (marking unread).
@@ -1563,6 +1613,15 @@ mod tests {
         assert_eq!(s.unread_count("c", "me").unwrap(), 2);
         s.mark_read("c", 4).unwrap();
         assert_eq!(s.unread_count("c", "me").unwrap(), 0);
+        // Search finds whole words and word starts, in this chat or from one person.
+        assert_eq!(s.search("hi 3", None, None, false, 10).unwrap().len(), 1);
+        assert_eq!(s.search("h", Some("c"), Some("you"), false, 10).unwrap().len(), 2);
+        assert!(s.search("hi", Some("elsewhere"), None, false, 10).unwrap().is_empty());
+        assert!(s.search("hi", None, None, true, 10).unwrap().is_empty());
+        assert!(s.search("  \"*  ", None, None, false, 10).unwrap().is_empty());
+        // Deleted messages drop out.
+        s.delete_for_everyone("m3").unwrap();
+        assert!(s.search("hi 3", None, None, false, 10).unwrap().is_empty());
         // Marking unread from the message sent at 3 brings back just that one.
         s.set_read_up_to("c", 2).unwrap();
         assert_eq!(s.unread_count("c", "me").unwrap(), 1);

@@ -147,6 +147,8 @@ export interface CoreApi {
   markRead(chatId: string): Promise<void>;
   /** Marks a chat unread from a message on (or its newest from someone else), on this device. */
   markUnread(chatId: string, messageId: string | null): Promise<void>;
+  /** Finds messages on this device, newest first: every word must start a word in the text or a file's name. */
+  searchMessages(query: string, chatId: string | null, from: string | null, filesOnly: boolean): Promise<Message[]>;
   /** Deletes a message from your devices, or for everyone (your own, or as a group's moderator). */
   deleteMessage(messageId: string, forEveryone: boolean): Promise<void>;
   /** Mutes a chat until `until` (ms), or unmutes it (null). */

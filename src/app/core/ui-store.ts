@@ -7,6 +7,9 @@ interface UiState {
   /** The chat a dialog acts on, e.g. which group to add people to. */
   dialogChatId: string | null;
   inspectorOpen: boolean;
+  /** A message to show in its chat (from search): the chat opens there. */
+  jump: { chatId: string; id: string; sentAt: number } | null;
+  jumpTo: (j: { chatId: string; id: string; sentAt: number } | null) => void;
   open: (d: Exclude<DialogName, null>, chatId?: string) => void;
   close: () => void;
   toggleInspector: () => void;
@@ -16,6 +19,8 @@ export const useUi = create<UiState>((set) => ({
   dialog: null,
   dialogChatId: null,
   inspectorOpen: true,
+  jump: null,
+  jumpTo: (jump) => set({ jump }),
   open: (dialog, chatId) => set({ dialog, dialogChatId: chatId ?? null }),
   close: () => set({ dialog: null, dialogChatId: null }),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),

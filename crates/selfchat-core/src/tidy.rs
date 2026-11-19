@@ -6,7 +6,7 @@
 use selfchat_proto::dm::AppMessage;
 
 use crate::own::OwnNote;
-use crate::{now_ms, Core, CoreEvent, Error, Result, Session};
+use crate::{now_ms, Core, CoreEvent, Error, Message, Result, Session};
 
 impl Core {
     /// Closes a chat (`closed`) or opens it again. Nothing is deleted, and
@@ -107,6 +107,15 @@ impl Core {
         let files = s.store.delete_for_everyone(id)?;
         self.remove_blobs(&s.store.unused_files(files)?);
         Ok(true)
+    }
+}
+
+impl Core {
+    /// Finds messages on this device: every word of `query` must appear (as
+    /// the start of a word) in the text or a file's name. Newest first, at
+    /// most `limit`. Optionally only in one chat, from one person, or with files.
+    pub fn search_messages(&self, query: &str, chat_id: Option<&str>, from: Option<&str>, files_only: bool, limit: u32) -> Result<Vec<Message>> {
+        self.with(|s| self.enrich(s, s.store.search(query, chat_id, from, files_only, limit.clamp(1, 200))?))
     }
 }
 

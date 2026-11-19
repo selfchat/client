@@ -35,6 +35,7 @@ import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid } from "./recovery";
 import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
 import { ClearHistoryDialog, MuteDialog } from "./chat-actions";
+import { snippet, useMessageSearch } from "./search";
 
 export function Dialogs() {
   const dialog = useUi((s) => s.dialog);
@@ -361,7 +362,7 @@ interface LauncherItem {
   run: () => void;
 }
 
-/** Ctrl K: jump to any chat or setting. */
+/** Ctrl K: jump to any chat or setting, or find a message. */
 function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
@@ -370,6 +371,8 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
   const state = useAppState().data;
   const updateSettings = useUpdateSettings();
   const openDialog = useUi((s) => s.open);
+  const jumpTo = useUi((s) => s.jumpTo);
+  const found = useMessageSearch(open ? q : "").data;
 
   useEffect(() => {
     if (open) {
@@ -416,8 +419,24 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
       },
     ];
     const needle = q.trim().toLowerCase();
-    return needle ? all.filter((i) => i.label.toLowerCase().includes(needle)) : all;
-  }, [chats, q, state, navigate, onClose, openDialog, updateSettings]);
+    if (!needle) return all;
+    // Then messages that match, newest first.
+    const messages: LauncherItem[] = (found ?? []).slice(0, 20).map((m) => {
+      const chat = chats.find((c) => c.id === m.chatId);
+      const who = m.mine ? state?.profile : chat?.members.find((p) => p.identityId === m.authorId);
+      return {
+        id: `m-${m.id}`,
+        label: snippet(m),
+        hint: chat?.title,
+        icon: <Avatar name={who?.name ?? "?"} color={who?.color ?? "#8a8f98"} src={who?.avatar} size="xs" />,
+        run: go(() => {
+          jumpTo({ chatId: m.chatId, id: m.id, sentAt: m.sentAt });
+          void navigate({ to: "/direct/$chatId", params: { chatId: m.chatId } });
+        }),
+      };
+    });
+    return [...all.filter((i) => i.label.toLowerCase().includes(needle)), ...messages];
+  }, [chats, q, found, state, navigate, onClose, openDialog, updateSettings, jumpTo]);
 
   const clamped = Math.min(active, Math.max(items.length - 1, 0));
 
@@ -443,7 +462,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
               items[clamped]?.run();
             }
           }}
-          placeholder="Jump to a chat or setting"
+          placeholder="Jump to a chat, setting or message"
           className="h-13 flex-1 bg-transparent text-[15px] text-fg outline-none placeholder:text-faint"
         />
       </div>

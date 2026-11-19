@@ -336,6 +336,22 @@ export const mockApi: CoreApi = {
     persist();
   },
 
+  async searchMessages(query, chatId, from, filesOnly) {
+    const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (!words.length) return [];
+    const hits = db.messages.filter((m) => {
+      const text = `${m.body} ${m.attachments.map((a) => a.name).join(" ")}`.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+      return (
+        !m.deleted &&
+        (!chatId || m.chatId === chatId) &&
+        (!from || m.authorId === from) &&
+        (!filesOnly || m.attachments.length > 0) &&
+        words.every((w) => text.some((t) => t.startsWith(w)))
+      );
+    });
+    return delay(hits.sort((a, b) => b.sentAt - a.sentAt).slice(0, 50));
+  },
+
   async deleteMessage(messageId, forEveryone) {
     const m = db.messages.find((x) => x.id === messageId);
     if (!m) return;

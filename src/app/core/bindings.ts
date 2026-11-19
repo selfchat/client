@@ -172,6 +172,17 @@ async deleteMessage(messageId: string, forEveryone: boolean) : Promise<Result<nu
 }
 },
 /**
+ * Finds messages on this device, newest first.
+ */
+async searchMessages(query: string, chatId: string | null, from: string | null, filesOnly: boolean) : Promise<Result<Message[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("search_messages", { query, chatId, from, filesOnly }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Shows the unread count on the tray icon and the taskbar or dock.
  */
 async setUnreadBadge(count: number) : Promise<Result<null, CommandError>> {

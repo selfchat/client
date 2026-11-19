@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
@@ -33,6 +33,7 @@ import { useDraft, useDrafts } from "../../../core/drafts";
 import { dayLabel, isSameDay, longDate } from "../../../lib/format";
 import { ChatAvatar } from "../direct";
 import { useChatItems } from "../../../components/chat-actions";
+import { ChatSearch } from "../../../components/search";
 
 export const Route = createFileRoute("/_app/direct/$chatId")({
   component: ChatScreen,
@@ -247,6 +248,31 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     }
   };
 
+  // Showing a message from search: load back to it if needed, then go there.
+  const [searching, setSearching] = useState(false);
+  useEffect(() => setSearching(false), [chat.id]);
+  const jumpTarget = useUi((s) => s.jump);
+  const clearJump = useUi((s) => s.jumpTo);
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.chatId !== chat.id || !list) return;
+    const target = jumpTarget;
+    clearJump(null);
+    void (async () => {
+      if (!list.some((m) => m.id === target.id) && hasOlder(chat.id)) await loadOlder(target.sentAt);
+      requestAnimationFrame(() => jumpTo(target.id));
+    })();
+  }, [jumpTarget, chat.id, list]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearching(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const toLatest = () => {
     const el = scroller.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
@@ -289,6 +315,17 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         <Button variant="ghost" size="icon-sm" aria-label="Video call" data-tooltip="Video calls arrive in a later update" data-tooltip-side="bottom" disabled>
           <Video />
         </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Search messages"
+          aria-pressed={searching}
+          data-tooltip="Search messages (Ctrl+F)"
+          data-tooltip-side="bottom"
+          onClick={() => setSearching((s) => !s)}
+        >
+          <Search />
+        </Button>
         <Button variant="ghost" size="icon-sm" aria-label="Show details" data-tooltip="Show details" data-tooltip-side="bottom" onClick={toggleInspector}>
           <PanelRight />
         </Button>
@@ -307,6 +344,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         </Button>
         {chatMenu.menu}
       </PaneHeader>
+      <AnimatePresence initial={false}>
+        {searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}
+      </AnimatePresence>
 
       <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto py-3">
         {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
