@@ -8,6 +8,7 @@ function initials(name: string) {
 }
 
 const sizes = {
+  "2xs": "size-4 text-[7px] rounded-full",
   xs: "size-5 text-[9px] rounded-[7px]",
   sm: "size-7 text-[11px] rounded-[9px]",
   md: "size-9 text-[13px] rounded-[12px]",

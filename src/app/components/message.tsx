@@ -122,7 +122,8 @@ export function ChatMessage({
     void api.react(m.id, emoji, on);
   };
   const toggle = (emoji: string) => react(emoji, !m.reactions.find((r) => r.emoji === emoji)?.mine);
-  const replyAuthor = m.replyTo?.authorId ? (people.get(m.replyTo.authorId)?.name ?? "Someone") : null;
+  const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
+  const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
 
   return (
     <motion.div
@@ -138,21 +139,33 @@ export function ChatMessage({
       )}
     >
       {m.replyTo && (
-        <button
-          type="button"
-          onClick={() => onJump(m.replyTo!.id)}
-          className="absolute top-0 left-[52px] flex max-w-[70%] items-center gap-1.5 truncate text-[12px] text-faint hover:text-fg"
-        >
-          <CornerUpLeft className="size-3 shrink-0 -scale-x-100" />
-          {replyAuthor ? (
-            <>
-              <span className="font-medium text-muted">@{replyAuthor}</span>
-              <span className="truncate">{m.replyTo.snippet}</span>
-            </>
-          ) : (
-            <span className="italic">Original message isn't on this device</span>
-          )}
-        </button>
+        <>
+          {/* The line from this message's avatar up to the one it answers. */}
+          <span aria-hidden className="pointer-events-none absolute top-[10px] left-[33px] h-[13px] w-[15px] rounded-tl-[8px] border-t-2 border-l-2 border-line-strong" />
+          <button
+            type="button"
+            onClick={() => onJump(m.replyTo!.id)}
+            data-tooltip="Go to the message"
+            className="group/reply absolute top-0.5 left-[52px] flex max-w-[75%] items-center gap-1.5 text-[13px] leading-[18px] text-muted"
+          >
+            {replyAuthor ? (
+              <>
+                <Avatar
+                  name={replyAuthor}
+                  color={replyPerson?.color ?? "#8a8f98"}
+                  src={replyPerson?.avatar}
+                  size="2xs"
+                />
+                <span className="shrink-0 font-medium hover:underline" style={{ color: replyPerson?.color }}>
+                  @{replyAuthor}
+                </span>
+                <span className="truncate group-hover/reply:text-fg">{m.replyTo.snippet}</span>
+              </>
+            ) : (
+              <span className="italic text-faint">Original message isn't on this device</span>
+            )}
+          </button>
+        </>
       )}
       <div className={cn("w-9 shrink-0", m.replyTo && "pt-4")}>
         {(!continued || m.replyTo) && <Avatar name={author.name} color={author.color} src={author.avatar} />}
