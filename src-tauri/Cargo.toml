@@ -50,5 +50,5 @@ tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
 specta-typescript = "=0.0.9"
 
 [target.'cfg(windows)'.dependencies]
-# Telling whether the computer is locked, for Away.
-windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops"] }
+# Telling whether the computer is locked or going to sleep, for Away.
+windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }

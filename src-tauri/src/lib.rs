@@ -4,6 +4,7 @@
 mod commands;
 mod files;
 mod mailbox;
+mod power;
 mod tray;
 
 use std::sync::Arc;
@@ -250,6 +251,7 @@ pub fn run() {
             app.manage(core);
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { ensure_network(&handle).await });
+            power::watch(app.handle());
             let window = main_window(app.handle())?;
             tray::first_show(&window);
             Ok(())

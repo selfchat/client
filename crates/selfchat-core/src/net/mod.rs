@@ -863,6 +863,13 @@ impl Net {
         }
     }
 
+    /// Tells friends your status now (e.g. Away, before the computer sleeps).
+    pub async fn announce_presence(self: &Arc<Self>) {
+        let now = self.core.my_presence();
+        *self.sent_presence.lock().expect("presence lock") = Some(now);
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(now)).await;
+    }
+
     /// Tells friends this device is going offline. Call when the app quits.
     pub async fn announce_offline(self: &Arc<Self>) {
         let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(crate::Presence::Offline)).await;
