@@ -72,6 +72,7 @@ jobs:
           $env:SELFCHAT_PROFILE = "e2e-smoke"
           $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "smoke-webview"
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9399"
+          $env:RUST_LOG = "debug,hyper=info,iroh=info,rustls=info"
           $p = Start-Process ../target/debug/selfchat-app.exe -PassThru -RedirectStandardOutput smoke.out -RedirectStandardError smoke.err
           $ok = $false
           foreach ($i in 1..60) {
@@ -80,6 +81,14 @@ jobs:
             if ($p.HasExited) { break }
           }
           Write-Host "exited: $($p.HasExited) code: $($p.ExitCode)"
+          Write-Host "--- WebView2 runtime"
+          Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" -ErrorAction SilentlyContinue | Select-Object pv | Out-Host
+          Write-Host "--- web view processes"
+          Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" | Select-Object ProcessId, ParentProcessId, CommandLine | Format-List | Out-Host
+          Write-Host "--- listening"
+          Get-NetTCPConnection -State Listen | Where-Object LocalPort -gt 1024 | Select-Object LocalAddress, LocalPort, OwningProcess | Out-Host
+          Write-Host "--- session"
+          query session | Out-Host
           Get-Content smoke.out, smoke.err -ErrorAction SilentlyContinue | Out-Host
           if (-not $p.HasExited) { Stop-Process -Id $p.Id }
           if (-not $ok) { exit 1 }
