@@ -119,7 +119,7 @@ function declined() {
   };
 }
 
-let mockCode: { code: string; expiresAt: number } | null = null;
+let mockCode: { code: string; expiresAt: number; used: boolean } | null = null;
 let mockStartAtLogin = false;
 
 function summary(chatId: string): ChatSummary {
@@ -669,19 +669,24 @@ export const mockApi: CoreApi = {
     return on;
   },
   async friendCode(fresh) {
-    if (fresh || !mockCode || mockCode.expiresAt < Date.now() + 120_000) {
-      mockCode = { code: String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0"), expiresAt: Date.now() + 15 * 60_000 };
+    if (fresh || !mockCode || (!mockCode.used && mockCode.expiresAt < Date.now() + 120_000)) {
+      const letters = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+      const chars = Array.from({ length: 8 }, () => letters[Math.floor(Math.random() * letters.length)]).join("");
+      const code = `${chars.slice(0, 4)}-${chars.slice(4)}`;
+      mockCode = { code, expiresAt: Date.now() + 10 * 60_000, used: false };
     }
     return delay(mockCode, 300);
   },
-  async findFriendCode(code) {
-    const digits = code.replace(/[\s-]/g, "");
-    if (!/^\d{6}$/.test(digits)) throw new CoreError("A friend code is 6 digits.");
-    if (digits === mockCode?.code) throw new CoreError("That's your own code. Give it to your friend instead.");
+  async findFriendCode(input) {
+    const code = input.replace(/[\s-]/g, "").toUpperCase();
+    if (/^\d{6}$/.test(code)) throw new CoreError("That's an old 6-digit code. Ask your friend to update selfchat: new codes have 8 letters and numbers.");
+    if (!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(code)) throw new CoreError("A friend code has 8 letters and numbers, like 7KQ2-M9XD.");
+    if (code === mockCode?.code.replace("-", "")) throw new CoreError("That's your own code. Give it to your friend instead.");
     // In the preview, any code finds a made-up friend.
-    const name = "Dana";
-    return delay({ name, link: LINK_PREFIX + btoa(JSON.stringify({ id: `code-${digits}`, name })) }, 600);
+    const name = "Erin";
+    return delay({ name, link: LINK_PREFIX + btoa(JSON.stringify({ id: `code-${code}`, name })), code: `${code.slice(0, 4)}-${code.slice(4)}`, safety: "40213" }, 600);
   },
+  async useFriendCode() {},
   async declineRequest(identity) {
     declined().add(identity);
     persist();

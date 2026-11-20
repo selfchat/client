@@ -147,32 +147,57 @@ async fn link_over_the_dht() {
     net.shutdown().await;
 }
 
+/// Friend codes: 8 characters, signed by the person's identity, and
+/// they work once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn add_a_friend_with_a_six_digit_code() {
+async fn add_a_friend_with_a_code_that_works_once() {
     let lookup = MemoryLookup::new();
     let board = DeviceCodeBoard::default();
     let mut alice = Device::new("Alice");
     let mut bob = Device::new("Bob");
+    let mut carol = Device::new("Carol");
     alice.go_online(&lookup, &board).await;
     bob.go_online(&lookup, &board).await;
-    let (alice_net, bob_net) = (alice.net.clone().unwrap(), bob.net.clone().unwrap());
+    carol.go_online(&lookup, &board).await;
+    let (alice_net, bob_net, carol_net) = (alice.net.clone().unwrap(), bob.net.clone().unwrap(), carol.net.clone().unwrap());
 
-    // Alice's code stays the same while it's fresh, and can be renewed.
+    // Alice's code is 8 characters, stays the same while it's fresh.
     let code = alice_net.friend_code(false).unwrap();
-    assert_eq!(code.code.len(), 6);
+    assert_eq!(code.code.len(), 9, "7KQ2-M9XD");
+    assert!(!code.used);
     assert_eq!(alice_net.friend_code(false).unwrap(), code);
     assert!(alice_net.find_friend_code(&code.code).await.is_err(), "your own code isn't a friend");
 
-    // Bob types it with a space, sees it's Alice, and adds her.
-    let spaced = format!("{} {}", &code.code[..3], &code.code[3..]);
-    let found = bob_net.find_friend_code(&spaced).await.unwrap();
+    // Bob types it in lower case without the dash, sees it's Alice and the
+    // start of their safety code, and adds her.
+    let typed = code.code.replace('-', "").to_lowercase();
+    let found = bob_net.find_friend_code(&typed).await.unwrap();
     assert_eq!(found.name, "Alice");
-    let chat = bob.core.add_friend(&found.link).unwrap().id;
-    bob.core.send_message(&chat, "found you by code").unwrap();
-    eventually("Alice gets it", || alice.bodies(&chat) == ["found you by code"]).await;
+    assert_eq!(found.code, code.code);
+    let chat = bob.core.add_friend(&found.link).unwrap();
+    assert!(chat.members[0].safety_code.starts_with(&found.safety));
+    bob_net.use_friend_code(&found.code).await.unwrap();
+    bob.core.send_message(&chat.id, "found you by code").unwrap();
+    eventually("Alice gets it", || alice.bodies(&chat.id) == ["found you by code"]).await;
 
-    // Wrong codes say so.
-    assert!(bob_net.find_friend_code("12345").await.is_err());
-    let other = if code.code == "000000" { "000001" } else { "000000" };
-    assert!(bob_net.find_friend_code(other).await.is_err());
+    // It worked once: Carol can't use it, and Alice's device notices.
+    let err = carol_net.find_friend_code(&code.code).await.unwrap_err().to_string();
+    assert!(err.contains("already been used"), "{err}");
+    eventually("Alice's code shows as used", || alice_net.friend_code(false).unwrap().used).await;
+    assert!(!alice_net.friend_code(true).unwrap().used, "a new code works again");
+
+    // A record that isn't signed by the identity in its link is ignored:
+    // Carol puts Alice's link under a code, signed by herself.
+    let alice_link = alice.core.friend_link().unwrap().full;
+    let fake = selfchat_proto::code::new_code();
+    let carol_identity = selfchat_proto::identity::RecoveryWords::generate().identity();
+    let txt = selfchat_proto::friend_code::record(&alice_link, "Alice", selfchat_core::now_ms() + 60_000, &carol_identity, &fake);
+    board.lock().unwrap().insert(format!("friend:{fake}"), txt.join("
+"));
+    assert!(bob_net.find_friend_code(&fake).await.is_err(), "a record signed by someone else is refused");
+
+    // Old 6-digit codes say to update; wrong ones say so too.
+    let err = bob_net.find_friend_code("482 913").await.unwrap_err().to_string();
+    assert!(err.contains("update selfchat"), "{err}");
+    assert!(bob_net.find_friend_code("1234").await.is_err());
 }

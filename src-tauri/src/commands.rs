@@ -744,7 +744,7 @@ pub async fn decline_request(core: CoreState<'_>, identity: String) -> R<()> {
 
 // Friend codes ------------------------------------------------------------------------
 
-/// Your 6-digit friend code; `fresh` asks for a new one.
+/// Your friend code (8 letters and numbers); `fresh` asks for a new one.
 #[tauri::command]
 #[specta::specta]
 pub async fn friend_code(app: AppHandle, fresh: bool) -> R<selfchat_core::FriendCode> {
@@ -760,6 +760,15 @@ pub async fn find_friend_code(app: AppHandle, code: String) -> R<selfchat_core::
     ensure_network(&app).await;
     let net = app.state::<NetState>().0.lock().await.clone().ok_or_else(not_started)?;
     Ok(net.find_friend_code(&code).await?)
+}
+
+/// After adding someone with their friend code: marks it used.
+#[tauri::command]
+#[specta::specta]
+pub async fn use_friend_code(app: AppHandle, code: String) -> R<()> {
+    ensure_network(&app).await;
+    let net = app.state::<NetState>().0.lock().await.clone().ok_or_else(not_started)?;
+    Ok(net.use_friend_code(&code).await?)
 }
 
 // Starting with the computer ----------------------------------------------------------
