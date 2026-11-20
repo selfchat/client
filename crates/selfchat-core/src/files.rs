@@ -8,7 +8,7 @@
 //! download that stopped carries on from where it got to.
 //!
 //! Recipients fetch a file from any device that has it, or from the
-//! sender's personal nodes, where the sender's devices copy every file
+//! sender's mailbox servers, where the sender's devices copy every file
 //! they send.
 //!
 //! Files are padded with zeros to one of a few sizes before they're sealed
@@ -48,7 +48,7 @@ pub struct BlobWant {
     pub chat_id: String,
     /// Devices that may have it.
     pub sources: Vec<String>,
-    /// Personal nodes that may have it (the sender's).
+    /// Mailbox servers that may have it (the sender's).
     pub nodes: Vec<String>,
 }
 
@@ -411,7 +411,7 @@ impl Core {
         Ok(dm::Response::Blob { data: dm::encode_bytes(&buf), total })
     }
 
-    // Copies on your personal nodes ------------------------------------------------
+    // Copies on your mailbox servers ------------------------------------------------
 
     /// Files you sent that one of your nodes doesn't have yet: (id, size).
     pub fn uploads_due(&self, node: &str) -> Result<Vec<(String, u64)>> {

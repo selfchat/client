@@ -152,18 +152,18 @@ export const tauriApi: CoreApi = {
   removeFromGroup: (chatId, identity) => un(commands.removeFromGroup(chatId, identity)),
   renameGroup: (chatId, title) => un(commands.renameGroup(chatId, title)),
   networkStatus: () => un(commands.networkStatus()),
-  listPersonalNodes: () => un(commands.listPersonalNodes()),
-  pairPersonalNode: (link) => un(commands.pairPersonalNode(link)),
-  removePersonalNode: (id) => un(commands.removePersonalNode(id)),
-  startNodeSetup: () => un(commands.startNodeSetup()),
-  cancelNodeSetup: async () => {
-    await un(commands.cancelNodeSetup());
+  listMailboxes: () => un(commands.listMailboxes()),
+  pairMailboxServer: (link) => un(commands.pairMailboxServer(link)),
+  removeMailbox: (id) => un(commands.removeMailbox(id)),
+  startMailboxSetup: () => un(commands.startMailboxSetup()),
+  cancelMailboxSetup: async () => {
+    await un(commands.cancelMailboxSetup());
   },
-  nodeSetupState: () => un(commands.nodeSetupState()),
-  nodeDetails: (id) => un(commands.nodeDetails(id)),
-  renameNode: (id, name) => un(commands.renameNode(id, name)),
-  forgetNodeDevice: async (node, device) => {
-    await un(commands.forgetNodeDevice(node, device));
+  mailboxSetupState: () => un(commands.mailboxSetupState()),
+  mailboxDetails: (id) => un(commands.mailboxDetails(id)),
+  renameMailbox: (id, name) => un(commands.renameMailbox(id, name)),
+  forgetMailboxDevice: async (node, device) => {
+    await un(commands.forgetMailboxDevice(node, device));
   },
   setStatus: (status, until) => un(commands.setStatus(status, until)),
   systemIdleSeconds: () => commands.systemIdleSeconds(),
@@ -172,16 +172,18 @@ export const tauriApi: CoreApi = {
     await un(commands.setIdle(idle));
   },
   connectionCheck: () => un(commands.connectionCheck()),
-  startLink: () => un(commands.startLink()),
-  linkStatus: () => un(commands.linkStatus()),
-  cancelLink: async () => {
-    await un(commands.cancelLink());
+  startDeviceCode: () => un(commands.startDeviceCode()),
+  deviceCodeStatus: () => un(commands.deviceCodeStatus()),
+  cancelDeviceCode: async () => {
+    await un(commands.cancelDeviceCode());
   },
-  linkDevice: (code) => un(commands.linkDevice(code)),
+  addDevice: (code) => un(commands.addDevice(code)),
   listDevices: () => un(commands.listDevices()),
   removeDevice: (id) => un(commands.removeDevice(id)),
   setMailbox: (on) => un(commands.setMailbox(on)),
   setAvatar: (avatar) => un(commands.setAvatar(avatar)),
+  setAbout: (about) => un(commands.setAbout(about)),
+  setCustomStatus: (status) => un(commands.setCustomStatus(status)),
   setTyping: async (chatId, typing) => {
     await un(commands.setTyping(chatId, typing));
   },

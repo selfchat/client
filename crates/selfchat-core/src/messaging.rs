@@ -46,7 +46,7 @@ pub struct AddPlan {
 /// How a delivery attempt went.
 pub enum Delivery {
     Delivered,
-    /// Left on the recipient's personal node.
+    /// Left on the recipient's mailbox server.
     Stored,
     /// The device refused it for good.
     Rejected(String),
@@ -130,17 +130,26 @@ impl Core {
     }
 
     pub(crate) fn broadcast_profile(&self, s: &Session, p: &crate::Profile) -> Result<()> {
-        let msg = AppMessage::Profile {
-            name: p.name.clone(),
-            color: p.color.clone(),
-            avatar: Some(p.avatar.clone().unwrap_or_default()),
-        };
+        let msg = Self::profile_message(p);
         for chat in s.store.chats()? {
             if s.store.chat_left_at(&chat.id)?.is_none() {
                 self.send_app(s, &chat.id, &msg, None)?;
             }
         }
         Ok(())
+    }
+
+    /// Your profile as sent to chats: everything set, so "" and an empty
+    /// status clear what friends had.
+    fn profile_message(p: &crate::Profile) -> AppMessage {
+        let empty = crate::CustomStatus { text: String::new(), emoji: None, until: None };
+        AppMessage::Profile {
+            name: p.name.clone(),
+            color: p.color.clone(),
+            avatar: Some(p.avatar.clone().unwrap_or_default()),
+            about: Some(p.about.clone().unwrap_or_default()),
+            status: Some(p.status.clone().filter(crate::status_live).unwrap_or(empty).into()),
+        }
     }
 
     pub(crate) fn chat_info(&self, s: &Session, chat_id: &str) -> Result<ChatInfo> {
@@ -334,12 +343,12 @@ impl Core {
         self.with(|s| Ok(s.store.contacts()?.into_iter().map(|c| c.identity_id).filter(|i| !Self::is_blocked(s, i)).collect()))
     }
 
-    /// Remembers a friend's personal nodes, from their identity record.
+    /// Remembers a friend's mailbox servers, from their identity record.
     pub fn set_contact_nodes(&self, identity: &str, nodes: &[String]) -> Result<()> {
         self.with(|s| s.store.set_contact_nodes(identity, nodes))
     }
 
-    /// The personal nodes of the friend a device belongs to.
+    /// The mailbox servers of the friend a device belongs to.
     pub fn nodes_for_device(&self, device: &str) -> Result<Vec<String>> {
         self.with(|s| {
             if s.store.is_my_device(device)? {
@@ -361,9 +370,9 @@ impl Core {
         })
     }
 
-    // Your personal nodes -----------------------------------------------------
+    // Your mailbox servers -----------------------------------------------------
 
-    pub fn personal_nodes(&self) -> Result<Vec<crate::PersonalNode>> {
+    pub fn mailboxes(&self) -> Result<Vec<crate::Mailbox>> {
         let now = now_ms();
         self.with(|s| {
             let me = s.my_device();
@@ -377,7 +386,7 @@ impl Core {
                         .as_deref()
                         .filter(|d| *d != me)
                         .map(|d| devices.iter().find(|x| x.device == d).map_or_else(|| "another device".to_owned(), |x| x.name.clone()));
-                    crate::PersonalNode {
+                    crate::Mailbox {
                         online: n.last_seen.is_some_and(|t| now - t < 2 * 60 * 1000),
                         builtin: n.builtin_device.as_deref() == Some(me.as_str()),
                         builtin_on,
@@ -393,7 +402,7 @@ impl Core {
     }
 
     /// Node ids and relay hints, for the network layer.
-    pub fn node_addresses(&self) -> Result<Vec<(String, Option<String>)>> {
+    pub fn mailbox_addresses(&self) -> Result<Vec<(String, Option<String>)>> {
         self.with(|s| Ok(s.store.nodes()?.into_iter().map(|n| (n.id, n.relay)).collect()))
     }
 
@@ -404,7 +413,7 @@ impl Core {
 
     /// Names one of your mailboxes, or clears its name. The name is kept on
     /// the mailbox, so all your devices see it.
-    pub fn rename_node(&self, id: &str, name: Option<&str>) -> Result<()> {
+    pub fn rename_mailbox(&self, id: &str, name: Option<&str>) -> Result<()> {
         let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
         if name.as_ref().is_some_and(|n| n.chars().count() > selfchat_proto::mailbox::MAX_NAME_CHARS) {
             return Err(Error::Protocol(format!(
@@ -424,14 +433,14 @@ impl Core {
 
     /// Tells a mailbox to forget one of your devices: it can't collect mail
     /// or backups there any more.
-    pub fn forget_node_device(&self, node: &str, device: &str) -> Result<()> {
+    pub fn forget_mailbox_device(&self, node: &str, device: &str) -> Result<()> {
         self.with(|s| s.store.queue_command(node, &selfchat_proto::mailbox::OwnerCommand::Unpair { device: device.to_owned() }))?;
         self.wake();
         Ok(())
     }
 
     /// What a mailbox said about itself.
-    pub fn set_node_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
+    pub fn set_mailbox_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
         self.with(|s| s.store.set_node_info(id, name, features))
     }
 
@@ -451,7 +460,7 @@ impl Core {
         })
     }
 
-    pub(crate) fn node_seen(&self, id: &str) {
+    pub(crate) fn mailbox_seen(&self, id: &str) {
         let _ = self.with(|s| s.store.node_seen(id, now_ms()));
     }
 
@@ -464,7 +473,7 @@ impl Core {
         })
     }
 
-    /// Handles a request that came through a personal node rather than from
+    /// Handles a request that came through a mailbox server rather than from
     /// the device itself. The certificate must still verify; MLS checks the
     /// sender of everything inside.
     pub fn handle_relayed(&self, req: Request) -> Response {
@@ -836,6 +845,8 @@ impl Core {
                 devices: vec![],
                 added_at: now,
                 avatar: None,
+                about: None,
+                status: None,
             });
             // People describe themselves; trust that over our old copy.
             if let Some(n) = named.filter(|_| *identity == from.identity || from_me) {
@@ -889,7 +900,7 @@ impl Core {
         if take {
             self.flush_unqueued(s, &info.id)?;
             let p = s.profile()?;
-            let msg = AppMessage::Profile { name: p.name, color: p.color, avatar: Some(p.avatar.unwrap_or_default()) };
+            let msg = Self::profile_message(&p);
             self.send_app(s, &info.id, &msg, None)?;
         }
         Ok((Response::Ok, vec![CoreEvent::Chats, CoreEvent::Messages { chat_id: info.id }]))
@@ -946,6 +957,8 @@ impl Core {
                                 devices: vec![c.device.clone()],
                                 added_at: now_ms(),
                                 avatar: None,
+                                about: None,
+                                status: None,
                             })?;
                             s.store.set_contact_hidden(&c.identity, true)?;
                         }
@@ -1090,11 +1103,23 @@ impl Core {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }
-            AppMessage::Profile { name, color, avatar } => {
+            AppMessage::Profile { name, color, avatar, about, status } => {
                 // Ignore a picture we wouldn't show; "" removes it.
                 let avatar = avatar.filter(|a| a.is_empty() || crate::valid_avatar(a));
+                // "" clears "About me"; an empty status clears it. Too long: cut.
+                let about = about.map(|a| {
+                    let a: String = a.trim().chars().take(dm::MAX_ABOUT_CHARS).collect();
+                    (!a.is_empty()).then_some(a)
+                });
+                let status = status.map(|st| {
+                    let mut st = crate::CustomStatus::from(st);
+                    st.text = st.text.trim().chars().take(dm::MAX_STATUS_CHARS).collect();
+                    st.emoji = st.emoji.filter(|e| e.chars().count() <= 16);
+                    crate::status_live(&st).then_some(st)
+                });
                 if sender.identity != me {
                     s.store.update_contact_profile(&sender.identity, &clean_name(&name), &color, avatar.as_deref())?;
+                    s.store.update_contact_extras(&sender.identity, about.as_ref().map(|a| a.as_deref()), status.as_ref().map(|st| st.as_ref()))?;
                     events.push(CoreEvent::Chats);
                 } else if let Some(mut p) = s.store.profile()? {
                     // Changed on another of your devices.
@@ -1104,10 +1129,14 @@ impl Core {
                         Some(a) => Some(a),
                         None => p.avatar.clone(),
                     };
-                    if p.name != name || p.color != color || p.avatar != pic {
+                    let about = about.unwrap_or_else(|| p.about.clone());
+                    let status = status.unwrap_or_else(|| p.status.clone());
+                    if p.name != name || p.color != color || p.avatar != pic || p.about != about || p.status != status {
                         p.name = name;
                         p.color = color;
                         p.avatar = pic;
+                        p.about = about;
+                        p.status = status;
                         s.store.put_profile(&p)?;
                         events.push(CoreEvent::Profile);
                     }
@@ -1151,6 +1180,8 @@ impl Core {
                             devices: vec![],
                             added_at: now_ms(),
                             avatar: None,
+                            about: None,
+                            status: None,
                         })?;
                         s.store.set_contact_hidden(&m.identity, true)?;
                     }

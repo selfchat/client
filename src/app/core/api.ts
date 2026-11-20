@@ -10,20 +10,21 @@ import type {
   CheckItem,
   Contact,
   CoreEvent,
+  CustomStatus,
   DeviceInfo,
   EmbedInfo,
   FriendLinks,
   GroupGrant,
   LinkPreview,
-  LinkStatus,
+  DeviceCodeStatus,
   SendOptions,
   Message,
   NetworkStatus,
   NewAccount,
-  NodeDetails,
-  NodeSetup,
-  NodeSetupState,
-  PersonalNode,
+  MailboxDetails,
+  MailboxSetup,
+  MailboxSetupState,
+  Mailbox,
   Profile,
   Settings,
   StagedFile,
@@ -34,6 +35,7 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  CustomStatus,
   HeldFor,
   HoldSettings,
   MailboxOfferInfo,
@@ -52,7 +54,7 @@ export type {
   GroupGrant,
   GroupRights,
   LinkPreview,
-  LinkStatus,
+  DeviceCodeStatus,
   Message,
   OutgoingFile,
   ReactionInfo,
@@ -61,13 +63,13 @@ export type {
   MessageStatus,
   NetworkStatus,
   NewAccount,
-  NodeConnection,
-  NodeDetails,
-  NodeDevice,
-  NodeHolds,
-  NodeSetup,
-  NodeSetupState,
-  PersonalNode,
+  MailboxConnection,
+  MailboxDetails,
+  MailboxDevice,
+  MailboxHolds,
+  MailboxSetup,
+  MailboxSetupState,
+  Mailbox,
   Presence,
   Profile,
   Settings,
@@ -194,22 +196,22 @@ export interface CoreApi {
   removeFromGroup(chatId: string, identity: string): Promise<ChatSummary>;
   renameGroup(chatId: string, title: string): Promise<ChatSummary>;
   networkStatus(): Promise<NetworkStatus>;
-  listPersonalNodes(): Promise<PersonalNode[]>;
+  listMailboxes(): Promise<Mailbox[]>;
   /** Pairs with a node using the link `selfchat-server pair` shows. */
-  pairPersonalNode(link: string): Promise<PersonalNode[]>;
-  removePersonalNode(id: string): Promise<PersonalNode[]>;
+  pairMailboxServer(link: string): Promise<Mailbox[]>;
+  removeMailbox(id: string): Promise<Mailbox[]>;
   /** Starts setting up a server with a command to paste: the token for it (the same one until it's used or cancelled). */
-  startNodeSetup(): Promise<NodeSetup>;
+  startMailboxSetup(): Promise<MailboxSetup>;
   /** Stops waiting for a server to set up; one started with the token is refused. */
-  cancelNodeSetup(): Promise<void>;
+  cancelMailboxSetup(): Promise<void>;
   /** How setting up a server is going. */
-  nodeSetupState(): Promise<NodeSetupState>;
+  mailboxSetupState(): Promise<MailboxSetupState>;
   /** One of your mailboxes: what it is, how it's reached and what it holds. */
-  nodeDetails(id: string): Promise<NodeDetails>;
+  mailboxDetails(id: string): Promise<MailboxDetails>;
   /** Names one of your mailboxes (null clears it); every device of yours sees it. */
-  renameNode(id: string, name: string | null): Promise<PersonalNode[]>;
+  renameMailbox(id: string, name: string | null): Promise<Mailbox[]>;
   /** Tells one of your mailboxes to forget one of your devices. */
-  forgetNodeDevice(node: string, device: string): Promise<void>;
+  forgetMailboxDevice(node: string, device: string): Promise<void>;
   /** Sets your status; `until` is milliseconds since the epoch, or null for until you change it. */
   setStatus(status: UserStatus, until: number | null): Promise<Settings>;
   setIdle(idle: boolean): Promise<void>;
@@ -219,17 +221,21 @@ export interface CoreApi {
   screenLocked(): Promise<boolean>;
   connectionCheck(): Promise<CheckItem[]>;
   /** New device: shows a code and waits for another device to send the account. */
-  startLink(): Promise<LinkStatus>;
-  linkStatus(): Promise<LinkStatus>;
-  cancelLink(): Promise<void>;
+  startDeviceCode(): Promise<DeviceCodeStatus>;
+  deviceCodeStatus(): Promise<DeviceCodeStatus>;
+  cancelDeviceCode(): Promise<void>;
   /** Device with the account: sends it to the new device showing `code`. Returns its name. */
-  linkDevice(code: string): Promise<string>;
+  addDevice(code: string): Promise<string>;
   listDevices(): Promise<DeviceInfo[]>;
   removeDevice(id: string): Promise<DeviceInfo[]>;
   /** Turns the built-in mailbox on or off. */
   setMailbox(on: boolean): Promise<Settings>;
   /** Sets or removes your profile picture (a small data URL). */
   setAvatar(avatar: string | null): Promise<Profile>;
+  /** Sets your "About me" ("" clears it). */
+  setAbout(about: string): Promise<Profile>;
+  /** Sets your custom status, or clears it (null). */
+  setCustomStatus(status: CustomStatus | null): Promise<Profile>;
   /** Tells the chat you're typing, or stopped. */
   setTyping(chatId: string, typing: boolean): Promise<void>;
   /** Names of the friends typing in a chat right now. */

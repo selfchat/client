@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRight, Pencil, Settings as SettingsIcon } from "lucide-react";
+import { ChevronRight, Pencil, Settings as SettingsIcon, Smile } from "lucide-react";
 import { Avatar, cn, ease, popUp } from "@selfchat/ui";
 import type { Presence, UserStatus } from "../core/api";
 import { useAppState, useNetworkStatus, useSetStatus } from "../core/queries";
 import { useIdle } from "../core/presence";
+import { CustomStatusDialog, statusText } from "./custom-status";
 
 const MINUTE = 60 * 1000;
 const DURATIONS: { label: string; ms: number | null }[] = [
@@ -69,6 +70,7 @@ export function MeCard() {
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+  const [editingStatus, setEditingStatus] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -92,6 +94,7 @@ export function MeCard() {
     setSub(null);
   };
   const label = OPTIONS.find((o) => o.status === shown)!.label;
+  const custom = statusText(state.profile.status);
   const line = !net?.started
     ? "Connecting…"
     : !net.online
@@ -110,6 +113,26 @@ export function MeCard() {
           style={{ position: "fixed", left: pos.left, bottom: pos.bottom, transformOrigin: "bottom left" }}
           className="z-50 w-[264px] rounded-xl border border-line bg-pane p-1.5 shadow-pane"
         >
+          <button
+            type="button"
+            role="menuitem"
+            onMouseEnter={() => setSub(null)}
+            onClick={() => {
+              setOpen(false);
+              setEditingStatus(true);
+            }}
+            className="mb-1 flex w-full items-center gap-2.5 rounded-lg border border-line px-2.5 py-2 text-left text-[13px] hover:bg-hover"
+          >
+            {custom ? (
+              <span className="min-w-0 flex-1 truncate">{custom}</span>
+            ) : (
+              <>
+                <Smile className="size-4 text-faint" />
+                <span className="flex-1 text-muted">Set a custom status</span>
+              </>
+            )}
+            {custom && <Pencil className="size-3.5 text-faint" />}
+          </button>
           {OPTIONS.map((o) => (
             <div key={o.status} className="relative" onMouseEnter={() => setSub(o.status === "online" ? null : o.status)}>
               <button
@@ -199,9 +222,10 @@ export function MeCard() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{state.profile.name}</span>
-          <span className="block truncate text-[11.5px] text-faint">{line}</span>
+          <span className="block truncate text-[11.5px] text-faint">{net?.online && custom ? custom : line}</span>
         </span>
       </button>
+      <CustomStatusDialog open={editingStatus} current={state.profile.status ?? null} onClose={() => setEditingStatus(false)} />
     </div>
   );
 }

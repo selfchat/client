@@ -2,7 +2,7 @@
 //! mail for friends.
 //!
 //! Each person has an opaque inbox on every mailbox that holds their mail
-//! (`selfchat_proto::inbox`): their own personal nodes and built-in mailbox
+//! (`selfchat_proto::inbox`): their own mailbox servers and built-in mailbox
 //! first, then friends' mailboxes they accepted. Every device derives the
 //! same inboxes from the recovery words, lists them in the identity record
 //! in that order, collects from all of them, and senders try them in turn.

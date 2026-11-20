@@ -59,7 +59,7 @@ impl Core {
 
     /// Marks a mailbox as this device's built-in one ("This device" here,
     /// "Built-in mailbox on …" on your other devices).
-    pub fn set_builtin_node(&self, id: &str) -> Result<()> {
+    pub fn set_builtin_mailbox(&self, id: &str) -> Result<()> {
         self.with(|s| {
             let me = s.my_device();
             let known = s.store.nodes()?.into_iter().find(|n| n.id == id);
@@ -281,7 +281,7 @@ mod tests {
     }
 
     fn ids(c: &Core) -> Vec<String> {
-        c.personal_nodes().unwrap().into_iter().map(|n| n.id).collect()
+        c.mailboxes().unwrap().into_iter().map(|n| n.id).collect()
     }
 
     #[test]
@@ -339,11 +339,11 @@ mod tests {
     fn another_devices_built_in_mailbox_stays_its_own() {
         let (laptop, phone, _d) = two_devices();
         laptop.add_mailbox(HOME, None).unwrap();
-        laptop.set_builtin_node(HOME).unwrap();
+        laptop.set_builtin_mailbox(HOME).unwrap();
         for n in sent_notes(&laptop) {
             deliver(&laptop, &phone, &n);
         }
-        let on_phone = phone.personal_nodes().unwrap().remove(0);
+        let on_phone = phone.mailboxes().unwrap().remove(0);
         assert!(!on_phone.builtin && on_phone.builtin_on.as_deref() == Some("Alice's laptop"));
         // The phone removing it doesn't turn off the laptop's built-in mailbox.
         let removed = OwnNote::MailboxRemoved { id: HOME.into(), at: crate::now_ms() + 1 };
@@ -359,7 +359,7 @@ mod tests {
         let (laptop, phone, _d) = two_devices();
         laptop.add_mailbox(HOME, None).unwrap();
         phone.add_mailbox(CLOUD, None).unwrap();
-        phone.set_builtin_node(CLOUD).unwrap();
+        phone.set_builtin_mailbox(CLOUD).unwrap();
         for n in sent_notes(&laptop) {
             deliver(&laptop, &phone, &n);
         }
@@ -395,5 +395,12 @@ mod tests {
         tablet.with(|s| backup.apply(&s.store)).unwrap();
         assert_eq!(ids(&tablet), vec![HOME.to_owned()]);
         assert!(tablet.adopt_record_mailboxes(&[CLOUD.to_owned()]).unwrap().is_empty(), "removed stays removed");
+    }
+
+    #[test]
+    fn the_built_in_mailbox_setting_reads_from_before_its_rename() {
+        let old: crate::Settings = serde_json::from_str(r#"{"personalNode":true}"#).unwrap();
+        assert!(old.builtin_mailbox);
+        assert!(serde_json::to_string(&old).unwrap().contains(r#""builtinMailbox":true"#));
     }
 }

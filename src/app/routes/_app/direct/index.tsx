@@ -180,7 +180,7 @@ function FriendRow({ contact: c }: { contact: Contact }) {
         />
         <span className="min-w-0">
           <span className="block truncate font-medium text-fg">{c.name}</span>
-          <PresenceLabel presence={c.presence} className="block truncate text-[12.5px] text-faint" />
+          <PresenceLabel presence={c.presence} status={c.status} className="block truncate text-[12.5px] text-faint" />
         </span>
       </button>
       <Button

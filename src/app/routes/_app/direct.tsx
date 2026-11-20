@@ -343,7 +343,7 @@ function ChatList() {
                   <>
                     No groups yet.
                     <Button variant="link" className="mt-1 block w-full" onClick={() => open("newGroup")}>
-                      Start a group
+                      New group
                     </Button>
                   </>
                 ) : (

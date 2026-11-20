@@ -34,7 +34,7 @@ struct LinkData {
 }
 
 /// The new device after setting itself up from a link.
-pub struct LinkSetup {
+pub struct AddDeviceSetup {
     pub cert: DeviceCert,
     pub key_packages: Vec<String>,
 }
@@ -112,7 +112,7 @@ impl Core {
 
     /// On the new device: sets up the account from a link, with `device`
     /// as this device's key (the one the link connection used).
-    pub fn complete_link(&self, device: &DeviceKey, account: LinkAccount, key_packages: u32) -> Result<LinkSetup> {
+    pub fn complete_link(&self, device: &DeviceKey, account: LinkAccount, key_packages: u32) -> Result<AddDeviceSetup> {
         self.ensure_no_account()?;
         let words = RecoveryWords::parse(&account.words)?;
         let data: LinkData = serde_json::from_str(&account.data)?;
@@ -140,7 +140,7 @@ impl Core {
         let cert = session.cert.clone();
         *self.lock() = Some(session);
         self.emit(CoreEvent::Chats);
-        Ok(LinkSetup { cert, key_packages })
+        Ok(AddDeviceSetup { cert, key_packages })
     }
 
     /// On the existing device: records the new device and adds it to every

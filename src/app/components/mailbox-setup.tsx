@@ -11,8 +11,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, Server } from "lucide-react";
 import { Button, Field, Input, Spinner, StatusDot, cn, collapse, fade, spring } from "@selfchat/ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, errorMessage, type NodeSetup } from "../core/api";
-import { qk, usePairNode } from "../core/queries";
+import { api, errorMessage, type MailboxSetup } from "../core/api";
+import { qk, usePairMailboxServer } from "../core/queries";
 
 /** The server's setup guide, published with each server release. */
 const SERVER_SETUP_URL = "https://github.com/selfchat/releases/releases?q=server-v&expanded=true";
@@ -26,13 +26,13 @@ const ways: { id: Way; label: string }[] = [
   { id: "link", label: "Pairing link" },
 ];
 
-function commandFor(way: Exclude<Way, "link">, setup: NodeSetup): string {
+function commandFor(way: Exclude<Way, "link">, setup: MailboxSetup): string {
   const t = setup.token;
   switch (way) {
     case "docker":
       // One line, so it pastes the same into any shell.
       return [
-        "docker run -d --name selfchat-personal-node --restart unless-stopped",
+        "docker run -d --name selfchat-mailbox --restart unless-stopped",
         `-e SELFCHAT_SETUP=${t}`,
         "-v selfchat-data:/var/lib/selfchat -v selfchat-key:/etc/selfchat -v selfchat-backups:/var/lib/selfchat-backups",
         "ghcr.io/selfchat/server:latest",
@@ -42,7 +42,7 @@ function commandFor(way: Exclude<Way, "link">, setup: NodeSetup): string {
         "services:",
         "  selfchat:",
         "    image: ghcr.io/selfchat/server:latest",
-        "    container_name: selfchat-personal-node",
+        "    container_name: selfchat-mailbox",
         "    restart: unless-stopped",
         "    environment:",
         `      SELFCHAT_SETUP: ${t}`,
@@ -71,10 +71,10 @@ const hint: Record<Exclude<Way, "link">, string> = {
 export function AddServer({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const [way, setWay] = useState<Way>("docker");
-  const start = useMutation({ mutationFn: () => api.startNodeSetup() });
+  const start = useMutation({ mutationFn: () => api.startMailboxSetup() });
   const state = useQuery({
-    queryKey: ["node-setup"],
-    queryFn: () => api.nodeSetupState(),
+    queryKey: ["mailbox-setup"],
+    queryFn: () => api.mailboxSetupState(),
     refetchInterval: (q) => (q.state.data?.paired ? false : 2000),
   });
   const paired = state.data?.paired ?? null;
@@ -86,14 +86,14 @@ export function AddServer({ onClose }: { onClose: () => void }) {
   }, []);
   useEffect(() => {
     if (paired) {
-      void qc.invalidateQueries({ queryKey: ["personal-nodes"] });
+      void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
       void qc.invalidateQueries({ queryKey: qk.check });
     }
   }, [paired, qc]);
 
   const cancel = async () => {
-    await api.cancelNodeSetup().catch(() => {});
-    qc.removeQueries({ queryKey: ["node-setup"] });
+    await api.cancelMailboxSetup().catch(() => {});
+    qc.removeQueries({ queryKey: ["mailbox-setup"] });
     onClose();
   };
 
@@ -113,7 +113,7 @@ export function AddServer({ onClose }: { onClose: () => void }) {
         {paired ? (
           <motion.div key="done" {...fade}>
             <Connected id={paired} onDone={() => {
-              qc.removeQueries({ queryKey: ["node-setup"] });
+              qc.removeQueries({ queryKey: ["mailbox-setup"] });
               onClose();
             }} />
           </motion.div>
@@ -209,7 +209,7 @@ function CopyBlock({ text }: { text: string }) {
 
 /** For a server set up another way: the link `selfchat-server pair` shows, or the one in its logs. */
 function PairWithLink({ onPaired }: { onPaired: () => void }) {
-  const pair = usePairNode();
+  const pair = usePairMailboxServer();
   const [link, setLink] = useState("");
   return (
     <form
@@ -251,9 +251,9 @@ function Connected({ id, onDone }: { id: string; onDone: () => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const rename = useMutation({
-    mutationFn: () => api.renameNode(id, name.trim() || null),
+    mutationFn: () => api.renameMailbox(id, name.trim() || null),
     onSuccess: (nodes) => {
-      qc.setQueryData(["personal-nodes"], nodes);
+      qc.setQueryData(["mailbox-servers"], nodes);
       onDone();
     },
   });
