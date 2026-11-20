@@ -1,11 +1,39 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
-import { useEffect, useState, type ReactNode } from "react";
+import { useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { createFileRoute, useLocation } from "@tanstack/react-router";
-import { Camera, Download, KeyRound, Laptop, Monitor, Moon, RefreshCw, Server, Smartphone, Sun, Users, Volume2 } from "lucide-react";
-import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, popUp, type DotState } from "@selfchat/ui";
-import { AVATAR_COLORS, api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
+import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  Activity,
+  Archive,
+  Ban,
+  Camera,
+  Check,
+  ChevronRight,
+  Download,
+  HardDrive,
+  Inbox,
+  Info,
+  KeyRound,
+  Laptop,
+  Monitor,
+  Moon,
+  Palette,
+  Pencil,
+  Paperclip,
+  Power,
+  RefreshCw,
+  Search,
+  Server,
+  Smartphone,
+  Sun,
+  UserRound,
+  Users,
+  Volume2,
+  X,
+} from "lucide-react";
+import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
+import { api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
 import {
   useAppState,
   useBlocked,
@@ -32,98 +60,227 @@ import { usePeopleActions } from "../../components/people";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { HoldForFriends } from "../../components/mailbox-friends";
 
-
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
 });
 
-const sections = [
-  ["profile", "Profile"],
-  ["recovery", "Recovery words"],
-  ["devices", "Your devices"],
-  ["node", "Mailbox"],
-  ["connection", "Connection check"],
-  ["backups", "Backups"],
-  ["blocked", "Blocked people"],
-  ["background", "Running in the background"],
-  ["sounds", "Sounds"],
-  ["media", "Files"],
-  ["storage", "Storage"],
-  ["appearance", "Appearance"],
-  ["about", "About and updates"],
-] as const;
+type Page = {
+  id: string;
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+  /** Extra words people might search for. */
+  keywords: string;
+  body: () => ReactNode;
+};
+
+/** Settings pages, in groups. Links elsewhere open one with `/settings#id`. */
+const groups: { label: string; pages: Page[] }[] = [
+  {
+    label: "You",
+    pages: [
+      { id: "profile", label: "Profile", icon: UserRound, keywords: "username name picture photo avatar identity key", body: () => <ProfileSection /> },
+      { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase", body: () => <RecoverySection /> },
+      { id: "devices", label: "Your devices", icon: Laptop, keywords: "phone laptop computer link add sync", body: () => <DevicesSection /> },
+    ],
+  },
+  {
+    label: "Privacy and safety",
+    pages: [{ id: "blocked", label: "Blocked people", icon: Ban, keywords: "block unblock spam", body: () => <BlockedSection /> }],
+  },
+  {
+    label: "Messages",
+    pages: [
+      { id: "sounds", label: "Sounds", icon: Volume2, keywords: "chime volume notification audio", body: () => <SoundsSection /> },
+      { id: "media", label: "Files", icon: Paperclip, keywords: "photos pictures images download size", body: () => <MediaSection /> },
+    ],
+  },
+  {
+    label: "Mailbox and backups",
+    pages: [
+      { id: "node", label: "Mailbox", icon: Inbox, keywords: "server node offline docker community always on pair", body: () => <NodeSection /> },
+      { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore", body: () => <BackupsSection /> },
+      { id: "connection", label: "Connection check", icon: Activity, keywords: "network internet relay working problem", body: () => <ConnectionSection /> },
+    ],
+  },
+  {
+    label: "This device",
+    pages: [
+      { id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> },
+      { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free", body: () => <StorageSection /> },
+      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper", body: () => <AppearanceSection /> },
+      { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
+    ],
+  },
+];
+
+const pages = groups.flatMap((g) => g.pages);
 
 function SettingsScreen() {
   const hash = useLocation({ select: (l) => l.hash });
-  const [current, setCurrent] = useState<string>("account");
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const current = pages.find((p) => p.id === hash) ?? pages[0];
+  const go = (id: string) => void navigate({ to: "/settings", hash: id, replace: true });
 
-  useEffect(() => {
-    if (hash) document.getElementById(hash)?.scrollIntoView({ block: "start" });
-  }, [hash]);
+  const found = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    return pages.filter((p) => `${p.label} ${p.keywords}`.toLowerCase().includes(q));
+  }, [query]);
+
+  const pick = (id: string) => {
+    go(id);
+    setQuery("");
+  };
 
   return (
     <>
-      <Pane className="w-[240px] shrink-0">
-        <nav className="flex flex-col gap-0.5 p-2 pt-3">
-          <h2 className="px-2.5 pb-2 font-display text-[15px] font-semibold tracking-tight">Settings</h2>
-          {sections.map(([id, label]) => (
-            <a
-              key={id}
-              href={`#${id}`}
-              onClick={(e) => {
-                e.preventDefault();
-                setCurrent(id);
-                document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      <Pane className="w-[260px] shrink-0">
+        <div className="flex flex-col gap-3 px-3 pt-4 pb-2">
+          <h2 className="px-1 font-display text-[17px] font-semibold tracking-tight">Settings</h2>
+          <label className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 size-3.5 text-faint" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && found?.[0]) pick(found[0].id);
+                if (e.key === "Escape") setQuery("");
               }}
-              className={cn(
-                "rounded-[10px] px-2.5 py-1.5 text-[14px]",
-                current === id ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg",
-              )}
-            >
-              {label}
-            </a>
-          ))}
+              placeholder="Search settings"
+              aria-label="Search settings"
+              className="h-8 w-full rounded-[10px] border border-line bg-surface pr-7 pl-8 text-[13px] text-fg outline-none placeholder:text-faint focus:border-volt/70"
+            />
+            {query && (
+              <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="absolute right-2 text-faint hover:text-fg">
+                <X className="size-3.5" />
+              </button>
+            )}
+          </label>
+        </div>
+        <nav className="flex-1 overflow-y-auto px-2 pb-3">
+          {found ? (
+            found.length ? (
+              <NavList pages={found} current={current.id} onPick={pick} />
+            ) : (
+              <p className="px-3 py-2 text-[13px] text-faint">Nothing matches “{query.trim()}”.</p>
+            )
+          ) : (
+            <>
+              <ProfileCard active={current.id === "profile"} onClick={() => go("profile")} />
+              {groups.map((g) => (
+                <div key={g.label} className="mt-4">
+                  <div className="px-3 pb-1 text-[11.5px] font-medium tracking-wide text-faint uppercase">{g.label}</div>
+                  <NavList pages={g.pages} current={current.id} onPick={go} />
+                </div>
+              ))}
+            </>
+          )}
         </nav>
       </Pane>
       <Pane className="min-w-0 flex-1">
         <div className="flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-2xl flex-col gap-10 px-8 py-8">
-            <ProfileSection />
-            <RecoverySection />
-            <DevicesSection />
-            <NodeSection />
-            <ConnectionSection />
-            <BackupsSection />
-            <BlockedSection />
-            <BackgroundSection />
-            <SoundsSection />
-            <MediaSection />
-            <StorageSection />
-            <AppearanceSection />
-            <AboutSection />
-          </div>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={current.id} {...fade} className="mx-auto flex max-w-[680px] flex-col px-10 py-9">
+              {current.body()}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </Pane>
     </>
   );
 }
 
-function Section({ id, title, description, children }: { id: string; title: string; description?: ReactNode; children: ReactNode }) {
+function NavList({ pages, current, onPick }: { pages: Page[]; current: string; onPick: (id: string) => void }) {
   return (
-    <section id={id} className="scroll-mt-8">
-      <h3 className="font-display text-xl font-semibold tracking-tight">{title}</h3>
-      {description && <p className="mt-1 text-muted">{description}</p>}
-      <div className="mt-4">{children}</div>
+    <div className="flex flex-col gap-0.5">
+      {pages.map((p) => (
+        <a
+          key={p.id}
+          href={`#${p.id}`}
+          aria-current={current === p.id ? "page" : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            onPick(p.id);
+          }}
+          className={cn(
+            "relative isolate flex items-center gap-2.5 rounded-[10px] px-3 py-[7px] text-[13.5px]",
+            current === p.id ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
+          )}
+        >
+          {current === p.id && (
+            <motion.span layoutId="settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[10px] bg-surface-2" />
+          )}
+          <p.icon className={cn("size-4 shrink-0", current === p.id ? "text-volt-text" : "text-faint")} />
+          <span className="min-w-0 flex-1 truncate">{p.label}</span>
+          <NavHint id={p.id} />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+/** A small dot next to a page that wants attention. */
+function NavHint({ id }: { id: string }) {
+  const profile = useAppState().data?.profile;
+  const phase = useUpdates((s) => s.phase);
+  if (id === "recovery" && profile && !profile.recoverySaved) return <StatusDot state="warning" />;
+  if (id === "about" && phase === "ready") return <StatusDot state="ok" />;
+  return null;
+}
+
+function ProfileCard({ active, onClick }: { active: boolean; onClick: () => void }) {
+  const profile = useAppState().data?.profile;
+  if (!profile) return null;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "flex w-full items-center gap-3 rounded-xl border p-2.5 text-left",
+        active ? "border-line-strong bg-surface-2" : "border-line bg-surface hover:bg-hover",
+      )}
+    >
+      <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="md" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{profile.name}</span>
+        <span className="block text-[12px] text-faint">Edit your profile</span>
+      </span>
+      <ChevronRight className="size-4 text-faint" />
+    </button>
+  );
+}
+
+function Section({ id, title, description, children }: { id: string; title: string; description?: ReactNode; children: ReactNode }) {
+  const Icon = pages.find((p) => p.id === id)?.icon;
+  return (
+    <section id={id}>
+      <header className="mb-7 flex items-start gap-4">
+        {Icon && (
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">
+            <Icon className="size-5" />
+          </span>
+        )}
+        <div className="min-w-0">
+          <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">{title}</h3>
+          {description && <p className="mt-1.5 max-w-[56ch] leading-relaxed text-muted">{description}</p>}
+        </div>
+      </header>
+      {/* Direct children are spaced by the gap; buttons keep their own width. */}
+      <div className="flex flex-col gap-6 [&>*]:mt-0 [&>button]:self-start">{children}</div>
     </section>
   );
 }
 
+/** A raised card holding a group of rows. */
+const card = "rounded-2xl border border-line bg-surface px-4";
+
 function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex items-center gap-4 border-b border-line py-3 last:border-b-0">
+    <div className="flex items-center gap-4 border-b border-line py-3.5 last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="font-medium">{title}</div>
-        {detail && <div className="mt-0.5 text-[13px] text-faint">{detail}</div>}
+        {detail && <div className="mt-0.5 text-[13px] leading-relaxed text-faint">{detail}</div>}
       </div>
       {children}
     </div>
@@ -143,21 +300,25 @@ function useSetting() {
 
 function ProfileSection() {
   const profile = useAppState().data?.profile;
-  const update = useUpdateProfile();
   const setAvatar = useSetAvatar();
   const [picError, setPicError] = useState<string | null>(null);
-  const [name, setName] = useState(profile?.name ?? "");
   const [details, setDetails] = useState(false);
-  useEffect(() => setName(profile?.name ?? ""), [profile?.name]);
   if (!profile) return null;
 
   return (
-    <Section id="profile" title="Profile" description="How friends see you: your name, colour and picture. selfchat never asks for an email address or phone number.">
-      <div className="flex items-start gap-5">
-        <div className="flex flex-col items-center gap-1.5">
-          <label className="group relative cursor-pointer" data-tooltip="Change your picture">
-            <Avatar name={name || profile.name} color={profile.color} src={profile.avatar} size="xl" />
-            <span className="absolute inset-0 flex items-center justify-center rounded-[27px] bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
+    <Section id="profile" title="Profile" description="How friends see you: your username and picture. selfchat never asks for an email address or phone number.">
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <div
+          aria-hidden
+          className="h-24"
+          style={{
+            background: `linear-gradient(120deg, color-mix(in oklab, ${profile.color} 70%, var(--color-surface)), color-mix(in oklab, ${profile.color} 25%, var(--color-surface)))`,
+          }}
+        />
+        <div className="flex items-end gap-4 px-5 pb-5">
+          <label className="group relative -mt-10 cursor-pointer rounded-[31px] bg-surface p-1" data-tooltip="Change your picture">
+            <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="xl" />
+            <span className="absolute inset-1 flex items-center justify-center rounded-[27px] bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
               <Camera className="size-5" />
             </span>
             <input
@@ -177,57 +338,92 @@ function ProfileSection() {
               }}
             />
           </label>
-          {profile.avatar ? (
-            <Button variant="link" className="text-[12px]" onClick={() => setAvatar.mutate(null)}>
-              Remove
+          <div className="min-w-0 flex-1 pb-1">
+            <UsernameEditor name={profile.name} color={profile.color} />
+            <div className="text-[13px] text-faint">This is how friends see you</div>
+          </div>
+          {profile.avatar && (
+            <Button size="sm" variant="ghost" className="mb-1" onClick={() => setAvatar.mutate(null)}>
+              Remove picture
             </Button>
-          ) : (
-            <span className="text-[12px] text-faint">Add a picture</span>
           )}
         </div>
-        <div className="flex flex-1 flex-col gap-3">
-          {picError && <p className="text-[13px] text-danger">{picError}</p>}
-          <form
-            className="flex items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              update.mutate({ name, color: profile.color });
-            }}
-          >
-            <Field label="Name" className="flex-1">
-              <Input maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
-            </Field>
-            <Button type="submit" disabled={!name.trim() || name === profile.name}>
-              Save
-            </Button>
-          </form>
-          <div className="flex gap-2">
-            {AVATAR_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-label={`Colour ${c}`}
-                aria-pressed={c === profile.color}
-                onClick={() => update.mutate({ name: profile.name, color: c })}
-                className={cn("size-6 rounded-[8px] ring-offset-2 ring-offset-pane", c === profile.color && "ring-2 ring-fg")}
-                style={{ background: c }}
-              />
-            ))}
-          </div>
-          <Button variant="link" className="w-fit text-[13px]" onClick={() => setDetails((d) => !d)}>
-            {details ? "Hide details" : "Show details"}
+        {picError && <p className="px-5 pb-4 text-[13px] text-danger">{picError}</p>}
+      </div>
+
+      <div className={card}>
+        <Row title="Identity key" detail="The key that proves messages come from you. Friends can compare it to check it's really you.">
+          <Button size="sm" variant="ghost" onClick={() => setDetails((d) => !d)}>
+            {details ? "Hide" : "Show"}
           </Button>
+        </Row>
+        <AnimatePresence initial={false}>
           {details && (
-            <div className="rounded-lg border border-line bg-surface p-3 text-[12.5px]">
-              <div className="text-faint">Identity key</div>
-              <code data-selectable className="font-mono break-all text-muted">
+            <motion.div {...collapse} className="overflow-hidden">
+              <code data-selectable className="block pb-3.5 font-mono text-[12.5px] break-all text-muted">
                 {profile.identityId}
               </code>
-            </div>
+            </motion.div>
           )}
-        </div>
+        </AnimatePresence>
       </div>
     </Section>
+  );
+}
+
+/** Your username, with a pencil to change it in place. Enter saves, Escape cancels. */
+function UsernameEditor({ name, color }: { name: string; color: string }) {
+  const update = useUpdateProfile();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const save = () => {
+    const next = draft.trim();
+    if (next && next !== name) update.mutate({ name: next, color });
+    setEditing(false);
+  };
+
+  if (editing)
+    return (
+      <form
+        className="flex items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <Input
+          autoFocus
+          aria-label="Username"
+          maxLength={64}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
+          onFocus={(e) => e.target.select()}
+          className="-my-1 h-9 max-w-[280px] font-display text-lg font-semibold"
+        />
+        <Button size="icon" variant="primary" type="submit" aria-label="Save username" disabled={!draft.trim()}>
+          <Check />
+        </Button>
+        <Button size="icon" variant="ghost" type="button" aria-label="Cancel" onClick={() => setEditing(false)}>
+          <X />
+        </Button>
+      </form>
+    );
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setDraft(name);
+        setEditing(true);
+      }}
+      className="group flex max-w-full items-center gap-2 rounded-lg text-left"
+      aria-label={`Username: ${name}. Change it`}
+      data-tooltip="Change your username"
+    >
+      <span className="truncate font-display text-xl font-semibold tracking-tight">{name}</span>
+      <Pencil className="size-4 shrink-0 text-faint group-hover:text-fg" />
+    </button>
   );
 }
 
@@ -237,16 +433,34 @@ function RecoverySection() {
   const words = useRecoveryWords(show);
   const open = useUi((s) => s.open);
   if (!profile) return null;
+  const saved = profile.recoverySaved;
   return (
     <Section
       id="recovery"
       title="Recovery words"
       description="24 words that get your account back if you lose all your devices. Write them down and keep them somewhere private."
     >
-      <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3">
-        <KeyRound className={cn("size-4", profile.recoverySaved ? "text-success" : "text-warning")} />
-        <p className="flex-1">{profile.recoverySaved ? "You've saved your recovery words." : "You haven't saved your recovery words yet."}</p>
-        {!profile.recoverySaved && (
+      <div
+        className={cn(
+          "flex items-center gap-4 rounded-2xl border px-5 py-4",
+          saved ? "border-line bg-surface" : "border-warning/40 bg-warning/10",
+        )}
+      >
+        <span
+          className={cn(
+            "flex size-10 shrink-0 items-center justify-center rounded-xl",
+            saved ? "bg-success/15 text-success" : "bg-warning/20 text-warning",
+          )}
+        >
+          {saved ? <Check className="size-5" /> : <KeyRound className="size-5" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">{saved ? "You've saved your recovery words" : "You haven't saved your recovery words yet"}</p>
+          <p className="text-[13px] text-muted">
+            {saved ? "Keep them safe. Anyone with them can open your account." : "Without them, losing your devices means losing your account."}
+          </p>
+        </div>
+        {!saved && (
           <Button size="sm" variant="primary" onClick={() => open("recovery")}>
             Save now
           </Button>
@@ -255,12 +469,16 @@ function RecoverySection() {
           {show ? "Hide words" : "Show words"}
         </Button>
       </div>
-      {show && words.data && (
-        <div className="mt-4 flex flex-col gap-4">
-          <WordsGrid words={words.data} />
-          <SaveWordsActions words={words.data} />
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {show && words.data && (
+          <motion.div {...collapse} className="overflow-hidden">
+            <div className="flex flex-col gap-4">
+              <WordsGrid words={words.data} />
+              <SaveWordsActions words={words.data} />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </Section>
   );
 }
@@ -278,7 +496,7 @@ function DevicesSection() {
       title="Your devices"
       description="Use selfchat on your computer, laptop and phone. Every device gets all your friends and chats, and they stay in sync."
     >
-      <div className="rounded-xl border border-line px-4">
+      <div className={card}>
         {devices.map((d) => (
           <Row
             key={d.id}
@@ -406,7 +624,7 @@ function NodeSection() {
       title="Mailbox"
       description="Messages go straight from device to device. A mailbox holds them while your devices are off, so nothing gets missed."
     >
-      <div className="rounded-xl border border-line px-4">
+      <div className={card}>
         <Row
           title="Built-in mailbox"
           detail="Use this computer as your mailbox while it's on. It holds messages for your other devices, and from friends who write while you're away. It can't read them."
@@ -426,7 +644,7 @@ function NodeSection() {
       {nodes.length > 0 && (
         <>
           <h4 className="mt-6 mb-2 text-[13px] font-medium text-muted">Mailboxes in use</h4>
-          <div className="rounded-xl border border-line px-4">
+          <div className={card}>
             {nodes.map((n) => (
               <Row
                 key={n.id}
@@ -531,9 +749,10 @@ const dot: Record<CheckState, DotState> = { ok: "ok", warning: "warning", proble
 
 function ConnectionSection() {
   const check = useConnectionCheck();
+  const navigate = useNavigate();
   return (
     <Section id="connection" title="Connection check" description="A quick look at what's working right now.">
-      <div className="rounded-xl border border-line px-4">
+      <div className={card}>
         {check.data?.map((item) => (
           <Row
             key={item.id}
@@ -545,7 +764,7 @@ function ConnectionSection() {
             detail={<span className="pl-[18px]">{item.detail}</span>}
           >
             {item.fix && (
-              <Button size="sm" onClick={() => document.getElementById("node")?.scrollIntoView({ behavior: "smooth" })}>
+              <Button size="sm" onClick={() => void navigate({ to: "/settings", hash: "node", replace: true })}>
                 {item.fix}
               </Button>
             )}
@@ -566,9 +785,13 @@ function BlockedSection() {
   return (
     <Section id="blocked" title="Blocked people" description="Blocked people can't message you or see when you're online. They aren't told you blocked them.">
       {blocked.length === 0 ? (
-        <p className="text-[13px] text-faint">You haven't blocked anyone. To block someone, right-click their name or open their chat.</p>
+        <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line px-6 py-10 text-center">
+          <Ban className="size-6 text-faint" />
+          <p className="font-medium">You haven't blocked anyone</p>
+          <p className="max-w-[40ch] text-[13px] text-faint">To block someone, right-click their name or open their chat.</p>
+        </div>
       ) : (
-        <div className="rounded-xl border border-line px-4">
+        <div className={card}>
           {blocked.map((c) => (
             <div key={c.identityId} className="flex items-center gap-3 border-b border-line py-2.5 last:border-b-0">
               <Avatar name={c.name} color={c.color} src={c.avatar} size="sm" />
@@ -596,12 +819,12 @@ function BackupsSection() {
       title="Backups"
       description="A copy of your chats and contacts, locked with your recovery words. Nobody can open it without them."
     >
-      <div className="mb-3 rounded-xl border border-line px-4">
+      <div className={card}>
         <Row
           title="Back up to your mailbox every day"
           detail={
             nodes.length === 0
-              ? "You need a mailbox first (see Mailbox above). With one, a new device can get everything back with just your recovery words."
+              ? "You need a mailbox first (see Mailbox). With one, a new device can get everything back with just your recovery words."
               : last.data
                 ? `Last backup ${new Date(last.data).toLocaleString()}.`
                 : "Not backed up yet."
@@ -672,7 +895,7 @@ function BackgroundSection() {
       title="Running in the background"
       description="Keep selfchat running so messages reach you and your mailbox keeps working, even with the window closed. To quit completely, right-click the selfchat icon in the tray (the menu bar on a Mac) and choose Quit."
     >
-      <div className="rounded-xl border border-line px-4">
+      <div className={card}>
         <Row
           title="Keep running when you close the window"
           detail={
@@ -748,7 +971,7 @@ function SoundsSection() {
       title="Sounds"
       description="Sounds play whether selfchat is in front, behind other windows or minimised. Do not disturb turns them all off."
     >
-      <div className="rounded-xl border border-line px-4">
+      <div className={card}>
         <Row title="New message" detail="A soft chime when a message arrives, unless you're already reading that chat.">
           <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)}>
             <Volume2 /> Play
@@ -822,7 +1045,7 @@ function StorageSection() {
   const d = info.data;
   return (
     <Section id="storage" title="Storage" description="How much space files use on this device. Messages themselves take up very little.">
-      <div className="rounded-xl border border-line px-4">
+      <div className={card}>
         <Row title="Files you sent" detail="Kept so friends can still download them from you.">
           <span className="text-[13px] text-muted">{d ? formatSize(d.sentBytes) : "…"}</span>
         </Row>
@@ -861,7 +1084,7 @@ function MediaSection() {
       title="Files"
       description="Send files up to 100 MB each, end-to-end encrypted. Friends download them from your device, or from your mailbox when you're offline."
     >
-      <div className="rounded-xl border border-line px-4">
+      <div className={card}>
         <Row title="Photo size" detail="Photos are resized to this before sending, and their location and camera details are removed. To send a photo as it is, tick Original quality.">
           <select className={select} value={s.photoMaxPx} onChange={(e) => set({ photoMaxPx: Number(e.target.value) })}>
             <option value={1600}>1,600 px</option>
@@ -885,31 +1108,74 @@ function MediaSection() {
   );
 }
 
+/** Each theme's own colours, so its preview shows it whatever theme is on. */
+const themePreview = {
+  graphite: { ground: "#111211", pane: "#191a19", surface: "#2a2c2a", line: "#2e312e", fg: "#eceee8" },
+  paper: { ground: "#e4e2db", pane: "#f6f5f1", surface: "#eeede8", line: "#dcd9d0", fg: "#1a1b19" },
+};
+
+function ThemeMini({ t }: { t: (typeof themePreview)["paper"] }) {
+  return (
+    <div className="flex h-full gap-1 p-1.5" style={{ background: t.ground }}>
+      <div className="flex w-1/3 flex-col gap-1 rounded-[5px] p-1.5" style={{ background: t.pane }}>
+        {[70, 55, 80].map((w) => (
+          <div key={w} className="h-1.5 rounded-full" style={{ width: `${w}%`, background: t.line }} />
+        ))}
+      </div>
+      <div className="flex flex-1 flex-col justify-end gap-1 rounded-[5px] p-1.5" style={{ background: t.pane }}>
+        <div className="h-2 w-3/5 rounded-full" style={{ background: t.surface }} />
+        <div className="h-2 w-2/5 self-end rounded-full bg-[#c8f542]" />
+        <div className="mt-0.5 h-2.5 rounded-[4px] border" style={{ borderColor: t.line, background: t.surface }} />
+      </div>
+    </div>
+  );
+}
+
 function AppearanceSection() {
   const [s, set] = useSetting();
   if (!s) return null;
-  const options: { id: Theme; label: string; icon: ReactNode }[] = [
-    { id: "graphite", label: "Graphite", icon: <Moon /> },
-    { id: "paper", label: "Paper", icon: <Sun /> },
-    { id: "system", label: "Match system", icon: <Monitor /> },
+  const options: { id: Theme; label: string; icon: ReactNode; preview: ReactNode }[] = [
+    { id: "graphite", label: "Graphite", icon: <Moon />, preview: <ThemeMini t={themePreview.graphite} /> },
+    { id: "paper", label: "Paper", icon: <Sun />, preview: <ThemeMini t={themePreview.paper} /> },
+    {
+      id: "system",
+      label: "Match system",
+      icon: <Monitor />,
+      preview: (
+        <div className="relative h-full">
+          <ThemeMini t={themePreview.paper} />
+          <div className="absolute inset-0 [clip-path:polygon(100%_0,100%_100%,0_100%)]">
+            <ThemeMini t={themePreview.graphite} />
+          </div>
+        </div>
+      ),
+    },
   ];
   return (
-    <Section id="appearance" title="Appearance" description="Choose how selfchat looks.">
-      <div className="grid grid-cols-3 gap-2">
-        {options.map((o) => (
-          <button
-            key={o.id}
-            type="button"
-            aria-pressed={s.theme === o.id}
-            onClick={() => set({ theme: o.id })}
-            className={cn(
-              "flex items-center gap-2 rounded-xl border px-3.5 py-3 [&_svg]:size-4",
-              s.theme === o.id ? "border-volt bg-volt-soft" : "border-line hover:bg-hover",
-            )}
-          >
-            {o.icon} {o.label}
-          </button>
-        ))}
+    <Section id="appearance" title="Appearance" description="Choose how selfchat looks. Match system follows your computer's light or dark setting.">
+      <div className="grid grid-cols-3 gap-3">
+        {options.map((o) => {
+          const on = s.theme === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => set({ theme: o.id })}
+              className={cn(
+                "overflow-hidden rounded-2xl border bg-surface text-left",
+                on ? "border-volt ring-1 ring-volt" : "border-line hover:border-line-strong",
+              )}
+            >
+              <div className="h-24 border-b border-line">{o.preview}</div>
+              <div className="flex items-center gap-2 px-3.5 py-2.5 [&_svg]:size-4">
+                <span className={on ? "text-volt-text" : "text-muted"}>{o.icon}</span>
+                <span className="flex-1 font-medium">{o.label}</span>
+                {on && <Check className="text-volt-text" />}
+              </div>
+            </button>
+          );
+        })}
       </div>
     </Section>
   );
@@ -938,7 +1204,7 @@ function AboutSection() {
       title="About and updates"
       description="selfchat updates itself. Every update is signed, and selfchat checks the signature before installing it."
     >
-      <div className="rounded-xl border border-line px-4">
+      <div className={card}>
         <Row title={`selfchat ${version ?? (api.kind === "preview" ? "browser preview" : "")}`} detail={status}>
           {phase === "ready" ? (
             <Button size="sm" variant="primary" onClick={() => void installNow()}>

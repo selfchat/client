@@ -116,7 +116,7 @@ function Restore() {
           </fieldset>
 
           {source === "none" && (
-            <Field label="Your name">
+            <Field label="Username">
               <Input maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
           )}
