@@ -3,11 +3,11 @@
 [advisories]
 ignore = [
     # SQLite C library bug, fixed in libsqlite3-sys 0.39. Needs rusqlite 0.43
-    # and sqlx 0.9 together (one SQLite can be linked). selfchat/app#84
+    # and sqlx 0.9 together (one SQLite can be linked). selfchat/client#84
     "RUSTSEC-2026-0459",
     # crypto-bigint 0.5 timing, via OpenMLS's P-256/P-384 crates, which our
     # ciphersuite (X25519/Ed25519) doesn't use. Needs a newer OpenMLS.
-    # selfchat/app#85
+    # selfchat/client#85
     "RUSTSEC-2026-0387",
     # rsa: only behind sqlx's MySQL driver, which isn't built.
     "RUSTSEC-2023-0071",

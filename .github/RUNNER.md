@@ -5,20 +5,20 @@ build) and `security.yml` (Dependency audit, Secret scan, Code scan) run on
 the machine the `CI_RUNNER` repository variable names:
 
 ```sh
-gh variable set CI_RUNNER -R selfchat/app --body '["self-hosted","ARM64"]'
+gh variable set CI_RUNNER -R selfchat/client --body '["self-hosted","ARM64"]'
 ```
 
 Delete the variable to move them back to GitHub's runners, with no commit:
 
 ```sh
-gh variable delete CI_RUNNER -R selfchat/app
+gh variable delete CI_RUNNER -R selfchat/client
 ```
 
 These stay on GitHub's runners:
 - the Windows UI tests, nightly or not;
 - releases (`release-on-merge.yml`), which hold the deploy key;
 - removing stale branches, which can push;
-- everything in selfchat/releases. It's public, so a self-hosted runner
+- everything in selfchat/client-releases. It's public, so a self-hosted runner
   there would run strangers' pull request code, and GitHub's runners are
   free for it anyway.
 

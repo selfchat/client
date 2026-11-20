@@ -733,7 +733,7 @@ export const mockApi: CoreApi = {
   async startMailboxSetup() {
     if (!mockSetup) mockSetup = { token: "eyJ2IjoxLCJkZXZpY2UiOiJkZW1vIiwiY29kZSI6ImRlbW8iLCJleHBpcmVzIjowfQ", expires: Date.now() + 864e5, startedAt: Date.now() };
     mockPaired = null;
-    return delay({ token: mockSetup.token, expires: mockSetup.expires, serverVersion: "0.13.0" });
+    return delay({ token: mockSetup.token, expires: mockSetup.expires });
   },
   async cancelMailboxSetup() {
     mockSetup = null;
@@ -747,7 +747,7 @@ export const mockApi: CoreApi = {
       mockSetup = null;
       mockPaired = id;
     }
-    const waiting = mockSetup ? { token: mockSetup.token, expires: mockSetup.expires, serverVersion: "0.13.0" } : null;
+    const waiting = mockSetup ? { token: mockSetup.token, expires: mockSetup.expires } : null;
     return delay({ waiting, paired: mockPaired, error: null }, 0);
   },
   async mailboxDetails(id) {

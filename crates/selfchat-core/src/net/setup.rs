@@ -17,10 +17,6 @@ use selfchat_proto::setup::{self, SetupHello, SetupReply, SetupToken};
 use super::{device_of, net_err, read_frame, Net, REQUEST_TIMEOUT};
 use crate::{now_ms, Error, MailboxConnection, MailboxDetails, MailboxDevice, MailboxHolds, MailboxSetup, MailboxSetupState, Result};
 
-/// The selfchat-server release this app is built against (the selfchat-proto
-/// version it pins), for the installer's download link. Bump it with the pin.
-pub const SERVER_RELEASE: &str = "0.13.0";
-
 /// How a setup is going, for the app to show.
 #[derive(Debug, Default)]
 pub(super) struct SetupProgress {
@@ -42,7 +38,7 @@ impl Net {
             }
         };
         *self.setup.lock().expect("setup lock") = SetupProgress::default();
-        Ok(MailboxSetup { token: token.encode(), expires: token.expires, server_version: SERVER_RELEASE.into() })
+        Ok(MailboxSetup { token: token.encode(), expires: token.expires })
     }
 
     /// Stops waiting: a server started with the token is refused.
@@ -56,7 +52,6 @@ impl Net {
         let waiting = self.core.pending_setup().ok().flatten().map(|t| MailboxSetup {
             token: t.encode(),
             expires: t.expires,
-            server_version: SERVER_RELEASE.into(),
         });
         let p = self.setup.lock().expect("setup lock");
         MailboxSetupState { waiting, paired: p.paired.clone(), error: p.error.clone() }

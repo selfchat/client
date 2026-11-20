@@ -40,7 +40,6 @@ mod restore;
 mod setup;
 pub use add_device::{DeviceCodeBoard, DeviceCodeListener, DeviceCodeState};
 pub use restore::fetch_backup;
-pub use setup::SERVER_RELEASE;
 
 use crate::messaging::Delivery;
 use crate::{now_ms, Core, Error, Result};

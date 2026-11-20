@@ -5,7 +5,9 @@ later): private messages between friends, end-to-end encrypted, with no
 account, no phone number and no server in the middle. The protocol crate and
 the servers live in [selfchat/server](https://github.com/selfchat/server).
 Downloads and automatic updates come from
-[selfchat/releases](https://github.com/selfchat/releases).
+[selfchat/client-releases](https://github.com/selfchat/client-releases);
+selfchat-server and its Docker image from
+[selfchat/server-releases](https://github.com/selfchat/server-releases).
 
 ## Status
 
@@ -23,7 +25,7 @@ Phases 1 (Encrypted DMs) and 2 (Offline delivery, sync and backup) are built. Ne
 | Statuses | Waiting, Delivered and Read |
 | Your identity on the DHT | a signed record listing your devices, so friends find all of them |
 | Storage | SQLCipher, key in the OS key store; MLS state is stored there too |
-| Updates | built in: checks the signed feed in selfchat/releases and installs with one click |
+| Updates | built in: checks the signed feed in selfchat/client-releases and installs with one click |
 
 Messages show on the other screen in a fraction of a second once two devices
 have talked: connections stay open with QUIC keep-alives, and the UI is
@@ -92,12 +94,12 @@ pnpm release 0.2.0
 ```
 
 Sets the version, tags `v0.2.0`, pushes, and starts the build in
-selfchat/releases. That workflow builds Windows, macOS (Apple silicon and
+selfchat/client-releases. That workflow builds Windows, macOS (Apple silicon and
 Intel) and Linux, signs the updates with the updater key, and publishes them
 with `latest.json`. Installed apps offer the update within a few hours, or
 straight away from Settings → About and updates.
 
 The updater's private key and password are GitHub secrets in
-selfchat/releases. Keep the copy in `~/.tauri/selfchat-updater.key` (and its
+selfchat/client-releases. Keep the copy in `~/.tauri/selfchat-updater.key` (and its
 `.password`) somewhere safe: without them no update can be signed, and
 installed apps would never update again.

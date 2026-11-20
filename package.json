@@ -11,6 +11,7 @@
     "bindings": "cargo run -p selfchat-app --features export-bindings --bin export-bindings",
     "typecheck": "pnpm -r typecheck",
     "test": "cargo test --workspace",
+    "test:ui": "node --test src/app/lib/*.test.ts",
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {
