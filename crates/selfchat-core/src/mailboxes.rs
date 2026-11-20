@@ -217,6 +217,10 @@ impl Core {
             let holding: Vec<String> = hold.holding_on(&ids).into_iter().cloned().collect();
             for id in &holding {
                 let Some(n) = nodes.iter().find(|n| n.id == *id) else { continue };
+                // One device of yours offers each mailbox, so friends get one offer.
+                if !Self::manages(s, n)? {
+                    continue;
+                }
                 for f in &friends {
                     let live = offers.iter().find(|o| o.outgoing && o.identity == *f && o.mailbox == n.id && (o.state == "pending" || o.state == "accepted"));
                     // Pending: ask again, in case it didn't reach them (they ignore repeats).
@@ -337,7 +341,10 @@ impl Core {
     /// An offer, reply or stop about mailboxes, in a direct chat.
     pub(crate) fn handle_mailbox_message(&self, s: &Session, chat_id: &str, from: &str, msg: AppMessage) -> Result<bool> {
         let me = s.me();
-        if from == me || chat_id != direct_chat_id(&me, from) || s.store.is_contact_hidden(from)? {
+        if from == me {
+            return self.handle_my_mailbox_answer(s, chat_id, msg);
+        }
+        if chat_id != direct_chat_id(&me, from) || s.store.is_contact_hidden(from)? {
             return Ok(false);
         }
         match msg {
@@ -390,6 +397,32 @@ impl Core {
     }
 }
 
+impl Core {
+    /// Your answer to a friend's offer, sent from another of your devices:
+    /// this device takes the same answer, so every device's identity
+    /// record lists the same mailboxes.
+    fn handle_my_mailbox_answer(&self, s: &Session, chat_id: &str, msg: AppMessage) -> Result<bool> {
+        let friend = s.store.chat_members(chat_id)?.into_iter().find(|m| *m != s.me());
+        let Some(friend) = friend.filter(|f| chat_id == direct_chat_id(&s.me(), f)) else { return Ok(false) };
+        match msg {
+            AppMessage::MailboxReply(reply) => {
+                let Some(o) = s.store.offer(&reply.id)?.filter(|o| !o.outgoing && o.identity == friend) else { return Ok(false) };
+                s.store.set_offer_state(&o.id, if reply.accept { "accepted" } else { "declined" }, None)?;
+            }
+            AppMessage::MailboxStop { mailbox } => {
+                for o in s.store.offers()? {
+                    if !o.outgoing && o.identity == friend && o.mailbox == mailbox && o.state == "accepted" {
+                        s.store.set_offer_state(&o.id, "stopped", None)?;
+                    }
+                }
+            }
+            _ => return Ok(false),
+        }
+        self.republish_soon();
+        Ok(true)
+    }
+}
+
 /// A random id for an offer.
 fn uuid_like() -> String {
     hex::encode(&crate::crypto::random_key()[..16])
@@ -408,7 +441,7 @@ mod tests {
         a.create_account("Alice", "#c8f542").unwrap();
         b.create_account("Bob", "#42d6f5").unwrap();
         a.add_friend(&b.friend_link().unwrap().full).unwrap();
-        a.add_node("aW5ib3gtbm9kZS1mb3ItdGVzdHMtb25seS0xMjM0NTY", None).unwrap();
+        a.add_mailbox("aW5ib3gtbm9kZS1mb3ItdGVzdHMtb25seS0xMjM0NTY", None).unwrap();
         let mut s = a.state().unwrap().settings;
         s.hold = HoldSettings { on: true, ..Default::default() };
         a.update_settings(s.clone()).unwrap();
@@ -440,8 +473,8 @@ mod tests {
         b.create_account("Bob", "#42d6f5").unwrap();
         a.add_friend(&b.friend_link().unwrap().full).unwrap();
         let (home, cloud) = ("aW5ib3gtbm9kZS1mb3ItdGVzdHMtb25seS0xMjM0NTY", "Y2xvdWQtbm9kZS1mb3ItdGVzdHMtb25seS0xMjM0NTY");
-        a.add_node(home, None).unwrap();
-        a.add_node(cloud, None).unwrap();
+        a.add_mailbox(home, None).unwrap();
+        a.add_mailbox(cloud, None).unwrap();
         let mut s = a.state().unwrap().settings;
         s.hold = HoldSettings { on: true, mailboxes: Some(vec![cloud.into()]), ..Default::default() };
         a.update_settings(s.clone()).unwrap();

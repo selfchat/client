@@ -242,6 +242,9 @@ impl Net {
         for (id, relay) in core.node_addresses().unwrap_or_default() {
             net.add_hint(&id, relay.as_deref());
         }
+        if let Err(e) = core.announce_mailboxes_once() {
+            tracing::debug!(error = %e, "couldn't tell your other devices about your mailboxes");
+        }
         let mut tasks = vec![
             tokio::spawn(Self::mail_loop(Arc::downgrade(&net))),
             tokio::spawn(Self::mailbox_loop(Arc::downgrade(&net))),
@@ -430,7 +433,7 @@ impl Net {
             NodeResponse::Error { message, .. } => return Err(Error::Protocol(message)),
             _ => return Err(Error::Protocol("Your mailbox gave an unexpected answer.".into())),
         }
-        self.core.add_node(node_id, relay)?;
+        self.core.add_mailbox(node_id, relay)?;
         self.restock(node_id).await;
         if self.dht.is_some() {
             if let Err(e) = self.publish_record().await {
@@ -493,10 +496,13 @@ impl Net {
                 n.republish().await;
             }
             n.send_commands(None).await;
+            for id in n.core.take_mailbox_checks() {
+                n.check_mailbox(&id).await;
+            }
             for (mailbox, key) in n.core.inboxes_to_collect().unwrap_or_default() {
                 n.collect_inbox(&mailbox, &key).await;
             }
-            if last_sync.is_none_or(|t| t.elapsed() >= Duration::from_secs(60 * 60)) {
+            if n.core.take_resync_offers() || last_sync.is_none_or(|t| t.elapsed() >= Duration::from_secs(60 * 60)) {
                 last_sync = Some(std::time::Instant::now());
                 if let Err(e) = n.core.sync_mailbox_offers() {
                     tracing::debug!(error = %e, "couldn't update mailbox offers");
@@ -504,6 +510,21 @@ impl Net {
             }
             drop(n);
             tokio::time::sleep(MAIL_EVERY).await;
+        }
+    }
+
+    /// A mailbox another device of yours added: check it accepts this device
+    /// (it does once any of your devices paired with it), learn its name,
+    /// and leave key packages on it.
+    async fn check_mailbox(&self, id: &str) {
+        let Ok(cert) = self.core.net_identity().map(|i| i.cert) else { return };
+        match self.node_call(id, &NodeRequest::Status { cert }).await {
+            Ok(NodeResponse::Status { status }) => {
+                self.core.node_seen(id);
+                let _ = self.core.set_node_info(id, status.name.as_deref(), None);
+                self.restock(id).await;
+            }
+            other => tracing::warn!(%id, ?other, "a mailbox from another of your devices didn't answer this one yet"),
         }
     }
 
@@ -1168,6 +1189,19 @@ impl Net {
         let mut last_resolve: Option<std::time::Instant> = None;
         loop {
             let Some(n) = net.upgrade() else { return };
+            // Your own record first: mailboxes another device added while
+            // this one was off, so this device never publishes without them.
+            if last_resolve.is_none_or(|t| t.elapsed() >= RESOLVE_EVERY) {
+                if let Some(me) = n.core.net_identity().ok().map(|i| i.cert.identity.to_string()) {
+                    match n.resolve_record(&me).await {
+                        Ok(Some(record)) => {
+                            let _ = n.core.adopt_record_mailboxes(&record.nodes);
+                        }
+                        Ok(None) => {}
+                        Err(e) => tracing::debug!(error = %e, "couldn't look up your own record"),
+                    }
+                }
+            }
             match n.publish_record().await {
                 Ok(()) => n.core.update_network(|s| s.published = true),
                 Err(e) => tracing::debug!(error = %e, "couldn't publish identity record"),

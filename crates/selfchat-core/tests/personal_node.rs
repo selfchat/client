@@ -226,3 +226,66 @@ async fn a_server_started_with_a_setup_token_pairs_and_shows_its_details() {
     assert!(alice.rename_node(&node_id, Some(&"x".repeat(65))).is_err());
     endpoint.shutdown().await;
 }
+
+/// A mailbox server added on one device reaches Alice's other device: one
+/// paired before her laptop was linked comes with the link, one paired
+/// after comes as a note, and the laptop's checks find both accept it.
+/// Removing one on the laptop removes it on the phone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mailbox_servers_follow_you_to_your_other_devices() {
+    use selfchat_core::net::{LinkBoard, LinkListener};
+    let lookup = MemoryLookup::new();
+    let board = LinkBoard::default();
+    let cfg = || NetConfig { link_board: Some(board.clone()), ..NetConfig::local(lookup.clone()) };
+    let start_server = || async {
+        let dir = tempfile::tempdir().unwrap();
+        let node = Node::open(NodeConfig::new(dir.path())).await.unwrap();
+        let ncfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
+        let ep = NodeEndpoint::start(node.clone(), ncfg).await.unwrap();
+        lookup.set_endpoint_info(ep.addr());
+        let id = id_string(&ep.id());
+        let link = PairingLink { v: 1, code: node.new_pairing_code().await.unwrap(), node: Some(id.clone()), relay: None, url: None };
+        (dir, ep, link.encode(), id)
+    };
+
+    let (phone, _p) = device("Alice");
+    let phone_net = Net::start(phone.clone(), cfg()).await.unwrap();
+    lookup.set_endpoint_info(phone_net.addr());
+    let (_d1, home_ep, home_link, home) = start_server().await;
+    phone_net.pair_node(&home_link).await.unwrap();
+
+    // Alice links her laptop: it starts with the home server.
+    let laptop_dir = tempfile::tempdir().unwrap();
+    let laptop = Arc::new(Core::open(laptop_dir.path(), Box::<MemorySecrets>::default()).unwrap());
+    let listener = LinkListener::start(laptop.clone(), cfg()).await.unwrap();
+    lookup.set_endpoint_info(listener.addr());
+    phone_net.link_device(&listener.code).await.unwrap();
+    listener.finished().await;
+    listener.stop().await;
+    let ids = |c: &Core| c.personal_nodes().unwrap().into_iter().map(|n| n.id).collect::<Vec<_>>();
+    assert_eq!(ids(&laptop), vec![home.clone()]);
+    let laptop_net = Net::start(laptop.clone(), cfg()).await.unwrap();
+    lookup.set_endpoint_info(laptop_net.addr());
+
+    // A second server, paired on the phone after linking, reaches the laptop.
+    let (_d2, attic_ep, attic_link, attic) = start_server().await;
+    phone_net.pair_node(&attic_link).await.unwrap();
+    phone_net.wake();
+    eventually("the laptop gets the attic server", 30, || ids(&laptop).contains(&attic)).await;
+    // It accepts the laptop without pairing again.
+    eventually("the attic server answers the laptop", 30, || {
+        laptop.personal_nodes().unwrap().iter().any(|n| n.id == attic && n.online)
+    })
+    .await;
+    // Both devices publish the same list.
+    assert_eq!(phone.identity_record().unwrap().nodes, laptop.identity_record().unwrap().nodes);
+
+    // Removed on the laptop: removed on the phone.
+    laptop.remove_node(&home).unwrap();
+    laptop_net.wake();
+    eventually("the phone drops the home server", 30, || !ids(&phone).contains(&home)).await;
+    assert_eq!(phone.identity_record().unwrap().nodes, vec![attic.clone()]);
+    assert_eq!(laptop.identity_record().unwrap().nodes, vec![attic]);
+    home_ep.shutdown().await;
+    attic_ep.shutdown().await;
+}

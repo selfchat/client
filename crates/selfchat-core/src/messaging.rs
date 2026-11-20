@@ -21,9 +21,7 @@ use crate::{
     Session, MAX_MESSAGE_CHARS, MAX_TITLE_CHARS,
 };
 
-/// Meta keys: which node is this device's built-in mailbox, and the server
-/// setup token waiting to be used.
-const BUILTIN_NODE: &str = "builtin_node";
+/// Meta key: the server setup token waiting to be used.
 const SETUP_TOKEN: &str = "setup_token";
 
 /// Held messages that never become readable are dropped after a week.
@@ -368,18 +366,27 @@ impl Core {
     pub fn personal_nodes(&self) -> Result<Vec<crate::PersonalNode>> {
         let now = now_ms();
         self.with(|s| {
-            let builtin = s.store.meta(BUILTIN_NODE)?;
+            let me = s.my_device();
+            let devices = s.store.my_devices()?;
             Ok(s.store
                 .nodes()?
                 .into_iter()
-                .map(|n| crate::PersonalNode {
-                    online: n.last_seen.is_some_and(|t| now - t < 2 * 60 * 1000),
-                    builtin: builtin.as_deref() == Some(n.id.as_str()),
-                    id: n.id,
-                    name: n.name,
-                    features: n.features,
-                    added_at: n.added_at,
-                    last_seen: n.last_seen,
+                .map(|n| {
+                    let builtin_on = n
+                        .builtin_device
+                        .as_deref()
+                        .filter(|d| *d != me)
+                        .map(|d| devices.iter().find(|x| x.device == d).map_or_else(|| "another device".to_owned(), |x| x.name.clone()));
+                    crate::PersonalNode {
+                        online: n.last_seen.is_some_and(|t| now - t < 2 * 60 * 1000),
+                        builtin: n.builtin_device.as_deref() == Some(me.as_str()),
+                        builtin_on,
+                        id: n.id,
+                        name: n.name,
+                        features: n.features,
+                        added_at: n.added_at,
+                        last_seen: n.last_seen,
+                    }
                 })
                 .collect())
         })
@@ -390,30 +397,9 @@ impl Core {
         self.with(|s| Ok(s.store.nodes()?.into_iter().map(|n| (n.id, n.relay)).collect()))
     }
 
-    pub(crate) fn add_node(&self, id: &str, relay: Option<&str>) -> Result<()> {
-        self.with(|s| s.store.add_node(id, relay, now_ms()))?;
-        self.emit(CoreEvent::Network);
-        Ok(())
-    }
-
+    /// Removes a mailbox here and on all your other devices.
     pub fn remove_node(&self, id: &str) -> Result<()> {
-        self.with(|s| {
-            s.store.remove_node(id)?;
-            if s.store.meta(BUILTIN_NODE)?.as_deref() == Some(id) {
-                s.store.delete_meta(BUILTIN_NODE)?;
-            }
-            Ok(())
-        })?;
-        self.emit(CoreEvent::Network);
-        self.wake();
-        Ok(())
-    }
-
-    /// Marks a node as this device's built-in mailbox ("This device").
-    pub fn set_builtin_node(&self, id: &str) -> Result<()> {
-        self.with(|s| s.store.set_meta(BUILTIN_NODE, id))?;
-        self.emit(CoreEvent::Network);
-        Ok(())
+        self.remove_mailbox(id)
     }
 
     /// Names one of your mailboxes, or clears its name. The name is kept on

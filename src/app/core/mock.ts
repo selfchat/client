@@ -280,8 +280,8 @@ function demo(): Db {
   const dave = db.contacts[2]!.identityId;
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
   demoNodes = [
-    { id: "YnVpbHQtaW4tbWFpbGJveC1kZW1vLWlkLTEyMzQ1Njc4", name: null, builtin: true, features: ["name", "setup"], addedAt: now - 30 * 864e5, lastSeen: now - 10_000, online: true },
-    { id: "bEpJMmxMYTJGYnlVaG9tZS1zZXJ2ZXItZGVtby1pZA", name: "Home server", builtin: false, features: ["name", "setup"], addedAt: now - 9 * 864e5, lastSeen: now - 20_000, online: true },
+    { id: "YnVpbHQtaW4tbWFpbGJveC1kZW1vLWlkLTEyMzQ1Njc4", name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now - 30 * 864e5, lastSeen: now - 10_000, online: true },
+    { id: "bEpJMmxMYTJGYnlVaG9tZS1zZXJ2ZXItZGVtby1pZA", name: "Home server", builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: now - 9 * 864e5, lastSeen: now - 20_000, online: true },
   ];
   demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
 
@@ -720,7 +720,7 @@ export const mockApi: CoreApi = {
     // In the demo, a server "checks in" eight seconds after the command is shown.
     if (mockSetup && Date.now() - mockSetup.startedAt > 8000) {
       const id = "ZGVtby1uZXctc2VydmVyLWlkLWZvci10aGUtcHJldmlldw";
-      demoNodes = [...demoNodes, { id, name: null, builtin: false, features: ["name", "setup"], addedAt: Date.now(), lastSeen: Date.now(), online: true }];
+      demoNodes = [...demoNodes, { id, name: null, builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: Date.now(), lastSeen: Date.now(), online: true }];
       mockSetup = null;
       mockPaired = id;
     }

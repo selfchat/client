@@ -35,6 +35,24 @@ pub(crate) struct BackupData {
     /// Messages you deleted for yourself.
     #[serde(default)]
     pub deleted_for_me: Vec<String>,
+    /// Your mailboxes, so a new device starts with them.
+    #[serde(default)]
+    pub mailboxes: Vec<MailboxCopy>,
+    /// Mailboxes you removed, and when, so they stay removed.
+    #[serde(default)]
+    pub removed_mailboxes: Vec<(String, i64)>,
+}
+
+/// One of your mailboxes, in a backup or a new device's link.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MailboxCopy {
+    pub id: String,
+    pub relay: Option<String>,
+    pub added_at: i64,
+    pub added_by: Option<String>,
+    pub builtin_device: Option<String>,
+    pub name: Option<String>,
 }
 
 impl BackupData {
@@ -50,6 +68,19 @@ impl BackupData {
             chat_extras: store.chat_extras()?,
             people: store.people_state()?,
             deleted_for_me: store.deleted_for_me_ids()?,
+            mailboxes: store
+                .nodes()?
+                .into_iter()
+                .map(|n| MailboxCopy {
+                    id: n.id,
+                    relay: n.relay,
+                    added_at: n.added_at,
+                    added_by: n.added_by,
+                    builtin_device: n.builtin_device,
+                    name: n.name,
+                })
+                .collect(),
+            removed_mailboxes: store.removed_nodes()?,
         })
     }
 
@@ -68,6 +99,15 @@ impl BackupData {
             }
             for id in &self.deleted_for_me {
                 s.put_deleted_for_me(id)?;
+            }
+            for (id, at) in &self.removed_mailboxes {
+                s.mark_node_removed(id, *at)?;
+            }
+            for m in &self.mailboxes {
+                s.put_node(&m.id, m.relay.as_deref(), m.added_at, m.added_by.as_deref(), m.builtin_device.as_deref())?;
+                if m.name.is_some() {
+                    s.set_node_info(&m.id, m.name.as_deref(), None)?;
+                }
             }
             for m in &self.messages {
                 s.put_message(m)?;

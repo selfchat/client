@@ -22,6 +22,7 @@ mod messaging;
 mod people;
 mod tidy;
 mod mailboxes;
+mod mailbox_sync;
 pub use mailboxes::{HeldFor, MailboxOfferInfo};
 mod own;
 pub use people::SEND_TIMEOUT_MS;
@@ -127,6 +128,10 @@ pub struct Core {
     backup_now: std::sync::atomic::AtomicBool,
     /// The identity record changed and should be published again.
     republish: std::sync::atomic::AtomicBool,
+    /// Mailboxes another device of yours added, to check they accept this one.
+    mailbox_checks: Mutex<Vec<String>>,
+    /// Offers to friends should be brought up to date.
+    resync_offers: std::sync::atomic::AtomicBool,
     /// Files being fetched now.
     fetching: Mutex<std::collections::HashSet<String>>,
     /// Large files you asked to download.
@@ -197,6 +202,8 @@ impl Core {
             checked: Mutex::new(std::collections::HashSet::new()),
             backup_now: std::sync::atomic::AtomicBool::new(false),
             republish: std::sync::atomic::AtomicBool::new(false),
+            mailbox_checks: Mutex::new(Vec::new()),
+            resync_offers: std::sync::atomic::AtomicBool::new(false),
             fetching: Mutex::new(std::collections::HashSet::new()),
             wanted: Mutex::new(std::collections::HashSet::new()),
         };
@@ -482,7 +489,12 @@ impl Core {
 
     pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
         self.with(|s| {
+            let before = s.store.settings()?.hold;
             s.store.put_settings(&settings)?;
+            // "Hold messages for my friends" follows you to your other devices.
+            if before != settings.hold {
+                self.hold_changed(s, &settings.hold)?;
+            }
             Ok(settings)
         })
     }
