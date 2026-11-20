@@ -1,10 +1,12 @@
 name: UI tests on the real network
 
-# Friend codes and linking a device over the real DHT: slow and dependent on
-# the internet, so nightly rather than on every pull request.
+# Friend codes and adding a device over the real DHT: slow and dependent on
+# the internet, so weekly (and by hand) rather than on every pull request.
+# Weekly, not nightly: it runs on Windows, which counts double against the
+# Actions minutes a private repository gets.
 on:
   schedule:
-    - cron: "17 2 * * *"
+    - cron: "17 2 * * 1"
   workflow_dispatch:
 
 jobs:

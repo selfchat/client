@@ -1,11 +1,52 @@
 name: CI
 
+# Kept cheap, since Actions minutes are limited while the repository is
+# private (Windows counts double):
+# - docs-only changes don't run it;
+# - a newer push to a pull request cancels the run it replaces;
+# - the Windows UI tests run only on pull requests that are ready for
+#   review and change the app, not on drafts or on main after merging
+#   (the pull request already ran them);
+# - build caches are saved from main only, and pull requests reuse them.
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", ".claude/**", "site/**", "LICENSE*"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ["**.md", "docs/**", ".claude/**", "site/**", "LICENSE*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # What the pull request changes, so the expensive UI tests only run for
+  # changes to the app itself.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BASE:-}" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            echo "app=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$BASE" HEAD | grep -qE '^(src/|src-tauri/|crates/|packages/|e2e/|Cargo\.(toml|lock)|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)'; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
+
   core:
     name: Rust tests
     runs-on: ubuntu-latest
@@ -20,6 +61,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libssl-dev pkg-config
       # Includes two and three devices messaging over real iroh connections
       # on localhost, with MLS end to end.
@@ -43,6 +86,10 @@ jobs:
   # Playwright. See e2e/README.md.
   e2e:
     name: UI tests
+    needs: changes
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.changes.outputs.app == 'true')
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -60,6 +107,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
+          # Pull requests use main's cache; saving a big Windows cache
+          # from every pull request costs minutes and storage.
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
