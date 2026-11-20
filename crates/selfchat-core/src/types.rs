@@ -593,6 +593,8 @@ pub struct PersonalNode {
     pub name: Option<String>,
     /// The built-in mailbox on this device.
     pub builtin: bool,
+    /// The built-in mailbox on another device of yours: that device's name.
+    pub builtin_on: Option<String>,
     /// What it can do (`"name"`, `"setup"`, …), once known.
     pub features: Vec<String>,
     pub added_at: i64,

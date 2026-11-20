@@ -1,6 +1,6 @@
 //! Notes between your own devices: closing a chat, clearing its history,
-//! deleting messages for yourself and muting reach all your devices, and
-//! nobody else. Each note is sealed with a key only your devices have
+//! deleting messages for yourself, muting, your mailboxes and "Hold
+//! messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
 //! (derived from your recovery words) and sent as `Request::Own`, through
 //! the outbox like everything else, so a device that's off gets it later.
 
@@ -8,13 +8,13 @@ use selfchat_proto::dm::{self, Request};
 use selfchat_proto::identity::DeviceCert;
 use serde::{Deserialize, Serialize};
 
-use crate::{crypto, now_ms, Core, CoreEvent, Error, Result, Session};
+use crate::{crypto, now_ms, Core, CoreEvent, Error, HoldSettings, Result, Session};
 
 const LABEL_OWN: &str = "selfchat/own-notes/v1";
 const AAD: &[u8] = b"selfchat/own-note/v1";
 
 /// What one of your devices tells the others.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub(crate) enum OwnNote {
     /// Closed (`closed`) or opened again.
@@ -27,6 +27,21 @@ pub(crate) enum OwnNote {
     DeleteForMe { ids: Vec<String> },
     /// Muted until then (ms), or unmuted.
     Mute { chat: String, until: Option<i64> },
+    /// A mailbox was added at `at` (ms) by device `by`; `builtin` when it's
+    /// that device's built-in mailbox.
+    #[serde(rename_all = "camelCase")]
+    MailboxAdded {
+        id: String,
+        relay: Option<String>,
+        at: i64,
+        by: String,
+        #[serde(default)]
+        builtin: bool,
+    },
+    /// A mailbox was removed at `at` (ms).
+    MailboxRemoved { id: String, at: i64 },
+    /// "Hold messages for my friends" changed at `at` (ms).
+    Hold { hold: HoldSettings, at: i64 },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -95,6 +110,19 @@ impl Core {
                 if s.store.chat_exists(&chat)? {
                     s.store.set_chat_muted(&chat, until)?;
                 }
+            }
+            OwnNote::MailboxAdded { id, relay, at, by, builtin } => {
+                self.apply_mailbox_added(s, &id, relay.as_deref(), at, &by, builtin)?;
+                events.push(CoreEvent::Network);
+            }
+            OwnNote::MailboxRemoved { id, at } => {
+                self.apply_mailbox_removed(s, &id, at)?;
+                events.push(CoreEvent::Network);
+            }
+            OwnNote::Hold { hold, at } => {
+                self.apply_hold(s, hold, at)?;
+                // Settings are part of the app state the Profile event refreshes.
+                events.push(CoreEvent::Profile);
             }
             OwnNote::Unknown => {}
         }

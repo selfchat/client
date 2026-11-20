@@ -665,9 +665,12 @@ function TailscaleNote() {
   );
 }
 
-/** A mailbox's name: yours for it, "This device" for the built-in one, or its short id. */
+/** A mailbox's name: "This device" for the built-in one here, the name you gave it, another device's built-in one, or its short id. */
 function mailboxName(n: PersonalNode) {
-  return n.builtin ? "This device" : n.name || `${n.id.slice(0, 12)}…`;
+  if (n.builtin) return "This device";
+  if (n.name) return n.name;
+  if (n.builtinOn) return `Built-in mailbox on ${n.builtinOn}`;
+  return `${n.id.slice(0, 12)}…`;
 }
 
 function NodeSection() {
@@ -705,7 +708,7 @@ function NodeSection() {
                 className="flex w-full items-center gap-3 border-b border-line px-4 py-3.5 text-left last:border-b-0 hover:bg-hover"
               >
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
-                  {n.builtin ? <Monitor className="size-4" /> : <Server className="size-4" />}
+                  {n.builtin || n.builtinOn ? <Monitor className="size-4" /> : <Server className="size-4" />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2 font-medium">
@@ -713,7 +716,9 @@ function NodeSection() {
                     <span className={cn("truncate", !n.builtin && !n.name && "font-mono text-[13px]")}>{mailboxName(n)}</span>
                   </span>
                   <span className="block pl-[18px] text-[13px] text-faint">
-                    {n.online
+                    {n.builtinOn && n.name
+                      ? `The built-in mailbox on ${n.builtinOn}.`
+                      : n.online
                       ? n.builtin
                         ? "The built-in mailbox, while this computer is on."
                         : "Online, and holding your messages while you're away."
@@ -798,7 +803,13 @@ function NodeDetailsSection({ id }: { id: string }) {
           )}
           <p className="mt-1.5 flex items-center gap-2 text-muted">
             <StatusDot state={node.online ? "ok" : "warning"} />
-            {node.builtin ? "The built-in mailbox, running inside selfchat on this computer." : node.online ? "Online" : "Offline"}
+            {node.builtin
+              ? "The built-in mailbox, running inside selfchat on this computer."
+              : node.builtinOn
+                ? `The built-in mailbox on ${node.builtinOn}. ${node.online ? "Online" : "Offline: it works while that computer is on"}.`
+                : node.online
+                  ? "Online"
+                  : "Offline"}
           </p>
         </div>
         <Button size="sm" variant="ghost" disabled={details.isFetching} onClick={() => void details.refetch()} aria-label="Check again">
@@ -896,16 +907,25 @@ function NodeDetailsSection({ id }: { id: string }) {
           </div>
         )}
 
-        {!node.builtin && (
+        {node.builtinOn && (
           <div className={card}>
-            <Row title="Remove this mailbox" detail="This device stops using it. Whatever it holds stays on the server until you delete it there.">
+            <Row
+              title="Turn it off"
+              detail={`It's ${node.builtinOn}'s built-in mailbox, so turn it off there: Settings › Mailbox › Built-in mailbox. Then it goes from all your devices.`}
+            />
+          </div>
+        )}
+
+        {!node.builtin && !node.builtinOn && (
+          <div className={card}>
+            <Row title="Remove this mailbox" detail="Your devices stop using it, all of them. Whatever it holds stays on the server until you delete it there, and you can pair it again later.">
               <Button
                 size="sm"
                 variant="ghost"
                 className="text-danger"
                 disabled={remove.isPending}
                 onClick={async () => {
-                  if (!confirm(`Remove ${mailboxName(node)}? This device stops collecting messages from it.`)) return;
+                  if (!confirm(`Remove ${mailboxName(node)} from all your devices? They stop collecting messages from it.`)) return;
                   await remove.mutateAsync(id);
                   back();
                 }}

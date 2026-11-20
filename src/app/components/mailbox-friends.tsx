@@ -229,7 +229,7 @@ function WhereToHold({ hold, onChange }: { hold: HoldSettings; onChange: (mailbo
                 title={last ? "At least one mailbox holds friends' messages while this is on." : undefined}
                 onChange={() => save(on ? ticked.filter((id) => id !== n.id) : [...ticked, n.id])}
               />
-              {n.builtin ? <Monitor className="size-4 text-faint" /> : <Server className="size-4 text-faint" />}
+              {n.builtin || n.builtinOn ? <Monitor className="size-4 text-faint" /> : <Server className="size-4 text-faint" />}
               <span className="min-w-0 flex-1 truncate">{holdName(n)}</span>
               {on && ticked.length > 1 && <span className="text-[12px] text-faint tabular-nums">{i + 1}</span>}
               {on && i > 0 && (
@@ -256,7 +256,10 @@ function WhereToHold({ hold, onChange }: { hold: HoldSettings; onChange: (mailbo
 }
 
 function holdName(n: PersonalNode) {
-  return n.builtin ? "This device" : n.name || `${n.id.slice(0, 12)}…`;
+  if (n.builtin) return "This device";
+  if (n.name) return n.name;
+  if (n.builtinOn) return `Built-in mailbox on ${n.builtinOn}`;
+  return `${n.id.slice(0, 12)}…`;
 }
 
 /** Friends page: friends offering to hold your messages. */
