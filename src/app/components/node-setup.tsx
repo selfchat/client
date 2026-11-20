@@ -1,5 +1,5 @@
 /**
- * Settings › Mailbox › Add a server that's always on: a command to paste on
+ * Settings › Mailbox › Add a mailbox server: a command to paste on
  * the server, holding a setup token. The server checks in with this device
  * and pairs by itself, so nobody has to scan a QR code or copy a link back.
  * Pasting a pairing link (`selfchat-server pair`, or the link a server
@@ -104,8 +104,8 @@ export function AddServer({ onClose }: { onClose: () => void }) {
           <Server className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="font-medium">Add a server that's always on</div>
-          <div className="text-[13px] text-faint">A home server, NAS or rented server. It can't read your messages.</div>
+          <div className="font-medium">Add a mailbox server</div>
+          <div className="text-[13px] text-faint">On a home server, a NAS, a Raspberry Pi or a rented server. It's on all the time, and it can't read your messages.</div>
         </div>
       </div>
 
@@ -274,7 +274,7 @@ function Connected({ id, onDone }: { id: string; onDone: () => void }) {
           <div className="flex items-center gap-2 font-medium">
             <StatusDot state="ok" /> Connected
           </div>
-          <div className="text-[13px] text-faint">Your server holds your messages from now on, even while your devices are off.</div>
+          <div className="text-[13px] text-faint">Your mailbox server holds your messages from now on, even while your devices are off.</div>
         </div>
       </div>
       <motion.div {...collapse} className="overflow-hidden">

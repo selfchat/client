@@ -103,7 +103,7 @@ const groups: { label: string; pages: Page[] }[] = [
         id: "node",
         label: "Mailbox",
         icon: Inbox,
-        keywords: "server node offline docker community always on pair setup",
+        keywords: "mailbox server offline docker raspberry pi always on pair setup",
         body: (sub) => (sub ? <NodeDetailsSection id={sub} /> : <NodeSection />),
         useSubpages: () =>
           (usePersonalNodes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
@@ -737,7 +737,7 @@ function NodeSection() {
         ) : (
           <motion.div key="button" {...fade} className="self-start">
             <Button onClick={() => setAdding(true)}>
-              <Server /> Add a server that's always on
+              <Server /> Add a mailbox server
             </Button>
           </motion.div>
         )}
@@ -748,13 +748,13 @@ function NodeSection() {
       <div className="grid gap-3 sm:grid-cols-2">
         <Explainer
           icon={<Server className="size-4" />}
-          title="A server that's always on"
-          body="Your own mailbox on a home server, NAS or rented server, set up with one command. It never switches off, it's only for you, and it can't read your messages."
+          title="A mailbox server"
+          body="selfchat-server on a home server, a NAS, a Raspberry Pi or a rented server, set up with one command. It's on all the time, it's only for you, and it can't read your messages."
         />
         <Explainer
           icon={<Users className="size-4" />}
           title="Community servers"
-          body="Servers other people run for group spaces with channels. Your direct messages never go through them."
+          body="Servers people run for spaces, with rooms for a group of people. Your direct chats and groups never go through them."
         />
       </div>
     </Section>
