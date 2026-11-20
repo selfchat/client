@@ -17,13 +17,33 @@ jobs:
     env:
       OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
       SELFCHAT_E2E_REAL_NETWORK: "1"
+      # selfchat-proto comes from selfchat/server over SSH: cargo uses git,
+      # with https rewritten to SSH for this job only.
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.git@github.com:selfchat/server.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/selfchat/server
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Read access to selfchat/server (selfchat-proto)
-        uses: webfactory/ssh-agent@a6f90b1f127823b31d4d4a8d96047790581349bd # v0.9.1
-        with:
-          ssh-private-key: ${{ secrets.SERVER_DEPLOY_KEY }}
-      - run: git config --global url."git@github.com:selfchat/server".insteadOf "https://github.com/selfchat/server"
+      # Read access to the private selfchat/server (selfchat-proto): the
+      # deploy key and GitHub's host key go in this job's temp folder, used
+      # through GIT_SSH_COMMAND, and are deleted at the end. Nothing goes in
+      # ~/.ssh or the global git config, which would stay on a self-hosted
+      # machine for the next job (and another repository's).
+      - name: Read access to selfchat/server
+        shell: bash
+        env:
+          KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+        run: |
+          umask 077
+          tmp="$RUNNER_TEMP"
+          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
+          dir="$tmp/server-ssh"
+          mkdir -p "$dir"
+          printf '%s\n' "$KEY" > "$dir/key"
+          # GitHub's published SSH host key.
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$dir/known_hosts"
+          echo "GIT_SSH_COMMAND=ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -43,3 +63,10 @@ jobs:
           path: |
             e2e/playwright-report
             e2e/test-results
+      - name: Delete the deploy key
+        if: always()
+        shell: bash
+        run: |
+          tmp="$RUNNER_TEMP"
+          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
+          rm -rf "$tmp/server-ssh"

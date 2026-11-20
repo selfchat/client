@@ -51,8 +51,12 @@ needed.
 
 ## Safety
 
-The Rust tests job gets `SERVER_DEPLOY_KEY` (read access to
-selfchat/server) through `ssh-agent`, only for the length of the job; the
-job sets its git settings through environment variables, not `git config
---global`, so nothing stays on the machine for the next job. Don't attach
-this runner to a public repository.
+The Rust tests job reads the private selfchat/server with
+`SERVER_DEPLOY_KEY`. The key and GitHub's host key go in the job's temp
+folder and are used through `GIT_SSH_COMMAND`; https is rewritten to SSH
+through `GIT_CONFIG_*` variables for that job only. A last step deletes
+the key, even when the job fails. No job writes `~/.ssh`, `~/.gitconfig`,
+`~/.npmrc` or `~/.cargo/config.toml`: on a self-hosted machine those stay
+for the next job, and the next repository's.
+
+Don't attach this runner to a public repository.
