@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -260,6 +260,18 @@ ALTER TABLE nodes ADD COLUMN name TEXT;
 ALTER TABLE nodes ADD COLUMN features TEXT;
 "#;
 
+/// Mailboxes follow you to all your devices: which device added each one,
+/// whose built-in mailbox it is, and mailboxes you removed (so an old note
+/// can't bring one back).
+const MIGRATION_18: &str = r#"
+ALTER TABLE nodes ADD COLUMN added_by TEXT;
+ALTER TABLE nodes ADD COLUMN builtin_device TEXT;
+CREATE TABLE nodes_removed (
+    id  TEXT PRIMARY KEY,
+    at  INTEGER NOT NULL
+);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -282,6 +294,10 @@ pub struct NodeRow {
     pub name: Option<String>,
     /// What the mailbox can do (`Info.features`), once known.
     pub features: Vec<String>,
+    /// The device of yours that added it, if known.
+    pub added_by: Option<String>,
+    /// For a built-in mailbox: the device of yours it runs on.
+    pub builtin_device: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,6 +511,9 @@ impl Store {
         }
         if version < 17 {
             self.conn.execute_batch(MIGRATION_17)?;
+        }
+        if version < 18 {
+            self.conn.execute_batch(MIGRATION_18)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1318,7 +1337,9 @@ impl Store {
     }
 
     pub fn nodes(&self) -> Result<Vec<NodeRow>> {
-        let mut stmt = self.conn.prepare("SELECT id, relay, added_at, last_seen, name, features FROM nodes ORDER BY added_at")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, relay, added_at, last_seen, name, features, added_by, builtin_device FROM nodes ORDER BY added_at")?;
         let rows = stmt.query_map([], |r| {
             let features: Option<String> = r.get(5)?;
             Ok(NodeRow {
@@ -1328,6 +1349,8 @@ impl Store {
                 last_seen: r.get(3)?,
                 name: r.get(4)?,
                 features: features.and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default(),
+                added_by: r.get(6)?,
+                builtin_device: r.get(7)?,
             })
         })?;
         rows.map(|r| r.map_err(Into::into)).collect()
@@ -1345,6 +1368,50 @@ impl Store {
     pub fn remove_node(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM nodes WHERE id = ?1", [id])?;
         Ok(())
+    }
+
+    /// A mailbox added at `at` (ms) by `by`, from this device or another of
+    /// yours. Keeps what's already known; fills in what isn't.
+    pub fn put_node(&self, id: &str, relay: Option<&str>, at: i64, by: Option<&str>, builtin_device: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO nodes (id, relay, added_at, last_seen, added_by, builtin_device) VALUES (?1, ?2, ?3, NULL, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET relay = COALESCE(?2, relay), added_by = COALESCE(added_by, ?4),
+                 builtin_device = COALESCE(?5, builtin_device)",
+            params![id, relay, at, by, builtin_device],
+        )?;
+        self.conn.execute("DELETE FROM nodes_removed WHERE id = ?1 AND at < ?2", params![id, at])?;
+        Ok(())
+    }
+
+    pub fn set_node_builtin(&self, id: &str, device: &str) -> Result<()> {
+        self.conn.execute("UPDATE nodes SET builtin_device = ?2 WHERE id = ?1", params![id, device])?;
+        Ok(())
+    }
+
+    pub fn set_node_added_by(&self, id: &str, device: &str) -> Result<()> {
+        self.conn.execute("UPDATE nodes SET added_by = ?2 WHERE id = ?1 AND added_by IS NULL", params![id, device])?;
+        Ok(())
+    }
+
+    /// When a mailbox was removed, if it was.
+    pub fn node_removed_at(&self, id: &str) -> Result<Option<i64>> {
+        Ok(self.conn.query_row("SELECT at FROM nodes_removed WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+    }
+
+    /// Remembers a mailbox was removed at `at` (the latest removal wins).
+    pub fn mark_node_removed(&self, id: &str, at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO nodes_removed (id, at) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET at = MAX(at, ?2)",
+            params![id, at],
+        )?;
+        Ok(())
+    }
+
+    /// Mailboxes removed, and when.
+    pub fn removed_nodes(&self) -> Result<Vec<(String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT id, at FROM nodes_removed")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     /// What a mailbox said about itself: its name, and its features when
@@ -1642,6 +1709,14 @@ impl Store {
     }
 
     // Outbox -------------------------------------------------------------------
+
+    /// Every waiting request, oldest first (tests).
+    #[cfg(test)]
+    pub fn outbox_rows(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT request FROM outbox ORDER BY seq")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
 
     pub fn enqueue(&self, device: &str, request: &str, message_id: Option<&str>, now: i64) -> Result<()> {
         self.conn.execute(

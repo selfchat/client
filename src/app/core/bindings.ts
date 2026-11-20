@@ -1322,6 +1322,10 @@ name: string | null;
  */
 builtin: boolean; 
 /**
+ * The built-in mailbox on another device of yours: that device's name.
+ */
+builtinOn: string | null; 
+/**
  * What it can do (`"name"`, `"setup"`, …), once known.
  */
 features: string[]; addedAt: number; 
