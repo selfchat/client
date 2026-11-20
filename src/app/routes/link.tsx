@@ -3,7 +3,7 @@ import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Copy, KeyRound, Loader2, Lock, MonitorSmartphone } from "lucide-react";
 import { Button } from "@selfchat/ui";
-import { api, errorMessage, type LinkStatus } from "../core/api";
+import { api, errorMessage, type DeviceCodeStatus } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { WindowFrame } from "../components/window-frame";
 
@@ -20,7 +20,7 @@ export const Route = createFileRoute("/link")({
  * device that has your account, and everything comes across.
  */
 function LinkScreen() {
-  const [status, setStatus] = useState<LinkStatus | null>(null);
+  const [status, setStatus] = useState<DeviceCodeStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -29,7 +29,7 @@ function LinkScreen() {
   const start = async () => {
     setError(null);
     try {
-      setStatus(await api.startLink());
+      setStatus(await api.startDeviceCode());
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -44,7 +44,7 @@ function LinkScreen() {
   useEffect(() => {
     const t = setInterval(async () => {
       try {
-        const s = await api.linkStatus();
+        const s = await api.deviceCodeStatus();
         setStatus(s);
         if (s.state === "done") {
           clearInterval(t);
@@ -59,7 +59,7 @@ function LinkScreen() {
   }, [navigate, qc]);
 
   const leave = async (to: "/welcome" | "/restore") => {
-    await api.cancelLink();
+    await api.cancelDeviceCode();
     await navigate({ to });
   };
 

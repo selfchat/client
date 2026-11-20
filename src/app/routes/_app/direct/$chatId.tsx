@@ -8,6 +8,7 @@ import { ChatMessage, mentionsIn, type Person } from "../../../components/messag
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
 import { PresenceLabel } from "../../../components/presence-label";
+import { statusText } from "../../../components/custom-status";
 import { api, errorMessage, type ChatSummary, type Contact, type Message, type OutgoingFile } from "../../../core/api";
 import { addLinkPreview } from "../../../lib/link-preview";
 import { formatSize } from "../../../lib/images";
@@ -305,7 +306,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           <p className="flex items-center gap-1 text-[11.5px] text-faint">
             {!group && chat.members[0] && (
               <>
-                <PresenceLabel presence={chat.members[0].presence} />
+                <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} className="max-w-[260px] truncate" />
                 <span aria-hidden>·</span>
               </>
             )}
@@ -648,8 +649,17 @@ function PersonInspector({ contact }: { contact: Contact }) {
       <div className="flex flex-col items-center border-b border-line px-5 pt-8 pb-6 text-center">
         <Avatar name={contact.name} color={contact.color} src={contact.avatar} size="xl" />
         <h3 className="mt-3 font-display text-lg font-semibold tracking-tight">{contact.name}</h3>
-        <p className="text-[12.5px] text-faint">Friends since {longDate(contact.addedAt)}</p>
+        {statusText(contact.status) && <p className="mt-1 text-[13px] text-muted">{statusText(contact.status)}</p>}
+        <p className="mt-0.5 text-[12.5px] text-faint">Friends since {longDate(contact.addedAt)}</p>
       </div>
+      {contact.about && (
+        <section className="border-b border-line px-5 py-4">
+          <h4 className="text-[13px] font-medium">About me</h4>
+          <p data-selectable className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-line text-muted">
+            {contact.about}
+          </p>
+        </section>
+      )}
       <div className="flex-1 overflow-y-auto">
         <SafetyCode contact={contact} />
         <FriendHoldsMine contact={contact} />

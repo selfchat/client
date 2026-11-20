@@ -1,11 +1,11 @@
-//! One account on several devices: linking a new device with a code, then
+//! One account on several devices: adding a new device with a code, then
 //! messages, read status and profile changes reaching all of them.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use iroh::address_lookup::MemoryLookup;
-use selfchat_core::net::{LinkBoard, LinkListener, LinkState, Net, NetConfig};
+use selfchat_core::net::{DeviceCodeBoard, DeviceCodeListener, DeviceCodeState, Net, NetConfig};
 use selfchat_core::secrets::MemorySecrets;
 use selfchat_core::Core;
 
@@ -15,7 +15,7 @@ struct Device {
     _dir: tempfile::TempDir,
 }
 
-fn cfg(lookup: &MemoryLookup, board: &LinkBoard) -> NetConfig {
+fn cfg(lookup: &MemoryLookup, board: &DeviceCodeBoard) -> NetConfig {
     NetConfig { link_board: Some(board.clone()), ..NetConfig::local(lookup.clone()) }
 }
 
@@ -32,7 +32,7 @@ impl Device {
         d
     }
 
-    async fn go_online(&mut self, lookup: &MemoryLookup, board: &LinkBoard) {
+    async fn go_online(&mut self, lookup: &MemoryLookup, board: &DeviceCodeBoard) {
         let net = Net::start(self.core.clone(), cfg(lookup, board)).await.unwrap();
         lookup.set_endpoint_info(net.addr());
         self.net = Some(net);
@@ -62,7 +62,7 @@ async fn link_a_device_and_stay_in_sync() {
         .with_test_writer()
         .try_init();
     let lookup = MemoryLookup::new();
-    let board = LinkBoard::default();
+    let board = DeviceCodeBoard::default();
     let mut phone = Device::new("Alice");
     let mut bob = Device::new("Bob");
     phone.go_online(&lookup, &board).await;
@@ -76,17 +76,17 @@ async fn link_a_device_and_stay_in_sync() {
 
     // A new laptop shows a code; the phone types it in.
     let mut laptop = Device::blank();
-    let listener = LinkListener::start(laptop.core.clone(), cfg(&lookup, &board)).await.unwrap();
+    let listener = DeviceCodeListener::start(laptop.core.clone(), cfg(&lookup, &board)).await.unwrap();
     lookup.set_endpoint_info(listener.addr());
-    assert_eq!(listener.state(), LinkState::Waiting);
+    assert_eq!(listener.state(), DeviceCodeState::Waiting);
 
     // A wrong code finds nothing.
     let net = phone.net.clone().unwrap();
-    assert!(net.link_device("2222-2222").await.is_err());
+    assert!(net.add_device("2222-2222").await.is_err());
 
-    let name = net.link_device(&listener.code.to_lowercase()).await.unwrap();
+    let name = net.add_device(&listener.code.to_lowercase()).await.unwrap();
     assert!(!name.is_empty());
-    assert_eq!(listener.finished().await, LinkState::Done);
+    assert_eq!(listener.finished().await, DeviceCodeState::Done);
     listener.stop().await;
 
     // The laptop has the account and the history straight away.
@@ -137,11 +137,11 @@ async fn link_over_the_dht() {
     let phone = Device::new("Alice");
     let net = Net::start(phone.core.clone(), NetConfig::default()).await.unwrap();
     let laptop = Device::blank();
-    let listener = LinkListener::start(laptop.core.clone(), NetConfig::default()).await.unwrap();
+    let listener = DeviceCodeListener::start(laptop.core.clone(), NetConfig::default()).await.unwrap();
     let started = std::time::Instant::now();
-    let name = net.link_device(&listener.code).await.unwrap();
+    let name = net.add_device(&listener.code).await.unwrap();
     println!("linked {name} in {:?}", started.elapsed());
-    assert_eq!(listener.finished().await, LinkState::Done);
+    assert_eq!(listener.finished().await, DeviceCodeState::Done);
     assert!(laptop.core.has_account());
     listener.stop().await;
     net.shutdown().await;
@@ -150,7 +150,7 @@ async fn link_over_the_dht() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn add_a_friend_with_a_six_digit_code() {
     let lookup = MemoryLookup::new();
-    let board = LinkBoard::default();
+    let board = DeviceCodeBoard::default();
     let mut alice = Device::new("Alice");
     let mut bob = Device::new("Bob");
     alice.go_online(&lookup, &board).await;

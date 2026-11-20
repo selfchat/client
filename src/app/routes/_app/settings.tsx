@@ -25,6 +25,8 @@ import {
   RefreshCw,
   Search,
   Server,
+  ShieldCheck,
+  Smile,
   Smartphone,
   Sun,
   UserRound,
@@ -32,18 +34,19 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { api, errorMessage, type CheckState, type PersonalNode, type Settings, type Theme } from "../../core/api";
+import { Avatar, Button, Field, Input, Pane, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
+import { api, errorMessage, type CheckState, type CustomStatus, type Settings, type Theme } from "../../core/api";
 import {
+  qk,
   useAppState,
   useBlocked,
   useConnectionCheck,
   useDevices,
-  useLinkDevice,
+  useAddDevice,
   useNetworkStatus,
-  usePersonalNodes,
+  useMailboxes,
   useRemoveDevice,
-  useRemoveNode,
+  useRemoveMailbox,
   useSetAvatar,
   useSetMailbox,
   useRecoveryWords,
@@ -56,7 +59,11 @@ import { makeAvatar } from "../../lib/avatar-image";
 import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
-import { AddServer } from "../../components/node-setup";
+import { AddServer } from "../../components/mailbox-setup";
+import { CustomStatusDialog, statusText } from "../../components/custom-status";
+import { MyCode } from "../../components/dialogs";
+import { InlineEdit } from "../../components/inline-edit";
+import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -104,9 +111,9 @@ const groups: { label: string; pages: Page[] }[] = [
         label: "Mailbox",
         icon: Inbox,
         keywords: "mailbox server offline docker raspberry pi always on pair setup",
-        body: (sub) => (sub ? <NodeDetailsSection id={sub} /> : <NodeSection />),
+        body: (sub) => (sub ? <MailboxDetailsSection id={sub} /> : <MailboxSection />),
         useSubpages: () =>
-          (usePersonalNodes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
+          (useMailboxes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
       },
       { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore", body: () => <BackupsSection /> },
       { id: "connection", label: "Connection check", icon: Activity, keywords: "network internet relay working problem", body: () => <ConnectionSection /> },
@@ -396,7 +403,7 @@ function ProfileSection() {
           </label>
           <div className="min-w-0 flex-1 pb-1">
             <UsernameEditor name={profile.name} color={profile.color} />
-            <div className="text-[13px] text-faint">This is how friends see you</div>
+            <ProfileStatus status={profile.status ?? null} />
           </div>
           {profile.avatar && (
             <Button size="sm" variant="ghost" className="mb-1" onClick={() => setAvatar.mutate(null)}>
@@ -407,18 +414,31 @@ function ProfileSection() {
         {picError && <p className="px-5 pb-4 text-[13px] text-danger">{picError}</p>}
       </div>
 
+      <AboutMe about={profile.about ?? null} />
+      <ShareProfile />
+
       <div className={card}>
-        <Row title="Identity key" detail="The key that proves messages come from you. Friends can compare it to check it's really you.">
+        <Row
+          title={
+            <span className="flex items-center gap-2">
+              <ShieldCheck className="size-4 text-volt-text" /> Safety code
+            </span>
+          }
+          detail="You have a different safety code with each friend. Open a friend's profile and compare it with them, in person or on a call: if it matches, nobody is in the middle."
+        >
           <Button size="sm" variant="ghost" onClick={() => setDetails((d) => !d)}>
-            {details ? "Hide" : "Show"}
+            {details ? "Hide details" : "Show details"}
           </Button>
         </Row>
         <AnimatePresence initial={false}>
           {details && (
             <motion.div {...collapse} className="overflow-hidden">
-              <code data-selectable className="block pb-3.5 font-mono text-[12.5px] break-all text-muted">
-                {profile.identityId}
-              </code>
+              <div className="pb-3.5 text-[12.5px]">
+                <div className="text-faint">Identity key: the key that proves messages come from you.</div>
+                <code data-selectable className="mt-1 block font-mono break-all text-muted">
+                  {profile.identityId}
+                </code>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -427,59 +447,111 @@ function ProfileSection() {
   );
 }
 
-/** Your username, with a pencil to change it in place. Enter saves, Escape cancels. */
+/** "About me": a few lines friends see on your profile, edited in place. */
+function AboutMe({ about }: { about: string | null }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(about ?? "");
+  const save = useMutation({
+    mutationFn: (text: string) => api.setAbout(text),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.state });
+      setEditing(false);
+    },
+  });
+  return (
+    <div>
+      <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">About me</h4>
+      <div className="rounded-2xl border border-line bg-surface px-4 py-3.5">
+        {editing ? (
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save.mutate(draft);
+            }}
+          >
+            <Textarea
+              autoFocus
+              aria-label="About me"
+              maxLength={190}
+              placeholder="A few lines friends see on your profile"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
+              className="min-h-20"
+            />
+            <div className="flex items-center gap-2">
+              <span className="flex-1 text-[12px] text-faint tabular-nums">{draft.length} / 190</span>
+              {save.error && <span className="text-[13px] text-danger">{errorMessage(save.error)}</span>}
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" variant="primary" disabled={save.isPending || draft.trim() === (about ?? "")}>
+                Save
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(about ?? "");
+              setEditing(true);
+            }}
+            className="group flex w-full items-start gap-3 text-left"
+          >
+            <p className={cn("flex-1 leading-relaxed whitespace-pre-line", about ? "text-fg" : "text-faint")}>
+              {about || "Add a few lines about yourself. Friends see them on your profile."}
+            </p>
+            <Pencil className="mt-1 size-4 shrink-0 text-faint group-hover:text-fg" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Your friend code, link and QR code: the same as in the Add a friend dialog. */
+function ShareProfile() {
+  return (
+    <div>
+      <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Share your profile</h4>
+      <MyCode />
+    </div>
+  );
+}
+
+/** Your custom status on the profile card, with a pencil to change it. */
+function ProfileStatus({ status }: { status: CustomStatus | null }) {
+  const [editing, setEditing] = useState(false);
+  const shown = statusText(status);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        className="group mt-0.5 flex max-w-full items-center gap-1.5 text-left text-[13px] text-faint hover:text-fg"
+      >
+        {shown ? <span className="truncate text-muted">{shown}</span> : <><Smile className="size-3.5" /> Set a custom status</>}
+        {shown && <Pencil className="size-3 shrink-0 opacity-0 group-hover:opacity-100" />}
+      </button>
+      <CustomStatusDialog open={editing} current={status} onClose={() => setEditing(false)} />
+    </>
+  );
+}
+
+/** Your username, with a pencil to change it in place. */
 function UsernameEditor({ name, color }: { name: string; color: string }) {
   const update = useUpdateProfile();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(name);
-  const save = () => {
-    const next = draft.trim();
-    if (next && next !== name) update.mutate({ name: next, color });
-    setEditing(false);
-  };
-
-  if (editing)
-    return (
-      <form
-        className="flex items-center gap-1.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save();
-        }}
-      >
-        <Input
-          autoFocus
-          aria-label="Username"
-          maxLength={64}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
-          onFocus={(e) => e.target.select()}
-          className="-my-1 h-9 max-w-[280px] font-display text-lg font-semibold"
-        />
-        <Button size="icon" variant="primary" type="submit" aria-label="Save username" disabled={!draft.trim()}>
-          <Check />
-        </Button>
-        <Button size="icon" variant="ghost" type="button" aria-label="Cancel" onClick={() => setEditing(false)}>
-          <X />
-        </Button>
-      </form>
-    );
-
   return (
-    <button
-      type="button"
-      onClick={() => {
-        setDraft(name);
-        setEditing(true);
-      }}
-      className="group flex max-w-full items-center gap-2 rounded-lg text-left"
-      aria-label={`Username: ${name}. Change it`}
-      data-tooltip="Change your username"
-    >
-      <span className="truncate font-display text-xl font-semibold tracking-tight">{name}</span>
-      <Pencil className="size-4 shrink-0 text-faint group-hover:text-fg" />
-    </button>
+    <InlineEdit
+      value={name}
+      label="username"
+      className="text-xl"
+      error={update.error ? errorMessage(update.error) : undefined}
+      onSave={(next) => update.mutateAsync({ name: next, color })}
+    />
   );
 }
 
@@ -541,7 +613,7 @@ function RecoverySection() {
 
 function DevicesSection() {
   const devices = useDevices().data ?? [];
-  const link = useLinkDevice();
+  const link = useAddDevice();
   const remove = useRemoveDevice();
   const [adding, setAdding] = useState(false);
   const [code, setCode] = useState("");
@@ -665,17 +737,9 @@ function TailscaleNote() {
   );
 }
 
-/** A mailbox's name: "This device" for the built-in one here, the name you gave it, another device's built-in one, or its short id. */
-function mailboxName(n: PersonalNode) {
-  if (n.builtin) return "This device";
-  if (n.name) return n.name;
-  if (n.builtinOn) return `Built-in mailbox on ${n.builtinOn}`;
-  return `${n.id.slice(0, 12)}…`;
-}
-
-function NodeSection() {
+function MailboxSection() {
   const [s] = useSetting();
-  const nodes = usePersonalNodes().data ?? [];
+  const nodes = useMailboxes().data ?? [];
   const mailbox = useSetMailbox();
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
@@ -691,7 +755,7 @@ function NodeSection() {
           title="Built-in mailbox"
           detail="Use this computer as your mailbox while it's on. It holds messages for your other devices, and from friends who write while you're away. It can't read them."
         >
-          <Switch label="Built-in mailbox" checked={s.personalNode} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
+          <Switch label="Built-in mailbox" checked={s.builtinMailbox} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
         </Row>
       </div>
       {mailbox.error && <p className="text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
@@ -708,7 +772,7 @@ function NodeSection() {
                 className="flex w-full items-center gap-3 border-b border-line px-4 py-3.5 text-left last:border-b-0 hover:bg-hover"
               >
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
-                  {n.builtin || n.builtinOn ? <Monitor className="size-4" /> : <Server className="size-4" />}
+                  {isBuiltIn(n) ? <Monitor className="size-4" /> : <Server className="size-4" />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2 font-medium">
@@ -748,7 +812,7 @@ function NodeSection() {
         )}
       </AnimatePresence>
 
-      <HoldForFriends hasMailbox={s.personalNode || nodes.length > 0} />
+      <HoldForFriends hasMailbox={s.builtinMailbox || nodes.length > 0} />
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Explainer
@@ -767,12 +831,12 @@ function NodeSection() {
 }
 
 /** Settings › Mailbox › one mailbox: how it's reached, its health, what it holds. */
-function NodeDetailsSection({ id }: { id: string }) {
+function MailboxDetailsSection({ id }: { id: string }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const node = (usePersonalNodes().data ?? []).find((n) => n.id === id);
-  const details = useQuery({ queryKey: ["node-details", id], queryFn: () => api.nodeDetails(id), refetchInterval: 15_000, enabled: !!node });
-  const remove = useRemoveNode();
+  const node = (useMailboxes().data ?? []).find((n) => n.id === id);
+  const details = useQuery({ queryKey: ["mailbox-details", id], queryFn: () => api.mailboxDetails(id), refetchInterval: 15_000, enabled: !!node });
+  const remove = useRemoveMailbox();
   const [forgotten, setForgotten] = useState<string[]>([]);
   const back = () => void navigate({ to: "/settings", hash: "node", replace: true });
 
@@ -799,7 +863,7 @@ function NodeDetailsSection({ id }: { id: string }) {
           {node.builtin ? (
             <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">This device</h3>
           ) : (
-            <NodeNameEditor id={id} name={node.name} canName={canName} />
+            <MailboxNameEditor id={id} name={node.name} canName={canName} />
           )}
           <p className="mt-1.5 flex items-center gap-2 text-muted">
             <StatusDot state={node.online ? "ok" : "warning"} />
@@ -893,9 +957,9 @@ function NodeDetailsSection({ id }: { id: string }) {
                         variant="ghost"
                         onClick={async () => {
                           if (!confirm(`Make this mailbox forget ${dev.name}? It stops holding messages and backups for it.`)) return;
-                          await api.forgetNodeDevice(id, dev.id);
+                          await api.forgetMailboxDevice(id, dev.id);
                           setForgotten((f) => [...f, dev.id]);
-                          void qc.invalidateQueries({ queryKey: ["node-details", id] });
+                          void qc.invalidateQueries({ queryKey: ["mailbox-details", id] });
                         }}
                       >
                         Forget
@@ -941,64 +1005,24 @@ function NodeDetailsSection({ id }: { id: string }) {
 }
 
 /** A mailbox's name, with a pencil to change it. Every device of yours sees it. */
-function NodeNameEditor({ id, name, canName }: { id: string; name: string | null; canName: boolean }) {
+function MailboxNameEditor({ id, name, canName }: { id: string; name: string | null; canName: boolean }) {
   const qc = useQueryClient();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(name ?? "");
   const rename = useMutation({
-    mutationFn: (next: string | null) => api.renameNode(id, next),
-    onSuccess: (nodes) => {
-      qc.setQueryData(["personal-nodes"], nodes);
-      setEditing(false);
-    },
+    mutationFn: (next: string) => api.renameMailbox(id, next || null),
+    onSuccess: (mailboxes) => qc.setQueryData(["mailboxes"], mailboxes),
   });
-  if (editing)
-    return (
-      <form
-        className="flex flex-col gap-1"
-        onSubmit={(e) => {
-          e.preventDefault();
-          rename.mutate(draft.trim() || null);
-        }}
-      >
-        <div className="flex items-center gap-1.5">
-          <Input
-            autoFocus
-            aria-label="Mailbox name"
-            maxLength={64}
-            placeholder="Home server"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
-            onFocus={(e) => e.target.select()}
-            className="-my-1 h-9 max-w-[320px] font-display text-lg font-semibold"
-          />
-          <Button size="icon" variant="primary" type="submit" aria-label="Save name" disabled={rename.isPending}>
-            <Check />
-          </Button>
-          <Button size="icon" variant="ghost" type="button" aria-label="Cancel" onClick={() => setEditing(false)}>
-            <X />
-          </Button>
-        </div>
-        {rename.error && <span className="text-[13px] text-danger">{errorMessage(rename.error)}</span>}
-      </form>
-    );
   return (
-    <button
-      type="button"
+    <InlineEdit
+      value={name ?? ""}
+      label="mailbox name"
+      placeholder="Unnamed mailbox"
+      allowEmpty
       disabled={!canName}
-      onClick={() => {
-        setDraft(name ?? "");
-        setEditing(true);
-      }}
-      className="group flex max-w-full items-center gap-2 text-left disabled:cursor-default"
-      data-tooltip={canName ? "Rename" : "Update selfchat-server to name it"}
-    >
-      <h3 className={cn("truncate font-display text-[22px] leading-tight font-semibold tracking-tight", !name && "text-muted")}>
-        {name || "Unnamed mailbox"}
-      </h3>
-      {canName && <Pencil className="size-4 shrink-0 text-faint group-hover:text-fg" />}
-    </button>
+      disabledHint="Update selfchat-server to name it"
+      className="text-[22px] leading-tight"
+      error={rename.error ? errorMessage(rename.error) : undefined}
+      onSave={(next) => rename.mutateAsync(next)}
+    />
   );
 }
 
@@ -1078,7 +1102,7 @@ function BlockedSection() {
 function BackupsSection() {
   const [note, setNote] = useState<string | null>(null);
   const [s, set] = useSetting();
-  const nodes = usePersonalNodes().data ?? [];
+  const nodes = useMailboxes().data ?? [];
   const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
   const [asked, setAsked] = useState(false);
   return (
@@ -1152,8 +1176,8 @@ function BackgroundSection() {
   const qc = useQueryClient();
   const login = useQuery({ queryKey: ["start-at-login"], queryFn: () => api.startAtLogin() });
   const [error, setError] = useState<string | null>(null);
-  const nodes = usePersonalNodes().data ?? [];
-  const mailboxOn = s?.personalNode || nodes.length > 0;
+  const nodes = useMailboxes().data ?? [];
+  const mailboxOn = s?.builtinMailbox || nodes.length > 0;
   if (!s) return null;
   const system = systemName();
   const startsWithSystem = login.data ?? false;

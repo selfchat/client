@@ -1,9 +1,9 @@
 //! Linking a device over the network (see `selfchat_proto::link`).
 //!
-//! The new device has no account yet, so it runs a [`LinkListener`]: its own
+//! The new device has no account yet, so it runs a [`DeviceCodeListener`]: its own
 //! endpoint, keyed with the device key it will keep, that answers only the
 //! link protocol and publishes where to find it under the code. An existing
-//! device runs [`Net::link_device`] with the code.
+//! device runs [`Net::add_device`] with the code.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,11 +31,11 @@ const FIND_FOR: Duration = Duration::from_secs(45);
 const AAD: &[u8] = b"selfchat/link-account/v1";
 
 /// Where a new device is waiting, in place of the DHT (tests).
-pub type LinkBoard = Arc<Mutex<std::collections::HashMap<String, String>>>;
+pub type DeviceCodeBoard = Arc<Mutex<std::collections::HashMap<String, String>>>;
 
 /// Where linking is up to, on the new device.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinkState {
+pub enum DeviceCodeState {
     /// Showing the code, waiting for another device.
     Waiting,
     /// Another device has the code and is sending the account.
@@ -46,10 +46,10 @@ pub enum LinkState {
 }
 
 /// The new device's side: waits for an existing device to send the account.
-pub struct LinkListener {
+pub struct DeviceCodeListener {
     pub code: String,
     endpoint: Endpoint,
-    state: watch::Receiver<LinkState>,
+    state: watch::Receiver<DeviceCodeState>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -60,10 +60,10 @@ struct Shared {
     /// The existing device that proved it has the code.
     proven: Mutex<Option<String>>,
     bad: Mutex<u32>,
-    state: watch::Sender<LinkState>,
+    state: watch::Sender<DeviceCodeState>,
 }
 
-impl LinkListener {
+impl DeviceCodeListener {
     pub async fn start(core: Arc<Core>, cfg: NetConfig) -> Result<Self> {
         let code = link::new_code();
         let device = DeviceKey::generate();
@@ -88,7 +88,7 @@ impl LinkListener {
         if let Some(board) = &cfg.link_board {
             board.lock().expect("board lock").insert(code.clone(), me.clone());
         }
-        let (tx, rx) = watch::channel(LinkState::Waiting);
+        let (tx, rx) = watch::channel(DeviceCodeState::Waiting);
         let shared = Arc::new(Shared {
             core,
             code: code.clone(),
@@ -109,16 +109,16 @@ impl LinkListener {
         self.endpoint.addr()
     }
 
-    pub fn state(&self) -> LinkState {
+    pub fn state(&self) -> DeviceCodeState {
         self.state.borrow().clone()
     }
 
     /// Waits until linking finishes or fails.
-    pub async fn finished(&self) -> LinkState {
+    pub async fn finished(&self) -> DeviceCodeState {
         let mut rx = self.state.clone();
         loop {
             let s = rx.borrow_and_update().clone();
-            if matches!(s, LinkState::Done | LinkState::Failed(_)) {
+            if matches!(s, DeviceCodeState::Done | DeviceCodeState::Failed(_)) {
                 return s;
             }
             if rx.changed().await.is_err() {
@@ -207,7 +207,7 @@ fn answer(shared: &Shared, remote: &str, req: LinkRequest) -> LinkResponse {
                 let mut bad = shared.bad.lock().expect("bad lock");
                 *bad += 1;
                 if *bad >= MAX_BAD_PROOFS {
-                    let _ = shared.state.send(LinkState::Failed("Too many wrong codes. Start again.".into()));
+                    let _ = shared.state.send(DeviceCodeState::Failed("Too many wrong codes. Start again.".into()));
                 }
                 return LinkResponse::Error { message: "That code doesn't match.".into() };
             }
@@ -215,7 +215,7 @@ fn answer(shared: &Shared, remote: &str, req: LinkRequest) -> LinkResponse {
                 return LinkResponse::Error { message: "This code has stopped working.".into() };
             }
             *shared.proven.lock().expect("proven lock") = Some(remote.to_owned());
-            let _ = shared.state.send(LinkState::Receiving);
+            let _ = shared.state.send(DeviceCodeState::Receiving);
             LinkResponse::Device { name: this_device_name() }
         }
         LinkRequest::Account { sealed, key_packages_needed } => {
@@ -224,11 +224,11 @@ fn answer(shared: &Shared, remote: &str, req: LinkRequest) -> LinkResponse {
             }
             match receive(shared, remote, &sealed, key_packages_needed) {
                 Ok(r) => {
-                    let _ = shared.state.send(LinkState::Done);
+                    let _ = shared.state.send(DeviceCodeState::Done);
                     r
                 }
                 Err(e) => {
-                    let _ = shared.state.send(LinkState::Failed(e.to_string()));
+                    let _ = shared.state.send(DeviceCodeState::Failed(e.to_string()));
                     LinkResponse::Error { message: e.to_string() }
                 }
             }
@@ -248,7 +248,7 @@ fn receive(shared: &Shared, remote: &str, sealed: &str, key_packages: u32) -> Re
 impl Net {
     /// On an existing device: finds the new device showing `code` and sends
     /// it the account. Returns the new device's name.
-    pub async fn link_device(&self, code: &str) -> Result<String> {
+    pub async fn add_device(&self, code: &str) -> Result<String> {
         let code = link::normalize(code)
             .ok_or_else(|| Error::Protocol("That doesn't look like a code. It's 8 letters and numbers, like 7KQ2-M9XD.".into()))?;
         let device = self.find_link(&code).await?;

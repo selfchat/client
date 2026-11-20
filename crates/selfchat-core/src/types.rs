@@ -15,6 +15,36 @@ pub struct Profile {
     /// Your profile picture, a `data:image/...` URL.
     #[serde(default)]
     pub avatar: Option<String>,
+    /// "About me": a few lines friends see on your profile.
+    #[serde(default)]
+    pub about: Option<String>,
+    /// Your custom status ("On holiday until Monday"), until it ends.
+    #[serde(default)]
+    pub status: Option<crate::CustomStatus>,
+}
+
+/// A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
+/// friends as selfchat-proto's `dm::CustomStatus`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CustomStatus {
+    pub text: String,
+    pub emoji: Option<String>,
+    /// When it ends (ms since the epoch); None: until you change it.
+    pub until: Option<i64>,
+}
+
+impl From<selfchat_proto::dm::CustomStatus> for CustomStatus {
+    fn from(s: selfchat_proto::dm::CustomStatus) -> Self {
+        Self { text: s.text, emoji: s.emoji, until: s.until }
+    }
+}
+
+impl From<CustomStatus> for selfchat_proto::dm::CustomStatus {
+    fn from(s: CustomStatus) -> Self {
+        Self { text: s.text, emoji: s.emoji, until: s.until }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -54,6 +84,10 @@ pub struct Contact {
     pub color: String,
     /// Their profile picture, a `data:image/...` URL.
     pub avatar: Option<String>,
+    /// Their "About me".
+    pub about: Option<String>,
+    /// Their custom status, while it lasts.
+    pub status: Option<crate::CustomStatus>,
     /// Compare with the friend in person to check the keys are real.
     pub safety_code: String,
     /// Their status, as far as this device has heard.
@@ -139,9 +173,9 @@ pub struct GroupRights {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum MessageStatus {
-    /// In the outbox, or on the friend's personal node.
+    /// In the outbox, or on the friend's mailbox server.
     Waiting,
-    /// Left on the friend's personal node; their device collects it when
+    /// Left on the friend's mailbox server; their device collects it when
     /// it comes online.
     Stored,
     Delivered,
@@ -379,8 +413,9 @@ pub enum Theme {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: Theme,
-    /// "Use this PC as my personal node".
-    pub personal_node: bool,
+    /// The built-in mailbox is on. Saved as `personalNode` before 0.3.
+    #[serde(alias = "personalNode")]
+    pub builtin_mailbox: bool,
     /// "Stay awake while plugged in".
     pub stay_awake: bool,
     /// Auto-download limit for videos and files, in MB.
@@ -398,7 +433,7 @@ pub struct Settings {
     pub sound_sent: bool,
     /// Volume for the app's sounds, 0 to 100.
     pub sound_volume: u8,
-    /// Back up to your personal nodes every day.
+    /// Back up to your mailbox servers every day.
     pub auto_backup: bool,
     /// Closing the window keeps selfchat running in the tray, so messages
     /// and your mailbox keep working.
@@ -495,7 +530,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::Graphite,
-            personal_node: false,
+            builtin_mailbox: false,
             stay_awake: true,
             auto_download_mb: 50,
             photo_max_px: 2560,
@@ -582,11 +617,11 @@ pub struct NetworkStatus {
     pub tailscale: bool,
 }
 
-/// One of your personal nodes.
+/// One of your mailbox servers.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct PersonalNode {
+pub struct Mailbox {
     /// The node's iroh id, base64url.
     pub id: String,
     /// The name you gave it, as it last told us.
@@ -608,7 +643,7 @@ pub struct PersonalNode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct NodeSetup {
+pub struct MailboxSetup {
     /// The setup token, for `SELFCHAT_SETUP`.
     pub token: String,
     /// When it stops working (ms since the epoch).
@@ -621,9 +656,9 @@ pub struct NodeSetup {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct NodeSetupState {
+pub struct MailboxSetupState {
     /// Waiting for a server to connect with this.
-    pub waiting: Option<NodeSetup>,
+    pub waiting: Option<MailboxSetup>,
     /// The server that just connected and paired.
     pub paired: Option<String>,
     /// Why the last try failed.
@@ -634,14 +669,14 @@ pub struct NodeSetupState {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct NodeDetails {
-    pub node: PersonalNode,
+pub struct MailboxDetails {
+    pub node: Mailbox,
     /// The selfchat-server version it runs.
     pub version: Option<String>,
     /// When it started (ms since the epoch); from 0.12.
     pub started_at: Option<i64>,
-    pub connection: Option<NodeConnection>,
-    pub holds: Option<NodeHolds>,
+    pub connection: Option<MailboxConnection>,
+    pub holds: Option<MailboxHolds>,
     /// Why it couldn't be reached just now.
     pub error: Option<String>,
 }
@@ -650,7 +685,7 @@ pub struct NodeDetails {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct NodeConnection {
+pub struct MailboxConnection {
     /// Straight to it (true) or through a relay.
     pub direct: bool,
     /// Round trip, in milliseconds.
@@ -663,8 +698,8 @@ pub struct NodeConnection {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct NodeHolds {
-    pub devices: Vec<NodeDevice>,
+pub struct MailboxHolds {
+    pub devices: Vec<MailboxDevice>,
     pub mail_waiting: u64,
     pub mail_bytes: u64,
     pub files: u64,
@@ -679,7 +714,7 @@ pub struct NodeHolds {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct NodeDevice {
+pub struct MailboxDevice {
     pub id: String,
     /// Its name on your account, or "A device you removed".
     pub name: String,

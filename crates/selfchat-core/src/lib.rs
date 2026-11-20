@@ -45,7 +45,7 @@ use identity::{safety_code, DeviceCert, DeviceKey, Identity, IdentityId, Recover
 use secrets::SecretStore;
 use store::{ContactRow, Store};
 pub use types::*;
-pub use devices::{this_device_name, LinkSetup};
+pub use devices::{this_device_name, AddDeviceSetup};
 pub use files::{BlobWant, MAX_FILE_BYTES};
 
 const DB_FILE: &str = "selfchat.db";
@@ -340,7 +340,10 @@ impl Core {
         let guard = self.lock();
         Ok(match guard.as_ref() {
             Some(s) => AppState {
-                profile: s.store.profile()?,
+                profile: s.store.profile()?.map(|mut p| {
+                    p.status = p.status.filter(status_live);
+                    p
+                }),
                 settings: s.store.settings()?,
             },
             None => AppState {
@@ -362,6 +365,8 @@ impl Core {
             recovery_saved: false,
             created_at: now_ms(),
             avatar: None,
+            about: None,
+            status: None,
         };
         session.store.put_profile(&profile)?;
         session.store.put_settings(&Settings::default())?;
@@ -389,7 +394,7 @@ impl Core {
     }
 
     /// Restores an account from its recovery words and a backup fetched
-    /// from a personal node (see [`net::fetch_backup`]).
+    /// from a mailbox server (see [`net::fetch_backup`]).
     pub fn restore_from_backup_bytes(&self, words: &str, backup: &[u8]) -> Result<Profile> {
         self.ensure_no_account()?;
         let words = RecoveryWords::parse(words)?;
@@ -413,6 +418,8 @@ impl Core {
                     recovery_saved: true,
                     created_at: now_ms(),
                     avatar: None,
+                    about: None,
+                    status: None,
                 })?;
                 session.store.put_settings(&Settings::default())?;
             }
@@ -487,6 +494,50 @@ impl Core {
         Ok(profile)
     }
 
+    /// Sets your "About me" ("" clears it) and tells every chat.
+    pub fn set_about(&self, about: &str) -> Result<Profile> {
+        let about = about.trim();
+        if about.chars().count() > selfchat_proto::dm::MAX_ABOUT_CHARS {
+            return Err(Error::Protocol(format!("Keep it to {} characters or fewer.", selfchat_proto::dm::MAX_ABOUT_CHARS)));
+        }
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.about = (!about.is_empty()).then(|| about.to_owned());
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
+    /// Sets your custom status, or clears it (None), and tells every chat.
+    pub fn set_custom_status(&self, status: Option<crate::CustomStatus>) -> Result<Profile> {
+        let status = match status {
+            Some(mut st) => {
+                st.text = st.text.trim().to_owned();
+                if st.text.chars().count() > selfchat_proto::dm::MAX_STATUS_CHARS {
+                    return Err(Error::Protocol(format!(
+                        "Keep it to {} characters or fewer.",
+                        selfchat_proto::dm::MAX_STATUS_CHARS
+                    )));
+                }
+                st.emoji = st.emoji.filter(|e| !e.trim().is_empty() && e.chars().count() <= 16);
+                status_live(&st).then_some(st)
+            }
+            None => None,
+        };
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.status = status;
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
     pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
         self.with(|s| {
             let before = s.store.settings()?.hold;
@@ -553,6 +604,8 @@ impl Core {
                 devices: Vec::new(),
                 added_at: now,
                 avatar: None,
+                about: None,
+                status: None,
             });
             if let Some(name) = &link.name {
                 row.name = clean_name(name);
@@ -926,7 +979,7 @@ impl Core {
                         },
                         fix: None,
                     }
-                } else if settings.personal_node {
+                } else if settings.builtin_mailbox {
                     CheckItem {
                         id: "node".into(),
                         label: "Mailbox is online".into(),
@@ -953,7 +1006,7 @@ impl Core {
         self.with(|s| backup::write(path, &s.words, &backup::BackupData::collect(&s.store)?))
     }
 
-    /// A backup to keep on your personal nodes, locked with your recovery
+    /// A backup to keep on your mailbox servers, locked with your recovery
     /// words like a backup file.
     pub fn mailbox_backup(&self) -> Result<Vec<u8>> {
         self.with(|s| backup::seal(&s.words, &backup::BackupData::collect(&s.store)?))
@@ -999,8 +1052,15 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         name: c.name,
         color: c.color,
         avatar: c.avatar,
+        about: c.about,
+        status: c.status.filter(status_live),
         added_at: c.added_at,
     }
+}
+
+/// A custom status that hasn't ended.
+pub(crate) fn status_live(st: &crate::CustomStatus) -> bool {
+    st.until.is_none_or(|t| t > now_ms()) && !(st.text.is_empty() && st.emoji.is_none())
 }
 
 #[cfg(test)]

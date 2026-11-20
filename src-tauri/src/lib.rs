@@ -9,7 +9,7 @@ mod tray;
 
 use std::sync::Arc;
 
-use selfchat_core::net::{LinkListener, Net, NetConfig};
+use selfchat_core::net::{DeviceCodeListener, Net, NetConfig};
 use selfchat_core::{secrets::KeyringSecrets, Core, CoreEvent};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
@@ -20,7 +20,7 @@ pub struct NetState(pub Mutex<Option<Arc<Net>>>);
 
 /// On a new device: waiting for another device to send the account.
 #[derive(Default)]
-pub struct LinkSession(pub Mutex<Option<LinkListener>>);
+pub struct LinkSession(pub Mutex<Option<DeviceCodeListener>>);
 
 /// Builds the command list. Also used by `export_bindings` to write the
 /// TypeScript types the UI imports.
@@ -63,28 +63,30 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remove_from_group,
             rename_group,
             network_status,
-            list_personal_nodes,
-            pair_personal_node,
-            remove_personal_node,
-            start_node_setup,
-            cancel_node_setup,
-            node_setup_state,
-            node_details,
-            rename_node,
-            forget_node_device,
+            list_mailboxes,
+            pair_mailbox_server,
+            remove_mailbox,
+            start_mailbox_setup,
+            cancel_mailbox_setup,
+            mailbox_setup_state,
+            mailbox_details,
+            rename_mailbox,
+            forget_mailbox_device,
             set_status,
             set_idle,
             connection_check,
             export_backup,
-            start_link,
-            link_status,
-            cancel_link,
-            link_device,
+            start_device_code,
+            device_code_status,
+            cancel_device_code,
+            add_device,
             list_devices,
             remove_device,
             set_mailbox,
             set_typing,
             set_avatar,
+            set_about,
+            set_custom_status,
             edit_message,
             react,
             pin_message,

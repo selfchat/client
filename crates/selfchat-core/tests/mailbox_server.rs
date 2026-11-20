@@ -1,4 +1,4 @@
-//! Offline delivery through a real personal node: Bob pairs his node,
+//! Offline delivery through a real mailbox server: Bob pairs his node,
 //! goes offline, and Alice still adds him, starts the chat and sends him
 //! messages. When Bob comes back, he collects everything from his node.
 
@@ -33,10 +33,10 @@ fn device(name: &str) -> (Arc<Core>, tempfile::TempDir) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn messages_wait_on_the_personal_node() {
+async fn messages_wait_on_the_mailbox_server() {
     let lookup = MemoryLookup::new();
 
-    // Bob's personal node.
+    // Bob's mailbox server.
     let node_dir = tempfile::tempdir().unwrap();
     let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
     let cfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
@@ -53,8 +53,8 @@ async fn messages_wait_on_the_personal_node() {
 
     // Bob pairs his node.
     let link = PairingLink { v: 1, code: node.new_pairing_code().await.unwrap(), node: Some(node_id.clone()), relay: None, url: None };
-    net_thando.pair_node(&link.encode()).await.unwrap();
-    assert_eq!(bob.personal_nodes().unwrap().len(), 1);
+    net_thando.pair_mailbox_server(&link.encode()).await.unwrap();
+    assert_eq!(bob.mailboxes().unwrap().len(), 1);
     assert_eq!(bob.identity_record().unwrap().nodes, vec![node_id.clone()]);
 
     // Bob goes offline. Alice adds him; Alice's app would learn Bob's
@@ -73,7 +73,7 @@ async fn messages_wait_on_the_personal_node() {
     })
     .await;
     alice.send_message(&chat.id, "see this when you're back").unwrap();
-    eventually("Alice sees Sent to their personal node", 60, || {
+    eventually("Alice sees Sent to their mailbox server", 60, || {
         alice.messages(&chat.id, None, 10).unwrap().last().map(|m| m.status) == Some(MessageStatus::Stored)
     })
     .await;
@@ -153,7 +153,7 @@ async fn backup_on_the_mailbox_restores_a_new_device() {
     let net = Net::start(alice.clone(), NetConfig::local(lookup.clone())).await.unwrap();
     lookup.set_endpoint_info(net.addr());
     let link = PairingLink { v: 1, code: node.new_pairing_code().await.unwrap(), node: Some(node_id.clone()), relay: None, url: None };
-    net.pair_node(&link.encode()).await.unwrap();
+    net.pair_mailbox_server(&link.encode()).await.unwrap();
     let chat = alice.add_friend(&bob.friend_link().unwrap().full).unwrap();
     alice.send_message(&chat.id, "kept in the backup").unwrap();
 
@@ -205,13 +205,13 @@ async fn a_server_started_with_a_setup_token_pairs_and_shows_its_details() {
     let node_id = id_string(&endpoint.id());
     endpoint.start_setup(token).await.unwrap();
 
-    eventually("the laptop pairs with the server", 30, || alice.personal_nodes().unwrap().iter().any(|n| n.id == node_id)).await;
+    eventually("the laptop pairs with the server", 30, || alice.mailboxes().unwrap().iter().any(|n| n.id == node_id)).await;
     eventually("the app hears it paired", 10, || net.setup_state().paired.as_deref() == Some(node_id.as_str())).await;
     assert!(net.setup_state().waiting.is_none(), "the token is used up");
     assert!(node.is_paired().await.unwrap());
 
-    alice.rename_node(&node_id, Some("  Home server ")).unwrap();
-    let details = net.node_details(&node_id).await.unwrap();
+    alice.rename_mailbox(&node_id, Some("  Home server ")).unwrap();
+    let details = net.mailbox_details(&node_id).await.unwrap();
     assert_eq!(details.error, None);
     assert_eq!(details.node.name.as_deref(), Some("Home server"));
     assert!(details.node.features.iter().any(|f| f == "name"));
@@ -223,7 +223,7 @@ async fn a_server_started_with_a_setup_token_pairs_and_shows_its_details() {
     assert!(conn.direct, "localhost is direct");
 
     // A name that's too long never leaves the app.
-    assert!(alice.rename_node(&node_id, Some(&"x".repeat(65))).is_err());
+    assert!(alice.rename_mailbox(&node_id, Some(&"x".repeat(65))).is_err());
     endpoint.shutdown().await;
 }
 
@@ -233,9 +233,9 @@ async fn a_server_started_with_a_setup_token_pairs_and_shows_its_details() {
 /// Removing one on the laptop removes it on the phone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mailbox_servers_follow_you_to_your_other_devices() {
-    use selfchat_core::net::{LinkBoard, LinkListener};
+    use selfchat_core::net::{DeviceCodeBoard, DeviceCodeListener};
     let lookup = MemoryLookup::new();
-    let board = LinkBoard::default();
+    let board = DeviceCodeBoard::default();
     let cfg = || NetConfig { link_board: Some(board.clone()), ..NetConfig::local(lookup.clone()) };
     let start_server = || async {
         let dir = tempfile::tempdir().unwrap();
@@ -252,29 +252,29 @@ async fn mailbox_servers_follow_you_to_your_other_devices() {
     let phone_net = Net::start(phone.clone(), cfg()).await.unwrap();
     lookup.set_endpoint_info(phone_net.addr());
     let (_d1, home_ep, home_link, home) = start_server().await;
-    phone_net.pair_node(&home_link).await.unwrap();
+    phone_net.pair_mailbox_server(&home_link).await.unwrap();
 
     // Alice links her laptop: it starts with the home server.
     let laptop_dir = tempfile::tempdir().unwrap();
     let laptop = Arc::new(Core::open(laptop_dir.path(), Box::<MemorySecrets>::default()).unwrap());
-    let listener = LinkListener::start(laptop.clone(), cfg()).await.unwrap();
+    let listener = DeviceCodeListener::start(laptop.clone(), cfg()).await.unwrap();
     lookup.set_endpoint_info(listener.addr());
-    phone_net.link_device(&listener.code).await.unwrap();
+    phone_net.add_device(&listener.code).await.unwrap();
     listener.finished().await;
     listener.stop().await;
-    let ids = |c: &Core| c.personal_nodes().unwrap().into_iter().map(|n| n.id).collect::<Vec<_>>();
+    let ids = |c: &Core| c.mailboxes().unwrap().into_iter().map(|n| n.id).collect::<Vec<_>>();
     assert_eq!(ids(&laptop), vec![home.clone()]);
     let laptop_net = Net::start(laptop.clone(), cfg()).await.unwrap();
     lookup.set_endpoint_info(laptop_net.addr());
 
     // A second server, paired on the phone after linking, reaches the laptop.
     let (_d2, attic_ep, attic_link, attic) = start_server().await;
-    phone_net.pair_node(&attic_link).await.unwrap();
+    phone_net.pair_mailbox_server(&attic_link).await.unwrap();
     phone_net.wake();
     eventually("the laptop gets the attic server", 30, || ids(&laptop).contains(&attic)).await;
     // It accepts the laptop without pairing again.
     eventually("the attic server answers the laptop", 30, || {
-        laptop.personal_nodes().unwrap().iter().any(|n| n.id == attic && n.online)
+        laptop.mailboxes().unwrap().iter().any(|n| n.id == attic && n.online)
     })
     .await;
     // Both devices publish the same list.
