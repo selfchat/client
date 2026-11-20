@@ -42,6 +42,10 @@ sudo apt-get install -y build-essential pkg-config libssl-dev libdbus-1-dev git 
 - `pkg-config`, `libssl-dev`: SQLCipher uses the system's OpenSSL on Linux.
 - `libdbus-1-dev`: the OS key store (Secret Service) on Linux.
 
+The jobs can install these themselves (the runner user has sudo), but do
+it once by hand anyway, and reboot after kernel updates: a pending kernel
+upgrade makes apt ask a question, which the jobs now skip.
+
 The Tauri desktop shell isn't built on Linux in CI, so WebKitGTK isn't
 needed.
 

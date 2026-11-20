@@ -78,9 +78,13 @@ jobs:
       # On a self-hosted machine these are installed once by hand (see
       # .github/RUNNER.md); on GitHub's runners, here.
       - name: System libraries
+        env:
+          # Never stop for a question (such as a pending kernel upgrade).
+          DEBIAN_FRONTEND: noninteractive
+          NEEDRESTART_MODE: l
         run: |
           if ! pkg-config --exists dbus-1 openssl 2>/dev/null; then
-            sudo apt-get update && sudo apt-get install -y libdbus-1-dev libssl-dev pkg-config
+            sudo -E apt-get update && sudo -E apt-get install -y libdbus-1-dev libssl-dev pkg-config
           fi
       # Includes two and three devices messaging over real iroh connections
       # on localhost, with MLS end to end.
