@@ -19,7 +19,7 @@ use crate::{now_ms, Error, MailboxConnection, MailboxDetails, MailboxDevice, Mai
 
 /// The selfchat-server release this app is built against (the selfchat-proto
 /// version it pins), for the installer's download link. Bump it with the pin.
-pub const SERVER_RELEASE: &str = "0.13.0";
+pub const SERVER_RELEASE: &str = "0.15.0";
 
 /// How a setup is going, for the app to show.
 #[derive(Debug, Default)]
@@ -197,5 +197,23 @@ impl Net {
             _ => None,
         };
         Some(MailboxConnection { direct: path.is_ip(), rtt_ms: u32::try_from(path.rtt().as_millis()).ok(), via })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The installer link names the server release this app is built
+    /// against: it must move with the selfchat-proto pin, or the link
+    /// points at a release that doesn't exist.
+    #[test]
+    fn server_release_matches_the_pinned_protocol() {
+        let lock = include_str!("../../../../Cargo.lock");
+        let pinned = lock
+            .split("[[package]]")
+            .find(|p| p.contains("name = \"selfchat-proto\""))
+            .and_then(|p| p.lines().find_map(|l| l.strip_prefix("version = \"")))
+            .map(|v| v.trim_end_matches('"'))
+            .expect("selfchat-proto in Cargo.lock");
+        assert_eq!(super::SERVER_RELEASE, pinned, "bump SERVER_RELEASE with the selfchat-proto pin");
     }
 }
