@@ -155,6 +155,16 @@ export const tauriApi: CoreApi = {
   listPersonalNodes: () => un(commands.listPersonalNodes()),
   pairPersonalNode: (link) => un(commands.pairPersonalNode(link)),
   removePersonalNode: (id) => un(commands.removePersonalNode(id)),
+  startNodeSetup: () => un(commands.startNodeSetup()),
+  cancelNodeSetup: async () => {
+    await un(commands.cancelNodeSetup());
+  },
+  nodeSetupState: () => un(commands.nodeSetupState()),
+  nodeDetails: (id) => un(commands.nodeDetails(id)),
+  renameNode: (id, name) => un(commands.renameNode(id, name)),
+  forgetNodeDevice: async (node, device) => {
+    await un(commands.forgetNodeDevice(node, device));
+  },
   setStatus: (status, until) => un(commands.setStatus(status, until)),
   systemIdleSeconds: () => commands.systemIdleSeconds(),
   screenLocked: () => commands.screenLocked(),

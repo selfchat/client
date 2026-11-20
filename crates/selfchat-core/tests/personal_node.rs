@@ -179,3 +179,50 @@ async fn backup_on_the_mailbox_restores_a_new_device() {
     net.shutdown().await;
     endpoint.shutdown().await;
 }
+
+/// Alice pastes the setup command on her server: it starts with the token,
+/// checks in with her laptop, and her laptop pairs with it. Then she names
+/// it and opens its details.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_started_with_a_setup_token_pairs_and_shows_its_details() {
+    let lookup = MemoryLookup::new();
+    let (alice, _a) = device("Alice");
+    let net = Net::start(alice.clone(), NetConfig::local(lookup.clone())).await.unwrap();
+    lookup.set_endpoint_info(net.addr());
+
+    let setup = net.start_setup().unwrap();
+    assert_eq!(net.start_setup().unwrap().token, setup.token, "the same token until it's used");
+    let token = selfchat_proto::setup::SetupToken::decode(&setup.token).unwrap();
+
+    // Her server, started with the token, finds her laptop on localhost.
+    let node_dir = tempfile::tempdir().unwrap();
+    let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
+    let cfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
+    let mut endpoint = NodeEndpoint::start(node.clone(), cfg).await.unwrap();
+    let laptop = MemoryLookup::new();
+    laptop.add_endpoint_info(net.addr());
+    endpoint.endpoint().address_lookup().unwrap().add(laptop);
+    let node_id = id_string(&endpoint.id());
+    endpoint.start_setup(token).await.unwrap();
+
+    eventually("the laptop pairs with the server", 30, || alice.personal_nodes().unwrap().iter().any(|n| n.id == node_id)).await;
+    eventually("the app hears it paired", 10, || net.setup_state().paired.as_deref() == Some(node_id.as_str())).await;
+    assert!(net.setup_state().waiting.is_none(), "the token is used up");
+    assert!(node.is_paired().await.unwrap());
+
+    alice.rename_node(&node_id, Some("  Home server ")).unwrap();
+    let details = net.node_details(&node_id).await.unwrap();
+    assert_eq!(details.error, None);
+    assert_eq!(details.node.name.as_deref(), Some("Home server"));
+    assert!(details.node.features.iter().any(|f| f == "name"));
+    assert!(details.version.is_some());
+    assert!(details.started_at.is_some());
+    let holds = details.holds.unwrap();
+    assert!(holds.devices.iter().any(|d| d.this_device), "{holds:?}");
+    let conn = details.connection.expect("connected");
+    assert!(conn.direct, "localhost is direct");
+
+    // A name that's too long never leaves the app.
+    assert!(alice.rename_node(&node_id, Some(&"x".repeat(65))).is_err());
+    endpoint.shutdown().await;
+}

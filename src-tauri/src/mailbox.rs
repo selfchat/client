@@ -91,5 +91,7 @@ async fn start(
         let link = PairingLink { v: 1, code, node: Some(id.clone()), relay, url: None };
         net.pair_node(&link.encode()).await.map_err(|e| e.to_string())?;
     }
+    // Shown as "This device" when choosing where friends' mail is held.
+    core.set_builtin_node(&id).map_err(|e| e.to_string())?;
     Ok((id, endpoint))
 }

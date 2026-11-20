@@ -21,6 +21,11 @@ use crate::{
     Session, MAX_MESSAGE_CHARS, MAX_TITLE_CHARS,
 };
 
+/// Meta keys: which node is this device's built-in mailbox, and the server
+/// setup token waiting to be used.
+const BUILTIN_NODE: &str = "builtin_node";
+const SETUP_TOKEN: &str = "setup_token";
+
 /// Held messages that never become readable are dropped after a week.
 const HOLD_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Longest wait between delivery attempts to an offline device.
@@ -363,12 +368,16 @@ impl Core {
     pub fn personal_nodes(&self) -> Result<Vec<crate::PersonalNode>> {
         let now = now_ms();
         self.with(|s| {
+            let builtin = s.store.meta(BUILTIN_NODE)?;
             Ok(s.store
                 .nodes()?
                 .into_iter()
                 .map(|n| crate::PersonalNode {
                     online: n.last_seen.is_some_and(|t| now - t < 2 * 60 * 1000),
+                    builtin: builtin.as_deref() == Some(n.id.as_str()),
                     id: n.id,
+                    name: n.name,
+                    features: n.features,
                     added_at: n.added_at,
                     last_seen: n.last_seen,
                 })
@@ -388,10 +397,72 @@ impl Core {
     }
 
     pub fn remove_node(&self, id: &str) -> Result<()> {
-        self.with(|s| s.store.remove_node(id))?;
+        self.with(|s| {
+            s.store.remove_node(id)?;
+            if s.store.meta(BUILTIN_NODE)?.as_deref() == Some(id) {
+                s.store.delete_meta(BUILTIN_NODE)?;
+            }
+            Ok(())
+        })?;
         self.emit(CoreEvent::Network);
         self.wake();
         Ok(())
+    }
+
+    /// Marks a node as this device's built-in mailbox ("This device").
+    pub fn set_builtin_node(&self, id: &str) -> Result<()> {
+        self.with(|s| s.store.set_meta(BUILTIN_NODE, id))?;
+        self.emit(CoreEvent::Network);
+        Ok(())
+    }
+
+    /// Names one of your mailboxes, or clears its name. The name is kept on
+    /// the mailbox, so all your devices see it.
+    pub fn rename_node(&self, id: &str, name: Option<&str>) -> Result<()> {
+        let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
+        if name.as_ref().is_some_and(|n| n.chars().count() > selfchat_proto::mailbox::MAX_NAME_CHARS) {
+            return Err(Error::Protocol(format!(
+                "Keep the name to {} characters or fewer.",
+                selfchat_proto::mailbox::MAX_NAME_CHARS
+            )));
+        }
+        self.with(|s| {
+            s.store.nodes()?.iter().find(|n| n.id == id).ok_or(Error::Protocol("That mailbox is gone.".into()))?;
+            s.store.set_node_info(id, name.as_deref(), None)?;
+            s.store.queue_command(id, &selfchat_proto::mailbox::OwnerCommand::SetName { name: name.clone() })
+        })?;
+        self.emit(CoreEvent::Network);
+        self.wake();
+        Ok(())
+    }
+
+    /// Tells a mailbox to forget one of your devices: it can't collect mail
+    /// or backups there any more.
+    pub fn forget_node_device(&self, node: &str, device: &str) -> Result<()> {
+        self.with(|s| s.store.queue_command(node, &selfchat_proto::mailbox::OwnerCommand::Unpair { device: device.to_owned() }))?;
+        self.wake();
+        Ok(())
+    }
+
+    /// What a mailbox said about itself.
+    pub fn set_node_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
+        self.with(|s| s.store.set_node_info(id, name, features))
+    }
+
+    /// The server setup waiting for a server to connect, if any (still valid).
+    pub fn pending_setup(&self) -> Result<Option<selfchat_proto::setup::SetupToken>> {
+        self.with(|s| {
+            let token = s.store.meta(SETUP_TOKEN)?.and_then(|t| selfchat_proto::setup::SetupToken::decode(&t).ok());
+            Ok(token.filter(|t| t.expires > now_ms()))
+        })
+    }
+
+    /// Keeps (or drops) the server setup token until a server uses it.
+    pub fn set_pending_setup(&self, token: Option<&selfchat_proto::setup::SetupToken>) -> Result<()> {
+        self.with(|s| match token {
+            Some(t) => s.store.set_meta(SETUP_TOKEN, &t.encode()),
+            None => s.store.delete_meta(SETUP_TOKEN),
+        })
     }
 
     pub(crate) fn node_seen(&self, id: &str) {

@@ -5,11 +5,11 @@
  */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Inbox } from "lucide-react";
+import { ArrowUp, ChevronDown, Inbox, Monitor, Server } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Switch, collapse, spring } from "@selfchat/ui";
-import { api, errorMessage, type Contact, type HoldSettings, type Settings } from "../core/api";
-import { qk, useAppState, useContacts } from "../core/queries";
+import { Avatar, Button, Switch, cn, collapse, spring } from "@selfchat/ui";
+import { api, errorMessage, type Contact, type HoldSettings, type PersonalNode, type Settings } from "../core/api";
+import { qk, useAppState, useContacts, usePersonalNodes } from "../core/queries";
 import { formatSize } from "../lib/images";
 
 export const offersKey = ["mailbox-offers"] as const;
@@ -61,6 +61,13 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
           </div>
           <Switch label="Hold messages for my friends" checked={hold.on} disabled={!hasMailbox || setHold.isPending} onCheckedChange={(on) => set({ on })} />
         </div>
+        <AnimatePresence initial={false}>
+          {hold.on && (
+            <motion.div key="where" {...collapse} className="overflow-hidden">
+              <WhereToHold hold={hold} onChange={(mailboxes) => set({ mailboxes })} />
+            </motion.div>
+          )}
+        </AnimatePresence>
         {hold.on && (
           <button
             type="button"
@@ -182,6 +189,74 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
       </p>
     </div>
   );
+}
+
+/**
+ * Which of your mailboxes hold friends' messages, ticked, in the order
+ * friends try them: when one is full or off, they try the next.
+ */
+function WhereToHold({ hold, onChange }: { hold: HoldSettings; onChange: (mailboxes: string[] | null) => void }) {
+  const nodes = usePersonalNodes().data ?? [];
+  if (nodes.length === 0) return null;
+  const all = nodes.map((n) => n.id);
+  // Ticked ones in your order (all of them when you haven't chosen), then the rest.
+  const ticked = hold.mailboxes ? hold.mailboxes.filter((id) => all.includes(id)) : all;
+  const ordered = [...ticked, ...all.filter((id) => !ticked.includes(id))].map((id) => nodes.find((n) => n.id === id)!);
+  const save = (next: string[]) => onChange(next.length === all.length && next.every((id, i) => id === all[i]) ? null : next);
+  return (
+    <div className="border-t border-line py-3">
+      <div className="text-[13px] font-medium">Where to hold them</div>
+      <div className="mb-2 text-[12.5px] text-faint">
+        {ticked.length > 1 ? "Friends try them in this order: if one is full or off, the next." : "Tick each mailbox that should hold friends' messages."}
+      </div>
+      <div className="flex flex-col gap-1">
+        {ordered.map((n) => {
+          const i = ticked.indexOf(n.id);
+          const on = i >= 0;
+          const last = on && ticked.length === 1;
+          return (
+            <motion.label
+              layout="position"
+              transition={spring.smooth}
+              key={n.id}
+              className={cn("flex items-center gap-3 rounded-lg px-2 py-1.5 text-[13px]", on ? "bg-surface-2" : "text-muted")}
+            >
+              <input
+                type="checkbox"
+                className="size-4 accent-[var(--color-volt)]"
+                checked={on}
+                disabled={last}
+                title={last ? "At least one mailbox holds friends' messages while this is on." : undefined}
+                onChange={() => save(on ? ticked.filter((id) => id !== n.id) : [...ticked, n.id])}
+              />
+              {n.builtin ? <Monitor className="size-4 text-faint" /> : <Server className="size-4 text-faint" />}
+              <span className="min-w-0 flex-1 truncate">{holdName(n)}</span>
+              {on && ticked.length > 1 && <span className="text-[12px] text-faint tabular-nums">{i + 1}</span>}
+              {on && i > 0 && (
+                <button
+                  type="button"
+                  aria-label={`Move ${holdName(n)} up`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    const next = [...ticked];
+                    [next[i - 1], next[i]] = [next[i]!, next[i - 1]!];
+                    save(next);
+                  }}
+                  className="rounded p-0.5 text-faint hover:bg-hover hover:text-fg"
+                >
+                  <ArrowUp className="size-3.5" />
+                </button>
+              )}
+            </motion.label>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function holdName(n: PersonalNode) {
+  return n.builtin ? "This device" : n.name || `${n.id.slice(0, 12)}…`;
 }
 
 /** Friends page: friends offering to hold your messages. */

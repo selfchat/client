@@ -432,11 +432,33 @@ pub struct HoldSettings {
     pub keep_days: Option<u32>,
     /// When full: delete the oldest mail (true) or refuse new mail.
     pub delete_oldest: bool,
+    /// Which of your mailboxes hold friends' mail, in the order friends
+    /// should try them (mailbox ids). None: all of them.
+    pub mailboxes: Option<Vec<String>>,
+}
+
+impl HoldSettings {
+    /// The mailboxes, out of `all`, that hold friends' mail, in order.
+    pub fn holding_on<'a>(&self, all: &'a [String]) -> Vec<&'a String> {
+        match &self.mailboxes {
+            None => all.iter().collect(),
+            Some(list) => list.iter().filter_map(|id| all.iter().find(|a| *a == id)).collect(),
+        }
+    }
 }
 
 impl Default for HoldSettings {
     fn default() -> Self {
-        Self { on: false, everyone: true, chosen: Vec::new(), per_person_mb: Some(1024), total_mb: Some(10 * 1024), keep_days: Some(30), delete_oldest: false }
+        Self {
+            on: false,
+            everyone: true,
+            chosen: Vec::new(),
+            per_person_mb: Some(1024),
+            total_mb: Some(10 * 1024),
+            keep_days: Some(30),
+            delete_oldest: false,
+            mailboxes: None,
+        }
     }
 }
 
@@ -567,11 +589,103 @@ pub struct NetworkStatus {
 pub struct PersonalNode {
     /// The node's iroh id, base64url.
     pub id: String,
+    /// The name you gave it, as it last told us.
+    pub name: Option<String>,
+    /// The built-in mailbox on this device.
+    pub builtin: bool,
+    /// What it can do (`"name"`, `"setup"`, …), once known.
+    pub features: Vec<String>,
     pub added_at: i64,
     /// When this device last reached it, if ever.
     pub last_seen: Option<i64>,
     /// Reached in the last few minutes.
     pub online: bool,
+}
+
+/// Setting up a server with a command to paste: what to put in it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NodeSetup {
+    /// The setup token, for `SELFCHAT_SETUP`.
+    pub token: String,
+    /// When it stops working (ms since the epoch).
+    pub expires: i64,
+    /// The selfchat-server release this app speaks, for the installer's URL.
+    pub server_version: String,
+}
+
+/// How setting up a server is going.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NodeSetupState {
+    /// Waiting for a server to connect with this.
+    pub waiting: Option<NodeSetup>,
+    /// The server that just connected and paired.
+    pub paired: Option<String>,
+    /// Why the last try failed.
+    pub error: Option<String>,
+}
+
+/// Everything the details page shows about one of your mailboxes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NodeDetails {
+    pub node: PersonalNode,
+    /// The selfchat-server version it runs.
+    pub version: Option<String>,
+    /// When it started (ms since the epoch); from 0.12.
+    pub started_at: Option<i64>,
+    pub connection: Option<NodeConnection>,
+    pub holds: Option<NodeHolds>,
+    /// Why it couldn't be reached just now.
+    pub error: Option<String>,
+}
+
+/// How this device reaches a mailbox right now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NodeConnection {
+    /// Straight to it (true) or through a relay.
+    pub direct: bool,
+    /// Round trip, in milliseconds.
+    pub rtt_ms: Option<u32>,
+    /// The address or relay used.
+    pub via: Option<String>,
+}
+
+/// What a mailbox holds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NodeHolds {
+    pub devices: Vec<NodeDevice>,
+    pub mail_waiting: u64,
+    pub mail_bytes: u64,
+    pub files: u64,
+    pub file_bytes: u64,
+    pub backups: u64,
+    pub backup_bytes: u64,
+    pub disk_used: u64,
+    pub disk_free: Option<u64>,
+}
+
+/// One of your devices, as a mailbox knows it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NodeDevice {
+    pub id: String,
+    /// Its name on your account, or "A device you removed".
+    pub name: String,
+    pub this_device: bool,
+    /// Last time it contacted the mailbox (ms since the epoch).
+    pub last_seen: i64,
+    /// Messages waiting for it.
+    pub waiting: u64,
 }
 
 /// One of the devices on your account.

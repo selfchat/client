@@ -258,10 +258,7 @@ pub async fn list_personal_nodes(core: CoreState<'_>) -> R<Vec<PersonalNode>> {
 #[tauri::command]
 #[specta::specta]
 pub async fn pair_personal_node(app: AppHandle, link: String) -> R<Vec<PersonalNode>> {
-    ensure_network(&app).await;
-    let net = app.state::<NetState>().0.lock().await.clone();
-    let net = net.ok_or_else(|| CommandError { message: "Networking hasn't started yet. Try again in a moment.".into() })?;
-    net.pair_node(&link).await?;
+    running_net(&app).await?.pair_node(&link).await?;
     let core = app.state::<Arc<Core>>();
     Ok(core.personal_nodes()?)
 }
@@ -271,6 +268,58 @@ pub async fn pair_personal_node(app: AppHandle, link: String) -> R<Vec<PersonalN
 pub async fn remove_personal_node(core: CoreState<'_>, id: String) -> R<Vec<PersonalNode>> {
     core.remove_node(&id)?;
     Ok(core.personal_nodes()?)
+}
+
+/// Networking, started if it wasn't.
+async fn running_net(app: &AppHandle) -> Result<Arc<selfchat_core::net::Net>, CommandError> {
+    ensure_network(app).await;
+    let net = app.state::<NetState>().0.lock().await.clone();
+    net.ok_or_else(|| CommandError { message: "Networking hasn't started yet. Try again in a moment.".into() })
+}
+
+/// Starts setting up a server with a command to paste: the token to put in
+/// it. The same token until a server uses it or it's cancelled.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_node_setup(app: AppHandle) -> R<selfchat_core::NodeSetup> {
+    Ok(running_net(&app).await?.start_setup()?)
+}
+
+/// Stops waiting for a server to set up.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_node_setup(app: AppHandle) -> R<()> {
+    Ok(running_net(&app).await?.cancel_setup()?)
+}
+
+/// How setting up a server is going.
+#[tauri::command]
+#[specta::specta]
+pub async fn node_setup_state(app: AppHandle) -> R<selfchat_core::NodeSetupState> {
+    let net = app.state::<NetState>().0.lock().await.clone();
+    Ok(net.map(|n| n.setup_state()).unwrap_or_default())
+}
+
+/// One of your mailboxes: what it is, how it's reached and what it holds.
+#[tauri::command]
+#[specta::specta]
+pub async fn node_details(app: AppHandle, id: String) -> R<selfchat_core::NodeDetails> {
+    Ok(running_net(&app).await?.node_details(&id).await?)
+}
+
+/// Names one of your mailboxes (or clears the name with null).
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_node(core: CoreState<'_>, id: String, name: Option<String>) -> R<Vec<PersonalNode>> {
+    core.rename_node(&id, name.as_deref())?;
+    Ok(core.personal_nodes()?)
+}
+
+/// Tells one of your mailboxes to forget one of your devices.
+#[tauri::command]
+#[specta::specta]
+pub async fn forget_node_device(core: CoreState<'_>, node: String, device: String) -> R<()> {
+    Ok(core.forget_node_device(&node, &device)?)
 }
 
 /// Sets your status, optionally until a time (milliseconds since the epoch).
