@@ -1,5 +1,10 @@
 name: CI
 
+# Linux jobs run on the machine the CI_RUNNER repository variable names (a
+# JSON label or list, e.g. ["self-hosted","ARM64"]), or on GitHub's
+# runners when it isn't set: delete the variable to move them back without
+# a commit. Windows jobs stay on GitHub's runners. See .github/RUNNER.md.
+
 # Kept cheap, since Actions minutes are limited while the repository is
 # private (Windows counts double):
 # - docs-only changes don't run it;
@@ -26,7 +31,7 @@ jobs:
   # changes to the app itself.
   changes:
     name: What changed
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     outputs:
       app: ${{ steps.diff.outputs.app }}
     steps:
@@ -49,28 +54,41 @@ jobs:
 
   core:
     name: Rust tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    env:
+      # selfchat-proto comes from the private selfchat/server over SSH. Set
+      # for this job only (not git config --global), so it doesn't stay on
+      # a shared self-hosted machine.
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.git@github.com:selfchat/server.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/selfchat/server
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Read access to selfchat/server (selfchat-proto)
         uses: webfactory/ssh-agent@a6f90b1f127823b31d4d4a8d96047790581349bd # v0.9.1
         with:
           ssh-private-key: ${{ secrets.SERVER_DEPLOY_KEY }}
-      - run: git config --global url."git@github.com:selfchat/server".insteadOf "https://github.com/selfchat/server"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libssl-dev pkg-config
+      # On a self-hosted machine these are installed once by hand (see
+      # .github/RUNNER.md); on GitHub's runners, here.
+      - name: System libraries
+        run: |
+          if ! pkg-config --exists dbus-1 openssl 2>/dev/null; then
+            sudo apt-get update && sudo apt-get install -y libdbus-1-dev libssl-dev pkg-config
+          fi
       # Includes two and three devices messaging over real iroh connections
       # on localhost, with MLS end to end.
       - run: cargo test -p selfchat-core --locked
 
   ui:
     name: UI typecheck and build
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
