@@ -168,8 +168,12 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
   );
 }
 
-/** Your friend code, big and easy to read out, with your link as a fallback. */
-function MyCode() {
+/**
+ * Your friend code, big and easy to read out, with your link and QR code as
+ * a fallback. The one place they're shown: the Add a friend dialog and
+ * Settings › Profile both use it.
+ */
+export function MyCode() {
   const link = useFriendLink();
   const [code, setCode] = useState<FriendCode | null>(null);
   const [error, setError] = useState<string | null>(null);

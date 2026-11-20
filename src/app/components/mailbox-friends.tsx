@@ -8,9 +8,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, ChevronDown, Inbox, Monitor, Server } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Switch, cn, collapse, spring } from "@selfchat/ui";
-import { api, errorMessage, type Contact, type HoldSettings, type Mailbox, type Settings } from "../core/api";
+import { api, errorMessage, type Contact, type HoldSettings, type Settings } from "../core/api";
 import { qk, useAppState, useContacts, useMailboxes } from "../core/queries";
 import { formatSize } from "../lib/images";
+import { isBuiltIn, mailboxName } from "../lib/mailboxes";
 
 export const offersKey = ["mailbox-offers"] as const;
 
@@ -229,13 +230,13 @@ function WhereToHold({ hold, onChange }: { hold: HoldSettings; onChange: (mailbo
                 title={last ? "At least one mailbox holds friends' messages while this is on." : undefined}
                 onChange={() => save(on ? ticked.filter((id) => id !== n.id) : [...ticked, n.id])}
               />
-              {n.builtin || n.builtinOn ? <Monitor className="size-4 text-faint" /> : <Server className="size-4 text-faint" />}
-              <span className="min-w-0 flex-1 truncate">{holdName(n)}</span>
+              {isBuiltIn(n) ? <Monitor className="size-4 text-faint" /> : <Server className="size-4 text-faint" />}
+              <span className="min-w-0 flex-1 truncate">{mailboxName(n)}</span>
               {on && ticked.length > 1 && <span className="text-[12px] text-faint tabular-nums">{i + 1}</span>}
               {on && i > 0 && (
                 <button
                   type="button"
-                  aria-label={`Move ${holdName(n)} up`}
+                  aria-label={`Move ${mailboxName(n)} up`}
                   onClick={(e) => {
                     e.preventDefault();
                     const next = [...ticked];
@@ -253,13 +254,6 @@ function WhereToHold({ hold, onChange }: { hold: HoldSettings; onChange: (mailbo
       </div>
     </div>
   );
-}
-
-function holdName(n: Mailbox) {
-  if (n.builtin) return "This device";
-  if (n.name) return n.name;
-  if (n.builtinOn) return `Built-in mailbox on ${n.builtinOn}`;
-  return `${n.id.slice(0, 12)}…`;
 }
 
 /** Friends page: friends offering to hold your messages. */

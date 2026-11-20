@@ -10,7 +10,6 @@ import {
   Camera,
   Check,
   ChevronRight,
-  Copy,
   Download,
   HardDrive,
   Inbox,
@@ -36,14 +35,13 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Button, Field, Input, Pane, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { api, errorMessage, type CheckState, type CustomStatus, type Mailbox, type Settings, type Theme } from "../../core/api";
+import { api, errorMessage, type CheckState, type CustomStatus, type Settings, type Theme } from "../../core/api";
 import {
   qk,
   useAppState,
   useBlocked,
   useConnectionCheck,
   useDevices,
-  useFriendLink,
   useAddDevice,
   useNetworkStatus,
   useMailboxes,
@@ -63,7 +61,9 @@ import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
 import { CustomStatusDialog, statusText } from "../../components/custom-status";
-import { QRCodeSVG } from "qrcode.react";
+import { MyCode } from "../../components/dialogs";
+import { InlineEdit } from "../../components/inline-edit";
+import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -512,42 +512,12 @@ function AboutMe({ about }: { about: string | null }) {
   );
 }
 
-/** Your friend link, to copy or show as a QR code. */
+/** Your friend code, link and QR code: the same as in the Add a friend dialog. */
 function ShareProfile() {
-  const link = useFriendLink().data;
-  const open = useUi((s) => s.open);
-  const [copied, setCopied] = useState(false);
-  if (!link) return null;
   return (
     <div>
       <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Share your profile</h4>
-      <div className="flex items-center gap-5 rounded-2xl border border-line bg-surface p-4">
-        <div className="shrink-0 rounded-xl bg-white p-2">
-          <QRCodeSVG value={link.full} size={104} level="M" bgColor="#ffffff" fgColor="#141514" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">Your friend link</div>
-          <p className="mt-0.5 text-[13px] text-faint">Anyone with it can send you a friend request. Scan the code with a phone, or copy the link.</p>
-          <code data-selectable className="mt-2 block truncate font-mono text-[12.5px] text-muted">
-            {link.short}
-          </code>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              onClick={async () => {
-                await navigator.clipboard.writeText(link.full);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              }}
-            >
-              {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy link"}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => open("addFriend")}>
-              Use a friend code instead
-            </Button>
-          </div>
-        </div>
-      </div>
+      <MyCode />
     </div>
   );
 }
@@ -571,59 +541,17 @@ function ProfileStatus({ status }: { status: CustomStatus | null }) {
   );
 }
 
-/** Your username, with a pencil to change it in place. Enter saves, Escape cancels. */
+/** Your username, with a pencil to change it in place. */
 function UsernameEditor({ name, color }: { name: string; color: string }) {
   const update = useUpdateProfile();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(name);
-  const save = () => {
-    const next = draft.trim();
-    if (next && next !== name) update.mutate({ name: next, color });
-    setEditing(false);
-  };
-
-  if (editing)
-    return (
-      <form
-        className="flex items-center gap-1.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save();
-        }}
-      >
-        <Input
-          autoFocus
-          aria-label="Username"
-          maxLength={64}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
-          onFocus={(e) => e.target.select()}
-          className="-my-1 h-9 max-w-[280px] font-display text-lg font-semibold"
-        />
-        <Button size="icon" variant="primary" type="submit" aria-label="Save username" disabled={!draft.trim()}>
-          <Check />
-        </Button>
-        <Button size="icon" variant="ghost" type="button" aria-label="Cancel" onClick={() => setEditing(false)}>
-          <X />
-        </Button>
-      </form>
-    );
-
   return (
-    <button
-      type="button"
-      onClick={() => {
-        setDraft(name);
-        setEditing(true);
-      }}
-      className="group flex max-w-full items-center gap-2 rounded-lg text-left"
-      aria-label={`Username: ${name}. Change it`}
-      data-tooltip="Change your username"
-    >
-      <span className="truncate font-display text-xl font-semibold tracking-tight">{name}</span>
-      <Pencil className="size-4 shrink-0 text-faint group-hover:text-fg" />
-    </button>
+    <InlineEdit
+      value={name}
+      label="username"
+      className="text-xl"
+      error={update.error ? errorMessage(update.error) : undefined}
+      onSave={(next) => update.mutateAsync({ name: next, color })}
+    />
   );
 }
 
@@ -809,14 +737,6 @@ function TailscaleNote() {
   );
 }
 
-/** A mailbox's name: "This device" for the built-in one here, the name you gave it, another device's built-in one, or its short id. */
-function mailboxName(n: Mailbox) {
-  if (n.builtin) return "This device";
-  if (n.name) return n.name;
-  if (n.builtinOn) return `Built-in mailbox on ${n.builtinOn}`;
-  return `${n.id.slice(0, 12)}…`;
-}
-
 function MailboxSection() {
   const [s] = useSetting();
   const nodes = useMailboxes().data ?? [];
@@ -852,7 +772,7 @@ function MailboxSection() {
                 className="flex w-full items-center gap-3 border-b border-line px-4 py-3.5 text-left last:border-b-0 hover:bg-hover"
               >
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
-                  {n.builtin || n.builtinOn ? <Monitor className="size-4" /> : <Server className="size-4" />}
+                  {isBuiltIn(n) ? <Monitor className="size-4" /> : <Server className="size-4" />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2 font-medium">
@@ -1087,62 +1007,22 @@ function MailboxDetailsSection({ id }: { id: string }) {
 /** A mailbox's name, with a pencil to change it. Every device of yours sees it. */
 function MailboxNameEditor({ id, name, canName }: { id: string; name: string | null; canName: boolean }) {
   const qc = useQueryClient();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(name ?? "");
   const rename = useMutation({
-    mutationFn: (next: string | null) => api.renameMailbox(id, next),
-    onSuccess: (nodes) => {
-      qc.setQueryData(["mailbox-servers"], nodes);
-      setEditing(false);
-    },
+    mutationFn: (next: string) => api.renameMailbox(id, next || null),
+    onSuccess: (mailboxes) => qc.setQueryData(["mailboxes"], mailboxes),
   });
-  if (editing)
-    return (
-      <form
-        className="flex flex-col gap-1"
-        onSubmit={(e) => {
-          e.preventDefault();
-          rename.mutate(draft.trim() || null);
-        }}
-      >
-        <div className="flex items-center gap-1.5">
-          <Input
-            autoFocus
-            aria-label="Mailbox name"
-            maxLength={64}
-            placeholder="Home server"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
-            onFocus={(e) => e.target.select()}
-            className="-my-1 h-9 max-w-[320px] font-display text-lg font-semibold"
-          />
-          <Button size="icon" variant="primary" type="submit" aria-label="Save name" disabled={rename.isPending}>
-            <Check />
-          </Button>
-          <Button size="icon" variant="ghost" type="button" aria-label="Cancel" onClick={() => setEditing(false)}>
-            <X />
-          </Button>
-        </div>
-        {rename.error && <span className="text-[13px] text-danger">{errorMessage(rename.error)}</span>}
-      </form>
-    );
   return (
-    <button
-      type="button"
+    <InlineEdit
+      value={name ?? ""}
+      label="mailbox name"
+      placeholder="Unnamed mailbox"
+      allowEmpty
       disabled={!canName}
-      onClick={() => {
-        setDraft(name ?? "");
-        setEditing(true);
-      }}
-      className="group flex max-w-full items-center gap-2 text-left disabled:cursor-default"
-      data-tooltip={canName ? "Rename" : "Update selfchat-server to name it"}
-    >
-      <h3 className={cn("truncate font-display text-[22px] leading-tight font-semibold tracking-tight", !name && "text-muted")}>
-        {name || "Unnamed mailbox"}
-      </h3>
-      {canName && <Pencil className="size-4 shrink-0 text-faint group-hover:text-fg" />}
-    </button>
+      disabledHint="Update selfchat-server to name it"
+      className="text-[22px] leading-tight"
+      error={rename.error ? errorMessage(rename.error) : undefined}
+      onSave={(next) => rename.mutateAsync(next)}
+    />
   );
 }
 
