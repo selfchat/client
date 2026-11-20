@@ -13,9 +13,9 @@ import type {
   NetworkStatus,
   Profile,
   Settings,
-  NodeDetails,
-  NodeSetupState,
-  PersonalNode,
+  MailboxDetails,
+  MailboxSetupState,
+  Mailbox,
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
@@ -38,7 +38,7 @@ interface Db {
 
 const defaultSettings: Settings = {
   theme: "graphite",
-  personalNode: false,
+  builtinMailbox: false,
   stayAwake: true,
   autoDownloadMb: 50,
   photoMaxPx: 2560,
@@ -231,7 +231,7 @@ function demoMessage(chatId: string, authorId: string, body: string, sentAt: num
  * group, a deleted message, and a friend offering to hold your messages.
  */
 function demo(): Db {
-  db = { profile: null, settings: { ...defaultSettings, personalNode: true, hold: { ...defaultSettings.hold, on: true } }, words: [], contacts: [], chats: [], messages: [] };
+  db = { profile: null, settings: { ...defaultSettings, builtinMailbox: true, hold: { ...defaultSettings.hold, on: true } }, words: [], contacts: [], chats: [], messages: [] };
   db.profile = { identityId: rid(), name: "Alice", color: "#c8f542", recoverySaved: true, createdAt: Date.now() - 90 * 864e5 };
   db.words = Array.from({ length: 24 }, (_, i) => WORDS[i * 7]!);
   const now = Date.now();
@@ -297,12 +297,12 @@ function demo(): Db {
 }
 
 /** Your mailboxes: the demo has the built-in one and a home server. */
-let demoNodes: PersonalNode[] = [];
+let demoNodes: Mailbox[] = [];
 /** A pretend server setup: pairs a few seconds after it starts. */
 let mockSetup: { token: string; expires: number; startedAt: number } | null = null;
 let mockPaired: string | null = null;
 
-function mockNodeDetails(n: PersonalNode): NodeDetails {
+function mockNodeDetails(n: Mailbox): MailboxDetails {
   const now = Date.now();
   return {
     node: n,
@@ -556,10 +556,10 @@ export const mockApi: CoreApi = {
   networkStatus: () =>
     delay<NetworkStatus>({ started: true, online: true, relay: "preview", published: false, outbox: 0, tailscale: false }),
 
-  startLink: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
-  linkStatus: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
-  cancelLink: async () => {},
-  async linkDevice() {
+  startDeviceCode: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
+  deviceCodeStatus: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
+  cancelDeviceCode: async () => {},
+  async addDevice() {
     throw new CoreError("Linking devices needs the desktop app.");
   },
   listDevices: async () => [
@@ -694,29 +694,29 @@ export const mockApi: CoreApi = {
   },
   typingIn: async () => [],
   async setMailbox(on) {
-    db.settings = { ...db.settings, personalNode: on };
+    db.settings = { ...db.settings, builtinMailbox: on };
     persist();
     return delay(db.settings);
   },
 
-  listPersonalNodes: async () => delay(demoNodes, 0),
-  async pairPersonalNode() {
+  listMailboxes: async () => delay(demoNodes, 0),
+  async pairMailboxServer() {
     throw new CoreError("Adding a mailbox needs the desktop app.");
   },
-  async removePersonalNode(id) {
+  async removeMailbox(id) {
     demoNodes = demoNodes.filter((n) => n.id !== id);
     return delay(demoNodes);
   },
-  async startNodeSetup() {
+  async startMailboxSetup() {
     if (!mockSetup) mockSetup = { token: "eyJ2IjoxLCJkZXZpY2UiOiJkZW1vIiwiY29kZSI6ImRlbW8iLCJleHBpcmVzIjowfQ", expires: Date.now() + 864e5, startedAt: Date.now() };
     mockPaired = null;
     return delay({ token: mockSetup.token, expires: mockSetup.expires, serverVersion: "0.13.0" });
   },
-  async cancelNodeSetup() {
+  async cancelMailboxSetup() {
     mockSetup = null;
     mockPaired = null;
   },
-  async nodeSetupState(): Promise<NodeSetupState> {
+  async mailboxSetupState(): Promise<MailboxSetupState> {
     // In the demo, a server "checks in" eight seconds after the command is shown.
     if (mockSetup && Date.now() - mockSetup.startedAt > 8000) {
       const id = "ZGVtby1uZXctc2VydmVyLWlkLWZvci10aGUtcHJldmlldw";
@@ -727,16 +727,16 @@ export const mockApi: CoreApi = {
     const waiting = mockSetup ? { token: mockSetup.token, expires: mockSetup.expires, serverVersion: "0.13.0" } : null;
     return delay({ waiting, paired: mockPaired, error: null }, 0);
   },
-  async nodeDetails(id) {
+  async mailboxDetails(id) {
     const n = demoNodes.find((x) => x.id === id);
     if (!n) throw new CoreError("That mailbox is gone.");
     return delay(mockNodeDetails(n), 300);
   },
-  async renameNode(id, name) {
+  async renameMailbox(id, name) {
     demoNodes = demoNodes.map((n) => (n.id === id ? { ...n, name: name?.trim() || null } : n));
     return delay(demoNodes);
   },
-  async forgetNodeDevice() {},
+  async forgetMailboxDevice() {},
   async setStatus(status, until) {
     db.settings = { ...db.settings, status, statusUntil: until };
     persist();

@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use selfchat_core::net::{LinkListener, LinkState, NetConfig};
+use selfchat_core::net::{DeviceCodeListener, DeviceCodeState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
     AppState, ChatSummary, CheckItem, Contact, Core, DeviceInfo, FriendLinks, Message, NetworkStatus, NewAccount,
-    EmbedInfo, GroupGrant, PersonalNode, PinnedMessage, Profile, SendOptions, Settings, UserStatus,
+    EmbedInfo, GroupGrant, Mailbox, PinnedMessage, Profile, SendOptions, Settings, UserStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -250,24 +250,24 @@ pub async fn export_backup(core: CoreState<'_>, path: String) -> R<()> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_personal_nodes(core: CoreState<'_>) -> R<Vec<PersonalNode>> {
-    Ok(core.personal_nodes()?)
+pub async fn list_mailboxes(core: CoreState<'_>) -> R<Vec<Mailbox>> {
+    Ok(core.mailboxes()?)
 }
 
-/// Pairs with a personal node from the link `selfchat-server pair` shows.
+/// Pairs with a mailbox server from the link `selfchat-server pair` shows.
 #[tauri::command]
 #[specta::specta]
-pub async fn pair_personal_node(app: AppHandle, link: String) -> R<Vec<PersonalNode>> {
-    running_net(&app).await?.pair_node(&link).await?;
+pub async fn pair_mailbox_server(app: AppHandle, link: String) -> R<Vec<Mailbox>> {
+    running_net(&app).await?.pair_mailbox_server(&link).await?;
     let core = app.state::<Arc<Core>>();
-    Ok(core.personal_nodes()?)
+    Ok(core.mailboxes()?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn remove_personal_node(core: CoreState<'_>, id: String) -> R<Vec<PersonalNode>> {
+pub async fn remove_mailbox(core: CoreState<'_>, id: String) -> R<Vec<Mailbox>> {
     core.remove_node(&id)?;
-    Ok(core.personal_nodes()?)
+    Ok(core.mailboxes()?)
 }
 
 /// Networking, started if it wasn't.
@@ -281,21 +281,21 @@ async fn running_net(app: &AppHandle) -> Result<Arc<selfchat_core::net::Net>, Co
 /// it. The same token until a server uses it or it's cancelled.
 #[tauri::command]
 #[specta::specta]
-pub async fn start_node_setup(app: AppHandle) -> R<selfchat_core::NodeSetup> {
+pub async fn start_mailbox_setup(app: AppHandle) -> R<selfchat_core::MailboxSetup> {
     Ok(running_net(&app).await?.start_setup()?)
 }
 
 /// Stops waiting for a server to set up.
 #[tauri::command]
 #[specta::specta]
-pub async fn cancel_node_setup(app: AppHandle) -> R<()> {
+pub async fn cancel_mailbox_setup(app: AppHandle) -> R<()> {
     Ok(running_net(&app).await?.cancel_setup()?)
 }
 
 /// How setting up a server is going.
 #[tauri::command]
 #[specta::specta]
-pub async fn node_setup_state(app: AppHandle) -> R<selfchat_core::NodeSetupState> {
+pub async fn mailbox_setup_state(app: AppHandle) -> R<selfchat_core::MailboxSetupState> {
     let net = app.state::<NetState>().0.lock().await.clone();
     Ok(net.map(|n| n.setup_state()).unwrap_or_default())
 }
@@ -303,23 +303,23 @@ pub async fn node_setup_state(app: AppHandle) -> R<selfchat_core::NodeSetupState
 /// One of your mailboxes: what it is, how it's reached and what it holds.
 #[tauri::command]
 #[specta::specta]
-pub async fn node_details(app: AppHandle, id: String) -> R<selfchat_core::NodeDetails> {
-    Ok(running_net(&app).await?.node_details(&id).await?)
+pub async fn mailbox_details(app: AppHandle, id: String) -> R<selfchat_core::MailboxDetails> {
+    Ok(running_net(&app).await?.mailbox_details(&id).await?)
 }
 
 /// Names one of your mailboxes (or clears the name with null).
 #[tauri::command]
 #[specta::specta]
-pub async fn rename_node(core: CoreState<'_>, id: String, name: Option<String>) -> R<Vec<PersonalNode>> {
-    core.rename_node(&id, name.as_deref())?;
-    Ok(core.personal_nodes()?)
+pub async fn rename_mailbox(core: CoreState<'_>, id: String, name: Option<String>) -> R<Vec<Mailbox>> {
+    core.rename_mailbox(&id, name.as_deref())?;
+    Ok(core.mailboxes()?)
 }
 
 /// Tells one of your mailboxes to forget one of your devices.
 #[tauri::command]
 #[specta::specta]
-pub async fn forget_node_device(core: CoreState<'_>, node: String, device: String) -> R<()> {
-    Ok(core.forget_node_device(&node, &device)?)
+pub async fn forget_mailbox_device(core: CoreState<'_>, node: String, device: String) -> R<()> {
+    Ok(core.forget_mailbox_device(&node, &device)?)
 }
 
 /// Sets your status, optionally until a time (milliseconds since the epoch).
@@ -346,7 +346,7 @@ fn not_started() -> CommandError {
 /// Where linking this device is up to.
 #[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct LinkStatus {
+pub struct DeviceCodeStatus {
     /// "waiting", "receiving", "done", "failed" or "idle" (not linking).
     pub state: String,
     /// The code to type on your other device.
@@ -355,24 +355,24 @@ pub struct LinkStatus {
     pub message: Option<String>,
 }
 
-fn status_of(listener: Option<&LinkListener>) -> LinkStatus {
+fn status_of(listener: Option<&DeviceCodeListener>) -> DeviceCodeStatus {
     let Some(l) = listener else {
-        return LinkStatus { state: "idle".into(), code: None, message: None };
+        return DeviceCodeStatus { state: "idle".into(), code: None, message: None };
     };
     let (state, message) = match l.state() {
-        LinkState::Waiting => ("waiting", None),
-        LinkState::Receiving => ("receiving", None),
-        LinkState::Done => ("done", None),
-        LinkState::Failed(m) => ("failed", Some(m)),
+        DeviceCodeState::Waiting => ("waiting", None),
+        DeviceCodeState::Receiving => ("receiving", None),
+        DeviceCodeState::Done => ("done", None),
+        DeviceCodeState::Failed(m) => ("failed", Some(m)),
     };
-    LinkStatus { state: state.into(), code: Some(l.code.clone()), message }
+    DeviceCodeStatus { state: state.into(), code: Some(l.code.clone()), message }
 }
 
 /// On a new device: shows a code and waits for one of your other devices
 /// to send the account.
 #[tauri::command]
 #[specta::specta]
-pub async fn start_link(app: AppHandle) -> R<LinkStatus> {
+pub async fn start_device_code(app: AppHandle) -> R<DeviceCodeStatus> {
     let core = app.state::<Arc<Core>>().inner().clone();
     if core.has_account() {
         return Err(CommandError { message: "This device already has an account.".into() });
@@ -382,7 +382,7 @@ pub async fn start_link(app: AppHandle) -> R<LinkStatus> {
     if let Some(old) = slot.take() {
         old.stop().await;
     }
-    let listener = LinkListener::start(core, NetConfig::default()).await?;
+    let listener = DeviceCodeListener::start(core, NetConfig::default()).await?;
     let status = status_of(Some(&listener));
     *slot = Some(listener);
     drop(slot);
@@ -394,7 +394,7 @@ pub async fn start_link(app: AppHandle) -> R<LinkStatus> {
             let session = handle.state::<LinkSession>();
             let mut slot = session.0.lock().await;
             let Some(l) = slot.as_ref() else { return };
-            if l.state() == LinkState::Done {
+            if l.state() == DeviceCodeState::Done {
                 if let Some(l) = slot.take() {
                     l.stop().await;
                 }
@@ -409,10 +409,10 @@ pub async fn start_link(app: AppHandle) -> R<LinkStatus> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn link_status(app: AppHandle) -> R<LinkStatus> {
+pub async fn device_code_status(app: AppHandle) -> R<DeviceCodeStatus> {
     let core = app.state::<Arc<Core>>();
     if core.has_account() {
-        return Ok(LinkStatus { state: "done".into(), code: None, message: None });
+        return Ok(DeviceCodeStatus { state: "done".into(), code: None, message: None });
     }
     let session = app.state::<LinkSession>();
     let slot = session.0.lock().await;
@@ -421,7 +421,7 @@ pub async fn link_status(app: AppHandle) -> R<LinkStatus> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn cancel_link(app: AppHandle) -> R<()> {
+pub async fn cancel_device_code(app: AppHandle) -> R<()> {
     let session = app.state::<LinkSession>();
     if let Some(l) = session.0.lock().await.take() {
         l.stop().await;
@@ -433,10 +433,10 @@ pub async fn cancel_link(app: AppHandle) -> R<()> {
 /// Returns the new device's name.
 #[tauri::command]
 #[specta::specta]
-pub async fn link_device(app: AppHandle, code: String) -> R<String> {
+pub async fn add_device(app: AppHandle, code: String) -> R<String> {
     ensure_network(&app).await;
     let net = app.state::<NetState>().0.lock().await.clone().ok_or_else(not_started)?;
-    Ok(net.link_device(&code).await?)
+    Ok(net.add_device(&code).await?)
 }
 
 #[tauri::command]
@@ -462,7 +462,7 @@ pub async fn remove_device(app: AppHandle, id: String) -> R<Vec<DeviceInfo>> {
 pub async fn set_mailbox(app: AppHandle, on: bool) -> R<Settings> {
     let core = app.state::<Arc<Core>>().inner().clone();
     let mut settings = core.state()?.settings;
-    settings.personal_node = on;
+    settings.builtin_mailbox = on;
     let settings = core.update_settings(settings)?;
     ensure_network(&app).await;
     mailbox::sync(&app).await;

@@ -332,28 +332,28 @@ async networkStatus() : Promise<Result<NetworkStatus, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
-async listPersonalNodes() : Promise<Result<PersonalNode[], CommandError>> {
+async listMailboxes() : Promise<Result<Mailbox[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("list_personal_nodes") };
+    return { status: "ok", data: await TAURI_INVOKE("list_mailboxes") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * Pairs with a personal node from the link `selfchat-server pair` shows.
+ * Pairs with a mailbox server from the link `selfchat-server pair` shows.
  */
-async pairPersonalNode(link: string) : Promise<Result<PersonalNode[], CommandError>> {
+async pairMailboxServer(link: string) : Promise<Result<Mailbox[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("pair_personal_node", { link }) };
+    return { status: "ok", data: await TAURI_INVOKE("pair_mailbox_server", { link }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async removePersonalNode(id: string) : Promise<Result<PersonalNode[], CommandError>> {
+async removeMailbox(id: string) : Promise<Result<Mailbox[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_personal_node", { id }) };
+    return { status: "ok", data: await TAURI_INVOKE("remove_mailbox", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -363,9 +363,9 @@ async removePersonalNode(id: string) : Promise<Result<PersonalNode[], CommandErr
  * Starts setting up a server with a command to paste: the token to put in
  * it. The same token until a server uses it or it's cancelled.
  */
-async startNodeSetup() : Promise<Result<NodeSetup, CommandError>> {
+async startMailboxSetup() : Promise<Result<MailboxSetup, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("start_node_setup") };
+    return { status: "ok", data: await TAURI_INVOKE("start_mailbox_setup") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -374,9 +374,9 @@ async startNodeSetup() : Promise<Result<NodeSetup, CommandError>> {
 /**
  * Stops waiting for a server to set up.
  */
-async cancelNodeSetup() : Promise<Result<null, CommandError>> {
+async cancelMailboxSetup() : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("cancel_node_setup") };
+    return { status: "ok", data: await TAURI_INVOKE("cancel_mailbox_setup") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -385,9 +385,9 @@ async cancelNodeSetup() : Promise<Result<null, CommandError>> {
 /**
  * How setting up a server is going.
  */
-async nodeSetupState() : Promise<Result<NodeSetupState, CommandError>> {
+async mailboxSetupState() : Promise<Result<MailboxSetupState, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("node_setup_state") };
+    return { status: "ok", data: await TAURI_INVOKE("mailbox_setup_state") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -396,9 +396,9 @@ async nodeSetupState() : Promise<Result<NodeSetupState, CommandError>> {
 /**
  * One of your mailboxes: what it is, how it's reached and what it holds.
  */
-async nodeDetails(id: string) : Promise<Result<NodeDetails, CommandError>> {
+async mailboxDetails(id: string) : Promise<Result<MailboxDetails, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("node_details", { id }) };
+    return { status: "ok", data: await TAURI_INVOKE("mailbox_details", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -407,9 +407,9 @@ async nodeDetails(id: string) : Promise<Result<NodeDetails, CommandError>> {
 /**
  * Names one of your mailboxes (or clears the name with null).
  */
-async renameNode(id: string, name: string | null) : Promise<Result<PersonalNode[], CommandError>> {
+async renameMailbox(id: string, name: string | null) : Promise<Result<Mailbox[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("rename_node", { id, name }) };
+    return { status: "ok", data: await TAURI_INVOKE("rename_mailbox", { id, name }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -418,9 +418,9 @@ async renameNode(id: string, name: string | null) : Promise<Result<PersonalNode[
 /**
  * Tells one of your mailboxes to forget one of your devices.
  */
-async forgetNodeDevice(node: string, device: string) : Promise<Result<null, CommandError>> {
+async forgetMailboxDevice(node: string, device: string) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("forget_node_device", { node, device }) };
+    return { status: "ok", data: await TAURI_INVOKE("forget_mailbox_device", { node, device }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -468,25 +468,25 @@ async exportBackup(path: string) : Promise<Result<null, CommandError>> {
  * On a new device: shows a code and waits for one of your other devices
  * to send the account.
  */
-async startLink() : Promise<Result<LinkStatus, CommandError>> {
+async startDeviceCode() : Promise<Result<DeviceCodeStatus, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("start_link") };
+    return { status: "ok", data: await TAURI_INVOKE("start_device_code") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async linkStatus() : Promise<Result<LinkStatus, CommandError>> {
+async deviceCodeStatus() : Promise<Result<DeviceCodeStatus, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("link_status") };
+    return { status: "ok", data: await TAURI_INVOKE("device_code_status") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async cancelLink() : Promise<Result<null, CommandError>> {
+async cancelDeviceCode() : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("cancel_link") };
+    return { status: "ok", data: await TAURI_INVOKE("cancel_device_code") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -496,9 +496,9 @@ async cancelLink() : Promise<Result<null, CommandError>> {
  * On a device with the account: sends it to the new device showing `code`.
  * Returns the new device's name.
  */
-async linkDevice(code: string) : Promise<Result<string, CommandError>> {
+async addDevice(code: string) : Promise<Result<string, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("link_device", { code }) };
+    return { status: "ok", data: await TAURI_INVOKE("add_device", { code }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1008,6 +1008,22 @@ export type CoreEvent =
  */
 { kind: "devices" }
 /**
+ * Where linking this device is up to.
+ */
+export type DeviceCodeStatus = { 
+/**
+ * "waiting", "receiving", "done", "failed" or "idle" (not linking).
+ */
+state: string; 
+/**
+ * The code to type on your other device.
+ */
+code: string | null; 
+/**
+ * Why it failed.
+ */
+message: string | null }
+/**
  * One of the devices on your account.
  */
 export type DeviceInfo = { 
@@ -1120,21 +1136,89 @@ image: string | null; isImage: boolean;
  */
 video: string | null }
 /**
- * Where linking this device is up to.
+ * One of your mailbox servers.
  */
-export type LinkStatus = { 
+export type Mailbox = { 
 /**
- * "waiting", "receiving", "done", "failed" or "idle" (not linking).
+ * The node's iroh id, base64url.
  */
-state: string; 
+id: string; 
 /**
- * The code to type on your other device.
+ * The name you gave it, as it last told us.
  */
-code: string | null; 
+name: string | null; 
 /**
- * Why it failed.
+ * The built-in mailbox on this device.
  */
-message: string | null }
+builtin: boolean; 
+/**
+ * The built-in mailbox on another device of yours: that device's name.
+ */
+builtinOn: string | null; 
+/**
+ * What it can do (`"name"`, `"setup"`, …), once known.
+ */
+features: string[]; addedAt: number; 
+/**
+ * When this device last reached it, if ever.
+ */
+lastSeen: number | null; 
+/**
+ * Reached in the last few minutes.
+ */
+online: boolean }
+/**
+ * How this device reaches a mailbox right now.
+ */
+export type MailboxConnection = { 
+/**
+ * Straight to it (true) or through a relay.
+ */
+direct: boolean; 
+/**
+ * Round trip, in milliseconds.
+ */
+rttMs: number | null; 
+/**
+ * The address or relay used.
+ */
+via: string | null }
+/**
+ * Everything the details page shows about one of your mailboxes.
+ */
+export type MailboxDetails = { node: Mailbox; 
+/**
+ * The selfchat-server version it runs.
+ */
+version: string | null; 
+/**
+ * When it started (ms since the epoch); from 0.12.
+ */
+startedAt: number | null; connection: MailboxConnection | null; holds: MailboxHolds | null; 
+/**
+ * Why it couldn't be reached just now.
+ */
+error: string | null }
+/**
+ * One of your devices, as a mailbox knows it.
+ */
+export type MailboxDevice = { id: string; 
+/**
+ * Its name on your account, or "A device you removed".
+ */
+name: string; thisDevice: boolean; 
+/**
+ * Last time it contacted the mailbox (ms since the epoch).
+ */
+lastSeen: number; 
+/**
+ * Messages waiting for it.
+ */
+waiting: number }
+/**
+ * What a mailbox holds.
+ */
+export type MailboxHolds = { devices: MailboxDevice[]; mailWaiting: number; mailBytes: number; files: number; fileBytes: number; backups: number; backupBytes: number; diskUsed: number; diskFree: number | null }
 /**
  * A friend's offer to hold your mail, or yours to hold theirs.
  */
@@ -1151,6 +1235,38 @@ outgoing: boolean;
  * "pending", "accepted", "declined" or "stopped".
  */
 state: string; at: number }
+/**
+ * Setting up a server with a command to paste: what to put in it.
+ */
+export type MailboxSetup = { 
+/**
+ * The setup token, for `SELFCHAT_SETUP`.
+ */
+token: string; 
+/**
+ * When it stops working (ms since the epoch).
+ */
+expires: number; 
+/**
+ * The selfchat-server release this app speaks, for the installer's URL.
+ */
+serverVersion: string }
+/**
+ * How setting up a server is going.
+ */
+export type MailboxSetupState = { 
+/**
+ * Waiting for a server to connect with this.
+ */
+waiting: MailboxSetup | null; 
+/**
+ * The server that just connected and paired.
+ */
+paired: string | null; 
+/**
+ * Why the last try failed.
+ */
+error: string | null }
 export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus; 
 /**
  * The message this one replies to.
@@ -1174,11 +1290,11 @@ pinned: boolean;
 deleted: boolean }
 export type MessageStatus = 
 /**
- * In the outbox, or on the friend's personal node.
+ * In the outbox, or on the friend's mailbox server.
  */
 "waiting" | 
 /**
- * Left on the friend's personal node; their device collects it when
+ * Left on the friend's mailbox server; their device collects it when
  * it comes online.
  */
 "stored" | "delivered" | "read" | "failed"
@@ -1210,90 +1326,6 @@ outbox: number;
 tailscale?: boolean }
 export type NewAccount = { profile: Profile; words: string[] }
 /**
- * How this device reaches a mailbox right now.
- */
-export type NodeConnection = { 
-/**
- * Straight to it (true) or through a relay.
- */
-direct: boolean; 
-/**
- * Round trip, in milliseconds.
- */
-rttMs: number | null; 
-/**
- * The address or relay used.
- */
-via: string | null }
-/**
- * Everything the details page shows about one of your mailboxes.
- */
-export type NodeDetails = { node: PersonalNode; 
-/**
- * The selfchat-server version it runs.
- */
-version: string | null; 
-/**
- * When it started (ms since the epoch); from 0.12.
- */
-startedAt: number | null; connection: NodeConnection | null; holds: NodeHolds | null; 
-/**
- * Why it couldn't be reached just now.
- */
-error: string | null }
-/**
- * One of your devices, as a mailbox knows it.
- */
-export type NodeDevice = { id: string; 
-/**
- * Its name on your account, or "A device you removed".
- */
-name: string; thisDevice: boolean; 
-/**
- * Last time it contacted the mailbox (ms since the epoch).
- */
-lastSeen: number; 
-/**
- * Messages waiting for it.
- */
-waiting: number }
-/**
- * What a mailbox holds.
- */
-export type NodeHolds = { devices: NodeDevice[]; mailWaiting: number; mailBytes: number; files: number; fileBytes: number; backups: number; backupBytes: number; diskUsed: number; diskFree: number | null }
-/**
- * Setting up a server with a command to paste: what to put in it.
- */
-export type NodeSetup = { 
-/**
- * The setup token, for `SELFCHAT_SETUP`.
- */
-token: string; 
-/**
- * When it stops working (ms since the epoch).
- */
-expires: number; 
-/**
- * The selfchat-server release this app speaks, for the installer's URL.
- */
-serverVersion: string }
-/**
- * How setting up a server is going.
- */
-export type NodeSetupState = { 
-/**
- * Waiting for a server to connect with this.
- */
-waiting: NodeSetup | null; 
-/**
- * The server that just connected and paired.
- */
-paired: string | null; 
-/**
- * Why the last try failed.
- */
-error: string | null }
-/**
  * A file to send: a path on this device, or bytes (pasted pictures).
  */
 export type OutgoingFile = { path: string | null; 
@@ -1305,38 +1337,6 @@ data: string | null; name: string | null; mime: string | null; width: number | n
  * A small preview (`data:image/...`, up to 24 KB).
  */
 thumb?: string | null }
-/**
- * One of your personal nodes.
- */
-export type PersonalNode = { 
-/**
- * The node's iroh id, base64url.
- */
-id: string; 
-/**
- * The name you gave it, as it last told us.
- */
-name: string | null; 
-/**
- * The built-in mailbox on this device.
- */
-builtin: boolean; 
-/**
- * The built-in mailbox on another device of yours: that device's name.
- */
-builtinOn: string | null; 
-/**
- * What it can do (`"name"`, `"setup"`, …), once known.
- */
-features: string[]; addedAt: number; 
-/**
- * When this device last reached it, if ever.
- */
-lastSeen: number | null; 
-/**
- * Reached in the last few minutes.
- */
-online: boolean }
 /**
  * A pinned message, with who pinned it and when.
  */
@@ -1385,9 +1385,9 @@ snippet: string }
 export type SendOptions = { replyTo: string | null; mentions: string[]; files: OutgoingFile[] }
 export type Settings = { theme: Theme; 
 /**
- * "Use this PC as my personal node".
+ * The built-in mailbox is on. Saved as `personalNode` before 0.3.
  */
-personalNode: boolean; 
+builtinMailbox: boolean; 
 /**
  * "Stay awake while plugged in".
  */
@@ -1422,7 +1422,7 @@ soundSent: boolean;
  */
 soundVolume: number; 
 /**
- * Back up to your personal nodes every day.
+ * Back up to your mailbox servers every day.
  */
 autoBackup: boolean; 
 /**

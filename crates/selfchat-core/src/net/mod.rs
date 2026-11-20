@@ -35,10 +35,10 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 mod friend_code;
-mod linking;
+mod add_device;
 mod restore;
 mod setup;
-pub use linking::{LinkBoard, LinkListener, LinkState};
+pub use add_device::{DeviceCodeBoard, DeviceCodeListener, DeviceCodeState};
 pub use restore::fetch_backup;
 pub use setup::SERVER_RELEASE;
 
@@ -46,7 +46,7 @@ use crate::messaging::Delivery;
 use crate::{now_ms, Core, Error, Result};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-/// When a friend has a personal node, don't wait long for their device.
+/// When a friend has a mailbox server, don't wait long for their device.
 const QUICK_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// After a device fails, go straight to its node for this long.
 const UNREACHABLE_FOR_MS: i64 = 30 * 1000;
@@ -59,7 +59,7 @@ const RESOLVE_EVERY: Duration = Duration::from_secs(15 * 60);
 const HELLO_EVERY: Duration = Duration::from_secs(2 * 60);
 /// How long friends trust a presence before treating us as offline.
 const PRESENCE_TTL_SECS: u32 = 6 * 60;
-/// How often to collect mail from your personal nodes.
+/// How often to collect mail from your mailbox servers.
 /// A friend whose device answered but who hasn't sent a status shows as
 /// Checking for at most this long.
 const CHECKING_FOR_AT_MOST: Duration = Duration::from_secs(15);
@@ -84,7 +84,7 @@ pub struct NetConfig {
     /// Listen only on localhost (tests).
     pub localhost_only: bool,
     /// Link codes shared in memory instead of the DHT (tests).
-    pub link_board: Option<LinkBoard>,
+    pub link_board: Option<DeviceCodeBoard>,
 }
 
 impl Default for NetConfig {
@@ -106,7 +106,7 @@ pub struct Net {
     endpoint: Endpoint,
     wake: Notify,
     conns: Mutex<HashMap<EndpointId, Connection>>,
-    /// Connections to personal nodes (a different ALPN).
+    /// Connections to mailbox servers (a different ALPN).
     node_conns: Mutex<HashMap<EndpointId, Connection>>,
     /// When each of your nodes last got fresh key packages.
     restocked: Mutex<HashMap<String, i64>>,
@@ -126,7 +126,7 @@ pub struct Net {
     me: Mutex<Weak<Net>>,
     /// Addresses learned from friend links' relay hints.
     hints: MemoryLookup,
-    link_board: Option<LinkBoard>,
+    link_board: Option<DeviceCodeBoard>,
     /// A lock per device being dialled, so concurrent requests share a dial.
     dialing: Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<()>>>>,
     /// Devices this device has answered with its status this run.
@@ -239,7 +239,7 @@ impl Net {
         });
         core.update_network(|s| s.started = true);
 
-        for (id, relay) in core.node_addresses().unwrap_or_default() {
+        for (id, relay) in core.mailbox_addresses().unwrap_or_default() {
             net.add_hint(&id, relay.as_deref());
         }
         if let Err(e) = core.announce_mailboxes_once() {
@@ -336,7 +336,7 @@ impl Net {
     }
 
     /// Like [`Net::request`], but quick to give up on a device whose owner
-    /// has a personal node to fall back on, or that just failed.
+    /// has a mailbox server to fall back on, or that just failed.
     async fn request_or_fallback(&self, device: &str, req: &Request) -> Result<Response> {
         let has_node = !self.core.nodes_for_device(device).unwrap_or_default().is_empty();
         if has_node {
@@ -380,7 +380,7 @@ impl Net {
         }
     }
 
-    /// Sends one request to a personal node and waits for its answer.
+    /// Sends one request to a mailbox server and waits for its answer.
     pub async fn node_call(&self, node_id: &str, req: &NodeRequest) -> Result<NodeResponse> {
         let id = endpoint_id(node_id)?;
         let result = tokio::time::timeout(REQUEST_TIMEOUT + CONNECT_TIMEOUT, async {
@@ -413,8 +413,8 @@ impl Net {
         result
     }
 
-    /// Pairs with a personal node from its pairing link.
-    pub async fn pair_node(&self, link: &str) -> Result<()> {
+    /// Pairs with a mailbox server from its pairing link.
+    pub async fn pair_mailbox_server(&self, link: &str) -> Result<()> {
         let link = PairingLink::decode(link).map_err(|_| Error::Protocol("That isn't a pairing link from selfchat-server.".into()))?;
         let node_id = link
             .node
@@ -472,11 +472,11 @@ impl Net {
         }
     }
 
-    /// Collects mail from your personal nodes every few seconds.
+    /// Collects mail from your mailbox servers every few seconds.
     async fn mail_loop(net: Weak<Net>) {
         loop {
             let Some(n) = net.upgrade() else { return };
-            for (node_id, _) in n.core.node_addresses().unwrap_or_default() {
+            for (node_id, _) in n.core.mailbox_addresses().unwrap_or_default() {
                 n.collect_from(&node_id).await;
             }
             drop(n);
@@ -520,8 +520,8 @@ impl Net {
         let Ok(cert) = self.core.net_identity().map(|i| i.cert) else { return };
         match self.node_call(id, &NodeRequest::Status { cert }).await {
             Ok(NodeResponse::Status { status }) => {
-                self.core.node_seen(id);
-                let _ = self.core.set_node_info(id, status.name.as_deref(), None);
+                self.core.mailbox_seen(id);
+                let _ = self.core.set_mailbox_info(id, status.name.as_deref(), None);
                 self.restock(id).await;
             }
             other => tracing::warn!(%id, ?other, "a mailbox from another of your devices didn't answer this one yet"),
@@ -532,7 +532,7 @@ impl Net {
     pub async fn held_for(&self) -> Vec<crate::HeldFor> {
         let Ok(cert) = self.core.net_identity().map(|i| i.cert) else { return vec![] };
         let mut out: Vec<crate::HeldFor> = Vec::new();
-        for (node, _) in self.core.node_addresses().unwrap_or_default() {
+        for (node, _) in self.core.mailbox_addresses().unwrap_or_default() {
             let Ok(NodeResponse::MailboxStatus { status }) = self.node_call(&node, &NodeRequest::MailboxStatus { cert: cert.clone() }).await else {
                 continue;
             };
@@ -578,11 +578,11 @@ impl Net {
         let items = match self.node_call(node_id, &NodeRequest::Fetch { cert: cert.clone(), limit: 200 }).await {
             Ok(NodeResponse::Mail { items }) => items,
             other => {
-                tracing::debug!(?other, "couldn't fetch from personal node");
+                tracing::debug!(?other, "couldn't fetch from mailbox server");
                 return;
             }
         };
-        self.core.node_seen(node_id);
+        self.core.mailbox_seen(node_id);
         if !items.is_empty() {
             let mut ids = Vec::new();
             for item in items {
@@ -608,8 +608,8 @@ impl Net {
     /// Leaves a request for a device that's off: in its person's inboxes, in
     /// the order their record lists them (their own mailboxes, then
     /// friends'), padded to a fixed size; one that takes it is enough. Then,
-    /// for mailboxes from before inboxes, by identity on their personal
-    /// nodes. True if any took it.
+    /// for mailboxes from before inboxes, by identity on their mailbox
+    /// servers. True if any took it.
     async fn deposit(&self, device: &str, req: &Request) -> bool {
         let Ok(json) = serde_json::to_vec(req) else { return false };
         let inboxes = self.core.inboxes_for_device(device).unwrap_or_default();
@@ -761,7 +761,7 @@ impl Net {
 
     /// Fetches a file into `files/<id>.part`, carrying on from whatever
     /// already arrived: from devices that may have it, then the sender's
-    /// personal nodes. True once it's complete and matches its id.
+    /// mailbox servers. True once it's complete and matches its id.
     async fn fetch_blob(&self, want: &crate::BlobWant) -> bool {
         let Ok(ids) = self.core.net_identity() else { return false };
         // Padded, or the size it had if it was sent before padding: the
@@ -840,13 +840,13 @@ impl Net {
         }
     }
 
-    /// Copies files you sent to your personal nodes, so friends can fetch
+    /// Copies files you sent to your mailbox servers, so friends can fetch
     /// them while your devices are off.
     async fn upload_loop(net: Weak<Net>) {
         loop {
             let Some(n) = net.upgrade() else { return };
             let Ok(ids) = n.core.net_identity() else { return };
-            for node in n.core.personal_nodes().unwrap_or_default() {
+            for node in n.core.mailboxes().unwrap_or_default() {
                 for (id, total) in n.core.uploads_due(&node.id).unwrap_or_default() {
                     if n.upload_blob(&node.id, &ids.cert, &id, total).await {
                         let _ = n.core.mark_uploaded(&id, &node.id);
@@ -1013,7 +1013,7 @@ impl Net {
             }
         }
         // Devices that didn't answer: take key packages their owners left on
-        // their personal nodes, so the chat starts while they're offline.
+        // their mailbox servers, so the chat starts while they're offline.
         let mut asked = HashSet::new();
         for device in devices {
             let answered = self.kp_backoff.lock().expect("backoff lock").get(device).is_none();
@@ -1055,7 +1055,7 @@ impl Net {
                 Ok(Response::Error { message, retry: false }) => Delivery::Rejected(message),
                 Ok(Response::Error { .. }) | Err(_) => Delivery::RetryLater,
             };
-            // Can't reach the device: leave it on their personal node.
+            // Can't reach the device: leave it on their mailbox server.
             if matches!(outcome, Delivery::RetryLater)
                 && matches!(req, Request::Welcome { .. } | Request::Mls { .. } | Request::Own { .. })
                 && self.deposit(device, &req).await

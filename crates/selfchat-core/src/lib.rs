@@ -45,7 +45,7 @@ use identity::{safety_code, DeviceCert, DeviceKey, Identity, IdentityId, Recover
 use secrets::SecretStore;
 use store::{ContactRow, Store};
 pub use types::*;
-pub use devices::{this_device_name, LinkSetup};
+pub use devices::{this_device_name, AddDeviceSetup};
 pub use files::{BlobWant, MAX_FILE_BYTES};
 
 const DB_FILE: &str = "selfchat.db";
@@ -389,7 +389,7 @@ impl Core {
     }
 
     /// Restores an account from its recovery words and a backup fetched
-    /// from a personal node (see [`net::fetch_backup`]).
+    /// from a mailbox server (see [`net::fetch_backup`]).
     pub fn restore_from_backup_bytes(&self, words: &str, backup: &[u8]) -> Result<Profile> {
         self.ensure_no_account()?;
         let words = RecoveryWords::parse(words)?;
@@ -926,7 +926,7 @@ impl Core {
                         },
                         fix: None,
                     }
-                } else if settings.personal_node {
+                } else if settings.builtin_mailbox {
                     CheckItem {
                         id: "node".into(),
                         label: "Mailbox is online".into(),
@@ -953,7 +953,7 @@ impl Core {
         self.with(|s| backup::write(path, &s.words, &backup::BackupData::collect(&s.store)?))
     }
 
-    /// A backup to keep on your personal nodes, locked with your recovery
+    /// A backup to keep on your mailbox servers, locked with your recovery
     /// words like a backup file.
     pub fn mailbox_backup(&self) -> Result<Vec<u8>> {
         self.with(|s| backup::seal(&s.words, &backup::BackupData::collect(&s.store)?))

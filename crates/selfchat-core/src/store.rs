@@ -100,7 +100,7 @@ CREATE TABLE inbox_pending (
 );
 "#;
 
-/// Personal nodes: this identity's own, and where friends' mail can go.
+/// Mailbox servers: this identity's own, and where friends' mail can go.
 const MIGRATION_3: &str = r#"
 CREATE TABLE nodes (
     id         TEXT PRIMARY KEY,
@@ -1282,7 +1282,7 @@ impl Store {
 }
 
 impl Store {
-    // Personal nodes -----------------------------------------------------------
+    // Mailbox servers -----------------------------------------------------------
 
     // Your devices ----------------------------------------------------------
 
@@ -1429,7 +1429,7 @@ impl Store {
         Ok(())
     }
 
-    /// A friend's personal nodes, from their identity record.
+    /// A friend's mailbox servers, from their identity record.
     pub fn contact_nodes(&self, identity: &str) -> Result<Vec<String>> {
         let json: Option<String> = self
             .conn

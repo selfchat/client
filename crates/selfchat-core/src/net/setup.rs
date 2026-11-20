@@ -1,4 +1,4 @@
-//! Setting up a personal node with one pasted command, and what the details
+//! Setting up a mailbox server with one pasted command, and what the details
 //! page shows about each of your mailboxes.
 //!
 //! The app makes a setup token ([`SetupToken`]) and shows a `docker run` or
@@ -15,7 +15,7 @@ use selfchat_proto::node::{NodeRequest, NodeResponse};
 use selfchat_proto::setup::{self, SetupHello, SetupReply, SetupToken};
 
 use super::{device_of, net_err, read_frame, Net, REQUEST_TIMEOUT};
-use crate::{now_ms, Error, NodeConnection, NodeDetails, NodeDevice, NodeHolds, NodeSetup, NodeSetupState, Result};
+use crate::{now_ms, Error, MailboxConnection, MailboxDetails, MailboxDevice, MailboxHolds, MailboxSetup, MailboxSetupState, Result};
 
 /// The selfchat-server release this app is built against (the selfchat-proto
 /// version it pins), for the installer's download link. Bump it with the pin.
@@ -30,7 +30,7 @@ pub(super) struct SetupProgress {
 
 impl Net {
     /// The token for a new server: the one still waiting, or a new one.
-    pub fn start_setup(&self) -> Result<NodeSetup> {
+    pub fn start_setup(&self) -> Result<MailboxSetup> {
         let token = match self.core.pending_setup()? {
             Some(t) => t,
             None => {
@@ -42,7 +42,7 @@ impl Net {
             }
         };
         *self.setup.lock().expect("setup lock") = SetupProgress::default();
-        Ok(NodeSetup { token: token.encode(), expires: token.expires, server_version: SERVER_RELEASE.into() })
+        Ok(MailboxSetup { token: token.encode(), expires: token.expires, server_version: SERVER_RELEASE.into() })
     }
 
     /// Stops waiting: a server started with the token is refused.
@@ -52,14 +52,14 @@ impl Net {
         Ok(())
     }
 
-    pub fn setup_state(&self) -> NodeSetupState {
-        let waiting = self.core.pending_setup().ok().flatten().map(|t| NodeSetup {
+    pub fn setup_state(&self) -> MailboxSetupState {
+        let waiting = self.core.pending_setup().ok().flatten().map(|t| MailboxSetup {
             token: t.encode(),
             expires: t.expires,
             server_version: SERVER_RELEASE.into(),
         });
         let p = self.setup.lock().expect("setup lock");
-        NodeSetupState { waiting, paired: p.paired.clone(), error: p.error.clone() }
+        MailboxSetupState { waiting, paired: p.paired.clone(), error: p.error.clone() }
     }
 
     /// A node connecting under the setup ALPN: check its proof, answer, and
@@ -120,15 +120,15 @@ impl Net {
     /// Asks a mailbox what it is and what it holds, and how this device
     /// reaches it. Owner commands waiting for it go first, so a new name
     /// shows straight away.
-    pub async fn node_details(&self, id: &str) -> Result<NodeDetails> {
+    pub async fn mailbox_details(&self, id: &str) -> Result<MailboxDetails> {
         self.send_commands(Some(id)).await;
         let cert = self.core.net_identity()?.cert;
-        let mut details = NodeDetails { node: self.find_node(id)?, version: None, started_at: None, connection: None, holds: None, error: None };
+        let mut details = MailboxDetails { node: self.find_mailbox(id)?, version: None, started_at: None, connection: None, holds: None, error: None };
         match self.node_call(id, &NodeRequest::Info).await {
             Ok(NodeResponse::Info { version, features, .. }) => {
-                self.core.node_seen(id);
+                self.core.mailbox_seen(id);
                 details.version = Some(version);
-                let _ = self.core.set_node_info(id, details.node.name.as_deref(), Some(&features));
+                let _ = self.core.set_mailbox_info(id, details.node.name.as_deref(), Some(&features));
             }
             Ok(other) => details.error = Some(format!("It gave an unexpected answer: {other:?}")),
             Err(e) => details.error = Some(e.to_string()),
@@ -137,8 +137,8 @@ impl Net {
             match self.node_call(id, &NodeRequest::Status { cert }).await {
                 Ok(NodeResponse::Status { status }) => {
                     details.started_at = status.started_at;
-                    if self.find_node(id)?.features.iter().any(|f| f == "name") {
-                        let _ = self.core.set_node_info(id, status.name.as_deref(), None);
+                    if self.find_mailbox(id)?.features.iter().any(|f| f == "name") {
+                        let _ = self.core.set_mailbox_info(id, status.name.as_deref(), None);
                     }
                     let mine = self.core.devices().unwrap_or_default();
                     let devices = status
@@ -146,7 +146,7 @@ impl Net {
                         .into_iter()
                         .map(|d| {
                             let known = mine.iter().find(|m| m.id == d.device);
-                            NodeDevice {
+                            MailboxDevice {
                                 name: known.map_or_else(|| "A device you removed".to_owned(), |m| m.name.clone()),
                                 this_device: known.is_some_and(|m| m.this_device),
                                 id: d.device,
@@ -155,7 +155,7 @@ impl Net {
                             }
                         })
                         .collect();
-                    details.holds = Some(NodeHolds {
+                    details.holds = Some(MailboxHolds {
                         devices,
                         mail_waiting: status.mail_waiting,
                         mail_bytes: status.mail_bytes,
@@ -172,21 +172,21 @@ impl Net {
                 Err(e) => details.error = Some(e.to_string()),
             }
         }
-        details.connection = self.node_connection(id);
-        details.node = self.find_node(id)?;
+        details.connection = self.mailbox_connection(id);
+        details.node = self.find_mailbox(id)?;
         Ok(details)
     }
 
-    fn find_node(&self, id: &str) -> Result<crate::PersonalNode> {
+    fn find_mailbox(&self, id: &str) -> Result<crate::Mailbox> {
         self.core
-            .personal_nodes()?
+            .mailboxes()?
             .into_iter()
             .find(|n| n.id == id)
             .ok_or_else(|| Error::Protocol("That mailbox is gone.".into()))
     }
 
     /// The path this device's connection to a mailbox uses right now.
-    fn node_connection(&self, id: &str) -> Option<NodeConnection> {
+    fn mailbox_connection(&self, id: &str) -> Option<MailboxConnection> {
         let eid = super::endpoint_id(id).ok()?;
         let conn = self.node_conns.lock().expect("node conns lock").get(&eid).cloned()?;
         let paths = conn.paths();
@@ -196,6 +196,6 @@ impl Net {
             TransportAddr::Relay(url) => url.host_str().map(str::to_owned),
             _ => None,
         };
-        Some(NodeConnection { direct: path.is_ip(), rtt_ms: u32::try_from(path.rtt().as_millis()).ok(), via })
+        Some(MailboxConnection { direct: path.is_ip(), rtt_ms: u32::try_from(path.rtt().as_millis()).ok(), via })
     }
 }

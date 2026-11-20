@@ -8,8 +8,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, ChevronDown, Inbox, Monitor, Server } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Switch, cn, collapse, spring } from "@selfchat/ui";
-import { api, errorMessage, type Contact, type HoldSettings, type PersonalNode, type Settings } from "../core/api";
-import { qk, useAppState, useContacts, usePersonalNodes } from "../core/queries";
+import { api, errorMessage, type Contact, type HoldSettings, type Mailbox, type Settings } from "../core/api";
+import { qk, useAppState, useContacts, useMailboxes } from "../core/queries";
 import { formatSize } from "../lib/images";
 
 export const offersKey = ["mailbox-offers"] as const;
@@ -196,7 +196,7 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
  * friends try them: when one is full or off, they try the next.
  */
 function WhereToHold({ hold, onChange }: { hold: HoldSettings; onChange: (mailboxes: string[] | null) => void }) {
-  const nodes = usePersonalNodes().data ?? [];
+  const nodes = useMailboxes().data ?? [];
   if (nodes.length === 0) return null;
   const all = nodes.map((n) => n.id);
   // Ticked ones in your order (all of them when you haven't chosen), then the rest.
@@ -255,7 +255,7 @@ function WhereToHold({ hold, onChange }: { hold: HoldSettings; onChange: (mailbo
   );
 }
 
-function holdName(n: PersonalNode) {
+function holdName(n: Mailbox) {
   if (n.builtin) return "This device";
   if (n.name) return n.name;
   if (n.builtinOn) return `Built-in mailbox on ${n.builtinOn}`;

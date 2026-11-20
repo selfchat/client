@@ -1,4 +1,4 @@
-//! The built-in mailbox: a small personal node inside the desktop app.
+//! The built-in mailbox: a small mailbox server inside the desktop app.
 //!
 //! While this computer is on, it holds messages for your other devices
 //! while they're offline (a phone that's switched off, a laptop that's
@@ -48,7 +48,7 @@ pub async fn sync(app: &AppHandle) {
     if !core.has_account() {
         return;
     }
-    let want = core.state().map(|s| s.settings.personal_node).unwrap_or(false);
+    let want = core.state().map(|s| s.settings.builtin_mailbox).unwrap_or(false);
     let net = app.state::<NetState>().0.lock().await.clone();
     let Some(net) = net else { return };
     let mailbox = app.state::<Mailbox>();
@@ -84,14 +84,14 @@ async fn start(
     let endpoint = NodeEndpoint::start(node.clone(), cfg).await.map_err(|e| e.to_string())?;
     let id = id_string(&endpoint.id());
     net.learn_addr(endpoint.addr());
-    let paired = core.personal_nodes().map_err(|e| e.to_string())?.iter().any(|n| n.id == id);
+    let paired = core.mailboxes().map_err(|e| e.to_string())?.iter().any(|n| n.id == id);
     if !paired {
         let code = node.new_pairing_code().await.map_err(|e| e.to_string())?;
         let relay = endpoint.addr().relay_urls().next().map(|u| u.to_string());
         let link = PairingLink { v: 1, code, node: Some(id.clone()), relay, url: None };
-        net.pair_node(&link.encode()).await.map_err(|e| e.to_string())?;
+        net.pair_mailbox_server(&link.encode()).await.map_err(|e| e.to_string())?;
     }
     // Shown as "This device" when choosing where friends' mail is held.
-    core.set_builtin_node(&id).map_err(|e| e.to_string())?;
+    core.set_builtin_mailbox(&id).map_err(|e| e.to_string())?;
     Ok((id, endpoint))
 }

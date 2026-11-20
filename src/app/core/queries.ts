@@ -278,7 +278,7 @@ export function useCoreEvents() {
           void qc.invalidateQueries({ queryKey: ["devices"] });
         } else if (e.kind === "network") {
           void qc.invalidateQueries({ queryKey: ["network"] });
-          void qc.invalidateQueries({ queryKey: ["personal-nodes"] });
+          void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
           void qc.invalidateQueries({ queryKey: qk.check });
           void qc.invalidateQueries({ queryKey: ["mailbox-offers"] });
         }
@@ -307,27 +307,27 @@ export const useRemoveFromGroup = () =>
 export const useRenameGroup = () =>
   useChatMutation(({ chatId, title }: { chatId: string; title: string }) => api.renameGroup(chatId, title));
 
-export function usePersonalNodes() {
-  return useQuery({ queryKey: ["personal-nodes"], queryFn: () => api.listPersonalNodes(), refetchInterval: 30_000 });
+export function useMailboxes() {
+  return useQuery({ queryKey: ["mailbox-servers"], queryFn: () => api.listMailboxes(), refetchInterval: 30_000 });
 }
 
-export function usePairNode() {
+export function usePairMailboxServer() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (link: string) => api.pairPersonalNode(link),
+    mutationFn: (link: string) => api.pairMailboxServer(link),
     onSuccess: (nodes) => {
-      qc.setQueryData(["personal-nodes"], nodes);
+      qc.setQueryData(["mailbox-servers"], nodes);
       void qc.invalidateQueries({ queryKey: qk.check });
     },
   });
 }
 
-export function useRemoveNode() {
+export function useRemoveMailbox() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.removePersonalNode(id),
+    mutationFn: (id: string) => api.removeMailbox(id),
     onSuccess: (nodes) => {
-      qc.setQueryData(["personal-nodes"], nodes);
+      qc.setQueryData(["mailbox-servers"], nodes);
       void qc.invalidateQueries({ queryKey: qk.check });
     },
   });
@@ -348,10 +348,10 @@ export function useDevices() {
   return useQuery({ queryKey: ["devices"], queryFn: () => api.listDevices(), refetchInterval: 60_000 });
 }
 
-export function useLinkDevice() {
+export function useAddDevice() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (code: string) => api.linkDevice(code),
+    mutationFn: (code: string) => api.addDevice(code),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["devices"] });
       void qc.invalidateQueries({ queryKey: qk.chats });
@@ -373,7 +373,7 @@ export function useSetMailbox() {
     mutationFn: (on: boolean) => api.setMailbox(on),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.state });
-      void qc.invalidateQueries({ queryKey: ["personal-nodes"] });
+      void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
       void qc.invalidateQueries({ queryKey: qk.check });
     },
   });

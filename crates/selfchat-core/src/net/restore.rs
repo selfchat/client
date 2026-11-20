@@ -1,4 +1,4 @@
-//! Backups on your personal nodes: putting them there, and getting them
+//! Backups on your mailbox servers: putting them there, and getting them
 //! back on a new device with only your recovery words.
 
 use std::time::Duration;
@@ -22,20 +22,20 @@ const BACKUP_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 const NODE_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl Net {
-    /// Backs up to your personal nodes once a day, and when asked.
+    /// Backs up to your mailbox servers once a day, and when asked.
     pub(super) async fn backup_loop(net: std::sync::Weak<Net>) {
         loop {
             let Some(n) = net.upgrade() else { return };
             let asked = n.core.take_backup_request();
             let auto = n.core.state().map(|s| s.settings.auto_backup).unwrap_or(false);
             let due = n.core.last_mailbox_backup().ok().flatten().is_none_or(|t| now_ms() - t > BACKUP_EVERY_MS);
-            let nodes = n.core.personal_nodes().unwrap_or_default();
+            let nodes = n.core.mailboxes().unwrap_or_default();
             let mut failed = false;
             if !nodes.is_empty() && (asked || (auto && due)) {
                 match n.put_backup(&nodes.iter().map(|x| x.id.clone()).collect::<Vec<_>>()).await {
                     Ok(true) => n.core.set_last_mailbox_backup(now_ms()),
                     Ok(false) => {
-                        tracing::info!("no personal node took the backup; trying again later");
+                        tracing::info!("no mailbox server took the backup; trying again later");
                         failed = true;
                     }
                     Err(e) => {
@@ -76,7 +76,7 @@ impl Net {
     }
 }
 
-/// Finds your backup on your personal nodes with just your recovery words:
+/// Finds your backup on your mailbox servers with just your recovery words:
 /// looks up the nodes in your identity record on the DHT (or uses
 /// `known_nodes`), and fetches it as a new device of yours.
 pub async fn fetch_backup(words: &RecoveryWords, cfg: NetConfig, known_nodes: Vec<String>) -> Result<Vec<u8>> {

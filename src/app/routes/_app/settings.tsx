@@ -33,17 +33,17 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { api, errorMessage, type CheckState, type PersonalNode, type Settings, type Theme } from "../../core/api";
+import { api, errorMessage, type CheckState, type Mailbox, type Settings, type Theme } from "../../core/api";
 import {
   useAppState,
   useBlocked,
   useConnectionCheck,
   useDevices,
-  useLinkDevice,
+  useAddDevice,
   useNetworkStatus,
-  usePersonalNodes,
+  useMailboxes,
   useRemoveDevice,
-  useRemoveNode,
+  useRemoveMailbox,
   useSetAvatar,
   useSetMailbox,
   useRecoveryWords,
@@ -56,7 +56,7 @@ import { makeAvatar } from "../../lib/avatar-image";
 import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
-import { AddServer } from "../../components/node-setup";
+import { AddServer } from "../../components/mailbox-setup";
 import { HoldForFriends } from "../../components/mailbox-friends";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -104,9 +104,9 @@ const groups: { label: string; pages: Page[] }[] = [
         label: "Mailbox",
         icon: Inbox,
         keywords: "mailbox server offline docker raspberry pi always on pair setup",
-        body: (sub) => (sub ? <NodeDetailsSection id={sub} /> : <NodeSection />),
+        body: (sub) => (sub ? <MailboxDetailsSection id={sub} /> : <MailboxSection />),
         useSubpages: () =>
-          (usePersonalNodes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
+          (useMailboxes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
       },
       { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore", body: () => <BackupsSection /> },
       { id: "connection", label: "Connection check", icon: Activity, keywords: "network internet relay working problem", body: () => <ConnectionSection /> },
@@ -541,7 +541,7 @@ function RecoverySection() {
 
 function DevicesSection() {
   const devices = useDevices().data ?? [];
-  const link = useLinkDevice();
+  const link = useAddDevice();
   const remove = useRemoveDevice();
   const [adding, setAdding] = useState(false);
   const [code, setCode] = useState("");
@@ -666,16 +666,16 @@ function TailscaleNote() {
 }
 
 /** A mailbox's name: "This device" for the built-in one here, the name you gave it, another device's built-in one, or its short id. */
-function mailboxName(n: PersonalNode) {
+function mailboxName(n: Mailbox) {
   if (n.builtin) return "This device";
   if (n.name) return n.name;
   if (n.builtinOn) return `Built-in mailbox on ${n.builtinOn}`;
   return `${n.id.slice(0, 12)}…`;
 }
 
-function NodeSection() {
+function MailboxSection() {
   const [s] = useSetting();
-  const nodes = usePersonalNodes().data ?? [];
+  const nodes = useMailboxes().data ?? [];
   const mailbox = useSetMailbox();
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
@@ -691,7 +691,7 @@ function NodeSection() {
           title="Built-in mailbox"
           detail="Use this computer as your mailbox while it's on. It holds messages for your other devices, and from friends who write while you're away. It can't read them."
         >
-          <Switch label="Built-in mailbox" checked={s.personalNode} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
+          <Switch label="Built-in mailbox" checked={s.builtinMailbox} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
         </Row>
       </div>
       {mailbox.error && <p className="text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
@@ -748,7 +748,7 @@ function NodeSection() {
         )}
       </AnimatePresence>
 
-      <HoldForFriends hasMailbox={s.personalNode || nodes.length > 0} />
+      <HoldForFriends hasMailbox={s.builtinMailbox || nodes.length > 0} />
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Explainer
@@ -767,12 +767,12 @@ function NodeSection() {
 }
 
 /** Settings › Mailbox › one mailbox: how it's reached, its health, what it holds. */
-function NodeDetailsSection({ id }: { id: string }) {
+function MailboxDetailsSection({ id }: { id: string }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const node = (usePersonalNodes().data ?? []).find((n) => n.id === id);
-  const details = useQuery({ queryKey: ["node-details", id], queryFn: () => api.nodeDetails(id), refetchInterval: 15_000, enabled: !!node });
-  const remove = useRemoveNode();
+  const node = (useMailboxes().data ?? []).find((n) => n.id === id);
+  const details = useQuery({ queryKey: ["mailbox-details", id], queryFn: () => api.mailboxDetails(id), refetchInterval: 15_000, enabled: !!node });
+  const remove = useRemoveMailbox();
   const [forgotten, setForgotten] = useState<string[]>([]);
   const back = () => void navigate({ to: "/settings", hash: "node", replace: true });
 
@@ -799,7 +799,7 @@ function NodeDetailsSection({ id }: { id: string }) {
           {node.builtin ? (
             <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">This device</h3>
           ) : (
-            <NodeNameEditor id={id} name={node.name} canName={canName} />
+            <MailboxNameEditor id={id} name={node.name} canName={canName} />
           )}
           <p className="mt-1.5 flex items-center gap-2 text-muted">
             <StatusDot state={node.online ? "ok" : "warning"} />
@@ -893,9 +893,9 @@ function NodeDetailsSection({ id }: { id: string }) {
                         variant="ghost"
                         onClick={async () => {
                           if (!confirm(`Make this mailbox forget ${dev.name}? It stops holding messages and backups for it.`)) return;
-                          await api.forgetNodeDevice(id, dev.id);
+                          await api.forgetMailboxDevice(id, dev.id);
                           setForgotten((f) => [...f, dev.id]);
-                          void qc.invalidateQueries({ queryKey: ["node-details", id] });
+                          void qc.invalidateQueries({ queryKey: ["mailbox-details", id] });
                         }}
                       >
                         Forget
@@ -941,14 +941,14 @@ function NodeDetailsSection({ id }: { id: string }) {
 }
 
 /** A mailbox's name, with a pencil to change it. Every device of yours sees it. */
-function NodeNameEditor({ id, name, canName }: { id: string; name: string | null; canName: boolean }) {
+function MailboxNameEditor({ id, name, canName }: { id: string; name: string | null; canName: boolean }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(name ?? "");
   const rename = useMutation({
-    mutationFn: (next: string | null) => api.renameNode(id, next),
+    mutationFn: (next: string | null) => api.renameMailbox(id, next),
     onSuccess: (nodes) => {
-      qc.setQueryData(["personal-nodes"], nodes);
+      qc.setQueryData(["mailbox-servers"], nodes);
       setEditing(false);
     },
   });
@@ -1078,7 +1078,7 @@ function BlockedSection() {
 function BackupsSection() {
   const [note, setNote] = useState<string | null>(null);
   const [s, set] = useSetting();
-  const nodes = usePersonalNodes().data ?? [];
+  const nodes = useMailboxes().data ?? [];
   const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
   const [asked, setAsked] = useState(false);
   return (
@@ -1152,8 +1152,8 @@ function BackgroundSection() {
   const qc = useQueryClient();
   const login = useQuery({ queryKey: ["start-at-login"], queryFn: () => api.startAtLogin() });
   const [error, setError] = useState<string | null>(null);
-  const nodes = usePersonalNodes().data ?? [];
-  const mailboxOn = s?.personalNode || nodes.length > 0;
+  const nodes = useMailboxes().data ?? [];
+  const mailboxOn = s?.builtinMailbox || nodes.length > 0;
   if (!s) return null;
   const system = systemName();
   const startsWithSystem = login.data ?? false;
