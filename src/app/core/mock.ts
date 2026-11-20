@@ -13,6 +13,9 @@ import type {
   NetworkStatus,
   Profile,
   Settings,
+  NodeDetails,
+  NodeSetupState,
+  PersonalNode,
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
@@ -46,7 +49,7 @@ const defaultSettings: Settings = {
   startMinimized: true,
   trayHintShown: false,
   awayAfterMin: 10,
-  hold: { on: false, everyone: true, chosen: [], perPersonMb: 1024, totalMb: 10240, keepDays: 30, deleteOldest: false },
+  hold: { on: false, everyone: true, chosen: [], perPersonMb: 1024, totalMb: 10240, keepDays: 30, deleteOldest: false, mailboxes: null },
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -228,7 +231,7 @@ function demoMessage(chatId: string, authorId: string, body: string, sentAt: num
  * group, a deleted message, and a friend offering to hold your messages.
  */
 function demo(): Db {
-  db = { profile: null, settings: { ...defaultSettings, hold: { ...defaultSettings.hold, on: true } }, words: [], contacts: [], chats: [], messages: [] };
+  db = { profile: null, settings: { ...defaultSettings, personalNode: true, hold: { ...defaultSettings.hold, on: true } }, words: [], contacts: [], chats: [], messages: [] };
   db.profile = { identityId: rid(), name: "Alice", color: "#c8f542", recoverySaved: true, createdAt: Date.now() - 90 * 864e5 };
   db.words = Array.from({ length: 24 }, (_, i) => WORDS[i * 7]!);
   const now = Date.now();
@@ -276,6 +279,10 @@ function demo(): Db {
   const daveChat = addContact("Dave", "#b07cf5");
   const dave = db.contacts[2]!.identityId;
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
+  demoNodes = [
+    { id: "YnVpbHQtaW4tbWFpbGJveC1kZW1vLWlkLTEyMzQ1Njc4", name: null, builtin: true, features: ["name", "setup"], addedAt: now - 30 * 864e5, lastSeen: now - 10_000, online: true },
+    { id: "bEpJMmxMYTJGYnlVaG9tZS1zZXJ2ZXItZGVtby1pZA", name: "Home server", builtin: false, features: ["name", "setup"], addedAt: now - 9 * 864e5, lastSeen: now - 20_000, online: true },
+  ];
   demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
 
   // A group Alice owns.
@@ -287,6 +294,37 @@ function demo(): Db {
 
   persist();
   return db;
+}
+
+/** Your mailboxes: the demo has the built-in one and a home server. */
+let demoNodes: PersonalNode[] = [];
+/** A pretend server setup: pairs a few seconds after it starts. */
+let mockSetup: { token: string; expires: number; startedAt: number } | null = null;
+let mockPaired: string | null = null;
+
+function mockNodeDetails(n: PersonalNode): NodeDetails {
+  const now = Date.now();
+  return {
+    node: n,
+    version: "0.13.0",
+    startedAt: now - (n.builtin ? 2 : 9 * 24) * 3600 * 1000,
+    connection: n.builtin ? { direct: true, rttMs: 1, via: "127.0.0.1:52140" } : { direct: false, rttMs: 48, via: "euw1-1.relay.iroh.network" },
+    holds: {
+      devices: [
+        { id: "demo-this", name: "Alice's laptop", thisDevice: true, lastSeen: now - 20_000, waiting: 0 },
+        { id: "demo-phone", name: "Alice's phone", thisDevice: false, lastSeen: now - 5 * 3600 * 1000, waiting: 3 },
+      ],
+      mailWaiting: 3,
+      mailBytes: 24_576,
+      files: 2,
+      fileBytes: 3_400_000,
+      backups: n.builtin ? 0 : 3,
+      backupBytes: n.builtin ? 0 : 1_250_000,
+      diskUsed: 48_000_000,
+      diskFree: n.builtin ? 210_000_000_000 : 31_000_000_000,
+    },
+    error: null,
+  };
 }
 
 /** Friends' offers to hold your messages (the demo has one). */
@@ -661,11 +699,44 @@ export const mockApi: CoreApi = {
     return delay(db.settings);
   },
 
-  listPersonalNodes: async () => [],
+  listPersonalNodes: async () => delay(demoNodes, 0),
   async pairPersonalNode() {
     throw new CoreError("Adding a mailbox needs the desktop app.");
   },
-  removePersonalNode: async () => [],
+  async removePersonalNode(id) {
+    demoNodes = demoNodes.filter((n) => n.id !== id);
+    return delay(demoNodes);
+  },
+  async startNodeSetup() {
+    if (!mockSetup) mockSetup = { token: "eyJ2IjoxLCJkZXZpY2UiOiJkZW1vIiwiY29kZSI6ImRlbW8iLCJleHBpcmVzIjowfQ", expires: Date.now() + 864e5, startedAt: Date.now() };
+    mockPaired = null;
+    return delay({ token: mockSetup.token, expires: mockSetup.expires, serverVersion: "0.13.0" });
+  },
+  async cancelNodeSetup() {
+    mockSetup = null;
+    mockPaired = null;
+  },
+  async nodeSetupState(): Promise<NodeSetupState> {
+    // In the demo, a server "checks in" eight seconds after the command is shown.
+    if (mockSetup && Date.now() - mockSetup.startedAt > 8000) {
+      const id = "ZGVtby1uZXctc2VydmVyLWlkLWZvci10aGUtcHJldmlldw";
+      demoNodes = [...demoNodes, { id, name: null, builtin: false, features: ["name", "setup"], addedAt: Date.now(), lastSeen: Date.now(), online: true }];
+      mockSetup = null;
+      mockPaired = id;
+    }
+    const waiting = mockSetup ? { token: mockSetup.token, expires: mockSetup.expires, serverVersion: "0.13.0" } : null;
+    return delay({ waiting, paired: mockPaired, error: null }, 0);
+  },
+  async nodeDetails(id) {
+    const n = demoNodes.find((x) => x.id === id);
+    if (!n) throw new CoreError("That mailbox is gone.");
+    return delay(mockNodeDetails(n), 300);
+  },
+  async renameNode(id, name) {
+    demoNodes = demoNodes.map((n) => (n.id === id ? { ...n, name: name?.trim() || null } : n));
+    return delay(demoNodes);
+  },
+  async forgetNodeDevice() {},
   async setStatus(status, until) {
     db.settings = { ...db.settings, status, statusUntil: until };
     persist();

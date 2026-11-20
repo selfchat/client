@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -253,6 +253,13 @@ CREATE TABLE node_commands (
 );
 "#;
 
+/// Your mailboxes' names (set on the mailbox, so all your devices see the
+/// same one) and what each can do, as last read from it.
+const MIGRATION_17: &str = r#"
+ALTER TABLE nodes ADD COLUMN name TEXT;
+ALTER TABLE nodes ADD COLUMN features TEXT;
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -271,6 +278,10 @@ pub struct NodeRow {
     pub relay: Option<String>,
     pub added_at: i64,
     pub last_seen: Option<i64>,
+    /// The name the mailbox last told us.
+    pub name: Option<String>,
+    /// What the mailbox can do (`Info.features`), once known.
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -481,6 +492,9 @@ impl Store {
         }
         if version < 16 {
             self.conn.execute_batch(MIGRATION_16)?;
+        }
+        if version < 17 {
+            self.conn.execute_batch(MIGRATION_17)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -865,6 +879,11 @@ impl Store {
         Ok(self.conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
     }
 
+    pub fn delete_meta(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM meta WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
@@ -981,7 +1000,7 @@ impl Store {
     }
 
     pub fn offers(&self) -> Result<Vec<OfferRow>> {
-        let mut stmt = self.conn.prepare("SELECT id, outgoing, identity, mailbox, relay, state, inbox, at FROM mailbox_offers")?;
+        let mut stmt = self.conn.prepare("SELECT id, outgoing, identity, mailbox, relay, state, inbox, at FROM mailbox_offers ORDER BY rowid")?;
         let rows = stmt.query_map([], offer_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
@@ -1299,9 +1318,17 @@ impl Store {
     }
 
     pub fn nodes(&self) -> Result<Vec<NodeRow>> {
-        let mut stmt = self.conn.prepare("SELECT id, relay, added_at, last_seen FROM nodes ORDER BY added_at")?;
+        let mut stmt = self.conn.prepare("SELECT id, relay, added_at, last_seen, name, features FROM nodes ORDER BY added_at")?;
         let rows = stmt.query_map([], |r| {
-            Ok(NodeRow { id: r.get(0)?, relay: r.get(1)?, added_at: r.get(2)?, last_seen: r.get(3)? })
+            let features: Option<String> = r.get(5)?;
+            Ok(NodeRow {
+                id: r.get(0)?,
+                relay: r.get(1)?,
+                added_at: r.get(2)?,
+                last_seen: r.get(3)?,
+                name: r.get(4)?,
+                features: features.and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default(),
+            })
         })?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
@@ -1317,6 +1344,16 @@ impl Store {
 
     pub fn remove_node(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM nodes WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// What a mailbox said about itself: its name, and its features when
+    /// known (None keeps the last ones).
+    pub fn set_node_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
+        self.conn.execute("UPDATE nodes SET name = ?2 WHERE id = ?1", params![id, name])?;
+        if let Some(f) = features {
+            self.conn.execute("UPDATE nodes SET features = ?2 WHERE id = ?1", params![id, serde_json::to_string(f)?])?;
+        }
         Ok(())
     }
 

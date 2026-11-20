@@ -10,7 +10,9 @@
 //! whose.
 //!
 //! Holding mail for friends: with "Hold messages for my friends" on, your
-//! app offers each chosen friend a place on each of your mailboxes. Their
+//! app offers each chosen friend a place on each mailbox you chose to hold
+//! their mail (all of them unless you picked), in your order, so they try
+//! the next one when one is full or offline. Their
 //! app shows the offer like a friend request; accepting sends back their
 //! inbox id, which your device adds to the mailbox's allow-list. Changes to
 //! a mailbox are signed owner commands, queued here and sent by the network
@@ -205,10 +207,16 @@ impl Core {
                 .filter(|id| hold.everyone || hold.chosen.contains(id))
                 .collect();
             let offers = s.store.offers()?;
+            // Your own inbox always, and the limits, on every mailbox.
             for n in &nodes {
-                // Your own inbox always, and the limits.
                 s.store.queue_command(&n.id, &OwnerCommand::Hold { rule: InboxRule { inbox: Self::inbox_key(s, &n.id).id(), limit_bytes: None, keep: Some(Keep::Forever) } })?;
                 s.store.queue_command(&n.id, &OwnerCommand::SetLimits { limits: hold.limits() })?;
+            }
+            // Friends' mail only on the mailboxes you ticked, offered in your order.
+            let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
+            let holding: Vec<String> = hold.holding_on(&ids).into_iter().cloned().collect();
+            for id in &holding {
+                let Some(n) = nodes.iter().find(|n| n.id == *id) else { continue };
                 for f in &friends {
                     let live = offers.iter().find(|o| o.outgoing && o.identity == *f && o.mailbox == n.id && (o.state == "pending" || o.state == "accepted"));
                     // Pending: ask again, in case it didn't reach them (they ignore repeats).
@@ -236,9 +244,10 @@ impl Core {
                     }
                 }
             }
-            // Offers for people no longer in scope, or everyone when it's off.
+            // Offers for people no longer in scope, on mailboxes you unticked,
+            // or everyone when it's off.
             for o in offers.iter().filter(|o| o.outgoing && (o.state == "pending" || o.state == "accepted")) {
-                if hold.on && friends.contains(&o.identity) && nodes.iter().any(|n| n.id == o.mailbox) {
+                if hold.on && friends.contains(&o.identity) && holding.contains(&o.mailbox) {
                     if let Some(inbox) = &o.inbox {
                         let rule = InboxRule { inbox: inbox.clone(), limit_bytes: hold.per_person_mb.map(|m| u64::from(m) * MB), keep: Some(hold.keep()) };
                         s.store.queue_command(&o.mailbox, &OwnerCommand::Hold { rule })?;
@@ -420,5 +429,36 @@ mod tests {
         let record = a.identity_record().unwrap();
         assert_eq!(record.mailboxes.len(), 1);
         assert_eq!(record.mailboxes[0].inbox.len(), selfchat_proto::inbox::ID_LEN);
+    }
+
+    #[test]
+    fn friends_mail_is_held_only_on_ticked_mailboxes() {
+        let (dir, dir2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a, _) = core(dir.path());
+        let (b, _) = core(dir2.path());
+        a.create_account("Alice", "#c8f542").unwrap();
+        b.create_account("Bob", "#42d6f5").unwrap();
+        a.add_friend(&b.friend_link().unwrap().full).unwrap();
+        let (home, cloud) = ("aW5ib3gtbm9kZS1mb3ItdGVzdHMtb25seS0xMjM0NTY", "Y2xvdWQtbm9kZS1mb3ItdGVzdHMtb25seS0xMjM0NTY");
+        a.add_node(home, None).unwrap();
+        a.add_node(cloud, None).unwrap();
+        let mut s = a.state().unwrap().settings;
+        s.hold = HoldSettings { on: true, mailboxes: Some(vec![cloud.into()]), ..Default::default() };
+        a.update_settings(s.clone()).unwrap();
+        a.sync_mailbox_offers().unwrap();
+        let offers = a.mailbox_offers().unwrap();
+        assert_eq!(offers.len(), 1, "one offer, for the ticked mailbox only");
+        // Tick both, home first: a second offer.
+        s.hold.mailboxes = Some(vec![home.into(), cloud.into()]);
+        a.update_settings(s.clone()).unwrap();
+        a.sync_mailbox_offers().unwrap();
+        assert_eq!(a.mailbox_offers().unwrap().iter().filter(|o| o.state == "pending").count(), 2);
+        // Untick the cloud one: its offer stops, home's stays.
+        s.hold.mailboxes = Some(vec![home.into()]);
+        a.update_settings(s).unwrap();
+        a.sync_mailbox_offers().unwrap();
+        let offers = a.mailbox_offers().unwrap();
+        assert_eq!(offers.iter().filter(|o| o.state == "pending").count(), 1);
+        assert_eq!(offers.iter().filter(|o| o.state == "stopped").count(), 1);
     }
 }

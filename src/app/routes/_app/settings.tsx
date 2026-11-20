@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
 import { useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
@@ -33,7 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { api, errorMessage, type CheckState, type Settings, type Theme } from "../../core/api";
+import { api, errorMessage, type CheckState, type PersonalNode, type Settings, type Theme } from "../../core/api";
 import {
   useAppState,
   useBlocked,
@@ -41,7 +41,6 @@ import {
   useDevices,
   useLinkDevice,
   useNetworkStatus,
-  usePairNode,
   usePersonalNodes,
   useRemoveDevice,
   useRemoveNode,
@@ -57,7 +56,7 @@ import { makeAvatar } from "../../lib/avatar-image";
 import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { AddServer } from "../../components/node-setup";
 import { HoldForFriends } from "../../components/mailbox-friends";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -70,7 +69,10 @@ type Page = {
   icon: ComponentType<{ className?: string }>;
   /** Extra words people might search for. */
   keywords: string;
-  body: () => ReactNode;
+  /** The page, or one of its sub-pages (`/settings#id/sub`). */
+  body: (sub?: string) => ReactNode;
+  /** Sub-pages shown under it in the sidebar. */
+  useSubpages?: () => { id: string; label: string; dot?: DotState }[];
 };
 
 /** Settings pages, in groups. Links elsewhere open one with `/settings#id`. */
@@ -97,7 +99,15 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: "Mailbox and backups",
     pages: [
-      { id: "node", label: "Mailbox", icon: Inbox, keywords: "server node offline docker community always on pair", body: () => <NodeSection /> },
+      {
+        id: "node",
+        label: "Mailbox",
+        icon: Inbox,
+        keywords: "server node offline docker community always on pair setup",
+        body: (sub) => (sub ? <NodeDetailsSection id={sub} /> : <NodeSection />),
+        useSubpages: () =>
+          (usePersonalNodes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
+      },
       { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore", body: () => <BackupsSection /> },
       { id: "connection", label: "Connection check", icon: Activity, keywords: "network internet relay working problem", body: () => <ConnectionSection /> },
     ],
@@ -119,7 +129,8 @@ function SettingsScreen() {
   const hash = useLocation({ select: (l) => l.hash });
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
-  const current = pages.find((p) => p.id === hash) ?? pages[0];
+  const [pageId, sub] = hash.split(/\/(.*)/s);
+  const current = pages.find((p) => p.id === pageId) ?? pages[0];
   const go = (id: string) => void navigate({ to: "/settings", hash: id, replace: true });
 
   const found = useMemo(() => {
@@ -161,7 +172,7 @@ function SettingsScreen() {
         <nav className="flex-1 overflow-y-auto px-2 pb-3">
           {found ? (
             found.length ? (
-              <NavList pages={found} current={current.id} onPick={pick} />
+              <NavList pages={found} current={current.id} sub={sub} onPick={pick} />
             ) : (
               <p className="px-3 py-2 text-[13px] text-faint">Nothing matches “{query.trim()}”.</p>
             )
@@ -171,7 +182,7 @@ function SettingsScreen() {
               {groups.map((g) => (
                 <div key={g.label} className="mt-4">
                   <div className="px-3 pb-1 text-[11.5px] font-medium tracking-wide text-faint uppercase">{g.label}</div>
-                  <NavList pages={g.pages} current={current.id} onPick={go} />
+                  <NavList pages={g.pages} current={current.id} sub={sub} onPick={go} />
                 </div>
               ))}
             </>
@@ -181,8 +192,8 @@ function SettingsScreen() {
       <Pane className="min-w-0 flex-1">
         <div className="flex-1 overflow-y-auto">
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={current.id} {...fade} className="mx-auto flex max-w-[680px] flex-col px-10 py-9">
-              {current.body()}
+            <motion.div key={hash || current.id} {...fade} className="mx-auto flex max-w-[680px] flex-col px-10 py-9">
+              {current.body(sub || undefined)}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -191,32 +202,80 @@ function SettingsScreen() {
   );
 }
 
-function NavList({ pages, current, onPick }: { pages: Page[]; current: string; onPick: (id: string) => void }) {
+function NavList({ pages, current, sub, onPick }: { pages: Page[]; current: string; sub?: string; onPick: (id: string) => void }) {
   return (
     <div className="flex flex-col gap-0.5">
       {pages.map((p) => (
-        <a
-          key={p.id}
-          href={`#${p.id}`}
-          aria-current={current === p.id ? "page" : undefined}
-          onClick={(e) => {
-            e.preventDefault();
-            onPick(p.id);
-          }}
-          className={cn(
-            "relative isolate flex items-center gap-2.5 rounded-[10px] px-3 py-[7px] text-[13.5px]",
-            current === p.id ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
+        <div key={p.id}>
+          <a
+            href={`#${p.id}`}
+            aria-current={current === p.id && !sub ? "page" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              onPick(p.id);
+            }}
+            className={cn(
+              "relative isolate flex items-center gap-2.5 rounded-[10px] px-3 py-[7px] text-[13.5px]",
+              current === p.id ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
+            )}
+          >
+            {current === p.id && !sub && (
+              <motion.span layoutId="settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[10px] bg-surface-2" />
+            )}
+            <p.icon className={cn("size-4 shrink-0", current === p.id ? "text-volt-text" : "text-faint")} />
+            <span className="min-w-0 flex-1 truncate">{p.label}</span>
+            <NavHint id={p.id} />
+            {p.useSubpages && <SubChevron open={current === p.id} />}
+          </a>
+          {p.useSubpages && (
+            <AnimatePresence initial={false}>
+              {current === p.id && <SubNav page={p} sub={sub} onPick={onPick} />}
+            </AnimatePresence>
           )}
-        >
-          {current === p.id && (
-            <motion.span layoutId="settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[10px] bg-surface-2" />
-          )}
-          <p.icon className={cn("size-4 shrink-0", current === p.id ? "text-volt-text" : "text-faint")} />
-          <span className="min-w-0 flex-1 truncate">{p.label}</span>
-          <NavHint id={p.id} />
-        </a>
+        </div>
       ))}
     </div>
+  );
+}
+
+function SubChevron({ open }: { open: boolean }) {
+  return (
+    <motion.span animate={{ rotate: open ? 90 : 0 }} transition={spring.snappy} className="flex text-faint">
+      <ChevronRight className="size-3.5" />
+    </motion.span>
+  );
+}
+
+/** A page's sub-pages, indented under it (Mailbox › each mailbox). */
+function SubNav({ page, sub, onPick }: { page: Page; sub?: string; onPick: (id: string) => void }) {
+  const items = page.useSubpages!();
+  if (items.length === 0) return null;
+  return (
+    <motion.div {...collapse} className="overflow-hidden">
+      <div className="my-0.5 ml-[18px] flex flex-col gap-0.5 border-l border-line pl-2.5">
+        {items.map((i) => (
+          <a
+            key={i.id}
+            href={`#${page.id}/${i.id}`}
+            aria-current={sub === i.id ? "page" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              onPick(`${page.id}/${i.id}`);
+            }}
+            className={cn(
+              "relative isolate flex items-center gap-2 rounded-[9px] px-2.5 py-[5px] text-[13px]",
+              sub === i.id ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
+            )}
+          >
+            {sub === i.id && (
+              <motion.span layoutId="settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[9px] bg-surface-2" />
+            )}
+            {i.dot && <StatusDot state={i.dot} />}
+            <span className="min-w-0 flex-1 truncate">{i.label}</span>
+          </a>
+        ))}
+      </div>
+    </motion.div>
   );
 }
 
@@ -286,9 +345,6 @@ function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode
     </div>
   );
 }
-
-/** The server's setup guide, published with each server release. */
-const SERVER_SETUP_URL = "https://github.com/selfchat/releases/releases?q=server-v&expanded=true";
 
 const select = "h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none";
 
@@ -609,14 +665,17 @@ function TailscaleNote() {
   );
 }
 
+/** A mailbox's name: yours for it, "This device" for the built-in one, or its short id. */
+function mailboxName(n: PersonalNode) {
+  return n.builtin ? "This device" : n.name || `${n.id.slice(0, 12)}…`;
+}
+
 function NodeSection() {
   const [s] = useSetting();
   const nodes = usePersonalNodes().data ?? [];
-  const pair = usePairNode();
-  const remove = useRemoveNode();
   const mailbox = useSetMailbox();
-  const [link, setLink] = useState("");
-  const [showPair, setShowPair] = useState(false);
+  const navigate = useNavigate();
+  const [adding, setAdding] = useState(false);
   if (!s) return null;
   return (
     <Section
@@ -629,53 +688,68 @@ function NodeSection() {
           title="Built-in mailbox"
           detail="Use this computer as your mailbox while it's on. It holds messages for your other devices, and from friends who write while you're away. It can't read them."
         >
-          <Switch
-            label="Built-in mailbox"
-            checked={s.personalNode}
-            disabled={mailbox.isPending}
-            onCheckedChange={(v) => mailbox.mutate(v)}
-          />
+          <Switch label="Built-in mailbox" checked={s.personalNode} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
         </Row>
       </div>
-      {mailbox.error && <p className="mt-2 text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
+      {mailbox.error && <p className="text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
+
+      {nodes.length > 0 && (
+        <div>
+          <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Mailboxes in use</h4>
+          <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+            {nodes.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => void navigate({ to: "/settings", hash: `node/${n.id}`, replace: true })}
+                className="flex w-full items-center gap-3 border-b border-line px-4 py-3.5 text-left last:border-b-0 hover:bg-hover"
+              >
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
+                  {n.builtin ? <Monitor className="size-4" /> : <Server className="size-4" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2 font-medium">
+                    <StatusDot state={n.online ? "ok" : "warning"} />
+                    <span className={cn("truncate", !n.builtin && !n.name && "font-mono text-[13px]")}>{mailboxName(n)}</span>
+                  </span>
+                  <span className="block pl-[18px] text-[13px] text-faint">
+                    {n.online
+                      ? n.builtin
+                        ? "The built-in mailbox, while this computer is on."
+                        : "Online, and holding your messages while you're away."
+                      : n.lastSeen
+                        ? `Last reached ${new Date(n.lastSeen).toLocaleString()}.`
+                        : "Not connected yet."}
+                  </span>
+                </span>
+                <ChevronRight className="size-4 text-faint" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <AnimatePresence mode="wait" initial={false}>
+        {adding ? (
+          <motion.div key="add" {...fade}>
+            <AddServer onClose={() => setAdding(false)} />
+          </motion.div>
+        ) : (
+          <motion.div key="button" {...fade} className="self-start">
+            <Button onClick={() => setAdding(true)}>
+              <Server /> Add a server that's always on
+            </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <HoldForFriends hasMailbox={s.personalNode || nodes.length > 0} />
 
-      {nodes.length > 0 && (
-        <>
-          <h4 className="mt-6 mb-2 text-[13px] font-medium text-muted">Mailboxes in use</h4>
-          <div className={card}>
-            {nodes.map((n) => (
-              <Row
-                key={n.id}
-                title={
-                  <span className="flex items-center gap-2">
-                    <StatusDot state={n.online ? "ok" : "warning"} />
-                    <span className="font-mono text-[13px]">{n.id.slice(0, 12)}…</span>
-                  </span>
-                }
-                detail={
-                  n.online
-                    ? "Online, and holding your messages while you're away."
-                    : n.lastSeen
-                      ? `Last reached ${new Date(n.lastSeen).toLocaleString()}.`
-                      : "Not connected yet."
-                }
-              >
-                <Button size="sm" variant="ghost" onClick={() => remove.mutate(n.id)}>
-                  Remove
-                </Button>
-              </Row>
-            ))}
-          </div>
-        </>
-      )}
-
-      <div className="mt-6 grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2">
         <Explainer
           icon={<Server className="size-4" />}
           title="A server that's always on"
-          body="Your own mailbox on a home server, NAS or rented server, set up with one Docker command. It never switches off, it's only for you, and it can't read your messages."
+          body="Your own mailbox on a home server, NAS or rented server, set up with one command. It never switches off, it's only for you, and it can't read your messages."
         />
         <Explainer
           icon={<Users className="size-4" />}
@@ -683,54 +757,228 @@ function NodeSection() {
           body="Servers other people run for group spaces with channels. Your direct messages never go through them."
         />
       </div>
-
-      {showPair ? (
-        <form
-          className="mt-4 flex flex-col gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              await pair.mutateAsync(link.trim());
-              setLink("");
-              setShowPair(false);
-            } catch {
-              // Shown below.
-            }
-          }}
-        >
-          <Field
-            label="Pairing link"
-            hint={
-              <>
-                On your server, run <code>selfchat-server pair</code> and paste the link it shows here. No server yet?{" "}
-                <button type="button" className="text-volt-text underline-offset-2 hover:underline" onClick={() => void openUrl(SERVER_SETUP_URL)}>
-                  How to set one up
-                </button>{" "}
-                on a Raspberry Pi, a NAS, a rented server or with Docker.
-              </>
-            }
-            error={pair.error ? errorMessage(pair.error) : undefined}
-          >
-            <div className="flex gap-2">
-              <Input
-                autoFocus
-                placeholder="selfchat://pair/…"
-                className="font-mono text-[13px]"
-                value={link}
-                onChange={(e) => setLink(e.target.value)}
-              />
-              <Button variant="primary" type="submit" disabled={!link.trim() || pair.isPending}>
-                {pair.isPending ? "Pairing…" : "Pair"}
-              </Button>
-            </div>
-          </Field>
-        </form>
-      ) : (
-        <Button className="mt-4" onClick={() => setShowPair(true)}>
-          <Server /> Add a server that's always on
-        </Button>
-      )}
     </Section>
+  );
+}
+
+/** Settings › Mailbox › one mailbox: how it's reached, its health, what it holds. */
+function NodeDetailsSection({ id }: { id: string }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const node = (usePersonalNodes().data ?? []).find((n) => n.id === id);
+  const details = useQuery({ queryKey: ["node-details", id], queryFn: () => api.nodeDetails(id), refetchInterval: 15_000, enabled: !!node });
+  const remove = useRemoveNode();
+  const [forgotten, setForgotten] = useState<string[]>([]);
+  const back = () => void navigate({ to: "/settings", hash: "node", replace: true });
+
+  if (!node) {
+    return (
+      <Section id="node" title="Mailbox" description="That mailbox isn't one of yours any more.">
+        <Button onClick={back}>Back to Mailbox</Button>
+      </Section>
+    );
+  }
+  const d = details.data;
+  const h = d?.holds;
+  const canName = node.features.includes("name");
+  return (
+    <section id={`node/${id}`}>
+      <button type="button" onClick={back} className="mb-3 text-[12.5px] text-faint hover:text-fg">
+        Mailbox <span className="text-muted">›</span> <span className="text-muted">{mailboxName(node)}</span>
+      </button>
+      <header className="mb-7 flex items-start gap-4">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">
+          {node.builtin ? <Monitor className="size-5" /> : <Server className="size-5" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          {node.builtin ? (
+            <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">This device</h3>
+          ) : (
+            <NodeNameEditor id={id} name={node.name} canName={canName} />
+          )}
+          <p className="mt-1.5 flex items-center gap-2 text-muted">
+            <StatusDot state={node.online ? "ok" : "warning"} />
+            {node.builtin ? "The built-in mailbox, running inside selfchat on this computer." : node.online ? "Online" : "Offline"}
+          </p>
+        </div>
+        <Button size="sm" variant="ghost" disabled={details.isFetching} onClick={() => void details.refetch()} aria-label="Check again">
+          <RefreshCw className={cn(details.isFetching && "animate-spin")} />
+        </Button>
+      </header>
+
+      <div className="flex flex-col gap-6">
+        {d?.error && (
+          <div className="rounded-2xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13px]">Couldn't reach it just now: {d.error}</div>
+        )}
+
+        <div>
+          <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Connection</h4>
+          <div className={card}>
+            <Row
+              title={d?.connection ? (d.connection.direct ? "Direct" : "Through a relay") : "Not connected right now"}
+              detail={
+                d?.connection
+                  ? d.connection.direct
+                    ? `Straight from this device${d.connection.via ? `, at ${d.connection.via}` : ""}. The fastest way.`
+                    : `Through ${d.connection.via ?? "a relay"}. The relay can't read anything, but it's slower than a direct connection.`
+                  : "This device connects when it next collects mail."
+              }
+            >
+              {d?.connection?.rttMs != null && <span className="text-[13px] text-muted tabular-nums">{d.connection.rttMs} ms</span>}
+            </Row>
+          </div>
+        </div>
+
+        <div>
+          <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Health</h4>
+          <div className={card}>
+            <Row title="Last reached" detail={node.lastSeen ? new Date(node.lastSeen).toLocaleString() : "Never"} />
+            <Row title="Running since" detail={d?.startedAt ? new Date(d.startedAt).toLocaleString() : d ? "Its version doesn't say" : "…"} />
+            <Row title="Version" detail={d?.version ? `selfchat-server ${d.version}` : "…"} />
+          </div>
+        </div>
+
+        {h && (
+          <div>
+            <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">What it holds</h4>
+            <div className={card}>
+              <Row title="Messages waiting" detail={`${h.mailWaiting} ${h.mailWaiting === 1 ? "message" : "messages"}`}>
+                <span className="text-[13px] text-muted">{formatSize(h.mailBytes)}</span>
+              </Row>
+              <Row title="Files" detail={`${h.files} ${h.files === 1 ? "file" : "files"}`}>
+                <span className="text-[13px] text-muted">{formatSize(h.fileBytes)}</span>
+              </Row>
+              <Row title="Backups" detail={`${h.backups} kept`}>
+                <span className="text-[13px] text-muted">{formatSize(h.backupBytes)}</span>
+              </Row>
+              <Row title="Disk" detail={h.diskFree != null ? `${formatSize(h.diskFree)} free` : "Free space unknown"}>
+                <span className="text-[13px] text-muted">{formatSize(h.diskUsed)} used</span>
+              </Row>
+            </div>
+          </div>
+        )}
+
+        {h && h.devices.length > 0 && (
+          <div>
+            <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Your devices on it</h4>
+            <div className={card}>
+              {h.devices.map((dev) => (
+                <Row
+                  key={dev.id}
+                  title={
+                    <span className="flex items-center gap-2">
+                      <DeviceIcon name={dev.name} /> {dev.name}
+                      {dev.thisDevice && <span className="text-[12px] font-normal text-faint">This device</span>}
+                    </span>
+                  }
+                  detail={`Last collected ${new Date(dev.lastSeen).toLocaleString()}${dev.waiting ? `. ${dev.waiting} waiting for it` : ""}.`}
+                >
+                  {!dev.thisDevice &&
+                    (forgotten.includes(dev.id) ? (
+                      <span className="text-[12px] text-faint">Forgotten</span>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          if (!confirm(`Make this mailbox forget ${dev.name}? It stops holding messages and backups for it.`)) return;
+                          await api.forgetNodeDevice(id, dev.id);
+                          setForgotten((f) => [...f, dev.id]);
+                          void qc.invalidateQueries({ queryKey: ["node-details", id] });
+                        }}
+                      >
+                        Forget
+                      </Button>
+                    ))}
+                </Row>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {!node.builtin && (
+          <div className={card}>
+            <Row title="Remove this mailbox" detail="This device stops using it. Whatever it holds stays on the server until you delete it there.">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-danger"
+                disabled={remove.isPending}
+                onClick={async () => {
+                  if (!confirm(`Remove ${mailboxName(node)}? This device stops collecting messages from it.`)) return;
+                  await remove.mutateAsync(id);
+                  back();
+                }}
+              >
+                Remove
+              </Button>
+            </Row>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** A mailbox's name, with a pencil to change it. Every device of yours sees it. */
+function NodeNameEditor({ id, name, canName }: { id: string; name: string | null; canName: boolean }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name ?? "");
+  const rename = useMutation({
+    mutationFn: (next: string | null) => api.renameNode(id, next),
+    onSuccess: (nodes) => {
+      qc.setQueryData(["personal-nodes"], nodes);
+      setEditing(false);
+    },
+  });
+  if (editing)
+    return (
+      <form
+        className="flex flex-col gap-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          rename.mutate(draft.trim() || null);
+        }}
+      >
+        <div className="flex items-center gap-1.5">
+          <Input
+            autoFocus
+            aria-label="Mailbox name"
+            maxLength={64}
+            placeholder="Home server"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
+            onFocus={(e) => e.target.select()}
+            className="-my-1 h-9 max-w-[320px] font-display text-lg font-semibold"
+          />
+          <Button size="icon" variant="primary" type="submit" aria-label="Save name" disabled={rename.isPending}>
+            <Check />
+          </Button>
+          <Button size="icon" variant="ghost" type="button" aria-label="Cancel" onClick={() => setEditing(false)}>
+            <X />
+          </Button>
+        </div>
+        {rename.error && <span className="text-[13px] text-danger">{errorMessage(rename.error)}</span>}
+      </form>
+    );
+  return (
+    <button
+      type="button"
+      disabled={!canName}
+      onClick={() => {
+        setDraft(name ?? "");
+        setEditing(true);
+      }}
+      className="group flex max-w-full items-center gap-2 text-left disabled:cursor-default"
+      data-tooltip={canName ? "Rename" : "Update selfchat-server to name it"}
+    >
+      <h3 className={cn("truncate font-display text-[22px] leading-tight font-semibold tracking-tight", !name && "text-muted")}>
+        {name || "Unnamed mailbox"}
+      </h3>
+      {canName && <Pencil className="size-4 shrink-0 text-faint group-hover:text-fg" />}
+    </button>
   );
 }
 

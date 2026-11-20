@@ -20,6 +20,9 @@ import type {
   Message,
   NetworkStatus,
   NewAccount,
+  NodeDetails,
+  NodeSetup,
+  NodeSetupState,
   PersonalNode,
   Profile,
   Settings,
@@ -58,6 +61,12 @@ export type {
   MessageStatus,
   NetworkStatus,
   NewAccount,
+  NodeConnection,
+  NodeDetails,
+  NodeDevice,
+  NodeHolds,
+  NodeSetup,
+  NodeSetupState,
   PersonalNode,
   Presence,
   Profile,
@@ -189,6 +198,18 @@ export interface CoreApi {
   /** Pairs with a node using the link `selfchat-server pair` shows. */
   pairPersonalNode(link: string): Promise<PersonalNode[]>;
   removePersonalNode(id: string): Promise<PersonalNode[]>;
+  /** Starts setting up a server with a command to paste: the token for it (the same one until it's used or cancelled). */
+  startNodeSetup(): Promise<NodeSetup>;
+  /** Stops waiting for a server to set up; one started with the token is refused. */
+  cancelNodeSetup(): Promise<void>;
+  /** How setting up a server is going. */
+  nodeSetupState(): Promise<NodeSetupState>;
+  /** One of your mailboxes: what it is, how it's reached and what it holds. */
+  nodeDetails(id: string): Promise<NodeDetails>;
+  /** Names one of your mailboxes (null clears it); every device of yours sees it. */
+  renameNode(id: string, name: string | null): Promise<PersonalNode[]>;
+  /** Tells one of your mailboxes to forget one of your devices. */
+  forgetNodeDevice(node: string, device: string): Promise<void>;
   /** Sets your status; `until` is milliseconds since the epoch, or null for until you change it. */
   setStatus(status: UserStatus, until: number | null): Promise<Settings>;
   setIdle(idle: boolean): Promise<void>;

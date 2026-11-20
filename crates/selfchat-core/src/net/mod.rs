@@ -37,8 +37,10 @@ use tokio::task::JoinHandle;
 mod friend_code;
 mod linking;
 mod restore;
+mod setup;
 pub use linking::{LinkBoard, LinkListener, LinkState};
 pub use restore::fetch_backup;
+pub use setup::SERVER_RELEASE;
 
 use crate::messaging::Delivery;
 use crate::{now_ms, Core, Error, Result};
@@ -133,6 +135,8 @@ pub struct Net {
     blobs: Mutex<(HashSet<String>, HashMap<String, i64>)>,
     /// Your friend code, and the task keeping it published.
     friend_code: Mutex<Option<(crate::FriendCode, JoinHandle<()>)>>,
+    /// Setting up a server with a pasted command: how it's going.
+    setup: Mutex<setup::SetupProgress>,
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -181,7 +185,7 @@ impl Net {
         let secret = SecretKey::from_bytes(&ids.device_secret);
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(secret)
-            .alpns(vec![dm::ALPN.to_vec()])
+            .alpns(vec![dm::ALPN.to_vec(), selfchat_proto::setup::ALPN.to_vec()])
             .relay_mode(if cfg.relays { iroh::endpoint::default_relay_mode() } else { RelayMode::Disabled });
         if cfg.localhost_only {
             builder = builder
@@ -224,6 +228,7 @@ impl Net {
             answered: Mutex::new(HashSet::new()),
             blobs: Mutex::new((HashSet::new(), HashMap::new())),
             friend_code: Mutex::new(None),
+            setup: Mutex::new(setup::SetupProgress::default()),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -412,15 +417,21 @@ impl Net {
             .node
             .clone()
             .ok_or_else(|| Error::Protocol("This pairing link is from an older selfchat-server. Update it and try again.".into()))?;
-        self.add_hint(&node_id, link.relay.as_deref());
+        self.pair_with(&node_id, link.relay.as_deref(), &link.code).await
+    }
+
+    /// Pairs with a node given its id, relay hint and pairing code; then
+    /// adds it to your mailboxes, stocks it and republishes your record.
+    pub(crate) async fn pair_with(&self, node_id: &str, relay: Option<&str>, code: &str) -> Result<()> {
+        self.add_hint(node_id, relay);
         let cert = self.core.net_identity()?.cert;
-        match self.node_call(&node_id, &NodeRequest::Pair { code: link.code.clone(), cert }).await? {
+        match self.node_call(node_id, &NodeRequest::Pair { code: code.to_owned(), cert }).await? {
             NodeResponse::Paired { .. } => {}
             NodeResponse::Error { message, .. } => return Err(Error::Protocol(message)),
             _ => return Err(Error::Protocol("Your mailbox gave an unexpected answer.".into())),
         }
-        self.core.add_node(&node_id, link.relay.as_deref())?;
-        self.restock(&node_id).await;
+        self.core.add_node(node_id, relay)?;
+        self.restock(node_id).await;
         if self.dht.is_some() {
             if let Err(e) = self.publish_record().await {
                 tracing::debug!(error = %e, "couldn't republish identity record");
@@ -428,6 +439,21 @@ impl Net {
         }
         self.wake();
         Ok(())
+    }
+
+    /// Sends owner commands waiting for your mailboxes (or only `only`).
+    pub(crate) async fn send_commands(&self, only: Option<&str>) {
+        for (seq, node, command) in self.core.signed_commands().unwrap_or_default() {
+            if only.is_some_and(|o| o != node) {
+                continue;
+            }
+            match self.node_call(&node, &NodeRequest::Owner { command }).await {
+                Ok(NodeResponse::Ok) | Ok(NodeResponse::Error { retry: false, .. }) => {
+                    let _ = self.core.command_done(seq);
+                }
+                other => tracing::debug!(%node, ?other, "a mailbox didn't take a command yet"),
+            }
+        }
     }
 
     /// Leaves fresh key packages on a node, so friends can start chats
@@ -466,14 +492,7 @@ impl Net {
             if n.core.take_republish() {
                 n.republish().await;
             }
-            for (seq, node, command) in n.core.signed_commands().unwrap_or_default() {
-                match n.node_call(&node, &NodeRequest::Owner { command }).await {
-                    Ok(NodeResponse::Ok) | Ok(NodeResponse::Error { retry: false, .. }) => {
-                        let _ = n.core.command_done(seq);
-                    }
-                    other => tracing::debug!(%node, ?other, "a mailbox didn't take a command yet"),
-                }
-            }
+            n.send_commands(None).await;
             for (mailbox, key) in n.core.inboxes_to_collect().unwrap_or_default() {
                 n.collect_inbox(&mailbox, &key).await;
             }
@@ -1049,6 +1068,12 @@ impl Net {
             let net = net.clone();
             tokio::spawn(async move {
                 match incoming.await {
+                    // A server being set up, checking in with its token.
+                    Ok(conn) if conn.alpn() == selfchat_proto::setup::ALPN => {
+                        if let Some(n) = net.upgrade() {
+                            n.serve_setup(conn).await;
+                        }
+                    }
                     Ok(conn) => {
                         if let Some(n) = net.upgrade() {
                             let remote = device_of(&conn.remote_id());
