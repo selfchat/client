@@ -11,3 +11,7 @@ paths = ['''(^|/)Cargo\.lock$''']
 [[allowlists]]
 description = "The login example in a comment in @tauri-apps/api, kept in debug bundles"
 regexes = ['''^poiwe3h4r5ip3yrhtew9ty$''']
+
+[[allowlists]]
+description = "The browser preview's made-up setup token: {\"v\":1,\"device\":\"demo\",\"code\":\"demo\",\"expires\":0} in base64"
+regexes = ['''^eyJ2IjoxLCJkZXZpY2UiOiJkZW1vIiwiY29kZSI6ImRlbW8iLCJleHBpcmVzIjowfQ$''']
