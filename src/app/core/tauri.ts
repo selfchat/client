@@ -98,6 +98,9 @@ export const tauriApi: CoreApi = {
   startAtLogin: () => un(commands.startAtLogin()),
   setStartAtLogin: (on) => un(commands.setStartAtLogin(on)),
   findFriendCode: (code) => un(commands.findFriendCode(code)),
+  useFriendCode: async (code) => {
+    await un(commands.useFriendCode(code));
+  },
   declineRequest: async (identity) => {
     await un(commands.declineRequest(identity));
   },

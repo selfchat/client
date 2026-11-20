@@ -557,6 +557,16 @@ impl Core {
 
     // Friends ---------------------------------------------------------------
 
+    /// What to publish under your friend code: your link and username,
+    /// signed by your identity key for this code.
+    pub fn friend_code_record(&self, code: &str, expires_at: i64) -> Result<Vec<String>> {
+        let link = self.friend_link()?.full;
+        self.with(|s| {
+            let name = s.profile()?.name;
+            Ok(selfchat_proto::friend_code::record(&link, &name, expires_at, &s.identity, code))
+        })
+    }
+
     /// Your friend link: the short form to show, and the same link with
     /// connection hints to copy or put in the QR code.
     pub fn friend_link(&self) -> Result<FriendLinks> {
@@ -1039,6 +1049,11 @@ pub(crate) fn valid_avatar(a: &str) -> bool {
         && ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"]
             .iter()
             .any(|p| a.starts_with(p) && a[p.len()..].bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)))
+}
+
+/// The first group of the safety code between two people.
+pub(crate) fn safety_start(a: &IdentityId, b: &IdentityId) -> String {
+    safety_code(a, b).split(' ').next().unwrap_or_default().to_owned()
 }
 
 fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {

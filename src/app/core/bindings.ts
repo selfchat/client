@@ -674,7 +674,7 @@ async declineRequest(identity: string) : Promise<Result<null, CommandError>> {
 }
 },
 /**
- * Your 6-digit friend code; `fresh` asks for a new one.
+ * Your friend code (8 letters and numbers); `fresh` asks for a new one.
  */
 async friendCode(fresh: boolean) : Promise<Result<FriendCode, CommandError>> {
     try {
@@ -690,6 +690,17 @@ async friendCode(fresh: boolean) : Promise<Result<FriendCode, CommandError>> {
 async findFriendCode(code: string) : Promise<Result<FoundFriend, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("find_friend_code", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * After adding someone with their friend code: marks it used.
+ */
+async useFriendCode(code: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("use_friend_code", { code }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1085,15 +1096,32 @@ video: string | null }
 /**
  * Whose friend code it is: their name, to check, and their link, to add.
  */
-export type FoundFriend = { name: string; link: string }
+export type FoundFriend = { name: string; link: string; 
+/**
+ * The code they found it with, to mark used once they're added.
+ */
+code: string; 
+/**
+ * The first group of your safety code with them, to check together
+ * that this is really them.
+ */
+safety: string }
 /**
  * Your 6-digit friend code, while it works.
  */
-export type FriendCode = { code: string; 
+export type FriendCode = { 
+/**
+ * 8 letters and numbers in two groups, like `7KQ2-M9XD`.
+ */
+code: string; 
 /**
  * When it stops working (ms since the epoch).
  */
-expiresAt: number }
+expiresAt: number; 
+/**
+ * Someone added you with it, so it doesn't work any more.
+ */
+used: boolean }
 /**
  * Your friend link in two forms.
  */

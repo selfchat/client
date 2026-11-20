@@ -237,9 +237,12 @@ pub struct Message {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct FriendCode {
+    /// 8 letters and numbers in two groups, like `7KQ2-M9XD`.
     pub code: String,
     /// When it stops working (ms since the epoch).
     pub expires_at: i64,
+    /// Someone added you with it, so it doesn't work any more.
+    pub used: bool,
 }
 
 /// Whose friend code it is: their name, to check, and their link, to add.
@@ -249,6 +252,11 @@ pub struct FriendCode {
 pub struct FoundFriend {
     pub name: String,
     pub link: String,
+    /// The code they found it with, to mark used once they're added.
+    pub code: String,
+    /// The first group of your safety code with them, to check together
+    /// that this is really them.
+    pub safety: String,
 }
 
 /// A pinned message, with who pinned it and when.
