@@ -656,8 +656,6 @@ pub struct MailboxSetup {
     pub token: String,
     /// When it stops working (ms since the epoch).
     pub expires: i64,
-    /// The selfchat-server release this app speaks, for the installer's URL.
-    pub server_version: String,
 }
 
 /// How setting up a server is going.

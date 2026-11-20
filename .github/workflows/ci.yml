@@ -122,8 +122,11 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @selfchat/app exec vite build
+      - run: pnpm --filter @selfchat/client exec vite build
       - run: pnpm typecheck
+      # The mailbox server setup commands point only at
+      # selfchat/server-releases and the public image.
+      - run: pnpm test:ui
 
   # Two and three copies of the debug app, each its own device, driven by
   # Playwright. See e2e/README.md.
@@ -228,5 +231,5 @@ jobs:
           command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
           rm -rf "$tmp/server-ssh"
 
-  # Release builds for Windows, macOS and Linux run in selfchat/releases:
+  # Release builds for Windows, macOS and Linux run in selfchat/client-releases:
   # see scripts/release.mjs.

@@ -7,7 +7,7 @@ version = "0.3.0"
 edition = "2021"
 rust-version = "1.85"
 license = "UNLICENSED"
-repository = "https://github.com/selfchat/app"
+repository = "https://github.com/selfchat/client"
 
 [workspace.dependencies]
 selfchat-core = { path = "crates/selfchat-core" }

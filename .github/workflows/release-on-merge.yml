@@ -6,7 +6,7 @@ name: Release on merge
 #    `release:minor` or `release:major` for bigger steps, or `no-release`
 #    to merge without releasing (e.g. docs only).
 # 2. Commits "Release vX.Y.Z" to main and tags it.
-# 3. Pushes the same tag to selfchat/releases, with the release notes as
+# 3. Pushes the same tag to selfchat/client-releases, with the release notes as
 #    the tag's message. That starts the build there, which publishes the
 #    installers, the update feed and the notes.
 #
@@ -122,7 +122,7 @@ jobs:
           git tag -a "v$v" --cleanup=verbatim -F notes.md
           git push origin HEAD:main "v$v"
 
-      - name: Start the build in selfchat/releases
+      - name: Start the build in selfchat/client-releases
         if: steps.pr.outputs.skip != 'true'
         env:
           RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
@@ -134,10 +134,10 @@ jobs:
           chmod 600 ~/.ssh/releases
           ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
           export GIT_SSH_COMMAND="ssh -i ~/.ssh/releases -o IdentitiesOnly=yes"
-          git clone --depth 1 git@github.com:selfchat/releases.git releases
+          git clone --depth 1 git@github.com:selfchat/client-releases.git releases
           cd releases
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "v$v" --cleanup=verbatim -F ../notes.md
           git push origin "v$v"
-          echo "Building v$v: https://github.com/selfchat/releases/actions"
+          echo "Building v$v: https://github.com/selfchat/client-releases/actions"

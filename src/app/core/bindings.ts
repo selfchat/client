@@ -1313,11 +1313,7 @@ token: string;
 /**
  * When it stops working (ms since the epoch).
  */
-expires: number; 
-/**
- * The selfchat-server release this app speaks, for the installer's URL.
- */
-serverVersion: string }
+expires: number }
 /**
  * How setting up a server is going.
  */
