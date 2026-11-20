@@ -15,5 +15,7 @@
     "allowImportingTsExtensions": true,
     "types": ["vite/client"]
   },
-  "include": ["app", "vite.config.ts"]
+  "include": ["app", "vite.config.ts"],
+  // Tests run with node --test (pnpm test:ui), which has its own types.
+  "exclude": ["app/**/*.test.ts"]
 }

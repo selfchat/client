@@ -11,13 +11,11 @@ import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, Server } from "lucide-react";
 import { Button, Field, Input, Spinner, StatusDot, cn, collapse, fade, spring } from "@selfchat/ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, errorMessage, type MailboxSetup } from "../core/api";
+import { api, errorMessage } from "../core/api";
+import { SETUP_GUIDE_URL, setupCommand, type SetupWay } from "../lib/mailbox-setup-commands";
 import { qk, usePairMailboxServer } from "../core/queries";
 
-/** The server's setup guide, published with each server release. */
-const SERVER_SETUP_URL = "https://github.com/selfchat/releases/releases?q=server-v&expanded=true";
-
-type Way = "docker" | "compose" | "linux" | "link";
+type Way = SetupWay | "link";
 
 const ways: { id: Way; label: string }[] = [
   { id: "docker", label: "Docker" },
@@ -26,43 +24,7 @@ const ways: { id: Way; label: string }[] = [
   { id: "link", label: "Pairing link" },
 ];
 
-function commandFor(way: Exclude<Way, "link">, setup: MailboxSetup): string {
-  const t = setup.token;
-  switch (way) {
-    case "docker":
-      // One line, so it pastes the same into any shell.
-      return [
-        "docker run -d --name selfchat-mailbox --restart unless-stopped",
-        `-e SELFCHAT_SETUP=${t}`,
-        "-v selfchat-data:/var/lib/selfchat -v selfchat-key:/etc/selfchat -v selfchat-backups:/var/lib/selfchat-backups",
-        "ghcr.io/selfchat/server:latest",
-      ].join(" ");
-    case "compose":
-      return [
-        "services:",
-        "  selfchat:",
-        "    image: ghcr.io/selfchat/server:latest",
-        "    container_name: selfchat-mailbox",
-        "    restart: unless-stopped",
-        "    environment:",
-        `      SELFCHAT_SETUP: ${t}`,
-        "    volumes:",
-        "      - selfchat-data:/var/lib/selfchat",
-        "      - selfchat-key:/etc/selfchat",
-        "      - selfchat-backups:/var/lib/selfchat-backups",
-        "volumes:",
-        "  selfchat-data:",
-        "  selfchat-key:",
-        "  selfchat-backups:",
-      ].join("\n");
-    case "linux":
-      // "latest" in selfchat/releases is the app, so the installer comes
-      // from this app's server release; it installs the newest server.
-      return `curl -fsSL https://github.com/selfchat/releases/releases/download/server-v${setup.serverVersion}/install.sh | SELFCHAT_SETUP=${t} sh`;
-  }
-}
-
-const hint: Record<Exclude<Way, "link">, string> = {
+const hint: Record<SetupWay, string> = {
   docker: "Run this on the server. It starts your mailbox and keeps it running after restarts.",
   compose: "Save this as docker-compose.yml on the server, then run docker compose up -d.",
   linux: "Run this on the server. It installs selfchat-server and starts it as a service.",
@@ -143,7 +105,7 @@ export function AddServer({ onClose }: { onClose: () => void }) {
             ) : start.data ? (
               <>
                 <p className="text-[13px] text-muted">{hint[way]}</p>
-                <CopyBlock text={commandFor(way, start.data)} />
+                <CopyBlock text={setupCommand(way, start.data.token)} />
                 <div className="flex items-center gap-3 rounded-xl border border-line px-4 py-3">
                   <Spinner />
                   <div className="min-w-0 flex-1">
@@ -169,7 +131,7 @@ export function AddServer({ onClose }: { onClose: () => void }) {
 
             <p className="text-[12.5px] text-faint">
               New to this?{" "}
-              <button type="button" className="text-volt-text underline-offset-2 hover:underline" onClick={() => void openUrl(SERVER_SETUP_URL)}>
+              <button type="button" className="text-volt-text underline-offset-2 hover:underline" onClick={() => void openUrl(SETUP_GUIDE_URL)}>
                 Read the setup guide
               </button>{" "}
               for a Raspberry Pi, a NAS, a rented server or Docker.
