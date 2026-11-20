@@ -99,6 +99,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             decline_request,
             friend_code,
             find_friend_code,
+            use_friend_code,
             start_at_login,
             set_start_at_login,
             system_idle_seconds,

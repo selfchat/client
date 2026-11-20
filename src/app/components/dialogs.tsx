@@ -86,9 +86,11 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const addLink = async (link: string) => {
+  const addLink = async (link: string, code?: string) => {
     try {
       const chat = await add.mutateAsync(link);
+      // A code works once: nobody else can use it now.
+      if (code) void api.useFriendCode(code).catch(() => {});
       onClose();
       await navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
     } catch (e) {
@@ -98,12 +100,11 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
 
   const submit = async () => {
     setError(null);
-    const digits = input.replace(/[\s-]/g, "");
-    if (/^\d+$/.test(digits)) {
+    if (looksLikeCode(input)) {
       // A code: find whose it is, and show them before adding.
       setFinding(true);
       try {
-        setFound(await api.findFriendCode(digits));
+        setFound(await api.findFriendCode(input));
       } catch (e) {
         setError(errorMessage(e));
       } finally {
@@ -129,7 +130,7 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
           <div className="flex gap-2">
             <Input
               autoFocus
-              placeholder="123 456, or paste a link"
+              placeholder="7KQ2-M9XD, or paste a link"
               className="font-mono text-[14px] tracking-wide"
               value={input}
               onChange={(e) => {
@@ -139,8 +140,8 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
               }}
             />
             <Button variant="primary" type="submit" disabled={!input.trim() || finding || add.isPending || !!found}>
-              {finding ? <Spinner className="size-4" /> : /^[\d\s-]+$/.test(input.trim()) ? <Search /> : <UserPlus />}
-              {finding ? "Finding…" : /^[\d\s-]+$/.test(input.trim()) ? "Find" : "Add"}
+              {finding ? <Spinner className="size-4" /> : looksLikeCode(input) ? <Search /> : <UserPlus />}
+              {finding ? "Finding…" : looksLikeCode(input) ? "Find" : "Add"}
             </Button>
           </div>
         </Field>
@@ -151,12 +152,15 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
                 <Avatar name={found.name || "?"} color="#8a8f98" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{found.name || "Someone"}</span>
-                  <span className="block text-[12.5px] text-muted">Is this who you meant? Only add people you know.</span>
+                  <span className="block text-[12.5px] text-muted">
+                    Is this who you meant? Your safety code with them starts{" "}
+                    <span className="font-mono text-fg">{found.safety}</span>: check it's the same on their screen.
+                  </span>
                 </span>
                 <Button variant="ghost" size="sm" onClick={() => setFound(null)}>
                   Not them
                 </Button>
-                <Button variant="primary" size="sm" disabled={add.isPending} onClick={() => void addLink(found.link)}>
+                <Button variant="primary" size="sm" disabled={add.isPending} onClick={() => void addLink(found.link, found.code)}>
                   <UserPlus /> Add {found.name ? found.name.split(" ")[0] : ""}
                 </Button>
               </div>
@@ -166,6 +170,11 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
       </form>
     </Dialog>
   );
+}
+
+/** What someone typed looks like a friend code (8 letters and numbers, or an old 6 digits), not a link. */
+function looksLikeCode(input: string) {
+  return /^[0-9a-z]{6,8}$/i.test(input.replace(/[\s-]/g, ""));
 }
 
 /**
@@ -190,9 +199,14 @@ export function MyCode() {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
+  // Notice when someone adds you with it (it works once).
+  useEffect(() => {
+    const t = setInterval(() => void api.friendCode(false).then(setCode, () => {}), 5000);
+    return () => clearInterval(t);
+  }, []);
   // A new code when this one runs out.
   useEffect(() => {
-    if (code && code.expiresAt <= now) load(true);
+    if (code && !code.used && code.expiresAt <= now) load(true);
   }, [code, now]);
 
   const copy = async (what: "code" | "link", text: string) => {
@@ -208,14 +222,19 @@ export function MyCode() {
         <div className="min-w-0 flex-1">
           <div className="text-[12.5px] font-medium text-muted">Your code</div>
           <div className="mt-0.5 font-mono text-[34px] leading-tight font-semibold tracking-[0.12em] text-fg" data-selectable>
-            {code ? `${code.code.slice(0, 3)} ${code.code.slice(3)}` : error ? "—" : "··· ···"}
+            {code ? code.code : error ? "—" : "····-····"}
           </div>
-          <div className="mt-0.5 text-[12px] text-faint">
-            {error ?? (code ? `Works for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Making your code…")}
+          <div className={cn("mt-0.5 text-[12px]", code?.used ? "text-success" : "text-faint")}>
+            {error ??
+              (code?.used
+                ? "Used: someone added you with it. Make a new code for the next person."
+                : code
+                  ? `Works once, for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+                  : "Making your code…")}
           </div>
         </div>
         <div className="flex flex-col gap-1.5">
-          <Button size="sm" disabled={!code} onClick={() => code && void copy("code", code.code)}>
+          <Button size="sm" disabled={!code || code.used} onClick={() => code && void copy("code", code.code)}>
             {copied === "code" ? <Check /> : <Copy />} {copied === "code" ? "Copied" : "Copy"}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => load(true)} data-tooltip="Make a new code. The current one stops working.">
