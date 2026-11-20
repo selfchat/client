@@ -1,33 +1,119 @@
 name: CI
 
+# Linux jobs run on the machine the CI_RUNNER repository variable names (a
+# JSON label or list, e.g. ["self-hosted","ARM64"]), or on GitHub's
+# runners when it isn't set: delete the variable to move them back without
+# a commit. Windows jobs stay on GitHub's runners. See .github/RUNNER.md.
+
+# Kept cheap, since Actions minutes are limited while the repository is
+# private (Windows counts double):
+# - docs-only changes don't run it;
+# - a newer push to a pull request cancels the run it replaces;
+# - the Windows UI tests run only on pull requests that are ready for
+#   review and change the app, not on drafts or on main after merging
+#   (the pull request already ran them);
+# - build caches are saved from main only, and pull requests reuse them.
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", ".claude/**", "site/**", "LICENSE*"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ["**.md", "docs/**", ".claude/**", "site/**", "LICENSE*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  core:
-    name: Rust tests
-    runs-on: ubuntu-latest
+  # What the pull request changes, so the expensive UI tests only run for
+  # changes to the app itself.
+  changes:
+    name: What changed
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Read access to selfchat/server (selfchat-proto)
-        uses: webfactory/ssh-agent@a6f90b1f127823b31d4d4a8d96047790581349bd # v0.9.1
         with:
-          ssh-private-key: ${{ secrets.SERVER_DEPLOY_KEY }}
-      - run: git config --global url."git@github.com:selfchat/server".insteadOf "https://github.com/selfchat/server"
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BASE:-}" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            echo "app=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$BASE" HEAD | grep -qE '^(src/|src-tauri/|crates/|packages/|e2e/|Cargo\.(toml|lock)|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/ci\.yml)'; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  core:
+    name: Rust tests
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    env:
+      # selfchat-proto comes from selfchat/server over SSH: cargo uses git,
+      # with https rewritten to SSH for this job only.
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.git@github.com:selfchat/server.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/selfchat/server
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Read access to the private selfchat/server (selfchat-proto): the
+      # deploy key and GitHub's host key go in this job's temp folder, used
+      # through GIT_SSH_COMMAND, and are deleted at the end. Nothing goes in
+      # ~/.ssh or the global git config, which would stay on a self-hosted
+      # machine for the next job (and another repository's).
+      - name: Read access to selfchat/server
+        shell: bash
+        env:
+          KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+        run: |
+          umask 077
+          tmp="$RUNNER_TEMP"
+          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
+          dir="$tmp/server-ssh"
+          mkdir -p "$dir"
+          printf '%s\n' "$KEY" > "$dir/key"
+          # GitHub's published SSH host key.
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$dir/known_hosts"
+          echo "GIT_SSH_COMMAND=ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libssl-dev pkg-config
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # On a self-hosted machine these are installed once by hand (see
+      # .github/RUNNER.md); on GitHub's runners, here.
+      - name: System libraries
+        env:
+          # Never stop for a question (such as a pending kernel upgrade).
+          DEBIAN_FRONTEND: noninteractive
+          NEEDRESTART_MODE: l
+        run: |
+          if ! pkg-config --exists dbus-1 openssl 2>/dev/null; then
+            sudo -E apt-get update && sudo -E apt-get install -y libdbus-1-dev libssl-dev pkg-config
+          fi
       # Includes two and three devices messaging over real iroh connections
       # on localhost, with MLS end to end.
       - run: cargo test -p selfchat-core --locked
+      - name: Delete the deploy key
+        if: always()
+        shell: bash
+        run: |
+          tmp="$RUNNER_TEMP"
+          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
+          rm -rf "$tmp/server-ssh"
 
   ui:
     name: UI typecheck and build
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
@@ -43,23 +129,50 @@ jobs:
   # Playwright. See e2e/README.md.
   e2e:
     name: UI tests
+    needs: changes
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.changes.outputs.app == 'true')
     runs-on: windows-latest
     timeout-minutes: 90
     env:
       OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
+      # selfchat-proto comes from selfchat/server over SSH: cargo uses git,
+      # with https rewritten to SSH for this job only.
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.git@github.com:selfchat/server.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/selfchat/server
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Read access to selfchat/server (selfchat-proto)
-        uses: webfactory/ssh-agent@a6f90b1f127823b31d4d4a8d96047790581349bd # v0.9.1
-        with:
-          ssh-private-key: ${{ secrets.SERVER_DEPLOY_KEY }}
-      - run: git config --global url."git@github.com:selfchat/server".insteadOf "https://github.com/selfchat/server"
+      # Read access to the private selfchat/server (selfchat-proto): the
+      # deploy key and GitHub's host key go in this job's temp folder, used
+      # through GIT_SSH_COMMAND, and are deleted at the end. Nothing goes in
+      # ~/.ssh or the global git config, which would stay on a self-hosted
+      # machine for the next job (and another repository's).
+      - name: Read access to selfchat/server
+        shell: bash
+        env:
+          KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+        run: |
+          umask 077
+          tmp="$RUNNER_TEMP"
+          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
+          dir="$tmp/server-ssh"
+          mkdir -p "$dir"
+          printf '%s\n' "$KEY" > "$dir/key"
+          # GitHub's published SSH host key.
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$dir/known_hosts"
+          echo "GIT_SSH_COMMAND=ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
+          # Pull requests use main's cache; saving a big Windows cache
+          # from every pull request costs minutes and storage.
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -107,6 +220,13 @@ jobs:
           path: |
             e2e/playwright-report
             e2e/test-results
+      - name: Delete the deploy key
+        if: always()
+        shell: bash
+        run: |
+          tmp="$RUNNER_TEMP"
+          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
+          rm -rf "$tmp/server-ssh"
 
   # Release builds for Windows, macOS and Linux run in selfchat/releases:
   # see scripts/release.mjs.
