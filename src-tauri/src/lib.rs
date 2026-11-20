@@ -85,6 +85,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_mailbox,
             set_typing,
             set_avatar,
+            set_about,
+            set_custom_status,
             edit_message,
             react,
             pin_message,

@@ -500,3 +500,44 @@ async fn people_from_groups_friend_requests_and_blocking() {
     carol.core.send_message(&dm, "sorry, I'm back").unwrap();
     eventually("Bob gets it", || bob.bodies(&dm).contains(&"sorry, I'm back".to_string())).await;
 }
+
+/// "About me" and a custom status reach friends; clearing them clears
+/// them for friends too, and a status that ended disappears by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn about_me_and_custom_status_reach_friends() {
+    use selfchat_core::CustomStatus;
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup).await;
+    bob.go_online(&lookup).await;
+    let id = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    alice.core.send_message(&id, "hi").unwrap();
+    eventually("Bob has the chat", || bob.chat(&id).is_some()).await;
+    let alice_on_bob = |b: &Device| b.chat(&id).unwrap().members.into_iter().next().unwrap();
+
+    assert!(alice.core.set_about(&"x".repeat(191)).is_err(), "too long");
+    alice.core.set_about("  Climbing, coffee and bad puns  ").unwrap();
+    let holiday = CustomStatus { text: "On holiday until Monday".into(), emoji: Some("🏖️".into()), until: None };
+    alice.core.set_custom_status(Some(holiday.clone())).unwrap();
+    eventually("Bob sees Alice's About me and status", || {
+        let a = alice_on_bob(&bob);
+        a.about.as_deref() == Some("Climbing, coffee and bad puns") && a.status.as_ref() == Some(&holiday)
+    })
+    .await;
+
+    // Cleared: cleared for Bob.
+    alice.core.set_about("").unwrap();
+    alice.core.set_custom_status(None).unwrap();
+    eventually("Bob sees them cleared", || {
+        let a = alice_on_bob(&bob);
+        a.about.is_none() && a.status.is_none()
+    })
+    .await;
+
+    // A status that ends soon disappears for Bob when it ends.
+    let soon = CustomStatus { text: "In a meeting".into(), emoji: None, until: Some(selfchat_core::now_ms() + 1500) };
+    alice.core.set_custom_status(Some(soon)).unwrap();
+    eventually("Bob sees the meeting", || alice_on_bob(&bob).status.is_some()).await;
+    eventually("and then it's over", || alice_on_bob(&bob).status.is_none()).await;
+}

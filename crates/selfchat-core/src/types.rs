@@ -15,6 +15,36 @@ pub struct Profile {
     /// Your profile picture, a `data:image/...` URL.
     #[serde(default)]
     pub avatar: Option<String>,
+    /// "About me": a few lines friends see on your profile.
+    #[serde(default)]
+    pub about: Option<String>,
+    /// Your custom status ("On holiday until Monday"), until it ends.
+    #[serde(default)]
+    pub status: Option<crate::CustomStatus>,
+}
+
+/// A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
+/// friends as selfchat-proto's `dm::CustomStatus`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CustomStatus {
+    pub text: String,
+    pub emoji: Option<String>,
+    /// When it ends (ms since the epoch); None: until you change it.
+    pub until: Option<i64>,
+}
+
+impl From<selfchat_proto::dm::CustomStatus> for CustomStatus {
+    fn from(s: selfchat_proto::dm::CustomStatus) -> Self {
+        Self { text: s.text, emoji: s.emoji, until: s.until }
+    }
+}
+
+impl From<CustomStatus> for selfchat_proto::dm::CustomStatus {
+    fn from(s: CustomStatus) -> Self {
+        Self { text: s.text, emoji: s.emoji, until: s.until }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -54,6 +84,10 @@ pub struct Contact {
     pub color: String,
     /// Their profile picture, a `data:image/...` URL.
     pub avatar: Option<String>,
+    /// Their "About me".
+    pub about: Option<String>,
+    /// Their custom status, while it lasts.
+    pub status: Option<crate::CustomStatus>,
     /// Compare with the friend in person to check the keys are real.
     pub safety_code: String,
     /// Their status, as far as this device has heard.

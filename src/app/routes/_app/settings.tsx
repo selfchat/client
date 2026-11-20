@@ -10,6 +10,7 @@ import {
   Camera,
   Check,
   ChevronRight,
+  Copy,
   Download,
   HardDrive,
   Inbox,
@@ -25,6 +26,8 @@ import {
   RefreshCw,
   Search,
   Server,
+  ShieldCheck,
+  Smile,
   Smartphone,
   Sun,
   UserRound,
@@ -32,13 +35,15 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { Avatar, Button, Field, Input, Pane, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { api, errorMessage, type CheckState, type Mailbox, type Settings, type Theme } from "../../core/api";
+import { Avatar, Button, Field, Input, Pane, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
+import { api, errorMessage, type CheckState, type CustomStatus, type Mailbox, type Settings, type Theme } from "../../core/api";
 import {
+  qk,
   useAppState,
   useBlocked,
   useConnectionCheck,
   useDevices,
+  useFriendLink,
   useAddDevice,
   useNetworkStatus,
   useMailboxes,
@@ -57,6 +62,8 @@ import { playRaw } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
+import { CustomStatusDialog, statusText } from "../../components/custom-status";
+import { QRCodeSVG } from "qrcode.react";
 import { HoldForFriends } from "../../components/mailbox-friends";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -396,7 +403,7 @@ function ProfileSection() {
           </label>
           <div className="min-w-0 flex-1 pb-1">
             <UsernameEditor name={profile.name} color={profile.color} />
-            <div className="text-[13px] text-faint">This is how friends see you</div>
+            <ProfileStatus status={profile.status ?? null} />
           </div>
           {profile.avatar && (
             <Button size="sm" variant="ghost" className="mb-1" onClick={() => setAvatar.mutate(null)}>
@@ -407,23 +414,160 @@ function ProfileSection() {
         {picError && <p className="px-5 pb-4 text-[13px] text-danger">{picError}</p>}
       </div>
 
+      <AboutMe about={profile.about ?? null} />
+      <ShareProfile />
+
       <div className={card}>
-        <Row title="Identity key" detail="The key that proves messages come from you. Friends can compare it to check it's really you.">
+        <Row
+          title={
+            <span className="flex items-center gap-2">
+              <ShieldCheck className="size-4 text-volt-text" /> Safety code
+            </span>
+          }
+          detail="You have a different safety code with each friend. Open a friend's profile and compare it with them, in person or on a call: if it matches, nobody is in the middle."
+        >
           <Button size="sm" variant="ghost" onClick={() => setDetails((d) => !d)}>
-            {details ? "Hide" : "Show"}
+            {details ? "Hide details" : "Show details"}
           </Button>
         </Row>
         <AnimatePresence initial={false}>
           {details && (
             <motion.div {...collapse} className="overflow-hidden">
-              <code data-selectable className="block pb-3.5 font-mono text-[12.5px] break-all text-muted">
-                {profile.identityId}
-              </code>
+              <div className="pb-3.5 text-[12.5px]">
+                <div className="text-faint">Identity key: the key that proves messages come from you.</div>
+                <code data-selectable className="mt-1 block font-mono break-all text-muted">
+                  {profile.identityId}
+                </code>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
     </Section>
+  );
+}
+
+/** "About me": a few lines friends see on your profile, edited in place. */
+function AboutMe({ about }: { about: string | null }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(about ?? "");
+  const save = useMutation({
+    mutationFn: (text: string) => api.setAbout(text),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.state });
+      setEditing(false);
+    },
+  });
+  return (
+    <div>
+      <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">About me</h4>
+      <div className="rounded-2xl border border-line bg-surface px-4 py-3.5">
+        {editing ? (
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save.mutate(draft);
+            }}
+          >
+            <Textarea
+              autoFocus
+              aria-label="About me"
+              maxLength={190}
+              placeholder="A few lines friends see on your profile"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
+              className="min-h-20"
+            />
+            <div className="flex items-center gap-2">
+              <span className="flex-1 text-[12px] text-faint tabular-nums">{draft.length} / 190</span>
+              {save.error && <span className="text-[13px] text-danger">{errorMessage(save.error)}</span>}
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" variant="primary" disabled={save.isPending || draft.trim() === (about ?? "")}>
+                Save
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(about ?? "");
+              setEditing(true);
+            }}
+            className="group flex w-full items-start gap-3 text-left"
+          >
+            <p className={cn("flex-1 leading-relaxed whitespace-pre-line", about ? "text-fg" : "text-faint")}>
+              {about || "Add a few lines about yourself. Friends see them on your profile."}
+            </p>
+            <Pencil className="mt-1 size-4 shrink-0 text-faint group-hover:text-fg" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Your friend link, to copy or show as a QR code. */
+function ShareProfile() {
+  const link = useFriendLink().data;
+  const open = useUi((s) => s.open);
+  const [copied, setCopied] = useState(false);
+  if (!link) return null;
+  return (
+    <div>
+      <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Share your profile</h4>
+      <div className="flex items-center gap-5 rounded-2xl border border-line bg-surface p-4">
+        <div className="shrink-0 rounded-xl bg-white p-2">
+          <QRCodeSVG value={link.full} size={104} level="M" bgColor="#ffffff" fgColor="#141514" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="font-medium">Your friend link</div>
+          <p className="mt-0.5 text-[13px] text-faint">Anyone with it can send you a friend request. Scan the code with a phone, or copy the link.</p>
+          <code data-selectable className="mt-2 block truncate font-mono text-[12.5px] text-muted">
+            {link.short}
+          </code>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={async () => {
+                await navigator.clipboard.writeText(link.full);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy link"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => open("addFriend")}>
+              Use a friend code instead
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Your custom status on the profile card, with a pencil to change it. */
+function ProfileStatus({ status }: { status: CustomStatus | null }) {
+  const [editing, setEditing] = useState(false);
+  const shown = statusText(status);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        className="group mt-0.5 flex max-w-full items-center gap-1.5 text-left text-[13px] text-faint hover:text-fg"
+      >
+        {shown ? <span className="truncate text-muted">{shown}</span> : <><Smile className="size-3.5" /> Set a custom status</>}
+        {shown && <Pencil className="size-3 shrink-0 opacity-0 group-hover:opacity-100" />}
+      </button>
+      <CustomStatusDialog open={editing} current={status} onClose={() => setEditing(false)} />
+    </>
   );
 }
 

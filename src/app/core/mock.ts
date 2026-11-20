@@ -156,6 +156,8 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     name,
     color,
     avatar: null,
+    about: null,
+    status: null,
     safetyCode: safetyCode(me(), identityId),
     presence: "online",
     addedAt: Date.now(),
@@ -239,6 +241,11 @@ function demo(): Db {
 
   // Bob: weeks of history, the last few unread.
   const bobChat = addContact("Bob", "#42d6f5");
+  db.contacts = db.contacts.map((c) =>
+    c.name === "Bob"
+      ? { ...c, about: "Climbing, coffee and bad puns. Usually up a hill.", status: { text: "Packing for the campsite", emoji: "🏕️", until: null } }
+      : c,
+  );
   const bob = db.contacts[0]!.identityId;
   const topics = [
     "Did you see the match last night?",
@@ -689,6 +696,17 @@ export const mockApi: CoreApi = {
   },
   async setAvatar(avatar) {
     if (db.profile) db.profile = { ...db.profile, avatar };
+    persist();
+    return delay(db.profile!);
+  },
+  async setAbout(about) {
+    if (about.length > 190) throw new CoreError("Keep it to 190 characters or fewer.");
+    if (db.profile) db.profile = { ...db.profile, about: about.trim() || null };
+    persist();
+    return delay(db.profile!);
+  },
+  async setCustomStatus(status) {
+    if (db.profile) db.profile = { ...db.profile, status };
     persist();
     return delay(db.profile!);
   },

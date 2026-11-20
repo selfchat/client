@@ -340,7 +340,10 @@ impl Core {
         let guard = self.lock();
         Ok(match guard.as_ref() {
             Some(s) => AppState {
-                profile: s.store.profile()?,
+                profile: s.store.profile()?.map(|mut p| {
+                    p.status = p.status.filter(status_live);
+                    p
+                }),
                 settings: s.store.settings()?,
             },
             None => AppState {
@@ -362,6 +365,8 @@ impl Core {
             recovery_saved: false,
             created_at: now_ms(),
             avatar: None,
+            about: None,
+            status: None,
         };
         session.store.put_profile(&profile)?;
         session.store.put_settings(&Settings::default())?;
@@ -413,6 +418,8 @@ impl Core {
                     recovery_saved: true,
                     created_at: now_ms(),
                     avatar: None,
+                    about: None,
+                    status: None,
                 })?;
                 session.store.put_settings(&Settings::default())?;
             }
@@ -487,6 +494,50 @@ impl Core {
         Ok(profile)
     }
 
+    /// Sets your "About me" ("" clears it) and tells every chat.
+    pub fn set_about(&self, about: &str) -> Result<Profile> {
+        let about = about.trim();
+        if about.chars().count() > selfchat_proto::dm::MAX_ABOUT_CHARS {
+            return Err(Error::Protocol(format!("Keep it to {} characters or fewer.", selfchat_proto::dm::MAX_ABOUT_CHARS)));
+        }
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.about = (!about.is_empty()).then(|| about.to_owned());
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
+    /// Sets your custom status, or clears it (None), and tells every chat.
+    pub fn set_custom_status(&self, status: Option<crate::CustomStatus>) -> Result<Profile> {
+        let status = match status {
+            Some(mut st) => {
+                st.text = st.text.trim().to_owned();
+                if st.text.chars().count() > selfchat_proto::dm::MAX_STATUS_CHARS {
+                    return Err(Error::Protocol(format!(
+                        "Keep it to {} characters or fewer.",
+                        selfchat_proto::dm::MAX_STATUS_CHARS
+                    )));
+                }
+                st.emoji = st.emoji.filter(|e| !e.trim().is_empty() && e.chars().count() <= 16);
+                status_live(&st).then_some(st)
+            }
+            None => None,
+        };
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.status = status;
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
     pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
         self.with(|s| {
             let before = s.store.settings()?.hold;
@@ -553,6 +604,8 @@ impl Core {
                 devices: Vec::new(),
                 added_at: now,
                 avatar: None,
+                about: None,
+                status: None,
             });
             if let Some(name) = &link.name {
                 row.name = clean_name(name);
@@ -999,8 +1052,15 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         name: c.name,
         color: c.color,
         avatar: c.avatar,
+        about: c.about,
+        status: c.status.filter(status_live),
         added_at: c.added_at,
     }
+}
+
+/// A custom status that hasn't ended.
+pub(crate) fn status_live(st: &crate::CustomStatus) -> bool {
+    st.until.is_none_or(|t| t > now_ms()) && !(st.text.is_empty() && st.emoji.is_none())
 }
 
 #[cfg(test)]

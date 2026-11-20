@@ -495,6 +495,20 @@ pub async fn set_avatar(core: CoreState<'_>, avatar: Option<String>) -> R<Profil
     Ok(core.set_avatar(avatar)?)
 }
 
+/// Sets your "About me" ("" clears it).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_about(core: CoreState<'_>, about: String) -> R<Profile> {
+    Ok(core.set_about(&about)?)
+}
+
+/// Sets your custom status, or clears it with null.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_custom_status(core: CoreState<'_>, status: Option<selfchat_core::CustomStatus>) -> R<Profile> {
+    Ok(core.set_custom_status(status)?)
+}
+
 // Messages: edits, reactions, forwarding, files, previews ------------------------------
 
 #[tauri::command]

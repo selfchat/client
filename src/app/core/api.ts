@@ -10,6 +10,7 @@ import type {
   CheckItem,
   Contact,
   CoreEvent,
+  CustomStatus,
   DeviceInfo,
   EmbedInfo,
   FriendLinks,
@@ -34,6 +35,7 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  CustomStatus,
   HeldFor,
   HoldSettings,
   MailboxOfferInfo,
@@ -230,6 +232,10 @@ export interface CoreApi {
   setMailbox(on: boolean): Promise<Settings>;
   /** Sets or removes your profile picture (a small data URL). */
   setAvatar(avatar: string | null): Promise<Profile>;
+  /** Sets your "About me" ("" clears it). */
+  setAbout(about: string): Promise<Profile>;
+  /** Sets your custom status, or clears it (null). */
+  setCustomStatus(status: CustomStatus | null): Promise<Profile>;
   /** Tells the chat you're typing, or stopped. */
   setTyping(chatId: string, typing: boolean): Promise<void>;
   /** Names of the friends typing in a chat right now. */

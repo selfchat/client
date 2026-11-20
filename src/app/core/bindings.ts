@@ -553,6 +553,28 @@ async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> 
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Sets your "About me" ("" clears it).
+ */
+async setAbout(about: string) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_about", { about }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets your custom status, or clears it with null.
+ */
+async setCustomStatus(status: CustomStatus | null) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_custom_status", { status }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async editMessage(messageId: string, body: string, mentions: string[]) : Promise<Result<Message, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("edit_message", { messageId, body, mentions }) };
@@ -960,6 +982,14 @@ export type Contact = { identityId: string; name: string; color: string;
  */
 avatar: string | null; 
 /**
+ * Their "About me".
+ */
+about: string | null; 
+/**
+ * Their custom status, while it lasts.
+ */
+status: CustomStatus | null; 
+/**
  * Compare with the friend in person to check the keys are real.
  */
 safetyCode: string; 
@@ -1007,6 +1037,15 @@ export type CoreEvent =
  * Your devices changed (one linked, removed or seen).
  */
 { kind: "devices" }
+/**
+ * A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
+ * friends as selfchat-proto's `dm::CustomStatus`.
+ */
+export type CustomStatus = { text: string; emoji: string | null; 
+/**
+ * When it ends (ms since the epoch); None: until you change it.
+ */
+until: number | null }
 /**
  * Where linking this device is up to.
  */
@@ -1354,7 +1393,15 @@ export type Profile = { identityId: string; name: string; color: string; recover
 /**
  * Your profile picture, a `data:image/...` URL.
  */
-avatar?: string | null }
+avatar?: string | null; 
+/**
+ * "About me": a few lines friends see on your profile.
+ */
+about?: string | null; 
+/**
+ * Your custom status ("On holiday until Monday"), until it ends.
+ */
+status?: CustomStatus | null }
 /**
  * One emoji's reactions on a message.
  */

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -272,6 +272,14 @@ CREATE TABLE nodes_removed (
 );
 "#;
 
+/// "About me" and a custom status: yours, and each friend's.
+const MIGRATION_19: &str = r#"
+ALTER TABLE profile ADD COLUMN about TEXT;
+ALTER TABLE profile ADD COLUMN status TEXT;
+ALTER TABLE contacts ADD COLUMN about TEXT;
+ALTER TABLE contacts ADD COLUMN status TEXT;
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -327,6 +335,12 @@ pub struct ContactRow {
     pub added_at: i64,
     #[serde(default)]
     pub avatar: Option<String>,
+    /// Their "About me".
+    #[serde(default)]
+    pub about: Option<String>,
+    /// Their custom status.
+    #[serde(default)]
+    pub status: Option<crate::CustomStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -515,6 +529,9 @@ impl Store {
         if version < 18 {
             self.conn.execute_batch(MIGRATION_18)?;
         }
+        if version < 19 {
+            self.conn.execute_batch(MIGRATION_19)?;
+        }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
@@ -526,7 +543,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT identity_id, name, color, recovery_saved, created_at, avatar FROM profile WHERE id = 1",
+                "SELECT identity_id, name, color, recovery_saved, created_at, avatar, about, status FROM profile WHERE id = 1",
                 [],
                 |r| {
                     Ok(Profile {
@@ -536,6 +553,8 @@ impl Store {
                         recovery_saved: r.get(3)?,
                         created_at: r.get(4)?,
                         avatar: r.get(5)?,
+                        about: r.get(6)?,
+                        status: status_from(r.get(7)?),
                     })
                 },
             )
@@ -544,11 +563,20 @@ impl Store {
 
     pub fn put_profile(&self, p: &Profile) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO profile (id, identity_id, name, color, recovery_saved, created_at, avatar)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO profile (id, identity_id, name, color, recovery_saved, created_at, avatar, about, status)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET identity_id = ?1, name = ?2, color = ?3,
-                recovery_saved = ?4, created_at = ?5, avatar = ?6",
-            params![p.identity_id, p.name, p.color, p.recovery_saved, p.created_at, p.avatar],
+                recovery_saved = ?4, created_at = ?5, avatar = ?6, about = ?7, status = ?8",
+            params![
+                p.identity_id,
+                p.name,
+                p.color,
+                p.recovery_saved,
+                p.created_at,
+                p.avatar,
+                p.about,
+                p.status.as_ref().map(serde_json::to_string).transpose()?
+            ],
         )?;
         Ok(())
     }
@@ -579,7 +607,7 @@ impl Store {
 
     pub fn contacts(&self) -> Result<Vec<ContactRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT identity_id, name, color, devices, added_at, avatar FROM contacts ORDER BY name COLLATE NOCASE",
+            "SELECT identity_id, name, color, devices, added_at, avatar, about, status FROM contacts ORDER BY name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], contact_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
@@ -589,7 +617,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT identity_id, name, color, devices, added_at, avatar FROM contacts WHERE identity_id = ?1",
+                "SELECT identity_id, name, color, devices, added_at, avatar, about, status FROM contacts WHERE identity_id = ?1",
                 [identity_id],
                 contact_from_row,
             )
@@ -1614,6 +1642,24 @@ impl Store {
     }
 
     /// `avatar`: None leaves the picture as it is; Some("") removes it.
+    /// A friend's "About me" (`Some(None)` clears it) and custom status
+    /// (`Some(None)` clears it); `None` leaves each as it is.
+    pub fn update_contact_extras(
+        &self,
+        identity: &str,
+        about: Option<Option<&str>>,
+        status: Option<Option<&crate::CustomStatus>>,
+    ) -> Result<()> {
+        if let Some(a) = about {
+            self.conn.execute("UPDATE contacts SET about = ?2 WHERE identity_id = ?1", params![identity, a])?;
+        }
+        if let Some(st) = status {
+            let json = st.map(serde_json::to_string).transpose()?;
+            self.conn.execute("UPDATE contacts SET status = ?2 WHERE identity_id = ?1", params![identity, json])?;
+        }
+        Ok(())
+    }
+
     pub fn update_contact_profile(&self, identity: &str, name: &str, color: &str, avatar: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE contacts SET name = ?2, color = ?3 WHERE identity_id = ?1",
@@ -1866,7 +1912,14 @@ fn contact_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ContactRow> {
         devices: serde_json::from_str(&devices).unwrap_or_default(),
         added_at: r.get(4)?,
         avatar: r.get(5)?,
+        about: r.get(6)?,
+        status: status_from(r.get(7)?),
     })
+}
+
+/// A custom status saved as JSON.
+fn status_from(json: Option<String>) -> Option<crate::CustomStatus> {
+    json.and_then(|j| serde_json::from_str(&j).ok())
 }
 
 fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
