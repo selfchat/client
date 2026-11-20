@@ -34,7 +34,7 @@ Every page of https://docs.iroh.computer, saved on 2026-11-19, one file per page
 
 `about/changelog.md` on the site stops at iroh 0.33; for recent changes read https://github.com/n0-computer/iroh/releases. The `*-api.md` pages only point at external API docs.
 
-## How selfchat/app uses iroh
+## How selfchat/client uses iroh
 
 - One endpoint per device, built in `crates/selfchat-core/src/net/mod.rs`: `presets::Minimal`, the device key as the secret key, iroh's default relays, and address lookup through the Mainline DHT (`DhtAddressLookup`) and mDNS (`MdnsAddressLookup`, service `selfchat`). iroh's DNS lookup is not used. `NetConfig::local` turns all of that off for tests (localhost, `MemoryLookup`).
 - ALPNs come from selfchat-proto: `selfchat/dm/1` (device to device), `selfchat/node/1` (to personal nodes), `selfchat/link/1` (linking a new device).
@@ -43,4 +43,4 @@ Every page of https://docs.iroh.computer, saved on 2026-11-19, one file per page
 
 ## Refresh
 
-`python .claude/skills/iroh/refresh.py` downloads the docs again and rebuilds `references/`. Review the diff, then update the date above. Keep this skill the same in selfchat/app and selfchat/server, except for the section above.
+`python .claude/skills/iroh/refresh.py` downloads the docs again and rebuilds `references/`. Review the diff, then update the date above. Keep this skill the same in selfchat/client and selfchat/server, except for the section above.
