@@ -78,6 +78,8 @@ request as the code that needs it.
 | **friend code** | The short code you show someone in person so they can add you. | `FriendCode` | invite code, add code, PIN |
 | **Reset my link** | Making old friend links stop working (#90). | `reset_friend_link` | revoke, rotate (on screen) |
 | **invite** | Only for groups and spaces: asking someone to join one. | `invite` | (never for friends; that's a friend request) |
+| **group invite** | A group someone who isn't your friend added you to, waiting on the Friends page until you **join**, **decline** or **block**. | `invited_by`, `accept_invite`, `decline_invite` | group request, pending group |
+| **Privacy** | The settings page for who can reach you without being your friend: **Friend requests** (Everyone, People in your groups, Nobody), **Messages from anyone**, **Group invites from anyone**. | `PrivacySettings`, `RequestsFrom`, `messages_from_anyone`, `invites_from_anyone` | permissions, DM settings, safety settings |
 
 ## Chats
 
