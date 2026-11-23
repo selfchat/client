@@ -70,6 +70,61 @@ keyframes for things appearing, disappearing or moving; looping indicators
   `<MotionConfig reducedMotion="user">`. Don't bypass it.
 - Set `transformOrigin` to the side a menu opens from.
 
+## UI components (selfchat/client)
+
+Build UI from **shadcn/ui** components (https://ui.shadcn.com), with
+selfchat's look on top. Don't hand-build a dropdown, dialog, menu,
+popover, tooltip, tabs, switch, checkbox, slider or the like when shadcn
+has one.
+
+- **Where they live:** shadcn components are copied into
+  `packages/ui/src/shadcn/` (one file each, as the shadcn CLI writes
+  them) and exported from `@selfchat/ui`. The app imports them from
+  `@selfchat/ui`, never from a path inside the package.
+- **Our look, not shadcn's:** restyle the copied file with our tokens
+  (`bg-surface`, `bg-pane`, `border-line`, `text-fg`, `text-muted`,
+  `text-faint`, `bg-volt`, `text-volt-text`, `rounded-xl`, `shadow-pane`)
+  instead of shadcn's (`bg-popover`, `text-muted-foreground`, …). Both
+  themes (Graphite and Paper) must look right; check them both.
+- **Motion, not CSS keyframes:** remove shadcn's `animate-in` /
+  `animate-out` classes and animate with our presets (see Animation):
+  `popDown`/`popUp` for menus and dropdowns, `pop` for dialogs, `fade` for
+  overlays. Where a primitive unmounts without warning, animating it in
+  is enough.
+- **Keep the accessibility shadcn gives you** (roles, keyboard, focus);
+  don't replace a primitive's behaviour with your own.
+- **Adding one:** `pnpm dlx shadcn@latest add <name>` in `packages/ui`,
+  then restyle it as above. New npm packages wait a week before they can
+  be installed (`minimumReleaseAge` in `pnpm-workspace.yaml`); don't turn
+  that off to get around it.
+- Our own components (`Avatar`, `Button`, `Pane`, chat pieces) stay in
+  `packages/ui/src/`. If shadcn later has an equal, move to it.
+
+## Sounds (selfchat/client)
+
+Every sound is made in code with the Web Audio API in
+`src/app/core/sounds.ts`: no audio files, so they're tiny, never
+licensed, and match each other.
+
+- **A sound is a list of notes** (`freq`, `at`, `length`, `wave`, `gain`)
+  in `SOUNDS`, with a soft attack and a quick fade. Keep them short
+  (under half a second, apart from ringing), soft (sine or triangle
+  waves, gains up to about 0.6) and in the same key as the others (A
+  major: 440, 554.37, 659.25, 880, 1108.73, 1318.51 Hz and octaves), so
+  they sound like one family.
+- **Meaning by shape:** rising for something arriving or succeeding,
+  falling for something ending or failing, a repeated pattern for
+  something waiting on you (a call ringing). Two notes is plenty for most.
+- **Loops** (ringing, ringback) repeat a pattern with a pause and must
+  stop the moment the state changes; play them through a handle that
+  stops them, never a timer that guesses.
+- **`playSound` decides whether to play:** your sound settings, Do not
+  disturb, muted chats, and "not twice within a moment". Add a setting
+  per sound people would want to turn off, and a Preview button next to it
+  (`playRaw`).
+- Name sounds by what happened (`mention`, `callEnded`), add them to
+  `SoundName`, and list them in the Sounds milestone's issues.
+
 ## iroh
 
 For anything touching iroh (endpoints, relays, address lookup, QUIC streams, ALPNs, gossip), read `.claude/skills/iroh/SKILL.md` first: the iroh docs, saved page by page, with notes on how this repo uses iroh.
