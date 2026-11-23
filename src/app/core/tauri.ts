@@ -26,6 +26,7 @@ export const tauriApi: CoreApi = {
   updateProfile: (name, color) => un(commands.updateProfile(name, color)),
   updateSettings: (s) => un(commands.updateSettings(s)),
   friendLink: () => un(commands.friendLink()),
+  resetFriendLink: () => un(commands.resetFriendLink()),
   addFriend: (link) => un(commands.addFriend(link)),
   listContacts: () => un(commands.listContacts()),
   listChats: () => un(commands.listChats()),

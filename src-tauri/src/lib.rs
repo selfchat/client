@@ -37,6 +37,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update_profile,
             update_settings,
             friend_link,
+            reset_friend_link,
             add_friend,
             list_contacts,
             list_chats,

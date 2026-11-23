@@ -127,6 +127,15 @@ export function useFriendLink() {
   return useQuery({ queryKey: qk.friendLink, queryFn: () => api.friendLink(), staleTime: 60_000 });
 }
 
+/** "Reset my link", then shows the new one everywhere. */
+export function useResetFriendLink() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.resetFriendLink(),
+    onSuccess: (links) => qc.setQueryData(qk.friendLink, links),
+  });
+}
+
 export function useConnectionCheck() {
   return useQuery({ queryKey: qk.check, queryFn: () => api.connectionCheck() });
 }

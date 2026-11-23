@@ -16,6 +16,7 @@ mod devices;
 mod files;
 mod groups;
 mod invites;
+mod first;
 pub mod preview;
 mod rich;
 pub mod error;
@@ -578,9 +579,12 @@ impl Core {
         let relay = self.relay_url.lock().unwrap_or_else(|p| p.into_inner()).clone();
         self.with(|s| {
             let id = s.identity.id();
+            // Every link carries the current invite token ("Reset my link"
+            // changes it).
+            let token = Self::my_invite_token(s)?;
             Ok(FriendLinks {
-                short: friend_link::encode_short(&id),
-                full: friend_link::encode_hinted(&id, &s.device.public(), relay.as_deref()),
+                short: friend_link::with_invite(&friend_link::encode_short(&id), &token),
+                full: friend_link::with_invite(&friend_link::encode_hinted(&id, &s.device.public(), relay.as_deref()), &token),
             })
         })
     }
@@ -609,6 +613,7 @@ impl Core {
             if them == me {
                 return Err(Error::OwnFriendLink);
             }
+            Self::remember_invite(s, &them, link.invite.as_deref())?;
             let now = now_ms();
             // Short links have no name: it arrives, authenticated, when the
             // chat is set up.
@@ -1148,7 +1153,7 @@ mod tests {
 
         assert!(matches!(a.add_friend(&a.friend_link().unwrap().short), Err(Error::OwnFriendLink)));
         let links = b.friend_link().unwrap();
-        assert!(links.short.len() < 60, "short link is short: {}", links.short);
+        assert!(links.short.len() < 90, "short link is short, with its invite token: {}", links.short);
         let chat_a = a.add_friend(&links.short).unwrap();
         let chat_b = b.add_friend(&a.friend_link().unwrap().full).unwrap();
         assert_eq!(chat_a.id, chat_b.id, "both sides agree on the DM id");

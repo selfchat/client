@@ -96,6 +96,8 @@ export interface CoreApi {
   updateProfile(name: string, color: string): Promise<Profile>;
   updateSettings(settings: Settings): Promise<Settings>;
   friendLink(): Promise<FriendLinks>;
+  /** "Reset my link": older links and QR codes stop working for new requests. */
+  resetFriendLink(): Promise<FriendLinks>;
   addFriend(link: string): Promise<ChatSummary>;
   listContacts(): Promise<Contact[]>;
   listChats(): Promise<ChatSummary[]>;

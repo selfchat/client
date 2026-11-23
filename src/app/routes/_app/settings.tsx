@@ -1131,6 +1131,16 @@ function PrivacySection() {
         <Row title="Pictures from anyone" detail="Show the pictures of people who aren't your friends. Off, you see their initials.">
           <Switch label="Pictures from anyone" checked={s.privacy.picturesFromAnyone} onCheckedChange={(v) => privacy({ picturesFromAnyone: v })} />
         </Row>
+        <Row
+          title="Slow down bots"
+          detail="Friend requests must come from an up-to-date selfchat, which costs a bot real work. Turn on once your friends have updated."
+        >
+          <Switch
+            label="Slow down bots"
+            checked={s.privacy.requireFirstContactWork}
+            onCheckedChange={(v) => privacy({ requireFirstContactWork: v })}
+          />
+        </Row>
         <Row title="Request previews" detail="Show the first message of a friend request in the list. Off, only their name.">
           <Switch label="Request previews" checked={s.privacy.requestPreviews} onCheckedChange={(v) => privacy({ requestPreviews: v })} />
         </Row>

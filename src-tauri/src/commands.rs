@@ -93,6 +93,14 @@ pub async fn friend_link(core: CoreState<'_>) -> R<FriendLinks> {
     Ok(core.friend_link()?)
 }
 
+/// "Reset my link": older links and QR codes stop working for new friend
+/// requests. Returns the new links.
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_friend_link(core: CoreState<'_>) -> R<FriendLinks> {
+    Ok(core.reset_friend_link()?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn add_friend(core: CoreState<'_>, link: String) -> R<ChatSummary> {

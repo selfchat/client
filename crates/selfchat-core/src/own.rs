@@ -44,6 +44,8 @@ pub(crate) enum OwnNote {
     Hold { hold: HoldSettings, at: i64 },
     /// A group invite was accepted or declined.
     Invite { chat: String, accepted: bool },
+    /// "Reset my link": the invite counter is now `counter`.
+    LinkReset { counter: u32 },
     /// Privacy settings changed at `at` (ms).
     Privacy { privacy: crate::PrivacySettings, at: i64 },
     /// A kind from a newer app.
@@ -131,6 +133,10 @@ impl Core {
             OwnNote::Invite { chat, accepted } => {
                 self.apply_invite_note(s, &chat, accepted)?;
                 events.push(CoreEvent::Messages { chat_id: chat });
+            }
+            OwnNote::LinkReset { counter } => {
+                self.apply_link_reset(s, counter)?;
+                events.push(CoreEvent::Profile);
             }
             OwnNote::Privacy { privacy, at } => {
                 self.apply_privacy(s, privacy, at)?;

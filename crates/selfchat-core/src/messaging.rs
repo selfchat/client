@@ -667,12 +667,15 @@ impl Core {
                 self.enqueue_mls(s, &group.group_id, &commit, &existing, None)?;
             }
             let info = self.chat_info(s, chat_id)?;
-            let request = serde_json::to_string(&Request::Welcome {
-                from: s.cert.clone(),
-                welcome: dm::encode_bytes(&welcome),
-                chat: info.clone(),
-            })?;
             for cert in &new_certs {
+                // Each person's copy carries what a first contact to them needs.
+                let first = (cert.identity != s.me()).then(|| Self::first_contact_for(s, &cert.identity)).transpose()?;
+                let request = serde_json::to_string(&Request::Welcome {
+                    from: s.cert.clone(),
+                    welcome: dm::encode_bytes(&welcome),
+                    chat: info.clone(),
+                    first,
+                })?;
                 s.store.enqueue(&cert.device, &request, None, now_ms())?;
             }
             if chat.kind == "group" {
@@ -791,12 +794,15 @@ impl Core {
                     self.set_presence(&from.identity, p, presence.ttl);
                     Ok((Response::Ok, vec![]))
                 }
+                Request::KeyPackage { ref first, .. } if !Self::first_contact_allowed(s, &from.identity, first.as_ref())? => {
+                    Ok((refuse("Not available."), vec![]))
+                }
                 Request::KeyPackage { .. } => {
                     let kp = s.mls.key_package()?;
                     s.save_mls()?;
                     Ok((Response::KeyPackage { key_package: dm::encode_bytes(&kp) }, vec![]))
                 }
-                Request::Welcome { welcome, chat, .. } => self.handle_welcome(s, &from, &welcome, chat),
+                Request::Welcome { welcome, chat, first, .. } => self.handle_welcome(s, &from, &welcome, chat, first.as_ref()),
                 Request::Mls { group, message, .. } => self.handle_mls(s, &group, &message),
                 Request::Blob { id, offset, .. } => Ok((self.blob_chunk(s, &from.identity, &id, offset)?, vec![])),
                 Request::Typing { chat, typing, .. } => {
@@ -826,7 +832,14 @@ impl Core {
         }
     }
 
-    fn handle_welcome(&self, s: &Session, from: &DeviceCert, welcome: &str, info: ChatInfo) -> Result<(Response, Vec<CoreEvent>)> {
+    fn handle_welcome(
+        &self,
+        s: &Session,
+        from: &DeviceCert,
+        welcome: &str,
+        info: ChatInfo,
+        first: Option<&selfchat_proto::first_contact::FirstContact>,
+    ) -> Result<(Response, Vec<CoreEvent>)> {
         let me = s.me();
         let now = now_ms();
         let kind = match info.kind {
@@ -861,7 +874,7 @@ impl Core {
                 ChatKind::Direct => Self::may_request(s, &from.identity)?,
                 ChatKind::Group => s.store.settings()?.privacy.invites_from_anyone,
             };
-            if !allowed {
+            if !allowed || !Self::first_contact_allowed(s, &from.identity, first)? {
                 return Ok((refuse("Not available."), vec![]));
             }
         }

@@ -69,6 +69,7 @@ const defaultSettings: Settings = {
     profileToGroups: true,
     picturesFromAnyone: true,
     requestPreviews: true,
+    requireFirstContactWork: false,
   },
   soundMessages: true,
   soundSent: false,
@@ -141,6 +142,7 @@ function declined() {
 
 let mockCode: { code: string; expiresAt: number; used: boolean } | null = null;
 let mockStartAtLogin = false;
+let mockLinkResets = 0;
 
 function summary(chatId: string): ChatSummary {
   const chat = db.chats.find((c) => c.id === chatId);
@@ -449,7 +451,13 @@ export const mockApi: CoreApi = {
   async friendLink() {
     const p = requireProfile();
     const payload = btoa(JSON.stringify({ id: p.identityId, name: p.name }));
-    return delay({ short: LINK_PREFIX + p.identityId.slice(0, 43), full: LINK_PREFIX + payload });
+    const t = `?t=preview${mockLinkResets}`;
+    return delay({ short: LINK_PREFIX + p.identityId.slice(0, 43) + t, full: LINK_PREFIX + payload + t });
+  },
+
+  async resetFriendLink() {
+    mockLinkResets += 1;
+    return mockApi.friendLink();
   },
 
   async addFriend(link) {
