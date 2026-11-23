@@ -7,7 +7,7 @@ import { Avatar, Button, Field, Input, Wordmark, cn, slide } from "@selfchat/ui"
 import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { useUi } from "../core/ui-store";
-import { ConfirmWords, SaveWordsActions, WordsGrid } from "../components/recovery";
+import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "../components/recovery";
 import { WindowFrame } from "../components/window-frame";
 
 export const Route = createFileRoute("/welcome")({
@@ -165,7 +165,7 @@ function Welcome() {
                         primary
                         icon={<KeyRound />}
                         title="Save your recovery words"
-                        detail="24 words that bring everything back if you lose every device."
+                        detail="24 words that are your account: they bring everything back if you lose every device. Kept somewhere very safe, they're the surest way back."
                         onClick={() => setStep("words")}
                       />
                     </div>
@@ -185,10 +185,9 @@ function Welcome() {
                     <BackButton onClick={() => setStep("protect")} />
                     <div>
                       <h2 className="font-display text-3xl font-semibold tracking-tight">Your recovery words</h2>
-                      <p className="mt-2 max-w-xl text-muted">
-                        Write them down or save the file, and keep them private: anyone who has them can open your account.
-                      </p>
+                      <p className="mt-2 max-w-xl text-muted">Read this first, then write the words down in order.</p>
                     </div>
+                    <WordsWarning />
                     <WordsGrid words={words} />
                     <SaveWordsActions words={words} />
                     <div className="flex items-center justify-between border-t border-line pt-5">

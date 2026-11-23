@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, Printer } from "lucide-react";
+import { Ban, Download, Lock, Printer, ShieldAlert } from "lucide-react";
 import { Button, Input, cn } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 
@@ -128,5 +128,42 @@ export function ConfirmWords({
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * What the recovery words mean, said plainly before they're shown: they
+ * are the account, and nobody can get it back without them.
+ */
+export function WordsWarning() {
+  return (
+    <div className="rounded-2xl border border-warning/40 bg-warning/10 p-4">
+      <p className="flex items-center gap-2 font-medium text-fg">
+        <ShieldAlert className="size-4 shrink-0 text-warning" /> These 24 words are your account
+      </p>
+      <ul className="mt-2.5 flex flex-col gap-2 text-[13px] leading-relaxed text-muted">
+        <li className="flex gap-2.5">
+          <Lock className="mt-0.5 size-3.5 shrink-0 text-faint" />
+          <span>
+            <span className="text-fg">Anyone who has them can open your account</span> and read your new messages. Never
+            share them, not even with someone saying they're from selfchat.
+          </span>
+        </li>
+        <li className="flex gap-2.5">
+          <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-faint" />
+          <span>
+            <span className="text-fg">If you lose them and every device, your account is gone.</span> There's no
+            password reset and no company that can get it back.
+          </span>
+        </li>
+        <li className="flex gap-2.5">
+          <Ban className="mt-0.5 size-3.5 shrink-0 text-faint" />
+          <span>
+            Write them on paper, or print them, and keep it somewhere very safe, like with your passport. Don't screenshot
+            them, email them or keep them in a chat or notes app.
+          </span>
+        </li>
+      </ul>
+    </div>
   );
 }

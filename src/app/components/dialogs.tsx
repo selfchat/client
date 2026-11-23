@@ -37,7 +37,7 @@ import {
   useUpdateSettings,
 } from "../core/queries";
 import { useUi } from "../core/ui-store";
-import { ConfirmWords, SaveWordsActions, WordsGrid } from "./recovery";
+import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "./recovery";
 import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
 import { ClearHistoryDialog, MuteDialog } from "./chat-actions";
 import { snippet, useMessageSearch } from "./search";
@@ -432,7 +432,7 @@ function RecoveryDialog({ open, onClose }: { open: boolean; onClose: () => void 
       description={
         checking
           ? "Type these three words from your saved list."
-          : "These 24 words are your account. Keep them private: anyone who has them can open it."
+          : "Read this first, then write the words down in order."
       }
     >
       {words.data &&
@@ -447,6 +447,7 @@ function RecoveryDialog({ open, onClose }: { open: boolean; onClose: () => void 
           />
         ) : (
           <div className="flex flex-col gap-5">
+            <WordsWarning />
             <WordsGrid words={words.data} />
             <div className="flex items-center justify-between">
               <SaveWordsActions words={words.data} />
