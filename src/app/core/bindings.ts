@@ -578,9 +578,9 @@ async setAppLockPin(pin: string | null) : Promise<Result<AppLock, CommandError>>
 /**
  * When the app lock comes on, and whether to offer Windows Hello.
  */
-async setAppLockOptions(afterMin: number, hello: boolean) : Promise<Result<AppLock, CommandError>> {
+async setAppLockOptions(afterMin: number, hello: boolean, onNetworkChange: boolean) : Promise<Result<AppLock, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_options", { afterMin, hello }) };
+    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_options", { afterMin, hello, onNetworkChange }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1032,7 +1032,12 @@ afterMin: number;
 /**
  * Offer Windows Hello (where the system has it) instead of typing the PIN.
  */
-hello: boolean }
+hello: boolean; 
+/**
+ * Also lock when this device's network changes (another Wi-Fi, a VPN,
+ * another place).
+ */
+onNetworkChange: boolean }
 export type AppState = { profile: Profile | null; settings: Settings }
 /**
  * A file sent with a message.
@@ -1522,7 +1527,13 @@ outbox: number;
  * This device is on a Tailscale network, so your other devices on it
  * connect directly.
  */
-tailscale?: boolean }
+tailscale?: boolean; 
+/**
+ * Changes when this device's network addresses change (another Wi-Fi,
+ * a VPN, another place), for the app lock. Empty until known. Not the
+ * addresses themselves.
+ */
+networkId?: string }
 export type NewAccount = { profile: Profile; words: string[] }
 /**
  * A file to send: a path on this device, or bytes (pasted pictures).

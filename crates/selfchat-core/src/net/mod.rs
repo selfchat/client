@@ -1172,11 +1172,24 @@ impl Net {
             let relay = addr.relay_urls().next().map(|u| u.host_str().unwrap_or_default().trim_end_matches('.').to_string());
             let direct = addr.ip_addrs().next().is_some();
             let tailscale = addr.ip_addrs().any(|a| is_tailscale(&a.ip()));
+            // A fingerprint of the addresses (ports left out, as they move
+            // on their own), so the app can tell the network changed.
+            let mut ips: Vec<String> = addr.ip_addrs().map(|a| a.ip().to_string()).collect();
+            ips.sort();
+            ips.dedup();
+            let network_id = if ips.is_empty() {
+                String::new()
+            } else {
+                hex::encode(&blake3::hash(ips.join(",").as_bytes()).as_bytes()[..8])
+            };
             n.core.set_relay_url(relay_url);
             n.core.update_network(|s| {
                 s.online = online || direct;
                 s.relay = relay;
                 s.tailscale = tailscale;
+                if !network_id.is_empty() {
+                    s.network_id = network_id;
+                }
             });
             drop(n);
             tokio::time::sleep(Duration::from_secs(30)).await;

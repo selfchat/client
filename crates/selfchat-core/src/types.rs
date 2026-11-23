@@ -684,6 +684,11 @@ pub struct NetworkStatus {
     /// connect directly.
     #[serde(default)]
     pub tailscale: bool,
+    /// Changes when this device's network addresses change (another Wi-Fi,
+    /// a VPN, another place), for the app lock. Empty until known. Not the
+    /// addresses themselves.
+    #[serde(default)]
+    pub network_id: String,
 }
 
 /// One of your mailbox servers.

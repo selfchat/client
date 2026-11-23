@@ -1114,13 +1114,13 @@ function AppLockSection() {
         <AnimatePresence initial={false}>
           {l.on && (
             <motion.div key="more" {...collapse} className="overflow-hidden">
-              <Row title="Lock again" detail="After you've been away from selfchat for this long.">
+              <Row title="Lock again" detail="After you've been away from selfchat for this long. It always locks when it opens.">
                 <Select
                   label="Lock again"
                   value={l.afterMin}
-                  onChange={(v) => void api.setAppLockOptions(v, l.hello).then(refresh)}
+                  onChange={(v) => void api.setAppLockOptions(v, l.hello, l.onNetworkChange).then(refresh)}
                   options={[
-                    { value: 0, label: "Only when it opens" },
+                    { value: 0, label: "Never" },
                     { value: 1, label: "After 1 minute" },
                     { value: 5, label: "After 5 minutes" },
                     { value: 15, label: "After 15 minutes" },
@@ -1128,9 +1128,16 @@ function AppLockSection() {
                   ]}
                 />
               </Row>
+              <Row title="Lock when your network changes" detail="Another Wi-Fi, a VPN or another place locks selfchat until you unlock it.">
+                <Switch
+                  label="Lock when your network changes"
+                  checked={l.onNetworkChange}
+                  onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, l.hello, v).then(refresh)}
+                />
+              </Row>
               {hello.data && (
                 <Row title="Windows Hello" detail="Unlock with your face, fingerprint or Windows PIN instead of typing.">
-                  <Switch label="Windows Hello" checked={l.hello} onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, v).then(refresh)} />
+                  <Switch label="Windows Hello" checked={l.hello} onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, v, l.onNetworkChange).then(refresh)} />
                 </Row>
               )}
               <Row title="PIN">

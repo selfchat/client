@@ -247,7 +247,7 @@ export interface CoreApi {
   appLock(): Promise<AppLock>;
   /** Sets a PIN and turns the app lock on, or turns it off (null). */
   setAppLockPin(pin: string | null): Promise<AppLock>;
-  setAppLockOptions(afterMin: number, hello: boolean): Promise<AppLock>;
+  setAppLockOptions(afterMin: number, hello: boolean, onNetworkChange: boolean): Promise<AppLock>;
   checkAppLockPin(pin: string): Promise<boolean>;
   /** Whether Windows Hello can unlock the app on this computer. */
   helloAvailable(): Promise<boolean>;

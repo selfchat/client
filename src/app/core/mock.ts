@@ -142,7 +142,7 @@ function declined() {
 let mockCode: { code: string; expiresAt: number; used: boolean } | null = null;
 let mockStartAtLogin = false;
 let mockPin: string | null = null;
-let mockLock = { on: false, afterMin: 15, hello: true };
+let mockLock = { on: false, afterMin: 15, hello: true, onNetworkChange: true };
 
 function summary(chatId: string): ChatSummary {
   const chat = db.chats.find((c) => c.id === chatId);
@@ -612,7 +612,7 @@ export const mockApi: CoreApi = {
   },
 
   networkStatus: () =>
-    delay<NetworkStatus>({ started: true, online: true, relay: "preview", published: false, outbox: 0, tailscale: false }),
+    delay<NetworkStatus>({ started: true, online: true, relay: "preview", published: false, outbox: 0, tailscale: false, networkId: "preview" }),
 
   startDeviceCode: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
   deviceCodeStatus: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
@@ -792,8 +792,8 @@ export const mockApi: CoreApi = {
     mockLock = { ...mockLock, on: pin !== null };
     return mockLock;
   },
-  async setAppLockOptions(afterMin, hello) {
-    mockLock = { ...mockLock, afterMin, hello };
+  async setAppLockOptions(afterMin, hello, onNetworkChange) {
+    mockLock = { ...mockLock, afterMin, hello, onNetworkChange };
     return mockLock;
   },
   checkAppLockPin: async (pin) => pin === mockPin,

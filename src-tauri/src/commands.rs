@@ -505,8 +505,13 @@ pub async fn set_app_lock_pin(core: CoreState<'_>, pin: Option<String>) -> R<sel
 /// When the app lock comes on, and whether to offer Windows Hello.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_app_lock_options(core: CoreState<'_>, after_min: u32, hello: bool) -> R<selfchat_core::AppLock> {
-    Ok(core.set_app_lock_options(after_min, hello)?)
+pub async fn set_app_lock_options(
+    core: CoreState<'_>,
+    after_min: u32,
+    hello: bool,
+    on_network_change: bool,
+) -> R<selfchat_core::AppLock> {
+    Ok(core.set_app_lock_options(after_min, hello, on_network_change)?)
 }
 
 /// Whether a PIN opens the app lock.

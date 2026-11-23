@@ -31,11 +31,14 @@ pub struct AppLock {
     pub after_min: u32,
     /// Offer Windows Hello (where the system has it) instead of typing the PIN.
     pub hello: bool,
+    /// Also lock when this device's network changes (another Wi-Fi, a VPN,
+    /// another place).
+    pub on_network_change: bool,
 }
 
 impl Default for AppLock {
     fn default() -> Self {
-        Self { on: false, after_min: 15, hello: true }
+        Self { on: false, after_min: 15, hello: true, on_network_change: true }
     }
 }
 
@@ -57,9 +60,9 @@ impl Core {
     }
 
     /// Changes when the lock comes on and whether to offer Windows Hello.
-    pub fn set_app_lock_options(&self, after_min: u32, hello: bool) -> Result<AppLock> {
+    pub fn set_app_lock_options(&self, after_min: u32, hello: bool, on_network_change: bool) -> Result<AppLock> {
         self.with(|s| {
-            let opts = AppLock { on: false, after_min: after_min.min(24 * 60), hello };
+            let opts = AppLock { on: false, after_min: after_min.min(24 * 60), hello, on_network_change };
             s.store.set_meta(OPTIONS, &serde_json::to_string(&opts)?)
         })?;
         self.app_lock()
@@ -126,8 +129,8 @@ mod tests {
         assert!(a.set_app_lock_pin(Some("4821")).unwrap().on);
         assert!(a.check_app_lock_pin("4821").unwrap());
         assert!(!a.check_app_lock_pin("0000").unwrap());
-        let opts = a.set_app_lock_options(5, false).unwrap();
-        assert!(opts.on && opts.after_min == 5 && !opts.hello);
+        let opts = a.set_app_lock_options(5, false, true).unwrap();
+        assert!(opts.on && opts.after_min == 5 && !opts.hello && opts.on_network_change);
         assert!(!a.set_app_lock_pin(None).unwrap().on);
     }
 }
