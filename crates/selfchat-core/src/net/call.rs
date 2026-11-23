@@ -20,13 +20,17 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::Connection;
+use iroh::TransportAddr;
 use selfchat_proto::call::{self, Answer, Answered, AudioPacket, FRAME_SAMPLES, HANG_UP, LOST};
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
 use selfchat_proto::identity::DeviceCert;
 
 use super::{device_of, endpoint_id, net_err, read_frame, Net, CONNECT_TIMEOUT};
-use crate::audio::{AudioDevice, AudioPorts, EchoCanceller, JitterBuffer, Next, NullAudio, VoiceDecoder, VoiceEncoder, FRAME_10MS};
-use crate::{now_ms, CallInfo, CallOutcome, CallState, CoreEvent, Error, Result};
+use crate::audio::{
+    level_db, AudioDevice, AudioPorts, EchoCanceller, JitterBuffer, JitterMeter, Next, NullAudio, Speaker, VoiceDecoder, VoiceEncoder,
+    FRAME_10MS, VOICE_BITRATE,
+};
+use crate::{now_ms, CallInfo, CallOutcome, CallState, CallStats, CoreEvent, Error, Result};
 
 /// How long to try reaching each of a friend's devices to ring it.
 const RING_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -53,11 +57,13 @@ pub(crate) struct CallSlot {
     device: Option<String>,
     conn: Option<Connection>,
     mic: Arc<AtomicBool>,
+    /// Call details, once the call is on.
+    stats: Option<CallStats>,
 }
 
 impl CallSlot {
     fn new(info: CallInfo) -> Self {
-        Self { info, rung: Vec::new(), device: None, conn: None, mic: Arc::new(AtomicBool::new(true)) }
+        Self { info, rung: Vec::new(), device: None, conn: None, mic: Arc::new(AtomicBool::new(true)), stats: None }
     }
 
     fn is(&self, id: &str, outgoing: bool, state: CallState) -> bool {
@@ -91,6 +97,12 @@ impl Net {
     /// The call on this device right now, if any.
     pub fn current_call(&self) -> Option<CallInfo> {
         self.slot(|s| s.as_ref().map(|s| s.info.clone()))
+    }
+
+    /// The numbers behind the call that's on, for Call details. Updated
+    /// once a second; `None` before the call starts.
+    pub fn call_stats(&self) -> Option<CallStats> {
+        self.slot(|s| s.as_ref().and_then(|s| s.stats.clone()))
     }
 
     /// Calls the friend in a direct chat: rings all their devices. Returns
@@ -483,19 +495,59 @@ async fn run_call(net: Weak<Net>, conn: Connection, id: String, mic_on: Arc<Atom
     let aec = Arc::new(Mutex::new(EchoCanceller::default()));
     let jitter = Arc::new(Mutex::new(JitterBuffer::default()));
     let heard = Arc::new(Mutex::new(Instant::now()));
+    let meter = Arc::new(Mutex::new(Meter::default()));
+    let watched = Watched { jitter: jitter.clone(), heard: heard.clone(), meter: meter.clone(), speaker: speaker.clone() };
 
     tokio::select! {
         _ = conn.closed() => {}
-        _ = send_audio(&conn, mic, encoder, aec.clone(), mic_on) => {}
-        _ = receive_audio(&conn, jitter.clone(), heard.clone()) => {}
-        _ = play_audio(&speaker, decoder, aec, jitter) => {}
-        _ = watch_call(&net, &conn, &id, heard) => {}
+        _ = send_audio(&conn, mic, encoder, aec.clone(), mic_on, meter.clone()) => {}
+        _ = receive_audio(&conn, jitter.clone(), heard, meter.clone()) => {}
+        _ = play_audio(&speaker, decoder, aec, jitter, meter) => {}
+        _ = watch_call(&net, &conn, &id, watched) => {}
     }
     conn.close(HANG_UP.into(), b"hang up");
     drop(guard);
     if let Some(n) = net.upgrade() {
         n.call_over(&id);
     }
+}
+
+/// What the audio tasks count for Call details.
+#[derive(Default)]
+struct Meter {
+    sent: u64,
+    microphone: Level,
+    speaker: Level,
+    arrivals: JitterMeter,
+}
+
+/// Loudness over a stretch of audio.
+#[derive(Default)]
+struct Level {
+    squares: f64,
+    samples: u64,
+}
+
+impl Level {
+    fn add(&mut self, audio: &[f32]) {
+        self.squares += audio.iter().map(|s| f64::from(*s) * f64::from(*s)).sum::<f64>();
+        self.samples += audio.len() as u64;
+    }
+
+    /// The loudness since last asked, in dB; `None` if nothing was added.
+    fn take(&mut self) -> Option<f32> {
+        let level = (self.samples > 0).then(|| level_db((self.squares / self.samples as f64).sqrt() as f32));
+        *self = Self::default();
+        level
+    }
+}
+
+/// What the watcher reads from the audio tasks.
+struct Watched {
+    jitter: Arc<Mutex<JitterBuffer>>,
+    heard: Arc<Mutex<Instant>>,
+    meter: Arc<Mutex<Meter>>,
+    speaker: Arc<Speaker>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -510,6 +562,7 @@ async fn send_audio(
     mut encoder: VoiceEncoder,
     aec: Arc<Mutex<EchoCanceller>>,
     mic_on: Arc<AtomicBool>,
+    meter: Arc<Mutex<Meter>>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -536,23 +589,31 @@ async fn send_audio(
             frames.push(vec![0.0; FRAME_SAMPLES]);
         }
         for mut frame in frames {
-            if !mic_on.load(Ordering::Relaxed) {
+            let on = mic_on.load(Ordering::Relaxed);
+            if !on {
                 frame.fill(0.0);
             }
             if let Some(opus) = encoder.encode(&frame) {
                 let _ = conn.send_datagram(AudioPacket { seq, opus: &opus }.encode().into());
                 seq = seq.wrapping_add(1);
+                let mut m = lock(&meter);
+                m.sent += 1;
+                if on {
+                    m.microphone.add(&frame);
+                }
             }
         }
     }
 }
 
 /// Datagrams into the jitter buffer.
-async fn receive_audio(conn: &Connection, jitter: Arc<Mutex<JitterBuffer>>, heard: Arc<Mutex<Instant>>) {
+async fn receive_audio(conn: &Connection, jitter: Arc<Mutex<JitterBuffer>>, heard: Arc<Mutex<Instant>>, meter: Arc<Mutex<Meter>>) {
     while let Ok(datagram) = conn.read_datagram().await {
         if let Some(p) = AudioPacket::decode(&datagram) {
+            let now = Instant::now();
             lock(&jitter).push(p.seq, p.opus.to_vec());
-            *lock(&heard) = Instant::now();
+            lock(&meter).arrivals.observe(p.seq, now);
+            *lock(&heard) = now;
         }
     }
 }
@@ -563,6 +624,7 @@ async fn play_audio(
     mut decoder: VoiceDecoder,
     aec: Arc<Mutex<EchoCanceller>>,
     jitter: Arc<Mutex<JitterBuffer>>,
+    meter: Arc<Mutex<Meter>>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -583,20 +645,84 @@ async fn play_audio(
                 aec.render(half);
             }
         }
+        lock(&meter).speaker.add(&pcm);
         speaker.push(&pcm);
     }
 }
 
-/// Keeps the path up to date, and ends a call that went silent.
-async fn watch_call(net: &Weak<Net>, conn: &Connection, id: &str, heard: Arc<Mutex<Instant>>) {
+/// Keeps the path and Call details up to date, and ends a call that went
+/// silent.
+async fn watch_call(net: &Weak<Net>, conn: &Connection, id: &str, w: Watched) {
+    let mut last = (Instant::now(), 0u64, 0u64);
     loop {
         if let Some(n) = net.upgrade() {
             n.update_path(id, conn);
+            let stats = call_stats(conn, &w, &mut last);
+            n.slot(|s| {
+                if let Some(s) = s.as_mut().filter(|s| s.info.id == id) {
+                    s.stats = Some(stats);
+                }
+            });
         }
         tokio::time::sleep(PATH_EVERY).await;
-        if lock(&heard).elapsed() > SILENT_FOR {
+        if lock(&w.heard).elapsed() > SILENT_FOR {
             conn.close(LOST.into(), b"lost");
             return;
         }
+    }
+}
+
+/// Works out Call details. `last` is when they were last worked out and the
+/// bytes sent and received then, for the rates.
+fn call_stats(conn: &Connection, w: &Watched, last: &mut (Instant, u64, u64)) -> CallStats {
+    let now = Instant::now();
+    let totals = conn.stats();
+    let (sent_bytes, received_bytes) = (totals.udp_tx.bytes, totals.udp_rx.bytes);
+    let secs = now.duration_since(last.0).as_secs_f32().max(0.001);
+    let kbps = |now: u64, then: u64| (now.saturating_sub(then) as f32 * 8.0 / 1000.0 / secs * 10.0).round() / 10.0;
+    let (send_kbps, receive_kbps) = (kbps(sent_bytes, last.1), kbps(received_bytes, last.2));
+    *last = (now, sent_bytes, received_bytes);
+
+    let paths = conn.paths();
+    let path = paths.iter().find(|p| p.is_selected());
+    let path_stats = path.as_ref().map(|p| p.stats());
+    let remote = path.as_ref().and_then(|p| match p.remote_addr() {
+        TransportAddr::Ip(a) => Some(a.to_string()),
+        TransportAddr::Relay(url) => url.host_str().map(str::to_owned),
+        _ => None,
+    });
+
+    let (counts, depth) = {
+        let j = lock(&w.jitter);
+        (j.counts(), j.depth())
+    };
+    let (sent, microphone_db, speaker_db, jitter_ms) = {
+        let mut m = lock(&w.meter);
+        (m.sent, m.microphone.take(), m.speaker.take(), m.arrivals.jitter_ms())
+    };
+    let expected = counts.received + counts.late + counts.lost;
+    let to_u32 = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+    let frame_ms = call::FRAME_MS;
+    CallStats {
+        direct: path.as_ref().map(|p| p.is_ip()),
+        remote,
+        rtt_ms: path.as_ref().and_then(|p| u32::try_from(p.rtt().as_millis()).ok()),
+        mtu: path_stats.as_ref().map(|p| u32::from(p.current_mtu)),
+        congestion_window_kb: path_stats.as_ref().map(|p| to_u32(p.cwnd / 1024)),
+        network_lost: to_u32(totals.lost_packets),
+        send_kbps,
+        receive_kbps,
+        audio_sent: to_u32(sent),
+        audio_received: to_u32(counts.received),
+        audio_lost: to_u32(counts.lost),
+        audio_late: to_u32(counts.late),
+        loss_percent: if expected == 0 { 0.0 } else { ((counts.lost + counts.late) as f32 * 1000.0 / expected as f32).round() / 10.0 },
+        jitter_ms: (jitter_ms * 10.0).round() / 10.0,
+        buffer_ms: to_u32(depth as u64) * frame_ms,
+        speaker_buffer_ms: to_u32(w.speaker.buffered() as u64 * 1000 / u64::from(call::SAMPLE_RATE)),
+        concealed: to_u32(counts.concealed),
+        microphone_db,
+        speaker_db,
+        codec: format!("Opus {} kbps, {} kHz mono, {frame_ms} ms", VOICE_BITRATE / 1000, call::SAMPLE_RATE / 1000),
     }
 }

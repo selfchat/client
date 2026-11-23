@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Headphones, Mic, MicOff, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
+import { Activity, Check, Headphones, Mic, MicOff, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,7 @@ import { Avatar, Button, Spinner, arrive, cn, collapse, fade, popDown } from "@s
 import { api, errorMessage, type CallDevice, type CallDeviceKind, type CallDevices, type CallInfo, type Message } from "../core/api";
 import { useCall, useContacts } from "../core/queries";
 import { canNotify, isDnd } from "../core/presence";
+import { detailRows } from "../lib/call-details";
 import { startRinging } from "../core/sounds";
 
 /** A short note about a call that ended before it showed, like "Bob can't take a call right now." */
@@ -91,8 +92,11 @@ function CallPanel({ call }: { call: CallInfo }) {
   const navigate = useNavigate();
   const friend = useContacts().data?.find((c) => c.identityId === call.friendId);
   const ringingMe = !call.outgoing && call.state === "ringing";
+  const [details, setDetails] = useState(false);
+  const live = call.state === "active";
   return (
-    <div className="mx-2 mb-2 flex items-center gap-3 rounded-xl border border-volt/30 bg-volt-soft px-4 py-2">
+    <div className="mx-2 mb-2 rounded-xl border border-volt/30 bg-volt-soft">
+    <div className="flex items-center gap-3 px-4 py-2">
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-3 text-left"
@@ -132,6 +136,20 @@ function CallPanel({ call }: { call: CallInfo }) {
               </motion.span>
             </AnimatePresence>
           </Button>
+          {live && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Call details"
+              aria-pressed={details}
+              aria-expanded={details}
+              data-tooltip={details ? "Hide call details" : "Call details"}
+              data-tooltip-side="bottom"
+              onClick={() => setDetails((d) => !d)}
+            >
+              <Activity />
+            </Button>
+          )}
           <DeviceMenu />
           <Button size="sm" variant="danger" onClick={() => void attempt(() => api.hangUp())}>
             <PhoneOff className="size-4" />
@@ -139,6 +157,14 @@ function CallPanel({ call }: { call: CallInfo }) {
           </Button>
         </>
       )}
+    </div>
+      <AnimatePresence initial={false}>
+        {details && live && (
+          <motion.div key="details" {...collapse} className="overflow-hidden">
+            <CallDetails />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -365,5 +391,26 @@ function DeviceList({
         );
       })}
     </div>
+  );
+}
+
+/** Call details: the numbers behind the call, refreshed every second while open. */
+function CallDetails() {
+  const stats = useQuery({ queryKey: ["call-stats"], queryFn: () => api.callStats(), refetchInterval: 1000 });
+  const s = stats.data;
+  if (!s) {
+    return <p className="border-t border-volt/20 px-4 py-2.5 text-[12px] text-muted">Gathering call details…</p>;
+  }
+  return (
+    <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 border-t border-volt/20 px-4 py-2.5 text-[12px] sm:grid-cols-3">
+      {detailRows(s).map(([label, value]) => (
+        <div key={label} className="flex min-w-0 items-baseline justify-between gap-3">
+          <dt className="shrink-0 text-muted">{label}</dt>
+          <dd className="truncate font-mono tabular-nums" title={value}>
+            {value}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }

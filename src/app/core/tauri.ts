@@ -207,6 +207,7 @@ export const tauriApi: CoreApi = {
   currentCall: () => commands.currentCall(),
   callDevices: () => un(commands.callDevices()),
   setCallDevice: (kind, id) => un(commands.setCallDevice(kind, id)),
+  callStats: () => commands.callStats(),
 
   onEvent(cb) {
     const unlisten = listen<CoreEvent>("core", (e) => cb(e.payload));

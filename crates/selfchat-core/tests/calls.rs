@@ -178,10 +178,30 @@ async fn call_answer_talk_and_hang_up() {
     eventually("Bob hears Alice", || bob.audio.loudness(1000) > 0.05).await;
     eventually("Alice hears Bob", || alice.audio.loudness(1000) > 0.05).await;
 
+    // Call details add up on both sides.
+    eventually("Call details fill in", || {
+        bob.net().call_stats().is_some_and(|s| s.audio_received > 50 && s.audio_sent > 50)
+            && alice.net().call_stats().is_some_and(|s| s.audio_received > 50)
+    })
+    .await;
+    let stats = bob.net().call_stats().unwrap();
+    assert_eq!(stats.direct, Some(true));
+    assert!(stats.remote.as_deref().is_some_and(|r| r.starts_with("127.0.0.1:")), "{:?}", stats.remote);
+    assert!(stats.rtt_ms.is_some() && stats.mtu.is_some_and(|m| m >= 1200), "{stats:?}");
+    assert!(stats.loss_percent < 5.0, "localhost loses nothing much: {stats:?}");
+    assert!(stats.send_kbps > 10.0 && stats.receive_kbps > 10.0, "{stats:?}");
+    assert!(stats.codec.starts_with("Opus 32 kbps, 48 kHz mono, 20 ms"), "{}", stats.codec);
+    assert!(stats.microphone_db.is_some_and(|db| db > -60.0), "Bob's microphone hums: {stats:?}");
+    assert!(stats.speaker_db.is_some_and(|db| db > -60.0), "and he hears Alice: {stats:?}");
+
     // Alice turns off her microphone: Bob hears silence.
     alice.net().set_microphone(false);
     assert!(!alice.net().current_call().unwrap().microphone);
     eventually("Bob hears nothing from Alice", || bob.audio.loudness(500) < 0.002).await;
+    eventually("Alice's details show her microphone off", || {
+        alice.net().call_stats().is_some_and(|s| s.microphone_db.is_none())
+    })
+    .await;
     alice.net().set_microphone(true);
     eventually("Bob hears Alice again", || bob.audio.loudness(1000) > 0.05).await;
 

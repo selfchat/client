@@ -900,3 +900,11 @@ pub async fn set_call_device(app: AppHandle, kind: crate::audio::CallDeviceKind,
     .map_err(|_| CommandError { message: "Couldn't change that.".into() })?
     .map_err(|message: String| CommandError { message })
 }
+
+/// The numbers behind the call that's on, for Call details. Updated once a
+/// second; nothing before the call starts.
+#[tauri::command]
+#[specta::specta]
+pub async fn call_stats(app: AppHandle) -> Option<selfchat_core::CallStats> {
+    app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.call_stats())
+}

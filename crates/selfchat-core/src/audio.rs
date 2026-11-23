@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
-use selfchat_proto::call::{FRAME_SAMPLES, MAX_PAYLOAD, SAMPLE_RATE};
+use selfchat_proto::call::{FRAME_MS, FRAME_SAMPLES, MAX_PAYLOAD, SAMPLE_RATE};
 
 /// Samples in 10 ms: what devices hand over and the echo canceller takes.
 pub const FRAME_10MS: usize = FRAME_SAMPLES / 2;
@@ -129,6 +129,9 @@ impl EchoCanceller {
     }
 }
 
+/// The voice's bitrate, in bits a second.
+pub const VOICE_BITRATE: u32 = 32_000;
+
 /// 20 ms of 48 kHz mono in, an Opus packet out.
 pub struct VoiceEncoder {
     enc: opus::Encoder,
@@ -139,7 +142,7 @@ impl VoiceEncoder {
         let mut enc =
             opus::Encoder::new(SAMPLE_RATE, opus::Channels::Mono, opus::Application::Voip).map_err(|e| e.to_string())?;
         // Clear voice for little data; ready for a few lost packets.
-        let _ = enc.set_bitrate(opus::Bitrate::Bits(32_000));
+        let _ = enc.set_bitrate(opus::Bitrate::Bits(VOICE_BITRATE as i32));
         let _ = enc.set_inband_fec(true);
         let _ = enc.set_packet_loss_perc(10);
         Ok(Self { enc })
@@ -194,6 +197,24 @@ pub struct JitterBuffer {
     target: usize,
     /// Packets lost in a row.
     lost: u32,
+    counts: JitterCounts,
+    /// The lowest and highest sequence numbers seen, for working out how
+    /// many were sent.
+    first: Option<u32>,
+    highest: Option<u32>,
+}
+
+/// What a [`JitterBuffer`] has seen, for Call details.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct JitterCounts {
+    /// Packets that arrived in time.
+    pub received: u64,
+    /// Packets that arrived after their turn, and were dropped.
+    pub late: u64,
+    /// Frames Opus filled in for packets that were lost or late.
+    pub concealed: u64,
+    /// Packets that never arrived, going by sequence numbers.
+    pub lost: u64,
 }
 
 impl Default for JitterBuffer {
@@ -209,14 +230,41 @@ impl JitterBuffer {
     const TOO_DEEP: usize = 4;
 
     pub fn new(target: usize) -> Self {
-        Self { packets: BTreeMap::new(), next: None, target: target.max(1), lost: 0 }
+        Self {
+            packets: BTreeMap::new(),
+            next: None,
+            target: target.max(1),
+            lost: 0,
+            counts: JitterCounts::default(),
+            first: None,
+            highest: None,
+        }
+    }
+
+    /// Packets held right now.
+    pub fn depth(&self) -> usize {
+        self.packets.len()
+    }
+
+    /// What it has seen so far.
+    pub fn counts(&self) -> JitterCounts {
+        let expected = match (self.first, self.highest) {
+            (Some(a), Some(b)) => u64::from(b - a) + 1,
+            _ => 0,
+        };
+        JitterCounts { lost: expected.saturating_sub(self.counts.received + self.counts.late), ..self.counts }
     }
 
     pub fn push(&mut self, seq: u32, packet: Vec<u8>) {
         if self.next.is_some_and(|n| seq < n) {
+            self.counts.late += 1;
             return; // Too late: already played past it.
         }
-        self.packets.insert(seq, packet);
+        if self.packets.insert(seq, packet).is_none() {
+            self.counts.received += 1;
+            self.first = Some(self.first.map_or(seq, |f| f.min(seq)));
+            self.highest = Some(self.highest.map_or(seq, |h| h.max(seq)));
+        }
         if self.packets.len() > self.target * Self::TOO_DEEP * 4 {
             self.packets.pop_first();
         }
@@ -255,8 +303,43 @@ impl JitterBuffer {
             return Next::Wait;
         }
         self.next = Some(next + 1);
+        self.counts.concealed += 1;
         Next::Lost
     }
+}
+
+/// How unevenly packets arrive, in milliseconds: the interarrival jitter of
+/// RFC 3550 (a running average of how far each packet's spacing strays from
+/// the 20 ms it was sent at).
+#[derive(Debug, Default)]
+pub struct JitterMeter {
+    last: Option<(u32, std::time::Instant)>,
+    jitter_ms: f64,
+}
+
+impl JitterMeter {
+    pub fn observe(&mut self, seq: u32, at: std::time::Instant) {
+        match self.last {
+            Some((last_seq, last_at)) if seq > last_seq => {
+                let spacing = at.duration_since(last_at).as_secs_f64() * 1000.0;
+                let sent = f64::from(seq - last_seq) * f64::from(FRAME_MS);
+                self.jitter_ms += ((spacing - sent).abs() - self.jitter_ms) / 16.0;
+                self.last = Some((seq, at));
+            }
+            Some(_) => {} // Out of order: leave it out.
+            None => self.last = Some((seq, at)),
+        }
+    }
+
+    pub fn jitter_ms(&self) -> f32 {
+        self.jitter_ms as f32
+    }
+}
+
+/// Loudness in decibels below full scale, from [`rms`]: 0 is the loudest
+/// possible, a normal voice is around -30, and silence is -90.
+pub fn level_db(rms: f32) -> f32 {
+    (20.0 * rms.max(1e-9).log10()).clamp(-90.0, 0.0)
 }
 
 /// Linear resampling, one channel. Plenty for a voice.
@@ -411,6 +494,47 @@ mod tests {
             assert_eq!(jb.pop(), Next::Lost);
         }
         assert_eq!(jb.pop(), Next::Wait, "ran dry: waits to fill again");
+    }
+
+    #[test]
+    fn jitter_buffer_counts_what_it_sees() {
+        let mut jb = JitterBuffer::new(1);
+        for s in [0, 1, 3, 4] {
+            jb.push(s, vec![s as u8]);
+        }
+        jb.push(1, vec![1]); // a duplicate doesn't count twice
+        while jb.pop() != Next::Wait && jb.depth() > 0 {}
+        let before = jb.counts();
+        assert_eq!((before.received, before.late, before.lost), (4, 0, 1), "{before:?}: 2 is missing");
+        jb.push(2, vec![2]); // turns up after its turn: late, not lost
+        let c = jb.counts();
+        assert_eq!((c.received, c.late, c.lost), (4, 1, 0), "{c:?}");
+        assert_eq!(c.concealed, 1, "2 was filled in");
+        let mut jb = JitterBuffer::new(1);
+        jb.push(0, vec![]);
+        jb.push(5, vec![]);
+        assert_eq!(jb.counts().lost, 4, "1 to 4 never came");
+    }
+
+    #[test]
+    fn jitter_meter_follows_uneven_arrivals() {
+        let start = std::time::Instant::now();
+        let mut even = JitterMeter::default();
+        let mut uneven = JitterMeter::default();
+        for seq in 0..100u32 {
+            even.observe(seq, start + std::time::Duration::from_millis(u64::from(seq) * 20));
+            let wobble = if seq % 2 == 0 { 0 } else { 15 };
+            uneven.observe(seq, start + std::time::Duration::from_millis(u64::from(seq) * 20 + wobble));
+        }
+        assert!(even.jitter_ms() < 0.5, "{}", even.jitter_ms());
+        assert!(uneven.jitter_ms() > 10.0, "{}", uneven.jitter_ms());
+    }
+
+    #[test]
+    fn levels_are_in_decibels() {
+        assert_eq!(level_db(1.0), 0.0);
+        assert!((level_db(0.1) + 20.0).abs() < 0.01);
+        assert_eq!(level_db(0.0), -90.0);
     }
 
     #[test]

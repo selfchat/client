@@ -728,6 +728,7 @@ export const mockApi: CoreApi = {
   setMicrophone: async () => {},
   currentCall: async () => null,
   callDevices: async () => ({ microphones: [], speakers: [], microphone: null, speaker: null, systemMicrophone: null, systemSpeaker: null }),
+  callStats: async () => null,
   async setCallDevice() {
     throw new CoreError("Calls need the desktop app.");
   },

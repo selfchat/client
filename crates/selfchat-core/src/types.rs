@@ -257,6 +257,48 @@ pub struct CallRecord {
     pub duration_ms: u32,
 }
 
+/// The numbers behind a call, for Call details. Worked out once a second.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallStats {
+    /// Connected directly, not through a relay.
+    pub direct: Option<bool>,
+    /// The other device's address (direct), or the relay's name.
+    pub remote: Option<String>,
+    pub rtt_ms: Option<u32>,
+    /// Largest packet the path carries, in bytes.
+    pub mtu: Option<u32>,
+    /// How much may be in flight at once, in kilobytes.
+    pub congestion_window_kb: Option<u32>,
+    /// Network packets lost (all of the call's traffic, not just audio).
+    pub network_lost: u32,
+    /// Everything the call sends and receives, in kilobits a second.
+    pub send_kbps: f32,
+    pub receive_kbps: f32,
+    /// Audio packets sent and received.
+    pub audio_sent: u32,
+    pub audio_received: u32,
+    /// Audio packets that never arrived, and that arrived too late to play.
+    pub audio_lost: u32,
+    pub audio_late: u32,
+    /// Lost and late together, as a share of what was sent to us, 0 to 100.
+    pub loss_percent: f32,
+    /// How unevenly packets arrive (RFC 3550 interarrival jitter).
+    pub jitter_ms: f32,
+    /// Audio waiting in the jitter buffer, and in the speakers' queue.
+    pub buffer_ms: u32,
+    pub speaker_buffer_ms: u32,
+    /// Frames Opus filled in for lost or late packets.
+    pub concealed: u32,
+    /// Loudness over the last second, in dB below full scale. `None` while
+    /// your microphone is off.
+    pub microphone_db: Option<f32>,
+    pub speaker_db: Option<f32>,
+    /// The codec and its settings, like "Opus 32 kbps, 48 kHz mono, 20 ms".
+    pub codec: String,
+}
+
 /// Where a call is.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

@@ -128,6 +128,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             current_call,
             call_devices,
             set_call_device,
+            call_stats,
         ])
         .typ::<CoreEvent>()
 }

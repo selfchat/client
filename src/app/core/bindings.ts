@@ -978,6 +978,13 @@ async setCallDevice(kind: CallDeviceKind, id: string | null) : Promise<Result<Ca
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * The numbers behind the call that's on, for Call details. Updated once a
+ * second; nothing before the call starts.
+ */
+async callStats() : Promise<CallStats | null> {
+    return await TAURI_INVOKE("call_stats");
 }
 }
 
@@ -1116,6 +1123,67 @@ export type CallState =
  * You're talking.
  */
 "active"
+/**
+ * The numbers behind a call, for Call details. Worked out once a second.
+ */
+export type CallStats = { 
+/**
+ * Connected directly, not through a relay.
+ */
+direct: boolean | null; 
+/**
+ * The other device's address (direct), or the relay's name.
+ */
+remote: string | null; rttMs: number | null; 
+/**
+ * Largest packet the path carries, in bytes.
+ */
+mtu: number | null; 
+/**
+ * How much may be in flight at once, in kilobytes.
+ */
+congestionWindowKb: number | null; 
+/**
+ * Network packets lost (all of the call's traffic, not just audio).
+ */
+networkLost: number; 
+/**
+ * Everything the call sends and receives, in kilobits a second.
+ */
+sendKbps: number; receiveKbps: number; 
+/**
+ * Audio packets sent and received.
+ */
+audioSent: number; audioReceived: number; 
+/**
+ * Audio packets that never arrived, and that arrived too late to play.
+ */
+audioLost: number; audioLate: number; 
+/**
+ * Lost and late together, as a share of what was sent to us, 0 to 100.
+ */
+lossPercent: number; 
+/**
+ * How unevenly packets arrive (RFC 3550 interarrival jitter).
+ */
+jitterMs: number; 
+/**
+ * Audio waiting in the jitter buffer, and in the speakers' queue.
+ */
+bufferMs: number; speakerBufferMs: number; 
+/**
+ * Frames Opus filled in for lost or late packets.
+ */
+concealed: number; 
+/**
+ * Loudness over the last second, in dB below full scale. `None` while
+ * your microphone is off.
+ */
+microphoneDb: number | null; speakerDb: number | null; 
+/**
+ * The codec and its settings, like "Opus 32 kbps, 48 kHz mono, 20 ms".
+ */
+codec: string }
 export type ChatKind = "direct" | "group"
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
