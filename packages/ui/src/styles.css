@@ -15,14 +15,16 @@
   --sc-hover: #262826;
   --sc-border: #2e312e;
   --sc-border-strong: #3d413c;
-  --sc-fg: #eceee8;
+  --sc-fg: #d8dbd2; /* Off-white: softer on the eyes than near-white. */
   --sc-muted: #a0a59b;
-  --sc-faint: #6c7168;
+  --sc-faint: #83887f; /* 4.8:1 on panes: readable small text. */
   --sc-volt: #c8f542;
   --sc-volt-hover: #d6fb6a;
   --sc-on-volt: #141514;
   --sc-volt-text: #c8f542;
   --sc-volt-soft: rgb(200 245 66 / 0.12);
+  /* The logo's second bubble. */
+  --sc-logo-back: rgb(200 245 66 / 0.55);
   --sc-danger: #ff6f61;
   --sc-warning: #f5b942;
   --sc-success: #6bdc8a;
@@ -40,12 +42,14 @@
   --sc-border-strong: #c9c5ba;
   --sc-fg: #1a1b19;
   --sc-muted: #5d6159;
-  --sc-faint: #8b8f86;
+  --sc-faint: #6b6f67; /* 4.7:1 on panes. */
   --sc-volt: #c8f542;
   --sc-volt-hover: #b9e832;
   --sc-on-volt: #141514;
   --sc-volt-text: #4f6e00;
   --sc-volt-soft: rgb(200 245 66 / 0.35);
+  /* Volt alone fades into paper, so the second bubble is dark. */
+  --sc-logo-back: #4f6e00;
   --sc-danger: #d63c2f;
   --sc-warning: #a86b00;
   --sc-success: #1f8a43;

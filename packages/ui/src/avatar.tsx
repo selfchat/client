@@ -16,6 +16,25 @@ const sizes = {
   xl: "size-20 text-2xl rounded-[27px]",
 } as const;
 
+/** The status dot, sized to the avatar, with a ring cut out of it. */
+const dots = {
+  "2xs": "-right-0.5 -bottom-0.5 size-2 ring-[1.5px]",
+  xs: "-right-0.5 -bottom-0.5 size-2.5 ring-2",
+  sm: "-right-1 -bottom-1 size-3 ring-2",
+  md: "-right-1 -bottom-1 size-3.5 ring-[2.5px]",
+  lg: "-right-0.5 -bottom-0.5 size-[18px] ring-[3px]",
+  xl: "right-0 bottom-0 size-[22px] ring-4",
+} as const;
+
+/** What each status dot means, for its tooltip and screen readers. */
+export const STATUS_TEXT = {
+  online: "Online",
+  away: "Away",
+  busy: "Do not disturb",
+  offline: "Offline",
+  checking: "Checking status…",
+} as const;
+
 /** Squircle avatar with initials. A role dot, not a coloured name, marks roles. */
 export function Avatar({
   name,
@@ -49,16 +68,23 @@ export function Avatar({
       )}
       {status && (
         <span
-          aria-label={status}
+          role="img"
+          aria-label={STATUS_TEXT[status]}
+          data-tooltip={STATUS_TEXT[status]}
           className={cn(
-            "absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-pane",
+            "absolute inline-flex items-center justify-center rounded-full ring-pane",
+            dots[size],
             status === "online" && "bg-success",
             status === "away" && "bg-warning",
             status === "busy" && "bg-danger",
-            status === "offline" && "bg-faint",
+            // Offline is a hollow ring, so it reads apart from the others.
+            status === "offline" && "bg-pane shadow-[inset_0_0_0_2.5px_var(--color-faint)]",
             status === "checking" && "animate-pulse bg-faint/60 motion-reduce:animate-none",
           )}
-        />
+        >
+          {/* Do not disturb: a bar across, as on a road sign. */}
+          {status === "busy" && <span className="h-[2px] w-1/2 rounded-full bg-pane" />}
+        </span>
       )}
     </span>
   );

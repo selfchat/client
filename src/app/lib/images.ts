@@ -3,14 +3,26 @@
  * WebP where the browser can make it, JPEG otherwise. Redrawing also drops
  * location and other metadata. Null if it can't be made small enough.
  */
+/**
+ * A data URL as a Blob, decoded here: the desktop app's content policy
+ * doesn't let `fetch` read data URLs.
+ */
+function toBlob(dataUrl: string): Blob {
+  const m = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(dataUrl);
+  if (!m) throw new Error("not a data URL");
+  const raw = m[2] ? atob(m[3]) : decodeURIComponent(m[3]);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return new Blob([bytes], { type: m[1] ?? "application/octet-stream" });
+}
+
 export async function shrinkImage(
   source: Blob | string,
   { maxW, maxH, maxBytes }: { maxW: number; maxH: number; maxBytes: number },
 ): Promise<string | null> {
-  const blob = typeof source === "string" ? await (await fetch(source)).blob() : source;
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(blob);
+    bitmap = await createImageBitmap(typeof source === "string" ? toBlob(source) : source);
   } catch {
     return null;
   }

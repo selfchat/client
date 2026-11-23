@@ -11,10 +11,14 @@
 //! - encrypted backup files locked with the recovery words
 
 pub mod backup;
+mod cleanup;
 pub mod crypto;
 mod devices;
 mod files;
 mod groups;
+mod invites;
+mod first;
+mod lock;
 pub mod preview;
 mod rich;
 pub mod error;
@@ -26,6 +30,9 @@ mod mailbox_sync;
 pub use mailboxes::{HeldFor, MailboxOfferInfo};
 mod own;
 pub use people::SEND_TIMEOUT_MS;
+pub use lock::AppLock;
+pub use cleanup::FileCleanup;
+pub use invites::{MAX_INVITE_MESSAGES, MAX_PENDING_REQUESTS, MAX_REQUEST_MESSAGES};
 pub mod mls;
 pub mod net;
 pub mod secrets;
@@ -367,6 +374,7 @@ impl Core {
             avatar: None,
             about: None,
             status: None,
+            banner: None,
         };
         session.store.put_profile(&profile)?;
         session.store.put_settings(&Settings::default())?;
@@ -420,6 +428,7 @@ impl Core {
                     avatar: None,
                     about: None,
                     status: None,
+                    banner: None,
                 })?;
                 session.store.put_settings(&Settings::default())?;
             }
@@ -494,6 +503,24 @@ impl Core {
         Ok(profile)
     }
 
+    /// Sets your profile banner (None removes it) and tells every chat.
+    pub fn set_banner(&self, banner: Option<String>) -> Result<Profile> {
+        if let Some(b) = &banner {
+            if selfchat_proto::dm::Banner::parse(b).is_none() {
+                return Err(Error::Protocol("That banner can't be used. Try a smaller picture.".into()));
+            }
+        }
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.banner = banner;
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
     /// Sets your "About me" ("" clears it) and tells every chat.
     pub fn set_about(&self, about: &str) -> Result<Profile> {
         let about = about.trim();
@@ -540,11 +567,14 @@ impl Core {
 
     pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
         self.with(|s| {
-            let before = s.store.settings()?.hold;
+            let before = s.store.settings()?;
             s.store.put_settings(&settings)?;
-            // "Hold messages for my friends" follows you to your other devices.
-            if before != settings.hold {
+            // "Hold messages for my friends" and privacy follow you to your other devices.
+            if before.hold != settings.hold {
                 self.hold_changed(s, &settings.hold)?;
+            }
+            if before.privacy != settings.privacy {
+                self.privacy_changed(s, &settings.privacy)?;
             }
             Ok(settings)
         })
@@ -573,9 +603,12 @@ impl Core {
         let relay = self.relay_url.lock().unwrap_or_else(|p| p.into_inner()).clone();
         self.with(|s| {
             let id = s.identity.id();
+            // Every link carries the current invite token ("Reset my link"
+            // changes it).
+            let token = Self::my_invite_token(s)?;
             Ok(FriendLinks {
-                short: friend_link::encode_short(&id),
-                full: friend_link::encode_hinted(&id, &s.device.public(), relay.as_deref()),
+                short: friend_link::with_invite(&friend_link::encode_short(&id), &token),
+                full: friend_link::with_invite(&friend_link::encode_hinted(&id, &s.device.public(), relay.as_deref()), &token),
             })
         })
     }
@@ -604,6 +637,7 @@ impl Core {
             if them == me {
                 return Err(Error::OwnFriendLink);
             }
+            Self::remember_invite(s, &them, link.invite.as_deref())?;
             let now = now_ms();
             // Short links have no name: it arrives, authenticated, when the
             // chat is set up.
@@ -636,6 +670,7 @@ impl Core {
                 st.set_contact_hidden(&them, false)?;
                 st.ensure_chat(&chat_id, ChatKind::Direct, &[&me, &them], now)
             })?;
+            self.accept_invites_from(s, &them)?;
             self.summary(s, &chat_id)
         })?;
         self.emit(CoreEvent::Chats);
@@ -785,7 +820,11 @@ impl Core {
                 .contacts()?
                 .into_iter()
                 .filter(|c| !hidden.contains(&c.identity_id))
-                .map(|c| Ok(self.with_presence(to_contact(&me, c))))
+                .map(|c| {
+                    let mut c = self.with_presence(to_contact(&me, c));
+                    c.banner = s.store.banner(&c.identity_id)?;
+                    Ok(c)
+                })
                 .collect()
         })
     }
@@ -830,7 +869,8 @@ impl Core {
             title,
             members,
             last_message: s.store.last_message(&chat.id)?.map(|m| m.into_message(&me)),
-            unread: s.store.unread_count(&chat.id, &me)?,
+            // Requests and invites never count as unread.
+            unread: if self.is_quiet(s, &chat.id)? { 0 } else { s.store.unread_count(&chat.id, &me)? },
             read_up_to: chat.read_up_to,
             ready,
             left: s.store.chat_left_at(&chat.id)?.is_some(),
@@ -838,17 +878,24 @@ impl Core {
             grants: s.store.chat_grants(&chat.id)?.into_iter().map(Into::into).collect(),
             rights: groups::rights(s, &chat.id, &me)?,
             request: kind == ChatKind::Direct && self.is_request(s, &chat.id)?,
+            invited_by: if kind == ChatKind::Group { s.store.chat_invite(&chat.id)? } else { None },
             closed: s.store.chat_closed(&chat.id)?,
             muted_until: s.store.chat_muted_until(&chat.id)?.filter(|t| *t > now_ms()),
+            sound: s.store.chat_sound(&chat.id)?,
         })
     }
 
-    /// Your chats, without requests you declined.
+    /// Your chats, without requests and group invites you declined.
     pub fn chats(&self) -> Result<Vec<ChatSummary>> {
         self.with(|s| {
             let mut out = Vec::new();
             for c in s.store.chats()? {
-                if c.kind != "group" && self.declined_in_direct(s, &c.id)? {
+                let declined = if c.kind == "group" {
+                    s.store.invite_declined(&c.id)?
+                } else {
+                    self.declined_in_direct(s, &c.id)?
+                };
+                if declined {
                     continue;
                 }
                 out.push(self.summary(s, &c.id)?);
@@ -1063,12 +1110,14 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         safety_code: them.map(|t| safety_code(me, &t)).unwrap_or_default(),
         friend: true,
         blocked: false,
+        ignored: false,
         identity_id: c.identity_id,
         name: c.name,
         color: c.color,
         avatar: c.avatar,
         about: c.about,
         status: c.status.filter(status_live),
+        banner: None,
         added_at: c.added_at,
     }
 }
@@ -1134,7 +1183,7 @@ mod tests {
 
         assert!(matches!(a.add_friend(&a.friend_link().unwrap().short), Err(Error::OwnFriendLink)));
         let links = b.friend_link().unwrap();
-        assert!(links.short.len() < 60, "short link is short: {}", links.short);
+        assert!(links.short.len() < 90, "short link is short, with its invite token: {}", links.short);
         let chat_a = a.add_friend(&links.short).unwrap();
         let chat_b = b.add_friend(&a.friend_link().unwrap().full).unwrap();
         assert_eq!(chat_a.id, chat_b.id, "both sides agree on the DM id");

@@ -117,6 +117,13 @@ impl Core {
         }
     }
 
+    /// Deletes one file's copy on this device; returns the bytes freed.
+    pub(crate) fn remove_blob_counting(&self, id: &str) -> u64 {
+        let freed = std::fs::metadata(self.blob_path(id)).map(|m| m.len()).unwrap_or(0);
+        self.remove_blobs(&[id.to_owned()]);
+        freed
+    }
+
     pub(crate) fn is_legacy(&self, id: &str) -> bool {
         self.files_dir().join(format!("{id}.legacy")).exists()
     }
@@ -313,7 +320,20 @@ impl Core {
             let cleared: HashSet<String> = s.store.cleared_blobs()?.into_iter().collect();
             let mut seen = HashSet::new();
             let mut out = Vec::new();
+            // Nothing downloads from someone you haven't accepted.
+            let mut quiet = std::collections::HashMap::new();
             for row in s.store.messages_with_files(500)? {
+                let q = match quiet.get(&row.chat_id) {
+                    Some(q) => *q,
+                    None => {
+                        let q = self.is_quiet(s, &row.chat_id)?;
+                        quiet.insert(row.chat_id.clone(), q);
+                        q
+                    }
+                };
+                if q {
+                    continue;
+                }
                 for a in &row.attachments {
                     if self.has_blob(&a.id) || !seen.insert(a.id.clone()) {
                         continue;
@@ -478,38 +498,6 @@ impl Core {
             chats.sort_by(|a, b| b.bytes.cmp(&a.bytes));
             Ok(StorageInfo { sent_bytes: sent, received_bytes: received, chats })
         })
-    }
-
-    /// Deletes files others sent you (they download again when you open
-    /// them). Files you sent stay: friends may still fetch them from you.
-    /// Returns the bytes freed.
-    pub fn clear_received_files(&self) -> Result<u64> {
-        let ids: Vec<String> = self.with(|s| {
-            let me = s.me();
-            let rows = s.store.messages_with_files(u32::MAX)?;
-            let mine: HashSet<String> =
-                rows.iter().filter(|r| r.author_id == me).flat_map(|r| r.attachments.iter().map(|a| a.id.clone())).collect();
-            Ok(rows
-                .iter()
-                .filter(|r| r.author_id != me)
-                .flat_map(|r| r.attachments.iter().map(|a| a.id.clone()))
-                .filter(|id| !mine.contains(id))
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect())
-        })?;
-        let mut freed = 0;
-        self.with(|s| ids.iter().try_for_each(|id| s.store.set_cleared(id, true)))?;
-        for id in ids {
-            let p = self.blob_path(&id);
-            if let Ok(m) = std::fs::metadata(&p) {
-                if std::fs::remove_file(&p).is_ok() {
-                    freed += m.len();
-                }
-            }
-        }
-        self.emit(CoreEvent::Chats);
-        Ok(freed)
     }
 }
 

@@ -12,6 +12,56 @@ const PICKER_H = 382;
 const EDGE = 8;
 
 /**
+ * Where a picker floats next to its button, always inside the window:
+ * above it (below with `below`), the other way when there's no room. Also
+ * closes it on a click outside or Escape. Used by the emoji and GIF pickers.
+ */
+export function usePickerPanel(open: boolean, close: () => void, width: number, height: number, below?: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; up: boolean } | null>(null);
+
+  // Line up the right edges, then keep it inside the window.
+  useLayoutEffect(() => {
+    if (!open) return setPos(null);
+    const place = () => {
+      const r = box.current?.getBoundingClientRect();
+      if (!r) return;
+      const left = Math.max(EDGE, Math.min(r.right - width, window.innerWidth - width - EDGE));
+      const roomAbove = r.top - EDGE - 8 >= height;
+      const roomBelow = window.innerHeight - r.bottom - EDGE - 8 >= height;
+      const up = below ? !roomBelow && roomAbove : roomAbove || !roomBelow;
+      const top = up ? Math.max(EDGE, r.top - 8 - height) : Math.min(r.bottom + 8, window.innerHeight - height - EDGE);
+      setPos({ left, top, up });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, below, width, height]);
+
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!box.current?.contains(t) && !panel.current?.contains(t)) closeRef.current();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeRef.current();
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return { box, panel, pos };
+}
+
+/**
  * The smiley in the chat bar. Opens a searchable emoji picker above it.
  * The emoji list ships with the app (see vite.config.ts), so it works
  * offline. The picker floats over everything, next to its button but
@@ -40,45 +90,7 @@ export function EmojiButton({
       if (next !== o) onOpenChange?.(next);
       return next;
     });
-  const box = useRef<HTMLDivElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; up: boolean } | null>(null);
-
-  // Line up the right edges, then keep it inside the window: above the
-  // button (below with `below`), the other way when there's no room.
-  useLayoutEffect(() => {
-    if (!open) return setPos(null);
-    const place = () => {
-      const r = box.current?.getBoundingClientRect();
-      if (!r) return;
-      const left = Math.max(EDGE, Math.min(r.right - PICKER_W, window.innerWidth - PICKER_W - EDGE));
-      const roomAbove = r.top - EDGE - 8 >= PICKER_H;
-      const roomBelow = window.innerHeight - r.bottom - EDGE - 8 >= PICKER_H;
-      const up = below ? !roomBelow && roomAbove : roomAbove || !roomBelow;
-      const top = up ? Math.max(EDGE, r.top - 8 - PICKER_H) : Math.min(r.bottom + 8, window.innerHeight - PICKER_H - EDGE);
-      setPos({ left, top, up });
-    };
-    place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [open, below]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!box.current?.contains(t) && !panel.current?.contains(t)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const { box, panel, pos } = usePickerPanel(open, () => setOpen(false), PICKER_W, PICKER_H, below);
 
   return (
     <div ref={box} className="relative">

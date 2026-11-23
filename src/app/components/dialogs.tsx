@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  ArrowLeft,
   ArrowRight,
+  ChevronRight,
+  Clock,
+  LogIn,
+  Plus,
   Check,
   ChevronDown,
   Copy,
@@ -20,7 +25,7 @@ import {
   Users,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, spring } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, slide, spring } from "@selfchat/ui";
 import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";
 import {
   useAddFriend,
@@ -28,13 +33,14 @@ import {
   useChats,
   useConfirmRecoverySaved,
   useFriendLink,
+  useResetFriendLink,
   useRecoveryWords,
   useUpdateSettings,
 } from "../core/queries";
 import { useUi } from "../core/ui-store";
-import { ConfirmWords, SaveWordsActions, WordsGrid } from "./recovery";
+import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "./recovery";
 import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
-import { ClearHistoryDialog, MuteDialog } from "./chat-actions";
+import { ChatSoundDialog, ClearHistoryDialog, MuteDialog } from "./chat-actions";
 import { snippet, useMessageSearch } from "./search";
 
 export function Dialogs() {
@@ -59,11 +65,12 @@ export function Dialogs() {
       <AddFriendDialog open={dialog === "addFriend"} onClose={close} />
       <NewGroupDialog open={dialog === "newGroup"} onClose={close} />
       <AddPeopleDialog open={dialog === "addPeople"} onClose={close} />
-      <CreateSpaceDialog open={dialog === "createSpace"} onClose={close} />
+      <CreateCommunityDialog open={dialog === "createCommunity"} onClose={close} />
       <Launcher open={dialog === "launcher"} onClose={close} />
       <RecoveryDialog open={dialog === "recovery"} onClose={close} />
       <ClearHistoryDialog open={dialog === "clearHistory"} onClose={close} />
       <MuteDialog open={dialog === "mute"} onClose={close} />
+      <ChatSoundDialog open={dialog === "chatSound"} onClose={close} />
     </>
   );
 }
@@ -183,6 +190,7 @@ function looksLikeCode(input: string) {
  * Settings › Profile both use it.
  */
 export function MyCode() {
+  const reset = useResetFriendLink();
   const link = useFriendLink();
   const [code, setCode] = useState<FriendCode | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -288,6 +296,18 @@ export function MyCode() {
                 >
                   {copied === "link" ? <Check /> : <Copy />} {copied === "link" ? "Copied" : "Copy link"}
                 </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-fit"
+                  disabled={reset.isPending}
+                  data-tooltip="Old links and QR codes stop working for new friend requests. Friends you have stay."
+                  onClick={() => {
+                    if (confirm("Reset your link? Links and QR codes you shared before stop working for new friend requests. Friends you have stay.")) reset.mutate();
+                  }}
+                >
+                  <RefreshCw /> Reset my link
+                </Button>
               </div>
             </div>
           </motion.div>
@@ -298,37 +318,115 @@ export function MyCode() {
   );
 }
 
-function CreateSpaceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const options = [
-    { icon: <Laptop />, title: "Run it on this PC", detail: "Good for trying things out" },
-    { icon: <Server />, title: "My own server or VPS", detail: "One command with a copy button" },
-    { icon: <Users />, title: "A friend's server", detail: "Ask them for an invite link" },
+type CommunityStep = "choose" | "create" | "join";
+
+/**
+ * The "+" next to Direct messages: create a community, or join one with
+ * an invite. Communities aren't ready yet, so the last step says so
+ * instead of going ahead.
+ */
+function CreateCommunityDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [step, setStep] = useState<CommunityStep>("choose");
+  const [invite, setInvite] = useState("");
+  useEffect(() => {
+    if (open) {
+      setStep("choose");
+      setInvite("");
+    }
+  }, [open]);
+  const titles: Record<CommunityStep, [string, string]> = {
+    choose: ["Create or join a community", "A place for a group of people, with rooms to talk in, members and roles."],
+    create: ["Create a community", "A community runs on a computer that stays on. Pick where yours runs."],
+    join: ["Join a community", "Paste the invite link someone sent you."],
+  };
+  const [title, description] = titles[step];
+  const hosts = [
+    { icon: <Laptop />, title: "This computer", detail: "Good for trying it out. The community is open while this computer is on." },
+    { icon: <Server />, title: "Your own server", detail: "A home server, a NAS or a rented server. Set up with one command." },
   ];
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="Create a space"
-      description="Spaces need a computer that stays on. Set one up in about 10 minutes, or join a friend's space."
-    >
-      <div className="flex flex-col gap-2">
-        {options.map((o) => (
-          <div
-            key={o.title}
-            className="flex items-center gap-3 rounded-xl border border-line px-3.5 py-3 opacity-60"
-          >
-            <span className="text-muted [&_svg]:size-4.5">{o.icon}</span>
-            <span className="flex-1">
-              <span className="block font-medium">{o.title}</span>
-              <span className="block text-[12.5px] text-faint">{o.detail}</span>
-            </span>
-          </div>
-        ))}
-      </div>
-      <p className="mt-4 text-[13px] text-faint">
-        Spaces are coming in a later update, once private messages and calls are finished.
-      </p>
+    <Dialog open={open} onClose={onClose} title={title} description={description}>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={step} {...slide}>
+          {step === "choose" && (
+            <div className="flex flex-col gap-2">
+              <CommunityChoice icon={<Plus />} title="Create a community" detail="Start your own, for a club, a team or your friends." onClick={() => setStep("create")} />
+              <CommunityChoice icon={<LogIn />} title="Join a community" detail="Use an invite link from someone who's in it." onClick={() => setStep("join")} />
+            </div>
+          )}
+          {step === "create" && (
+            <div className="flex flex-col gap-2">
+              {hosts.map((h) => (
+                <CommunityChoice key={h.title} icon={h.icon} title={h.title} detail={h.detail} disabled />
+              ))}
+            </div>
+          )}
+          {step === "join" && (
+            <Field label="Invite link">
+              <Input
+                value={invite}
+                onChange={(e) => setInvite(e.target.value)}
+                placeholder="selfchat://community/…"
+                aria-label="Invite link"
+                disabled
+              />
+            </Field>
+          )}
+          {step !== "choose" && (
+            <>
+              <p className="mt-4 flex items-start gap-2 rounded-xl bg-surface px-3.5 py-3 text-[13px] text-muted">
+                <Clock className="mt-0.5 size-4 shrink-0 text-faint" />
+                Communities arrive in a later update, after calls. Everything else works today.
+              </p>
+              <div className="mt-5 flex justify-between">
+                <Button variant="ghost" onClick={() => setStep("choose")}>
+                  <ArrowLeft /> Back
+                </Button>
+                <Button variant="primary" disabled>
+                  {step === "create" ? "Create community" : "Join community"}
+                </Button>
+              </div>
+            </>
+          )}
+        </motion.div>
+      </AnimatePresence>
     </Dialog>
+  );
+}
+
+/** One choice in the community dialog: an icon, a title and a line about it. */
+function CommunityChoice({
+  icon,
+  title,
+  detail,
+  onClick,
+  disabled,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  detail: string;
+  onClick?: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        "group flex w-full items-center gap-3.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition-colors",
+        disabled ? "cursor-not-allowed opacity-60" : "hover:border-line-strong hover:bg-hover",
+      )}
+    >
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-surface-2 text-volt-text [&_svg]:size-[18px]">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{title}</span>
+        <span className="block text-[12.5px] text-faint">{detail}</span>
+      </span>
+      {!disabled && <ChevronRight className="size-4 shrink-0 text-faint group-hover:text-fg" />}
+    </button>
   );
 }
 
@@ -349,7 +447,7 @@ function RecoveryDialog({ open, onClose }: { open: boolean; onClose: () => void 
       description={
         checking
           ? "Type these three words from your saved list."
-          : "These 24 words are your account. Keep them private: anyone who has them can open it."
+          : "Read this first, then write the words down in order."
       }
     >
       {words.data &&
@@ -364,6 +462,7 @@ function RecoveryDialog({ open, onClose }: { open: boolean; onClose: () => void 
           />
         ) : (
           <div className="flex flex-col gap-5">
+            <WordsWarning />
             <WordsGrid words={words.data} />
             <div className="flex items-center justify-between">
               <SaveWordsActions words={words.data} />
@@ -390,7 +489,8 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const navigate = useNavigate();
-  const chats = useChats().data ?? [];
+  // Group invites stay on the Friends page until you join.
+  const chats = (useChats().data ?? []).filter((c) => !c.invitedBy);
   const state = useAppState().data;
   const updateSettings = useUpdateSettings();
   const openDialog = useUi((s) => s.open);
@@ -423,7 +523,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
       })),
       { id: "add", label: "Add a friend", icon: <UserPlus />, run: () => openDialog("addFriend") },
       { id: "group", label: "New group", icon: <Users />, run: () => openDialog("newGroup") },
-      { id: "space", label: "Create a space", icon: <Users />, run: () => openDialog("createSpace") },
+      { id: "community", label: "Create a community", icon: <Users />, run: () => openDialog("createCommunity") },
       { id: "settings", label: "Settings", icon: <Settings />, run: go(() => navigate({ to: "/settings" })) },
       {
         id: "check",

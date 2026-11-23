@@ -8,7 +8,7 @@ import { ChatAvatar } from "../routes/_app/direct";
 
 /** Picks a chat to forward a message to. */
 export function ForwardDialog({ message, onClose }: { message: Message | null; onClose: () => void }) {
-  const chats = (useChats().data ?? []).filter((c) => !c.left);
+  const chats = (useChats().data ?? []).filter((c) => !c.left && !c.invitedBy);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);

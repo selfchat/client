@@ -42,6 +42,21 @@ impl Mailbox {
     }
 }
 
+impl Mailbox {
+    /// Stops the built-in mailbox and deletes what it held and its storage
+    /// key, when selfchat is removed from this device.
+    pub async fn erase(&self) -> Result<(), String> {
+        if let Some((_, endpoint)) = self.running.lock().await.take() {
+            endpoint.shutdown().await;
+        }
+        self.key.delete().map_err(|e| e.to_string())?;
+        if self.dir.exists() {
+            std::fs::remove_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
 /// Starts or stops the mailbox to match the setting.
 pub async fn sync(app: &AppHandle) {
     let core = app.state::<Arc<Core>>().inner().clone();

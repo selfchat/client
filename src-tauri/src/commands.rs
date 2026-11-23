@@ -93,6 +93,14 @@ pub async fn friend_link(core: CoreState<'_>) -> R<FriendLinks> {
     Ok(core.friend_link()?)
 }
 
+/// "Reset my link": older links and QR codes stop working for new friend
+/// requests. Returns the new links.
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_friend_link(core: CoreState<'_>) -> R<FriendLinks> {
+    Ok(core.reset_friend_link()?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn add_friend(core: CoreState<'_>, link: String) -> R<ChatSummary> {
@@ -159,6 +167,13 @@ pub async fn search_messages(
 #[specta::specta]
 pub async fn delete_message(core: CoreState<'_>, message_id: String, for_everyone: bool) -> R<()> {
     Ok(core.delete_message(&message_id, for_everyone)?)
+}
+
+/// Gives a chat its own notification sound, or the default (`None`).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_chat_sound(core: CoreState<'_>, chat_id: String, sound: Option<String>) -> R<()> {
+    Ok(core.set_chat_sound(&chat_id, sound.as_deref())?)
 }
 
 /// Mutes a chat until `until` (ms), or unmutes it (`None`).
@@ -488,11 +503,85 @@ pub async fn typing_in(core: CoreState<'_>, chat_id: String) -> R<Vec<String>> {
     Ok(core.typing_in(&chat_id)?)
 }
 
+/// Before restarting to update: open the window when the new version
+/// starts, even if this one started hidden with the computer.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_after_update(app: AppHandle) -> R<()> {
+    let dir = app.path().app_data_dir().map_err(|e| CommandError::from(selfchat_core::Error::Protocol(e.to_string())))?;
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(dir.join(crate::tray::SHOW_AFTER_UPDATE), b"1").map_err(|e| CommandError::from(selfchat_core::Error::Protocol(e.to_string())))?;
+    Ok(())
+}
+
+/// The app lock on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn app_lock(core: CoreState<'_>) -> R<selfchat_core::AppLock> {
+    Ok(core.app_lock()?)
+}
+
+/// Sets a PIN and turns the app lock on, or turns it off (`None`).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_app_lock_pin(core: CoreState<'_>, pin: Option<String>) -> R<selfchat_core::AppLock> {
+    Ok(core.set_app_lock_pin(pin.as_deref())?)
+}
+
+/// When the app lock comes on, and whether to offer Windows Hello.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_app_lock_options(
+    core: CoreState<'_>,
+    after_min: u32,
+    hello: bool,
+    on_network_change: bool,
+) -> R<selfchat_core::AppLock> {
+    Ok(core.set_app_lock_options(after_min, hello, on_network_change)?)
+}
+
+/// Whether a PIN opens the app lock.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_app_lock_pin(core: CoreState<'_>, pin: String) -> R<bool> {
+    Ok(core.check_app_lock_pin(&pin)?)
+}
+
+/// Whether Windows Hello can unlock the app on this computer.
+#[tauri::command]
+#[specta::specta]
+pub async fn hello_available() -> bool {
+    tauri::async_runtime::spawn_blocking(crate::hello::available).await.unwrap_or(false)
+}
+
+/// Asks Windows Hello to unlock the app. True when it's you.
+#[tauri::command]
+#[specta::specta]
+pub async fn hello_verify(app: AppHandle) -> bool {
+    #[cfg(windows)]
+    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = {
+        let _ = &app;
+        0
+    };
+    tauri::async_runtime::spawn_blocking(move || crate::hello::verify(hwnd, "Open selfchat"))
+        .await
+        .unwrap_or(false)
+}
+
 /// Sets or removes your profile picture (a small `data:image/...` URL).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_avatar(core: CoreState<'_>, avatar: Option<String>) -> R<Profile> {
     Ok(core.set_avatar(avatar)?)
+}
+
+/// Sets or removes your profile banner (a colour, a gradient or a picture).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_banner(core: CoreState<'_>, banner: Option<String>) -> R<Profile> {
+    Ok(core.set_banner(banner)?)
 }
 
 /// Sets your "About me" ("" clears it).
@@ -550,13 +639,33 @@ pub async fn forward_message(core: CoreState<'_>, message_id: String, to_chat: S
 #[specta::specta]
 pub async fn link_preview(url: String) -> R<Option<LinkPreview>> {
     match selfchat_core::preview::link_preview(&url).await {
-        Ok(p) if p.title.is_some() || p.image.is_some() || p.video.is_some() => Ok(Some(p)),
+        Ok(p) if p.title.is_some() || p.image.is_some() || p.video.is_some() || p.is_video_file => Ok(Some(p)),
         Ok(_) => Ok(None),
         Err(e) => {
             tracing::debug!(error = %e, "no link preview");
             Ok(None)
         }
     }
+}
+
+/// Downloads a video link (an .mp4 or the like) to send as a file, so
+/// friends watch it without contacting the site. Returns its path, or
+/// nothing when the link isn't a video file. Old downloads are cleared.
+#[tauri::command]
+#[specta::specta]
+pub async fn download_link_video(app: AppHandle, url: String) -> R<Option<String>> {
+    let dir = app.path().app_cache_dir().map_err(|e| CommandError { message: e.to_string() })?.join("link-videos");
+    // Sent ones are copied into selfchat's own encrypted files; these can go.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default().as_secs() > 60 * 60);
+            if old {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let path = selfchat_core::preview::download_video(&url, &dir, selfchat_core::MAX_FILE_BYTES).await?;
+    Ok(path.map(|p| p.to_string_lossy().into_owned()))
 }
 
 /// Attaches a (shrunk) preview to one of your messages.
@@ -618,6 +727,30 @@ pub async fn clear_received_files(core: CoreState<'_>) -> R<u64> {
     Ok(core.clear_received_files()?)
 }
 
+/// Deletes these files from this device (files you sent and pinned ones
+/// stay); returns the bytes freed.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_files(core: CoreState<'_>, attachment_ids: Vec<String>) -> R<u64> {
+    Ok(core.remove_files(&attachment_ids)?)
+}
+
+/// How old received files are cleaned up on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn file_cleanup(core: CoreState<'_>) -> R<selfchat_core::FileCleanup> {
+    Ok(core.file_cleanup()?)
+}
+
+/// Sets the clean-up (0 days for never) and runs it now; returns it after.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_file_cleanup(core: CoreState<'_>, older_than_days: u32, min_bytes: u64) -> R<selfchat_core::FileCleanup> {
+    core.set_file_cleanup(older_than_days, min_bytes)?;
+    core.clean_up_files(true)?;
+    Ok(core.file_cleanup()?)
+}
+
 // Holding mail for friends ---------------------------------------------------------------
 
 /// Offers to and from friends to hold mail, newest first.
@@ -664,6 +797,63 @@ pub async fn held_for(app: AppHandle) -> R<Vec<selfchat_core::HeldFor>> {
         Some(net) => net.held_for().await,
         None => Vec::new(),
     })
+}
+
+// Leaving this device -------------------------------------------------------------------
+
+/// Removes selfchat from this device: tells your other devices this one is
+/// leaving (waiting up to 10 seconds for that to go), then deletes the
+/// account's data, files, built-in mailbox and key-store entries here, and
+/// restarts at the start screen. Your other devices and recovery words keep
+/// the account.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_from_this_device(app: AppHandle) -> R<()> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    if core.has_account() && core.announce_leaving().is_ok() {
+        let started = std::time::Instant::now();
+        while !core.leaving_sent() && started.elapsed() < std::time::Duration::from_secs(10) {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    }
+    if let Some(net) = app.state::<NetState>().0.lock().await.take() {
+        net.shutdown().await;
+    }
+    if let Err(e) = app.state::<mailbox::Mailbox>().erase().await {
+        tracing::warn!(error = %e, "couldn't delete the built-in mailbox");
+    }
+    core.erase_this_device()?;
+    app.restart();
+}
+
+// GIFs ----------------------------------------------------------------------------------
+
+/// Whether one of your mailbox servers offers GIF search.
+#[tauri::command]
+#[specta::specta]
+pub async fn gifs_available(app: AppHandle) -> R<bool> {
+    let net = app.state::<NetState>().0.lock().await.clone();
+    Ok(match net {
+        Some(net) => net.gif_server().await.is_some(),
+        None => false,
+    })
+}
+
+/// GIFs matching `query`, or trending ones when it's empty, through your
+/// mailbox server.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_search(app: AppHandle, query: String, page: u32) -> R<selfchat_core::GifPage> {
+    Ok(running_net(&app).await?.gif_search(&query, page).await?)
+}
+
+/// A GIF from the last searches as a data URL: the small preview, or the
+/// whole GIF to send.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_data(app: AppHandle, id: String, preview: bool) -> R<String> {
+    let bytes = running_net(&app).await?.gif_bytes(&id, preview).await?;
+    Ok(format!("data:image/gif;base64,{}", selfchat_proto::dm::encode_bytes(&bytes)))
 }
 
 // Backups on your mailbox ---------------------------------------------------------------
@@ -740,6 +930,41 @@ pub async fn approve_request(core: CoreState<'_>, identity: String) -> R<ChatSum
 #[specta::specta]
 pub async fn decline_request(core: CoreState<'_>, identity: String) -> R<()> {
     Ok(core.decline_request(&identity)?)
+}
+
+/// Ignores someone (`on`), or stops ignoring them.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignore_person(core: CoreState<'_>, identity: String, on: bool) -> R<()> {
+    Ok(core.ignore(&identity, on)?)
+}
+
+/// The people you've ignored.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignored_people(core: CoreState<'_>) -> R<Vec<selfchat_core::Contact>> {
+    Ok(core.ignored_people()?)
+}
+
+/// Declines every friend request and group invite waiting.
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_all_requests(core: CoreState<'_>) -> R<()> {
+    Ok(core.decline_all_requests()?)
+}
+
+/// Joins a group someone who isn't your friend added you to.
+#[tauri::command]
+#[specta::specta]
+pub async fn accept_invite(core: CoreState<'_>, chat_id: String) -> R<ChatSummary> {
+    Ok(core.accept_invite(&chat_id)?)
+}
+
+/// Declines a group invite: you leave it quietly. `block` blocks who sent it.
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_invite(core: CoreState<'_>, chat_id: String, block: bool) -> R<()> {
+    Ok(core.decline_invite(&chat_id, block)?)
 }
 
 // Friend codes ------------------------------------------------------------------------

@@ -2,7 +2,7 @@ packages:
   - src
   - packages/*
   - e2e
-  # Added when they start: the web client (Phase 5: Spaces) and the site (Public release).
+  # Added when they start: the web client (Phase 5: Communities) and the site (Public release).
   # - web
   # - site
 

@@ -42,6 +42,17 @@ pub(crate) enum OwnNote {
     MailboxRemoved { id: String, at: i64 },
     /// "Hold messages for my friends" changed at `at` (ms).
     Hold { hold: HoldSettings, at: i64 },
+    /// A group invite was accepted or declined.
+    Invite { chat: String, accepted: bool },
+    /// "Reset my link": the invite counter is now `counter`.
+    LinkReset { counter: u32 },
+    /// Privacy settings changed at `at` (ms).
+    Privacy { privacy: crate::PrivacySettings, at: i64 },
+    /// A chat's notification sound changed.
+    Sound { chat: String, sound: Option<String> },
+    /// The sending device is leaving: its account data there is being
+    /// deleted. The others take it off the account and out of the chats.
+    Left,
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -124,6 +135,35 @@ impl Core {
                 // Settings are part of the app state the Profile event refreshes.
                 events.push(CoreEvent::Profile);
             }
+            OwnNote::Invite { chat, accepted } => {
+                self.apply_invite_note(s, &chat, accepted)?;
+                events.push(CoreEvent::Messages { chat_id: chat });
+            }
+            OwnNote::LinkReset { counter } => {
+                self.apply_link_reset(s, counter)?;
+                events.push(CoreEvent::Profile);
+            }
+            OwnNote::Privacy { privacy, at } => {
+                self.apply_privacy(s, privacy, at)?;
+                events.push(CoreEvent::Profile);
+            }
+            OwnNote::Sound { chat, sound } => {
+                if s.store.chat_exists(&chat)? && sound.as_deref().is_none_or(crate::tidy::valid_sound) {
+                    s.store.set_chat_sound(&chat, sound.as_deref())?;
+                }
+            }
+            OwnNote::Left => {
+                // Every device takes it off the list; only one (the first by
+                // id) takes it out of the chats, so groups get one commit.
+                let leaving = from.device.clone();
+                if leaving != s.my_device() {
+                    let mut stay: Vec<String> = s.store.my_devices()?.into_iter().map(|d| d.device).filter(|d| *d != leaving).collect();
+                    stay.sort();
+                    let first = stay.first().is_none_or(|d| *d == s.my_device());
+                    self.remove_device_in(s, &leaving, first)?;
+                    events.push(CoreEvent::Devices);
+                }
+            }
             OwnNote::Unknown => {}
         }
         Ok(events)
@@ -156,6 +196,54 @@ mod tests {
         let (bob_cert, bob_sealed) = bob.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &note)?))).unwrap();
         assert!(laptop.with(|s| laptop.handle_own(s, &bob_cert, &bob_sealed)).is_err());
         assert!(bob.with(|s| bob.handle_own(s, &cert, &sealed)).is_err());
+    }
+
+    #[test]
+    fn a_device_that_leaves_comes_off_the_account_and_its_data_goes() {
+        let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+        let (phone, _) = core(dirs[0].path());
+        let (laptop, _) = core(dirs[1].path());
+        let acct = phone.create_account("Alice", "#c8f542").unwrap();
+        laptop.restore_account(&acct.words.join(" "), "Alice", "#c8f542", None).unwrap();
+        let phone_device = phone.with(|s| Ok(s.my_device())).unwrap();
+        laptop.with(|s| s.store.put_my_device(&phone_device, "Phone", crate::now_ms())).unwrap();
+        assert!(laptop.with(|s| s.store.my_devices()).unwrap().iter().any(|d| d.device == phone_device));
+
+        // The phone says it's leaving; the laptop takes it off the account.
+        let (cert, sealed) = phone.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &OwnNote::Left)?))).unwrap();
+        laptop.with(|s| laptop.handle_own(s, &cert, &sealed)).unwrap();
+        assert!(!laptop.with(|s| s.store.my_devices()).unwrap().iter().any(|d| d.device == phone_device));
+
+        // Then the phone forgets the account.
+        phone.erase_this_device().unwrap();
+        assert!(!phone.has_account());
+        assert_eq!(std::fs::read_dir(dirs[0].path()).unwrap().count(), 0, "nothing left in the data folder");
+    }
+
+    #[test]
+    fn a_chats_sound_is_kept_and_reaches_your_other_device() {
+        let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+        let (phone, _) = core(dirs[0].path());
+        let (laptop, _) = core(dirs[1].path());
+        let (bob, _) = core(dirs[2].path());
+        let acct = phone.create_account("Alice", "#c8f542").unwrap();
+        bob.create_account("Bob", "#42d6f5").unwrap();
+        laptop.restore_account(&acct.words.join(" "), "Alice", "#c8f542", None).unwrap();
+        let link = bob.friend_link().unwrap().full;
+        let chat = phone.add_friend(&link).unwrap();
+        laptop.add_friend(&link).unwrap();
+
+        phone.set_chat_sound(&chat.id, Some("bell")).unwrap();
+        assert_eq!(phone.chats().unwrap()[0].sound.as_deref(), Some("bell"));
+        assert!(phone.set_chat_sound(&chat.id, Some("../x")).is_err(), "only sound names");
+
+        let note = OwnNote::Sound { chat: chat.id.clone(), sound: Some("bell".into()) };
+        let (cert, sealed) = phone.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &note)?))).unwrap();
+        laptop.with(|s| laptop.handle_own(s, &cert, &sealed)).unwrap();
+        assert_eq!(laptop.chats().unwrap()[0].sound.as_deref(), Some("bell"));
+
+        phone.set_chat_sound(&chat.id, None).unwrap();
+        assert_eq!(phone.chats().unwrap()[0].sound, None);
     }
 
     #[test]

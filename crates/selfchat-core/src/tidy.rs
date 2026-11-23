@@ -8,6 +8,11 @@ use selfchat_proto::dm::AppMessage;
 use crate::own::OwnNote;
 use crate::{now_ms, Core, CoreEvent, Error, Message, Result, Session};
 
+/// A sound's name: short letters and digits.
+pub(crate) fn valid_sound(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 32 && name.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 impl Core {
     /// Closes a chat (`closed`) or opens it again. Nothing is deleted, and
     /// you stay in a group. It opens again by itself when a new message
@@ -34,6 +39,25 @@ impl Core {
             }
             s.store.set_chat_muted(chat_id, until)?;
             self.tell_own(s, &OwnNote::Mute { chat: chat_id.to_owned(), until })
+        })?;
+        self.emit(CoreEvent::Chats);
+        Ok(())
+    }
+
+    /// Gives a chat its own notification sound (the name of one of the
+    /// app's sounds), or the default (`None`). Follows you to your other
+    /// devices.
+    pub fn set_chat_sound(&self, chat_id: &str, sound: Option<&str>) -> Result<()> {
+        let sound = sound.filter(|n| !n.is_empty());
+        if sound.is_some_and(|n| !valid_sound(n)) {
+            return Err(Error::Protocol("That isn't one of selfchat's sounds.".into()));
+        }
+        self.with(|s| {
+            if !s.store.chat_exists(chat_id)? {
+                return Err(Error::UnknownChat);
+            }
+            s.store.set_chat_sound(chat_id, sound)?;
+            self.tell_own(s, &OwnNote::Sound { chat: chat_id.to_owned(), sound: sound.map(str::to_owned) })
         })?;
         self.emit(CoreEvent::Chats);
         Ok(())
@@ -115,7 +139,26 @@ impl Core {
     /// the start of a word) in the text or a file's name. Newest first, at
     /// most `limit`. Optionally only in one chat, from one person, or with files.
     pub fn search_messages(&self, query: &str, chat_id: Option<&str>, from: Option<&str>, files_only: bool, limit: u32) -> Result<Vec<Message>> {
-        self.with(|s| self.enrich(s, s.store.search(query, chat_id, from, files_only, limit.clamp(1, 200))?))
+        self.with(|s| {
+            let mut rows = s.store.search(query, chat_id, from, files_only, limit.clamp(1, 200))?;
+            // Groups you haven't joined don't show, even in search.
+            let mut hidden = std::collections::HashMap::new();
+            let mut keep = Vec::with_capacity(rows.len());
+            for row in rows.drain(..) {
+                let skip = match hidden.get(&row.chat_id) {
+                    Some(h) => *h,
+                    None => {
+                        let h = Self::invite_open_or_declined(s, &row.chat_id)?;
+                        hidden.insert(row.chat_id.clone(), h);
+                        h
+                    }
+                };
+                if !skip {
+                    keep.push(row);
+                }
+            }
+            self.enrich(s, keep)
+        })
     }
 }
 

@@ -33,7 +33,7 @@ export function Kbd({ children, className }: { children: ReactNode; className?: 
   );
 }
 
-/** Shown in the titlebar from every space while you are in a call. */
+/** Shown in the titlebar from every community while you are in a call. */
 export function LivePill({ label, onClick }: { label: string; onClick?: () => void }) {
   return (
     <button

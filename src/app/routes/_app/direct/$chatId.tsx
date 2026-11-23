@@ -1,15 +1,18 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Trash2, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, popUp, type Mentionable } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
+import { GifButton, useGifsAvailable } from "../../../components/gif-button";
 import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
 import { PresenceLabel } from "../../../components/presence-label";
+import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
-import { api, errorMessage, type ChatSummary, type Contact, type Message, type OutgoingFile } from "../../../core/api";
+import { api, errorMessage, type ChatSummary, type Contact, type GifInfo, type Message, type OutgoingFile } from "../../../core/api";
 import { addLinkPreview } from "../../../lib/link-preview";
 import { formatSize } from "../../../lib/images";
 import { fromBlobs, fromPaths, prepare, type Pending } from "../../../lib/outgoing";
@@ -17,6 +20,7 @@ import {
   hasOlder,
   useAppState,
   useChats,
+  messageKey,
   useLoadOlder,
   useMarkRead,
   useMessages,
@@ -53,6 +57,8 @@ function ChatScreen() {
   const inspectorOpen = useUi((s) => s.inspectorOpen);
   // Opening a closed chat (from your friends or the switcher) puts it back on the list.
   const closed = chat?.closed;
+  const setLastChat = useUi((s) => s.setLastChat);
+  useEffect(() => setLastChat(chatId), [chatId, setLastChat]);
   useEffect(() => {
     if (closed) void api.closeChat(chatId, false).catch(() => {});
   }, [chatId, closed]);
@@ -64,12 +70,16 @@ function ChatScreen() {
       </Pane>
     );
   }
+  // A group from someone who isn't your friend: only its name and people
+  // show until you join.
+  if (chat.invitedBy) return <InvitePane chat={chat} />;
   return (
     <>
       <ChatPane chat={chat} />
       <AnimatePresence initial={false}>
         {inspectorOpen && (
-          <motion.div key="details" {...details.panel} className="flex shrink-0 overflow-hidden">
+          // In a narrow window the chat keeps the room; details come back when it's wider.
+          <motion.div key="details" {...details.panel} className="flex shrink-0 overflow-hidden max-[1040px]:hidden">
             <motion.div {...details.content} className="flex w-[300px] shrink-0">
               {chat.kind === "group" ? <GroupInspector chat={chat} /> : chat.members[0] && <PersonInspector contact={chat.members[0]} />}
             </motion.div>
@@ -84,6 +94,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const profile = useProfile();
   const messages = useMessages(chat.id);
   const send = useSendMessage(chat.id);
+  const gifs = useGifsAvailable();
   const markRead = useMarkRead();
   const typing = useTyping(chat.id).data ?? [];
   const toggleInspector = useUi((s) => s.toggleInspector);
@@ -164,8 +175,25 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     }
     send.mutate(
       { body: text, options: { replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: prepared } },
-      { onSuccess: (m) => void addLinkPreview(m) },
+      {
+        onSuccess: (m) =>
+          void addLinkPreview(m, (file) => send.mutate({ body: "", options: { replyTo: null, mentions: [], files: [file] } })),
+      },
     );
+  };
+
+  // A GIF goes as a file, fetched through your mailbox server first.
+  const sendGif = async (g: GifInfo) => {
+    const url = await api.gifData(g.id, false);
+    const [head, data] = url.split(",", 2);
+    const mime = /^data:([^;]+)/.exec(head)?.[1] ?? "image/gif";
+    const name = `${g.title.replace(/[\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "GIF"}.${mime === "image/gif" ? "gif" : "webp"}`;
+    const replying = replyTo;
+    setReplyTo(null);
+    send.mutate({
+      body: "",
+      options: { replyTo: replying?.id ?? null, mentions: [], files: [{ path: null, data, name, mime, width: g.width || null, height: g.height || null }] },
+    });
   };
 
   const editLast = () => {
@@ -300,19 +328,33 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       </AnimatePresence>
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <PaneHeader>
-        <ChatAvatar chat={chat} size="sm" />
+        {chat.kind === "direct" && chat.members[0] ? (
+          <ProfileOpener identity={chat.members[0].identityId} label={name} className="flex-none">
+            <ChatAvatar chat={chat} size="sm" />
+          </ProfileOpener>
+        ) : (
+          <ChatAvatar chat={chat} size="sm" />
+        )}
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-medium">{name}</h2>
-          <p className="flex items-center gap-1 text-[11.5px] text-faint">
+          <p className="flex min-w-0 items-center gap-1 overflow-hidden text-[11.5px] whitespace-nowrap text-faint">
             {!group && chat.members[0] && (
               <>
-                <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} className="max-w-[260px] truncate" />
+                {chat.members[0].blocked ? (
+                  <span>Blocked</span>
+                ) : chat.members[0].friend ? (
+                  <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} className="max-w-[260px] truncate" />
+                ) : (
+                  <span>Not your friend yet</span>
+                )}
                 <span aria-hidden>·</span>
               </>
             )}
-            <Lock className="size-3" />
-            {chat.ready ? "End-to-end encrypted" : "Setting up encryption"}
-            {group && ` · ${chat.members.length + 1} people`}
+            <Lock className="size-3 shrink-0" />
+            <span className="truncate">
+              {chat.ready ? "End-to-end encrypted" : "Setting up encryption"}
+              {group && ` · ${chat.members.length + 1} people`}
+            </span>
           </p>
         </div>
         <Button variant="ghost" size="icon-sm" aria-label="Voice call" data-tooltip="Voice calls arrive in a later update" data-tooltip-side="bottom" disabled>
@@ -332,6 +374,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         >
           <Search />
         </Button>
+        <PinsButton chatId={chat.id} />
         <Button variant="ghost" size="icon-sm" aria-label="Show details" data-tooltip="Show details" data-tooltip-side="bottom" onClick={toggleInspector}>
           <PanelRight />
         </Button>
@@ -354,7 +397,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         {searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}
       </AnimatePresence>
 
-      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto py-3">
+      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
         {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
         {list && hasOlder(chat.id) && (
           <div className="flex justify-center py-2">
@@ -377,6 +420,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             onJump={jump}
             onPin={chat.rights.editGroup ? (id, on) => pin.mutate({ id, on }) : undefined}
             moderator={chat.kind === "group" && !!chat.owner && chat.rights.editGroup}
+            quiet={chat.request}
           />
         )}
       </div>
@@ -412,8 +456,10 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         </div>
       ) : (
         <>
+        <AnimatePresence initial={false}>
         {other && !other.friend && (
           <RequestBanner
+            key="request"
             name={other.name}
             request={chat.request}
             onAdd={() => void (chat.request ? actions.approve(other) : actions.befriend(other))}
@@ -421,6 +467,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             onBlock={() => void actions.block(other)}
           />
         )}
+        </AnimatePresence>
         <Composer
           key={chat.id}
           ref={composer}
@@ -434,7 +481,12 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           onEditLast={editLast}
           onEscape={() => setReplyTo(null)}
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
-          tools={(insert) => <EmojiButton onPick={insert} />}
+          tools={(insert) => (
+            <>
+              {gifs && !chat.request && <GifButton onPick={sendGif} />}
+              <EmojiButton onPick={insert} />
+            </>
+          )}
           leading={
             <button
               type="button"
@@ -571,6 +623,7 @@ function MessageList({
   onJump,
   onPin,
   moderator,
+  quiet,
 }: {
   messages: Message[];
   /** Messages from others after this are new: a divider goes before the first. */
@@ -585,6 +638,8 @@ function MessageList({
   /** Missing when you may not pin here. */
   onPin?: (id: string, on: boolean) => void;
   moderator: boolean;
+  /** A friend request: no links, previews or files. */
+  quiet: boolean;
 }) {
   // Messages already here when the chat opened stay still; new ones slide in.
   const shown = useRef<{ chat: string; ids: Set<string> } | null>(null);
@@ -604,7 +659,8 @@ function MessageList({
         const next = messages[i + 1];
         const showStatus = m.mine && (!next || !next.mine || next.status !== m.status);
         return (
-          <Fragment key={m.id}>
+          // The key it had while sending, so the row stays put when it's confirmed.
+          <Fragment key={messageKey(m.id)}>
             {newDay && (
               <div className="my-3 flex items-center gap-3 px-4 text-[11.5px] text-faint">
                 <span className="h-px flex-1 bg-line" />
@@ -634,6 +690,7 @@ function MessageList({
               onPin={onPin && ((on) => onPin(m.id, on))}
               fresh={!initial.has(m.id) && (!m.mine || m.id.startsWith("local-"))}
               moderator={moderator}
+              quiet={quiet}
             />
           </Fragment>
         );
@@ -647,10 +704,18 @@ function PersonInspector({ contact }: { contact: Contact }) {
   return (
     <Pane className="w-[300px] shrink-0">
       <div className="flex flex-col items-center border-b border-line px-5 pt-8 pb-6 text-center">
-        <Avatar name={contact.name} color={contact.color} src={contact.avatar} size="xl" />
+        <Avatar
+          name={contact.name}
+          color={contact.color}
+          src={contact.avatar}
+          size="xl"
+          status={contact.friend && !contact.blocked ? contact.presence : undefined}
+        />
         <h3 className="mt-3 font-display text-lg font-semibold tracking-tight">{contact.name}</h3>
         {statusText(contact.status) && <p className="mt-1 text-[13px] text-muted">{statusText(contact.status)}</p>}
-        <p className="mt-0.5 text-[12.5px] text-faint">Friends since {longDate(contact.addedAt)}</p>
+        <p className="mt-0.5 text-[12.5px] text-faint">
+          {contact.blocked ? "Blocked" : contact.friend ? `Friends since ${longDate(contact.addedAt)}` : "Not your friend yet"}
+        </p>
       </div>
       {contact.about && (
         <section className="border-b border-line px-5 py-4">
@@ -751,9 +816,11 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
             )}
           </div>
           {profile && (
-            <div className="flex items-center gap-2.5 px-2 py-1.5">
-              <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="sm" />
-              <span className="flex-1 truncate text-[13.5px]">{profile.name} (you)</span>
+            <div className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover">
+              <ProfileOpener identity={profile.identityId} label={profile.name}>
+                <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="sm" />
+                <span className="flex-1 truncate text-[13.5px]">{profile.name} (you)</span>
+              </ProfileOpener>
               <RoleBadge chat={chat} identity={profile.identityId} />
             </div>
           )}
@@ -765,11 +832,13 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
                 onContextMenu={(e) => menu.open(e, personItems(m, people))}
                 className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover"
               >
-                <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.presence} />
-                <span className="flex-1 truncate text-[13.5px]">
-                  {m.name}
-                  {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
-                </span>
+                <ProfileOpener identity={m.identityId} label={m.name}>
+                  <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.friend && !m.blocked ? m.presence : undefined} />
+                  <span className="flex-1 truncate text-[13.5px]">
+                    {m.name}
+                    {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
+                  </span>
+                </ProfileOpener>
                 <RoleBadge chat={chat} identity={m.identityId} />
                 {!m.friend && !m.blocked && (
                   <button
@@ -908,41 +977,152 @@ function useInspectedChat(contact: Contact) {
 }
 
 /** Recent files in the chat; click one to see the message it came in. */
+/**
+ * Files in this chat, newest or biggest first. Files others sent can be
+ * deleted from this device, one at a time or several at once.
+ */
 function FilesSection({ chatId }: { chatId: string }) {
   const messages = useMessages(chatId).data ?? [];
-  const files = messages
-    .flatMap((m) => m.attachments.filter((a) => !a.id.startsWith("local-")).map((a) => ({ m, a })))
-    .reverse()
-    .slice(0, 8);
+  const qc = useQueryClient();
+  const [order, setOrder] = useState<"newest" | "biggest">("newest");
+  const [all, setAll] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [freed, setFreed] = useState<number | null>(null);
+  const files = messages.flatMap((m) => m.attachments.filter((a) => !a.id.startsWith("local-")).map((a) => ({ m, a }))).reverse();
+  if (order === "biggest") files.sort((x, y) => y.a.size - x.a.size);
+  const shown = all ? files : files.slice(0, 8);
+  // Only files others sent, that are on this device and not pinned.
+  const removable = ({ m, a }: (typeof files)[number]) => !m.mine && !m.pinned && a.ready;
+  const remove = async (ids: string[]) => {
+    const n = ids.length;
+    const ask =
+      n === 1
+        ? "Delete this file from this device? You can download it again while someone still has it."
+        : `Delete ${n} files from this device? You can download them again while someone still has them.`;
+    if (!confirm(ask)) return;
+    setFreed(await api.removeFiles(ids));
+    setPicked(new Set());
+    setPicking(false);
+    void qc.invalidateQueries({ queryKey: ["messages"] });
+    void qc.invalidateQueries({ queryKey: ["storage"] });
+  };
   return (
     <section className="border-b border-line px-5 py-4">
       <h4 className="flex items-center gap-1.5 text-[13px] font-medium [&_svg]:size-4 [&_svg]:text-faint">
         <File /> Files
+        {files.length > 0 && <span className="text-[12px] font-normal text-faint">{files.length}</span>}
+        {files.some(removable) && (
+          <button
+            type="button"
+            onClick={() => {
+              setPicking((p) => !p);
+              setPicked(new Set());
+            }}
+            className="ml-auto rounded-md px-1.5 py-0.5 text-[12px] font-normal text-muted hover:bg-hover hover:text-fg"
+          >
+            {picking ? "Cancel" : "Select"}
+          </button>
+        )}
       </h4>
       {files.length === 0 ? (
         <p className="mt-1.5 text-[12.5px] text-faint">Pictures, videos and files in this chat show up here.</p>
       ) : (
-        <ul className="mt-2 flex flex-col gap-0.5">
-          {files.map(({ m, a }) => (
-            <li key={`${m.id}${a.id}`}>
-              <button
-                type="button"
-                onClick={() => document.getElementById(`msg-${m.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
-                className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-hover"
-              >
-                {a.ready && a.mime.startsWith("image/") ? (
-                  <img src={api.attachmentUrl(m.id, a.id)} alt="" className="size-8 shrink-0 rounded-md object-cover" />
-                ) : (
-                  <FileText className="size-8 shrink-0 p-1 text-faint" />
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] text-fg">{a.name}</span>
-                  <span className="block text-[11.5px] text-faint">{formatSize(a.size)}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          {files.length > 1 && (
+            <div role="tablist" aria-label="Order" className="mt-2 flex gap-1 text-[12px]">
+              {(["newest", "biggest"] as const).map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  role="tab"
+                  aria-selected={order === o}
+                  onClick={() => setOrder(o)}
+                  className={cn("rounded-md px-2 py-0.5", order === o ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg")}
+                >
+                  {o === "newest" ? "Newest" : "Biggest"}
+                </button>
+              ))}
+            </div>
+          )}
+          <ul className="mt-1.5 flex flex-col gap-0.5">
+            {shown.map((f) => {
+              const { m, a } = f;
+              const can = removable(f);
+              return (
+                <li key={`${m.id}${a.id}`} className="group/file flex items-center gap-1">
+                  {picking && (
+                    <Checkbox
+                      aria-label={`Select ${a.name}`}
+                      disabled={!can}
+                      checked={picked.has(a.id)}
+                      onCheckedChange={(on) =>
+                        setPicked((p) => {
+                          const n = new Set(p);
+                          if (on) n.add(a.id);
+                          else n.delete(a.id);
+                          return n;
+                        })
+                      }
+                      className="mr-1"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => document.getElementById(`msg-${m.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-hover"
+                  >
+                    {a.ready && a.mime.startsWith("image/") ? (
+                      <img src={api.attachmentUrl(m.id, a.id)} alt="" className="size-8 shrink-0 rounded-md object-cover" />
+                    ) : (
+                      <FileText className="size-8 shrink-0 p-1 text-faint" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] text-fg">{a.name}</span>
+                      <span className="block text-[11.5px] text-faint">
+                        {formatSize(a.size)}
+                        {!a.ready ? " · Not on this device" : m.mine ? " · Sent by you" : m.pinned ? " · Pinned" : ""}
+                      </span>
+                    </span>
+                  </button>
+                  {can && !picking && (
+                    <button
+                      type="button"
+                      aria-label={`Delete ${a.name} from this device`}
+                      data-tooltip="Delete from this device"
+                      onClick={() => void remove([a.id])}
+                      className="flex size-7 shrink-0 items-center justify-center rounded-lg text-faint opacity-0 group-hover/file:opacity-100 hover:bg-hover hover:text-danger focus-visible:opacity-100"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {files.length > 8 && (
+            <button type="button" onClick={() => setAll((a) => !a)} className="mt-1 px-1.5 text-[12.5px] text-muted hover:text-fg">
+              {all ? "Show fewer" : `Show all ${files.length}`}
+            </button>
+          )}
+          <AnimatePresence>
+            {picking && (
+              <motion.div key="bar" {...collapse} className="overflow-hidden">
+                <div className="mt-2 flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={picked.size === 0}
+                    onClick={() => void remove([...picked])}
+                  >
+                    <Trash2 /> Delete selected{picked.size > 0 && ` (${picked.size})`}
+                  </Button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+          {freed !== null && <p className="mt-1.5 text-[12px] text-faint">Freed {formatSize(freed)}.</p>}
+        </>
       )}
     </section>
   );
@@ -1000,9 +1180,57 @@ function jumpTo(id: string) {
   setTimeout(() => el.classList.remove("bg-volt-soft"), 1200);
 }
 
-/** Pinned messages; click one to see it in the chat. */
+/** The pin in the chat's header: opens the details at Pinned, with the count. */
+function PinsButton({ chatId }: { chatId: string }) {
+  const count = usePinned(chatId).data?.length ?? 0;
+  const showPins = useUi((s) => s.showPins);
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={count ? `Pinned messages, ${count}` : "Pinned messages"}
+      data-tooltip="Pinned messages"
+      data-tooltip-side="bottom"
+      onClick={showPins}
+      className="relative"
+    >
+      <Pin />
+      <AnimatePresence>
+        {count > 0 && (
+          <motion.span
+            key="count"
+            {...pop}
+            className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-volt px-1 text-[10px] font-semibold text-on-volt"
+          >
+            {count}
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </Button>
+  );
+}
+
+/** Pinned messages, searchable; click one to see it in the chat. */
 function PinnedSection({ chatId }: { chatId: string }) {
-  const pinned = usePinned(chatId).data ?? [];
+  const all = usePinned(chatId).data ?? [];
+  const [query, setQuery] = useState("");
+  const focus = useUi((s) => s.inspectorFocus);
+  const clearFocus = useUi((s) => s.clearInspectorFocus);
+  const section = useRef<HTMLElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  // Opened from the pin in the header: bring Pinned into view.
+  useEffect(() => {
+    if (focus !== "pins") return;
+    clearFocus();
+    requestAnimationFrame(() => {
+      section.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      search.current?.focus();
+    });
+  }, [focus, clearFocus]);
+  const q = query.trim().toLowerCase();
+  const pinned = q
+    ? all.filter(({ message: m }) => `${m.body} ${m.attachments.map((a) => a.name).join(" ")}`.toLowerCase().includes(q))
+    : all;
   const chat = useChats().data?.find((c) => c.id === chatId);
   const profile = useProfile();
   const pin = usePinMessage(chatId);
@@ -1010,12 +1238,28 @@ function PinnedSection({ chatId }: { chatId: string }) {
   const person = (id: string): Person =>
     id === profile?.identityId ? profile : (chat?.members.find((m) => m.identityId === id) ?? { name: "Someone", color: "#8a8f98", avatar: null });
   return (
-    <section className="border-b border-line px-5 py-4">
+    <section ref={section} className="scroll-mt-2 border-b border-line px-5 py-4">
       <h4 className="flex items-center gap-1.5 text-[13px] font-medium [&_svg]:size-4 [&_svg]:text-faint">
         <Pin /> Pinned
-        {pinned.length > 0 && <span className="text-[12px] font-normal text-faint">{pinned.length}</span>}
+        {all.length > 0 && <span className="text-[12px] font-normal text-faint">{all.length}</span>}
       </h4>
-      {pinned.length === 0 ? (
+      {all.length > 2 && (
+        <label className="mt-2 flex h-8 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 focus-within:border-line-strong">
+          <Search className="size-3.5 shrink-0 text-faint" />
+          <input
+            ref={search}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            placeholder="Search pinned"
+            aria-label="Search pinned messages"
+            className="min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-faint"
+          />
+        </label>
+      )}
+      {q && pinned.length === 0 ? (
+        <p className="mt-1.5 text-[12.5px] text-faint">No pinned messages match that.</p>
+      ) : all.length === 0 ? (
         <p className="mt-1.5 text-[12.5px] text-faint">
           {canPin ? "Pin a message from its menu to keep it here." : "Nothing pinned yet"}
         </p>
@@ -1060,5 +1304,48 @@ function PinnedSection({ chatId }: { chatId: string }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/** A group invite from someone who isn't your friend, before you answer it. */
+function InvitePane({ chat }: { chat: ChatSummary }) {
+  const actions = usePeopleActions();
+  const inviter = chat.members.find((m) => m.identityId === chat.invitedBy);
+  const others = chat.members.filter((m) => m.identityId !== chat.invitedBy);
+  return (
+    <Pane className="min-w-0 flex-1 items-center justify-center p-6">
+      <div className="flex max-w-sm flex-col items-center text-center">
+        <ChatAvatar chat={chat} size="xl" />
+        <h2 className="mt-4 font-display text-xl font-semibold tracking-tight">{chat.title}</h2>
+        <p className="mt-2 text-muted">
+          <span className="font-medium text-fg">{inviter?.name ?? "Someone"}</span> added you to this group, and isn't your friend.
+          {others.length > 0 && <> Also in it: {others.map((m) => m.name).join(", ")}.</>}
+        </p>
+        <p className="mt-2 text-[13px] text-faint">Nothing from the group shows, and nobody there hears from you, until you join.</p>
+        <div className="mt-5 flex gap-2">
+          <Button variant="primary" onClick={() => void actions.acceptInvite(chat.id)}>
+            Join
+          </Button>
+          <Button variant="ghost" onClick={() => void actions.declineInvite(chat.id)}>
+            Decline
+          </Button>
+          {inviter && (
+            <Button variant="ghost" className="text-danger" onClick={() => void actions.blockInviter(chat.id, inviter)}>
+              Block {inviter.name}
+            </Button>
+          )}
+        </div>
+      </div>
+    </Pane>
+  );
+}
+
+/** Opens someone's profile card when you click their picture or name. */
+function ProfileOpener({ identity, label, className, children }: { identity: string; label: string; className?: string; children: React.ReactNode }) {
+  const trigger = useProfileTrigger(identity);
+  return (
+    <span {...trigger} aria-label={`${label}'s profile`} className={cn("flex min-w-0 flex-1 items-center gap-2.5 cursor-pointer", className)}>
+      {children}
+    </span>
   );
 }

@@ -6,8 +6,8 @@ import { collapse, popUp } from "./motion";
 import { EmojiText, isEmojiOnly } from "./emoji-text";
 import { cn } from "./cn";
 
-/** A space in the titlebar. */
-export function SpaceTab({
+/** A community (or Direct messages) in the titlebar. */
+export function CommunityTab({
   label,
   icon,
   active,
@@ -115,13 +115,23 @@ const statusText: Record<DeliveryStatus, string> = {
  * Clock: not sent yet. One tick: sent (waiting in their mailbox). Two
  * ticks: delivered to their device. Two coloured ticks: read.
  */
+/** What each tick means, for screen readers. */
+const TICK_TEXT: Record<DeliveryStatus, string> = {
+  waiting: "Waiting",
+  stored: "Sent",
+  delivered: "Delivered",
+  read: "Read",
+  failed: "Not sent",
+};
+
 export function StatusIcon({ status, className }: { status: DeliveryStatus; className?: string }) {
   const cls = cn("size-3.5", className);
-  if (status === "waiting") return <Clock className={cls} />;
-  if (status === "stored") return <Check className={cls} />;
-  if (status === "delivered") return <CheckCheck className={cls} />;
-  if (status === "read") return <CheckCheck className={cn(cls, "text-volt-text")} />;
-  return <AlertCircle className={cn(cls, "text-danger")} />;
+  const label = { role: "img", "aria-label": TICK_TEXT[status] } as const;
+  if (status === "waiting") return <Clock className={cls} {...label} />;
+  if (status === "stored") return <Check className={cls} {...label} />;
+  if (status === "delivered") return <CheckCheck className={cls} {...label} />;
+  if (status === "read") return <CheckCheck className={cn(cls, "text-volt-text")} {...label} />;
+  return <AlertCircle className={cn(cls, "text-danger")} {...label} />;
 }
 
 export function MessageItem({
@@ -395,7 +405,7 @@ export const Composer = forwardRef<
     };
 
     return (
-      <div className="relative px-4 pb-4">
+      <div className="relative px-5 pt-2 pb-5">
         <AnimatePresence>
         {matches.length > 0 && (
           <motion.div
@@ -423,9 +433,11 @@ export const Composer = forwardRef<
           </motion.div>
         )}
         </AnimatePresence>
-        <div className="rounded-[14px] border border-line bg-surface focus-within:border-line-strong">
+        {/* Its own surface and a firm edge, so it reads as the place to type,
+            not another message; the edge lights up in your accent while typing. */}
+        <div className="rounded-2xl border border-line-strong bg-surface-2 shadow-pane transition-[border-color,box-shadow] duration-150 focus-within:border-volt/70 focus-within:ring-3 focus-within:ring-volt/15">
           {above}
-          <div className="flex items-end gap-2 px-2 py-1.5">
+          <div className="flex items-end gap-2 px-3 py-2.5">
             {leading}
             <textarea
               ref={(el) => {
@@ -453,7 +465,7 @@ export const Composer = forwardRef<
               }}
               placeholder={placeholder}
               disabled={disabled}
-              className="max-h-[200px] min-h-8 flex-1 resize-none bg-transparent py-1.5 leading-normal text-fg outline-none placeholder:text-faint"
+              className="max-h-[240px] min-h-9 flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-normal text-fg outline-none placeholder:text-muted"
             />
             {tools?.(insert)}
             <button
@@ -462,7 +474,7 @@ export const Composer = forwardRef<
               data-tooltip="Send (Enter)"
               onClick={send}
               disabled={(!text.trim() && !canSendEmpty) || disabled}
-              className="flex size-8 items-center justify-center rounded-lg bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
+              className="flex size-9 items-center justify-center rounded-xl bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
             >
               <SendHorizontal className="size-4" />
             </button>

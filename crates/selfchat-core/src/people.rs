@@ -33,6 +33,7 @@ impl Core {
                 st.set_contact_hidden(identity, false)?;
                 st.ensure_chat(&chat_id, ChatKind::Direct, &[&me, identity], now_ms())
             })?;
+            self.accept_invites_from(s, identity)?;
             self.lookups.lock().unwrap_or_else(|p| p.into_inner()).push(identity.to_owned());
             self.summary(s, &chat_id)
         })?;
@@ -77,15 +78,24 @@ impl Core {
     }
 
     /// A direct chat started by someone who isn't your friend, that you
-    /// haven't answered.
+    /// haven't answered: they added you (by your link or code, or from a
+    /// group) or wrote to you. With "messages from anyone" on, someone who
+    /// wrote is just a chat, not a request.
     pub(crate) fn is_request(&self, s: &Session, chat_id: &str) -> Result<bool> {
         let me = s.me();
         let Some(them) = s.store.chat_members(chat_id)?.into_iter().find(|m| *m != me) else { return Ok(false) };
-        Ok(s.store.is_contact_hidden(&them)?
-            && !s.store.is_blocked(&them)?
-            && !s.store.is_declined(&them)?
-            && s.store.has_message_from(chat_id, &them)?
-            && !s.store.has_message_from(chat_id, &me)?)
+        if !s.store.is_contact_hidden(&them)?
+            || s.store.is_blocked(&them)?
+            || s.store.is_declined(&them)?
+            || s.store.has_message_from(chat_id, &me)?
+        {
+            return Ok(false);
+        }
+        let wrote = s.store.has_message_from(chat_id, &them)?;
+        if wrote && s.store.settings()?.privacy.messages_from_anyone {
+            return Ok(false);
+        }
+        Ok(wrote || s.store.chat_creator(chat_id)?.as_deref() == Some(them.as_str()))
     }
 
     /// A direct chat with someone whose request you declined (and who isn't
@@ -105,6 +115,8 @@ impl Core {
                 if let Some(c) = s.store.contact(&id)? {
                     let mut c = crate::to_contact(&me, c);
                     c.blocked = true;
+                    c.ignored = s.store.is_ignored(&c.identity_id)?;
+        c.banner = s.store.banner(&c.identity_id)?;
                     out.push(c);
                 }
             }
@@ -169,10 +181,47 @@ impl Core {
         Ok(s.store.chat_members(chat_id)?.into_iter().find(|m| *m != me && Self::is_blocked(s, m)))
     }
 
-    /// Fills in whether a contact is your friend and whether you blocked them.
+    /// Fills in whether a contact is your friend, blocked or ignored. The
+    /// pictures of people who aren't friends stay hidden when you chose so.
     pub(crate) fn with_flags(s: &Session, mut c: Contact) -> Result<Contact> {
         c.friend = !s.store.is_contact_hidden(&c.identity_id)?;
         c.blocked = s.store.is_blocked(&c.identity_id)?;
+        c.ignored = s.store.is_ignored(&c.identity_id)?;
+        c.banner = s.store.banner(&c.identity_id)?;
+        if !c.friend && !s.store.settings()?.privacy.pictures_from_anyone {
+            c.avatar = None;
+            // A banner picture is a picture too; colours and gradients stay.
+            if c.banner.as_deref().is_some_and(|b| b.starts_with("data:")) {
+                c.banner = None;
+            }
+        }
         Ok(c)
+    }
+
+    /// Ignores someone: quieter than blocking. Their messages still arrive
+    /// but fold away and never notify; they aren't told.
+    pub fn ignore(&self, identity: &str, on: bool) -> Result<()> {
+        self.with(|s| {
+            if identity == s.me() {
+                return Err(Error::Protocol("You can't ignore yourself.".into()));
+            }
+            s.store.set_ignored(identity, on, now_ms())
+        })?;
+        self.emit(CoreEvent::Chats);
+        Ok(())
+    }
+
+    /// The people you've ignored.
+    pub fn ignored_people(&self) -> Result<Vec<Contact>> {
+        self.with(|s| {
+            let me = s.identity.id();
+            let mut out = Vec::new();
+            for id in s.store.ignored()? {
+                if let Some(c) = s.store.contact(&id)? {
+                    out.push(Self::with_flags(s, crate::to_contact(&me, c))?);
+                }
+            }
+            Ok(out)
+        })
     }
 }
