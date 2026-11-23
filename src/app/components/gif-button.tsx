@@ -56,11 +56,12 @@ export function GifButton({ onPick }: { onPick: (gif: GifInfo) => Promise<void> 
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "flex h-8 items-center justify-center rounded-lg px-1.5 text-[11px] font-bold tracking-wide text-faint hover:bg-hover hover:text-fg",
+          "flex h-8 min-w-8 items-center justify-center rounded-lg px-1 text-faint hover:bg-hover hover:text-fg",
           open && "bg-hover text-fg",
         )}
       >
-        <span className="rounded-[5px] border-[1.5px] border-current px-1 leading-[14px]">GIF</span>
+        {/* Sized and weighted like the icons beside it. */}
+        <span className="font-mono text-[11.5px] leading-none font-semibold tracking-[0.06em]">GIF</span>
       </button>
       {createPortal(
         <AnimatePresence>

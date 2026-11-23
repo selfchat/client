@@ -15,7 +15,7 @@ selfchat-core = { path = "crates/selfchat-core" }
 # The shared protocol, owned by selfchat/server and pinned by tag. Protocol
 # changes land there first; bump the tag here in a pull request. To work on
 # both at once, temporarily use: { path = "../server/crates/selfchat-proto" }
-selfchat-proto = { git = "https://github.com/selfchat/server", rev = "8cf462c688dc59bbff4212782ac6bcd42401dd04" }
+selfchat-proto = { git = "https://github.com/selfchat/server", rev = "38e8a29e3e165bb77e954a827aa885d3035e6768" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
