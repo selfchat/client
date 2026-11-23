@@ -95,11 +95,13 @@ pub struct EchoCanceller {
 
 impl Default for EchoCanceller {
     fn default() -> Self {
-        use sonora::config::{EchoCanceller as Aec, GainController2, HighPassFilter, NoiseSuppression};
+        use sonora::config::{AdaptiveDigital, EchoCanceller as Aec, GainController2, HighPassFilter, NoiseSuppression};
         let config = sonora::Config {
             echo_canceller: Some(Aec::default()),
             noise_suppression: Some(NoiseSuppression::default()),
-            gain_controller2: Some(GainController2::default()),
+            // Adaptive gain brings a quiet voice up to a normal level; its
+            // default is off, which only limits peaks.
+            gain_controller2: Some(GainController2 { adaptive_digital: Some(AdaptiveDigital::default()), ..Default::default() }),
             high_pass_filter: Some(HighPassFilter::default()),
             ..Default::default()
         };
@@ -459,6 +461,31 @@ mod tests {
         let speaker = Speaker::default();
         speaker.push(&vec![0.1; SPEAKER_MAX + 100]);
         assert_eq!(speaker.buffered(), SPEAKER_MAX);
+    }
+
+    #[test]
+    fn a_quiet_voice_comes_out_louder() {
+        let mut aec = EchoCanceller::default();
+        // A soft voice-like sound, well below a normal speaking level: a
+        // gliding tone that comes and goes like syllables.
+        let quiet: Vec<f32> = (0..FRAME_10MS * 300)
+            .map(|n| {
+                let t = n as f32 / SAMPLE_RATE as f32;
+                let on = (n / 7200) % 5 < 3;
+                let f = 180.0 + 60.0 * (t * 3.0).sin();
+                let voice = (1..6).map(|h| (2.0 * std::f32::consts::PI * f * h as f32 * t).sin() / h as f32).sum::<f32>();
+                if on { 0.03 * voice } else { 0.0 }
+            })
+            .collect();
+        let mut out = Vec::new();
+        for chunk in quiet.chunks(FRAME_10MS) {
+            let mut frame = chunk.to_vec();
+            aec.capture(&mut frame);
+            out.extend(frame);
+        }
+        // After a second to settle, it's clearly louder than what went in.
+        let n = FRAME_10MS * 100;
+        assert!(rms(&out[n..]) > 2.0 * rms(&quiet[n..]), "in {} out {}", rms(&quiet[n..]), rms(&out[n..]));
     }
 
     #[test]
