@@ -7,6 +7,10 @@ interface UiState {
   /** The chat a dialog acts on, e.g. which group to add people to. */
   dialogChatId: string | null;
   inspectorOpen: boolean;
+  /** A part of the chat's details to bring into view when they open. */
+  inspectorFocus: "pins" | null;
+  showPins: () => void;
+  clearInspectorFocus: () => void;
   /** A message to show in its chat (from search): the chat opens there. */
   jump: { chatId: string; id: string; sentAt: number } | null;
   jumpTo: (j: { chatId: string; id: string; sentAt: number } | null) => void;
@@ -22,7 +26,11 @@ interface UiState {
 export const useUi = create<UiState>((set) => ({
   dialog: null,
   dialogChatId: null,
-  inspectorOpen: true,
+  // Closed until you open it: the chat gets the room.
+  inspectorOpen: false,
+  inspectorFocus: null,
+  showPins: () => set({ inspectorOpen: true, inspectorFocus: "pins" }),
+  clearInspectorFocus: () => set({ inspectorFocus: null }),
   jump: null,
   jumpTo: (jump) => set({ jump }),
   open: (dialog, chatId) => set({ dialog, dialogChatId: chatId ?? null }),

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { createFileRoute } from "@tanstack/react-router";
 import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, popUp, type Mentionable } from "@selfchat/ui";
+import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
 import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
@@ -352,6 +352,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         >
           <Search />
         </Button>
+        <PinsButton chatId={chat.id} />
         <Button variant="ghost" size="icon-sm" aria-label="Show details" data-tooltip="Show details" data-tooltip-side="bottom" onClick={toggleInspector}>
           <PanelRight />
         </Button>
@@ -1041,9 +1042,57 @@ function jumpTo(id: string) {
   setTimeout(() => el.classList.remove("bg-volt-soft"), 1200);
 }
 
-/** Pinned messages; click one to see it in the chat. */
+/** The pin in the chat's header: opens the details at Pinned, with the count. */
+function PinsButton({ chatId }: { chatId: string }) {
+  const count = usePinned(chatId).data?.length ?? 0;
+  const showPins = useUi((s) => s.showPins);
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={count ? `Pinned messages, ${count}` : "Pinned messages"}
+      data-tooltip="Pinned messages"
+      data-tooltip-side="bottom"
+      onClick={showPins}
+      className="relative"
+    >
+      <Pin />
+      <AnimatePresence>
+        {count > 0 && (
+          <motion.span
+            key="count"
+            {...pop}
+            className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-volt px-1 text-[10px] font-semibold text-on-volt"
+          >
+            {count}
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </Button>
+  );
+}
+
+/** Pinned messages, searchable; click one to see it in the chat. */
 function PinnedSection({ chatId }: { chatId: string }) {
-  const pinned = usePinned(chatId).data ?? [];
+  const all = usePinned(chatId).data ?? [];
+  const [query, setQuery] = useState("");
+  const focus = useUi((s) => s.inspectorFocus);
+  const clearFocus = useUi((s) => s.clearInspectorFocus);
+  const section = useRef<HTMLElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  // Opened from the pin in the header: bring Pinned into view.
+  useEffect(() => {
+    if (focus !== "pins") return;
+    clearFocus();
+    requestAnimationFrame(() => {
+      section.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      search.current?.focus();
+    });
+  }, [focus, clearFocus]);
+  const q = query.trim().toLowerCase();
+  const pinned = q
+    ? all.filter(({ message: m }) => `${m.body} ${m.attachments.map((a) => a.name).join(" ")}`.toLowerCase().includes(q))
+    : all;
   const chat = useChats().data?.find((c) => c.id === chatId);
   const profile = useProfile();
   const pin = usePinMessage(chatId);
@@ -1051,12 +1100,28 @@ function PinnedSection({ chatId }: { chatId: string }) {
   const person = (id: string): Person =>
     id === profile?.identityId ? profile : (chat?.members.find((m) => m.identityId === id) ?? { name: "Someone", color: "#8a8f98", avatar: null });
   return (
-    <section className="border-b border-line px-5 py-4">
+    <section ref={section} className="scroll-mt-2 border-b border-line px-5 py-4">
       <h4 className="flex items-center gap-1.5 text-[13px] font-medium [&_svg]:size-4 [&_svg]:text-faint">
         <Pin /> Pinned
-        {pinned.length > 0 && <span className="text-[12px] font-normal text-faint">{pinned.length}</span>}
+        {all.length > 0 && <span className="text-[12px] font-normal text-faint">{all.length}</span>}
       </h4>
-      {pinned.length === 0 ? (
+      {all.length > 2 && (
+        <label className="mt-2 flex h-8 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 focus-within:border-line-strong">
+          <Search className="size-3.5 shrink-0 text-faint" />
+          <input
+            ref={search}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            placeholder="Search pinned"
+            aria-label="Search pinned messages"
+            className="min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-faint"
+          />
+        </label>
+      )}
+      {q && pinned.length === 0 ? (
+        <p className="mt-1.5 text-[12.5px] text-faint">No pinned messages match that.</p>
+      ) : all.length === 0 ? (
         <p className="mt-1.5 text-[12.5px] text-faint">
           {canPin ? "Pin a message from its menu to keep it here." : "Nothing pinned yet"}
         </p>
