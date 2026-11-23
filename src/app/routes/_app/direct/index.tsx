@@ -42,6 +42,9 @@ function Friends() {
         <TabButton active={tab === "all"} onClick={() => setTab("all")}>
           All
         </TabButton>
+        <Button variant="primary" size="sm" className="ml-auto" onClick={() => open("addFriend")}>
+          <UserPlus /> Add friend
+        </Button>
       </PaneHeader>
 
       <div className="flex-1 overflow-y-auto px-5 py-4">

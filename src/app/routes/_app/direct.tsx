@@ -1,8 +1,8 @@
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { BellOff, ChevronDown, MessageCircle, Plus, UserPlus, Users } from "lucide-react";
-import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, popDown, spring } from "@selfchat/ui";
+import { BellOff, ChevronDown, MessageCircle, Plus, Users } from "lucide-react";
+import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
 import { useChats, useTyping } from "../../core/queries";
 import { MeCard } from "../../components/status-menu";
@@ -117,75 +117,20 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
 }
 
 /** One "+" for starting something: a friend or a group. */
-function NewMenu({ onAddFriend, onNewGroup }: { onAddFriend: () => void; onNewGroup: () => void }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", key);
-    };
-  }, [open]);
-  const items = [
-    { icon: <UserPlus />, title: "Add a friend", detail: "With a 6-digit code or a link", run: onAddFriend },
-    { icon: <Users />, title: "New group", detail: "Chat with a few friends at once", run: onNewGroup },
-  ];
+/** The "+" by Direct messages: a new group. Friends are added from the Friends page. */
+function NewGroupButton({ onClick }: { onClick: () => void }) {
   return (
-    <div ref={box} className="relative">
-      <motion.button
-        type="button"
-        whileTap={{ scale: 0.92 }}
-        aria-label="Start something new"
-        aria-expanded={open}
-        data-tooltip={open ? undefined : "New"}
-        data-tooltip-side="bottom"
-        onClick={() => setOpen((o) => !o)}
-        className={cn(
-          "flex size-7 items-center justify-center rounded-lg transition-colors",
-          open ? "bg-volt text-[#141514]" : "bg-surface-2 text-muted hover:bg-volt hover:text-[#141514]",
-        )}
-      >
-        <motion.span animate={{ rotate: open ? 45 : 0 }} transition={spring.snappy} className="flex">
-          <Plus className="size-4" />
-        </motion.span>
-      </motion.button>
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            {...popDown}
-            style={{ transformOrigin: "top right" }}
-            role="menu"
-            className="absolute top-full right-0 z-30 mt-1.5 w-64 rounded-xl border border-line bg-surface p-1 shadow-pane"
-          >
-            {items.map((it) => (
-              <button
-                key={it.title}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpen(false);
-                  it.run();
-                }}
-                className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
-              >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted [&_svg]:size-4">
-                  {it.icon}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-[13.5px] font-medium">{it.title}</span>
-                  <span className="block text-[12px] text-faint">{it.detail}</span>
-                </span>
-              </button>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+    <motion.button
+      type="button"
+      whileTap={{ scale: 0.92 }}
+      aria-label="New group"
+      data-tooltip="New group"
+      data-tooltip-side="bottom"
+      onClick={onClick}
+      className="flex size-7 items-center justify-center rounded-lg bg-surface-2 text-muted transition-colors hover:bg-volt hover:text-[#141514]"
+    >
+      <Plus className="size-4" />
+    </motion.button>
   );
 }
 
@@ -248,7 +193,7 @@ function ChatList() {
     <Pane className="w-[280px] shrink-0">
       <PaneHeader className="justify-between">
         <h2 className="font-display text-[15px] font-semibold tracking-tight">Direct messages</h2>
-        <NewMenu onAddFriend={() => open("addFriend")} onNewGroup={() => open("newGroup")} />
+        <NewGroupButton onClick={() => open("newGroup")} />
       </PaneHeader>
       <div className="flex-1 overflow-y-auto p-2">
         <RoomRow
