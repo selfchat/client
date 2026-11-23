@@ -69,7 +69,10 @@ fn client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent("Mozilla/5.0 (compatible; selfchat link preview)")
+        // Many sites only fill in their preview tags for link-preview
+        // crawlers they recognise; "like Twitterbot" is how preview fetchers
+        // usually ask for them.
+        .user_agent("Mozilla/5.0 (compatible; selfchat link preview; like Twitterbot)")
         .build()
         .map_err(|e| Error::Network(format!("Couldn't load the page: {e}")))
 }
@@ -90,7 +93,14 @@ async fn get_limited(client: &reqwest::Client, url: &str, max: usize) -> Result<
         .trim()
         .to_ascii_lowercase();
     let mut body = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| Error::Network(format!("Couldn't load the page: {e}")))? {
+    loop {
+        let chunk = match resp.chunk().await {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            // A page cut off part-way still has its head; that's enough.
+            Err(_) if mime.starts_with("text/html") && !body.is_empty() => break,
+            Err(e) => return Err(Error::Network(format!("Couldn't load the page: {e}"))),
+        };
         body.extend_from_slice(&chunk);
         if body.len() > max {
             if mime.starts_with("text/html") {
@@ -107,16 +117,47 @@ fn data_url(mime: &str, bytes: &[u8]) -> Option<String> {
         .then(|| format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
-/// Decodes the few HTML entities that show up in titles.
+/// Decodes the HTML entities that show up in titles: the common named ones
+/// and numbered ones (`&#064;`, `&#x2022;`).
 fn unescape(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&apos;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", " ")
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let name = &rest[1..end];
+        let ch = match name {
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "nbsp" => Some(' '),
+            _ => name
+                .strip_prefix("#x")
+                .or_else(|| name.strip_prefix("#X"))
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                .or_else(|| name.strip_prefix('#').and_then(|d| d.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match ch {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `content` of `<meta property|name="key" ...>`.
@@ -218,5 +259,7 @@ mod tests {
         assert_eq!(meta(html, &["og:description", "description"]).as_deref(), Some("A page"));
         assert_eq!(meta(html, &["og:image"]).as_deref(), Some("/pic.png"));
         assert_eq!(title_tag(html).as_deref(), Some("Fallback & co"));
+        assert_eq!(unescape("NASA (&#064;nasa) &#x2022; Photos &amp; more &bogus; & so"), "NASA (@nasa) • Photos & more &bogus; & so");
     }
 }
+

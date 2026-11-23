@@ -16,8 +16,11 @@ export async function addLinkPreview(m: Message) {
   try {
     const p = await api.linkPreview(url);
     if (!p) return;
+    // A picture that can't be shrunk is left out; the title still shows.
     const image = p.image
-      ? await shrinkImage(p.image, p.isImage ? { maxW: 800, maxH: 600, maxBytes: MAX_IMAGE } : { maxW: 640, maxH: 360, maxBytes: MAX_IMAGE })
+      ? await shrinkImage(p.image, p.isImage ? { maxW: 800, maxH: 600, maxBytes: MAX_IMAGE } : { maxW: 640, maxH: 360, maxBytes: MAX_IMAGE }).catch(
+          () => null,
+        )
       : null;
     if (p.isImage && !image) return;
     await api.setEmbed(m.id, { ...p, image });
