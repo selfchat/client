@@ -893,6 +893,68 @@ async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Calls the friend in a direct chat: rings all their devices. Fails when
+ * none of them rang (that leaves a missed call in the chat).
+ */
+async startCall(chatId: string) : Promise<Result<CallInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_call", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Answers the call ringing this device.
+ */
+async answerCall() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("answer_call") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Declines the call ringing this device.
+ */
+async declineCall() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decline_call") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ends the call, stops your call ringing, or declines one ringing you.
+ */
+async hangUp() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("hang_up") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Turns your microphone on or off for the call.
+ */
+async setMicrophone(on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_microphone", { on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The call on this device right now, if any.
+ */
+async currentCall() : Promise<CallInfo | null> {
+    return await TAURI_INVOKE("current_call");
 }
 }
 
@@ -927,6 +989,82 @@ progress: number;
  * A small preview: a blurred placeholder, or a video's first frame.
  */
 thumb: string | null }
+/**
+ * The call on this device right now.
+ */
+export type CallInfo = { id: string; 
+/**
+ * The direct chat it belongs to.
+ */
+chatId: string; 
+/**
+ * The friend on the other end.
+ */
+friendId: string; friendName: string; 
+/**
+ * You called them.
+ */
+outgoing: boolean; state: CallState; 
+/**
+ * When it was answered (ms since the epoch), for the timer.
+ */
+answeredAt: number | null; 
+/**
+ * Your microphone reaches the call.
+ */
+microphone: boolean; 
+/**
+ * Devices are connected directly, not through a relay. `None` until known.
+ */
+direct: boolean | null; 
+/**
+ * Round-trip time, once known.
+ */
+rttMs: number | null; 
+/**
+ * Something wrong with this device's audio, in plain words.
+ */
+problem: string | null }
+/**
+ * How a call went, kept with its message in the chat.
+ */
+export type CallOutcome = 
+/**
+ * Nobody answered, or the caller hung up first.
+ */
+"missed" | 
+/**
+ * The person called declined.
+ */
+"declined" | 
+/**
+ * They talked.
+ */
+"answered"
+/**
+ * A call that ended. The message's author is the person who called.
+ */
+export type CallRecord = { outcome: CallOutcome; 
+/**
+ * How long they talked, in milliseconds.
+ */
+durationMs: number }
+/**
+ * Where a call is.
+ */
+export type CallState = 
+/**
+ * Your call is ringing their devices, or their call is ringing yours.
+ */
+"ringing" | 
+/**
+ * Answered; the audio is starting.
+ */
+"connecting" | 
+/**
+ * You're talking.
+ */
+"active"
 export type ChatKind = "direct" | "group"
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
@@ -1047,7 +1185,11 @@ export type CoreEvent =
 /**
  * Your devices changed (one linked, removed or seen).
  */
-{ kind: "devices" }
+{ kind: "devices" } | 
+/**
+ * The call on this device started, changed or ended.
+ */
+{ kind: "call" }
 /**
  * A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
  * friends as selfchat-proto's `dm::CustomStatus`.
@@ -1350,7 +1492,11 @@ pinned: boolean;
 /**
  * Deleted for everyone: show "This message was deleted".
  */
-deleted: boolean }
+deleted: boolean; 
+/**
+ * A call that ended: show it as a call, with `body` as its summary.
+ */
+call: CallRecord | null }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's mailbox server.

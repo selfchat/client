@@ -1,6 +1,7 @@
 //! The Tauri 2 shell: typed commands over selfchat-core. React only renders;
 //! everything sensitive runs here, in Rust.
 
+mod audio;
 mod commands;
 mod files;
 mod mailbox;
@@ -119,6 +120,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             last_mailbox_backup,
             restore_from_mailbox,
             typing_in,
+            start_call,
+            answer_call,
+            decline_call,
+            hang_up,
+            set_microphone,
+            current_call,
         ])
         .typ::<CoreEvent>()
 }
@@ -147,7 +154,10 @@ pub async fn ensure_network(app: &AppHandle) {
             return;
         }
         match Net::start(core, NetConfig::default()).await {
-            Ok(n) => *net = Some(n),
+            Ok(n) => {
+                n.set_audio_device(Arc::new(audio::SystemAudio));
+                *net = Some(n);
+            }
             Err(e) => {
                 tracing::error!(error = %e, "couldn't start networking");
                 return;
