@@ -43,6 +43,13 @@ the two differ, this file wins for agents.
 - Label the pull request `release:minor` for a big step, or `no-release`
   for changes users won't notice (docs, CI).
 
+## UI design (selfchat/client)
+
+**Read [`.claude/skills/ui-design/SKILL.md`](.claude/skills/ui-design/SKILL.md)
+before building or changing any screen, dialog, menu or component.** It
+has the colours and themes, type sizes, spacing, components, patterns and
+how to check your work; the sections below are the rules it builds on.
+
 ## Animation (selfchat/client)
 
 Use **Motion** (https://motion.dev, `import { motion, AnimatePresence } from

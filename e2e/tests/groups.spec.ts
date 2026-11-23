@@ -13,8 +13,7 @@ test("a group of three, with permissions", async ({}, info) => {
   await addFriend(carol, alice);
 
   // Alice starts a group with both.
-  await alice.page.getByRole("button", { name: "Start something new" }).click();
-  await alice.page.getByRole("menuitem", { name: /New group/ }).click();
+  await alice.page.getByRole("button", { name: "New group" }).first().click();
   await alice.page.getByPlaceholder("e.g. Braai club").fill("Trip");
   await alice.page.getByRole("dialog").getByRole("button").filter({ hasText: "Bob" }).click();
   await alice.page.getByRole("dialog").getByRole("button").filter({ hasText: "Carol" }).click();
