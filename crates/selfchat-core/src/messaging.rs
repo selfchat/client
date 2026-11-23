@@ -773,6 +773,9 @@ impl Core {
                     Ok((Response::Ok, vec![]))
                 }
                 Request::Own { sealed, .. } => Ok((Response::Ok, self.handle_own(s, &from, &sealed)?)),
+                // Ringing is the network layer's (`net::call`); it never
+                // reaches here.
+                Request::Ring { .. } | Request::CallEnd { .. } => Ok((refuse("Not available."), vec![])),
             }
         });
         match result {
@@ -1092,6 +1095,7 @@ impl Core {
                     events.push(CoreEvent::Network);
                 }
             }
+            m @ AppMessage::Call { .. } => self.handle_call_record(s, chat_id, sender, m, events)?,
             AppMessage::Unknown => {}
             AppMessage::Read { up_to } => {
                 if sender.identity == me {

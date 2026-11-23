@@ -230,6 +230,70 @@ pub struct Message {
     pub pinned: bool,
     /// Deleted for everyone: show "This message was deleted".
     pub deleted: bool,
+    /// A call that ended: show it as a call, with `body` as its summary.
+    pub call: Option<CallRecord>,
+}
+
+/// How a call went, kept with its message in the chat.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum CallOutcome {
+    /// Nobody answered, or the caller hung up first.
+    Missed,
+    /// The person called declined.
+    Declined,
+    /// They talked.
+    Answered,
+}
+
+/// A call that ended. The message's author is the person who called.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallRecord {
+    pub outcome: CallOutcome,
+    /// How long they talked, in milliseconds.
+    pub duration_ms: u32,
+}
+
+/// Where a call is.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum CallState {
+    /// Your call is ringing their devices, or their call is ringing yours.
+    Ringing,
+    /// Answered; the audio is starting.
+    Connecting,
+    /// You're talking.
+    Active,
+}
+
+/// The call on this device right now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallInfo {
+    pub id: String,
+    /// The direct chat it belongs to.
+    pub chat_id: String,
+    /// The friend on the other end.
+    pub friend_id: String,
+    pub friend_name: String,
+    /// You called them.
+    pub outgoing: bool,
+    pub state: CallState,
+    /// When it was answered (ms since the epoch), for the timer.
+    pub answered_at: Option<i64>,
+    /// Your microphone reaches the call.
+    pub microphone: bool,
+    /// Devices are connected directly, not through a relay. `None` until known.
+    pub direct: Option<bool>,
+    /// Round-trip time, once known.
+    pub rtt_ms: Option<u32>,
+    /// Something wrong with this device's audio, in plain words.
+    pub problem: Option<String>,
 }
 
 /// Your 6-digit friend code, while it works.
@@ -603,6 +667,8 @@ pub enum CoreEvent {
     Typing { chat_id: String },
     /// Your devices changed (one linked, removed or seen).
     Devices,
+    /// The call on this device started, changed or ended.
+    Call,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

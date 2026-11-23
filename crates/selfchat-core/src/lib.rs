@@ -10,7 +10,9 @@
 //! - delivery over iroh, found through the Mainline DHT and mDNS ([`net`])
 //! - encrypted backup files locked with the recovery words
 
+pub mod audio;
 pub mod backup;
+mod calls;
 pub mod crypto;
 mod devices;
 mod files;

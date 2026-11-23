@@ -1,0 +1,602 @@
+//! Voice calls between two devices: ringing, answering, the audio itself
+//! and hanging up. See `selfchat_proto::call` for the protocol.
+//!
+//! - **Ringing.** The caller sends `Ring` to every device of the friend at
+//!   once. Each that answers `Ok` rings until the caller sends `CallEnd`, or
+//!   for a while on its own if that never comes.
+//! - **Answering.** The device that answers connects to the caller's device
+//!   with the call protocol and says which call. The first one gets it; the
+//!   caller tells the friend's other devices to stop ringing.
+//! - **Audio.** 20 ms Opus packets as datagrams on that connection, which
+//!   iroh keeps direct when it can and sends through a relay when it can't.
+//! - **The end.** Either side closes the connection. The caller then leaves
+//!   a record of the call in the chat; nobody answering leaves a missed
+//!   call.
+//!
+//! One call at a time: a device in a call answers a ring with "busy".
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use iroh::endpoint::Connection;
+use selfchat_proto::call::{self, Answer, Answered, AudioPacket, FRAME_SAMPLES, HANG_UP, LOST};
+use selfchat_proto::dm::{self, CallEndReason, Request, Response};
+use selfchat_proto::identity::DeviceCert;
+
+use super::{device_of, endpoint_id, net_err, read_frame, Net, CONNECT_TIMEOUT};
+use crate::audio::{AudioDevice, AudioPorts, EchoCanceller, JitterBuffer, Next, NullAudio, VoiceDecoder, VoiceEncoder, FRAME_10MS};
+use crate::{now_ms, CallInfo, CallOutcome, CallState, CoreEvent, Error, Result};
+
+/// How long to try reaching each of a friend's devices to ring it.
+const RING_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// A ring stops on its own this long after the caller's limit, in case the
+/// caller never says it's over.
+const RING_GRACE: Duration = Duration::from_secs(15);
+/// No audio from the other side for this long: the call is lost.
+const SILENT_FOR: Duration = Duration::from_secs(15);
+/// No microphone frames for this long: send silence so the call keeps going.
+const MIC_QUIET: Duration = Duration::from_millis(100);
+/// Most microphone audio to hold before dropping the oldest.
+const MIC_MAX: usize = FRAME_SAMPLES * 5;
+/// Speakers already holding this much: skip a packet to catch up.
+const SPEAKER_AHEAD: usize = FRAME_SAMPLES * 6;
+/// How often to look at the connection's path.
+const PATH_EVERY: Duration = Duration::from_secs(1);
+
+/// The call on this device.
+pub(crate) struct CallSlot {
+    info: CallInfo,
+    /// Your call: the friend's devices that are ringing.
+    rung: Vec<String>,
+    /// Their device: the one ringing you, or the one on the call.
+    device: Option<String>,
+    conn: Option<Connection>,
+    mic: Arc<AtomicBool>,
+}
+
+impl CallSlot {
+    fn new(info: CallInfo) -> Self {
+        Self { info, rung: Vec::new(), device: None, conn: None, mic: Arc::new(AtomicBool::new(true)) }
+    }
+
+    fn is(&self, id: &str, outgoing: bool, state: CallState) -> bool {
+        self.info.id == id && self.info.outgoing == outgoing && self.info.state == state
+    }
+}
+
+/// Where the call's microphone and speakers come from.
+pub(crate) struct CallAudio(pub(crate) Mutex<Arc<dyn AudioDevice>>);
+
+impl Default for CallAudio {
+    fn default() -> Self {
+        Self(Mutex::new(Arc::new(NullAudio)))
+    }
+}
+
+impl Net {
+    fn slot<T>(&self, f: impl FnOnce(&mut Option<CallSlot>) -> T) -> T {
+        f(&mut self.call.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    fn call_changed(&self) {
+        self.core.emit(CoreEvent::Call);
+    }
+
+    /// The microphone and speakers calls use. Silence until set.
+    pub fn set_audio_device(&self, device: Arc<dyn AudioDevice>) {
+        *self.audio.0.lock().unwrap_or_else(|p| p.into_inner()) = device;
+    }
+
+    /// The call on this device right now, if any.
+    pub fn current_call(&self) -> Option<CallInfo> {
+        self.slot(|s| s.as_ref().map(|s| s.info.clone()))
+    }
+
+    /// Calls the friend in a direct chat: rings all their devices. Returns
+    /// once each has rung or couldn't be reached; fails if none rang, which
+    /// leaves a missed call in the chat.
+    pub async fn start_call(&self, chat_id: &str) -> Result<CallInfo> {
+        let (friend, name) = self.core.call_friend(chat_id)?;
+        let devices = self.core.typing_targets(chat_id)?;
+        let cert = self.core.net_identity()?.cert;
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let info = CallInfo {
+            id: id.clone(),
+            chat_id: chat_id.to_owned(),
+            friend_id: friend,
+            friend_name: name.clone(),
+            outgoing: true,
+            state: CallState::Ringing,
+            answered_at: None,
+            microphone: true,
+            direct: None,
+            rtt_ms: None,
+            problem: None,
+        };
+        self.slot(|s| {
+            if s.is_some() {
+                return Err(Error::Protocol("You're already in a call.".into()));
+            }
+            *s = Some(CallSlot::new(info.clone()));
+            Ok(())
+        })?;
+        self.call_changed();
+
+        let req = Request::Ring { from: cert, chat: chat_id.to_owned(), call: id.clone() };
+        let mut rings = tokio::task::JoinSet::new();
+        for d in devices {
+            let weak = self.weak();
+            let req = req.clone();
+            rings.spawn(async move {
+                let ok = match weak.upgrade() {
+                    Some(n) => matches!(n.request_within(&d, &req, RING_CONNECT_TIMEOUT).await, Ok(Response::Ok)),
+                    None => false,
+                };
+                (d, ok)
+            });
+        }
+        while let Some(done) = rings.join_next().await {
+            if let Ok((d, true)) = done {
+                // Rang after the call moved on (answered elsewhere, or you
+                // hung up): tell it straight away rather than let it ring.
+                let late = self.slot(|s| match s.as_mut() {
+                    Some(s) if s.is(&id, true, CallState::Ringing) => {
+                        s.rung.push(d.clone());
+                        None
+                    }
+                    Some(s) if s.info.id == id => Some(CallEndReason::Answered),
+                    _ => Some(CallEndReason::Cancelled),
+                });
+                if let Some(reason) = late {
+                    self.send_call_end(&id, vec![d], reason);
+                }
+            }
+        }
+
+        let nobody = self.slot(|s| s.as_ref().is_some_and(|s| s.is(&id, true, CallState::Ringing) && s.rung.is_empty()));
+        if nobody {
+            self.end_ringing(&id, CallOutcome::Missed, None);
+            return Err(Error::Protocol(format!("{name} can't take a call right now.")));
+        }
+        let weak = self.weak();
+        let ring_for = self.ring_for;
+        let call_id = id.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(ring_for).await;
+            if let Some(n) = weak.upgrade() {
+                n.end_ringing(&call_id, CallOutcome::Missed, None);
+            }
+        });
+        Ok(self.current_call().filter(|c| c.id == id).unwrap_or(info))
+    }
+
+    /// Your call stops ringing without being answered: tells the devices
+    /// still ringing, and leaves the call in the chat. Does nothing if the
+    /// call isn't ringing any more.
+    fn end_ringing(&self, id: &str, outcome: CallOutcome, except: Option<&str>) {
+        let Some(slot) = self.slot(|s| s.take_if(|s| s.is(id, true, CallState::Ringing))) else { return };
+        self.call_changed();
+        let others: Vec<String> = slot.rung.into_iter().filter(|d| Some(d.as_str()) != except).collect();
+        self.send_call_end(id, others, CallEndReason::Cancelled);
+        if let Err(e) = self.core.record_call(&slot.info.chat_id, outcome, 0) {
+            tracing::warn!(error = %e, "couldn't save the call in its chat");
+        }
+    }
+
+    /// Tells devices a call that hasn't started is over. Best effort.
+    fn send_call_end(&self, id: &str, devices: Vec<String>, reason: CallEndReason) {
+        let Ok(cert) = self.core.net_identity().map(|i| i.cert) else { return };
+        for d in devices {
+            let req = Request::CallEnd { from: cert.clone(), call: id.to_owned(), reason };
+            let weak = self.weak();
+            tokio::spawn(async move {
+                if let Some(n) = weak.upgrade() {
+                    let _ = n.request_within(&d, &req, RING_CONNECT_TIMEOUT).await;
+                }
+            });
+        }
+    }
+
+    /// A friend's device rings this one.
+    pub(super) fn handle_ring(&self, remote: &str, from: &DeviceCert, chat: &str, id: &str) -> Response {
+        let name = match self.core.check_caller(remote, from, chat) {
+            Ok(n) => n,
+            Err(e) => return Response::Error { message: e.to_string(), retry: false },
+        };
+        let busy = self.slot(|s| match s {
+            Some(s) => s.info.id != id,
+            None => {
+                let mut slot = CallSlot::new(CallInfo {
+                    id: id.to_owned(),
+                    chat_id: chat.to_owned(),
+                    friend_id: from.identity.clone(),
+                    friend_name: name,
+                    outgoing: false,
+                    state: CallState::Ringing,
+                    answered_at: None,
+                    microphone: true,
+                    direct: None,
+                    rtt_ms: None,
+                    problem: None,
+                });
+                slot.device = Some(remote.to_owned());
+                *s = Some(slot);
+                false
+            }
+        });
+        if busy {
+            return Response::Error { message: "busy".into(), retry: false };
+        }
+        self.call_changed();
+        let weak = self.weak();
+        let id = id.to_owned();
+        let stop_after = self.ring_for + RING_GRACE;
+        tokio::spawn(async move {
+            tokio::time::sleep(stop_after).await;
+            if let Some(n) = weak.upgrade() {
+                if n.slot(|s| s.take_if(|s| s.is(&id, false, CallState::Ringing))).is_some() {
+                    n.call_changed();
+                }
+            }
+        });
+        Response::Ok
+    }
+
+    /// A call that hadn't started is over: the caller gave up or another
+    /// device answered (this one stops ringing), or they declined (yours).
+    pub(super) fn handle_call_end(&self, remote: &str, from: &DeviceCert, id: &str, reason: CallEndReason) -> Response {
+        if !from.verify() || from.device != remote {
+            return Response::Error { message: "This device's certificate doesn't match the connection.".into(), retry: false };
+        }
+        let stopped = self.slot(|s| {
+            s.take_if(|s| {
+                s.is(id, false, CallState::Ringing)
+                    && s.device.as_deref() == Some(remote)
+                    && matches!(reason, CallEndReason::Cancelled | CallEndReason::Answered)
+            })
+            .is_some()
+        });
+        if stopped {
+            self.call_changed();
+        }
+        let declined = reason == CallEndReason::Declined
+            && self.slot(|s| s.as_ref().is_some_and(|s| s.is(id, true, CallState::Ringing) && s.info.friend_id == from.identity));
+        if declined {
+            self.end_ringing(id, CallOutcome::Declined, Some(remote));
+        }
+        Response::Ok
+    }
+
+    /// Answers the call ringing this device.
+    pub async fn answer_call(&self) -> Result<()> {
+        let (id, device, mic) = self.slot(|s| match s.as_mut() {
+            Some(s) if !s.info.outgoing && s.info.state == CallState::Ringing => {
+                s.info.state = CallState::Connecting;
+                Ok((s.info.id.clone(), s.device.clone().unwrap_or_default(), s.mic.clone()))
+            }
+            _ => Err(Error::Protocol("There's no call to answer.".into())),
+        })?;
+        self.call_changed();
+        let cert = self.core.net_identity()?.cert;
+        let reached = async {
+            let eid = endpoint_id(&device)?;
+            let conn = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(eid, call::ALPN))
+                .await
+                .map_err(|_| Error::Protocol("Their device didn't answer.".into()))?
+                .map_err(net_err)?;
+            let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
+            send.write_all(&dm::encode_frame(&Answer { from: cert, call: id.clone() })?).await.map_err(net_err)?;
+            let _ = send.finish();
+            let reply: Answered = dm::decode_frame_body(&read_frame(&mut recv).await?)?;
+            Ok::<_, Error>((conn, reply))
+        }
+        .await;
+        match reached {
+            Ok((conn, Answered::Ok)) => {
+                let live = self.slot(|s| match s.as_mut() {
+                    Some(s) if s.is(&id, false, CallState::Connecting) => {
+                        s.info.state = CallState::Active;
+                        s.info.answered_at = Some(now_ms());
+                        s.conn = Some(conn.clone());
+                        true
+                    }
+                    _ => false,
+                });
+                if !live {
+                    // You hung up while it was connecting.
+                    conn.close(HANG_UP.into(), b"hang up");
+                    return Ok(());
+                }
+                self.call_changed();
+                tokio::spawn(run_call(self.weak(), conn, id, mic));
+                Ok(())
+            }
+            Ok((conn, Answered::Gone)) => {
+                conn.close(HANG_UP.into(), b"gone");
+                self.forget_call(&id);
+                Err(Error::Protocol("The call has already ended.".into()))
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "couldn't answer the call");
+                self.forget_call(&id);
+                Err(Error::Protocol("Couldn't reach their device to answer.".into()))
+            }
+        }
+    }
+
+    fn forget_call(&self, id: &str) {
+        if self.slot(|s| s.take_if(|s| s.info.id == id)).is_some() {
+            self.call_changed();
+        }
+    }
+
+    /// Declines the call ringing this device. Your other devices stop
+    /// ringing once the caller hears.
+    pub fn decline_call(&self) {
+        let Some(slot) = self.slot(|s| s.take_if(|s| !s.info.outgoing && s.info.state == CallState::Ringing)) else { return };
+        self.call_changed();
+        self.send_call_end(&slot.info.id, slot.device.into_iter().collect(), CallEndReason::Declined);
+    }
+
+    /// Hangs up: ends the call, stops your call ringing, or declines one
+    /// ringing you.
+    pub fn hang_up(&self) {
+        let Some((id, outgoing, state, conn)) =
+            self.slot(|s| s.as_ref().map(|s| (s.info.id.clone(), s.info.outgoing, s.info.state, s.conn.clone())))
+        else {
+            return;
+        };
+        match (outgoing, state, conn) {
+            (true, CallState::Ringing, _) => self.end_ringing(&id, CallOutcome::Missed, None),
+            (false, CallState::Ringing, _) => self.decline_call(),
+            // The call's task notices, tidies up and leaves the record.
+            (_, _, Some(conn)) => conn.close(HANG_UP.into(), b"hang up"),
+            (_, _, None) => self.forget_call(&id),
+        }
+    }
+
+    /// Lets your voice reach the call, or stops it.
+    pub fn set_microphone(&self, on: bool) {
+        let changed = self.slot(|s| match s.as_mut() {
+            Some(s) if s.info.microphone != on => {
+                s.mic.store(on, Ordering::Relaxed);
+                s.info.microphone = on;
+                true
+            }
+            _ => false,
+        });
+        if changed {
+            self.call_changed();
+        }
+    }
+
+    /// A device answering your call, on the call protocol.
+    pub(super) async fn serve_call(&self, conn: Connection) {
+        let remote = device_of(&conn.remote_id());
+        let answer = async {
+            let (send, mut recv) = conn.accept_bi().await.ok()?;
+            let answer: Answer = dm::decode_frame_body(&read_frame(&mut recv).await.ok()?).ok()?;
+            Some((send, answer))
+        };
+        let Ok(Some((mut send, answer))) = tokio::time::timeout(Duration::from_secs(10), answer).await else {
+            conn.close(HANG_UP.into(), b"no answer");
+            return;
+        };
+        let real = answer.from.verify() && answer.from.device == remote;
+        let taken = self.slot(|s| match s.as_mut() {
+            Some(s) if real && s.is(&answer.call, true, CallState::Ringing) && s.info.friend_id == answer.from.identity => {
+                s.info.state = CallState::Active;
+                s.info.answered_at = Some(now_ms());
+                s.device = Some(remote.clone());
+                s.conn = Some(conn.clone());
+                Some((s.rung.iter().filter(|d| **d != remote).cloned().collect::<Vec<_>>(), s.mic.clone()))
+            }
+            _ => None,
+        });
+        let reply = if taken.is_some() { Answered::Ok } else { Answered::Gone };
+        if let Ok(frame) = dm::encode_frame(&reply) {
+            let _ = send.write_all(&frame).await;
+            let _ = send.finish();
+        }
+        let Some((others, mic)) = taken else {
+            // Let the reply arrive; they close the connection when it does.
+            let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
+            return;
+        };
+        self.call_changed();
+        self.send_call_end(&answer.call, others, CallEndReason::Answered);
+        run_call(self.weak(), conn, answer.call, mic).await;
+    }
+
+    /// Notes whether the call is direct, and its round-trip time.
+    fn update_path(&self, id: &str, conn: &Connection) {
+        let paths = conn.paths();
+        let Some(path) = paths.iter().find(|p| p.is_selected()) else { return };
+        let direct = Some(path.is_ip());
+        let rtt = u32::try_from(path.rtt().as_millis()).ok();
+        let changed = self.slot(|s| match s.as_mut() {
+            Some(s) if s.info.id == id => {
+                // Round-trip times wobble; only tell the screen about real changes.
+                let rtt_moved = match (s.info.rtt_ms, rtt) {
+                    (Some(a), Some(b)) => a.abs_diff(b) > 20,
+                    (a, b) => a != b,
+                };
+                let changed = s.info.direct != direct || rtt_moved;
+                s.info.direct = direct;
+                if rtt_moved {
+                    s.info.rtt_ms = rtt;
+                }
+                changed
+            }
+            _ => false,
+        });
+        if changed {
+            self.call_changed();
+        }
+    }
+
+    fn set_call_problem(&self, id: &str, problem: String) {
+        self.slot(|s| {
+            if let Some(s) = s.as_mut().filter(|s| s.info.id == id) {
+                s.info.problem = Some(problem);
+            }
+        });
+        self.call_changed();
+    }
+
+    /// The call is over: forget it, and as the caller, leave it in the chat.
+    fn call_over(&self, id: &str) {
+        let Some(slot) = self.slot(|s| s.take_if(|s| s.info.id == id)) else { return };
+        self.call_changed();
+        if slot.info.outgoing {
+            let talked = slot.info.answered_at.map(|t| (now_ms() - t).max(0) as u64).unwrap_or(0);
+            if let Err(e) = self.core.record_call(&slot.info.chat_id, CallOutcome::Answered, talked) {
+                tracing::warn!(error = %e, "couldn't save the call in its chat");
+            }
+        }
+    }
+}
+
+/// Runs a call's audio until the connection closes.
+async fn run_call(net: Weak<Net>, conn: Connection, id: String, mic_on: Arc<AtomicBool>) {
+    let Some(n) = net.upgrade() else { return };
+    let device = n.audio.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let ports = match device.open() {
+        Ok(p) => p,
+        Err(problem) => {
+            n.set_call_problem(&id, problem);
+            NullAudio.open().expect("silence always opens")
+        }
+    };
+    let (encoder, decoder) = match (VoiceEncoder::new(), VoiceDecoder::new()) {
+        (Ok(e), Ok(d)) => (e, d),
+        _ => {
+            n.set_call_problem(&id, "This device can't encode the call's audio.".into());
+            conn.close(LOST.into(), b"no codec");
+            n.call_over(&id);
+            return;
+        }
+    };
+    drop(n);
+    let AudioPorts { mic, speaker, guard } = ports;
+    let aec = Arc::new(Mutex::new(EchoCanceller::default()));
+    let jitter = Arc::new(Mutex::new(JitterBuffer::default()));
+    let heard = Arc::new(Mutex::new(Instant::now()));
+
+    tokio::select! {
+        _ = conn.closed() => {}
+        _ = send_audio(&conn, mic, encoder, aec.clone(), mic_on) => {}
+        _ = receive_audio(&conn, jitter.clone(), heard.clone()) => {}
+        _ = play_audio(&speaker, decoder, aec, jitter) => {}
+        _ = watch_call(&net, &conn, &id, heard) => {}
+    }
+    conn.close(HANG_UP.into(), b"hang up");
+    drop(guard);
+    if let Some(n) = net.upgrade() {
+        n.call_over(&id);
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Microphone to datagrams, every 20 ms. Sends silence while the microphone
+/// is off, and while it's quiet so the other side knows the call is alive.
+async fn send_audio(
+    conn: &Connection,
+    mut mic: tokio::sync::mpsc::Receiver<Vec<f32>>,
+    mut encoder: VoiceEncoder,
+    aec: Arc<Mutex<EchoCanceller>>,
+    mic_on: Arc<AtomicBool>,
+) {
+    let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut pending: Vec<f32> = Vec::with_capacity(MIC_MAX);
+    let mut last_frame = Instant::now();
+    let mut seq: u32 = 0;
+    loop {
+        tick.tick().await;
+        while let Ok(mut frame) = mic.try_recv() {
+            if frame.len() != FRAME_10MS {
+                continue;
+            }
+            lock(&aec).capture(&mut frame);
+            pending.extend_from_slice(&frame);
+            last_frame = Instant::now();
+        }
+        let over = pending.len().saturating_sub(MIC_MAX);
+        pending.drain(..over);
+        let mut frames: Vec<Vec<f32>> = Vec::new();
+        while pending.len() >= FRAME_SAMPLES && frames.len() < 2 {
+            frames.push(pending.drain(..FRAME_SAMPLES).collect());
+        }
+        if frames.is_empty() && last_frame.elapsed() > MIC_QUIET {
+            frames.push(vec![0.0; FRAME_SAMPLES]);
+        }
+        for mut frame in frames {
+            if !mic_on.load(Ordering::Relaxed) {
+                frame.fill(0.0);
+            }
+            if let Some(opus) = encoder.encode(&frame) {
+                let _ = conn.send_datagram(AudioPacket { seq, opus: &opus }.encode().into());
+                seq = seq.wrapping_add(1);
+            }
+        }
+    }
+}
+
+/// Datagrams into the jitter buffer.
+async fn receive_audio(conn: &Connection, jitter: Arc<Mutex<JitterBuffer>>, heard: Arc<Mutex<Instant>>) {
+    while let Ok(datagram) = conn.read_datagram().await {
+        if let Some(p) = AudioPacket::decode(&datagram) {
+            lock(&jitter).push(p.seq, p.opus.to_vec());
+            *lock(&heard) = Instant::now();
+        }
+    }
+}
+
+/// The jitter buffer to the speakers, every 20 ms.
+async fn play_audio(
+    speaker: &crate::audio::Speaker,
+    mut decoder: VoiceDecoder,
+    aec: Arc<Mutex<EchoCanceller>>,
+    jitter: Arc<Mutex<JitterBuffer>>,
+) {
+    let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        if speaker.buffered() > SPEAKER_AHEAD {
+            continue;
+        }
+        let next = lock(&jitter).pop();
+        let pcm = match next {
+            Next::Packet(p) => decoder.decode(Some(&p)),
+            Next::Lost => decoder.decode(None),
+            Next::Wait => continue,
+        };
+        {
+            let mut aec = lock(&aec);
+            for half in pcm.chunks(FRAME_10MS) {
+                aec.render(half);
+            }
+        }
+        speaker.push(&pcm);
+    }
+}
+
+/// Keeps the path up to date, and ends a call that went silent.
+async fn watch_call(net: &Weak<Net>, conn: &Connection, id: &str, heard: Arc<Mutex<Instant>>) {
+    loop {
+        if let Some(n) = net.upgrade() {
+            n.update_path(id, conn);
+        }
+        tokio::time::sleep(PATH_EVERY).await;
+        if lock(&heard).elapsed() > SILENT_FOR {
+            conn.close(LOST.into(), b"lost");
+            return;
+        }
+    }
+}

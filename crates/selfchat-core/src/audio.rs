@@ -1,0 +1,473 @@
+//! Call audio: everything between a microphone and a datagram, and between
+//! a datagram and a speaker.
+//!
+//! - The device (microphone and speakers) sits behind [`AudioDevice`], so
+//!   the app plugs in the computer's own and tests plug in a fake one. A
+//!   device hands over 10 ms frames of 48 kHz mono audio ([`FRAME_10MS`]
+//!   samples) and plays whatever is pushed to its [`Speaker`].
+//! - [`EchoCanceller`] takes your friend's voice out of your microphone, so
+//!   they don't hear themselves when you're not wearing headphones. It also
+//!   evens out levels and takes the edge off background noise.
+//! - [`VoiceEncoder`] and [`VoiceDecoder`] turn 20 ms of audio into an Opus
+//!   packet of about 60 to 100 bytes and back; a lost packet is filled in by
+//!   Opus itself.
+//! - [`JitterBuffer`] puts packets back in order and keeps a little audio in
+//!   hand, so a packet arriving late doesn't make a gap.
+//! - [`Resampler`], [`MicChunker`] and [`SpeakerFeed`] adapt whatever rate
+//!   and channels a device has to the 48 kHz mono the call uses.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Mutex;
+
+use selfchat_proto::call::{FRAME_SAMPLES, MAX_PAYLOAD, SAMPLE_RATE};
+
+/// Samples in 10 ms: what devices hand over and the echo canceller takes.
+pub const FRAME_10MS: usize = FRAME_SAMPLES / 2;
+
+/// The most audio a [`Speaker`] holds before dropping the oldest: more than
+/// this is delay nobody wants.
+const SPEAKER_MAX: usize = SAMPLE_RATE as usize * 300 / 1000;
+
+/// A microphone and speakers for a call.
+pub trait AudioDevice: Send + Sync + 'static {
+    /// Starts both. Fails with a sentence to show, like "No microphone was
+    /// found."
+    fn open(&self) -> Result<AudioPorts, String>;
+}
+
+/// An open [`AudioDevice`].
+pub struct AudioPorts {
+    /// 10 ms frames from the microphone ([`FRAME_10MS`] samples, 48 kHz
+    /// mono, -1 to 1). The device drops frames rather than wait if nobody
+    /// takes them.
+    pub mic: tokio::sync::mpsc::Receiver<Vec<f32>>,
+    /// Where audio to play goes, 48 kHz mono.
+    pub speaker: std::sync::Arc<Speaker>,
+    /// Keeps the device running; dropping it stops it.
+    pub guard: Box<dyn Send>,
+}
+
+/// Audio waiting to be played, 48 kHz mono. The call pushes; the device
+/// pulls when it needs more.
+#[derive(Default)]
+pub struct Speaker {
+    buf: Mutex<VecDeque<f32>>,
+}
+
+impl Speaker {
+    pub fn push(&self, samples: &[f32]) {
+        let mut buf = self.buf.lock().unwrap_or_else(|p| p.into_inner());
+        buf.extend(samples.iter().copied());
+        let over = buf.len().saturating_sub(SPEAKER_MAX);
+        buf.drain(..over);
+    }
+
+    /// Fills `out`, with silence once there's nothing left.
+    pub fn pull(&self, out: &mut [f32]) {
+        let mut buf = self.buf.lock().unwrap_or_else(|p| p.into_inner());
+        for s in out.iter_mut() {
+            *s = buf.pop_front().unwrap_or(0.0);
+        }
+    }
+
+    /// Samples waiting to be played.
+    pub fn buffered(&self) -> usize {
+        self.buf.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+}
+
+/// No microphone and no speakers: sends silence and plays nothing. For a
+/// device without audio, and for tests that don't listen.
+pub struct NullAudio;
+
+impl AudioDevice for NullAudio {
+    fn open(&self) -> Result<AudioPorts, String> {
+        let (_tx, mic) = tokio::sync::mpsc::channel(1);
+        Ok(AudioPorts { mic, speaker: Default::default(), guard: Box::new(_tx) })
+    }
+}
+
+/// Echo cancellation, noise suppression and level control, for 10 ms
+/// frames of 48 kHz mono.
+pub struct EchoCanceller {
+    apm: sonora::AudioProcessing,
+}
+
+impl Default for EchoCanceller {
+    fn default() -> Self {
+        use sonora::config::{EchoCanceller as Aec, GainController2, HighPassFilter, NoiseSuppression};
+        let config = sonora::Config {
+            echo_canceller: Some(Aec::default()),
+            noise_suppression: Some(NoiseSuppression::default()),
+            gain_controller2: Some(GainController2::default()),
+            high_pass_filter: Some(HighPassFilter::default()),
+            ..Default::default()
+        };
+        let stream = sonora::StreamConfig::new(SAMPLE_RATE, 1);
+        let apm = sonora::AudioProcessing::builder().config(config).capture_config(stream).render_config(stream).build();
+        Self { apm }
+    }
+}
+
+impl EchoCanceller {
+    /// 10 ms from the microphone, cleaned up in place.
+    pub fn capture(&mut self, frame: &mut [f32]) {
+        debug_assert_eq!(frame.len(), FRAME_10MS);
+        let src = frame.to_vec();
+        if self.apm.process_capture_f32(&[&src], &mut [frame]).is_err() {
+            frame.copy_from_slice(&src);
+        }
+    }
+
+    /// 10 ms about to be played, so it can be recognised in the microphone.
+    pub fn render(&mut self, frame: &[f32]) {
+        debug_assert_eq!(frame.len(), FRAME_10MS);
+        let mut out = vec![0.0; frame.len()];
+        let _ = self.apm.process_render_f32(&[frame], &mut [&mut out]);
+    }
+}
+
+/// 20 ms of 48 kHz mono in, an Opus packet out.
+pub struct VoiceEncoder {
+    enc: opus::Encoder,
+}
+
+impl VoiceEncoder {
+    pub fn new() -> Result<Self, String> {
+        let mut enc =
+            opus::Encoder::new(SAMPLE_RATE, opus::Channels::Mono, opus::Application::Voip).map_err(|e| e.to_string())?;
+        // Clear voice for little data; ready for a few lost packets.
+        let _ = enc.set_bitrate(opus::Bitrate::Bits(32_000));
+        let _ = enc.set_inband_fec(true);
+        let _ = enc.set_packet_loss_perc(10);
+        Ok(Self { enc })
+    }
+
+    pub fn encode(&mut self, frame: &[f32]) -> Option<Vec<u8>> {
+        debug_assert_eq!(frame.len(), FRAME_SAMPLES);
+        let mut out = vec![0u8; MAX_PAYLOAD];
+        let n = self.enc.encode_float(frame, &mut out).ok()?;
+        out.truncate(n);
+        Some(out)
+    }
+}
+
+/// Opus packets in, 20 ms of 48 kHz mono out.
+pub struct VoiceDecoder {
+    dec: opus::Decoder,
+}
+
+impl VoiceDecoder {
+    pub fn new() -> Result<Self, String> {
+        Ok(Self { dec: opus::Decoder::new(SAMPLE_RATE, opus::Channels::Mono).map_err(|e| e.to_string())? })
+    }
+
+    /// One packet, or `None` to fill in for one that was lost.
+    pub fn decode(&mut self, packet: Option<&[u8]>) -> Vec<f32> {
+        let mut out = vec![0.0f32; FRAME_SAMPLES];
+        let n = self.dec.decode_float(packet.unwrap_or(&[]), &mut out, false).unwrap_or(0);
+        out.truncate(n.min(FRAME_SAMPLES));
+        out.resize(FRAME_SAMPLES, 0.0);
+        out
+    }
+}
+
+/// What to play next, from a [`JitterBuffer`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    /// The next packet.
+    Packet(Vec<u8>),
+    /// It was lost or is late: fill in for it.
+    Lost,
+    /// Nothing to play yet; play nothing.
+    Wait,
+}
+
+/// Packets back in order, with a little audio held in hand.
+pub struct JitterBuffer {
+    packets: BTreeMap<u32, Vec<u8>>,
+    /// The packet to play next, once playing.
+    next: Option<u32>,
+    /// Packets to hold before starting, and again after running dry.
+    target: usize,
+    /// Packets lost in a row.
+    lost: u32,
+}
+
+impl Default for JitterBuffer {
+    fn default() -> Self {
+        Self::new(3)
+    }
+}
+
+impl JitterBuffer {
+    /// Lost in a row before starting over, holding `target` packets again.
+    const GIVE_UP: u32 = 5;
+    /// Held at most, as a multiple of `target`, before skipping ahead.
+    const TOO_DEEP: usize = 4;
+
+    pub fn new(target: usize) -> Self {
+        Self { packets: BTreeMap::new(), next: None, target: target.max(1), lost: 0 }
+    }
+
+    pub fn push(&mut self, seq: u32, packet: Vec<u8>) {
+        if self.next.is_some_and(|n| seq < n) {
+            return; // Too late: already played past it.
+        }
+        self.packets.insert(seq, packet);
+        if self.packets.len() > self.target * Self::TOO_DEEP * 4 {
+            self.packets.pop_first();
+        }
+    }
+
+    pub fn pop(&mut self) -> Next {
+        let next = match self.next {
+            Some(n) => n,
+            None => {
+                if self.packets.len() < self.target {
+                    return Next::Wait;
+                }
+                *self.packets.keys().next().expect("not empty")
+            }
+        };
+        // Falling behind (say after the network stalled): skip ahead rather
+        // than keep the delay.
+        let next = if self.packets.len() > self.target * Self::TOO_DEEP {
+            while self.packets.len() > self.target {
+                self.packets.pop_first();
+            }
+            *self.packets.keys().next().expect("not empty")
+        } else {
+            next
+        };
+        if let Some(p) = self.packets.remove(&next) {
+            self.next = Some(next + 1);
+            self.lost = 0;
+            return Next::Packet(p);
+        }
+        self.lost += 1;
+        if self.lost > Self::GIVE_UP && self.packets.is_empty() {
+            // Ran dry: wait to hold `target` packets again.
+            self.next = None;
+            self.lost = 0;
+            return Next::Wait;
+        }
+        self.next = Some(next + 1);
+        Next::Lost
+    }
+}
+
+/// Linear resampling, one channel. Plenty for a voice.
+pub struct Resampler {
+    /// Input samples per output sample.
+    step: f64,
+    /// Where the next output sample falls, from the last input sample kept.
+    pos: f64,
+    last: f32,
+}
+
+impl Resampler {
+    pub fn new(from_hz: u32, to_hz: u32) -> Self {
+        Self { step: from_hz as f64 / to_hz.max(1) as f64, pos: 1.0, last: 0.0 }
+    }
+
+    pub fn is_passthrough(&self) -> bool {
+        self.step == 1.0
+    }
+
+    pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        if self.is_passthrough() {
+            out.extend_from_slice(input);
+            return;
+        }
+        // Positions are measured with `last` at 0 and `input[i]` at i + 1.
+        let len = input.len() as f64;
+        while self.pos <= len {
+            let i = self.pos.floor() as usize;
+            let frac = (self.pos - i as f64) as f32;
+            let a = if i == 0 { self.last } else { input[i - 1] };
+            let b = if i < input.len() { input[i] } else { a };
+            out.push(a + (b - a) * frac);
+            self.pos += self.step;
+        }
+        self.pos -= len;
+        if let Some(&l) = input.last() {
+            self.last = l;
+        }
+    }
+}
+
+/// Turns a microphone's samples, at its own rate and channels, into the 10
+/// ms frames of 48 kHz mono a call takes.
+pub struct MicChunker {
+    channels: usize,
+    resampler: Resampler,
+    mono: Vec<f32>,
+    pending: Vec<f32>,
+}
+
+impl MicChunker {
+    pub fn new(rate: u32, channels: u16) -> Self {
+        Self { channels: channels.max(1) as usize, resampler: Resampler::new(rate, SAMPLE_RATE), mono: Vec::new(), pending: Vec::new() }
+    }
+
+    /// Interleaved samples in; whole 10 ms frames out through `emit`.
+    pub fn push(&mut self, interleaved: &[f32], mut emit: impl FnMut(Vec<f32>)) {
+        self.mono.clear();
+        self.mono.extend(interleaved.chunks(self.channels).map(|c| c.iter().sum::<f32>() / c.len() as f32));
+        self.resampler.process(&self.mono, &mut self.pending);
+        while self.pending.len() >= FRAME_10MS {
+            emit(self.pending.drain(..FRAME_10MS).collect());
+        }
+    }
+}
+
+/// Feeds speakers at their own rate and channels from a [`Speaker`].
+pub struct SpeakerFeed {
+    channels: usize,
+    rate: u32,
+    resampler: Resampler,
+    ready: VecDeque<f32>,
+    scratch: Vec<f32>,
+}
+
+impl SpeakerFeed {
+    pub fn new(rate: u32, channels: u16) -> Self {
+        Self {
+            channels: channels.max(1) as usize,
+            rate,
+            resampler: Resampler::new(SAMPLE_RATE, rate),
+            ready: VecDeque::new(),
+            scratch: Vec::new(),
+        }
+    }
+
+    /// Fills interleaved `out`, the same sample on every channel.
+    pub fn fill(&mut self, speaker: &Speaker, out: &mut [f32]) {
+        let frames = out.len() / self.channels;
+        while self.ready.len() < frames {
+            // Pull about what's missing, at 48 kHz, plus a little.
+            let want = ((frames - self.ready.len()) as u64 * SAMPLE_RATE as u64 / self.rate.max(1) as u64) as usize + 2;
+            self.scratch.resize(want, 0.0);
+            speaker.pull(&mut self.scratch);
+            let mut resampled = Vec::with_capacity(frames);
+            self.resampler.process(&self.scratch, &mut resampled);
+            self.ready.extend(resampled);
+        }
+        for frame in out.chunks_mut(self.channels) {
+            let s = self.ready.pop_front().unwrap_or(0.0);
+            frame.fill(s);
+        }
+    }
+}
+
+/// Loudness of some audio (root mean square), 0 for silence.
+pub fn rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tone(n: usize, offset: usize) -> Vec<f32> {
+        (0..n).map(|i| 0.4 * (2.0 * std::f32::consts::PI * 440.0 * (i + offset) as f32 / SAMPLE_RATE as f32).sin()).collect()
+    }
+
+    #[test]
+    fn opus_round_trips_a_voice_sized_tone() {
+        let mut enc = VoiceEncoder::new().unwrap();
+        let mut dec = VoiceDecoder::new().unwrap();
+        let mut heard = Vec::new();
+        for f in 0..20 {
+            let packet = enc.encode(&tone(FRAME_SAMPLES, f * FRAME_SAMPLES)).unwrap();
+            assert!(packet.len() < 200, "a packet is small: {}", packet.len());
+            heard.extend(dec.decode(Some(&packet)));
+        }
+        // Past the codec's start-up, it sounds like the tone.
+        assert!(rms(&heard[FRAME_SAMPLES * 5..]) > 0.2);
+        // A lost packet is filled in rather than left silent.
+        assert_eq!(dec.decode(None).len(), FRAME_SAMPLES);
+    }
+
+    #[test]
+    fn jitter_buffer_reorders_and_fills_gaps() {
+        let mut jb = JitterBuffer::new(3);
+        jb.push(1, vec![1]);
+        assert_eq!(jb.pop(), Next::Wait, "holds a few before starting");
+        jb.push(0, vec![0]);
+        jb.push(3, vec![3]);
+        assert_eq!(jb.pop(), Next::Packet(vec![0]));
+        assert_eq!(jb.pop(), Next::Packet(vec![1]));
+        assert_eq!(jb.pop(), Next::Lost, "2 never came");
+        jb.push(2, vec![2]);
+        assert_eq!(jb.pop(), Next::Packet(vec![3]), "2 came too late");
+        for _ in 0..JitterBuffer::GIVE_UP {
+            assert_eq!(jb.pop(), Next::Lost);
+        }
+        assert_eq!(jb.pop(), Next::Wait, "ran dry: waits to fill again");
+    }
+
+    #[test]
+    fn jitter_buffer_skips_ahead_when_far_behind() {
+        let mut jb = JitterBuffer::new(2);
+        for s in 0..20 {
+            jb.push(s, vec![s as u8]);
+        }
+        assert_eq!(jb.pop(), Next::Packet(vec![18]));
+        assert_eq!(jb.pop(), Next::Packet(vec![19]));
+    }
+
+    #[test]
+    fn resampler_keeps_the_length_and_shape() {
+        let input = tone(44_100 / 10, 0);
+        let mut r = Resampler::new(44_100, 48_000);
+        let mut out = Vec::new();
+        for chunk in input.chunks(441) {
+            r.process(chunk, &mut out);
+        }
+        assert!((out.len() as i64 - 4800).abs() <= 2, "{}", out.len());
+        assert!((rms(&out) - rms(&input)).abs() < 0.02);
+    }
+
+    #[test]
+    fn mic_chunker_makes_10ms_mono_frames() {
+        let mut c = MicChunker::new(48_000, 2);
+        let mut frames = Vec::new();
+        let stereo: Vec<f32> = tone(1000, 0).into_iter().flat_map(|s| [s, s]).collect();
+        c.push(&stereo, |f| frames.push(f));
+        assert_eq!(frames.len(), 2);
+        assert!(frames.iter().all(|f| f.len() == FRAME_10MS));
+    }
+
+    #[test]
+    fn speaker_feed_fills_every_channel_and_pads_with_silence() {
+        let speaker = Speaker::default();
+        speaker.push(&[0.5; 10]);
+        let mut feed = SpeakerFeed::new(48_000, 2);
+        let mut out = vec![1.0; 40];
+        feed.fill(&speaker, &mut out);
+        assert_eq!(&out[..20], &[0.5; 20]);
+        assert_eq!(&out[20..], &[0.0; 20]);
+    }
+
+    #[test]
+    fn speaker_drops_the_oldest_past_its_limit() {
+        let speaker = Speaker::default();
+        speaker.push(&vec![0.1; SPEAKER_MAX + 100]);
+        assert_eq!(speaker.buffered(), SPEAKER_MAX);
+    }
+
+    #[test]
+    fn echo_canceller_takes_frames() {
+        let mut aec = EchoCanceller::default();
+        let far = tone(FRAME_10MS, 0);
+        let mut near = far.clone();
+        aec.render(&far);
+        aec.capture(&mut near);
+        assert_eq!(near.len(), FRAME_10MS);
+    }
+}
