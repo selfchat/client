@@ -30,8 +30,15 @@ test("a group of three, with permissions", async ({}, info) => {
   await expect(message(bob, "Count me in")).toBeVisible();
   await expect(message(alice, "Count me in")).toBeVisible();
 
+  // Details start closed. Open them to see who may rename the group.
+  for (const d of [alice, bob, carol]) {
+    await d.page.getByRole("button", { name: "Show details" }).click();
+  }
+
   // Only the owner may rename the group, until she lets Bob.
+  // The permissions button shows when its row is under the pointer.
   await expect(bob.page.getByRole("button", { name: "Rename group" })).toHaveCount(0);
+  await alice.page.locator("div.group").filter({ hasText: "Bob" }).first().hover();
   await alice.page.getByRole("button", { name: "What Bob may do" }).click();
   await alice.page.getByRole("switch", { name: "Rename the group and pin messages" }).click();
   await expect(bob.page.getByRole("button", { name: "Rename group" })).toBeVisible();
