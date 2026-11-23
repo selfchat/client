@@ -22,7 +22,7 @@ function applyTheme(theme: Theme) {
 }
 
 function Root() {
-  const theme = useAppState().data?.settings.theme ?? "graphite";
+  const theme = useAppState().data?.settings.theme ?? "system";
   useEffect(() => applyTheme(theme), [theme]);
 
   // Tauri gives the webview its own context menu; keep the app's text only.

@@ -7,10 +7,11 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "lucide-react";
+import { Ban, EyeOff, Eye, MessageCircle, Music, ShieldCheck, UserMinus, UserPlus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown } from "@selfchat/ui";
 import { api, errorMessage, type Contact } from "../core/api";
+import { useUi } from "../core/ui-store";
 import { qk } from "../core/queries";
 
 export interface MenuItem {
@@ -23,11 +24,13 @@ export interface MenuItem {
 /** Friend, unfriend, block and unblock, with the lists kept fresh. */
 export function usePeopleActions() {
   const qc = useQueryClient();
+  const openDialog = useUi((s) => s.open);
   const navigate = useNavigate();
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qk.contacts });
     void qc.invalidateQueries({ queryKey: qk.chats });
     void qc.invalidateQueries({ queryKey: ["blocked"] });
+    void qc.invalidateQueries({ queryKey: ["ignored"] });
   };
   const run = async (f: () => Promise<unknown>) => {
     try {
@@ -40,6 +43,7 @@ export function usePeopleActions() {
   };
   return {
     message: (chatId: string) => void navigate({ to: "/direct/$chatId", params: { chatId } }),
+    chatSound: (chatId: string) => openDialog("chatSound", chatId),
     befriend: (c: Contact) =>
       run(async () => {
         const chat = await api.befriend(c.identityId);
@@ -51,12 +55,31 @@ export function usePeopleActions() {
       confirm(`Block ${c.name}? They won't be able to message you or see your status, and they won't be told.`) &&
       run(() => api.block(c.identityId)),
     unblock: (c: Contact) => run(() => api.unblock(c.identityId)),
+    ignore: (c: Contact, on: boolean) => run(() => api.ignorePerson(c.identityId, on)),
     approve: (c: Contact) => run(() => api.approveRequest(c.identityId)),
     decline: (c: Contact) =>
       run(async () => {
         await api.declineRequest(c.identityId);
         void navigate({ to: "/direct" });
       }),
+    acceptInvite: (chatId: string) =>
+      run(async () => {
+        await api.acceptInvite(chatId);
+        void navigate({ to: "/direct/$chatId", params: { chatId } });
+      }),
+    declineInvite: (chatId: string) =>
+      run(async () => {
+        await api.declineInvite(chatId, false);
+        void navigate({ to: "/direct" });
+      }),
+    blockInviter: (chatId: string, inviter: Contact) =>
+      confirm(`Block ${inviter.name} and leave the group? They won't be able to message you or add you to groups, and they won't be told.`) &&
+      run(async () => {
+        await api.declineInvite(chatId, true);
+        void navigate({ to: "/direct" });
+      }),
+    declineAll: (count: number) =>
+      confirm(`Decline all ${count} requests? Nobody is told.`) && run(() => api.declineAllRequests()),
   };
 }
 
@@ -68,8 +91,15 @@ export function personItems(
 ): MenuItem[] {
   const items: MenuItem[] = [];
   if (chatId && !c.blocked) items.push({ label: "Message", icon: <MessageCircle />, run: () => actions.message(chatId) });
+  if (chatId && !c.blocked) items.push({ label: "Notification sound…", icon: <Music />, run: () => actions.chatSound(chatId) });
   if (!c.friend && !c.blocked) items.push({ label: "Add friend", icon: <UserPlus />, run: () => void actions.befriend(c) });
   if (c.friend) items.push({ label: "Remove friend", icon: <UserMinus />, run: () => void actions.removeFriend(c), danger: true });
+  if (!c.blocked)
+    items.push(
+      c.ignored
+        ? { label: "Stop ignoring", icon: <Eye />, run: () => void actions.ignore(c, false) }
+        : { label: "Ignore", icon: <EyeOff />, run: () => void actions.ignore(c, true) },
+    );
   items.push(
     c.blocked
       ? { label: "Unblock", icon: <ShieldCheck />, run: () => void actions.unblock(c) }

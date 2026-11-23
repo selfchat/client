@@ -1,0 +1,90 @@
+/**
+ * Removing selfchat from this device: for a forgotten app lock PIN, or a
+ * computer you're giving away. It deletes this device's copy only; your
+ * other devices and your recovery words keep the account. Offered in
+ * Settings › Your devices and on the lock screen, where it's safe: it
+ * gives nothing away, it only removes.
+ */
+import { useState } from "react";
+import { AlertTriangle } from "lucide-react";
+import { Button, Checkbox, Dialog } from "@selfchat/ui";
+import { api, errorMessage } from "../core/api";
+import { useAppState, useDevices } from "../core/queries";
+
+export function RemoveDeviceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog
+      open={open}
+      onClose={() => !busy && onClose()}
+      title="Remove selfchat from this device"
+      description="Deletes your account's chats, files and settings on this device only."
+    >
+      <RemoveDeviceForm onCancel={onClose} onBusy={setBusy} />
+    </Dialog>
+  );
+}
+
+/** What removing means, the confirmation and the button. */
+export function RemoveDeviceForm({ onCancel, onBusy }: { onCancel: () => void; onBusy?: (busy: boolean) => void }) {
+  const profile = useAppState().data?.profile;
+  const others = (useDevices().data ?? []).filter((d) => !d.thisDevice).length;
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // With no other device and no saved words, this ends the account for good.
+  const risky = others === 0 && !profile?.recoverySaved;
+
+  const remove = async () => {
+    setBusy(true);
+    onBusy?.(true);
+    setError(null);
+    try {
+      await api.removeFromThisDevice();
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+      onBusy?.(false);
+    }
+  };
+
+  return (
+    <div className="text-left">
+      <ul className="mt-1 flex list-disc flex-col gap-1.5 pl-5 text-[13.5px] text-muted">
+        <li>
+          {others > 0
+            ? `Your ${others === 1 ? "other device keeps" : `${others} other devices keep`} everything and takes this one off your account.`
+            : "This is your only device. Your recovery words bring your account back."}
+        </li>
+        <li>To use selfchat here again, sign in with your phone or another computer, or with your recovery words.</li>
+        <li>Your app lock PIN goes too.</li>
+      </ul>
+      {risky && (
+        <div className="mt-4 flex gap-2.5 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-3 text-[13px] text-fg">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" />
+          <span>
+            This is your only device, and your recovery words aren't marked as saved. If you don't have them, your account and
+            chats are gone for good.
+          </span>
+        </div>
+      )}
+      <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-[13.5px]">
+        <Checkbox checked={sure} onCheckedChange={(v) => setSure(v === true)} className="mt-0.5" />
+        <span>I have my recovery words or another device with selfchat.</span>
+      </label>
+      {error && (
+        <p role="alert" className="mt-3 text-[13px] text-danger">
+          {error}
+        </p>
+      )}
+      <div className="mt-5 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button variant="danger" onClick={() => void remove()} disabled={!sure || busy}>
+          {busy ? "Removing…" : "Remove from this device"}
+        </Button>
+      </div>
+    </div>
+  );
+}

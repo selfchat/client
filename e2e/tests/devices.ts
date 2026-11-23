@@ -116,11 +116,13 @@ export async function stopAll(info: TestInfo) {
 /** Makes an account through the welcome screens, skipping the recovery words. */
 export async function createAccount(d: Device) {
   const { page } = d;
-  await page.getByRole("button", { name: /Get started/ }).click();
+  await page.getByRole("button", { name: /Create an account/ }).click();
   await page.getByPlaceholder("e.g. Alice").fill(d.name);
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("button", { name: "Remind me later" }).click();
-  await expect(page.getByRole("heading", { name: "Direct messages", exact: true })).toBeVisible();
+  // Protect your account: skipped in tests.
+  await page.getByRole("button", { name: "Do this later" }).click();
+  // The Friends page opens first.
+  await expect(page.getByRole("heading", { name: "Friends", exact: true })).toBeVisible();
   // A new account opens "Add a friend" by itself; tests open it when they need it.
   await expect(page.getByRole("heading", { name: "Add a friend", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -139,9 +141,10 @@ async function friendLink(d: Device): Promise<string> {
 /** `a` adds `b` with b's link, through the Add a friend dialog. */
 export async function addFriend(a: Device, b: Device) {
   const link = await friendLink(b);
-  await a.page.getByRole("button", { name: "Start something new" }).click();
-  await a.page.getByRole("menuitem", { name: /Add a friend/ }).click();
-  await a.page.getByPlaceholder("123 456, or paste a link").fill(link);
+  // Add friend lives on the Friends page.
+  await a.page.getByRole("button", { name: /^Friends/ }).first().click();
+  await a.page.getByRole("button", { name: "Add friend" }).first().click();
+  await a.page.getByPlaceholder("7KQ2-M9XD, or paste a link").fill(link);
   await a.page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(a.page.getByPlaceholder(`Message ${b.name}`)).toBeVisible();
 }

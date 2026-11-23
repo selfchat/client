@@ -1,4 +1,6 @@
+import { motion } from "motion/react";
 import { cn } from "./cn";
+import { spring } from "./motion";
 
 export function Switch({
   checked,
@@ -28,11 +30,11 @@ export function Switch({
         className,
       )}
     >
-      <span
-        className={cn(
-          "block size-[18px] rounded-full shadow transition-transform",
-          checked ? "translate-x-[18px] bg-on-volt" : "translate-x-[2px] bg-muted",
-        )}
+      <motion.span
+        initial={false}
+        animate={{ x: checked ? 18 : 2 }}
+        transition={spring.snappy}
+        className={cn("block size-[18px] rounded-full shadow", checked ? "bg-on-volt" : "bg-muted")}
       />
     </button>
   );

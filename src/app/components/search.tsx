@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Paperclip, Search, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Spinner, cn, collapse } from "@selfchat/ui";
+import { Avatar, Spinner, cn, collapse, Select } from "@selfchat/ui";
 import { api, type ChatSummary, type Message } from "../core/api";
 import { useProfile } from "../core/queries";
 import { useUi } from "../core/ui-store";
@@ -71,19 +71,13 @@ export function ChatSearch({ chat, onClose }: { chat: ChatSummary; onClose: () =
           className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-fg outline-none placeholder:text-faint"
         />
         {chat.kind === "group" && (
-          <select
-            aria-label="From"
+          <Select
+            size="sm"
+            label="From"
             value={from}
-            onChange={(e) => setFrom(e.target.value)}
-            className="h-7 rounded-lg border border-line bg-surface px-1.5 text-[12.5px] text-fg outline-none"
-          >
-            <option value="">From anyone</option>
-            {people.map((p) => (
-              <option key={p.identityId} value={p.identityId}>
-                From {p.name}
-              </option>
-            ))}
-          </select>
+            onChange={setFrom}
+            options={[{ value: "", label: "From anyone" }, ...people.map((p) => ({ value: p.identityId, label: `From ${p.name}` }))]}
+          />
         )}
         <button
           type="button"

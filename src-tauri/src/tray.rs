@@ -198,7 +198,21 @@ fn keep_running<R: Runtime>(app: &AppHandle<R>) -> bool {
 
 /// Shows the window on start, unless selfchat started with the computer and
 /// "Start minimised" is on: then it waits in the tray.
+/// A file that says "you restarted to update: open the window". An update
+/// restarts selfchat with the arguments it had, so one that started with
+/// the computer (and hid in the tray) would come back hidden too.
+pub const SHOW_AFTER_UPDATE: &str = "show-after-update";
+
 pub fn first_show<R: Runtime>(window: &WebviewWindow<R>) {
+    // You asked for the update and restart: always open the window.
+    if let Ok(dir) = window.app_handle().path().app_data_dir() {
+        let marker = dir.join(SHOW_AFTER_UPDATE);
+        if marker.exists() {
+            let _ = std::fs::remove_file(marker);
+            let _ = window.show();
+            return;
+        }
+    }
     // Only decides whether the window opens; nothing about access.
     // nosemgrep: rust.lang.security.args.args
     let by_itself = std::env::args().any(|a| a == AUTOSTART_ARG);

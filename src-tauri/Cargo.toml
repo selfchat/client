@@ -27,7 +27,7 @@ tauri-build = { version = "2", features = [] }
 selfchat-core = { workspace = true, features = ["specta"] }
 selfchat-proto.workspace = true
 # The built-in mailbox: the same node as selfchat-server, in-process.
-selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.15.0", default-features = false, features = ["iroh"] }
+selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.16.0", default-features = false, features = ["iroh"] }
 serde.workspace = true
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
@@ -43,7 +43,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
@@ -52,3 +52,6 @@ specta-typescript = "=0.0.9"
 [target.'cfg(windows)'.dependencies]
 # Telling whether the computer is locked or going to sleep, for Away.
 windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
+# Windows Hello for the app lock.
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+windows-future = "0.3"

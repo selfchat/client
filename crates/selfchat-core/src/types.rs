@@ -21,6 +21,10 @@ pub struct Profile {
     /// Your custom status ("On holiday until Monday"), until it ends.
     #[serde(default)]
     pub status: Option<crate::CustomStatus>,
+    /// Your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a
+    /// picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
+    #[serde(default)]
+    pub banner: Option<String>,
 }
 
 /// A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
@@ -88,6 +92,8 @@ pub struct Contact {
     pub about: Option<String>,
     /// Their custom status, while it lasts.
     pub status: Option<crate::CustomStatus>,
+    /// Their profile banner, as on [`Profile::banner`].
+    pub banner: Option<String>,
     /// Compare with the friend in person to check the keys are real.
     pub safety_code: String,
     /// Their status, as far as this device has heard.
@@ -97,6 +103,8 @@ pub struct Contact {
     pub friend: bool,
     /// You blocked them.
     pub blocked: bool,
+    /// You ignored them: their messages fold away and don't notify.
+    pub ignored: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -134,12 +142,18 @@ pub struct ChatSummary {
     /// A direct chat someone who isn't your friend started: a friend request,
     /// waiting for you to approve or decline it.
     pub request: bool,
+    /// A group someone who isn't your friend added you to: who that was,
+    /// until you accept or decline. Nothing from it shows until you accept.
+    pub invited_by: Option<String>,
     /// You closed it and nothing new has come since: off the chat list, but
     /// it opens again from your friends or the switcher.
     pub closed: bool,
     /// Muted until then (ms): no notification or chime, except when you're
     /// @-mentioned. [`MUTED_FOREVER`] until you unmute it.
     pub muted_until: Option<i64>,
+    /// Its own notification sound (a sound's name in the app), or the
+    /// default. Follows you to your other devices.
+    pub sound: Option<String>,
 }
 
 /// `muted_until` for "until I unmute it" (the year 9999, still exact in JavaScript).
@@ -441,6 +455,15 @@ pub struct Settings {
     pub sound_sent: bool,
     /// Volume for the app's sounds, 0 to 100.
     pub sound_volume: u8,
+    /// Sounds turned off by name, beyond the two switches above (e.g.
+    /// `"mention"`, `"callEnded"`). On this device.
+    pub sounds_off: Vec<String>,
+    /// Which ringing pattern plays for a call.
+    pub ringtone: String,
+    /// Volume for ringing, 0 to 100, apart from the other sounds.
+    pub ring_volume: u8,
+    /// A call still rings on Do not disturb.
+    pub ring_on_dnd: bool,
     /// Back up to your mailbox servers every day.
     pub auto_backup: bool,
     /// Closing the window keeps selfchat running in the tray, so messages
@@ -455,6 +478,64 @@ pub struct Settings {
     pub away_after_min: u32,
     /// Holding messages for friends on your mailboxes.
     pub hold: HoldSettings,
+    /// Who can reach you without being your friend. Follows you to all
+    /// your devices.
+    pub privacy: PrivacySettings,
+}
+
+/// Who can reach you without being your friend.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct PrivacySettings {
+    /// Who can send you a friend request, by your link, your code or from
+    /// a group.
+    pub friend_requests: RequestsFrom,
+    /// Someone who isn't your friend can write to you straight away; off,
+    /// their first messages wait as a friend request.
+    pub messages_from_anyone: bool,
+    /// Someone who isn't your friend can invite you to a group (you still
+    /// join or decline); off, only friends can.
+    pub invites_from_anyone: bool,
+    /// People in your groups see your picture, About me and status too;
+    /// off, only friends do (others see your name and colour).
+    pub profile_to_groups: bool,
+    /// Show the pictures of people who aren't your friends; off, their
+    /// initials.
+    pub pictures_from_anyone: bool,
+    /// Show the first message of a friend request in the list; off, only
+    /// the name until you open it.
+    pub request_previews: bool,
+    /// "Slow down bots": a stranger's first request must carry a proof of
+    /// work for you. Off until most apps send one.
+    pub require_first_contact_work: bool,
+}
+
+impl Default for PrivacySettings {
+    fn default() -> Self {
+        Self {
+            friend_requests: RequestsFrom::Everyone,
+            messages_from_anyone: false,
+            invites_from_anyone: true,
+            profile_to_groups: true,
+            pictures_from_anyone: true,
+            request_previews: true,
+            require_first_contact_work: false,
+        }
+    }
+}
+
+/// Who can send you a friend request.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum RequestsFrom {
+    /// Anyone with your link or code, and people in your groups.
+    Everyone,
+    /// Only people you're in a group with.
+    GroupMembers,
+    /// Nobody: only you can add friends.
+    Nobody,
 }
 
 /// "Hold messages for my friends" and its details. Limits left unset are
@@ -537,7 +618,8 @@ pub enum Presence {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: Theme::Graphite,
+            // Light or dark with the computer, until you pick one.
+            theme: Theme::System,
             builtin_mailbox: false,
             stay_awake: true,
             auto_download_mb: 50,
@@ -547,12 +629,18 @@ impl Default for Settings {
             sound_messages: true,
             sound_sent: false,
             sound_volume: 100,
+            // The quiet note in the chat you're reading is off until you want it.
+            sounds_off: vec!["reading".into()],
+            ringtone: "chime".into(),
+            ring_volume: 100,
+            ring_on_dnd: false,
             auto_backup: true,
             close_to_tray: true,
             start_minimized: true,
             tray_hint_shown: false,
             away_after_min: 10,
             hold: HoldSettings::default(),
+            privacy: PrivacySettings::default(),
         }
     }
 }
@@ -598,6 +686,9 @@ pub enum CoreEvent {
     Incoming { chat_id: String, chat_title: String, author: String, body: String, mentions_me: bool, muted: bool },
     /// Your profile changed on another of your devices.
     Profile,
+    /// One of your messages couldn't be sent.
+    #[serde(rename_all = "camelCase")]
+    SendFailed { chat_id: String },
     /// Someone started or stopped typing in a chat.
     #[serde(rename_all = "camelCase")]
     Typing { chat_id: String },
@@ -623,6 +714,32 @@ pub struct NetworkStatus {
     /// connect directly.
     #[serde(default)]
     pub tailscale: bool,
+    /// Changes when this device's network addresses change (another Wi-Fi,
+    /// a VPN, another place), for the app lock. Empty until known. Not the
+    /// addresses themselves.
+    #[serde(default)]
+    pub network_id: String,
+}
+
+/// A page of GIFs from GIF search; ask for page `next` for more.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GifPage {
+    pub gifs: Vec<GifInfo>,
+    pub next: Option<u32>,
+}
+
+/// A GIF found by GIF search. Sizes in pixels.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GifInfo {
+    pub id: String,
+    /// What it shows, for screen readers and the file name.
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// One of your mailbox servers.

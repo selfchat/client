@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Smile } from "lucide-react";
-import { Button, Dialog, Input, cn } from "@selfchat/ui";
+import { Button, Dialog, Input, cn, Select } from "@selfchat/ui";
 import { api, errorMessage, type CustomStatus } from "../core/api";
 import { qk } from "../core/queries";
 import { EmojiButton } from "./emoji-button";
@@ -92,20 +92,10 @@ export function CustomStatusEditor({ current, onDone }: { current: CustomStatus 
           onChange={(e) => setText(e.target.value)}
         />
       </div>
-      <label className="flex items-center justify-between gap-3 text-[13px] text-muted">
+      <div className="flex items-center justify-between gap-3 text-[13px] text-muted">
         Clear after
-        <select
-          className="h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none"
-          value={end}
-          onChange={(e) => setEnd(Number(e.target.value))}
-        >
-          {ENDS.map((o, i) => (
-            <option key={o.label} value={i}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </label>
+        <Select label="Clear after" value={end} onChange={setEnd} options={ENDS.map((o, i) => ({ value: i, label: o.label }))} />
+      </div>
       {set.error && <p className="text-[13px] text-danger">{errorMessage(set.error)}</p>}
       <div className="flex justify-end gap-2">
         {current && (

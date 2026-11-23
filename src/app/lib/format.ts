@@ -39,3 +39,11 @@ export function dayLabel(ms: number) {
 export function isSameDay(a: number, b: number) {
   return sameDay(new Date(a), new Date(b));
 }
+
+/** What the waiting list is called: friend requests, group invites, or both. */
+export function requestsLabel(requests: number, invites: number) {
+  const n = requests + invites;
+  if (invites === 0) return `${n} friend request${n === 1 ? "" : "s"}`;
+  if (requests === 0) return `${n} group invite${n === 1 ? "" : "s"}`;
+  return `${n} requests`;
+}

@@ -79,6 +79,18 @@ async friendLink() : Promise<Result<FriendLinks, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * "Reset my link": older links and QR codes stop working for new friend
+ * requests. Returns the new links.
+ */
+async resetFriendLink() : Promise<Result<FriendLinks, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reset_friend_link") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async addFriend(link: string) : Promise<Result<ChatSummary, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("add_friend", { link }) };
@@ -554,6 +566,85 @@ async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> 
 }
 },
 /**
+ * Before restarting to update: open the window when the new version
+ * starts, even if this one started hidden with the computer.
+ */
+async showAfterUpdate() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("show_after_update") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets or removes your profile banner (a colour, a gradient or a picture).
+ */
+async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_banner", { banner }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The app lock on this device.
+ */
+async appLock() : Promise<Result<AppLock, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("app_lock") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets a PIN and turns the app lock on, or turns it off (`None`).
+ */
+async setAppLockPin(pin: string | null) : Promise<Result<AppLock, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_pin", { pin }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * When the app lock comes on, and whether to offer Windows Hello.
+ */
+async setAppLockOptions(afterMin: number, hello: boolean, onNetworkChange: boolean) : Promise<Result<AppLock, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_options", { afterMin, hello, onNetworkChange }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether a PIN opens the app lock.
+ */
+async checkAppLockPin(pin: string) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_app_lock_pin", { pin }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether Windows Hello can unlock the app on this computer.
+ */
+async helloAvailable() : Promise<boolean> {
+    return await TAURI_INVOKE("hello_available");
+},
+/**
+ * Asks Windows Hello to unlock the app. True when it's you.
+ */
+async helloVerify() : Promise<boolean> {
+    return await TAURI_INVOKE("hello_verify");
+},
+/**
  * Sets your "About me" ("" clears it).
  */
 async setAbout(about: string) : Promise<Result<Profile, CommandError>> {
@@ -668,6 +759,61 @@ async approveRequest(identity: string) : Promise<Result<ChatSummary, CommandErro
 async declineRequest(identity: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("decline_request", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Declines every friend request and group invite waiting.
+ */
+async declineAllRequests() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decline_all_requests") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ignores someone (`on`), or stops ignoring them.
+ */
+async ignorePerson(identity: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ignore_person", { identity, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The people you've ignored.
+ */
+async ignoredPeople() : Promise<Result<Contact[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ignored_people") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Joins a group someone who isn't your friend added you to.
+ */
+async acceptInvite(chatId: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("accept_invite", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Declines a group invite: you leave it quietly. `block` blocks who sent it.
+ */
+async declineInvite(chatId: string, block: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decline_invite", { chatId, block }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -853,6 +999,114 @@ async clearReceivedFiles() : Promise<Result<number, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Deletes these files from this device (files you sent and pinned ones
+ * stay); returns the bytes freed.
+ */
+async removeFiles(attachmentIds: string[]) : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_files", { attachmentIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Gives a chat its own notification sound, or the default (`None`).
+ */
+async setChatSound(chatId: string, sound: string | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_chat_sound", { chatId, sound }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Downloads a video link (an .mp4 or the like) to send as a file, so
+ * friends watch it without contacting the site. Returns its path, or
+ * nothing when the link isn't a video file. Old downloads are cleared.
+ */
+async downloadLinkVideo(url: string) : Promise<Result<string | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_link_video", { url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Removes selfchat from this device: tells your other devices this one is
+ * leaving (waiting up to 10 seconds for that to go), then deletes the
+ * account's data, files, built-in mailbox and key-store entries here, and
+ * restarts at the start screen. Your other devices and recovery words keep
+ * the account.
+ */
+async removeFromThisDevice() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_from_this_device") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether one of your mailbox servers offers GIF search.
+ */
+async gifsAvailable() : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gifs_available") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * GIFs matching `query`, or trending ones when it's empty, through your
+ * mailbox server.
+ */
+async gifSearch(query: string, page: number) : Promise<Result<GifPage, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_search", { query, page }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A GIF from the last searches as a data URL: the small preview, or the
+ * whole GIF to send.
+ */
+async gifData(id: string, preview: boolean) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_data", { id, preview }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How old received files are cleaned up on this device.
+ */
+async fileCleanup() : Promise<Result<FileCleanup, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("file_cleanup") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets the clean-up (0 days for never) and runs it now; returns it after.
+ */
+async setFileCleanup(olderThanDays: number, minBytes: number) : Promise<Result<FileCleanup, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_file_cleanup", { olderThanDays, minBytes }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async backUpNow() : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("back_up_now") };
@@ -906,6 +1160,27 @@ async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
 
 /** user-defined types **/
 
+/**
+ * How the app lock is set on this device.
+ */
+export type AppLock = { 
+/**
+ * A PIN is set: selfchat asks for it when it opens.
+ */
+on: boolean; 
+/**
+ * Also lock after this many minutes away; 0 only when selfchat opens.
+ */
+afterMin: number; 
+/**
+ * Offer Windows Hello (where the system has it) instead of typing the PIN.
+ */
+hello: boolean; 
+/**
+ * Also lock when this device's network changes (another Wi-Fi, a VPN,
+ * another place).
+ */
+onNetworkChange: boolean }
 export type AppState = { profile: Profile | null; settings: Settings }
 /**
  * A file sent with a message.
@@ -961,6 +1236,11 @@ rights: GroupRights;
  */
 request: boolean; 
 /**
+ * A group someone who isn't your friend added you to: who that was,
+ * until you accept or decline. Nothing from it shows until you accept.
+ */
+invitedBy: string | null; 
+/**
  * You closed it and nothing new has come since: off the chat list, but
  * it opens again from your friends or the switcher.
  */
@@ -969,7 +1249,12 @@ closed: boolean;
  * Muted until then (ms): no notification or chime, except when you're
  * @-mentioned. [`MUTED_FOREVER`] until you unmute it.
  */
-mutedUntil: number | null }
+mutedUntil: number | null; 
+/**
+ * Its own notification sound (a sound's name in the app), or the
+ * default. Follows you to your other devices.
+ */
+sound: string | null }
 /**
  * One line on the connection check screen.
  */
@@ -1001,6 +1286,10 @@ about: string | null;
  */
 status: CustomStatus | null; 
 /**
+ * Their profile banner, as on [`Profile::banner`].
+ */
+banner: string | null; 
+/**
  * Compare with the friend in person to check the keys are real.
  */
 safetyCode: string; 
@@ -1015,7 +1304,11 @@ friend: boolean;
 /**
  * You blocked them.
  */
-blocked: boolean }
+blocked: boolean; 
+/**
+ * You ignored them: their messages fold away and don't notify.
+ */
+ignored: boolean }
 /**
  * Pushed to the UI when something changes, so it can refresh.
  */
@@ -1040,6 +1333,10 @@ export type CoreEvent =
  * Your profile changed on another of your devices.
  */
 { kind: "profile" } | 
+/**
+ * One of your messages couldn't be sent.
+ */
+{ kind: "sendFailed"; chatId: string } | 
 /**
  * Someone started or stopped typing in a chat.
  */
@@ -1094,6 +1391,22 @@ export type EmbedInfo = { url: string; title: string | null; description: string
  */
 video: string | null }
 /**
+ * Cleaning up files on this device by itself.
+ */
+export type FileCleanup = { 
+/**
+ * Delete received files older than this many days; 0 never.
+ */
+olderThanDays: number; 
+/**
+ * Only files at least this big (bytes); 0 any size.
+ */
+minBytes: number; 
+/**
+ * When it last ran (ms), and what it freed.
+ */
+lastRun: number; lastFreed: number }
+/**
  * Whose friend code it is: their name, to check, and their link, to add.
  */
 export type FoundFriend = { name: string; link: string; 
@@ -1135,6 +1448,18 @@ short: string;
  * second. For copying and the QR code.
  */
 full: string }
+/**
+ * A GIF found by GIF search. Sizes in pixels.
+ */
+export type GifInfo = { id: string; 
+/**
+ * What it shows, for screen readers and the file name.
+ */
+title: string; width: number; height: number }
+/**
+ * A page of GIFs from GIF search; ask for page `next` for more.
+ */
+export type GifPage = { gifs: GifInfo[]; next: number | null }
 /**
  * What one member of a group may do besides talking.
  */
@@ -1201,7 +1526,12 @@ image: string | null; isImage: boolean;
 /**
  * e.g. `youtube:dQw4w9WgXcQ`.
  */
-video: string | null }
+video: string | null; 
+/**
+ * The link is a video file itself (an .mp4 or the like): the app
+ * downloads it with [`download_video`] and sends it as a file.
+ */
+isVideoFile?: boolean }
 /**
  * One of your mailbox servers.
  */
@@ -1386,7 +1716,13 @@ outbox: number;
  * This device is on a Tailscale network, so your other devices on it
  * connect directly.
  */
-tailscale?: boolean }
+tailscale?: boolean; 
+/**
+ * Changes when this device's network addresses change (another Wi-Fi,
+ * a VPN, another place), for the app lock. Empty until known. Not the
+ * addresses themselves.
+ */
+networkId?: string }
 export type NewAccount = { profile: Profile; words: string[] }
 /**
  * A file to send: a path on this device, or bytes (pasted pictures).
@@ -1413,6 +1749,45 @@ export type Presence = "online" | "away" | "busy" | "offline" |
  * added); becomes Offline once their devices have been tried.
  */
 "checking"
+/**
+ * Who can reach you without being your friend.
+ */
+export type PrivacySettings = { 
+/**
+ * Who can send you a friend request, by your link, your code or from
+ * a group.
+ */
+friendRequests: RequestsFrom; 
+/**
+ * Someone who isn't your friend can write to you straight away; off,
+ * their first messages wait as a friend request.
+ */
+messagesFromAnyone: boolean; 
+/**
+ * Someone who isn't your friend can invite you to a group (you still
+ * join or decline); off, only friends can.
+ */
+invitesFromAnyone: boolean; 
+/**
+ * People in your groups see your picture, About me and status too;
+ * off, only friends do (others see your name and colour).
+ */
+profileToGroups: boolean; 
+/**
+ * Show the pictures of people who aren't your friends; off, their
+ * initials.
+ */
+picturesFromAnyone: boolean; 
+/**
+ * Show the first message of a friend request in the list; off, only
+ * the name until you open it.
+ */
+requestPreviews: boolean; 
+/**
+ * "Slow down bots": a stranger's first request must carry a proof of
+ * work for you. Off until most apps send one.
+ */
+requireFirstContactWork: boolean }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.
@@ -1425,7 +1800,12 @@ about?: string | null;
 /**
  * Your custom status ("On holiday until Monday"), until it ends.
  */
-status?: CustomStatus | null }
+status?: CustomStatus | null; 
+/**
+ * Your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a
+ * picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
+ */
+banner?: string | null }
 /**
  * One emoji's reactions on a message.
  */
@@ -1450,6 +1830,22 @@ authorId: string | null;
  * The start of its text, or a file's name.
  */
 snippet: string }
+/**
+ * Who can send you a friend request.
+ */
+export type RequestsFrom = 
+/**
+ * Anyone with your link or code, and people in your groups.
+ */
+"everyone" | 
+/**
+ * Only people you're in a group with.
+ */
+"groupMembers" | 
+/**
+ * Nobody: only you can add friends.
+ */
+"nobody"
 /**
  * Options for sending a message.
  */
@@ -1493,6 +1889,23 @@ soundSent: boolean;
  */
 soundVolume: number; 
 /**
+ * Sounds turned off by name, beyond the two switches above (e.g.
+ * `"mention"`, `"callEnded"`). On this device.
+ */
+soundsOff: string[]; 
+/**
+ * Which ringing pattern plays for a call.
+ */
+ringtone: string; 
+/**
+ * Volume for ringing, 0 to 100, apart from the other sounds.
+ */
+ringVolume: number; 
+/**
+ * A call still rings on Do not disturb.
+ */
+ringOnDnd: boolean; 
+/**
  * Back up to your mailbox servers every day.
  */
 autoBackup: boolean; 
@@ -1517,7 +1930,12 @@ awayAfterMin: number;
 /**
  * Holding messages for friends on your mailboxes.
  */
-hold: HoldSettings }
+hold: HoldSettings; 
+/**
+ * Who can reach you without being your friend. Follows you to all
+ * your devices.
+ */
+privacy: PrivacySettings }
 /**
  * A file ready to preview and send.
  */

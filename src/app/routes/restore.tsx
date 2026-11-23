@@ -106,7 +106,7 @@ function Restore() {
               selected={source === "mailbox"}
               onSelect={() => setSource("mailbox")}
             />
-            <SourceOption icon={<Server />} title="My community server" detail="Coming with spaces" disabled />
+            <SourceOption icon={<Server />} title="My community server" detail="Coming with communities" disabled />
             <SourceOption
               title="Just my account"
               detail="Start with no history. Friends can still find you."

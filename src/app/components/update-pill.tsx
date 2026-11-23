@@ -1,6 +1,7 @@
 import { Download, RefreshCw } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import { cn } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { cn, pop, spring } from "@selfchat/ui";
 import { useUpdates } from "../core/updates";
 
 /**
@@ -8,10 +9,22 @@ import { useUpdates } from "../core/updates";
  * update", which installs and reopens the app when clicked.
  */
 export function UpdatePill() {
-  const { phase, next, progress, installNow, atLaunch } = useUpdates();
+  const { phase, next, atLaunch } = useUpdates();
+  const show = !atLaunch && ["downloading", "ready", "installing", "error"].includes(phase) && (phase === "error" || !!next);
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      {show && (
+        <motion.span key={phase} {...pop} className="inline-flex">
+          <Pill />
+        </motion.span>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function Pill() {
+  const { phase, next, progress, installNow } = useUpdates();
   const navigate = useNavigate();
-  if (atLaunch) return null;
-  if (!["downloading", "ready", "installing", "error"].includes(phase) || (phase !== "error" && !next)) return null;
 
   const base = "mr-1 inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[12px] transition-colors";
   if (phase === "downloading") {
@@ -64,7 +77,12 @@ export function LaunchUpdateScreen() {
       <RefreshCw className="size-8 animate-spin text-volt-text" />
       <p className="font-display text-lg font-semibold tracking-tight">Updating selfchat to {next}</p>
       <div className="h-1.5 w-56 overflow-hidden rounded-full bg-surface-2">
-        <div className="h-full bg-volt transition-[width]" style={{ width: `${Math.round(progress * 100)}%` }} />
+        <motion.div
+          className="h-full origin-left bg-volt"
+          initial={false}
+          animate={{ scaleX: progress }}
+          transition={spring.smooth}
+        />
       </div>
       <p className="text-[13px] text-faint">{phase === "downloading" ? "Downloading…" : "Installing. selfchat reopens in a moment."}</p>
     </div>

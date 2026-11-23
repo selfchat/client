@@ -5,10 +5,12 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, BellOff, CheckCheck, Eraser, MailOpen, X } from "lucide-react";
+import { Bell, BellOff, Check, CheckCheck, Eraser, MailOpen, Music, Volume2, X } from "lucide-react";
 import { Button, Dialog } from "@selfchat/ui";
 import { api, errorMessage, type ChatSummary } from "../core/api";
-import { qk, useChats, useMarkRead, useMarkUnread } from "../core/queries";
+import { qk, useAppState, useChats, useMarkRead, useMarkUnread } from "../core/queries";
+import { playRaw } from "../core/sounds";
+import { CHAT_SOUNDS, type ChatSound } from "../lib/sound-rules";
 import { useUi } from "../core/ui-store";
 import type { MenuItem } from "./people";
 
@@ -42,6 +44,7 @@ export function useChatItems() {
               .finally(() => void qc.invalidateQueries({ queryKey: qk.chats })),
         }
       : { label: "Mute…", icon: <BellOff />, run: () => open("mute", chat.id) },
+    { label: "Notification sound…", icon: <Music />, run: () => open("chatSound", chat.id) },
     {
       label: "Close chat",
       icon: <X />,
@@ -111,6 +114,75 @@ export function MuteDialog({ open, onClose }: { open: boolean; onClose: () => vo
           </button>
         ))}
       </div>
+      {error && <p className="mt-2 text-[12.5px] text-danger">{error}</p>}
+    </Dialog>
+  );
+}
+
+const SOUND_LABELS: Record<ChatSound, string> = {
+  message: "Chime",
+  bell: "Bell",
+  drop: "Drop",
+  pluck: "Pluck",
+  glass: "Glass",
+};
+
+/** Picks a chat's own sound for new messages, with a preview of each. */
+export function ChatSoundDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const chatId = useUi((s) => s.dialogChatId);
+  const chat = useChats().data?.find((c) => c.id === chatId);
+  const volume = useAppState().data?.settings.soundVolume ?? 100;
+  const qc = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const current = chat?.sound ?? null;
+  const choose = async (sound: ChatSound | null) => {
+    if (!chatId) return;
+    try {
+      await api.setChatSound(chatId, sound);
+      void qc.invalidateQueries({ queryKey: qk.chats });
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+  const options: { value: ChatSound | null; label: string; play: ChatSound }[] = [
+    { value: null, label: "Default", play: "message" },
+    ...CHAT_SOUNDS.filter((s) => s !== "message").map((s) => ({ value: s, label: SOUND_LABELS[s], play: s })),
+  ];
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Notification sound"
+      description="The sound for new messages here, so you know who it is without looking."
+      className="max-w-sm"
+    >
+      <div role="radiogroup" aria-label="Notification sound" className="flex flex-col gap-1">
+        {options.map((o) => {
+          const on = current === o.value;
+          return (
+            <div key={o.label} className="flex items-center gap-1">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => {
+                  playRaw(o.play, volume);
+                  void choose(o.value);
+                }}
+                className="flex flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13.5px] hover:bg-hover"
+              >
+                <span className="flex size-4 items-center justify-center text-volt-text">{on && <Check className="size-4" />}</span>
+                {o.label}
+              </button>
+              <Button size="icon-sm" variant="ghost" aria-label={`Play ${o.label}`} data-tooltip="Play" onClick={() => playRaw(o.play, volume)}>
+                <Volume2 />
+              </Button>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-[12.5px] text-faint">Mute and Do not disturb still keep it quiet. Your other devices use it too.</p>
       {error && <p className="mt-2 text-[12.5px] text-danger">{error}</p>}
     </Dialog>
   );

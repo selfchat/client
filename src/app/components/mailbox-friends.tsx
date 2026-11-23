@@ -7,7 +7,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, ChevronDown, Inbox, Monitor, Server } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Switch, cn, collapse, spring } from "@selfchat/ui";
+import { Avatar, Button, Switch, cn, collapse, spring, Select } from "@selfchat/ui";
 import { api, errorMessage, type Contact, type HoldSettings, type Settings } from "../core/api";
 import { qk, useAppState, useContacts, useMailboxes } from "../core/queries";
 import { formatSize } from "../lib/images";
@@ -34,7 +34,6 @@ function useSetHold() {
   });
 }
 
-const select = "h-8 rounded-lg border border-line bg-surface px-2 text-[13px] text-fg outline-none";
 
 /** Settings › Mailbox: holding messages for friends. `hasMailbox`: the built-in mailbox is on or a server is paired. */
 export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
@@ -86,13 +85,19 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
           {hold.on && details && (
             <motion.div key="details" {...collapse} className="overflow-hidden">
               <div className="flex flex-col gap-3 border-t border-line py-3 text-[13px]">
-                <label className="flex items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-3">
                   Who may leave messages here
-                  <select className={select} value={hold.everyone ? "all" : "chosen"} onChange={(e) => set({ everyone: e.target.value === "all" })}>
-                    <option value="all">All friends</option>
-                    <option value="chosen">Friends I choose</option>
-                  </select>
-                </label>
+                  <Select
+                    size="sm"
+                    label="Who may leave messages here"
+                    value={hold.everyone ? "all" : "chosen"}
+                    onChange={(v) => set({ everyone: v === "all" })}
+                    options={[
+                      { value: "all", label: "All friends" },
+                      { value: "chosen", label: "Friends I choose" },
+                    ]}
+                  />
+                </div>
                 {!hold.everyone && (
                   <div className="flex flex-wrap gap-1.5">
                     {friends.map((f) => {
@@ -115,41 +120,65 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
                     })}
                   </div>
                 )}
-                <label className="flex items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-3">
                   Space for each person
-                  <select className={select} value={hold.perPersonMb ?? 0} onChange={(e) => set({ perPersonMb: Number(e.target.value) || null })}>
-                    <option value={100}>100 MB</option>
-                    <option value={1024}>1 GB</option>
-                    <option value={10240}>10 GB</option>
-                    <option value={0}>Unlimited</option>
-                  </select>
-                </label>
-                <label className="flex items-center justify-between gap-3">
+                  <Select
+                    size="sm"
+                    label="Space for each person"
+                    value={hold.perPersonMb ?? 0}
+                    onChange={(v) => set({ perPersonMb: v || null })}
+                    options={[
+                      { value: 100, label: "100 MB" },
+                      { value: 1024, label: "1 GB" },
+                      { value: 10240, label: "10 GB" },
+                      { value: 0, label: "Unlimited" },
+                    ]}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
                   Space for everyone together
-                  <select className={select} value={hold.totalMb ?? 0} onChange={(e) => set({ totalMb: Number(e.target.value) || null })}>
-                    <option value={1024}>1 GB</option>
-                    <option value={10240}>10 GB</option>
-                    <option value={102400}>100 GB</option>
-                    <option value={0}>Unlimited</option>
-                  </select>
-                </label>
-                <label className="flex items-center justify-between gap-3">
+                  <Select
+                    size="sm"
+                    label="Space for everyone together"
+                    value={hold.totalMb ?? 0}
+                    onChange={(v) => set({ totalMb: v || null })}
+                    options={[
+                      { value: 1024, label: "1 GB" },
+                      { value: 10240, label: "10 GB" },
+                      { value: 102400, label: "100 GB" },
+                      { value: 0, label: "Unlimited" },
+                    ]}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
                   Keep messages nobody collects
-                  <select className={select} value={hold.keepDays ?? 0} onChange={(e) => set({ keepDays: Number(e.target.value) || null })}>
-                    <option value={7}>7 days</option>
-                    <option value={30}>30 days</option>
-                    <option value={90}>90 days</option>
-                    <option value={365}>A year</option>
-                    <option value={0}>Forever</option>
-                  </select>
-                </label>
-                <label className="flex items-center justify-between gap-3">
+                  <Select
+                    size="sm"
+                    label="Keep messages nobody collects"
+                    value={hold.keepDays ?? 0}
+                    onChange={(v) => set({ keepDays: v || null })}
+                    options={[
+                      { value: 7, label: "7 days" },
+                      { value: 30, label: "30 days" },
+                      { value: 90, label: "90 days" },
+                      { value: 365, label: "A year" },
+                      { value: 0, label: "Forever" },
+                    ]}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
                   When it's full
-                  <select className={select} value={hold.deleteOldest ? "oldest" : "refuse"} onChange={(e) => set({ deleteOldest: e.target.value === "oldest" })}>
-                    <option value="refuse">Refuse new messages</option>
-                    <option value="oldest">Delete the oldest</option>
-                  </select>
-                </label>
+                  <Select
+                    size="sm"
+                    label="When it's full"
+                    value={hold.deleteOldest ? "oldest" : "refuse"}
+                    onChange={(v) => set({ deleteOldest: v === "oldest" })}
+                    options={[
+                      { value: "refuse", label: "Refuse new messages" },
+                      { value: "oldest", label: "Delete the oldest" },
+                    ]}
+                  />
+                </div>
               </div>
             </motion.div>
           )}
