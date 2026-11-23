@@ -86,6 +86,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_mailbox,
             set_typing,
             set_avatar,
+            show_after_update,
             app_lock,
             set_app_lock_pin,
             set_app_lock_options,

@@ -554,6 +554,18 @@ async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> 
 }
 },
 /**
+ * Before restarting to update: open the window when the new version
+ * starts, even if this one started hidden with the computer.
+ */
+async showAfterUpdate() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("show_after_update") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The app lock on this device.
  */
 async appLock() : Promise<Result<AppLock, CommandError>> {

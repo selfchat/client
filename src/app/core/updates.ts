@@ -19,6 +19,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { commands } from "./bindings";
 import { create } from "zustand";
 import { errorMessage } from "./errors";
 
@@ -104,8 +105,12 @@ export const useUpdates = create<UpdateState>((set, get) => ({
 
   async installNow() {
     if (!pending || get().phase !== "ready") return;
+    const asked = !get().atLaunch;
     set({ phase: "installing" });
     try {
+      // You asked for it: the new version opens its window, even if this
+      // one started hidden with the computer.
+      if (asked) await commands.showAfterUpdate().catch(() => {});
       // On Windows this closes the app, installs silently and reopens it.
       if (!installed) await pending.install();
       // macOS and Linux continue here: start the new version.

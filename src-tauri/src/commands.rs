@@ -488,6 +488,17 @@ pub async fn typing_in(core: CoreState<'_>, chat_id: String) -> R<Vec<String>> {
     Ok(core.typing_in(&chat_id)?)
 }
 
+/// Before restarting to update: open the window when the new version
+/// starts, even if this one started hidden with the computer.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_after_update(app: AppHandle) -> R<()> {
+    let dir = app.path().app_data_dir().map_err(|e| CommandError::from(selfchat_core::Error::Protocol(e.to_string())))?;
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(dir.join(crate::tray::SHOW_AFTER_UPDATE), b"1").map_err(|e| CommandError::from(selfchat_core::Error::Protocol(e.to_string())))?;
+    Ok(())
+}
+
 /// The app lock on this device.
 #[tauri::command]
 #[specta::specta]
