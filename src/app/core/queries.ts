@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { playSound } from "./sounds";
-import { api, type ChatSummary, type GroupGrant, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
+import { api, type AppState, type ChatSummary, type GroupGrant, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
 
 export const qk = {
   state: ["state"] as const,
@@ -140,6 +140,15 @@ export interface Outgoing {
   options?: SendOptions;
 }
 
+/**
+ * A sent message keeps the key it had while it was still on its way, so
+ * the list doesn't swap one row for another (which made it jump).
+ */
+const sentKeys = new Map<string, string>();
+export function messageKey(id: string) {
+  return sentKeys.get(id) ?? id;
+}
+
 export function useSendMessage(chatId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -151,7 +160,8 @@ export function useSendMessage(chatId: string) {
       const temp: Message = {
         id: `local-${crypto.randomUUID()}`,
         chatId,
-        authorId: "",
+        // Your own id, so it groups with your messages above as the real one will.
+        authorId: qc.getQueryData<AppState>(qk.state)?.profile?.identityId ?? "",
         mine: true,
         body: body.trim(),
         sentAt: Date.now(),
@@ -182,6 +192,7 @@ export function useSendMessage(chatId: string) {
     },
     onSuccess: (msg, _body, ctx) => {
       void playSound("sent");
+      if (ctx?.tempId) sentKeys.set(msg.id, ctx.tempId);
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => {
         const rest = (old ?? []).filter((m) => m.id !== ctx?.tempId && m.id !== msg.id);
         return [...rest, msg].sort((a, b) => a.sentAt - b.sentAt);

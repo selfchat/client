@@ -18,6 +18,7 @@ import {
   hasOlder,
   useAppState,
   useChats,
+  messageKey,
   useLoadOlder,
   useMarkRead,
   useMessages,
@@ -630,7 +631,8 @@ function MessageList({
         const next = messages[i + 1];
         const showStatus = m.mine && (!next || !next.mine || next.status !== m.status);
         return (
-          <Fragment key={m.id}>
+          // The key it had while sending, so the row stays put when it's confirmed.
+          <Fragment key={messageKey(m.id)}>
             {newDay && (
               <div className="my-3 flex items-center gap-3 px-4 text-[11.5px] text-faint">
                 <span className="h-px flex-1 bg-line" />
