@@ -39,7 +39,7 @@ export function Select<T extends string | number>({
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const [pos, setPos] = useState<{ left: number; top: number; width: number; up: boolean } | null>(null);
+  const [pos, setPos] = useState<{ right: number; top: number; width: number; up: boolean } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const id = useId();
@@ -62,9 +62,10 @@ export function Select<T extends string | number>({
     const r = button.current.getBoundingClientRect();
     const height = Math.min(options.length * 34 + 8, 280);
     const up = r.bottom + GAP + height > window.innerHeight - EDGE && r.top - GAP - height > EDGE;
-    const width = Math.max(r.width, 160);
-    const left = Math.min(Math.max(EDGE, r.right - width), window.innerWidth - width - EDGE);
-    setPos({ left, top: up ? r.top - GAP - height : r.bottom + GAP, width, up });
+    // Lined up with the button's right edge; at least as wide as it, and
+    // wider when an option needs it.
+    const right = Math.max(EDGE, window.innerWidth - r.right);
+    setPos({ right, top: up ? r.top - GAP - height : r.bottom + GAP, width: Math.max(r.width, 160), up });
   }, [open, options.length]);
 
   useEffect(() => {
@@ -153,8 +154,8 @@ export function Select<T extends string | number>({
               role="listbox"
               aria-label={label}
               {...(pos.up ? popUp : popDown)}
-              style={{ left: pos.left, top: pos.top, width: pos.width, transformOrigin: pos.up ? "bottom right" : "top right" }}
-              className="fixed z-[70] max-h-[280px] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
+              style={{ right: pos.right, top: pos.top, minWidth: pos.width, transformOrigin: pos.up ? "bottom right" : "top right" }}
+              className="fixed z-[70] max-h-[280px] w-max max-w-[min(360px,calc(100vw-16px))] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
             >
               {options.map((o, i) => {
                 const selected = o.value === value;
