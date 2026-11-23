@@ -4,6 +4,7 @@
  * nothing here is encrypted: it is for designing screens, not for chatting.
  */
 import type {
+  CoreEvent,
   MailboxOfferInfo,
   AppState,
   ChatSummary,
@@ -402,6 +403,10 @@ function demoGif(id: string): string {
   return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
+/** Who hears about changes, like the desktop app's core events. */
+const listeners = new Set<(e: CoreEvent) => void>();
+const tell = (e: CoreEvent) => listeners.forEach((cb) => cb(e));
+
 /** Files sent in the preview with their data, by attachment id. */
 const previewFiles = new Map<string, string>();
 
@@ -664,6 +669,7 @@ export const mockApi: CoreApi = {
     }
     m.reactions = m.reactions.filter((x) => x.count > 0);
     persist();
+    tell({ kind: "messages", chatId: m.chatId });
   },
   async pinMessage(id, on) {
     const m = db.messages.find((x) => x.id === id);
@@ -910,8 +916,9 @@ export const mockApi: CoreApi = {
   systemIdleSeconds: async () => null,
   screenLocked: async () => false,
 
-  onEvent() {
-    return () => {};
+  onEvent(cb) {
+    listeners.add(cb);
+    return () => listeners.delete(cb);
   },
 
   async connectionCheck() {

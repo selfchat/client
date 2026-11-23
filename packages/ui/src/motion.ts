@@ -17,6 +17,8 @@ const panelLeave: Transition = { duration: 0.18, ease: [0.4, 0, 1, 1] };
 export const spring = {
   snappy: { type: "spring", stiffness: 600, damping: 36, mass: 0.6 } satisfies Transition,
   smooth: { type: "spring", stiffness: 380, damping: 36 } satisfies Transition,
+  /** A little overshoot, for something small landing (a reaction). */
+  bouncy: { type: "spring", stiffness: 520, damping: 14, mass: 0.6 } satisfies Transition,
 };
 
 /** Fades only: overlays, backdrops, hints. */
@@ -55,6 +57,14 @@ export const slide = {
   initial: { opacity: 0, x: 12 },
   animate: { opacity: 1, x: 0, transition: spring.smooth },
   exit: { opacity: 0, x: -8, transition: leave },
+};
+
+/** A reaction landing on a message: pops in with a little bounce. */
+export const reactionPop = {
+  initial: { opacity: 0, scale: 0.4 },
+  // The size bounces; the fade doesn't.
+  animate: { opacity: 1, scale: 1, transition: { ...spring.bouncy, opacity: ease } },
+  exit: { opacity: 0, scale: 0.6, transition: leave },
 };
 
 /** Something new arriving in a list (a message, a reaction). */

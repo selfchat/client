@@ -3,7 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Ban, Copy, CornerUpLeft, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, spring } from "@selfchat/ui";
+import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, popDown, reactionPop, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
 import { clockTime, longDate } from "../lib/format";
 import { formatSize } from "../lib/images";
@@ -147,6 +147,10 @@ export function ChatMessage({
   const mentionsMe = !m.mine && m.mentions.includes(me);
   const profile = useProfileTrigger(m.authorId);
   const [shown, setShown] = useState(false);
+  // Reactions already there when the message showed stay still; new ones pop in.
+  const before = useRef(new Map(m.reactions.map((r) => [r.emoji, r.count])));
+  // One that's taken away and comes back pops in again.
+  for (const e of [...before.current.keys()]) if (!m.reactions.some((r) => r.emoji === e)) before.current.delete(e);
   if (!m.mine && author.ignored && !shown) {
     return (
       <div className="flex items-center gap-2 px-4 py-1 pl-[60px] text-[12.5px] text-faint">
@@ -270,42 +274,34 @@ export function ChatMessage({
         )}
         {m.attachments.length > 0 && (quiet ? <HeldFiles m={m} /> : <Attachments m={m} />)}
         {m.embed && !quiet && <EmbedCard embed={m.embed} />}
-        {m.reactions.length > 0 && (
-          <div className="mt-1 flex flex-wrap items-center gap-1">
-            <AnimatePresence initial={false} mode="popLayout">
-            {m.reactions.map((r) => (
-              <motion.button
-                key={r.emoji}
-                layout
-                initial={{ opacity: 0, scale: 0.6 }}
-                animate={{ opacity: 1, scale: 1, transition: spring.snappy }}
-                exit={{ opacity: 0, scale: 0.6, transition: { duration: 0.1 } }}
-                whileTap={{ scale: 0.9 }}
-                type="button"
-                onClick={() => toggle(r.emoji)}
-                aria-pressed={r.mine}
-                aria-label={`${r.emoji} ${r.count}: ${r.people.map((p) => (p === me ? "you" : (people.get(p)?.name ?? "someone"))).join(", ")}`}
-                data-tooltip={r.people.map((p) => (p === me ? "You" : (people.get(p)?.name ?? "Someone"))).join(", ")}
-                className={cn(
-                  "flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[12.5px]",
-                  r.mine ? "border-volt/60 bg-volt-soft text-fg" : "border-line bg-surface text-muted hover:border-line-strong",
-                )}
-              >
-                <span className="emoji text-[15px]">{r.emoji}</span>
-                <motion.span key={r.count} initial={{ y: -6, opacity: 0 }} animate={{ y: 0, opacity: 1, transition: ease }} className="font-medium">
-                  {r.count}
-                </motion.span>
-              </motion.button>
-            ))}
-            </AnimatePresence>
-            <EmojiButton
-              onPick={(e) => react(e, true)}
-              label="Add reaction"
-              icon={<SmilePlus className="size-3.5" />}
-              className="size-6 rounded-lg border border-line bg-surface"
-            />
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {m.reactions.length > 0 && (
+            // The row opens when the first reaction lands.
+            <motion.div key="reactions" {...collapse} className="overflow-hidden">
+              <div className="flex flex-wrap items-center gap-1 pt-1">
+                <AnimatePresence mode="popLayout">
+                  {m.reactions.map((r) => (
+                    <ReactionChip
+                      key={r.emoji}
+                      emoji={r.emoji}
+                      count={r.count}
+                      mine={r.mine}
+                      before={before.current.get(r.emoji)}
+                      names={r.people.map((p) => (p === me ? "You" : (people.get(p)?.name ?? "Someone")))}
+                      onClick={() => toggle(r.emoji)}
+                    />
+                  ))}
+                </AnimatePresence>
+                <EmojiButton
+                  onPick={(e) => react(e, true)}
+                  label="Add reaction"
+                  icon={<SmilePlus className="size-3.5" />}
+                  className="size-6 rounded-lg border border-line bg-surface"
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         {failed && (
           <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-danger">
             <StatusIcon status="failed" /> Not sent
@@ -407,6 +403,68 @@ export function ChatMessage({
       )}
       </AnimatePresence>
     </motion.div>
+  );
+}
+
+/**
+ * One reaction under a message. A new one pops in with a bounce; when its
+ * count changes, the emoji bumps and the number rolls. Ones that were
+ * already there when the chat opened don't move.
+ */
+function ReactionChip({
+  emoji,
+  count,
+  mine,
+  before,
+  names,
+  onClick,
+}: {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  /** Its count when the message first showed; missing if it's new since. */
+  before: number | undefined;
+  names: string[];
+  onClick: () => void;
+}) {
+  // A count that moved since the message showed (not a brand-new chip,
+  // which pops in on its own).
+  const changed = before !== undefined && before !== count;
+  return (
+    <motion.button
+      layout
+      {...reactionPop}
+      initial={before === undefined ? reactionPop.initial : false}
+      whileTap={{ scale: 0.85 }}
+      type="button"
+      onClick={onClick}
+      aria-pressed={mine}
+      aria-label={`${emoji} ${count}: ${names.map((n) => (n === "You" ? "you" : n)).join(", ")}`}
+      data-tooltip={names.join(", ")}
+      className={cn(
+        "flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[12.5px] transition-colors",
+        mine ? "border-volt/60 bg-volt-soft text-fg" : "border-line bg-surface text-muted hover:border-line-strong",
+      )}
+    >
+      <motion.span
+        key={`e${count}`}
+        initial={changed ? { scale: 1.45, rotate: -12 } : false}
+        animate={{ scale: 1, rotate: 0, transition: spring.bouncy }}
+        className="emoji inline-block text-[15px]"
+      >
+        {emoji}
+      </motion.span>
+      <span className="relative inline-flex overflow-hidden">
+        <motion.span
+          key={`c${count}`}
+          initial={changed ? { y: -10, opacity: 0 } : false}
+          animate={{ y: 0, opacity: 1, transition: spring.snappy }}
+          className="font-medium tabular-nums"
+        >
+          {count}
+        </motion.span>
+      </span>
+    </motion.button>
   );
 }
 

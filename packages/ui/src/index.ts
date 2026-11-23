@@ -11,5 +11,5 @@ export { CommunityTab, RoomRow, MessageItem, Composer, StatusIcon, TypingLine, t
 export { TooltipLayer } from "./tooltip";
 export { useFocusTrap } from "./focus";
 export { EmojiText, isEmojiOnly } from "./emoji-text";
-export { arrive, collapse, ease, fade, pop, popDown, popUp, sidePanel, spring, slide } from "./motion";
+export { arrive, collapse, ease, fade, pop, popDown, popUp, reactionPop, sidePanel, spring, slide } from "./motion";
 export { Checkbox } from "./shadcn/checkbox";
