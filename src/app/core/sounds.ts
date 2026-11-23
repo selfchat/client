@@ -9,7 +9,7 @@
  */
 import { api } from "./api";
 
-export type SoundName = "message" | "sent";
+export type SoundName = "message" | "sent" | "ring";
 
 interface Note {
   /** Hz, or [from, to] for a glide. */
@@ -33,6 +33,13 @@ const SOUNDS: Record<SoundName, Note[]> = {
   ],
   // A short, quiet upward blip.
   sent: [{ freq: [520, 860], at: 0, length: 0.09, wave: "sine", gain: 0.35 }],
+  // A friend is calling: two soft two-note chimes, repeated by `startRinging`.
+  ring: [
+    { freq: 660, at: 0, length: 0.22, wave: "sine", gain: 0.5 },
+    { freq: 880, at: 0.18, length: 0.32, wave: "sine", gain: 0.55 },
+    { freq: 660, at: 0.7, length: 0.22, wave: "sine", gain: 0.5 },
+    { freq: 880, at: 0.88, length: 0.32, wave: "sine", gain: 0.55 },
+  ],
 };
 
 /** The same sound won't play again within this long. */
@@ -124,4 +131,33 @@ export async function playSound(name: SoundName) {
   if (name === "message" && !s.soundMessages) return;
   if (name === "sent" && !s.soundSent) return;
   playRaw(name, s.soundVolume);
+}
+
+/** How often the ringtone repeats while a call rings this device. */
+const RING_EVERY_MS = 3000;
+
+/**
+ * Rings until the returned function is called. Silent in Do not disturb;
+ * otherwise at your sound volume, whatever your message sound settings.
+ */
+export function startRinging(): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  void (async () => {
+    let s;
+    try {
+      s = (await api.getState()).settings;
+    } catch {
+      return;
+    }
+    const now = Date.now();
+    if (stopped || (s.status === "doNotDisturb" && (s.statusUntil == null || s.statusUntil > now))) return;
+    const volume = Math.max(s.soundVolume, 30);
+    playRaw("ring", volume);
+    timer = setInterval(() => playRaw("ring", volume), RING_EVERY_MS);
+  })();
+  return () => {
+    stopped = true;
+    if (timer) clearInterval(timer);
+  };
 }
