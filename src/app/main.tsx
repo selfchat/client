@@ -12,6 +12,9 @@ import { routeTree } from "./routeTree.gen";
 import { applyTextSize, textSize } from "./lib/text-size";
 
 applyTextSize(textSize());
+// Before the first paint, so a light computer doesn't flash dark while
+// settings load (the default theme follows the system).
+if (matchMedia("(prefers-color-scheme: light)").matches) document.documentElement.dataset.theme = "paper";
 
 const queryClient = new QueryClient({
   defaultOptions: {

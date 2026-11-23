@@ -49,7 +49,7 @@ interface Db {
 }
 
 const defaultSettings: Settings = {
-  theme: "graphite",
+  theme: "system",
   builtinMailbox: false,
   stayAwake: true,
   autoDownloadMb: 50,

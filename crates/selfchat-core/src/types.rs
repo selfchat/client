@@ -596,7 +596,8 @@ pub enum Presence {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: Theme::Graphite,
+            // Light or dark with the computer, until you pick one.
+            theme: Theme::System,
             builtin_mailbox: false,
             stay_awake: true,
             auto_download_mb: 50,
