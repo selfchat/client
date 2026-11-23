@@ -46,6 +46,9 @@ pub(crate) enum OwnNote {
     Invite { chat: String, accepted: bool },
     /// Privacy settings changed at `at` (ms).
     Privacy { privacy: crate::PrivacySettings, at: i64 },
+    /// The sending device is leaving: its account data there is being
+    /// deleted. The others take it off the account and out of the chats.
+    Left,
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -136,6 +139,18 @@ impl Core {
                 self.apply_privacy(s, privacy, at)?;
                 events.push(CoreEvent::Profile);
             }
+            OwnNote::Left => {
+                // Every device takes it off the list; only one (the first by
+                // id) takes it out of the chats, so groups get one commit.
+                let leaving = from.device.clone();
+                if leaving != s.my_device() {
+                    let mut stay: Vec<String> = s.store.my_devices()?.into_iter().map(|d| d.device).filter(|d| *d != leaving).collect();
+                    stay.sort();
+                    let first = stay.first().is_none_or(|d| *d == s.my_device());
+                    self.remove_device_in(s, &leaving, first)?;
+                    events.push(CoreEvent::Devices);
+                }
+            }
             OwnNote::Unknown => {}
         }
         Ok(events)
@@ -168,6 +183,28 @@ mod tests {
         let (bob_cert, bob_sealed) = bob.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &note)?))).unwrap();
         assert!(laptop.with(|s| laptop.handle_own(s, &bob_cert, &bob_sealed)).is_err());
         assert!(bob.with(|s| bob.handle_own(s, &cert, &sealed)).is_err());
+    }
+
+    #[test]
+    fn a_device_that_leaves_comes_off_the_account_and_its_data_goes() {
+        let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+        let (phone, _) = core(dirs[0].path());
+        let (laptop, _) = core(dirs[1].path());
+        let acct = phone.create_account("Alice", "#c8f542").unwrap();
+        laptop.restore_account(&acct.words.join(" "), "Alice", "#c8f542", None).unwrap();
+        let phone_device = phone.with(|s| Ok(s.my_device())).unwrap();
+        laptop.with(|s| s.store.put_my_device(&phone_device, "Phone", crate::now_ms())).unwrap();
+        assert!(laptop.with(|s| s.store.my_devices()).unwrap().iter().any(|d| d.device == phone_device));
+
+        // The phone says it's leaving; the laptop takes it off the account.
+        let (cert, sealed) = phone.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &OwnNote::Left)?))).unwrap();
+        laptop.with(|s| laptop.handle_own(s, &cert, &sealed)).unwrap();
+        assert!(!laptop.with(|s| s.store.my_devices()).unwrap().iter().any(|d| d.device == phone_device));
+
+        // Then the phone forgets the account.
+        phone.erase_this_device().unwrap();
+        assert!(!phone.has_account());
+        assert_eq!(std::fs::read_dir(dirs[0].path()).unwrap().count(), 0, "nothing left in the data folder");
     }
 
     #[test]

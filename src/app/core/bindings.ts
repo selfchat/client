@@ -989,6 +989,21 @@ async removeFiles(attachmentIds: string[]) : Promise<Result<number, CommandError
 }
 },
 /**
+ * Removes selfchat from this device: tells your other devices this one is
+ * leaving (waiting up to 10 seconds for that to go), then deletes the
+ * account's data, files, built-in mailbox and key-store entries here, and
+ * restarts at the start screen. Your other devices and recovery words keep
+ * the account.
+ */
+async removeFromThisDevice() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_from_this_device") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Whether one of your mailbox servers offers GIF search.
  */
 async gifsAvailable() : Promise<Result<boolean, CommandError>> {

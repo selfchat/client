@@ -9,6 +9,7 @@ import { Fingerprint, Lock, Wifi } from "lucide-react";
 import { Avatar, Button, Wordmark, cn, collapse, fade, pop, spring, useFocusTrap } from "@selfchat/ui";
 import { create } from "zustand";
 import { api, errorMessage } from "../core/api";
+import { RemoveDeviceForm } from "./remove-device";
 import { useAppState, useNetworkStatus } from "../core/queries";
 
 type Reason = "start" | "away" | "network" | "manual";
@@ -89,7 +90,7 @@ function LockScreen({ reason, onUnlock }: { reason: Reason; onUnlock: () => void
   const [error, setError] = useState<string | null>(null);
   const [hello, setHello] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [help, setHelp] = useState(false);
+  const [help, setHelp] = useState<"info" | "remove" | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const shake = useAnimationControls();
@@ -221,17 +222,27 @@ function LockScreen({ reason, onUnlock }: { reason: Reason; onUnlock: () => void
             )}
           </form>
 
-          <button type="button" onClick={() => setHelp((h) => !h)} className="mt-6 text-[12.5px] text-muted hover:text-fg">
+          <button type="button" onClick={() => setHelp((h) => (h ? null : "info"))} className="mt-6 text-[12.5px] text-muted hover:text-fg">
             Forgot your PIN?
           </button>
-          <AnimatePresence initial={false}>
-            {help && (
-              <motion.p key="help" {...collapse} className="overflow-hidden text-[12.5px] leading-relaxed text-faint">
-                <span className="mt-2 block">
+          <AnimatePresence initial={false} mode="wait">
+            {help === "info" && (
+              <motion.div key="help" {...collapse} className="overflow-hidden text-[12.5px] leading-relaxed text-faint">
+                <p className="mt-2">
                   Remove selfchat from this computer, then sign in again with your phone or another computer, or with your
                   recovery words. Your chats come back.
-                </span>
-              </motion.p>
+                </p>
+                <Button variant="danger" size="sm" className="mt-3" onClick={() => setHelp("remove")}>
+                  Remove selfchat from this computer
+                </Button>
+              </motion.div>
+            )}
+            {help === "remove" && (
+              <motion.div key="remove" {...collapse} className="w-full overflow-hidden">
+                <div className="mt-3 rounded-2xl border border-line bg-surface px-4 py-4 shadow-pane">
+                  <RemoveDeviceForm onCancel={() => setHelp(null)} />
+                </div>
+              </motion.div>
             )}
           </AnimatePresence>
         </motion.div>

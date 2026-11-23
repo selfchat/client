@@ -1913,6 +1913,13 @@ impl Store {
 
     // Outbox -------------------------------------------------------------------
 
+    /// Devices with something waiting in the outbox.
+    pub fn outbox_devices(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT device FROM outbox")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
     /// Every waiting request, oldest first (tests).
     #[cfg(test)]
     pub fn outbox_rows(&self) -> Result<Vec<String>> {

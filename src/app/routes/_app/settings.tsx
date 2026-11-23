@@ -70,6 +70,7 @@ import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { useGifButton } from "../../components/gif-button";
+import { RemoveDeviceDialog } from "../../components/remove-device";
 import { lockNow } from "../../components/app-lock";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -638,6 +639,7 @@ function DevicesSection() {
   const [adding, setAdding] = useState(false);
   const [code, setCode] = useState("");
   const [added, setAdded] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
   return (
     <Section
       id="devices"
@@ -656,7 +658,7 @@ function DevicesSection() {
             }
             detail={
               d.thisDevice
-                ? "The device you're using now."
+                ? "The device you're using now. Removing selfchat here deletes its copy only."
                 : d.online
                   ? "Online"
                   : d.lastSeen
@@ -665,9 +667,9 @@ function DevicesSection() {
             }
           >
             {d.thisDevice ? (
-              <span className="flex items-center gap-1.5 text-[13px] text-muted">
-                <StatusDot state="ok" /> Online
-              </span>
+              <Button size="sm" variant="danger" onClick={() => setLeaving(true)}>
+                Remove from this device
+              </Button>
             ) : (
               <Button
                 size="sm"
@@ -685,6 +687,7 @@ function DevicesSection() {
         ))}
       </div>
 
+      <RemoveDeviceDialog open={leaving} onClose={() => setLeaving(false)} />
       {added && (
         <p className="mt-3 flex items-center gap-2 text-[13px] text-muted">
           <StatusDot state="ok" /> Added {added}. Your chats are on it now.

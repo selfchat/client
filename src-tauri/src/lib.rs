@@ -129,6 +129,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage_info,
             clear_received_files,
             remove_files,
+            remove_from_this_device,
             gifs_available,
             gif_search,
             gif_data,

@@ -720,6 +720,15 @@ export const mockApi: CoreApi = {
     return freed;
   },
   fileCleanup: async () => ({ ...cleanup }),
+  async removeFromThisDevice() {
+    // The preview keeps its data in this browser: forget it and start over.
+    try {
+      localStorage.clear();
+    } catch {
+      // Nothing saved.
+    }
+    location.assign("/");
+  },
   gifsAvailable: async () => true,
   async gifSearch(query, page) {
     await new Promise((r) => setTimeout(r, 250));

@@ -757,6 +757,33 @@ pub async fn held_for(app: AppHandle) -> R<Vec<selfchat_core::HeldFor>> {
     })
 }
 
+// Leaving this device -------------------------------------------------------------------
+
+/// Removes selfchat from this device: tells your other devices this one is
+/// leaving (waiting up to 10 seconds for that to go), then deletes the
+/// account's data, files, built-in mailbox and key-store entries here, and
+/// restarts at the start screen. Your other devices and recovery words keep
+/// the account.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_from_this_device(app: AppHandle) -> R<()> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    if core.has_account() && core.announce_leaving().is_ok() {
+        let started = std::time::Instant::now();
+        while !core.leaving_sent() && started.elapsed() < std::time::Duration::from_secs(10) {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    }
+    if let Some(net) = app.state::<NetState>().0.lock().await.take() {
+        net.shutdown().await;
+    }
+    if let Err(e) = app.state::<mailbox::Mailbox>().erase().await {
+        tracing::warn!(error = %e, "couldn't delete the built-in mailbox");
+    }
+    core.erase_this_device()?;
+    app.restart();
+}
+
 // GIFs ----------------------------------------------------------------------------------
 
 /// Whether one of your mailbox servers offers GIF search.
