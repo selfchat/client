@@ -13,6 +13,10 @@ interface UiState {
   open: (d: Exclude<DialogName, null>, chatId?: string) => void;
   close: () => void;
   toggleInspector: () => void;
+  /** The profile card that's open: whose, and what was clicked to open it. */
+  profile: { identity: string; anchor: DOMRect; at: number } | null;
+  openProfile: (identity: string, anchor: DOMRect) => void;
+  closeProfile: () => void;
 }
 
 export const useUi = create<UiState>((set) => ({
@@ -24,4 +28,7 @@ export const useUi = create<UiState>((set) => ({
   open: (dialog, chatId) => set({ dialog, dialogChatId: chatId ?? null }),
   close: () => set({ dialog: null, dialogChatId: null }),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
+  profile: null,
+  openProfile: (identity, anchor) => set({ profile: { identity, anchor, at: Date.now() } }),
+  closeProfile: () => set({ profile: null }),
 }));

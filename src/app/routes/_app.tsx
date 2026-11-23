@@ -8,6 +8,7 @@ import { useUi } from "../core/ui-store";
 import { Titlebar } from "../components/titlebar";
 import { Dialogs } from "../components/dialogs";
 import { LaunchUpdateScreen } from "../components/update-pill";
+import { ProfileCardLayer } from "../components/profile-card";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context }) => {
@@ -32,6 +33,7 @@ function AppLayout() {
       </main>
       <Dialogs />
       <LaunchUpdateScreen />
+      <ProfileCardLayer />
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { useUi } from "../../../core/ui-store";
 import { PresenceLabel } from "../../../components/presence-label";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
 import { MailboxOffersBanner } from "../../../components/mailbox-friends";
+import { useProfileTrigger } from "../../../components/profile-card";
 
 export const Route = createFileRoute("/_app/direct/")({
   component: Friends,
@@ -232,17 +233,15 @@ function FriendRow({ contact: c }: { contact: Contact }) {
   const message = () => chat && navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
   const actions = usePeopleActions();
   const menu = useContextMenu();
+  const profile = useProfileTrigger(c.identityId);
   return (
     <li
       onContextMenu={(e) => menu.open(e, personItems(c, actions, { chatId: chat?.id }))}
       className="group flex items-center gap-3 border-t border-line px-1 py-2.5 hover:rounded-xl hover:border-transparent hover:bg-hover [&+li]:hover:border-transparent">
+      <span {...profile} aria-label={`${c.name}'s profile`} className="cursor-pointer rounded-[12px]">
+        <Avatar name={c.name} color={c.color} src={c.avatar} status={c.presence} />
+      </span>
       <button type="button" onClick={message} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-        <Avatar
-          name={c.name}
-          color={c.color}
-          src={c.avatar}
-          status={c.presence}
-        />
         <span className="min-w-0">
           <span className="block truncate font-medium text-fg">{c.name}</span>
           <PresenceLabel presence={c.presence} status={c.status} className="block truncate text-[12.5px] text-faint" />

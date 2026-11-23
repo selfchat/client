@@ -8,6 +8,7 @@ import { ChatMessage, mentionsIn, type Person } from "../../../components/messag
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
 import { PresenceLabel } from "../../../components/presence-label";
+import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
 import { api, errorMessage, type ChatSummary, type Contact, type Message, type OutgoingFile } from "../../../core/api";
 import { addLinkPreview } from "../../../lib/link-preview";
@@ -304,7 +305,13 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       </AnimatePresence>
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <PaneHeader>
-        <ChatAvatar chat={chat} size="sm" />
+        {chat.kind === "direct" && chat.members[0] ? (
+          <ProfileOpener identity={chat.members[0].identityId} label={name} className="flex-none">
+            <ChatAvatar chat={chat} size="sm" />
+          </ProfileOpener>
+        ) : (
+          <ChatAvatar chat={chat} size="sm" />
+        )}
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-medium">{name}</h2>
           <p className="flex min-w-0 items-center gap-1 overflow-hidden text-[11.5px] whitespace-nowrap text-faint">
@@ -779,9 +786,11 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
             )}
           </div>
           {profile && (
-            <div className="flex items-center gap-2.5 px-2 py-1.5">
-              <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="sm" />
-              <span className="flex-1 truncate text-[13.5px]">{profile.name} (you)</span>
+            <div className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover">
+              <ProfileOpener identity={profile.identityId} label={profile.name}>
+                <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="sm" />
+                <span className="flex-1 truncate text-[13.5px]">{profile.name} (you)</span>
+              </ProfileOpener>
               <RoleBadge chat={chat} identity={profile.identityId} />
             </div>
           )}
@@ -793,11 +802,13 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
                 onContextMenu={(e) => menu.open(e, personItems(m, people))}
                 className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover"
               >
-                <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.presence} />
-                <span className="flex-1 truncate text-[13.5px]">
-                  {m.name}
-                  {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
-                </span>
+                <ProfileOpener identity={m.identityId} label={m.name}>
+                  <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.friend && !m.blocked ? m.presence : undefined} />
+                  <span className="flex-1 truncate text-[13.5px]">
+                    {m.name}
+                    {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
+                  </span>
+                </ProfileOpener>
                 <RoleBadge chat={chat} identity={m.identityId} />
                 {!m.friend && !m.blocked && (
                   <button
@@ -1121,5 +1132,15 @@ function InvitePane({ chat }: { chat: ChatSummary }) {
         </div>
       </div>
     </Pane>
+  );
+}
+
+/** Opens someone's profile card when you click their picture or name. */
+function ProfileOpener({ identity, label, className, children }: { identity: string; label: string; className?: string; children: React.ReactNode }) {
+  const trigger = useProfileTrigger(identity);
+  return (
+    <span {...trigger} aria-label={`${label}'s profile`} className={cn("flex min-w-0 flex-1 items-center gap-2.5 cursor-pointer", className)}>
+      {children}
+    </span>
   );
 }

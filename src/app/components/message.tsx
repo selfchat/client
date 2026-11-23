@@ -7,6 +7,7 @@ import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, 
 import { api, errorMessage, type Message } from "../core/api";
 import { clockTime, longDate } from "../lib/format";
 import { formatSize } from "../lib/images";
+import { useProfileTrigger } from "./profile-card";
 import { EmojiButton } from "./emoji-button";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
@@ -142,6 +143,7 @@ export function ChatMessage({
   const failed = m.mine && m.status === "failed";
   const resend = useResend(m.chatId);
   const mentionsMe = !m.mine && m.mentions.includes(me);
+  const profile = useProfileTrigger(m.authorId);
   const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
   const react = (emoji: string, on: boolean) => {
     if (on) rememberReaction(emoji);
@@ -200,12 +202,18 @@ export function ChatMessage({
         </>
       )}
       <div className={cn("w-9 shrink-0", m.replyTo && "pt-4")}>
-        {(!continued || m.replyTo) && <Avatar name={author.name} color={author.color} src={author.avatar} />}
+        {(!continued || m.replyTo) && (
+          <span {...profile} aria-label={`${author.name}'s profile`} className="block rounded-[12px] transition-[filter] hover:brightness-110">
+            <Avatar name={author.name} color={author.color} src={author.avatar} />
+          </span>
+        )}
       </div>
       <div className={cn("min-w-0 flex-1", m.replyTo && "pt-4")}>
         {(!continued || m.replyTo) && (
           <div className="flex items-baseline gap-2">
-            <span className="font-medium text-fg">{author.name}</span>
+            <span {...profile} className="cursor-pointer font-medium text-fg hover:underline">
+              {author.name}
+            </span>
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
               {clockTime(m.sentAt)}
             </span>
