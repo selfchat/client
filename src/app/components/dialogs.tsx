@@ -25,7 +25,7 @@ import {
   Users,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, fade, spring } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, slide, spring } from "@selfchat/ui";
 import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";
 import {
   useAddFriend,
@@ -332,7 +332,7 @@ function CreateCommunityDialog({ open, onClose }: { open: boolean; onClose: () =
   return (
     <Dialog open={open} onClose={onClose} title={title} description={description}>
       <AnimatePresence mode="wait" initial={false}>
-        <motion.div key={step} {...fade}>
+        <motion.div key={step} {...slide}>
           {step === "choose" && (
             <div className="flex flex-col gap-2">
               <CommunityChoice icon={<Plus />} title="Create a community" detail="Start your own, for a club, a team or your friends." onClick={() => setStep("create")} />

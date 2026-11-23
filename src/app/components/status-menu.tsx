@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Pencil, Settings as SettingsIcon, Smile } from "lucide-react";
 import { Avatar, cn, ease, popUp } from "@selfchat/ui";
@@ -103,10 +103,11 @@ export function MeCard() {
 
   return (
     <div ref={ref} className="relative border-t border-line">
-      {open &&
-        pos &&
-        createPortal(
+      {createPortal(
+        <AnimatePresence>
+        {open && pos && (
         <motion.div
+          key="status-menu"
           {...popUp}
           ref={menuRef}
           role="menu"
@@ -198,7 +199,9 @@ export function MeCard() {
           >
             <SettingsIcon className="size-4 text-faint" /> Settings
           </button>
-        </motion.div>,
+        </motion.div>
+        )}
+        </AnimatePresence>,
           document.body,
         )}
       <button

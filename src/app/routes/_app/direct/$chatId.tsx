@@ -425,8 +425,10 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         </div>
       ) : (
         <>
+        <AnimatePresence initial={false}>
         {other && !other.friend && (
           <RequestBanner
+            key="request"
             name={other.name}
             request={chat.request}
             onAdd={() => void (chat.request ? actions.approve(other) : actions.befriend(other))}
@@ -434,6 +436,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             onBlock={() => void actions.block(other)}
           />
         )}
+        </AnimatePresence>
         <Composer
           key={chat.id}
           ref={composer}

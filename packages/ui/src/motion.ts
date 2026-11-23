@@ -47,6 +47,16 @@ export const pop = {
   exit: { opacity: 0, scale: 0.97, transition: leave },
 };
 
+/**
+ * The next step of a flow replacing the last (setup steps, a dialog's
+ * pages). Use inside `<AnimatePresence mode="wait">` with `key={step}`.
+ */
+export const slide = {
+  initial: { opacity: 0, x: 12 },
+  animate: { opacity: 1, x: 0, transition: spring.smooth },
+  exit: { opacity: 0, x: -8, transition: leave },
+};
+
 /** Something new arriving in a list (a message, a reaction). */
 export const arrive = {
   initial: { opacity: 0, y: 8 },

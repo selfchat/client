@@ -53,7 +53,8 @@ keyframes for things appearing, disappearing or moving; looping indicators
 - **Use the presets** in `@selfchat/ui` (`packages/ui/src/motion.ts`):
   `fade` (overlays), `popUp` / `popDown` (menus and popovers opening above
   or below their button), `pop` (dialogs, centred panels), `arrive` (a new
-  item in a list), `collapse` (bars that open in place), `spring.snappy`
+  item in a list), `collapse` (bars that open in place), `slide` (the next step of a
+  flow replacing the last), `spring.snappy`
   and `spring.smooth`, `ease`. Add a preset there rather than one-off
   values.
 - **Animate when it explains a change:** something opening or closing, a

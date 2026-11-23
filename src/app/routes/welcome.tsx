@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Lock } from "lucide-react";
-import { Avatar, Button, Field, Input, Wordmark, cn } from "@selfchat/ui";
+import { Avatar, Button, Field, Input, Wordmark, cn, slide } from "@selfchat/ui";
 import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { useUi } from "../core/ui-store";
@@ -55,6 +56,8 @@ function Welcome() {
     <WindowFrame>
       <div className="flex flex-1 items-center justify-center overflow-y-auto p-8">
         <div className={cn("w-full", step === "words" || step === "confirm" ? "max-w-2xl" : "max-w-md")}>
+          <AnimatePresence mode="wait" initial={false}>
+          <motion.div key={step} {...slide}>
           {step === "hello" && (
             <div className="flex flex-col items-start gap-6">
               <Wordmark className="[&_svg]:size-9 [&>span]:text-2xl" />
@@ -146,6 +149,8 @@ function Welcome() {
               />
             </div>
           )}
+          </motion.div>
+          </AnimatePresence>
 
           {step !== "hello" && (
             <p className="mt-10 flex items-center gap-1.5 text-[12.5px] text-faint">

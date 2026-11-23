@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Copy, KeyRound, Loader2, Lock, MonitorSmartphone } from "lucide-react";
-import { Button } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { Button, slide } from "@selfchat/ui";
 import { api, errorMessage, type DeviceCodeStatus } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { WindowFrame } from "../components/window-frame";
@@ -77,16 +78,17 @@ function LinkScreen() {
             <ArrowLeft className="size-4" /> Back
           </button>
 
+          <AnimatePresence mode="wait" initial={false}>
           {state === "done" ? (
-            <div className="flex flex-col items-start gap-3">
+            <motion.div key="done" {...slide} className="flex flex-col items-start gap-3">
               <span className="grid size-12 place-items-center rounded-2xl bg-accent/15 text-accent">
                 <Check className="size-6" />
               </span>
               <h1 className="font-display text-3xl font-semibold tracking-tight">You're all set</h1>
               <p className="text-muted">Your friends, chats and history are on this device now.</p>
-            </div>
+            </motion.div>
           ) : (
-            <>
+            <motion.div key="waiting" {...slide} className="flex flex-col gap-6">
               <div>
                 <h1 className="font-display text-3xl font-semibold tracking-tight">Add this device to your account</h1>
                 <p className="mt-2 text-muted">
@@ -140,8 +142,9 @@ function LinkScreen() {
                 <Lock className="size-3.5" /> Everything is sent straight between your devices, encrypted with this
                 code.
               </p>
-            </>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
       </div>
     </WindowFrame>
