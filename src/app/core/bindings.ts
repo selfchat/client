@@ -1451,6 +1451,25 @@ export type Presence = "online" | "away" | "busy" | "offline" |
  * added); becomes Offline once their devices have been tried.
  */
 "checking"
+/**
+ * Who can reach you without being your friend.
+ */
+export type PrivacySettings = { 
+/**
+ * Who can send you a friend request, by your link, your code or from
+ * a group.
+ */
+friendRequests: RequestsFrom; 
+/**
+ * Someone who isn't your friend can write to you straight away; off,
+ * their first messages wait as a friend request.
+ */
+messagesFromAnyone: boolean; 
+/**
+ * Someone who isn't your friend can invite you to a group (you still
+ * join or decline); off, only friends can.
+ */
+invitesFromAnyone: boolean }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.
@@ -1488,6 +1507,22 @@ authorId: string | null;
  * The start of its text, or a file's name.
  */
 snippet: string }
+/**
+ * Who can send you a friend request.
+ */
+export type RequestsFrom = 
+/**
+ * Anyone with your link or code, and people in your groups.
+ */
+"everyone" | 
+/**
+ * Only people you're in a group with.
+ */
+"groupMembers" | 
+/**
+ * Nobody: only you can add friends.
+ */
+"nobody"
 /**
  * Options for sending a message.
  */
@@ -1555,7 +1590,12 @@ awayAfterMin: number;
 /**
  * Holding messages for friends on your mailboxes.
  */
-hold: HoldSettings }
+hold: HoldSettings; 
+/**
+ * Who can reach you without being your friend. Follows you to all
+ * your devices.
+ */
+privacy: PrivacySettings }
 /**
  * A file ready to preview and send.
  */

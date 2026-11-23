@@ -458,6 +458,44 @@ pub struct Settings {
     pub away_after_min: u32,
     /// Holding messages for friends on your mailboxes.
     pub hold: HoldSettings,
+    /// Who can reach you without being your friend. Follows you to all
+    /// your devices.
+    pub privacy: PrivacySettings,
+}
+
+/// Who can reach you without being your friend.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct PrivacySettings {
+    /// Who can send you a friend request, by your link, your code or from
+    /// a group.
+    pub friend_requests: RequestsFrom,
+    /// Someone who isn't your friend can write to you straight away; off,
+    /// their first messages wait as a friend request.
+    pub messages_from_anyone: bool,
+    /// Someone who isn't your friend can invite you to a group (you still
+    /// join or decline); off, only friends can.
+    pub invites_from_anyone: bool,
+}
+
+impl Default for PrivacySettings {
+    fn default() -> Self {
+        Self { friend_requests: RequestsFrom::Everyone, messages_from_anyone: false, invites_from_anyone: true }
+    }
+}
+
+/// Who can send you a friend request.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum RequestsFrom {
+    /// Anyone with your link or code, and people in your groups.
+    Everyone,
+    /// Only people you're in a group with.
+    GroupMembers,
+    /// Nobody: only you can add friends.
+    Nobody,
 }
 
 /// "Hold messages for my friends" and its details. Limits left unset are
@@ -556,6 +594,7 @@ impl Default for Settings {
             tray_hint_shown: false,
             away_after_min: 10,
             hold: HoldSettings::default(),
+            privacy: PrivacySettings::default(),
         }
     }
 }

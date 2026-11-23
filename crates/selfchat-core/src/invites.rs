@@ -22,7 +22,43 @@ pub const MAX_INVITE_MESSAGES: u32 = 50;
 /// declines the oldest.
 pub const MAX_PENDING_REQUESTS: usize = 50;
 
+/// Meta key: when privacy settings last changed (ms), to sync them.
+const PRIVACY_AT: &str = "privacy_changed_at";
+
 impl Core {
+    /// Privacy changed on this device: tell your other devices.
+    pub(crate) fn privacy_changed(&self, s: &Session, privacy: &crate::PrivacySettings) -> Result<()> {
+        let at = now_ms().max(Self::privacy_at(s)? + 1);
+        s.store.set_meta(PRIVACY_AT, &at.to_string())?;
+        self.tell_own(s, &OwnNote::Privacy { privacy: privacy.clone(), at })
+    }
+
+    fn privacy_at(s: &Session) -> Result<i64> {
+        Ok(s.store.meta(PRIVACY_AT)?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0))
+    }
+
+    /// Privacy settings from another of your devices, if they're newer.
+    pub(crate) fn apply_privacy(&self, s: &Session, privacy: crate::PrivacySettings, at: i64) -> Result<()> {
+        if at <= Self::privacy_at(s)? {
+            return Ok(());
+        }
+        let mut settings = s.store.settings()?;
+        settings.privacy = privacy;
+        s.store.put_settings(&settings)?;
+        s.store.set_meta(PRIVACY_AT, &at.to_string())
+    }
+
+    /// Whether someone who isn't your friend may start a direct chat with
+    /// you (a friend request), by your privacy settings.
+    pub(crate) fn may_request(s: &Session, identity: &str) -> Result<bool> {
+        Ok(match s.store.settings()?.privacy.friend_requests {
+            crate::RequestsFrom::Everyone => true,
+            // Someone you know of only from a group has a contact row.
+            crate::RequestsFrom::GroupMembers => s.store.contact(identity)?.is_some(),
+            crate::RequestsFrom::Nobody => false,
+        })
+    }
+
     /// Joins a group you were invited to by someone who isn't your friend.
     /// Its messages show from now on, and the group learns your profile.
     pub fn accept_invite(&self, chat_id: &str) -> Result<ChatSummary> {
@@ -133,6 +169,7 @@ impl Core {
                 Ok(s.store.chat_invite(chat_id)?.is_some() && s.store.count_messages(chat_id)? >= MAX_INVITE_MESSAGES)
             }
             Some(_) => Ok(s.store.is_contact_hidden(author)?
+                && !s.store.settings()?.privacy.messages_from_anyone
                 && !s.store.has_message_from(chat_id, &me)?
                 && s.store.count_messages_from(chat_id, author)? >= MAX_REQUEST_MESSAGES),
             None => Ok(false),

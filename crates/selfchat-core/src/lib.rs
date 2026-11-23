@@ -542,11 +542,14 @@ impl Core {
 
     pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
         self.with(|s| {
-            let before = s.store.settings()?.hold;
+            let before = s.store.settings()?;
             s.store.put_settings(&settings)?;
-            // "Hold messages for my friends" follows you to your other devices.
-            if before != settings.hold {
+            // "Hold messages for my friends" and privacy follow you to your other devices.
+            if before.hold != settings.hold {
                 self.hold_changed(s, &settings.hold)?;
+            }
+            if before.privacy != settings.privacy {
+                self.privacy_changed(s, &settings.privacy)?;
             }
             Ok(settings)
         })

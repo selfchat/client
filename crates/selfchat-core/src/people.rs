@@ -78,15 +78,24 @@ impl Core {
     }
 
     /// A direct chat started by someone who isn't your friend, that you
-    /// haven't answered.
+    /// haven't answered: they added you (by your link or code, or from a
+    /// group) or wrote to you. With "messages from anyone" on, someone who
+    /// wrote is just a chat, not a request.
     pub(crate) fn is_request(&self, s: &Session, chat_id: &str) -> Result<bool> {
         let me = s.me();
         let Some(them) = s.store.chat_members(chat_id)?.into_iter().find(|m| *m != me) else { return Ok(false) };
-        Ok(s.store.is_contact_hidden(&them)?
-            && !s.store.is_blocked(&them)?
-            && !s.store.is_declined(&them)?
-            && s.store.has_message_from(chat_id, &them)?
-            && !s.store.has_message_from(chat_id, &me)?)
+        if !s.store.is_contact_hidden(&them)?
+            || s.store.is_blocked(&them)?
+            || s.store.is_declined(&them)?
+            || s.store.has_message_from(chat_id, &me)?
+        {
+            return Ok(false);
+        }
+        let wrote = s.store.has_message_from(chat_id, &them)?;
+        if wrote && s.store.settings()?.privacy.messages_from_anyone {
+            return Ok(false);
+        }
+        Ok(wrote || s.store.chat_creator(chat_id)?.as_deref() == Some(them.as_str()))
     }
 
     /// A direct chat with someone whose request you declined (and who isn't

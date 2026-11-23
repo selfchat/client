@@ -828,6 +828,17 @@ impl Core {
         // A group from someone who isn't your friend waits as an invite. One
         // you declined stays declined, unless a friend adds you again.
         let inviter_is_friend = !s.store.is_contact_hidden(&from.identity)?;
+        // Your privacy settings: who may send you a friend request, and
+        // whether someone who isn't your friend may invite you to a group.
+        if !from_me && !inviter_is_friend && !s.store.chat_exists(&info.id)? {
+            let allowed = match kind {
+                ChatKind::Direct => Self::may_request(s, &from.identity)?,
+                ChatKind::Group => s.store.settings()?.privacy.invites_from_anyone,
+            };
+            if !allowed {
+                return Ok((refuse("Not available."), vec![]));
+            }
+        }
         let existed = s.store.chat_exists(&info.id)?;
         let invite = kind == ChatKind::Group && !from_me && !inviter_is_friend;
         if invite && s.store.invite_declined(&info.id)? {
@@ -878,8 +889,10 @@ impl Core {
                 }
             }
             s.store.put_contact(&row)?;
-            // People you meet in a group aren't your friends until you add them.
-            if !known && kind == ChatKind::Group {
+            // People you meet in a group aren't your friends until you add
+            // them, and someone who added you is a friend request until you
+            // approve it.
+            if !known && (kind == ChatKind::Group || !from_me) {
                 s.store.set_contact_hidden(identity, true)?;
             }
         }

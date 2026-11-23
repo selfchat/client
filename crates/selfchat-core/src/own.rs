@@ -44,6 +44,8 @@ pub(crate) enum OwnNote {
     Hold { hold: HoldSettings, at: i64 },
     /// A group invite was accepted or declined.
     Invite { chat: String, accepted: bool },
+    /// Privacy settings changed at `at` (ms).
+    Privacy { privacy: crate::PrivacySettings, at: i64 },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -129,6 +131,10 @@ impl Core {
             OwnNote::Invite { chat, accepted } => {
                 self.apply_invite_note(s, &chat, accepted)?;
                 events.push(CoreEvent::Messages { chat_id: chat });
+            }
+            OwnNote::Privacy { privacy, at } => {
+                self.apply_privacy(s, privacy, at)?;
+                events.push(CoreEvent::Profile);
             }
             OwnNote::Unknown => {}
         }
