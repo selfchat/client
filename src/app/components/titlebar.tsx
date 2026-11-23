@@ -12,7 +12,14 @@ export function Titlebar() {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const open = useUi((s) => s.open);
-  const unread = (useChats().data ?? []).some((c) => c.unread > 0);
+  const chats = useChats().data ?? [];
+  const unread = chats.some((c) => c.unread > 0);
+  const lastChatId = useUi((s) => s.lastChatId);
+  // From Settings, back to the chat you had open; in Direct messages, to Friends.
+  const openDirect = () => {
+    const last = !path.startsWith("/direct") && chats.find((c) => c.id === lastChatId && !c.closed);
+    void (last ? navigate({ to: "/direct/$chatId", params: { chatId: last.id } }) : navigate({ to: "/direct" }));
+  };
   const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
 
   return (
@@ -26,7 +33,7 @@ export function Titlebar() {
           icon={<MessageCircle className="size-4" />}
           active={path.startsWith("/direct")}
           unread={unread}
-          onClick={() => navigate({ to: "/direct" })}
+          onClick={openDirect}
         />
         <button
           type="button"

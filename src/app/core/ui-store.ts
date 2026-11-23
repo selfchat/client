@@ -7,6 +7,9 @@ interface UiState {
   /** The chat a dialog acts on, e.g. which group to add people to. */
   dialogChatId: string | null;
   inspectorOpen: boolean;
+  /** The chat you had open last, to come back to from Settings. */
+  lastChatId: string | null;
+  setLastChat: (id: string | null) => void;
   /** A part of the chat's details to bring into view when they open. */
   inspectorFocus: "pins" | null;
   showPins: () => void;
@@ -29,6 +32,8 @@ export const useUi = create<UiState>((set) => ({
   // Closed until you open it: the chat gets the room.
   inspectorOpen: false,
   inspectorFocus: null,
+  lastChatId: null,
+  setLastChat: (lastChatId) => set({ lastChatId }),
   showPins: () => set({ inspectorOpen: true, inspectorFocus: "pins" }),
   clearInspectorFocus: () => set({ inspectorFocus: null }),
   jump: null,

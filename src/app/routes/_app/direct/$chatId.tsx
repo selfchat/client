@@ -55,6 +55,8 @@ function ChatScreen() {
   const inspectorOpen = useUi((s) => s.inspectorOpen);
   // Opening a closed chat (from your friends or the switcher) puts it back on the list.
   const closed = chat?.closed;
+  const setLastChat = useUi((s) => s.setLastChat);
+  useEffect(() => setLastChat(chatId), [chatId, setLastChat]);
   useEffect(() => {
     if (closed) void api.closeChat(chatId, false).catch(() => {});
   }, [chatId, closed]);
