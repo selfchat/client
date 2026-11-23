@@ -554,6 +554,62 @@ async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> 
 }
 },
 /**
+ * The app lock on this device.
+ */
+async appLock() : Promise<Result<AppLock, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("app_lock") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets a PIN and turns the app lock on, or turns it off (`None`).
+ */
+async setAppLockPin(pin: string | null) : Promise<Result<AppLock, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_pin", { pin }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * When the app lock comes on, and whether to offer Windows Hello.
+ */
+async setAppLockOptions(afterMin: number, hello: boolean) : Promise<Result<AppLock, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_options", { afterMin, hello }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether a PIN opens the app lock.
+ */
+async checkAppLockPin(pin: string) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_app_lock_pin", { pin }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether Windows Hello can unlock the app on this computer.
+ */
+async helloAvailable() : Promise<boolean> {
+    return await TAURI_INVOKE("hello_available");
+},
+/**
+ * Asks Windows Hello to unlock the app. True when it's you.
+ */
+async helloVerify() : Promise<boolean> {
+    return await TAURI_INVOKE("hello_verify");
+},
+/**
  * Sets your "About me" ("" clears it).
  */
 async setAbout(about: string) : Promise<Result<Profile, CommandError>> {
@@ -961,6 +1017,22 @@ async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
 
 /** user-defined types **/
 
+/**
+ * How the app lock is set on this device.
+ */
+export type AppLock = { 
+/**
+ * A PIN is set: selfchat asks for it when it opens.
+ */
+on: boolean; 
+/**
+ * Also lock after this many minutes away; 0 only when selfchat opens.
+ */
+afterMin: number; 
+/**
+ * Offer Windows Hello (where the system has it) instead of typing the PIN.
+ */
+hello: boolean }
 export type AppState = { profile: Profile | null; settings: Settings }
 /**
  * A file sent with a message.

@@ -6401,6 +6401,8 @@ dependencies = [
  "tracing-subscriber",
  "user-idle",
  "uuid",
+ "windows",
+ "windows-future",
  "windows-sys 0.61.2",
 ]
 

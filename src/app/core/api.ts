@@ -1,5 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
-import type {
+import type { AppLock,
   HeldFor,
   MailboxOfferInfo,
   FoundFriend,
@@ -243,6 +243,15 @@ export interface CoreApi {
   setMailbox(on: boolean): Promise<Settings>;
   /** Sets or removes your profile picture (a small data URL). */
   setAvatar(avatar: string | null): Promise<Profile>;
+  /** The app lock on this device. */
+  appLock(): Promise<AppLock>;
+  /** Sets a PIN and turns the app lock on, or turns it off (null). */
+  setAppLockPin(pin: string | null): Promise<AppLock>;
+  setAppLockOptions(afterMin: number, hello: boolean): Promise<AppLock>;
+  checkAppLockPin(pin: string): Promise<boolean>;
+  /** Whether Windows Hello can unlock the app on this computer. */
+  helloAvailable(): Promise<boolean>;
+  helloVerify(): Promise<boolean>;
   /** Sets your "About me" ("" clears it). */
   setAbout(about: string): Promise<Profile>;
   /** Sets your custom status, or clears it (null). */

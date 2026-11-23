@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
-import { useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -16,6 +16,7 @@ import {
   Info,
   KeyRound,
   Lock,
+  LockKeyhole,
   Laptop,
   Monitor,
   Moon,
@@ -35,7 +36,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { Avatar, Button, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
 import { api, errorMessage, type CheckState, type CustomStatus, type Settings, type Theme } from "../../core/api";
 import {
   qk,
@@ -68,6 +69,7 @@ import { InlineEdit } from "../../components/inline-edit";
 import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
+import { lockNow } from "../../components/app-lock";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -105,6 +107,7 @@ const groups: { label: string; pages: Page[] }[] = [
         keywords: "friend requests messages invites groups strangers spam who can",
         body: () => <PrivacySection />,
       },
+      { id: "lock", label: "App lock", icon: LockKeyhole, keywords: "pin password windows hello lock protect", body: () => <AppLockSection /> },
       { id: "blocked", label: "Blocked and ignored", icon: Ban, keywords: "block unblock ignore spam", body: () => <BlockedSection /> },
     ],
   },
@@ -571,6 +574,7 @@ function RecoverySection() {
   const [show, setShow] = useState(false);
   const words = useRecoveryWords(show);
   const open = useUi((s) => s.open);
+  const others = (useDevices().data ?? []).filter((d) => !d.thisDevice).length;
   if (!profile) return null;
   const saved = profile.recoverySaved;
   return (
@@ -596,7 +600,11 @@ function RecoverySection() {
         <div className="min-w-0 flex-1">
           <p className="font-medium">{saved ? "You've saved your recovery words" : "You haven't saved your recovery words yet"}</p>
           <p className="text-[13px] text-muted">
-            {saved ? "Keep them safe. Anyone with them can open your account." : "Without them, losing your devices means losing your account."}
+            {saved
+              ? "Keep them safe. Anyone with them can open your account."
+              : others > 0
+                ? `Your other ${others === 1 ? "device" : `${others} devices`} can bring this one back. The words also cover losing every device.`
+                : "Without them or another device, losing this one means losing your account."}
           </p>
         </div>
         {!saved && (
@@ -699,7 +707,7 @@ function DevicesSection() {
         >
           <Field
             label="Code from the new device"
-            hint={'On the new device, install selfchat and choose "I already use selfchat". Type the code it shows.'}
+            hint={'On the new device, install selfchat and choose "Sign in with your phone or computer". Type the code it shows.'}
             error={link.error ? errorMessage(link.error) : undefined}
           >
             <div className="flex gap-2">
@@ -1079,6 +1087,118 @@ function ConnectionSection() {
         <RefreshCw className={cn(check.isFetching && "animate-spin")} /> Check again
       </Button>
     </Section>
+  );
+}
+
+function AppLockSection() {
+  const lock = useQuery({ queryKey: ["app-lock"], queryFn: () => api.appLock() });
+  const hello = useQuery({ queryKey: ["hello"], queryFn: () => api.helloAvailable() });
+  const qc = useQueryClient();
+  const [choosing, setChoosing] = useState(false);
+  const l = lock.data;
+  if (!l) return null;
+  const refresh = () => void qc.invalidateQueries({ queryKey: ["app-lock"] });
+  return (
+    <Section id="lock" title="App lock" description="Ask for a PIN when selfchat opens, so people who use this computer can't read your chats.">
+      <div className={card}>
+        <Row title="App lock" detail={l.on ? "On. selfchat asks for your PIN on this device." : "Off. Anyone using this computer can open selfchat."}>
+          <Switch
+            label="App lock"
+            checked={l.on}
+            onCheckedChange={(on) => {
+              if (on) setChoosing(true);
+              else if (confirm("Turn off the app lock on this device?")) void api.setAppLockPin(null).then(refresh);
+            }}
+          />
+        </Row>
+        <AnimatePresence initial={false}>
+          {l.on && (
+            <motion.div key="more" {...collapse} className="overflow-hidden">
+              <Row title="Lock again" detail="After you've been away from selfchat for this long.">
+                <Select
+                  label="Lock again"
+                  value={l.afterMin}
+                  onChange={(v) => void api.setAppLockOptions(v, l.hello).then(refresh)}
+                  options={[
+                    { value: 0, label: "Only when it opens" },
+                    { value: 1, label: "After 1 minute" },
+                    { value: 5, label: "After 5 minutes" },
+                    { value: 15, label: "After 15 minutes" },
+                    { value: 60, label: "After an hour" },
+                  ]}
+                />
+              </Row>
+              {hello.data && (
+                <Row title="Windows Hello" detail="Unlock with your face, fingerprint or Windows PIN instead of typing.">
+                  <Switch label="Windows Hello" checked={l.hello} onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, v).then(refresh)} />
+                </Row>
+              )}
+              <Row title="PIN">
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => setChoosing(true)}>
+                    Change PIN
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={lockNow}>
+                    Lock now
+                  </Button>
+                </div>
+              </Row>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+      <ChoosePin
+        open={choosing}
+        onClose={() => setChoosing(false)}
+        onDone={() => {
+          setChoosing(false);
+          refresh();
+        }}
+      />
+    </Section>
+  );
+}
+
+/** Choosing a PIN: typed twice, so a slip doesn't lock you out. */
+function ChoosePin({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+  const [pin, setPin] = useState("");
+  const [again, setAgain] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      setPin("");
+      setAgain("");
+      setError(null);
+    }
+  }, [open]);
+  const digits = (v: string) => v.replace(/\D/g, "").slice(0, 12);
+  return (
+    <Dialog open={open} onClose={onClose} title="Choose a PIN" description="4 to 12 digits. You'll type it when selfchat opens on this device.">
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (pin !== again) return setError("Those PINs don't match.");
+          try {
+            await api.setAppLockPin(pin);
+            onDone();
+          } catch (err) {
+            setError(errorMessage(err));
+          }
+        }}
+      >
+        <Field label="PIN">
+          <Input type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(digits(e.target.value))} />
+        </Field>
+        <Field label="Type it again">
+          <Input type="password" inputMode="numeric" autoComplete="new-password" value={again} onChange={(e) => setAgain(digits(e.target.value))} />
+        </Field>
+        {error && <p className="text-[13px] text-danger">{error}</p>}
+        <Button variant="primary" type="submit" disabled={pin.length < 4 || again.length < 4}>
+          Turn on app lock
+        </Button>
+      </form>
+    </Dialog>
   );
 }
 

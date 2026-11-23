@@ -3,6 +3,7 @@
 
 mod commands;
 mod files;
+mod hello;
 mod mailbox;
 mod power;
 mod tray;
@@ -85,6 +86,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_mailbox,
             set_typing,
             set_avatar,
+            app_lock,
+            set_app_lock_pin,
+            set_app_lock_options,
+            check_app_lock_pin,
+            hello_available,
+            hello_verify,
             set_about,
             set_custom_status,
             edit_message,

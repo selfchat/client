@@ -488,6 +488,57 @@ pub async fn typing_in(core: CoreState<'_>, chat_id: String) -> R<Vec<String>> {
     Ok(core.typing_in(&chat_id)?)
 }
 
+/// The app lock on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn app_lock(core: CoreState<'_>) -> R<selfchat_core::AppLock> {
+    Ok(core.app_lock()?)
+}
+
+/// Sets a PIN and turns the app lock on, or turns it off (`None`).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_app_lock_pin(core: CoreState<'_>, pin: Option<String>) -> R<selfchat_core::AppLock> {
+    Ok(core.set_app_lock_pin(pin.as_deref())?)
+}
+
+/// When the app lock comes on, and whether to offer Windows Hello.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_app_lock_options(core: CoreState<'_>, after_min: u32, hello: bool) -> R<selfchat_core::AppLock> {
+    Ok(core.set_app_lock_options(after_min, hello)?)
+}
+
+/// Whether a PIN opens the app lock.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_app_lock_pin(core: CoreState<'_>, pin: String) -> R<bool> {
+    Ok(core.check_app_lock_pin(&pin)?)
+}
+
+/// Whether Windows Hello can unlock the app on this computer.
+#[tauri::command]
+#[specta::specta]
+pub async fn hello_available() -> bool {
+    tauri::async_runtime::spawn_blocking(crate::hello::available).await.unwrap_or(false)
+}
+
+/// Asks Windows Hello to unlock the app. True when it's you.
+#[tauri::command]
+#[specta::specta]
+pub async fn hello_verify(app: AppHandle) -> bool {
+    #[cfg(windows)]
+    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = {
+        let _ = &app;
+        0
+    };
+    tauri::async_runtime::spawn_blocking(move || crate::hello::verify(hwnd, "Open selfchat"))
+        .await
+        .unwrap_or(false)
+}
+
 /// Sets or removes your profile picture (a small `data:image/...` URL).
 #[tauri::command]
 #[specta::specta]

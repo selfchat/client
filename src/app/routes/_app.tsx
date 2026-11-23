@@ -1,7 +1,7 @@
-import { Outlet, createFileRoute, redirect, useParams } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useNavigate, useParams } from "@tanstack/react-router";
 import { KeyRound } from "lucide-react";
 import { Button } from "@selfchat/ui";
-import { stateQuery, useCoreEvents, useProfile } from "../core/queries";
+import { stateQuery, useCoreEvents, useDevices, useProfile } from "../core/queries";
 import { useAutoUpdates } from "../core/updates";
 import { useIdleTracking, useMessageNotifications, useUnreadBadge } from "../core/presence";
 import { useUi } from "../core/ui-store";
@@ -10,6 +10,7 @@ import { Dialogs } from "../components/dialogs";
 import { LaunchUpdateScreen } from "../components/update-pill";
 import { ProfileCardLayer } from "../components/profile-card";
 import { Announcer } from "../components/announcer";
+import { AppLockGate } from "../components/app-lock";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context }) => {
@@ -36,21 +37,31 @@ function AppLayout() {
       <LaunchUpdateScreen />
       <ProfileCardLayer />
       <Announcer />
+      <AppLockGate />
     </div>
   );
 }
 
-/** Shown until the recovery words are saved. */
+/**
+ * Shown until there's a way back into the account: saved recovery words,
+ * or another device (either device can bring the other back).
+ */
 function RecoveryReminder() {
   const profile = useProfile();
+  const devices = useDevices().data;
   const open = useUi((s) => s.open);
-  if (!profile || profile.recoverySaved) return null;
+  const navigate = useNavigate();
+  const otherDevice = (devices ?? []).some((d) => !d.thisDevice);
+  if (!profile || profile.recoverySaved || !devices || otherDevice) return null;
   return (
     <div className="mx-2 mb-2 flex items-center gap-3 rounded-xl border border-volt/30 bg-volt-soft px-4 py-2">
-      <KeyRound className="size-4 text-volt-text" />
-      <p className="flex-1 text-[13px]">Save your recovery words so you never lose your chats.</p>
+      <KeyRound className="size-4 shrink-0 text-volt-text" />
+      <p className="flex-1 text-[13px]">Protect your account: save your recovery words or add another device, so losing this one doesn't lose your chats.</p>
+      <Button size="sm" variant="ghost" onClick={() => void navigate({ to: "/settings", hash: "devices" })}>
+        Add a device
+      </Button>
       <Button size="sm" variant="primary" onClick={() => open("recovery")}>
-        Save now
+        Save words
       </Button>
     </div>
   );

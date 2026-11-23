@@ -141,6 +141,8 @@ function declined() {
 
 let mockCode: { code: string; expiresAt: number; used: boolean } | null = null;
 let mockStartAtLogin = false;
+let mockPin: string | null = null;
+let mockLock = { on: false, afterMin: 15, hello: true };
 
 function summary(chatId: string): ChatSummary {
   const chat = db.chats.find((c) => c.id === chatId);
@@ -781,6 +783,22 @@ export const mockApi: CoreApi = {
     persist();
     return delay(db.profile!);
   },
+  async appLock() {
+    return mockLock;
+  },
+  async setAppLockPin(pin) {
+    if (pin !== null && !/^\d{4,12}$/.test(pin)) throw new CoreError("Use 4 to 12 digits.");
+    mockPin = pin;
+    mockLock = { ...mockLock, on: pin !== null };
+    return mockLock;
+  },
+  async setAppLockOptions(afterMin, hello) {
+    mockLock = { ...mockLock, afterMin, hello };
+    return mockLock;
+  },
+  checkAppLockPin: async (pin) => pin === mockPin,
+  helloAvailable: async () => false,
+  helloVerify: async () => false,
   async setAbout(about) {
     if (about.length > 190) throw new CoreError("Keep it to 190 characters or fewer.");
     if (db.profile) db.profile = { ...db.profile, about: about.trim() || null };
