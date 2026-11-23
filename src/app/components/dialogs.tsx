@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  ArrowLeft,
   ArrowRight,
+  ChevronRight,
+  Clock,
+  LogIn,
+  Plus,
   Check,
   ChevronDown,
   Copy,
@@ -20,7 +25,7 @@ import {
   Users,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, spring } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, fade, spring } from "@selfchat/ui";
 import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";
 import {
   useAddFriend,
@@ -298,37 +303,115 @@ export function MyCode() {
   );
 }
 
+type SpaceStep = "choose" | "create" | "join";
+
+/**
+ * The "+" next to Direct messages: create a space, or join one with an
+ * invite. Spaces aren't ready yet, so the last step says so instead of
+ * going ahead.
+ */
 function CreateSpaceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const options = [
-    { icon: <Laptop />, title: "Run it on this PC", detail: "Good for trying things out" },
-    { icon: <Server />, title: "My own server or VPS", detail: "One command with a copy button" },
-    { icon: <Users />, title: "A friend's server", detail: "Ask them for an invite link" },
+  const [step, setStep] = useState<SpaceStep>("choose");
+  const [invite, setInvite] = useState("");
+  useEffect(() => {
+    if (open) {
+      setStep("choose");
+      setInvite("");
+    }
+  }, [open]);
+  const titles: Record<SpaceStep, [string, string]> = {
+    choose: ["Create or join a space", "A space is a place for a community: rooms to talk in, with members and roles."],
+    create: ["Create a space", "A space runs on a computer that stays on. Pick where yours runs."],
+    join: ["Join a space", "Paste the invite link someone sent you."],
+  };
+  const [title, description] = titles[step];
+  const hosts = [
+    { icon: <Laptop />, title: "This computer", detail: "Good for trying it out. The space is open while this computer is on." },
+    { icon: <Server />, title: "Your own server", detail: "A home server, a NAS or a rented server. Set up with one command." },
   ];
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="Create a space"
-      description="Spaces need a computer that stays on. Set one up in about 10 minutes, or join a friend's space."
-    >
-      <div className="flex flex-col gap-2">
-        {options.map((o) => (
-          <div
-            key={o.title}
-            className="flex items-center gap-3 rounded-xl border border-line px-3.5 py-3 opacity-60"
-          >
-            <span className="text-muted [&_svg]:size-4.5">{o.icon}</span>
-            <span className="flex-1">
-              <span className="block font-medium">{o.title}</span>
-              <span className="block text-[12.5px] text-faint">{o.detail}</span>
-            </span>
-          </div>
-        ))}
-      </div>
-      <p className="mt-4 text-[13px] text-faint">
-        Spaces are coming in a later update, once private messages and calls are finished.
-      </p>
+    <Dialog open={open} onClose={onClose} title={title} description={description}>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={step} {...fade}>
+          {step === "choose" && (
+            <div className="flex flex-col gap-2">
+              <SpaceChoice icon={<Plus />} title="Create a space" detail="Start your own, for friends or a community." onClick={() => setStep("create")} />
+              <SpaceChoice icon={<LogIn />} title="Join a space" detail="Use an invite link from someone in the space." onClick={() => setStep("join")} />
+            </div>
+          )}
+          {step === "create" && (
+            <div className="flex flex-col gap-2">
+              {hosts.map((h) => (
+                <SpaceChoice key={h.title} icon={h.icon} title={h.title} detail={h.detail} disabled />
+              ))}
+            </div>
+          )}
+          {step === "join" && (
+            <Field label="Invite link">
+              <Input
+                value={invite}
+                onChange={(e) => setInvite(e.target.value)}
+                placeholder="selfchat://space/…"
+                aria-label="Invite link"
+                disabled
+              />
+            </Field>
+          )}
+          {step !== "choose" && (
+            <>
+              <p className="mt-4 flex items-start gap-2 rounded-xl bg-surface px-3.5 py-3 text-[13px] text-muted">
+                <Clock className="mt-0.5 size-4 shrink-0 text-faint" />
+                Spaces arrive in a later update, after calls. Everything else works today.
+              </p>
+              <div className="mt-5 flex justify-between">
+                <Button variant="ghost" onClick={() => setStep("choose")}>
+                  <ArrowLeft /> Back
+                </Button>
+                <Button variant="primary" disabled>
+                  {step === "create" ? "Create space" : "Join space"}
+                </Button>
+              </div>
+            </>
+          )}
+        </motion.div>
+      </AnimatePresence>
     </Dialog>
+  );
+}
+
+/** One choice in the space dialog: an icon, a title and a line about it. */
+function SpaceChoice({
+  icon,
+  title,
+  detail,
+  onClick,
+  disabled,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  detail: string;
+  onClick?: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        "group flex w-full items-center gap-3.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition-colors",
+        disabled ? "cursor-not-allowed opacity-60" : "hover:border-line-strong hover:bg-hover",
+      )}
+    >
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-surface-2 text-volt-text [&_svg]:size-[18px]">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{title}</span>
+        <span className="block text-[12.5px] text-faint">{detail}</span>
+      </span>
+      {!disabled && <ChevronRight className="size-4 shrink-0 text-faint group-hover:text-fg" />}
+    </button>
   );
 }
 
