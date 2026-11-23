@@ -1,13 +1,13 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { MessageCircle, Plus, Search } from "lucide-react";
-import { Kbd, LogoMark, SpaceTab } from "@selfchat/ui";
+import { Kbd, LogoMark, CommunityTab } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useChats } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { WindowControls } from "./window-frame";
 import { UpdatePill } from "./update-pill";
 
-/** Spaces are tabs here. Direct messages is always the first tab. */
+/** Communities are tabs here. Direct messages is always the first tab. */
 export function Titlebar() {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -20,8 +20,8 @@ export function Titlebar() {
       <div data-tauri-drag-region className="flex items-center pr-2 pl-1.5">
         <LogoMark className="size-5" />
       </div>
-      <nav className="flex items-center gap-1" aria-label="Spaces">
-        <SpaceTab
+      <nav className="flex items-center gap-1" aria-label="Communities">
+        <CommunityTab
           label="Direct messages"
           icon={<MessageCircle className="size-4" />}
           active={path.startsWith("/direct")}
@@ -30,10 +30,10 @@ export function Titlebar() {
         />
         <button
           type="button"
-          aria-label="Create or join a space"
-          data-tooltip="Create or join a space"
+          aria-label="Create or join a community"
+          data-tooltip="Create or join a community"
           data-tooltip-side="bottom"
-          onClick={() => open("createSpace")}
+          onClick={() => open("createCommunity")}
           className="flex size-8 items-center justify-center rounded-[10px] text-faint hover:bg-hover hover:text-fg"
         >
           <Plus className="size-4" />

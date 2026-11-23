@@ -6,8 +6,8 @@ import { collapse, popUp } from "./motion";
 import { EmojiText, isEmojiOnly } from "./emoji-text";
 import { cn } from "./cn";
 
-/** A space in the titlebar. */
-export function SpaceTab({
+/** A community (or Direct messages) in the titlebar. */
+export function CommunityTab({
   label,
   icon,
   active,

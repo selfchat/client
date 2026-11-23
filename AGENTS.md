@@ -109,7 +109,7 @@ not for someone reading the code.
 ### In the app (settings, dialogs, empty states)
 
 - **Page and dialog titles:** a short noun or verb phrase in sentence
-  case, no full stop: "Privacy", "Blocked people", "Create a space".
+  case, no full stop: "Privacy", "Blocked people", "Create a community".
 - **Page and dialog descriptions:** one sentence, two at most, under
   about 100 characters, saying what you can do here: "Choose who can
   reach you if they aren't your friend." Details go in the rows.
@@ -119,7 +119,7 @@ not for someone reading the code.
   a full stop: "People who aren't your friends can write to you without
   sending a request first." Leave it out if the title says it all.
 - **Buttons:** a verb, sentence case: "Join", "Decline all", "Create
-  space". Danger in red, never the only way out.
+  community". Danger in red, never the only way out.
 - Second person ("you", "your"), plain words from the naming skill, no
   jargon, no exclamation marks.
 

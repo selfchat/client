@@ -31,7 +31,7 @@ Messages show on the other screen in a fraction of a second once two devices
 have talked: connections stay open with QUIC keep-alives, and the UI is
 pushed every change instead of polling.
 
-Not yet: calls (phase 4), spaces (phase 5) and phones (phase 6).
+Not yet: calls (phase 4), communities (phase 5) and phones (phase 6).
 
 ## Layout
 

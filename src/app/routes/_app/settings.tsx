@@ -833,7 +833,7 @@ function MailboxSection() {
         <Explainer
           icon={<Users className="size-4" />}
           title="Community servers"
-          body="Servers people run for spaces, with rooms for a group of people. Your direct chats and groups never go through them."
+          body="Servers people run for communities, with rooms for a group of people. Your direct chats and groups never go through them."
         />
       </div>
     </Section>

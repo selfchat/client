@@ -6,7 +6,7 @@ export { Switch } from "./switch";
 export { Avatar, GroupAvatar, STATUS_TEXT } from "./avatar";
 export { Dialog } from "./dialog";
 export { StatusDot, Kbd, LivePill, Pane, PaneHeader, Spinner, type DotState } from "./bits";
-export { SpaceTab, RoomRow, MessageItem, Composer, StatusIcon, TypingLine, type DeliveryStatus, type Mentionable } from "./chat";
+export { CommunityTab, RoomRow, MessageItem, Composer, StatusIcon, TypingLine, type DeliveryStatus, type Mentionable } from "./chat";
 export { TooltipLayer } from "./tooltip";
 export { EmojiText, isEmojiOnly } from "./emoji-text";
 export { arrive, collapse, ease, fade, pop, popDown, popUp, sidePanel, spring } from "./motion";

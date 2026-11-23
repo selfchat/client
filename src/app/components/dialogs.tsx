@@ -64,7 +64,7 @@ export function Dialogs() {
       <AddFriendDialog open={dialog === "addFriend"} onClose={close} />
       <NewGroupDialog open={dialog === "newGroup"} onClose={close} />
       <AddPeopleDialog open={dialog === "addPeople"} onClose={close} />
-      <CreateSpaceDialog open={dialog === "createSpace"} onClose={close} />
+      <CreateCommunityDialog open={dialog === "createCommunity"} onClose={close} />
       <Launcher open={dialog === "launcher"} onClose={close} />
       <RecoveryDialog open={dialog === "recovery"} onClose={close} />
       <ClearHistoryDialog open={dialog === "clearHistory"} onClose={close} />
@@ -303,15 +303,15 @@ export function MyCode() {
   );
 }
 
-type SpaceStep = "choose" | "create" | "join";
+type CommunityStep = "choose" | "create" | "join";
 
 /**
- * The "+" next to Direct messages: create a space, or join one with an
- * invite. Spaces aren't ready yet, so the last step says so instead of
- * going ahead.
+ * The "+" next to Direct messages: create a community, or join one with
+ * an invite. Communities aren't ready yet, so the last step says so
+ * instead of going ahead.
  */
-function CreateSpaceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [step, setStep] = useState<SpaceStep>("choose");
+function CreateCommunityDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [step, setStep] = useState<CommunityStep>("choose");
   const [invite, setInvite] = useState("");
   useEffect(() => {
     if (open) {
@@ -319,14 +319,14 @@ function CreateSpaceDialog({ open, onClose }: { open: boolean; onClose: () => vo
       setInvite("");
     }
   }, [open]);
-  const titles: Record<SpaceStep, [string, string]> = {
-    choose: ["Create or join a space", "A space is a place for a community: rooms to talk in, with members and roles."],
-    create: ["Create a space", "A space runs on a computer that stays on. Pick where yours runs."],
-    join: ["Join a space", "Paste the invite link someone sent you."],
+  const titles: Record<CommunityStep, [string, string]> = {
+    choose: ["Create or join a community", "A place for a group of people, with rooms to talk in, members and roles."],
+    create: ["Create a community", "A community runs on a computer that stays on. Pick where yours runs."],
+    join: ["Join a community", "Paste the invite link someone sent you."],
   };
   const [title, description] = titles[step];
   const hosts = [
-    { icon: <Laptop />, title: "This computer", detail: "Good for trying it out. The space is open while this computer is on." },
+    { icon: <Laptop />, title: "This computer", detail: "Good for trying it out. The community is open while this computer is on." },
     { icon: <Server />, title: "Your own server", detail: "A home server, a NAS or a rented server. Set up with one command." },
   ];
   return (
@@ -335,14 +335,14 @@ function CreateSpaceDialog({ open, onClose }: { open: boolean; onClose: () => vo
         <motion.div key={step} {...fade}>
           {step === "choose" && (
             <div className="flex flex-col gap-2">
-              <SpaceChoice icon={<Plus />} title="Create a space" detail="Start your own, for friends or a community." onClick={() => setStep("create")} />
-              <SpaceChoice icon={<LogIn />} title="Join a space" detail="Use an invite link from someone in the space." onClick={() => setStep("join")} />
+              <CommunityChoice icon={<Plus />} title="Create a community" detail="Start your own, for a club, a team or your friends." onClick={() => setStep("create")} />
+              <CommunityChoice icon={<LogIn />} title="Join a community" detail="Use an invite link from someone who's in it." onClick={() => setStep("join")} />
             </div>
           )}
           {step === "create" && (
             <div className="flex flex-col gap-2">
               {hosts.map((h) => (
-                <SpaceChoice key={h.title} icon={h.icon} title={h.title} detail={h.detail} disabled />
+                <CommunityChoice key={h.title} icon={h.icon} title={h.title} detail={h.detail} disabled />
               ))}
             </div>
           )}
@@ -351,7 +351,7 @@ function CreateSpaceDialog({ open, onClose }: { open: boolean; onClose: () => vo
               <Input
                 value={invite}
                 onChange={(e) => setInvite(e.target.value)}
-                placeholder="selfchat://space/…"
+                placeholder="selfchat://community/…"
                 aria-label="Invite link"
                 disabled
               />
@@ -361,14 +361,14 @@ function CreateSpaceDialog({ open, onClose }: { open: boolean; onClose: () => vo
             <>
               <p className="mt-4 flex items-start gap-2 rounded-xl bg-surface px-3.5 py-3 text-[13px] text-muted">
                 <Clock className="mt-0.5 size-4 shrink-0 text-faint" />
-                Spaces arrive in a later update, after calls. Everything else works today.
+                Communities arrive in a later update, after calls. Everything else works today.
               </p>
               <div className="mt-5 flex justify-between">
                 <Button variant="ghost" onClick={() => setStep("choose")}>
                   <ArrowLeft /> Back
                 </Button>
                 <Button variant="primary" disabled>
-                  {step === "create" ? "Create space" : "Join space"}
+                  {step === "create" ? "Create community" : "Join community"}
                 </Button>
               </div>
             </>
@@ -379,8 +379,8 @@ function CreateSpaceDialog({ open, onClose }: { open: boolean; onClose: () => vo
   );
 }
 
-/** One choice in the space dialog: an icon, a title and a line about it. */
-function SpaceChoice({
+/** One choice in the community dialog: an icon, a title and a line about it. */
+function CommunityChoice({
   icon,
   title,
   detail,
@@ -507,7 +507,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
       })),
       { id: "add", label: "Add a friend", icon: <UserPlus />, run: () => openDialog("addFriend") },
       { id: "group", label: "New group", icon: <Users />, run: () => openDialog("newGroup") },
-      { id: "space", label: "Create a space", icon: <Users />, run: () => openDialog("createSpace") },
+      { id: "community", label: "Create a community", icon: <Users />, run: () => openDialog("createCommunity") },
       { id: "settings", label: "Settings", icon: <Settings />, run: go(() => navigate({ to: "/settings" })) },
       {
         id: "check",

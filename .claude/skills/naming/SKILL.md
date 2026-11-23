@@ -1,6 +1,6 @@
 ---
 name: naming
-description: The one word selfchat uses for each thing, in both selfchat/client and selfchat/server - app text, docs, code, command output, logs, issues, pull requests and release notes. Use before naming or describing anything - a setting, a screen, a type, a function, a command, an env var, a doc - and when a word in the project looks inconsistent (mailbox, mailbox server, personal node, built-in mailbox, friend code, device code, pairing link, setup command, direct chat, group, space, room, relay, status, presence, username, account, identity).
+description: The one word selfchat uses for each thing, in both selfchat/client and selfchat/server - app text, docs, code, command output, logs, issues, pull requests and release notes. Use before naming or describing anything - a setting, a screen, a type, a function, a command, an env var, a doc - and when a word in the project looks inconsistent (mailbox, mailbox server, personal node, built-in mailbox, friend code, device code, pairing link, setup command, direct chat, group, community, room, relay, status, presence, username, account, identity).
 ---
 
 # Naming standard
@@ -77,7 +77,7 @@ request as the code that needs it.
 | **friend link** | The link anyone can use to send you a friend request. | `FriendLink` | invite link, profile link, contact link |
 | **friend code** | The short code you show someone in person so they can add you. | `FriendCode` | invite code, add code, PIN |
 | **Reset my link** | Making old friend links stop working (#90). | `reset_friend_link` | revoke, rotate (on screen) |
-| **invite** | Only for groups and spaces: asking someone to join one. | `invite` | (never for friends; that's a friend request) |
+| **invite** | Only for groups and communities: asking someone to join one. | `invite` | (never for friends; that's a friend request) |
 | **group invite** | A group someone who isn't your friend added you to, waiting on the Friends page until you **join**, **decline** or **block**. | `invited_by`, `accept_invite`, `decline_invite` | group request, pending group |
 | **Privacy** | The settings page for who can reach you without being your friend: **Friend requests** (Everyone, People in your groups, Nobody), **Messages from anyone**, **Group invites from anyone**. | `PrivacySettings`, `RequestsFrom`, `messages_from_anyone`, `invites_from_anyone` | permissions, DM settings, safety settings |
 
@@ -98,14 +98,14 @@ request as the code that needs it.
 | **mute** | No notifications from a chat, for a while or for good. | `mute_chat`, `muted_until` | silence, snooze |
 | **Waiting**, **Sent**, **Delivered**, **Read**, **Not sent** | Message ticks. "Sent" also covers a message waiting on their mailbox. | `MessageStatus`; `Stored` shows as Sent | Seen, Received, Queued, Failed |
 
-## Spaces (community servers)
+## Communities (community servers)
 
 | Write | Means | Code | Never |
 |---|---|---|---|
-| **community server** | selfchat-server running spaces for a group of people. | `selfchat-community`, `community` | guild, instance, homeserver, hub |
-| **space** | A community on a community server: its rooms, members and roles. | `Space` | server (for a space), guild, workspace, community (for one space) |
-| **room** | A place to talk inside a space. **Voice room** for voice. | `Room` | channel, chat (for a room) |
-| **role**, **member**, **moderator**, **owner** | People and permissions in a space. Moderators can also delete messages in a group. | same words | admin (use owner or moderator), mod |
+| **community server** | selfchat-server running communities. | `selfchat-community`, `community_server` | guild, instance, homeserver, hub |
+| **community** | A place for a group of people on a community server: its rooms, members and roles. One server can run several. | `Community` | space, server (for a community), guild, workspace, hub |
+| **room** | A place to talk inside a community. **Voice room** for voice. | `Room` | channel, chat (for a room) |
+| **role**, **member**, **moderator**, **owner** | People and permissions in a community. Moderators can also delete messages in a group. | same words | admin (use owner or moderator), mod |
 
 ## Mailboxes
 
@@ -166,7 +166,7 @@ hold your messages if they offer and you accept.
 | Write | When | Never |
 |---|---|---|
 | **Add** | Putting something on your account or a list: a friend, a device, a mailbox server. | Register, Connect |
-| **New group**, **Create a space** | Making a group or a space. | Start a group, Make a group |
+| **New group**, **Create a community** | Making a group or a community. | Start a group, Make a group |
 | **Remove** | Taking it off the list. Nothing is destroyed. | Delete, Unlink, Unpair |
 | **Delete** | Destroying data for good: messages, files, backups. | Remove, Erase, Purge |
 | **Forget** | Only for a mailbox forgetting one of your devices. | Unpair |
