@@ -17,7 +17,7 @@
   --sc-border-strong: #3d413c;
   --sc-fg: #d8dbd2; /* Off-white: softer on the eyes than near-white. */
   --sc-muted: #a0a59b;
-  --sc-faint: #6c7168;
+  --sc-faint: #83887f; /* 4.8:1 on panes: readable small text. */
   --sc-volt: #c8f542;
   --sc-volt-hover: #d6fb6a;
   --sc-on-volt: #141514;
@@ -42,7 +42,7 @@
   --sc-border-strong: #c9c5ba;
   --sc-fg: #1a1b19;
   --sc-muted: #5d6159;
-  --sc-faint: #8b8f86;
+  --sc-faint: #6b6f67; /* 4.7:1 on panes. */
   --sc-volt: #c8f542;
   --sc-volt-hover: #b9e832;
   --sc-on-volt: #141514;

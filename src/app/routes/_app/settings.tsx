@@ -67,6 +67,7 @@ import { MyCode } from "../../components/dialogs";
 import { InlineEdit } from "../../components/inline-edit";
 import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
+import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -135,7 +136,7 @@ const groups: { label: string; pages: Page[] }[] = [
     pages: [
       { id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> },
       { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free", body: () => <StorageSection /> },
-      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper", body: () => <AppearanceSection /> },
+      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
     ],
   },
@@ -1513,6 +1514,30 @@ function ThemeMini({ t }: { t: (typeof themePreview)["paper"] }) {
   );
 }
 
+function TextSizeRow() {
+  const [size, setSize] = useState(textSize);
+  return (
+    <Row title="Text size" detail="Makes everything in selfchat bigger or smaller, on this device.">
+      <select
+        aria-label="Text size"
+        className={select}
+        value={size}
+        onChange={(e) => {
+          const n = Number(e.target.value);
+          setSize(n);
+          applyTextSize(n, true);
+        }}
+      >
+        {TEXT_SIZES.map((t) => (
+          <option key={t.value} value={t.value}>
+            {t.label}
+          </option>
+        ))}
+      </select>
+    </Row>
+  );
+}
+
 function AppearanceSection() {
   const [s, set] = useSetting();
   if (!s) return null;
@@ -1558,6 +1583,9 @@ function AppearanceSection() {
             </button>
           );
         })}
+      </div>
+      <div className={card}>
+        <TextSizeRow />
       </div>
     </Section>
   );

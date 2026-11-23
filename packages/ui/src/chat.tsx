@@ -115,13 +115,23 @@ const statusText: Record<DeliveryStatus, string> = {
  * Clock: not sent yet. One tick: sent (waiting in their mailbox). Two
  * ticks: delivered to their device. Two coloured ticks: read.
  */
+/** What each tick means, for screen readers. */
+const TICK_TEXT: Record<DeliveryStatus, string> = {
+  waiting: "Waiting",
+  stored: "Sent",
+  delivered: "Delivered",
+  read: "Read",
+  failed: "Not sent",
+};
+
 export function StatusIcon({ status, className }: { status: DeliveryStatus; className?: string }) {
   const cls = cn("size-3.5", className);
-  if (status === "waiting") return <Clock className={cls} />;
-  if (status === "stored") return <Check className={cls} />;
-  if (status === "delivered") return <CheckCheck className={cls} />;
-  if (status === "read") return <CheckCheck className={cn(cls, "text-volt-text")} />;
-  return <AlertCircle className={cn(cls, "text-danger")} />;
+  const label = { role: "img", "aria-label": TICK_TEXT[status] } as const;
+  if (status === "waiting") return <Clock className={cls} {...label} />;
+  if (status === "stored") return <Check className={cls} {...label} />;
+  if (status === "delivered") return <CheckCheck className={cls} {...label} />;
+  if (status === "read") return <CheckCheck className={cn(cls, "text-volt-text")} {...label} />;
+  return <AlertCircle className={cn(cls, "text-danger")} {...label} />;
 }
 
 export function MessageItem({

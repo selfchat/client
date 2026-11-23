@@ -9,6 +9,7 @@ import { Titlebar } from "../components/titlebar";
 import { Dialogs } from "../components/dialogs";
 import { LaunchUpdateScreen } from "../components/update-pill";
 import { ProfileCardLayer } from "../components/profile-card";
+import { Announcer } from "../components/announcer";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context }) => {
@@ -34,6 +35,7 @@ function AppLayout() {
       <Dialogs />
       <LaunchUpdateScreen />
       <ProfileCardLayer />
+      <Announcer />
     </div>
   );
 }

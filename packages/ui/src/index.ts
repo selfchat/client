@@ -8,5 +8,6 @@ export { Dialog } from "./dialog";
 export { StatusDot, Kbd, LivePill, Pane, PaneHeader, Spinner, type DotState } from "./bits";
 export { CommunityTab, RoomRow, MessageItem, Composer, StatusIcon, TypingLine, type DeliveryStatus, type Mentionable } from "./chat";
 export { TooltipLayer } from "./tooltip";
+export { useFocusTrap } from "./focus";
 export { EmojiText, isEmojiOnly } from "./emoji-text";
 export { arrive, collapse, ease, fade, pop, popDown, popUp, sidePanel, spring, slide } from "./motion";

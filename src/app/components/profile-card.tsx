@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserPlus, Users } from "lucide-react";
-import { Avatar, Button, cn, pop, popDown } from "@selfchat/ui";
+import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
 import type { Contact, Presence, UserStatus } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
 import { useUi } from "../core/ui-store";
@@ -70,6 +70,10 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; origin: string } | null>(null);
   const [more, setMore] = useState(false);
+  useFocusTrap(box, true);
+  useEffect(() => {
+    requestAnimationFrame(() => box.current?.querySelector<HTMLElement>("button")?.focus());
+  }, []);
 
   const me = state?.profile;
   const isMe = me?.identityId === identity;
@@ -124,6 +128,8 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
       ref={box}
       {...pop}
       role="dialog"
+      aria-modal="false"
+      tabIndex={-1}
       aria-label={`${name}'s profile`}
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? 0, width: WIDTH, transformOrigin: pos?.origin }}
       className="fixed z-[60] overflow-hidden rounded-[18px] border border-line bg-pane shadow-pane"

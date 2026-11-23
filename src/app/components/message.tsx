@@ -284,6 +284,7 @@ export function ChatMessage({
                 type="button"
                 onClick={() => toggle(r.emoji)}
                 aria-pressed={r.mine}
+                aria-label={`${r.emoji} ${r.count}: ${r.people.map((p) => (p === me ? "you" : (people.get(p)?.name ?? "someone"))).join(", ")}`}
                 data-tooltip={r.people.map((p) => (p === me ? "You" : (people.get(p)?.name ?? "Someone"))).join(", ")}
                 className={cn(
                   "flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[12.5px]",

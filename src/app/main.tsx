@@ -9,6 +9,9 @@ import "@fontsource-variable/geist-mono";
 import "./styles.css";
 
 import { routeTree } from "./routeTree.gen";
+import { applyTextSize, textSize } from "./lib/text-size";
+
+applyTextSize(textSize());
 
 const queryClient = new QueryClient({
   defaultOptions: {
