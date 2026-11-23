@@ -68,6 +68,9 @@ export const tauriApi: CoreApi = {
     /Windows/i.test(navigator.userAgent) ? `http://localfile.localhost/${token}` : `localfile://localhost/${token}`,
   storageInfo: () => un(commands.storageInfo()),
   clearReceivedFiles: () => un(commands.clearReceivedFiles()),
+  removeFiles: (ids) => un(commands.removeFiles(ids)),
+  fileCleanup: () => un(commands.fileCleanup()),
+  setFileCleanup: (days, min) => un(commands.setFileCleanup(days, min)),
   async pickFiles() {
     const picked = await open({ title: "Send files", multiple: true, directory: false });
     if (!picked) return [];

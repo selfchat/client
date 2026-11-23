@@ -976,6 +976,40 @@ async clearReceivedFiles() : Promise<Result<number, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Deletes these files from this device (files you sent and pinned ones
+ * stay); returns the bytes freed.
+ */
+async removeFiles(attachmentIds: string[]) : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_files", { attachmentIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How old received files are cleaned up on this device.
+ */
+async fileCleanup() : Promise<Result<FileCleanup, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("file_cleanup") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets the clean-up (0 days for never) and runs it now; returns it after.
+ */
+async setFileCleanup(olderThanDays: number, minBytes: number) : Promise<Result<FileCleanup, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_file_cleanup", { olderThanDays, minBytes }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async backUpNow() : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("back_up_now") };
@@ -1246,6 +1280,22 @@ export type EmbedInfo = { url: string; title: string | null; description: string
  * e.g. `youtube:dQw4w9WgXcQ`.
  */
 video: string | null }
+/**
+ * Cleaning up files on this device by itself.
+ */
+export type FileCleanup = { 
+/**
+ * Delete received files older than this many days; 0 never.
+ */
+olderThanDays: number; 
+/**
+ * Only files at least this big (bytes); 0 any size.
+ */
+minBytes: number; 
+/**
+ * When it last ran (ms), and what it freed.
+ */
+lastRun: number; lastFreed: number }
 /**
  * Whose friend code it is: their name, to check, and their link, to add.
  */

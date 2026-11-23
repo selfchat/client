@@ -138,7 +138,7 @@ const groups: { label: string; pages: Page[] }[] = [
     label: "This device",
     pages: [
       { id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> },
-      { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free", body: () => <StorageSection /> },
+      { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free clean up delete old automatic", body: () => <StorageSection /> },
       { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
     ],
@@ -1578,6 +1578,7 @@ function StorageSection() {
             Clear
           </Button>
         </Row>
+        <CleanupRows />
         {d?.chats.slice(0, 6).map((c) => (
           <Row key={c.chatId} title={c.title || "Chat"} detail={`${c.files} file${c.files === 1 ? "" : "s"}`}>
             <span className="text-[13px] text-muted">{formatSize(c.bytes)}</span>
@@ -1586,6 +1587,67 @@ function StorageSection() {
       </div>
       {freed !== null && <p className="mt-2 text-[13px] text-muted">Freed {formatSize(freed)}.</p>}
     </Section>
+  );
+}
+
+const CLEANUP_AGES = [
+  { value: 0, label: "Never" },
+  { value: 7, label: "Older than 1 week" },
+  { value: 30, label: "Older than 1 month" },
+  { value: 90, label: "Older than 3 months" },
+] as const;
+
+const MB = 1024 * 1024;
+const CLEANUP_SIZES = [
+  { value: 0, label: "Any size" },
+  { value: 10 * MB, label: "Over 10 MB" },
+  { value: 50 * MB, label: "Over 50 MB" },
+  { value: 100 * MB, label: "Over 100 MB" },
+] as const;
+
+/** Deleting old received files by itself, once a day. */
+function CleanupRows() {
+  const qc = useQueryClient();
+  const c = useQuery({ queryKey: ["fileCleanup"], queryFn: () => api.fileCleanup() }).data;
+  if (!c) return null;
+  const save = async (days: number, min: number) => {
+    qc.setQueryData(["fileCleanup"], await api.setFileCleanup(days, min));
+    void qc.invalidateQueries({ queryKey: ["storage"] });
+    void qc.invalidateQueries({ queryKey: ["messages"] });
+  };
+  const last = c.lastRun ? ` Last time it freed ${formatSize(c.lastFreed)}.` : "";
+  return (
+    <>
+      <Row
+        title="Clean up automatically"
+        detail={
+          c.olderThanDays
+            ? `Deletes files others sent you once a day. Files you sent and pinned files stay.${last}`
+            : "Delete old files others sent you once a day. Files you sent and pinned files stay."
+        }
+      >
+        <Select
+          label="Clean up automatically"
+          value={c.olderThanDays}
+          onChange={(d) => void save(d, c.minBytes)}
+          options={CLEANUP_AGES.map((o) => ({ value: o.value as number, label: o.label }))}
+        />
+      </Row>
+      <AnimatePresence initial={false}>
+        {c.olderThanDays > 0 && (
+          <motion.div key="size" {...collapse} className="overflow-hidden">
+            <Row title="Only files" detail="Keep small files, like voice notes and pictures, and clean up only big ones.">
+              <Select
+                label="Only files"
+                value={c.minBytes}
+                onChange={(m) => void save(c.olderThanDays, m)}
+                options={CLEANUP_SIZES.map((o) => ({ value: o.value as number, label: o.label }))}
+              />
+            </Row>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 

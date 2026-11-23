@@ -29,6 +29,7 @@ import type { AppLock,
   Settings,
   StagedFile,
   StorageInfo,
+  FileCleanup,
   UserStatus,
 } from "./bindings";
 import { mockApi } from "./mock";
@@ -76,6 +77,7 @@ export type {
   StagedFile,
   StorageChat,
   StorageInfo,
+  FileCleanup,
   Theme,
   UserStatus,
 } from "./bindings";
@@ -134,6 +136,12 @@ export interface CoreApi {
   storageInfo(): Promise<StorageInfo>;
   /** Deletes files others sent you; returns the bytes freed. */
   clearReceivedFiles(): Promise<number>;
+  /** Deletes these files from this device (yours and pinned ones stay); returns the bytes freed. */
+  removeFiles(attachmentIds: string[]): Promise<number>;
+  /** How old received files are cleaned up on this device. */
+  fileCleanup(): Promise<FileCleanup>;
+  /** Sets the clean-up (0 days for never) and runs it now. */
+  setFileCleanup(olderThanDays: number, minBytes: number): Promise<FileCleanup>;
   /** Files dropped on the window: called with "over" while dragging, then the paths. Returns an unsubscribe. */
   onFileDrop(cb: (e: { type: "over" | "leave" } | { type: "drop"; paths: string[] }) => void): () => void;
   /** Changes what a member of a group may do (the owner only). */

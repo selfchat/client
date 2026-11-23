@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Trash2, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
 import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
@@ -952,41 +953,152 @@ function useInspectedChat(contact: Contact) {
 }
 
 /** Recent files in the chat; click one to see the message it came in. */
+/**
+ * Files in this chat, newest or biggest first. Files others sent can be
+ * deleted from this device, one at a time or several at once.
+ */
 function FilesSection({ chatId }: { chatId: string }) {
   const messages = useMessages(chatId).data ?? [];
-  const files = messages
-    .flatMap((m) => m.attachments.filter((a) => !a.id.startsWith("local-")).map((a) => ({ m, a })))
-    .reverse()
-    .slice(0, 8);
+  const qc = useQueryClient();
+  const [order, setOrder] = useState<"newest" | "biggest">("newest");
+  const [all, setAll] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [freed, setFreed] = useState<number | null>(null);
+  const files = messages.flatMap((m) => m.attachments.filter((a) => !a.id.startsWith("local-")).map((a) => ({ m, a }))).reverse();
+  if (order === "biggest") files.sort((x, y) => y.a.size - x.a.size);
+  const shown = all ? files : files.slice(0, 8);
+  // Only files others sent, that are on this device and not pinned.
+  const removable = ({ m, a }: (typeof files)[number]) => !m.mine && !m.pinned && a.ready;
+  const remove = async (ids: string[]) => {
+    const n = ids.length;
+    const ask =
+      n === 1
+        ? "Delete this file from this device? You can download it again while someone still has it."
+        : `Delete ${n} files from this device? You can download them again while someone still has them.`;
+    if (!confirm(ask)) return;
+    setFreed(await api.removeFiles(ids));
+    setPicked(new Set());
+    setPicking(false);
+    void qc.invalidateQueries({ queryKey: ["messages"] });
+    void qc.invalidateQueries({ queryKey: ["storage"] });
+  };
   return (
     <section className="border-b border-line px-5 py-4">
       <h4 className="flex items-center gap-1.5 text-[13px] font-medium [&_svg]:size-4 [&_svg]:text-faint">
         <File /> Files
+        {files.length > 0 && <span className="text-[12px] font-normal text-faint">{files.length}</span>}
+        {files.some(removable) && (
+          <button
+            type="button"
+            onClick={() => {
+              setPicking((p) => !p);
+              setPicked(new Set());
+            }}
+            className="ml-auto rounded-md px-1.5 py-0.5 text-[12px] font-normal text-muted hover:bg-hover hover:text-fg"
+          >
+            {picking ? "Cancel" : "Select"}
+          </button>
+        )}
       </h4>
       {files.length === 0 ? (
         <p className="mt-1.5 text-[12.5px] text-faint">Pictures, videos and files in this chat show up here.</p>
       ) : (
-        <ul className="mt-2 flex flex-col gap-0.5">
-          {files.map(({ m, a }) => (
-            <li key={`${m.id}${a.id}`}>
-              <button
-                type="button"
-                onClick={() => document.getElementById(`msg-${m.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
-                className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-hover"
-              >
-                {a.ready && a.mime.startsWith("image/") ? (
-                  <img src={api.attachmentUrl(m.id, a.id)} alt="" className="size-8 shrink-0 rounded-md object-cover" />
-                ) : (
-                  <FileText className="size-8 shrink-0 p-1 text-faint" />
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] text-fg">{a.name}</span>
-                  <span className="block text-[11.5px] text-faint">{formatSize(a.size)}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          {files.length > 1 && (
+            <div role="tablist" aria-label="Order" className="mt-2 flex gap-1 text-[12px]">
+              {(["newest", "biggest"] as const).map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  role="tab"
+                  aria-selected={order === o}
+                  onClick={() => setOrder(o)}
+                  className={cn("rounded-md px-2 py-0.5", order === o ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg")}
+                >
+                  {o === "newest" ? "Newest" : "Biggest"}
+                </button>
+              ))}
+            </div>
+          )}
+          <ul className="mt-1.5 flex flex-col gap-0.5">
+            {shown.map((f) => {
+              const { m, a } = f;
+              const can = removable(f);
+              return (
+                <li key={`${m.id}${a.id}`} className="group/file flex items-center gap-1">
+                  {picking && (
+                    <Checkbox
+                      aria-label={`Select ${a.name}`}
+                      disabled={!can}
+                      checked={picked.has(a.id)}
+                      onCheckedChange={(on) =>
+                        setPicked((p) => {
+                          const n = new Set(p);
+                          if (on) n.add(a.id);
+                          else n.delete(a.id);
+                          return n;
+                        })
+                      }
+                      className="mr-1"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => document.getElementById(`msg-${m.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-hover"
+                  >
+                    {a.ready && a.mime.startsWith("image/") ? (
+                      <img src={api.attachmentUrl(m.id, a.id)} alt="" className="size-8 shrink-0 rounded-md object-cover" />
+                    ) : (
+                      <FileText className="size-8 shrink-0 p-1 text-faint" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] text-fg">{a.name}</span>
+                      <span className="block text-[11.5px] text-faint">
+                        {formatSize(a.size)}
+                        {!a.ready ? " · Not on this device" : m.mine ? " · Sent by you" : m.pinned ? " · Pinned" : ""}
+                      </span>
+                    </span>
+                  </button>
+                  {can && !picking && (
+                    <button
+                      type="button"
+                      aria-label={`Delete ${a.name} from this device`}
+                      data-tooltip="Delete from this device"
+                      onClick={() => void remove([a.id])}
+                      className="flex size-7 shrink-0 items-center justify-center rounded-lg text-faint opacity-0 group-hover/file:opacity-100 hover:bg-hover hover:text-danger focus-visible:opacity-100"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {files.length > 8 && (
+            <button type="button" onClick={() => setAll((a) => !a)} className="mt-1 px-1.5 text-[12.5px] text-muted hover:text-fg">
+              {all ? "Show fewer" : `Show all ${files.length}`}
+            </button>
+          )}
+          <AnimatePresence>
+            {picking && (
+              <motion.div key="bar" {...collapse} className="overflow-hidden">
+                <div className="mt-2 flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={picked.size === 0}
+                    onClick={() => void remove([...picked])}
+                  >
+                    <Trash2 /> Delete selected{picked.size > 0 && ` (${picked.size})`}
+                  </Button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+          {freed !== null && <p className="mt-1.5 text-[12px] text-faint">Freed {formatSize(freed)}.</p>}
+        </>
       )}
     </section>
   );

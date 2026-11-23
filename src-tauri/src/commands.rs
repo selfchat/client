@@ -685,6 +685,30 @@ pub async fn clear_received_files(core: CoreState<'_>) -> R<u64> {
     Ok(core.clear_received_files()?)
 }
 
+/// Deletes these files from this device (files you sent and pinned ones
+/// stay); returns the bytes freed.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_files(core: CoreState<'_>, attachment_ids: Vec<String>) -> R<u64> {
+    Ok(core.remove_files(&attachment_ids)?)
+}
+
+/// How old received files are cleaned up on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn file_cleanup(core: CoreState<'_>) -> R<selfchat_core::FileCleanup> {
+    Ok(core.file_cleanup()?)
+}
+
+/// Sets the clean-up (0 days for never) and runs it now; returns it after.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_file_cleanup(core: CoreState<'_>, older_than_days: u32, min_bytes: u64) -> R<selfchat_core::FileCleanup> {
+    core.set_file_cleanup(older_than_days, min_bytes)?;
+    core.clean_up_files(true)?;
+    Ok(core.file_cleanup()?)
+}
+
 // Holding mail for friends ---------------------------------------------------------------
 
 /// Offers to and from friends to hold mail, newest first.

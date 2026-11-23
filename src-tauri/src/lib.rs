@@ -128,6 +128,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stage_files,
             storage_info,
             clear_received_files,
+            remove_files,
+            file_cleanup,
+            set_file_cleanup,
             back_up_now,
             last_mailbox_backup,
             restore_from_mailbox,
@@ -153,6 +156,7 @@ pub async fn ensure_network(app: &AppHandle) {
     if !core.has_account() {
         return;
     }
+    schedule_file_cleanup(core.clone());
     {
         let state = app.state::<NetState>();
         let mut net = state.0.lock().await;
@@ -169,6 +173,23 @@ pub async fn ensure_network(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move { mailbox::sync(&app).await });
+}
+
+/// Cleans up old files once a day, when Settings › Storage says to. Started
+/// once, with networking.
+fn schedule_file_cleanup(core: Arc<Core>) {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || loop {
+        match core.clean_up_files(false) {
+            Ok(freed) if freed > 0 => tracing::info!(freed, "cleaned up old files"),
+            Err(e) => tracing::warn!(error = %e, "couldn't clean up old files"),
+            _ => {}
+        }
+        std::thread::sleep(std::time::Duration::from_secs(60 * 60));
+    });
 }
 
 /// The main window, from tauri.conf.json. Debug builds started by the UI

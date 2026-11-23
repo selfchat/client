@@ -395,6 +395,9 @@ function download(name: string, content: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Settings › Storage › Clean up automatically, in the preview. */
+const cleanup = { olderThanDays: 0, minBytes: 0, lastRun: 0, lastFreed: 0 };
+
 export const mockApi: CoreApi = {
   kind: "preview",
 
@@ -684,7 +687,21 @@ export const mockApi: CoreApi = {
   localFileUrl: () => "",
   storageInfo: async () => ({ sentBytes: 0, receivedBytes: 0, chats: [] }),
   clearReceivedFiles: async () => 0,
-  onFileDrop: () => () => {},
+  async removeFiles(ids) {
+    let freed = 0;
+    for (const m of db.messages)
+      for (const a of m.attachments)
+        if (ids.includes(a.id) && !m.mine && !m.pinned && a.ready) {
+          a.ready = false;
+          freed += a.size;
+        }
+    return freed;
+  },
+  fileCleanup: async () => ({ ...cleanup }),
+  async setFileCleanup(olderThanDays, minBytes) {
+    Object.assign(cleanup, { olderThanDays, minBytes, lastRun: Date.now(), lastFreed: 0 });
+    return { ...cleanup };
+  },  onFileDrop: () => () => {},
   async removeFriend(identity) {
     const c = db.contacts.find((x) => x.identityId === identity);
     if (c) c.friend = false;

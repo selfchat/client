@@ -11,6 +11,7 @@
 //! - encrypted backup files locked with the recovery words
 
 pub mod backup;
+mod cleanup;
 pub mod crypto;
 mod devices;
 mod files;
@@ -29,6 +30,7 @@ pub use mailboxes::{HeldFor, MailboxOfferInfo};
 mod own;
 pub use people::SEND_TIMEOUT_MS;
 pub use lock::AppLock;
+pub use cleanup::FileCleanup;
 pub use invites::{MAX_INVITE_MESSAGES, MAX_PENDING_REQUESTS, MAX_REQUEST_MESSAGES};
 pub mod mls;
 pub mod net;
