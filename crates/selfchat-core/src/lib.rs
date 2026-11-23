@@ -1076,6 +1076,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         safety_code: them.map(|t| safety_code(me, &t)).unwrap_or_default(),
         friend: true,
         blocked: false,
+        ignored: false,
         identity_id: c.identity_id,
         name: c.name,
         color: c.color,

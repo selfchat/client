@@ -41,6 +41,7 @@ import {
   qk,
   useAppState,
   useBlocked,
+  useIgnored,
   useConnectionCheck,
   useDevices,
   useAddDevice,
@@ -103,7 +104,7 @@ const groups: { label: string; pages: Page[] }[] = [
         keywords: "friend requests messages invites groups strangers spam who can",
         body: () => <PrivacySection />,
       },
-      { id: "blocked", label: "Blocked people", icon: Ban, keywords: "block unblock spam", body: () => <BlockedSection /> },
+      { id: "blocked", label: "Blocked and ignored", icon: Ban, keywords: "block unblock ignore spam", body: () => <BlockedSection /> },
     ],
   },
   {
@@ -1115,15 +1116,36 @@ function PrivacySection() {
           />
         </Row>
       </div>
+      <div className={card}>
+        <Row title="Your profile" detail="Who sees your picture, About me and status. Everyone else sees your name.">
+          <select
+            aria-label="Who sees your profile"
+            className={select}
+            value={s.privacy.profileToGroups ? "groups" : "friends"}
+            onChange={(e) => privacy({ profileToGroups: e.target.value === "groups" })}
+          >
+            <option value="groups">Friends and your groups</option>
+            <option value="friends">Friends only</option>
+          </select>
+        </Row>
+        <Row title="Pictures from anyone" detail="Show the pictures of people who aren't your friends. Off, you see their initials.">
+          <Switch label="Pictures from anyone" checked={s.privacy.picturesFromAnyone} onCheckedChange={(v) => privacy({ picturesFromAnyone: v })} />
+        </Row>
+        <Row title="Request previews" detail="Show the first message of a friend request in the list. Off, only their name.">
+          <Switch label="Request previews" checked={s.privacy.requestPreviews} onCheckedChange={(v) => privacy({ requestPreviews: v })} />
+        </Row>
+      </div>
     </Section>
   );
 }
 
 function BlockedSection() {
   const blocked = useBlocked().data ?? [];
+  const ignored = useIgnored().data ?? [];
   const actions = usePeopleActions();
   return (
-    <Section id="blocked" title="Blocked people" description="Blocked people can't message you or see your status. They aren't told.">
+    <Section id="blocked" title="Blocked and ignored" description="Blocked people can't reach you; ignored people's messages fold away. Nobody is told.">
+      <h4 className="-mb-3 text-[13px] font-medium text-muted">Blocked</h4>
       {blocked.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line px-6 py-10 text-center">
           <Ban className="size-6 text-faint" />
@@ -1143,6 +1165,26 @@ function BlockedSection() {
           ))}
         </div>
       )}
+      <div>
+        <h4 className="mb-2 text-[13px] font-medium text-muted">Ignored</h4>
+        {ignored.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-line px-6 py-6 text-center text-[13px] text-faint">
+            Nobody. To ignore someone, open their profile card or right-click their name.
+          </p>
+        ) : (
+          <div className={card}>
+            {ignored.map((c) => (
+              <div key={c.identityId} className="flex items-center gap-3 border-b border-line py-2.5 last:border-b-0">
+                <Avatar name={c.name} color={c.color} src={c.avatar} size="sm" />
+                <span className="min-w-0 flex-1 truncate font-medium">{c.name}</span>
+                <Button size="sm" variant="ghost" onClick={() => void actions.ignore(c, false)}>
+                  Stop ignoring
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </Section>
   );
 }

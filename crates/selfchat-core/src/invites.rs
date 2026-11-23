@@ -116,7 +116,8 @@ impl Core {
         s.store.set_invite_declined(chat_id, None)?;
         // Now the group may learn who you are.
         let p = s.profile()?;
-        self.send_app(s, chat_id, &Self::profile_message(&p), None)?;
+        let msg = self.profile_for(s, chat_id, &p)?;
+        self.send_app(s, chat_id, &msg, None)?;
         Ok(())
     }
 

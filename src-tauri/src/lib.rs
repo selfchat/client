@@ -98,6 +98,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             approve_request,
             decline_request,
             decline_all_requests,
+            ignore_person,
+            ignored_people,
             accept_invite,
             decline_invite,
             friend_code,

@@ -89,6 +89,11 @@ export function useBlocked() {
   return useQuery({ queryKey: ["blocked"], queryFn: () => api.blockedPeople() });
 }
 
+/** The people you've ignored. */
+export function useIgnored() {
+  return useQuery({ queryKey: ["ignored"], queryFn: () => api.ignoredPeople() });
+}
+
 /** Sends a message that wasn't sent again. */
 export function useResend(chatId: string) {
   const qc = useQueryClient();

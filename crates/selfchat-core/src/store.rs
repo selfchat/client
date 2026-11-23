@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 20;
+const SCHEMA_VERSION: i64 = 21;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -287,6 +287,11 @@ ALTER TABLE chats ADD COLUMN invited_by TEXT;
 ALTER TABLE chats ADD COLUMN invite_declined_at INTEGER;
 "#;
 
+/// People you ignored: their messages fold away and don't notify.
+const MIGRATION_21: &str = r#"
+CREATE TABLE ignored (identity TEXT PRIMARY KEY, at INTEGER NOT NULL);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -405,6 +410,7 @@ pub struct PersonState {
     pub hidden: bool,
     pub blocked_at: Option<i64>,
     pub declined_at: Option<i64>,
+    pub ignored_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -545,6 +551,9 @@ impl Store {
         }
         if version < 20 {
             self.conn.execute_batch(MIGRATION_20)?;
+        }
+        if version < 21 {
+            self.conn.execute_batch(MIGRATION_21)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1184,15 +1193,23 @@ impl Store {
     /// Everyone you're not plainly friends with: off the list, blocked or declined.
     pub fn people_state(&self) -> Result<Vec<PersonState>> {
         let mut stmt = self.conn.prepare(
-            "SELECT p.identity, COALESCE(c.hidden, 0), b.at, d.at FROM (
+            "SELECT p.identity, COALESCE(c.hidden, 0), b.at, d.at, i.at FROM (
                 SELECT identity_id AS identity FROM contacts WHERE hidden = 1
-                UNION SELECT identity FROM blocked UNION SELECT identity FROM declined) p
+                UNION SELECT identity FROM blocked UNION SELECT identity FROM declined
+                UNION SELECT identity FROM ignored) p
              LEFT JOIN contacts c ON c.identity_id = p.identity
              LEFT JOIN blocked b ON b.identity = p.identity
-             LEFT JOIN declined d ON d.identity = p.identity",
+             LEFT JOIN declined d ON d.identity = p.identity
+             LEFT JOIN ignored i ON i.identity = p.identity",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok(PersonState { identity: r.get(0)?, hidden: r.get(1)?, blocked_at: r.get(2)?, declined_at: r.get(3)? })
+            Ok(PersonState {
+                identity: r.get(0)?,
+                hidden: r.get(1)?,
+                blocked_at: r.get(2)?,
+                declined_at: r.get(3)?,
+                ignored_at: r.get(4)?,
+            })
         })?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
@@ -1204,6 +1221,9 @@ impl Store {
         }
         if let Some(at) = p.declined_at {
             self.set_declined(&p.identity, true, at)?;
+        }
+        if let Some(at) = p.ignored_at {
+            self.set_ignored(&p.identity, true, at)?;
         }
         Ok(())
     }
@@ -1322,6 +1342,46 @@ impl Store {
             .query_row("SELECT invite_declined_at FROM chats WHERE id = ?1", [chat_id], |r| r.get::<_, Option<i64>>(0))
             .optional()?
             .flatten()
+            .is_some())
+    }
+
+    // Ignoring ----------------------------------------------------------------------
+
+    pub fn set_ignored(&self, identity: &str, on: bool, now: i64) -> Result<()> {
+        if on {
+            self.conn.execute(
+                "INSERT INTO ignored (identity, at) VALUES (?1, ?2) ON CONFLICT(identity) DO NOTHING",
+                params![identity, now],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM ignored WHERE identity = ?1", [identity])?;
+        }
+        Ok(())
+    }
+
+    pub fn is_ignored(&self, identity: &str) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT 1 FROM ignored WHERE identity = ?1", [identity], |_| Ok(())).optional()?.is_some())
+    }
+
+    /// Ignored people, most recent first.
+    pub fn ignored(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT identity FROM ignored ORDER BY at DESC")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Whether you share a group with someone.
+    pub fn shares_group(&self, identity: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM chat_members m JOIN chats c ON c.id = m.chat_id
+                 WHERE m.identity_id = ?1 AND c.kind = 'group' AND c.left_at IS NULL
+                   AND c.invited_by IS NULL AND c.invite_declined_at IS NULL LIMIT 1",
+                [identity],
+                |_| Ok(()),
+            )
+            .optional()?
             .is_some())
     }
 

@@ -685,6 +685,28 @@ async declineAllRequests() : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Ignores someone (`on`), or stops ignoring them.
+ */
+async ignorePerson(identity: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ignore_person", { identity, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The people you've ignored.
+ */
+async ignoredPeople() : Promise<Result<Contact[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ignored_people") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Joins a group someone who isn't your friend added you to.
  */
 async acceptInvite(chatId: string) : Promise<Result<ChatSummary, CommandError>> {
@@ -1053,7 +1075,11 @@ friend: boolean;
 /**
  * You blocked them.
  */
-blocked: boolean }
+blocked: boolean; 
+/**
+ * You ignored them: their messages fold away and don't notify.
+ */
+ignored: boolean }
 /**
  * Pushed to the UI when something changes, so it can refresh.
  */
@@ -1469,7 +1495,22 @@ messagesFromAnyone: boolean;
  * Someone who isn't your friend can invite you to a group (you still
  * join or decline); off, only friends can.
  */
-invitesFromAnyone: boolean }
+invitesFromAnyone: boolean; 
+/**
+ * People in your groups see your picture, About me and status too;
+ * off, only friends do (others see your name and colour).
+ */
+profileToGroups: boolean; 
+/**
+ * Show the pictures of people who aren't your friends; off, their
+ * initials.
+ */
+picturesFromAnyone: boolean; 
+/**
+ * Show the first message of a friend request in the list; off, only
+ * the name until you open it.
+ */
+requestPreviews: boolean }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.

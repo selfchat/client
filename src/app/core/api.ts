@@ -147,6 +147,9 @@ export interface CoreApi {
   unblock(identity: string): Promise<void>;
   /** The people you've blocked. */
   blockedPeople(): Promise<Contact[]>;
+  /** Ignores someone (`on`): their messages fold away and don't notify. */
+  ignorePerson(identity: string, on: boolean): Promise<void>;
+  ignoredPeople(): Promise<Contact[]>;
   /** Your friend code (8 letters and numbers); `fresh` asks for a new one. */
   friendCode(fresh: boolean): Promise<FriendCode>;
   /** Whose friend code this is (their name, to check, and link, to add). */

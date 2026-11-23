@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Ban, Copy, CornerUpLeft, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, spring } from "@selfchat/ui";
@@ -16,6 +16,8 @@ export interface Person {
   name: string;
   color: string;
   avatar?: string | null;
+  /** You ignored them: their messages fold away. */
+  ignored?: boolean;
 }
 
 const STATUS_TEXT = { waiting: "Waiting", stored: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" } as const;
@@ -144,6 +146,18 @@ export function ChatMessage({
   const resend = useResend(m.chatId);
   const mentionsMe = !m.mine && m.mentions.includes(me);
   const profile = useProfileTrigger(m.authorId);
+  const [shown, setShown] = useState(false);
+  if (!m.mine && author.ignored && !shown) {
+    return (
+      <div className="flex items-center gap-2 px-4 py-1 pl-[60px] text-[12.5px] text-faint">
+        <EyeOff className="size-3.5 shrink-0" />
+        <span>A message from {author.name}, who you ignored.</span>
+        <button type="button" onClick={() => setShown(true)} className="rounded-md px-1 text-muted hover:bg-hover hover:text-fg">
+          Show
+        </button>
+      </div>
+    );
+  }
   const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
   const react = (emoji: string, on: boolean) => {
     if (on) rememberReaction(emoji);

@@ -97,6 +97,8 @@ pub struct Contact {
     pub friend: bool,
     /// You blocked them.
     pub blocked: bool,
+    /// You ignored them: their messages fold away and don't notify.
+    pub ignored: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -477,11 +479,27 @@ pub struct PrivacySettings {
     /// Someone who isn't your friend can invite you to a group (you still
     /// join or decline); off, only friends can.
     pub invites_from_anyone: bool,
+    /// People in your groups see your picture, About me and status too;
+    /// off, only friends do (others see your name and colour).
+    pub profile_to_groups: bool,
+    /// Show the pictures of people who aren't your friends; off, their
+    /// initials.
+    pub pictures_from_anyone: bool,
+    /// Show the first message of a friend request in the list; off, only
+    /// the name until you open it.
+    pub request_previews: bool,
 }
 
 impl Default for PrivacySettings {
     fn default() -> Self {
-        Self { friend_requests: RequestsFrom::Everyone, messages_from_anyone: false, invites_from_anyone: true }
+        Self {
+            friend_requests: RequestsFrom::Everyone,
+            messages_from_anyone: false,
+            invites_from_anyone: true,
+            profile_to_groups: true,
+            pictures_from_anyone: true,
+            request_previews: true,
+        }
     }
 }
 

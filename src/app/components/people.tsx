@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "lucide-react";
+import { Ban, EyeOff, Eye, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown } from "@selfchat/ui";
 import { api, errorMessage, type Contact } from "../core/api";
@@ -28,6 +28,7 @@ export function usePeopleActions() {
     void qc.invalidateQueries({ queryKey: qk.contacts });
     void qc.invalidateQueries({ queryKey: qk.chats });
     void qc.invalidateQueries({ queryKey: ["blocked"] });
+    void qc.invalidateQueries({ queryKey: ["ignored"] });
   };
   const run = async (f: () => Promise<unknown>) => {
     try {
@@ -51,6 +52,7 @@ export function usePeopleActions() {
       confirm(`Block ${c.name}? They won't be able to message you or see your status, and they won't be told.`) &&
       run(() => api.block(c.identityId)),
     unblock: (c: Contact) => run(() => api.unblock(c.identityId)),
+    ignore: (c: Contact, on: boolean) => run(() => api.ignorePerson(c.identityId, on)),
     approve: (c: Contact) => run(() => api.approveRequest(c.identityId)),
     decline: (c: Contact) =>
       run(async () => {
@@ -88,6 +90,12 @@ export function personItems(
   if (chatId && !c.blocked) items.push({ label: "Message", icon: <MessageCircle />, run: () => actions.message(chatId) });
   if (!c.friend && !c.blocked) items.push({ label: "Add friend", icon: <UserPlus />, run: () => void actions.befriend(c) });
   if (c.friend) items.push({ label: "Remove friend", icon: <UserMinus />, run: () => void actions.removeFriend(c), danger: true });
+  if (!c.blocked)
+    items.push(
+      c.ignored
+        ? { label: "Stop ignoring", icon: <Eye />, run: () => void actions.ignore(c, false) }
+        : { label: "Ignore", icon: <EyeOff />, run: () => void actions.ignore(c, true) },
+    );
   items.push(
     c.blocked
       ? { label: "Unblock", icon: <ShieldCheck />, run: () => void actions.unblock(c) }

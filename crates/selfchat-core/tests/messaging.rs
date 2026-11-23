@@ -762,3 +762,66 @@ async fn privacy_settings_decide_who_reaches_you() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(carol.chat(&deals).is_none());
 }
+
+/// Ignore, "Your profile: friends only" and pictures from people who
+/// aren't your friends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ignore_and_what_strangers_see() {
+    use std::sync::Mutex;
+    use selfchat_core::CoreEvent;
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    let mut carol = Device::new("Carol");
+    for d in [&mut alice, &mut bob, &mut carol] {
+        d.go_online(&lookup).await;
+    }
+    let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
+    let (bob_id, carol_id) = (id(&bob), id(&carol));
+    befriend(&alice, &bob).await;
+    befriend(&alice, &carol).await;
+    let set = |d: &Device, f: &dyn Fn(&mut selfchat_core::PrivacySettings)| {
+        let mut s = d.core.state().unwrap().settings;
+        f(&mut s.privacy);
+        d.core.update_settings(s).unwrap();
+    };
+    // Bob keeps his profile for friends; Carol hides pictures of strangers.
+    set(&bob, &|p| p.profile_to_groups = false);
+    bob.core.set_about("Only for friends").unwrap();
+    let trip = alice.core.create_group_chat("Trip", &[bob_id.clone(), carol_id.clone()]).unwrap().id;
+    alice.core.send_message(&trip, "hi both").unwrap();
+    eventually("everyone is in the trip", || {
+        bob.chat(&trip).is_some_and(|c| c.ready && c.members.len() == 2) && carol.chat(&trip).is_some_and(|c| c.ready && c.members.len() == 2)
+    })
+    .await;
+    bob.core.send_message(&trip, "hello").unwrap();
+    eventually("Carol hears Bob", || carol.bodies(&trip).contains(&"hello".to_string())).await;
+    let bob_on = |d: &Device| d.chat(&trip).unwrap().members.into_iter().find(|m| m.identity_id == bob_id).unwrap();
+    eventually("Alice, a friend, gets Bob's About me", || bob_on(&alice).about.as_deref() == Some("Only for friends")).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(bob_on(&carol).about, None, "Carol isn't Bob's friend");
+    assert_eq!(bob_on(&carol).name, "Bob", "but she sees his name");
+
+    // Carol ignores Bob: his messages arrive, quietly.
+    let incoming = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = incoming.clone();
+    carol.core.set_event_sink(move |e| {
+        if let CoreEvent::Incoming { author, .. } = e {
+            seen.lock().unwrap().push(author);
+        }
+    });
+    carol.core.ignore(&bob_id, true).unwrap();
+    assert!(bob_on(&carol).ignored);
+    assert_eq!(carol.core.ignored_people().unwrap()[0].identity_id, bob_id);
+    bob.core.send_message(&trip, "are you ignoring me?").unwrap();
+    alice.core.send_message(&trip, "dinner at 8").unwrap();
+    eventually("both arrive", || {
+        let b = carol.bodies(&trip);
+        b.contains(&"are you ignoring me?".to_string()) && b.contains(&"dinner at 8".to_string())
+    })
+    .await;
+    let heard = incoming.lock().unwrap().clone();
+    assert!(heard.contains(&"Alice".to_string()) && !heard.contains(&"Bob".to_string()), "only Alice notifies: {heard:?}");
+    carol.core.ignore(&bob_id, false).unwrap();
+    assert!(carol.core.ignored_people().unwrap().is_empty());
+}

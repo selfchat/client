@@ -135,13 +135,32 @@ impl Core {
     }
 
     pub(crate) fn broadcast_profile(&self, s: &Session, p: &crate::Profile) -> Result<()> {
-        let msg = Self::profile_message(p);
         for chat in s.store.chats()? {
             if s.store.chat_left_at(&chat.id)?.is_none() {
+                let msg = self.profile_for(s, &chat.id, p)?;
                 self.send_app(s, &chat.id, &msg, None)?;
             }
         }
         Ok(())
+    }
+
+    /// Your profile for one chat. With "Your profile: friends only", a chat
+    /// with anyone who isn't your friend gets only your name and colour;
+    /// what they already had stays as it was.
+    pub(crate) fn profile_for(&self, s: &Session, chat_id: &str, p: &crate::Profile) -> Result<AppMessage> {
+        let msg = Self::profile_message(p);
+        if s.store.settings()?.privacy.profile_to_groups {
+            return Ok(msg);
+        }
+        let me = s.me();
+        let mut strangers = false;
+        for m in s.store.chat_members(chat_id)? {
+            if m != me && s.store.is_contact_hidden(&m)? {
+                strangers = true;
+                break;
+            }
+        }
+        Ok(if strangers { AppMessage::Profile { name: p.name.clone(), color: p.color.clone(), avatar: None, about: None, status: None } } else { msg })
     }
 
     /// Your profile as sent to chats: everything set, so "" and an empty
@@ -305,13 +324,20 @@ impl Core {
         })
     }
 
-    /// Every known device of every friend, and your other devices.
+    /// Every known device of every friend, and your other devices: who
+    /// hears your status. People who aren't friends hear it only when they
+    /// share a group with you and "Your profile" includes groups.
     pub fn contact_devices(&self) -> Result<Vec<String>> {
         self.with(|s| {
+            let groups_too = s.store.settings()?.privacy.profile_to_groups;
             Ok(s.store
                 .contacts()?
                 .into_iter()
                 .filter(|c| !Self::is_blocked(s, &c.identity_id))
+                .filter(|c| {
+                    !s.store.is_contact_hidden(&c.identity_id).unwrap_or(true)
+                        || (groups_too && s.store.shares_group(&c.identity_id).unwrap_or(false))
+                })
                 .flat_map(|c| c.devices)
                 .chain(s.store.my_devices()?.into_iter().map(|d| d.device))
                 .collect())
@@ -944,7 +970,7 @@ impl Core {
         if take {
             self.flush_unqueued(s, &info.id)?;
             let p = s.profile()?;
-            let msg = Self::profile_message(&p);
+            let msg = self.profile_for(s, &info.id, &p)?;
             self.send_app(s, &info.id, &msg, None)?;
         }
         Ok((Response::Ok, vec![CoreEvent::Chats, CoreEvent::Messages { chat_id: info.id }]))
@@ -1116,8 +1142,12 @@ impl Core {
                         {
                             self.trim_requests(s)?;
                         }
-                        // Requests, invites and declined requests stay quiet.
-                        if !s.store.is_declined(&sender.identity)? && !self.is_quiet(s, chat_id)? {
+                        // Requests, invites, declined requests and people you
+                        // ignored stay quiet.
+                        if !s.store.is_declined(&sender.identity)?
+                            && !s.store.is_ignored(&sender.identity)?
+                            && !self.is_quiet(s, chat_id)?
+                        {
                             let muted = s.store.chat_muted_until(chat_id)?.is_some_and(|t| t > now_ms());
                             events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me, muted });
                         }

@@ -115,6 +115,7 @@ impl Core {
                 if let Some(c) = s.store.contact(&id)? {
                     let mut c = crate::to_contact(&me, c);
                     c.blocked = true;
+                    c.ignored = s.store.is_ignored(&c.identity_id)?;
                     out.push(c);
                 }
             }
@@ -179,10 +180,42 @@ impl Core {
         Ok(s.store.chat_members(chat_id)?.into_iter().find(|m| *m != me && Self::is_blocked(s, m)))
     }
 
-    /// Fills in whether a contact is your friend and whether you blocked them.
+    /// Fills in whether a contact is your friend, blocked or ignored. The
+    /// pictures of people who aren't friends stay hidden when you chose so.
     pub(crate) fn with_flags(s: &Session, mut c: Contact) -> Result<Contact> {
         c.friend = !s.store.is_contact_hidden(&c.identity_id)?;
         c.blocked = s.store.is_blocked(&c.identity_id)?;
+        c.ignored = s.store.is_ignored(&c.identity_id)?;
+        if !c.friend && !s.store.settings()?.privacy.pictures_from_anyone {
+            c.avatar = None;
+        }
         Ok(c)
+    }
+
+    /// Ignores someone: quieter than blocking. Their messages still arrive
+    /// but fold away and never notify; they aren't told.
+    pub fn ignore(&self, identity: &str, on: bool) -> Result<()> {
+        self.with(|s| {
+            if identity == s.me() {
+                return Err(Error::Protocol("You can't ignore yourself.".into()));
+            }
+            s.store.set_ignored(identity, on, now_ms())
+        })?;
+        self.emit(CoreEvent::Chats);
+        Ok(())
+    }
+
+    /// The people you've ignored.
+    pub fn ignored_people(&self) -> Result<Vec<Contact>> {
+        self.with(|s| {
+            let me = s.identity.id();
+            let mut out = Vec::new();
+            for id in s.store.ignored()? {
+                if let Some(c) = s.store.contact(&id)? {
+                    out.push(Self::with_flags(s, crate::to_contact(&me, c))?);
+                }
+            }
+            Ok(out)
+        })
     }
 }

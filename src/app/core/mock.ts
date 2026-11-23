@@ -62,7 +62,14 @@ const defaultSettings: Settings = {
   trayHintShown: false,
   awayAfterMin: 10,
   hold: { on: false, everyone: true, chosen: [], perPersonMb: 1024, totalMb: 10240, keepDays: 30, deleteOldest: false, mailboxes: null },
-  privacy: { friendRequests: "everyone", messagesFromAnyone: false, invitesFromAnyone: true },
+  privacy: {
+    friendRequests: "everyone",
+    messagesFromAnyone: false,
+    invitesFromAnyone: true,
+    profileToGroups: true,
+    picturesFromAnyone: true,
+    requestPreviews: true,
+  },
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -179,6 +186,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     addedAt: Date.now(),
     friend: true,
     blocked: false,
+    ignored: false,
   };
   db.contacts.push(contact);
   const chatId = `dm-${identityId}`;
@@ -325,6 +333,7 @@ function demo(): Db {
       addedAt: now - 864e5,
       friend: false,
       blocked: false,
+    ignored: false,
     });
   }
   db.chats.push({ id: `dm-${erin}`, members: [erin], readUpTo: 0, createdAt: now - 3 * 3600 * 1000 });
@@ -702,6 +711,12 @@ export const mockApi: CoreApi = {
     persist();
   },
   blockedPeople: async () => db.contacts.filter((c) => c.blocked),
+  async ignorePerson(identity, on) {
+    const c = db.contacts.find((x) => x.identityId === identity);
+    if (c) c.ignored = on;
+    persist();
+  },
+  ignoredPeople: async () => db.contacts.filter((c) => c.ignored),
   approveRequest: (identity) => mockApi.befriend(identity),
   startAtLogin: async () => mockStartAtLogin,
   async setStartAtLogin(on) {

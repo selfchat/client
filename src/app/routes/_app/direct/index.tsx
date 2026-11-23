@@ -4,7 +4,7 @@ import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMi
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, GroupAvatar, LogoMark, Pane, PaneHeader, cn, collapse, popDown, spring } from "@selfchat/ui";
 import type { ChatSummary, Contact } from "../../../core/api";
-import { useChats, useContacts } from "../../../core/queries";
+import { useAppState, useChats, useContacts } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { PresenceLabel } from "../../../components/presence-label";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
@@ -93,6 +93,7 @@ function Friends() {
  */
 function Requests({ requests, invites }: { requests: ChatSummary[]; invites: ChatSummary[] }) {
   const navigate = useNavigate();
+  const previews = useAppState().data?.settings.privacy.requestPreviews ?? true;
   const actions = usePeopleActions();
   const count = requests.length + invites.length;
   const title = invites.length === 0 ? "Friend requests" : requests.length === 0 ? "Group invites" : "Requests";
@@ -153,7 +154,9 @@ function Requests({ requests, invites }: { requests: ChatSummary[]; invites: Cha
                       <Avatar name={c.name} color={c.color} src={c.avatar} />
                       <span className="min-w-0">
                         <span className="block truncate font-medium text-fg">{c.name}</span>
-                        <span className="block truncate text-[12.5px] text-muted">{chat.lastMessage?.body || "Wants to be friends"}</span>
+                        <span className="block truncate text-[12.5px] text-muted">
+                          {(previews && chat.lastMessage?.body) || "Wants to be friends"}
+                        </span>
                       </span>
                     </button>
                     <RequestButtons

@@ -742,6 +742,20 @@ pub async fn decline_request(core: CoreState<'_>, identity: String) -> R<()> {
     Ok(core.decline_request(&identity)?)
 }
 
+/// Ignores someone (`on`), or stops ignoring them.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignore_person(core: CoreState<'_>, identity: String, on: bool) -> R<()> {
+    Ok(core.ignore(&identity, on)?)
+}
+
+/// The people you've ignored.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignored_people(core: CoreState<'_>) -> R<Vec<selfchat_core::Contact>> {
+    Ok(core.ignored_people()?)
+}
+
 /// Declines every friend request and group invite waiting.
 #[tauri::command]
 #[specta::specta]
