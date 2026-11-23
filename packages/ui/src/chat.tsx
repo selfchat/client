@@ -405,7 +405,7 @@ export const Composer = forwardRef<
     };
 
     return (
-      <div className="relative px-4 pb-4">
+      <div className="relative px-5 pt-2 pb-5">
         <AnimatePresence>
         {matches.length > 0 && (
           <motion.div
@@ -433,9 +433,9 @@ export const Composer = forwardRef<
           </motion.div>
         )}
         </AnimatePresence>
-        <div className="rounded-[14px] border border-line bg-surface focus-within:border-line-strong">
+        <div className="rounded-2xl border border-line bg-surface shadow-pane focus-within:border-line-strong">
           {above}
-          <div className="flex items-end gap-2 px-2 py-1.5">
+          <div className="flex items-end gap-2 px-3 py-2.5">
             {leading}
             <textarea
               ref={(el) => {
@@ -463,7 +463,7 @@ export const Composer = forwardRef<
               }}
               placeholder={placeholder}
               disabled={disabled}
-              className="max-h-[200px] min-h-8 flex-1 resize-none bg-transparent py-1.5 leading-normal text-fg outline-none placeholder:text-faint"
+              className="max-h-[240px] min-h-9 flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-normal text-fg outline-none placeholder:text-faint"
             />
             {tools?.(insert)}
             <button
@@ -472,7 +472,7 @@ export const Composer = forwardRef<
               data-tooltip="Send (Enter)"
               onClick={send}
               disabled={(!text.trim() && !canSendEmpty) || disabled}
-              className="flex size-8 items-center justify-center rounded-lg bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
+              className="flex size-9 items-center justify-center rounded-xl bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
             >
               <SendHorizontal className="size-4" />
             </button>

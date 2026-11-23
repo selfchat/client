@@ -374,7 +374,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         {searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}
       </AnimatePresence>
 
-      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto py-3">
+      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
         {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
         {list && hasOlder(chat.id) && (
           <div className="flex justify-center py-2">
