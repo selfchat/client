@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Lock } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronRight, KeyRound, Laptop, Lock, MessageCircle, ServerOff, ShieldCheck, Smartphone, UserPlus } from "lucide-react";
 import { Avatar, Button, Field, Input, Wordmark, cn, slide } from "@selfchat/ui";
 import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
@@ -18,8 +18,14 @@ export const Route = createFileRoute("/welcome")({
   component: Welcome,
 });
 
-type Step = "hello" | "profile" | "words" | "confirm";
+type Step = "hello" | "profile" | "protect" | "words" | "confirm";
 
+/**
+ * The first screens: create an account, add this device to one you have,
+ * or restore with your recovery words. A new account is asked how to
+ * protect itself (another device, or the recovery words), not shown 24
+ * words straight away.
+ */
 function Welcome() {
   const [step, setStep] = useState<Step>("hello");
   const [name, setName] = useState("");
@@ -44,7 +50,7 @@ function Welcome() {
     try {
       const acct = await api.createAccount(name, color);
       setWords(acct.words);
-      setStep("words");
+      setStep("protect");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -52,124 +58,236 @@ function Welcome() {
     }
   };
 
+  const wide = step === "words" || step === "confirm";
   return (
     <WindowFrame>
-      <div className="flex flex-1 items-center justify-center overflow-y-auto p-8">
-        <div className={cn("w-full", step === "words" || step === "confirm" ? "max-w-2xl" : "max-w-md")}>
-          <AnimatePresence mode="wait" initial={false}>
-          <motion.div key={step} {...slide}>
-          {step === "hello" && (
-            <div className="flex flex-col items-start gap-6">
-              <Wordmark className="[&_svg]:size-9 [&>span]:text-2xl" />
-              <div>
-                <h1 className="font-display text-[40px] leading-[1.05] font-semibold tracking-tight">
-                  Chat you run yourself.
-                </h1>
-                <p className="mt-3 text-[15px] leading-relaxed text-muted">
-                  No account, email or phone number. Your messages stay on your devices, end-to-end encrypted.
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <Button variant="primary" size="lg" onClick={() => setStep("profile")}>
-                  Get started <ArrowRight />
-                </Button>
-                <Button variant="ghost" size="lg" onClick={() => navigate({ to: "/link" })}>
-                  I already use selfchat
-                </Button>
-              </div>
-            </div>
-          )}
+      <div className="flex flex-1 overflow-y-auto">
+        {/* Who we are, beside every step; hidden in a narrow window. */}
+        <aside className="relative hidden w-[42%] max-w-[520px] shrink-0 flex-col justify-between overflow-hidden border-r border-line bg-pane p-10 lg:flex">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute -top-32 -left-24 size-[420px] rounded-full opacity-25 blur-3xl"
+            style={{ background: "radial-gradient(circle, var(--color-volt), transparent 70%)" }}
+          />
+          <Wordmark className="relative [&_svg]:size-8 [&>span]:text-xl" />
+          <div className="relative">
+            <h1 className="font-display text-[38px] leading-[1.05] font-semibold tracking-tight">Chat you run yourself.</h1>
+            <ul className="mt-6 flex flex-col gap-3.5 text-[14px] text-muted">
+              <Point icon={<UserPlus />}>No phone number or email. Your username is all friends see.</Point>
+              <Point icon={<ShieldCheck />}>End-to-end encrypted. Only you and the people you talk to can read it.</Point>
+              <Point icon={<ServerOff />}>Messages go straight between devices. No company in the middle.</Point>
+            </ul>
+          </div>
+          <p className="relative flex items-center gap-1.5 text-[12.5px] text-faint">
+            <Lock className="size-3.5" /> Your keys are made on this device and never leave it.
+          </p>
+        </aside>
 
-          {step === "profile" && (
-            <form
-              className="flex flex-col gap-6"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void create();
-              }}
-            >
-              <BackButton onClick={() => setStep("hello")} />
-              <div>
-                <h1 className="font-display text-3xl font-semibold tracking-tight">What should friends call you?</h1>
-                <p className="mt-2 text-muted">You can change this any time.</p>
-              </div>
-              <Avatar name={name || "?"} color={color} size="xl" />
-              <Field label="Username" error={error}>
-                <Input
-                  autoFocus
-                  maxLength={64}
-                  placeholder="e.g. Alice"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </Field>
-              <Button variant="primary" size="lg" type="submit" disabled={!name.trim() || busy}>
-                {busy ? "Creating your account…" : "Continue"}
-              </Button>
-            </form>
-          )}
+        <main className="flex flex-1 items-center justify-center p-8">
+          <div className={cn("w-full", wide ? "max-w-2xl" : "max-w-md")}>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div key={step} {...slide}>
+                {step === "hello" && (
+                  <div className="flex flex-col gap-6">
+                    <div className="lg:hidden">
+                      <Wordmark className="[&_svg]:size-8 [&>span]:text-xl" />
+                    </div>
+                    <div>
+                      <h2 className="font-display text-3xl font-semibold tracking-tight">Welcome to selfchat</h2>
+                      <p className="mt-2 text-muted">New here? Create an account. Already use selfchat? Sign in below.</p>
+                    </div>
+                    <Choice
+                      primary
+                      icon={<MessageCircle />}
+                      title="Create an account"
+                      detail="Takes a minute: just pick a username. No email or phone number."
+                      onClick={() => setStep("profile")}
+                    />
+                    <div className="flex flex-col gap-2.5">
+                      <h3 className="flex items-center gap-3 text-[12px] font-medium tracking-wide text-muted uppercase">
+                        Sign in <span aria-hidden className="h-px flex-1 bg-line" />
+                      </h3>
+                      <Choice
+                        icon={<Smartphone />}
+                        title="Sign in with your phone or computer"
+                        detail="Have selfchat on another device? This one shows a code; type it there and your chats come over."
+                        onClick={() => navigate({ to: "/link" })}
+                      />
+                      <Choice
+                        icon={<KeyRound />}
+                        title="Sign in with your recovery words"
+                        detail="Lost every device? Type the 24 words you saved."
+                        onClick={() => navigate({ to: "/restore" })}
+                      />
+                    </div>
+                  </div>
+                )}
 
-          {step === "words" && (
-            <div className="flex flex-col gap-6">
-              <div>
-                <h1 className="font-display text-3xl font-semibold tracking-tight">
-                  Save your recovery words so you never lose your chats
-                </h1>
-                <p className="mt-2 max-w-xl text-muted">
-                  These 24 words are your account. If you lose this device, they bring everything back. Keep them
-                  private: anyone who has them can open your account.
-                </p>
-              </div>
-              <WordsGrid words={words} />
-              <SaveWordsActions words={words} />
-              <div className="flex items-center justify-between border-t border-line pt-5">
-                <Button variant="ghost" onClick={finish}>
-                  Remind me later
-                </Button>
-                <Button variant="primary" size="lg" onClick={() => setStep("confirm")}>
-                  I've saved them <ArrowRight />
-                </Button>
-              </div>
-            </div>
-          )}
+                {step === "profile" && (
+                  <form
+                    className="flex flex-col gap-6"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void create();
+                    }}
+                  >
+                    <BackButton onClick={() => setStep("hello")} />
+                    <div>
+                      <h2 className="font-display text-3xl font-semibold tracking-tight">What should friends call you?</h2>
+                      <p className="mt-2 text-muted">You can change this, and add a picture, any time.</p>
+                    </div>
+                    <Avatar name={name || "?"} color={color} size="xl" />
+                    <Field label="Username" error={error}>
+                      <Input autoFocus maxLength={64} placeholder="e.g. Alice" value={name} onChange={(e) => setName(e.target.value)} />
+                    </Field>
+                    <Button variant="primary" size="lg" type="submit" disabled={!name.trim() || busy}>
+                      {busy ? "Creating your account…" : "Continue"}
+                    </Button>
+                  </form>
+                )}
 
-          {step === "confirm" && (
-            <div className="flex flex-col gap-6">
-              <div>
-                <h1 className="font-display text-3xl font-semibold tracking-tight">Check your words</h1>
-                <p className="mt-2 text-muted">Type these three words from your saved list.</p>
-              </div>
-              <ConfirmWords
-                words={words}
-                onBack={() => setStep("words")}
-                onConfirmed={async () => {
-                  await api.confirmRecoverySaved();
-                  await finish();
-                }}
-              />
-            </div>
-          )}
-          </motion.div>
-          </AnimatePresence>
+                {step === "protect" && (
+                  <div className="flex flex-col gap-6">
+                    <div>
+                      <h2 className="font-display text-3xl font-semibold tracking-tight">Protect your account</h2>
+                      <p className="mt-2 text-muted">
+                        There's no password to reset, so pick how you'd get back in if you lost this {deviceWord()}. One is
+                        enough; both is best.
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-2.5">
+                      <Choice
+                        icon={<Laptop />}
+                        title="Add selfchat on another device"
+                        detail="Your phone or another computer. Either one can bring the other back. Do it from Settings › Your devices whenever you like."
+                      />
+                      <Choice
+                        primary
+                        icon={<KeyRound />}
+                        title="Save your recovery words"
+                        detail="24 words that bring everything back if you lose every device."
+                        onClick={() => setStep("words")}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between border-t border-line pt-5">
+                      <Button variant="ghost" onClick={() => void finish()}>
+                        Do this later
+                      </Button>
+                      <Button variant="primary" size="lg" onClick={() => setStep("words")}>
+                        Save recovery words <ArrowRight />
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
-          {step !== "hello" && (
-            <p className="mt-10 flex items-center gap-1.5 text-[12.5px] text-faint">
-              <Lock className="size-3.5" /> Your keys are made on this device and never leave it.
-            </p>
-          )}
-        </div>
+                {step === "words" && (
+                  <div className="flex flex-col gap-6">
+                    <BackButton onClick={() => setStep("protect")} />
+                    <div>
+                      <h2 className="font-display text-3xl font-semibold tracking-tight">Your recovery words</h2>
+                      <p className="mt-2 max-w-xl text-muted">
+                        Write them down or save the file, and keep them private: anyone who has them can open your account.
+                      </p>
+                    </div>
+                    <WordsGrid words={words} />
+                    <SaveWordsActions words={words} />
+                    <div className="flex items-center justify-between border-t border-line pt-5">
+                      <Button variant="ghost" onClick={() => void finish()}>
+                        Do this later
+                      </Button>
+                      <Button variant="primary" size="lg" onClick={() => setStep("confirm")}>
+                        I've saved them <ArrowRight />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {step === "confirm" && (
+                  <div className="flex flex-col gap-6">
+                    <div>
+                      <h2 className="font-display text-3xl font-semibold tracking-tight">Check your words</h2>
+                      <p className="mt-2 text-muted">Type these three words from your saved list.</p>
+                    </div>
+                    <ConfirmWords
+                      words={words}
+                      onBack={() => setStep("words")}
+                      onConfirmed={async () => {
+                        await api.confirmRecoverySaved();
+                        await finish();
+                      }}
+                    />
+                  </div>
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </main>
       </div>
     </WindowFrame>
   );
 }
 
+/** "computer" on a desktop, "phone" on a phone. */
+function deviceWord() {
+  return /Android|iPhone|iPad/.test(navigator.userAgent) ? "phone" : "computer";
+}
+
+function Point({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <li className="flex items-start gap-3">
+      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-volt-text [&_svg]:size-4">{icon}</span>
+      <span className="leading-relaxed">{children}</span>
+    </li>
+  );
+}
+
+/** A big choice: an icon, a title and a line. Without `onClick`, it's information. */
+function Choice({
+  icon,
+  title,
+  detail,
+  onClick,
+  primary,
+}: {
+  icon: ReactNode;
+  title: string;
+  detail: string;
+  onClick?: () => void;
+  primary?: boolean;
+}) {
+  const body = (
+    <>
+      <span
+        className={cn(
+          "flex size-11 shrink-0 items-center justify-center rounded-[14px] [&_svg]:size-5",
+          primary ? "bg-volt text-on-volt" : "bg-surface-2 text-volt-text",
+        )}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium text-fg">{title}</span>
+        <span className="mt-0.5 block text-[13px] leading-relaxed text-muted">{detail}</span>
+      </span>
+      {onClick && <ChevronRight className="size-4 shrink-0 text-faint transition-transform group-hover:translate-x-0.5" />}
+    </>
+  );
+  const box = cn(
+    "flex w-full items-center gap-4 rounded-2xl border px-4 py-3.5 text-left",
+    primary ? "border-volt/50 bg-volt-soft" : "border-line bg-surface",
+  );
+  return onClick ? (
+    <motion.button type="button" whileTap={{ scale: 0.985 }} onClick={onClick} className={cn("group transition-colors hover:border-line-strong", box)}>
+      {body}
+    </motion.button>
+  ) : (
+    <div className={box}>{body}</div>
+  );
+}
+
 function BackButton({ onClick }: { onClick: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex w-fit items-center gap-1 text-[13px] text-muted hover:text-fg"
-    >
+    <button type="button" onClick={onClick} className="inline-flex w-fit items-center gap-1 text-[13px] text-muted hover:text-fg">
       <ArrowLeft className="size-4" /> Back
     </button>
   );

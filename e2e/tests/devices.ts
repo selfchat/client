@@ -116,10 +116,11 @@ export async function stopAll(info: TestInfo) {
 /** Makes an account through the welcome screens, skipping the recovery words. */
 export async function createAccount(d: Device) {
   const { page } = d;
-  await page.getByRole("button", { name: /Get started/ }).click();
+  await page.getByRole("button", { name: /Create an account/ }).click();
   await page.getByPlaceholder("e.g. Alice").fill(d.name);
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("button", { name: "Remind me later" }).click();
+  // Protect your account: skipped in tests.
+  await page.getByRole("button", { name: "Do this later" }).click();
   // The Friends page opens first.
   await expect(page.getByRole("heading", { name: "Friends", exact: true })).toBeVisible();
   // A new account opens "Add a friend" by itself; tests open it when they need it.

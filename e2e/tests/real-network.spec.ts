@@ -50,7 +50,7 @@ test("linking a second device brings the chats", async ({}, info) => {
   await send(alice, "Before the laptop");
 
   // The laptop shows a code; Alice's first device types it in.
-  await laptop.page.getByRole("button", { name: "I already use selfchat" }).click();
+  await laptop.page.getByRole("button", { name: /Sign in with your phone or computer/ }).click();
   const shown = laptop.page.getByText(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
   await expect(shown).toBeVisible({ timeout: 3 * 60 * 1000 });
   const code = await shown.innerText();

@@ -18,7 +18,7 @@ export const Route = createFileRoute("/link")({
 });
 
 /**
- * "I already use selfchat": this device shows a code; you type it on a
+ * "Sign in with your phone or computer": this device shows a code; you type it on a
  * device that has your account, and everything comes across.
  */
 function LinkScreen() {
