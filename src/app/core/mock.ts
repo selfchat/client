@@ -695,6 +695,7 @@ export const mockApi: CoreApi = {
     return sent;
   },
   linkPreview: async () => null,
+  downloadLinkVideo: async () => null,
   setEmbed: async () => {},
   attachmentUrl: (_m, id) => previewFiles.get(id) ?? "",
   saveAttachmentAs: async () => false,

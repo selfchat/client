@@ -617,13 +617,33 @@ pub async fn forward_message(core: CoreState<'_>, message_id: String, to_chat: S
 #[specta::specta]
 pub async fn link_preview(url: String) -> R<Option<LinkPreview>> {
     match selfchat_core::preview::link_preview(&url).await {
-        Ok(p) if p.title.is_some() || p.image.is_some() || p.video.is_some() => Ok(Some(p)),
+        Ok(p) if p.title.is_some() || p.image.is_some() || p.video.is_some() || p.is_video_file => Ok(Some(p)),
         Ok(_) => Ok(None),
         Err(e) => {
             tracing::debug!(error = %e, "no link preview");
             Ok(None)
         }
     }
+}
+
+/// Downloads a video link (an .mp4 or the like) to send as a file, so
+/// friends watch it without contacting the site. Returns its path, or
+/// nothing when the link isn't a video file. Old downloads are cleared.
+#[tauri::command]
+#[specta::specta]
+pub async fn download_link_video(app: AppHandle, url: String) -> R<Option<String>> {
+    let dir = app.path().app_cache_dir().map_err(|e| CommandError { message: e.to_string() })?.join("link-videos");
+    // Sent ones are copied into selfchat's own encrypted files; these can go.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default().as_secs() > 60 * 60);
+            if old {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let path = selfchat_core::preview::download_video(&url, &dir, selfchat_core::MAX_FILE_BYTES).await?;
+    Ok(path.map(|p| p.to_string_lossy().into_owned()))
 }
 
 /// Attaches a (shrunk) preview to one of your messages.

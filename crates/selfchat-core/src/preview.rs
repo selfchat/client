@@ -31,6 +31,10 @@ pub struct LinkPreview {
     pub is_image: bool,
     /// e.g. `youtube:dQw4w9WgXcQ`.
     pub video: Option<String>,
+    /// The link is a video file itself (an .mp4 or the like): the app
+    /// downloads it with [`download_video`] and sends it as a file.
+    #[serde(default)]
+    pub is_video_file: bool,
 }
 
 /// The first http(s) link in some text.
@@ -77,8 +81,10 @@ fn client() -> Result<reqwest::Client> {
         .map_err(|e| Error::Network(format!("Couldn't load the page: {e}")))
 }
 
-async fn get_limited(client: &reqwest::Client, url: &str, max: usize) -> Result<(String, Vec<u8>)> {
-    let mut resp = client.get(url).send().await.map_err(|e| Error::Network(format!("Couldn't load the page: {e}")))?;
+/// Starts a GET and gives the response with its type (lowercase, no
+/// parameters).
+async fn open(client: &reqwest::Client, url: &str) -> Result<(String, reqwest::Response)> {
+    let resp = client.get(url).send().await.map_err(|e| Error::Network(format!("Couldn't load the page: {e}")))?;
     if !resp.status().is_success() {
         return Err(Error::Network(format!("the site answered {}", resp.status())));
     }
@@ -92,6 +98,15 @@ async fn get_limited(client: &reqwest::Client, url: &str, max: usize) -> Result<
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
+    Ok((mime, resp))
+}
+
+async fn get_limited(client: &reqwest::Client, url: &str, max: usize) -> Result<(String, Vec<u8>)> {
+    let (mime, resp) = open(client, url).await?;
+    read_limited(mime, resp, max).await
+}
+
+async fn read_limited(mime: String, mut resp: reqwest::Response, max: usize) -> Result<(String, Vec<u8>)> {
     let mut body = Vec::new();
     loop {
         let chunk = match resp.chunk().await {
@@ -201,6 +216,70 @@ fn title_tag(html: &str) -> Option<String> {
     Some(unescape(html[open_end..close].trim()))
 }
 
+/// Video files that play in the app.
+const VIDEO_TYPES: &[&str] = &["video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "video/ogg"];
+
+/// Downloads a video link into `dir` to send as a file, up to `max` bytes.
+/// Returns where it went, or nothing when the link isn't a video file.
+pub async fn download_video(link: &str, dir: &std::path::Path, max: u64) -> Result<Option<std::path::PathBuf>> {
+    use std::io::Write as _;
+    let parsed = url::Url::parse(link).map_err(|_| Error::Protocol("That isn't a link.".into()))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Ok(None);
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10 * 60))
+        .connect_timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .user_agent("Mozilla/5.0 (compatible; selfchat link preview; like Twitterbot)")
+        .build()
+        .map_err(|e| Error::Network(format!("Couldn't load the video: {e}")))?;
+    let (mime, mut resp) = open(&client, link).await?;
+    if !VIDEO_TYPES.contains(&mime.as_str()) {
+        return Ok(None);
+    }
+    if resp.content_length().is_some_and(|n| n > max) {
+        return Err(Error::Protocol("That video is too big to send.".into()));
+    }
+    let ext = match mime.as_str() {
+        "video/webm" => "webm",
+        "video/quicktime" => "mov",
+        "video/ogg" => "ogv",
+        _ => "mp4",
+    };
+    // The link's own file name, made safe, with the right ending.
+    let stem: String = parsed
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .and_then(|n| n.rsplit_once('.').map(|(a, _)| a).or(Some(n)))
+        .unwrap_or("video")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "-_ ".contains(*c))
+        .take(60)
+        .collect();
+    let stem = if stem.trim().is_empty() { "video".to_owned() } else { stem };
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{}-{stem}.{ext}", uuid::Uuid::new_v4().simple()));
+    let mut file = std::fs::File::create(&path)?;
+    let mut size = 0u64;
+    let done = async {
+        while let Some(chunk) = resp.chunk().await.map_err(|e| Error::Network(format!("The video stopped downloading: {e}")))? {
+            size += chunk.len() as u64;
+            if size > max {
+                return Err(Error::Protocol("That video is too big to send.".into()));
+            }
+            file.write_all(&chunk)?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = done {
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
+    Ok(Some(path))
+}
+
 /// Fetches a preview for `link`. Only http(s).
 pub async fn link_preview(link: &str) -> Result<LinkPreview> {
     let parsed = url::Url::parse(link).map_err(|_| Error::Protocol("That isn't a link.".into()))?;
@@ -208,8 +287,15 @@ pub async fn link_preview(link: &str) -> Result<LinkPreview> {
         return Err(Error::Protocol("Only web links get previews.".into()));
     }
     let client = client()?;
-    let (mime, body) = get_limited(&client, link, MAX_PAGE.max(MAX_IMAGE)).await?;
+    let (mime, resp) = open(&client, link).await?;
     let mut p = LinkPreview { url: link.to_owned(), video: youtube_id(link).map(|id| format!("youtube:{id}")), ..Default::default() };
+    if VIDEO_TYPES.contains(&mime.as_str()) {
+        // Not read here: the app downloads it to send as a file.
+        p.is_video_file = true;
+        p.site = parsed.host_str().map(|h| h.trim_start_matches("www.").to_owned());
+        return Ok(p);
+    }
+    let (mime, body) = read_limited(mime, resp, MAX_PAGE.max(MAX_IMAGE)).await?;
     if mime.starts_with("image/") {
         p.is_image = true;
         p.image = data_url(&mime, &body);

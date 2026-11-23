@@ -117,6 +117,8 @@ export interface CoreApi {
   forwardMessage(messageId: string, toChat: string): Promise<Message>;
   /** A preview of a link, fetched by this device. Null if there's nothing to show. */
   linkPreview(url: string): Promise<LinkPreview | null>;
+  /** Downloads a video link to send as a file; its path, or null when it isn't a video file. */
+  downloadLinkVideo(url: string): Promise<string | null>;
   setEmbed(messageId: string, embed: EmbedInfo): Promise<void>;
   /** Where the UI can load a file in a message. */
   attachmentUrl(messageId: string, attachmentId: string): string;

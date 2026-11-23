@@ -175,7 +175,10 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     }
     send.mutate(
       { body: text, options: { replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: prepared } },
-      { onSuccess: (m) => void addLinkPreview(m) },
+      {
+        onSuccess: (m) =>
+          void addLinkPreview(m, (file) => send.mutate({ body: "", options: { replyTo: null, mentions: [], files: [file] } })),
+      },
     );
   };
 

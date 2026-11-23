@@ -41,6 +41,7 @@ export const tauriApi: CoreApi = {
   },
   forwardMessage: (id, to) => un(commands.forwardMessage(id, to)),
   linkPreview: (url) => un(commands.linkPreview(url)),
+  downloadLinkVideo: (url) => un(commands.downloadLinkVideo(url)),
   setEmbed: async (id, embed) => {
     await un(commands.setEmbed(id, embed));
   },

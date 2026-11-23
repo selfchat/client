@@ -989,6 +989,19 @@ async removeFiles(attachmentIds: string[]) : Promise<Result<number, CommandError
 }
 },
 /**
+ * Downloads a video link (an .mp4 or the like) to send as a file, so
+ * friends watch it without contacting the site. Returns its path, or
+ * nothing when the link isn't a video file. Old downloads are cleared.
+ */
+async downloadLinkVideo(url: string) : Promise<Result<string | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_link_video", { url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Removes selfchat from this device: tells your other devices this one is
  * leaving (waiting up to 10 seconds for that to go), then deletes the
  * account's data, files, built-in mailbox and key-store entries here, and
@@ -1466,7 +1479,12 @@ image: string | null; isImage: boolean;
 /**
  * e.g. `youtube:dQw4w9WgXcQ`.
  */
-video: string | null }
+video: string | null; 
+/**
+ * The link is a video file itself (an .mp4 or the like): the app
+ * downloads it with [`download_video`] and sends it as a file.
+ */
+isVideoFile?: boolean }
 /**
  * One of your mailbox servers.
  */
