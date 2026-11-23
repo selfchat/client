@@ -15,7 +15,7 @@
   --sc-hover: #262826;
   --sc-border: #2e312e;
   --sc-border-strong: #3d413c;
-  --sc-fg: #eceee8;
+  --sc-fg: #d8dbd2; /* Off-white: softer on the eyes than near-white. */
   --sc-muted: #a0a59b;
   --sc-faint: #6c7168;
   --sc-volt: #c8f542;
