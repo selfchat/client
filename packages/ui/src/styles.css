@@ -23,6 +23,8 @@
   --sc-on-volt: #141514;
   --sc-volt-text: #c8f542;
   --sc-volt-soft: rgb(200 245 66 / 0.12);
+  /* The logo's second bubble. */
+  --sc-logo-back: rgb(200 245 66 / 0.55);
   --sc-danger: #ff6f61;
   --sc-warning: #f5b942;
   --sc-success: #6bdc8a;
@@ -46,6 +48,8 @@
   --sc-on-volt: #141514;
   --sc-volt-text: #4f6e00;
   --sc-volt-soft: rgb(200 245 66 / 0.35);
+  /* Volt alone fades into paper, so the second bubble is dark. */
+  --sc-logo-back: #4f6e00;
   --sc-danger: #d63c2f;
   --sc-warning: #a86b00;
   --sc-success: #1f8a43;
