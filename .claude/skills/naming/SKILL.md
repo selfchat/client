@@ -197,6 +197,7 @@ word everywhere else, including the comment next to it.
 | `selfchat/link/1` | Connection protocol name | add a device | keep |
 | `selfchat/dm/1` | Connection protocol name | device to device | keep |
 | `NodeRequest`, `NodeResponse`, JSON tags | selfchat-proto | mailbox server | keep the JSON; rename the Rust types with a `pub type` alias for the old name |
+| `space` | JSON field of signed events (`selfchat/event/v1`) | community | keep the JSON and the signed text; the Rust field is `community` |
 | `selfchat-node` crate | selfchat/server | mailbox server | rename to `selfchat-mailbox` in one server pull request; the app follows when it next pins the tag |
 | `--mode personal-node`, `SELFCHAT_MODE=personal-node` | selfchat-server | `mailbox` | accept both; show `mailbox` in help and docs |
 | `unpair` (CLI) | selfchat-server | `forget` | add `forget`, keep `unpair` working |
