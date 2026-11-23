@@ -433,7 +433,9 @@ export const Composer = forwardRef<
           </motion.div>
         )}
         </AnimatePresence>
-        <div className="rounded-2xl border border-line bg-surface shadow-pane focus-within:border-line-strong">
+        {/* Its own surface and a firm edge, so it reads as the place to type,
+            not another message; the edge lights up in your accent while typing. */}
+        <div className="rounded-2xl border border-line-strong bg-surface-2 shadow-pane transition-[border-color,box-shadow] duration-150 focus-within:border-volt/70 focus-within:ring-3 focus-within:ring-volt/15">
           {above}
           <div className="flex items-end gap-2 px-3 py-2.5">
             {leading}
@@ -463,7 +465,7 @@ export const Composer = forwardRef<
               }}
               placeholder={placeholder}
               disabled={disabled}
-              className="max-h-[240px] min-h-9 flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-normal text-fg outline-none placeholder:text-faint"
+              className="max-h-[240px] min-h-9 flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-normal text-fg outline-none placeholder:text-muted"
             />
             {tools?.(insert)}
             <button
