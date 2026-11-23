@@ -20,6 +20,9 @@ mod imp {
         let run = || -> windows::core::Result<bool> {
             let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>()?;
             let op: IAsyncOperation<UserConsentVerificationResult> =
+                // SAFETY: `hwnd` is this app's window. The OS shows the consent
+                // prompt on it and does not keep the pointer.
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
                 unsafe { interop.RequestVerificationForWindowAsync(HWND(hwnd as *mut _), &HSTRING::from(message))? };
             Ok(op.join()? == UserConsentVerificationResult::Verified)
         };

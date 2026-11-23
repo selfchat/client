@@ -79,6 +79,18 @@ async friendLink() : Promise<Result<FriendLinks, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * "Reset my link": older links and QR codes stop working for new friend
+ * requests. Returns the new links.
+ */
+async resetFriendLink() : Promise<Result<FriendLinks, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reset_friend_link") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async addFriend(link: string) : Promise<Result<ChatSummary, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("add_friend", { link }) };
@@ -560,6 +572,17 @@ async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> 
 async showAfterUpdate() : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("show_after_update") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets or removes your profile banner (a colour, a gradient or a picture).
+ */
+async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_banner", { banner }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1263,6 +1286,10 @@ about: string | null;
  */
 status: CustomStatus | null; 
 /**
+ * Their profile banner, as on [`Profile::banner`].
+ */
+banner: string | null; 
+/**
  * Compare with the friend in person to check the keys are real.
  */
 safetyCode: string; 
@@ -1755,7 +1782,12 @@ picturesFromAnyone: boolean;
  * Show the first message of a friend request in the list; off, only
  * the name until you open it.
  */
-requestPreviews: boolean }
+requestPreviews: boolean; 
+/**
+ * "Slow down bots": a stranger's first request must carry a proof of
+ * work for you. Off until most apps send one.
+ */
+requireFirstContactWork: boolean }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.
@@ -1768,7 +1800,12 @@ about?: string | null;
 /**
  * Your custom status ("On holiday until Monday"), until it ends.
  */
-status?: CustomStatus | null }
+status?: CustomStatus | null; 
+/**
+ * Your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a
+ * picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
+ */
+banner?: string | null }
 /**
  * One emoji's reactions on a message.
  */

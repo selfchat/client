@@ -996,7 +996,11 @@ impl Net {
             if !due {
                 continue;
             }
-            match self.request_or_fallback(device, &Request::KeyPackage { from: ids.cert.clone() }).await {
+            // A proof of work takes a moment: made off the async threads.
+            let core = self.core.clone();
+            let d = device.clone();
+            let first = tokio::task::spawn_blocking(move || core.first_contact_for_device(&d)).await.ok().flatten();
+            match self.request_or_fallback(device, &Request::KeyPackage { from: ids.cert.clone(), first }).await {
                 Ok(Response::KeyPackage { key_package }) => {
                     self.kp_backoff.lock().expect("backoff lock").remove(device);
                     if let Ok(bytes) = dm::decode_bytes(&key_package) {

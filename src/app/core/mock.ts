@@ -75,6 +75,7 @@ const defaultSettings: Settings = {
     profileToGroups: true,
     picturesFromAnyone: true,
     requestPreviews: true,
+    requireFirstContactWork: false,
   },
   soundMessages: true,
   soundSent: false,
@@ -149,6 +150,7 @@ let mockCode: { code: string; expiresAt: number; used: boolean } | null = null;
 let mockStartAtLogin = false;
 let mockPin: string | null = null;
 let mockLock = { on: false, afterMin: 15, hello: true, onNetworkChange: true };
+let mockLinkResets = 0;
 
 function summary(chatId: string): ChatSummary {
   const chat = db.chats.find((c) => c.id === chatId);
@@ -196,6 +198,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     friend: true,
     blocked: false,
     ignored: false,
+    banner: null,
   };
   db.contacts.push(contact);
   const chatId = `dm-${identityId}`;
@@ -343,6 +346,7 @@ function demo(): Db {
       friend: false,
       blocked: false,
     ignored: false,
+    banner: null,
     });
   }
   db.chats.push({ id: `dm-${erin}`, members: [erin], readUpTo: 0, createdAt: now - 3 * 3600 * 1000 });
@@ -475,7 +479,13 @@ export const mockApi: CoreApi = {
   async friendLink() {
     const p = requireProfile();
     const payload = btoa(JSON.stringify({ id: p.identityId, name: p.name }));
-    return delay({ short: LINK_PREFIX + p.identityId.slice(0, 43), full: LINK_PREFIX + payload });
+    const t = `?t=preview${mockLinkResets}`;
+    return delay({ short: LINK_PREFIX + p.identityId.slice(0, 43) + t, full: LINK_PREFIX + payload + t });
+  },
+
+  async resetFriendLink() {
+    mockLinkResets += 1;
+    return mockApi.friendLink();
   },
 
   async addFriend(link) {
@@ -872,6 +882,11 @@ export const mockApi: CoreApi = {
   checkAppLockPin: async (pin) => pin === mockPin,
   helloAvailable: async () => false,
   helloVerify: async () => false,
+  async setBanner(banner) {
+    if (db.profile) db.profile = { ...db.profile, banner };
+    persist();
+    return delay(db.profile!);
+  },
   async setAbout(about) {
     if (about.length > 190) throw new CoreError("Keep it to 190 characters or fewer.");
     if (db.profile) db.profile = { ...db.profile, about: about.trim() || null };

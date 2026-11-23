@@ -160,7 +160,7 @@ impl Core {
                 break;
             }
         }
-        Ok(if strangers { AppMessage::Profile { name: p.name.clone(), color: p.color.clone(), avatar: None, about: None, status: None } } else { msg })
+        Ok(if strangers { AppMessage::Profile { name: p.name.clone(), color: p.color.clone(), avatar: None, about: None, status: None, banner: None } } else { msg })
     }
 
     /// Your profile as sent to chats: everything set, so "" and an empty
@@ -173,6 +173,7 @@ impl Core {
             avatar: Some(p.avatar.clone().unwrap_or_default()),
             about: Some(p.about.clone().unwrap_or_default()),
             status: Some(p.status.clone().filter(crate::status_live).unwrap_or(empty).into()),
+            banner: Some(p.banner.clone().unwrap_or_default()),
         }
     }
 
@@ -667,12 +668,15 @@ impl Core {
                 self.enqueue_mls(s, &group.group_id, &commit, &existing, None)?;
             }
             let info = self.chat_info(s, chat_id)?;
-            let request = serde_json::to_string(&Request::Welcome {
-                from: s.cert.clone(),
-                welcome: dm::encode_bytes(&welcome),
-                chat: info.clone(),
-            })?;
             for cert in &new_certs {
+                // Each person's copy carries what a first contact to them needs.
+                let first = (cert.identity != s.me()).then(|| Self::first_contact_for(s, &cert.identity)).transpose()?;
+                let request = serde_json::to_string(&Request::Welcome {
+                    from: s.cert.clone(),
+                    welcome: dm::encode_bytes(&welcome),
+                    chat: info.clone(),
+                    first,
+                })?;
                 s.store.enqueue(&cert.device, &request, None, now_ms())?;
             }
             if chat.kind == "group" {
@@ -797,12 +801,15 @@ impl Core {
                     self.set_presence(&from.identity, p, presence.ttl);
                     Ok((Response::Ok, vec![]))
                 }
+                Request::KeyPackage { ref first, .. } if !Self::first_contact_allowed(s, &from.identity, first.as_ref())? => {
+                    Ok((refuse("Not available."), vec![]))
+                }
                 Request::KeyPackage { .. } => {
                     let kp = s.mls.key_package()?;
                     s.save_mls()?;
                     Ok((Response::KeyPackage { key_package: dm::encode_bytes(&kp) }, vec![]))
                 }
-                Request::Welcome { welcome, chat, .. } => self.handle_welcome(s, &from, &welcome, chat),
+                Request::Welcome { welcome, chat, first, .. } => self.handle_welcome(s, &from, &welcome, chat, first.as_ref()),
                 Request::Mls { group, message, .. } => self.handle_mls(s, &group, &message),
                 Request::Blob { id, offset, .. } => Ok((self.blob_chunk(s, &from.identity, &id, offset)?, vec![])),
                 Request::Typing { chat, typing, .. } => {
@@ -832,7 +839,14 @@ impl Core {
         }
     }
 
-    fn handle_welcome(&self, s: &Session, from: &DeviceCert, welcome: &str, info: ChatInfo) -> Result<(Response, Vec<CoreEvent>)> {
+    fn handle_welcome(
+        &self,
+        s: &Session,
+        from: &DeviceCert,
+        welcome: &str,
+        info: ChatInfo,
+        first: Option<&selfchat_proto::first_contact::FirstContact>,
+    ) -> Result<(Response, Vec<CoreEvent>)> {
         let me = s.me();
         let now = now_ms();
         let kind = match info.kind {
@@ -867,7 +881,7 @@ impl Core {
                 ChatKind::Direct => Self::may_request(s, &from.identity)?,
                 ChatKind::Group => s.store.settings()?.privacy.invites_from_anyone,
             };
-            if !allowed {
+            if !allowed || !Self::first_contact_allowed(s, &from.identity, first)? {
                 return Ok((refuse("Not available."), vec![]));
             }
         }
@@ -1204,9 +1218,11 @@ impl Core {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }
-            AppMessage::Profile { name, color, avatar, about, status } => {
+            AppMessage::Profile { name, color, avatar, about, status, banner } => {
                 // Ignore a picture we wouldn't show; "" removes it.
                 let avatar = avatar.filter(|a| a.is_empty() || crate::valid_avatar(a));
+                // A banner this version can't read is left as it was; "" removes it.
+                let banner = banner.filter(|b| b.is_empty() || dm::Banner::parse(b).is_some());
                 // "" clears "About me"; an empty status clears it. Too long: cut.
                 let about = about.map(|a| {
                     let a: String = a.trim().chars().take(dm::MAX_ABOUT_CHARS).collect();
@@ -1221,6 +1237,9 @@ impl Core {
                 if sender.identity != me {
                     s.store.update_contact_profile(&sender.identity, &clean_name(&name), &color, avatar.as_deref())?;
                     s.store.update_contact_extras(&sender.identity, about.as_ref().map(|a| a.as_deref()), status.as_ref().map(|st| st.as_ref()))?;
+                    if let Some(b) = &banner {
+                        s.store.set_banner(&sender.identity, (!b.is_empty()).then_some(b.as_str()))?;
+                    }
                     events.push(CoreEvent::Chats);
                 } else if let Some(mut p) = s.store.profile()? {
                     // Changed on another of your devices.
@@ -1232,7 +1251,13 @@ impl Core {
                     };
                     let about = about.unwrap_or_else(|| p.about.clone());
                     let status = status.unwrap_or_else(|| p.status.clone());
-                    if p.name != name || p.color != color || p.avatar != pic || p.about != about || p.status != status {
+                    let banner = match banner {
+                        Some(b) if b.is_empty() => None,
+                        Some(b) => Some(b),
+                        None => p.banner.clone(),
+                    };
+                    if p.name != name || p.color != color || p.avatar != pic || p.about != about || p.status != status || p.banner != banner {
+                        p.banner = banner;
                         p.name = name;
                         p.color = color;
                         p.avatar = pic;

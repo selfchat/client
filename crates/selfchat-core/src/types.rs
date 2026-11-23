@@ -21,6 +21,10 @@ pub struct Profile {
     /// Your custom status ("On holiday until Monday"), until it ends.
     #[serde(default)]
     pub status: Option<crate::CustomStatus>,
+    /// Your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a
+    /// picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
+    #[serde(default)]
+    pub banner: Option<String>,
 }
 
 /// A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
@@ -88,6 +92,8 @@ pub struct Contact {
     pub about: Option<String>,
     /// Their custom status, while it lasts.
     pub status: Option<crate::CustomStatus>,
+    /// Their profile banner, as on [`Profile::banner`].
+    pub banner: Option<String>,
     /// Compare with the friend in person to check the keys are real.
     pub safety_code: String,
     /// Their status, as far as this device has heard.
@@ -500,6 +506,9 @@ pub struct PrivacySettings {
     /// Show the first message of a friend request in the list; off, only
     /// the name until you open it.
     pub request_previews: bool,
+    /// "Slow down bots": a stranger's first request must carry a proof of
+    /// work for you. Off until most apps send one.
+    pub require_first_contact_work: bool,
 }
 
 impl Default for PrivacySettings {
@@ -511,6 +520,7 @@ impl Default for PrivacySettings {
             profile_to_groups: true,
             pictures_from_anyone: true,
             request_previews: true,
+            require_first_contact_work: false,
         }
     }
 }

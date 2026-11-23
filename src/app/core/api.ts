@@ -101,6 +101,8 @@ export interface CoreApi {
   updateProfile(name: string, color: string): Promise<Profile>;
   updateSettings(settings: Settings): Promise<Settings>;
   friendLink(): Promise<FriendLinks>;
+  /** "Reset my link": older links and QR codes stop working for new requests. */
+  resetFriendLink(): Promise<FriendLinks>;
   addFriend(link: string): Promise<ChatSummary>;
   listContacts(): Promise<Contact[]>;
   listChats(): Promise<ChatSummary[]>;
@@ -275,6 +277,8 @@ export interface CoreApi {
   /** Whether Windows Hello can unlock the app on this computer. */
   helloAvailable(): Promise<boolean>;
   helloVerify(): Promise<boolean>;
+  /** Sets or removes your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a picture. */
+  setBanner(banner: string | null): Promise<Profile>;
   /** Sets your "About me" ("" clears it). */
   setAbout(about: string): Promise<Profile>;
   /** Sets your custom status, or clears it (null). */

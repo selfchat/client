@@ -33,6 +33,7 @@ import {
   useChats,
   useConfirmRecoverySaved,
   useFriendLink,
+  useResetFriendLink,
   useRecoveryWords,
   useUpdateSettings,
 } from "../core/queries";
@@ -189,6 +190,7 @@ function looksLikeCode(input: string) {
  * Settings › Profile both use it.
  */
 export function MyCode() {
+  const reset = useResetFriendLink();
   const link = useFriendLink();
   const [code, setCode] = useState<FriendCode | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -293,6 +295,18 @@ export function MyCode() {
                   onClick={() => link.data && void copy("link", link.data.full)}
                 >
                   {copied === "link" ? <Check /> : <Copy />} {copied === "link" ? "Copied" : "Copy link"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-fit"
+                  disabled={reset.isPending}
+                  data-tooltip="Old links and QR codes stop working for new friend requests. Friends you have stay."
+                  onClick={() => {
+                    if (confirm("Reset your link? Links and QR codes you shared before stop working for new friend requests. Friends you have stay.")) reset.mutate();
+                  }}
+                >
+                  <RefreshCw /> Reset my link
                 </Button>
               </div>
             </div>

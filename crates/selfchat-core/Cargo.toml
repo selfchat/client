@@ -51,10 +51,10 @@ n0-mainline = "0.7"
 # (libssl-dev), which keeps builds fast. The database format is the same.
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
-rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [target.'cfg(not(windows))'.dependencies]
-rusqlite = { version = "0.32", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
@@ -65,5 +65,5 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [dev-dependencies]
 tempfile = "3"
 # A real personal node for the offline-delivery tests.
-selfchat-node = { git = "https://github.com/selfchat/server", rev = "38e8a29e3e165bb77e954a827aa885d3035e6768", default-features = false, features = ["iroh"] }
+selfchat-node = { git = "https://github.com/selfchat/server", rev = "db30d5a22df69864220101f6856d0c84083b1b18", default-features = false, features = ["iroh"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

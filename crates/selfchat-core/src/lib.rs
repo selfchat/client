@@ -17,6 +17,7 @@ mod devices;
 mod files;
 mod groups;
 mod invites;
+mod first;
 mod lock;
 pub mod preview;
 mod rich;
@@ -373,6 +374,7 @@ impl Core {
             avatar: None,
             about: None,
             status: None,
+            banner: None,
         };
         session.store.put_profile(&profile)?;
         session.store.put_settings(&Settings::default())?;
@@ -426,6 +428,7 @@ impl Core {
                     avatar: None,
                     about: None,
                     status: None,
+                    banner: None,
                 })?;
                 session.store.put_settings(&Settings::default())?;
             }
@@ -492,6 +495,24 @@ impl Core {
         let profile = self.with(|s| {
             let mut p = s.profile()?;
             p.avatar = avatar;
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
+    /// Sets your profile banner (None removes it) and tells every chat.
+    pub fn set_banner(&self, banner: Option<String>) -> Result<Profile> {
+        if let Some(b) = &banner {
+            if selfchat_proto::dm::Banner::parse(b).is_none() {
+                return Err(Error::Protocol("That banner can't be used. Try a smaller picture.".into()));
+            }
+        }
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.banner = banner;
             s.store.put_profile(&p)?;
             self.broadcast_profile(s, &p)?;
             Ok(p)
@@ -582,9 +603,12 @@ impl Core {
         let relay = self.relay_url.lock().unwrap_or_else(|p| p.into_inner()).clone();
         self.with(|s| {
             let id = s.identity.id();
+            // Every link carries the current invite token ("Reset my link"
+            // changes it).
+            let token = Self::my_invite_token(s)?;
             Ok(FriendLinks {
-                short: friend_link::encode_short(&id),
-                full: friend_link::encode_hinted(&id, &s.device.public(), relay.as_deref()),
+                short: friend_link::with_invite(&friend_link::encode_short(&id), &token),
+                full: friend_link::with_invite(&friend_link::encode_hinted(&id, &s.device.public(), relay.as_deref()), &token),
             })
         })
     }
@@ -613,6 +637,7 @@ impl Core {
             if them == me {
                 return Err(Error::OwnFriendLink);
             }
+            Self::remember_invite(s, &them, link.invite.as_deref())?;
             let now = now_ms();
             // Short links have no name: it arrives, authenticated, when the
             // chat is set up.
@@ -795,7 +820,11 @@ impl Core {
                 .contacts()?
                 .into_iter()
                 .filter(|c| !hidden.contains(&c.identity_id))
-                .map(|c| Ok(self.with_presence(to_contact(&me, c))))
+                .map(|c| {
+                    let mut c = self.with_presence(to_contact(&me, c));
+                    c.banner = s.store.banner(&c.identity_id)?;
+                    Ok(c)
+                })
                 .collect()
         })
     }
@@ -1088,6 +1117,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         avatar: c.avatar,
         about: c.about,
         status: c.status.filter(status_live),
+        banner: None,
         added_at: c.added_at,
     }
 }
@@ -1153,7 +1183,7 @@ mod tests {
 
         assert!(matches!(a.add_friend(&a.friend_link().unwrap().short), Err(Error::OwnFriendLink)));
         let links = b.friend_link().unwrap();
-        assert!(links.short.len() < 60, "short link is short: {}", links.short);
+        assert!(links.short.len() < 90, "short link is short, with its invite token: {}", links.short);
         let chat_a = a.add_friend(&links.short).unwrap();
         let chat_b = b.add_friend(&a.friend_link().unwrap().full).unwrap();
         assert_eq!(chat_a.id, chat_b.id, "both sides agree on the DM id");

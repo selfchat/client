@@ -14,6 +14,7 @@ import {
   HardDrive,
   Inbox,
   Info,
+  ImagePlus,
   KeyRound,
   Lock,
   LockKeyhole,
@@ -72,6 +73,8 @@ import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { useGifButton } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
 import { lockNow } from "../../components/app-lock";
+import { bannerStyle } from "../../lib/banner";
+import { BannerPicker } from "../../components/banner-picker";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -384,18 +387,22 @@ function ProfileSection() {
   const setAvatar = useSetAvatar();
   const [picError, setPicError] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
+  const [banner, setBanner] = useState(false);
   if (!profile) return null;
 
   return (
     <Section id="profile" title="Profile" description="How friends see you. No email address or phone number needed.">
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-        <div
-          aria-hidden
-          className="h-24"
-          style={{
-            background: `linear-gradient(120deg, color-mix(in oklab, ${profile.color} 70%, var(--color-surface)), color-mix(in oklab, ${profile.color} 25%, var(--color-surface)))`,
-          }}
-        />
+        <div className="relative h-24" style={bannerStyle(profile.banner, profile.color)}>
+          <Button
+            size="sm"
+            className="absolute top-2.5 right-2.5 border-transparent bg-black/40 text-white hover:bg-black/55"
+            onClick={() => setBanner(true)}
+          >
+            <ImagePlus /> Change banner
+          </Button>
+        </div>
+        <BannerPicker open={banner} onClose={() => setBanner(false)} current={profile.banner} color={profile.color} />
         <div className="flex items-end gap-4 px-5 pb-5">
           <label className="group relative -mt-10 cursor-pointer rounded-[31px] bg-surface p-1" data-tooltip="Change your picture">
             <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="xl" />
@@ -1263,6 +1270,16 @@ function PrivacySection() {
         </Row>
         <Row title="Pictures from anyone" detail="Show the pictures of people who aren't your friends. Off, you see their initials.">
           <Switch label="Pictures from anyone" checked={s.privacy.picturesFromAnyone} onCheckedChange={(v) => privacy({ picturesFromAnyone: v })} />
+        </Row>
+        <Row
+          title="Slow down bots"
+          detail="Friend requests must come from an up-to-date selfchat, which costs a bot real work. Turn on once your friends have updated."
+        >
+          <Switch
+            label="Slow down bots"
+            checked={s.privacy.requireFirstContactWork}
+            onCheckedChange={(v) => privacy({ requireFirstContactWork: v })}
+          />
         </Row>
         <Row title="Request previews" detail="Show the first message of a friend request in the list. Off, only their name.">
           <Switch label="Request previews" checked={s.privacy.requestPreviews} onCheckedChange={(v) => privacy({ requestPreviews: v })} />

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 22;
+const SCHEMA_VERSION: i64 = 23;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -297,6 +297,11 @@ const MIGRATION_22: &str = r#"
 ALTER TABLE chats ADD COLUMN sound TEXT;
 "#;
 
+/// Profile banners, yours and friends', by identity.
+const MIGRATION_23: &str = r#"
+CREATE TABLE banners (identity TEXT PRIMARY KEY, banner TEXT NOT NULL);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -565,6 +570,9 @@ impl Store {
         if version < 22 {
             self.conn.execute_batch(MIGRATION_22)?;
         }
+        if version < 23 {
+            self.conn.execute_batch(MIGRATION_23)?;
+        }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
@@ -576,7 +584,9 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT identity_id, name, color, recovery_saved, created_at, avatar, about, status FROM profile WHERE id = 1",
+                "SELECT identity_id, name, color, recovery_saved, created_at, avatar, about, status,
+                    (SELECT banner FROM banners WHERE banners.identity = profile.identity_id)
+                 FROM profile WHERE id = 1",
                 [],
                 |r| {
                     Ok(Profile {
@@ -588,13 +598,32 @@ impl Store {
                         avatar: r.get(5)?,
                         about: r.get(6)?,
                         status: status_from(r.get(7)?),
+                        banner: r.get(8)?,
                     })
                 },
             )
             .optional()?)
     }
 
+    /// Someone's banner (yours too), if they have one.
+    pub fn banner(&self, identity: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT banner FROM banners WHERE identity = ?1", [identity], |r| r.get(0)).optional()?)
+    }
+
+    /// Sets someone's banner, or removes it (`None`).
+    pub fn set_banner(&self, identity: &str, banner: Option<&str>) -> Result<()> {
+        match banner {
+            Some(b) => self.conn.execute(
+                "INSERT INTO banners (identity, banner) VALUES (?1, ?2) ON CONFLICT(identity) DO UPDATE SET banner = ?2",
+                params![identity, b],
+            )?,
+            None => self.conn.execute("DELETE FROM banners WHERE identity = ?1", [identity])?,
+        };
+        Ok(())
+    }
+
     pub fn put_profile(&self, p: &Profile) -> Result<()> {
+        self.set_banner(&p.identity_id, p.banner.as_deref())?;
         self.conn.execute(
             "INSERT INTO profile (id, identity_id, name, color, recovery_saved, created_at, avatar, about, status)
              VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)

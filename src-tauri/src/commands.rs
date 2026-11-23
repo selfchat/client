@@ -93,6 +93,14 @@ pub async fn friend_link(core: CoreState<'_>) -> R<FriendLinks> {
     Ok(core.friend_link()?)
 }
 
+/// "Reset my link": older links and QR codes stop working for new friend
+/// requests. Returns the new links.
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_friend_link(core: CoreState<'_>) -> R<FriendLinks> {
+    Ok(core.reset_friend_link()?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn add_friend(core: CoreState<'_>, link: String) -> R<ChatSummary> {
@@ -567,6 +575,13 @@ pub async fn hello_verify(app: AppHandle) -> bool {
 #[specta::specta]
 pub async fn set_avatar(core: CoreState<'_>, avatar: Option<String>) -> R<Profile> {
     Ok(core.set_avatar(avatar)?)
+}
+
+/// Sets or removes your profile banner (a colour, a gradient or a picture).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_banner(core: CoreState<'_>, banner: Option<String>) -> R<Profile> {
+    Ok(core.set_banner(banner)?)
 }
 
 /// Sets your "About me" ("" clears it).
