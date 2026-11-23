@@ -723,8 +723,14 @@ impl Core {
                     tracing::warn!(device = %row.device, %reason, "a device refused a message");
                     s.store.outbox_delete(row.seq)?;
                     if let Some(id) = &row.message_id {
+                        let was = s.store.message_status(id)?;
                         s.store.set_status(id, MessageStatus::Failed)?;
                         changed = s.store.message_chat(id)?;
+                        if was.as_deref() != Some("failed") {
+                            if let Some(chat_id) = changed.clone() {
+                                self.emit(CoreEvent::SendFailed { chat_id });
+                            }
+                        }
                     }
                 }
                 Delivery::RetryLater => {

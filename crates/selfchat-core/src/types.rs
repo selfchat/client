@@ -145,6 +145,9 @@ pub struct ChatSummary {
     /// Muted until then (ms): no notification or chime, except when you're
     /// @-mentioned. [`MUTED_FOREVER`] until you unmute it.
     pub muted_until: Option<i64>,
+    /// Its own notification sound (a sound's name in the app), or the
+    /// default. Follows you to your other devices.
+    pub sound: Option<String>,
 }
 
 /// `muted_until` for "until I unmute it" (the year 9999, still exact in JavaScript).
@@ -446,6 +449,15 @@ pub struct Settings {
     pub sound_sent: bool,
     /// Volume for the app's sounds, 0 to 100.
     pub sound_volume: u8,
+    /// Sounds turned off by name, beyond the two switches above (e.g.
+    /// `"mention"`, `"callEnded"`). On this device.
+    pub sounds_off: Vec<String>,
+    /// Which ringing pattern plays for a call.
+    pub ringtone: String,
+    /// Volume for ringing, 0 to 100, apart from the other sounds.
+    pub ring_volume: u8,
+    /// A call still rings on Do not disturb.
+    pub ring_on_dnd: bool,
     /// Back up to your mailbox servers every day.
     pub auto_backup: bool,
     /// Closing the window keeps selfchat running in the tray, so messages
@@ -607,6 +619,11 @@ impl Default for Settings {
             sound_messages: true,
             sound_sent: false,
             sound_volume: 100,
+            // The quiet note in the chat you're reading is off until you want it.
+            sounds_off: vec!["reading".into()],
+            ringtone: "chime".into(),
+            ring_volume: 100,
+            ring_on_dnd: false,
             auto_backup: true,
             close_to_tray: true,
             start_minimized: true,
@@ -659,6 +676,9 @@ pub enum CoreEvent {
     Incoming { chat_id: String, chat_title: String, author: String, body: String, mentions_me: bool, muted: bool },
     /// Your profile changed on another of your devices.
     Profile,
+    /// One of your messages couldn't be sent.
+    #[serde(rename_all = "camelCase")]
+    SendFailed { chat_id: String },
     /// Someone started or stopped typing in a chat.
     #[serde(rename_all = "camelCase")]
     Typing { chat_id: String },

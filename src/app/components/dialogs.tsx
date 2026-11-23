@@ -39,7 +39,7 @@ import {
 import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "./recovery";
 import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
-import { ClearHistoryDialog, MuteDialog } from "./chat-actions";
+import { ChatSoundDialog, ClearHistoryDialog, MuteDialog } from "./chat-actions";
 import { snippet, useMessageSearch } from "./search";
 
 export function Dialogs() {
@@ -69,6 +69,7 @@ export function Dialogs() {
       <RecoveryDialog open={dialog === "recovery"} onClose={close} />
       <ClearHistoryDialog open={dialog === "clearHistory"} onClose={close} />
       <MuteDialog open={dialog === "mute"} onClose={close} />
+      <ChatSoundDialog open={dialog === "chatSound"} onClose={close} />
     </>
   );
 }

@@ -129,8 +129,11 @@ licensed, and match each other.
   disturb, muted chats, and "not twice within a moment". Add a setting
   per sound people would want to turn off, and a Preview button next to it
   (`playRaw`).
-- Name sounds by what happened (`mention`, `callEnded`), add them to
-  `SoundName`, and list them in the Sounds milestone's issues.
+- Name sounds by what happened (`mention`, `callEnded`): add the name and
+  its kind (messages or calls) to `SOUND_KINDS` in
+  `src/app/lib/sound-rules.ts`, which makes `SoundName`, and its notes to
+  `SOUNDS`. The play rules live in `sound-rules.ts` too, with tests
+  (`pnpm test:ui`). List new sounds in the Sounds milestone's issues.
 
 ## iroh
 

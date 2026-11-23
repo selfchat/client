@@ -989,6 +989,17 @@ async removeFiles(attachmentIds: string[]) : Promise<Result<number, CommandError
 }
 },
 /**
+ * Gives a chat its own notification sound, or the default (`None`).
+ */
+async setChatSound(chatId: string, sound: string | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_chat_sound", { chatId, sound }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Downloads a video link (an .mp4 or the like) to send as a file, so
  * friends watch it without contacting the site. Returns its path, or
  * nothing when the link isn't a video file. Old downloads are cleared.
@@ -1215,7 +1226,12 @@ closed: boolean;
  * Muted until then (ms): no notification or chime, except when you're
  * @-mentioned. [`MUTED_FOREVER`] until you unmute it.
  */
-mutedUntil: number | null }
+mutedUntil: number | null; 
+/**
+ * Its own notification sound (a sound's name in the app), or the
+ * default. Follows you to your other devices.
+ */
+sound: string | null }
 /**
  * One line on the connection check screen.
  */
@@ -1290,6 +1306,10 @@ export type CoreEvent =
  * Your profile changed on another of your devices.
  */
 { kind: "profile" } | 
+/**
+ * One of your messages couldn't be sent.
+ */
+{ kind: "sendFailed"; chatId: string } | 
 /**
  * Someone started or stopped typing in a chat.
  */
@@ -1831,6 +1851,23 @@ soundSent: boolean;
  * Volume for the app's sounds, 0 to 100.
  */
 soundVolume: number; 
+/**
+ * Sounds turned off by name, beyond the two switches above (e.g.
+ * `"mention"`, `"callEnded"`). On this device.
+ */
+soundsOff: string[]; 
+/**
+ * Which ringing pattern plays for a call.
+ */
+ringtone: string; 
+/**
+ * Volume for ringing, 0 to 100, apart from the other sounds.
+ */
+ringVolume: number; 
+/**
+ * A call still rings on Do not disturb.
+ */
+ringOnDnd: boolean; 
 /**
  * Back up to your mailbox servers every day.
  */

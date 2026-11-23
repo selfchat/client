@@ -161,6 +161,13 @@ pub async fn delete_message(core: CoreState<'_>, message_id: String, for_everyon
     Ok(core.delete_message(&message_id, for_everyone)?)
 }
 
+/// Gives a chat its own notification sound, or the default (`None`).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_chat_sound(core: CoreState<'_>, chat_id: String, sound: Option<String>) -> R<()> {
+    Ok(core.set_chat_sound(&chat_id, sound.as_deref())?)
+}
+
 /// Mutes a chat until `until` (ms), or unmutes it (`None`).
 #[tauri::command]
 #[specta::specta]

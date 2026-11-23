@@ -72,6 +72,7 @@ export const tauriApi: CoreApi = {
   removeFiles: (ids) => un(commands.removeFiles(ids)),
   fileCleanup: () => un(commands.fileCleanup()),
   setFileCleanup: (days, min) => un(commands.setFileCleanup(days, min)),
+  setChatSound: (chatId, sound) => un(commands.setChatSound(chatId, sound)).then(() => {}),
   removeFromThisDevice: () => un(commands.removeFromThisDevice()).then(() => {}),
   gifsAvailable: () => un(commands.gifsAvailable()),
   gifSearch: (query, page) => un(commands.gifSearch(query, page)),

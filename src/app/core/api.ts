@@ -147,6 +147,8 @@ export interface CoreApi {
   fileCleanup(): Promise<FileCleanup>;
   /** Sets the clean-up (0 days for never) and runs it now. */
   setFileCleanup(olderThanDays: number, minBytes: number): Promise<FileCleanup>;
+  /** Gives a chat its own notification sound, or the default (null). */
+  setChatSound(chatId: string, sound: string | null): Promise<void>;
   /** Removes selfchat from this device (your other devices keep the account), then restarts at the start screen. */
   removeFromThisDevice(): Promise<void>;
   /** Whether one of your mailbox servers offers GIF search. */

@@ -852,6 +852,7 @@ impl Core {
             invited_by: if kind == ChatKind::Group { s.store.chat_invite(&chat.id)? } else { None },
             closed: s.store.chat_closed(&chat.id)?,
             muted_until: s.store.chat_muted_until(&chat.id)?.filter(|t| *t > now_ms()),
+            sound: s.store.chat_sound(&chat.id)?,
         })
     }
 

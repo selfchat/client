@@ -59,7 +59,7 @@ import {
 import { useUi } from "../../core/ui-store";
 import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
-import { playRaw } from "../../core/sounds";
+import { playRaw, ringtoneSound, type SoundName } from "../../core/sounds";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
@@ -116,7 +116,7 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: "Messages",
     pages: [
-      { id: "sounds", label: "Sounds", icon: Volume2, keywords: "chime volume notification audio", body: () => <SoundsSection /> },
+      { id: "sounds", label: "Sounds", icon: Volume2, keywords: "chime volume notification audio ringtone ringing calls mention mute deafen push to talk", body: () => <SoundsSection /> },
       { id: "media", label: "Files", icon: Paperclip, keywords: "photos pictures images download size gif gifs", body: () => <MediaSection /> },
     ],
   },
@@ -357,6 +357,8 @@ function Section({ id, title, description, children }: { id: string; title: stri
 
 /** A raised card holding a group of rows. */
 const card = "rounded-2xl border border-line bg-surface px-4";
+/** A label over a group of cards in one section. */
+const groupLabel = "mt-6 mb-2 px-1 text-[12px] font-medium uppercase tracking-wide text-muted first:mt-0";
 
 function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode; children?: ReactNode }) {
   return (
@@ -1480,38 +1482,113 @@ function BackgroundSection() {
   );
 }
 
+/** One sound (or a pair, like join and leave) with its switch and a preview. */
+function SoundRow({ title, detail, names, s, set }: { title: string; detail?: string; names: SoundName[]; s: Settings; set: (p: Partial<Settings>) => void }) {
+  const on = !names.some((n) => s.soundsOff.includes(n));
+  const volume = (n: SoundName) => (n === "ringback" ? s.ringVolume : s.soundVolume);
+  return (
+    <Row title={title} detail={detail}>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => names.forEach((n, i) => setTimeout(() => playRaw(n, volume(n)), i * 450))}
+        aria-label={`Preview ${title.toLowerCase()}`}
+      >
+        <Volume2 /> Play
+      </Button>
+      <Switch
+        label={title}
+        checked={on}
+        onCheckedChange={(v) => {
+          const rest = s.soundsOff.filter((n) => !names.includes(n as SoundName));
+          set({ soundsOff: v ? rest : [...rest, ...names] });
+        }}
+      />
+    </Row>
+  );
+}
+
 function SoundsSection() {
   const [s, set] = useSetting();
   if (!s) return null;
   return (
-    <Section
-      id="sounds"
-      title="Sounds"
-      description="Choose which sounds play. Do not disturb turns them all off."
-    >
+    <Section id="sounds" title="Sounds" description="Choose which sounds play. Do not disturb turns them all off.">
+      <h4 className={groupLabel}>Messages</h4>
       <div className={card}>
-        <Row title="New message" detail="A soft chime, unless you're reading that chat.">
-          <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)}>
+        <Row title="New message" detail="A soft chime. Each chat can have its own sound, in its menu.">
+          <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)} aria-label="Preview new message">
             <Volume2 /> Play
           </Button>
           <Switch label="New message" checked={s.soundMessages} onCheckedChange={(v) => set({ soundMessages: v })} />
         </Row>
+        <SoundRow s={s} set={set} names={["mention"]} title="Mentions" detail="When someone @-mentions you, also in muted chats." />
+        <SoundRow s={s} set={set} names={["reading"]} title="Chat you're reading" detail="One quiet note for a message in the chat you have open." />
+        <SoundRow s={s} set={set} names={["notSent"]} title="Not sent" detail="When one of your messages couldn't be sent." />
         <Row title="Message sent" detail="A quiet sound when you send a message.">
-          <Button size="sm" variant="ghost" onClick={() => playRaw("sent", s.soundVolume)}>
+          <Button size="sm" variant="ghost" onClick={() => playRaw("sent", s.soundVolume)} aria-label="Preview message sent">
             <Volume2 /> Play
           </Button>
           <Switch label="Message sent" checked={s.soundSent} onCheckedChange={(v) => set({ soundSent: v })} />
         </Row>
         <Row title="Volume">
-          <VolumeSlider value={s.soundVolume} onChange={(v) => set({ soundVolume: v })} />
+          <VolumeSlider label="Volume" value={s.soundVolume} onChange={(v) => set({ soundVolume: v })} preview={(v) => playRaw("message", v)} />
         </Row>
+      </div>
+
+      <h4 className={groupLabel}>Calls</h4>
+      <div className={card}>
+        <Row title="Ringtone" detail="What plays when someone calls you.">
+          <Button size="sm" variant="ghost" onClick={() => playRaw(ringtoneSound(s.ringtone), s.ringVolume)} aria-label="Preview ringtone">
+            <Volume2 /> Play
+          </Button>
+          <Select
+            label="Ringtone"
+            value={s.ringtone}
+            onChange={(v) => {
+              set({ ringtone: v });
+              playRaw(ringtoneSound(v), s.ringVolume);
+            }}
+            options={[
+              { value: "chime", label: "Chime" },
+              { value: "bells", label: "Bells" },
+              { value: "pulse", label: "Pulse" },
+            ]}
+          />
+        </Row>
+        <Row title="Ringing volume" detail="Apart from the volume for everything else.">
+          <VolumeSlider label="Ringing volume" value={s.ringVolume} onChange={(v) => set({ ringVolume: v })} preview={(v) => playRaw(ringtoneSound(s.ringtone), v)} />
+        </Row>
+        <Row title="Ring on Do not disturb" detail="Calls still ring when you're on Do not disturb.">
+          <Switch label="Ring on Do not disturb" checked={s.ringOnDnd} onCheckedChange={(v) => set({ ringOnDnd: v })} />
+        </Row>
+        <SoundRow s={s} set={set} names={["ringback"]} title="Calling them" detail="A quiet tone while your call rings." />
+        <SoundRow s={s} set={set} names={["callConnected", "callEnded"]} title="Call starts and ends" />
+        <SoundRow s={s} set={set} names={["noAnswer", "declined"]} title="No answer or declined" />
+        <SoundRow s={s} set={set} names={["dropped", "reconnected"]} title="Connection lost and back" />
+        <SoundRow s={s} set={set} names={["missedCall"]} title="Missed call" />
+        <SoundRow s={s} set={set} names={["youJoin", "youLeave"]} title="You join or leave" detail="In group calls and voice rooms." />
+        <SoundRow s={s} set={set} names={["join", "leave"]} title="Others join or leave" />
+        <SoundRow s={s} set={set} names={["mute", "unmute"]} title="Mute and unmute" />
+        <SoundRow s={s} set={set} names={["deafen", "undeafen"]} title="Deafen and undeafen" />
+        <SoundRow s={s} set={set} names={["pttOn", "pttOff"]} title="Push to talk" detail="A tiny tick when you start and stop talking." />
       </div>
     </Section>
   );
 }
 
 /** A volume slider that shows its value while you drag it. */
-function VolumeSlider({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+function VolumeSlider({
+  value,
+  onChange,
+  label,
+  preview,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  label: string;
+  /** Plays a sound at the new level when you let go. */
+  preview: (v: number) => void;
+}) {
   const [live, setLive] = useState<number | null>(null);
   const shown = live ?? value;
   return (
@@ -1533,14 +1610,14 @@ function VolumeSlider({ value, onChange }: { value: number; onChange: (v: number
           min={0}
           max={100}
           step={5}
-          aria-label="Volume"
+          aria-label={label}
           aria-valuetext={`${shown}%`}
           value={shown}
           onChange={(e) => setLive(Number(e.target.value))}
           onPointerUp={() => {
             if (live !== null) {
               onChange(live);
-              playRaw("message", live);
+              preview(live);
             }
             setLive(null);
           }}
