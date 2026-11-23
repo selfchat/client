@@ -134,6 +134,9 @@ pub struct ChatSummary {
     /// A direct chat someone who isn't your friend started: a friend request,
     /// waiting for you to approve or decline it.
     pub request: bool,
+    /// A group someone who isn't your friend added you to: who that was,
+    /// until you accept or decline. Nothing from it shows until you accept.
+    pub invited_by: Option<String>,
     /// You closed it and nothing new has come since: off the chat list, but
     /// it opens again from your friends or the switcher.
     pub closed: bool,

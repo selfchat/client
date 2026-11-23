@@ -674,6 +674,39 @@ async declineRequest(identity: string) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Declines every friend request and group invite waiting.
+ */
+async declineAllRequests() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decline_all_requests") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Joins a group someone who isn't your friend added you to.
+ */
+async acceptInvite(chatId: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("accept_invite", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Declines a group invite: you leave it quietly. `block` blocks who sent it.
+ */
+async declineInvite(chatId: string, block: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decline_invite", { chatId, block }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Your friend code (8 letters and numbers); `fresh` asks for a new one.
  */
 async friendCode(fresh: boolean) : Promise<Result<FriendCode, CommandError>> {
@@ -960,6 +993,11 @@ rights: GroupRights;
  * waiting for you to approve or decline it.
  */
 request: boolean; 
+/**
+ * A group someone who isn't your friend added you to: who that was,
+ * until you accept or decline. Nothing from it shows until you accept.
+ */
+invitedBy: string | null; 
 /**
  * You closed it and nothing new has come since: off the chat list, but
  * it opens again from your friends or the switcher.

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -280,6 +280,13 @@ ALTER TABLE contacts ADD COLUMN about TEXT;
 ALTER TABLE contacts ADD COLUMN status TEXT;
 "#;
 
+/// Group invites from people who aren't your friends: who invited you,
+/// until you accept, and when you declined one (the group then stays away).
+const MIGRATION_20: &str = r#"
+ALTER TABLE chats ADD COLUMN invited_by TEXT;
+ALTER TABLE chats ADD COLUMN invite_declined_at INTEGER;
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -383,6 +390,10 @@ pub struct ChatExtras {
     pub muted_until: Option<i64>,
     pub cleared_up_to: i64,
     pub read_sent_up_to: i64,
+    /// A group invite you haven't answered: who invited you.
+    pub invited_by: Option<String>,
+    /// You declined this group's invite.
+    pub invite_declined_at: Option<i64>,
 }
 
 /// Where you stand with someone: friend or not, blocked, request declined.
@@ -531,6 +542,9 @@ impl Store {
         }
         if version < 19 {
             self.conn.execute_batch(MIGRATION_19)?;
+        }
+        if version < 20 {
+            self.conn.execute_batch(MIGRATION_20)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -687,6 +701,11 @@ impl Store {
                 Ok(c)
             })
             .collect()
+    }
+
+    /// "direct" or "group", if the chat exists.
+    pub fn chat_kind(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT kind FROM chats WHERE id = ?1", [id], |r| r.get(0)).optional()?)
     }
 
     pub fn chat_exists(&self, id: &str) -> Result<bool> {
@@ -1120,7 +1139,8 @@ impl Store {
 
     pub fn chat_extras(&self) -> Result<Vec<ChatExtras>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, creator, grants, left_at, closed_at, muted_until, cleared_up_to, read_sent_up_to FROM chats",
+            "SELECT id, creator, grants, left_at, closed_at, muted_until, cleared_up_to, read_sent_up_to, invited_by,
+                invite_declined_at FROM chats",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(ChatExtras {
@@ -1132,6 +1152,8 @@ impl Store {
                 muted_until: r.get(5)?,
                 cleared_up_to: r.get(6)?,
                 read_sent_up_to: r.get(7)?,
+                invited_by: r.get(8)?,
+                invite_declined_at: r.get(9)?,
             })
         })?;
         rows.map(|r| r.map_err(Into::into)).collect()
@@ -1141,9 +1163,20 @@ impl Store {
         self.conn.execute(
             "UPDATE chats SET creator = COALESCE(?2, creator), grants = COALESCE(?3, grants), left_at = ?4,
                 closed_at = ?5, muted_until = ?6, cleared_up_to = MAX(cleared_up_to, ?7),
-                read_sent_up_to = MAX(read_sent_up_to, ?8)
+                read_sent_up_to = MAX(read_sent_up_to, ?8), invited_by = ?9, invite_declined_at = ?10
              WHERE id = ?1",
-            params![e.id, e.creator, e.grants, e.left_at, e.closed_at, e.muted_until, e.cleared_up_to, e.read_sent_up_to],
+            params![
+                e.id,
+                e.creator,
+                e.grants,
+                e.left_at,
+                e.closed_at,
+                e.muted_until,
+                e.cleared_up_to,
+                e.read_sent_up_to,
+                e.invited_by,
+                e.invite_declined_at
+            ],
         )?;
         Ok(())
     }
@@ -1225,6 +1258,70 @@ impl Store {
             .conn
             .query_row("SELECT 1 FROM messages WHERE chat_id = ?1 AND author_id = ?2 LIMIT 1", [chat_id, author], |_| Ok(()))
             .optional()?
+            .is_some())
+    }
+
+    /// How many messages `author` has in a chat.
+    pub fn count_messages_from(&self, chat_id: &str, author: &str) -> Result<u32> {
+        Ok(self.conn.query_row(
+            "SELECT count(*) FROM messages WHERE chat_id = ?1 AND author_id = ?2",
+            [chat_id, author],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// How many messages a chat has.
+    pub fn count_messages(&self, chat_id: &str) -> Result<u32> {
+        Ok(self.conn.query_row("SELECT count(*) FROM messages WHERE chat_id = ?1", [chat_id], |r| r.get(0))?)
+    }
+
+    /// When `author` first wrote in a chat.
+    pub fn first_message_from(&self, chat_id: &str, author: &str) -> Result<Option<i64>> {
+        Ok(self.conn.query_row(
+            "SELECT MIN(sent_at) FROM messages WHERE chat_id = ?1 AND author_id = ?2",
+            [chat_id, author],
+            |r| r.get(0),
+        )?)
+    }
+
+    // Group invites -----------------------------------------------------------------
+
+    /// Marks a group as an invite waiting for you (`Some(inviter)`), or answered.
+    pub fn set_chat_invite(&self, chat_id: &str, invited_by: Option<&str>) -> Result<()> {
+        self.conn.execute("UPDATE chats SET invited_by = ?2 WHERE id = ?1", params![chat_id, invited_by])?;
+        Ok(())
+    }
+
+    /// Who invited you, while the invite waits for an answer.
+    pub fn chat_invite(&self, chat_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT invited_by FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// Invites waiting for an answer: (chat, when it came), oldest first.
+    pub fn pending_invites(&self) -> Result<Vec<(String, i64)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, created_at FROM chats WHERE invited_by IS NOT NULL ORDER BY created_at")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Marks a group's invite as declined (`Some(when)`), or not.
+    pub fn set_invite_declined(&self, chat_id: &str, at: Option<i64>) -> Result<()> {
+        self.conn.execute("UPDATE chats SET invite_declined_at = ?2 WHERE id = ?1", params![chat_id, at])?;
+        Ok(())
+    }
+
+    pub fn invite_declined(&self, chat_id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT invite_declined_at FROM chats WHERE id = ?1", [chat_id], |r| r.get::<_, Option<i64>>(0))
+            .optional()?
+            .flatten()
             .is_some())
     }
 

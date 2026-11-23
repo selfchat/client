@@ -15,6 +15,7 @@ pub mod crypto;
 mod devices;
 mod files;
 mod groups;
+mod invites;
 pub mod preview;
 mod rich;
 pub mod error;
@@ -26,6 +27,7 @@ mod mailbox_sync;
 pub use mailboxes::{HeldFor, MailboxOfferInfo};
 mod own;
 pub use people::SEND_TIMEOUT_MS;
+pub use invites::{MAX_INVITE_MESSAGES, MAX_PENDING_REQUESTS, MAX_REQUEST_MESSAGES};
 pub mod mls;
 pub mod net;
 pub mod secrets;
@@ -636,6 +638,7 @@ impl Core {
                 st.set_contact_hidden(&them, false)?;
                 st.ensure_chat(&chat_id, ChatKind::Direct, &[&me, &them], now)
             })?;
+            self.accept_invites_from(s, &them)?;
             self.summary(s, &chat_id)
         })?;
         self.emit(CoreEvent::Chats);
@@ -830,7 +833,8 @@ impl Core {
             title,
             members,
             last_message: s.store.last_message(&chat.id)?.map(|m| m.into_message(&me)),
-            unread: s.store.unread_count(&chat.id, &me)?,
+            // Requests and invites never count as unread.
+            unread: if self.is_quiet(s, &chat.id)? { 0 } else { s.store.unread_count(&chat.id, &me)? },
             read_up_to: chat.read_up_to,
             ready,
             left: s.store.chat_left_at(&chat.id)?.is_some(),
@@ -838,17 +842,23 @@ impl Core {
             grants: s.store.chat_grants(&chat.id)?.into_iter().map(Into::into).collect(),
             rights: groups::rights(s, &chat.id, &me)?,
             request: kind == ChatKind::Direct && self.is_request(s, &chat.id)?,
+            invited_by: if kind == ChatKind::Group { s.store.chat_invite(&chat.id)? } else { None },
             closed: s.store.chat_closed(&chat.id)?,
             muted_until: s.store.chat_muted_until(&chat.id)?.filter(|t| *t > now_ms()),
         })
     }
 
-    /// Your chats, without requests you declined.
+    /// Your chats, without requests and group invites you declined.
     pub fn chats(&self) -> Result<Vec<ChatSummary>> {
         self.with(|s| {
             let mut out = Vec::new();
             for c in s.store.chats()? {
-                if c.kind != "group" && self.declined_in_direct(s, &c.id)? {
+                let declined = if c.kind == "group" {
+                    s.store.invite_declined(&c.id)?
+                } else {
+                    self.declined_in_direct(s, &c.id)?
+                };
+                if declined {
                     continue;
                 }
                 out.push(self.summary(s, &c.id)?);

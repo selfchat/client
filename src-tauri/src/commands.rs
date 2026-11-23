@@ -742,6 +742,27 @@ pub async fn decline_request(core: CoreState<'_>, identity: String) -> R<()> {
     Ok(core.decline_request(&identity)?)
 }
 
+/// Declines every friend request and group invite waiting.
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_all_requests(core: CoreState<'_>) -> R<()> {
+    Ok(core.decline_all_requests()?)
+}
+
+/// Joins a group someone who isn't your friend added you to.
+#[tauri::command]
+#[specta::specta]
+pub async fn accept_invite(core: CoreState<'_>, chat_id: String) -> R<ChatSummary> {
+    Ok(core.accept_invite(&chat_id)?)
+}
+
+/// Declines a group invite: you leave it quietly. `block` blocks who sent it.
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_invite(core: CoreState<'_>, chat_id: String, block: bool) -> R<()> {
+    Ok(core.decline_invite(&chat_id, block)?)
+}
+
 // Friend codes ------------------------------------------------------------------------
 
 /// Your friend code (8 letters and numbers); `fresh` asks for a new one.

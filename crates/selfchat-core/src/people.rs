@@ -33,6 +33,7 @@ impl Core {
                 st.set_contact_hidden(identity, false)?;
                 st.ensure_chat(&chat_id, ChatKind::Direct, &[&me, identity], now_ms())
             })?;
+            self.accept_invites_from(s, identity)?;
             self.lookups.lock().unwrap_or_else(|p| p.into_inner()).push(identity.to_owned());
             self.summary(s, &chat_id)
         })?;

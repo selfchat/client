@@ -313,7 +313,20 @@ impl Core {
             let cleared: HashSet<String> = s.store.cleared_blobs()?.into_iter().collect();
             let mut seen = HashSet::new();
             let mut out = Vec::new();
+            // Nothing downloads from someone you haven't accepted.
+            let mut quiet = std::collections::HashMap::new();
             for row in s.store.messages_with_files(500)? {
+                let q = match quiet.get(&row.chat_id) {
+                    Some(q) => *q,
+                    None => {
+                        let q = self.is_quiet(s, &row.chat_id)?;
+                        quiet.insert(row.chat_id.clone(), q);
+                        q
+                    }
+                };
+                if q {
+                    continue;
+                }
                 for a in &row.attachments {
                     if self.has_blob(&a.id) || !seen.insert(a.id.clone()) {
                         continue;

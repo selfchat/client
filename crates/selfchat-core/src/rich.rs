@@ -140,6 +140,9 @@ impl Core {
             if !s.store.chat_exists(chat_id)? {
                 return Err(Error::UnknownChat);
             }
+            if s.store.chat_invite(chat_id)?.is_some() {
+                return Err(Error::Protocol("Accept the invite to write in this group.".into()));
+            }
             if s.store.chat_left_at(chat_id)?.is_some() {
                 return Err(Error::LeftChat);
             }

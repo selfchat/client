@@ -425,7 +425,10 @@ async fn pins_reach_everyone_and_follow_group_rights() {
     eventually("Bob sees it unpinned", || pins(&bob, &dm).is_empty()).await;
 
     // In a group with an owner, only people who may edit the group pin.
-    alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
+    // Carol has Alice as a friend first, so the group isn't an invite.
+    let carol_dm = alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap().id;
+    alice.core.send_message(&carol_dm, "hi Carol").unwrap();
+    eventually("Carol gets Alice's message", || carol.bodies(&carol_dm).len() == 1).await;
     let group = alice.core.create_group_chat("Trip", &[bob_id.clone(), carol_id.clone()]).unwrap().id;
     let plan = alice.core.send_message(&group, "flights on Friday").unwrap();
     eventually("everyone has the plan", || bob.bodies(&group).len() == 1 && carol.bodies(&group).len() == 1).await;
@@ -540,4 +543,140 @@ async fn about_me_and_custom_status_reach_friends() {
     alice.core.set_custom_status(Some(soon)).unwrap();
     eventually("Bob sees the meeting", || alice_on_bob(&bob).status.is_some()).await;
     eventually("and then it's over", || alice_on_bob(&bob).status.is_none()).await;
+}
+
+/// A group from someone who isn't your friend waits as an invite: quiet,
+/// nothing goes back to the group, and you accept, decline or block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn group_invites_from_people_who_arent_friends() {
+    use std::sync::Mutex;
+    use selfchat_core::CoreEvent;
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    let mut carol = Device::new("Carol");
+    for d in [&mut alice, &mut bob, &mut carol] {
+        d.go_online(&lookup).await;
+    }
+    let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
+    let (bob_id, carol_id) = (id(&bob), id(&carol));
+    alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap();
+    alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
+
+    // Bob and Carol meet in Alice's group: not friends.
+    let trip = alice.core.create_group_chat("Trip", &[bob_id.clone(), carol_id.clone()]).unwrap().id;
+    alice.core.send_message(&trip, "hi both").unwrap();
+    eventually("everyone is in the trip", || {
+        bob.chat(&trip).is_some_and(|c| c.ready && c.members.len() == 2) && carol.chat(&trip).is_some_and(|c| c.ready && c.members.len() == 2)
+    })
+    .await;
+    // A friend's group is no invite.
+    assert_eq!(carol.chat(&trip).unwrap().invited_by, None);
+
+    let incoming = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = incoming.clone();
+    carol.core.set_event_sink(move |e| {
+        if let CoreEvent::Incoming { chat_id, .. } = e {
+            seen.lock().unwrap().push(chat_id);
+        }
+    });
+
+    // Bob puts Carol in a group of his own: it's an invite.
+    let spam = bob.core.create_group_chat("Deals", std::slice::from_ref(&carol_id)).unwrap().id;
+    bob.core.send_message(&spam, "buy now").unwrap();
+    eventually("Carol has the invite", || carol.chat(&spam).is_some_and(|c| c.invited_by.as_deref() == Some(bob_id.as_str()))).await;
+    eventually("Bob's message is kept, quietly", || carol.bodies(&spam) == ["buy now"]).await;
+    let invite = carol.chat(&spam).unwrap();
+    assert_eq!(invite.title, "Deals");
+    assert_eq!(invite.unread, 0, "invites don't count as unread");
+    assert!(!incoming.lock().unwrap().contains(&spam), "no notification for an invite");
+    assert!(carol.core.send_message(&spam, "who are you?").is_err(), "can't write before accepting");
+    // Carol's profile didn't go to the group: Bob still has her name from the trip only.
+
+    // Accepting joins: Carol can write, and Bob hears her.
+    let joined = carol.core.accept_invite(&spam).unwrap();
+    assert_eq!(joined.invited_by, None);
+    carol.core.send_message(&spam, "no thanks").unwrap();
+    eventually("Bob hears Carol", || bob.bodies(&spam).contains(&"no thanks".to_string())).await;
+    bob.core.send_message(&spam, "last chance").unwrap();
+    eventually("Carol is notified now", || incoming.lock().unwrap().contains(&spam)).await;
+
+    // Declining: the group goes, and nothing more from it is kept.
+    let spam2 = bob.core.create_group_chat("More deals", std::slice::from_ref(&carol_id)).unwrap().id;
+    bob.core.send_message(&spam2, "deal one").unwrap();
+    eventually("Carol has the second invite", || carol.chat(&spam2).is_some_and(|c| c.invited_by.is_some())).await;
+    carol.core.decline_invite(&spam2, false).unwrap();
+    assert!(carol.chat(&spam2).is_none());
+    assert!(carol.bodies(&spam2).is_empty());
+    let after = bob.core.send_message(&spam2, "deal two").unwrap();
+    let status = |d: &Device, chat: &str, mid: &str| d.core.messages(chat, None, 50).unwrap().into_iter().find(|m| m.id == mid).map(|m| m.status);
+    eventually("it reaches Carol's device", || status(&bob, &spam2, &after.id) == Some(MessageStatus::Delivered)).await;
+    assert!(carol.chat(&spam2).is_none(), "a declined group stays away");
+    assert!(carol.bodies(&spam2).is_empty());
+
+    // Block: declines and blocks Bob, and his next group never arrives.
+    let spam3 = bob.core.create_group_chat("Deals again", std::slice::from_ref(&carol_id)).unwrap().id;
+    bob.core.send_message(&spam3, "hello?").unwrap();
+    eventually("Carol has the third invite", || carol.chat(&spam3).is_some_and(|c| c.invited_by.is_some())).await;
+    carol.core.decline_invite(&spam3, true).unwrap();
+    assert_eq!(carol.core.blocked_people().unwrap()[0].identity_id, bob_id);
+    let spam4 = bob.core.create_group_chat("Last one", std::slice::from_ref(&carol_id)).unwrap().id;
+    bob.core.send_message(&spam4, "really").unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(carol.chat(&spam4).is_none(), "someone you blocked can't add you to a group");
+}
+
+/// A friend request keeps only a few messages, and never notifies.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn friend_requests_are_quiet_and_short() {
+    use std::sync::Mutex;
+    use selfchat_core::CoreEvent;
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    let mut carol = Device::new("Carol");
+    for d in [&mut alice, &mut bob, &mut carol] {
+        d.go_online(&lookup).await;
+    }
+    let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
+    let (bob_id, carol_id) = (id(&bob), id(&carol));
+    alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap();
+    alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
+    let trip = alice.core.create_group_chat("Trip", &[bob_id.clone(), carol_id.clone()]).unwrap().id;
+    alice.core.send_message(&trip, "hi both").unwrap();
+    eventually("everyone is in the trip", || {
+        bob.chat(&trip).is_some_and(|c| c.ready && c.members.len() == 2) && carol.chat(&trip).is_some_and(|c| c.ready && c.members.len() == 2)
+    })
+    .await;
+
+    let incoming = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = incoming.clone();
+    carol.core.set_event_sink(move |e| {
+        if let CoreEvent::Incoming { chat_id, .. } = e {
+            seen.lock().unwrap().push(chat_id);
+        }
+    });
+    let dm = bob.core.befriend(&carol_id).unwrap().id;
+    let limit = selfchat_core::MAX_REQUEST_MESSAGES as usize;
+    let mut last = None;
+    for i in 0..limit + 3 {
+        last = Some(bob.core.send_message(&dm, &format!("message {i}")).unwrap());
+    }
+    let last = last.unwrap();
+    let status = |d: &Device, chat: &str, mid: &str| d.core.messages(chat, None, 50).unwrap().into_iter().find(|m| m.id == mid).map(|m| m.status);
+    eventually("all reach Carol's device", || status(&bob, &dm, &last.id) == Some(MessageStatus::Delivered)).await;
+    assert_eq!(carol.bodies(&dm).len(), limit, "only the first few are kept");
+    let request = carol.chat(&dm).unwrap();
+    assert!(request.request);
+    assert_eq!(request.unread, 0);
+    assert!(!incoming.lock().unwrap().contains(&dm), "no notification for a request");
+    assert!(carol.core.is_quiet_chat(&dm).unwrap());
+
+    // Approving: the next messages come through and notify.
+    carol.core.approve_request(&bob_id).unwrap();
+    carol.core.send_message(&dm, "hi Bob").unwrap();
+    eventually("Bob hears Carol", || bob.bodies(&dm).contains(&"hi Bob".to_string())).await;
+    bob.core.send_message(&dm, "after").unwrap();
+    eventually("Carol is notified", || incoming.lock().unwrap().contains(&dm)).await;
+    assert!(carol.bodies(&dm).contains(&"after".to_string()));
 }

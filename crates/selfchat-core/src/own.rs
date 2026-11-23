@@ -42,6 +42,8 @@ pub(crate) enum OwnNote {
     MailboxRemoved { id: String, at: i64 },
     /// "Hold messages for my friends" changed at `at` (ms).
     Hold { hold: HoldSettings, at: i64 },
+    /// A group invite was accepted or declined.
+    Invite { chat: String, accepted: bool },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -123,6 +125,10 @@ impl Core {
                 self.apply_hold(s, hold, at)?;
                 // Settings are part of the app state the Profile event refreshes.
                 events.push(CoreEvent::Profile);
+            }
+            OwnNote::Invite { chat, accepted } => {
+                self.apply_invite_note(s, &chat, accepted)?;
+                events.push(CoreEvent::Messages { chat_id: chat });
             }
             OwnNote::Unknown => {}
         }

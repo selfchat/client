@@ -92,6 +92,10 @@ impl Core {
     /// Encrypts an application message for the chat's active group and
     /// queues it for every other device. False if encryption isn't set up.
     pub(crate) fn send_app(&self, s: &Session, chat_id: &str, msg: &AppMessage, message_id: Option<&str>) -> Result<bool> {
+        // A group you haven't joined (or declined) hears nothing from you.
+        if Self::invite_open_or_declined(s, chat_id)? {
+            return Ok(false);
+        }
         let Some(group) = s.store.active_group(chat_id)? else {
             return Ok(false);
         };
@@ -119,7 +123,8 @@ impl Core {
     }
 
     pub(crate) fn send_read_receipt(&self, s: &Session, chat_id: &str) -> Result<()> {
-        if self.blocked_in_direct(s, chat_id)?.is_some() {
+        // Someone you haven't accepted doesn't learn you've read it.
+        if self.blocked_in_direct(s, chat_id)?.is_some() || self.is_quiet(s, chat_id)? {
             return Ok(());
         }
         let latest = s.store.latest_incoming(chat_id, &s.me())?;
@@ -141,7 +146,7 @@ impl Core {
 
     /// Your profile as sent to chats: everything set, so "" and an empty
     /// status clear what friends had.
-    fn profile_message(p: &crate::Profile) -> AppMessage {
+    pub(crate) fn profile_message(p: &crate::Profile) -> AppMessage {
         let empty = crate::CustomStatus { text: String::new(), emoji: None, until: None };
         AppMessage::Profile {
             name: p.name.clone(),
@@ -316,6 +321,9 @@ impl Core {
     /// Friends' devices in a chat, for typing signals.
     pub fn typing_targets(&self, chat_id: &str) -> Result<Vec<String>> {
         self.with(|s| {
+            if Self::invite_open_or_declined(s, chat_id)? {
+                return Ok(Vec::new());
+            }
             let me = s.me();
             if let Some(g) = s.store.active_group(chat_id)? {
                 return Ok(s
@@ -745,9 +753,8 @@ impl Core {
                 Request::Presence { .. } if blocked => Ok((Response::Ok, vec![])),
                 Request::Typing { .. } if blocked => Ok((Response::Ok, vec![])),
                 Request::KeyPackage { .. } | Request::Blob { .. } if blocked => Ok((refuse("Not available."), vec![])),
-                Request::Welcome { ref chat, .. } if blocked && chat.kind == dm::ChatKind::Direct => {
-                    Ok((refuse("Not available."), vec![]))
-                }
+                // Nobody you blocked can start a chat with you or add you to a group.
+                Request::Welcome { .. } if blocked => Ok((refuse("Not available."), vec![])),
                 Request::Presence { presence, .. } => {
                     let p = match presence.state {
                         dm::PresenceState::Online => crate::Presence::Online,
@@ -767,7 +774,10 @@ impl Core {
                 Request::Mls { group, message, .. } => self.handle_mls(s, &group, &message),
                 Request::Blob { id, offset, .. } => Ok((self.blob_chunk(s, &from.identity, &id, offset)?, vec![])),
                 Request::Typing { chat, typing, .. } => {
-                    if from.identity != s.me() && s.store.chat_members(&chat)?.contains(&from.identity) {
+                    if from.identity != s.me()
+                        && s.store.chat_members(&chat)?.contains(&from.identity)
+                        && !self.is_quiet(s, &chat)?
+                    {
                         self.set_typing_from(&chat, &from.identity, typing);
                     }
                     Ok((Response::Ok, vec![]))
@@ -815,6 +825,15 @@ impl Core {
         if !from_me && s.store.chat_exists(&info.id)? && !s.store.chat_members(&info.id)?.contains(&from.identity) {
             return Ok((refuse("That chat belongs to someone else."), vec![]));
         }
+        // A group from someone who isn't your friend waits as an invite. One
+        // you declined stays declined, unless a friend adds you again.
+        let inviter_is_friend = !s.store.is_contact_hidden(&from.identity)?;
+        let existed = s.store.chat_exists(&info.id)?;
+        let invite = kind == ChatKind::Group && !from_me && !inviter_is_friend;
+        if invite && s.store.invite_declined(&info.id)? {
+            return Ok((Response::Ok, vec![]));
+        }
+        let invite = invite && (!existed || s.store.chat_invite(&info.id)?.is_some());
         let gid = s.mls.join(&dm::decode_bytes(welcome)?)?;
         s.save_mls()?;
         let group_id = hex::encode(&gid);
@@ -883,6 +902,14 @@ impl Core {
         }
         s.store.set_chat_left(&info.id, None)?;
         s.store.set_awaiting_welcome(&info.id, None)?;
+        if invite {
+            s.store.set_chat_invite(&info.id, Some(&from.identity))?;
+            self.trim_requests(s)?;
+        } else if kind == ChatKind::Group && !from_me {
+            // A friend added you: any invite or decline before is over.
+            s.store.set_chat_invite(&info.id, None)?;
+            s.store.set_invite_declined(&info.id, None)?;
+        }
 
         // Pick the group to send through (see the module docs).
         let take = match s.store.active_group(&info.id)? {
@@ -897,6 +924,10 @@ impl Core {
             s.store.set_active_group(&info.id, &group_id)?;
         }
         self.retry_held(s, &group_id)?;
+        // A friend's group that came before their friend link did.
+        if !from_me && !s.store.is_contact_hidden(&from.identity)? {
+            self.accept_invites_from(s, &from.identity)?;
+        }
         if take {
             self.flush_unqueued(s, &info.id)?;
             let p = s.profile()?;
@@ -913,6 +944,10 @@ impl Core {
             s.store.hold_for_later(group_id, &bytes, now_ms())?;
             return Ok((Response::Ok, vec![]));
         };
+        // You declined this group: nothing from it is read.
+        if s.store.invite_declined(&group.chat_id)? {
+            return Ok((Response::Ok, vec![]));
+        }
         let mut events = Vec::new();
         self.process_one(s, &group, &bytes, &mut events)?;
         Ok((Response::Ok, events))
@@ -999,6 +1034,12 @@ impl Core {
     fn handle_app(&self, s: &Session, chat_id: &str, sender: &DeviceCert, data: &[u8], events: &mut Vec<CoreEvent>) -> Result<()> {
         let me = s.me();
         let msg: AppMessage = serde_json::from_slice(data).map_err(|_| Error::Protocol("A message couldn't be read.".into()))?;
+        if s.store.invite_declined(chat_id)? {
+            return Ok(());
+        }
+        if s.store.chat_invite(chat_id)?.is_some() && !crate::invites::kept_before_accepting(&msg) {
+            return Ok(());
+        }
         // Nothing from people you blocked, except what keeps a group working.
         if sender.identity != me
             && Self::is_blocked(s, &sender.identity)
@@ -1010,6 +1051,10 @@ impl Core {
         match msg {
             AppMessage::Text { id, body, sent_at, reply_to, mentions, attachments, forwarded } => {
                 if id.len() > 64 {
+                    return Ok(());
+                }
+                // Only a few messages from someone you haven't accepted.
+                if self.over_request_limit(s, chat_id, &sender.identity)? {
                     return Ok(());
                 }
                 let (reply_to, mentions, attachments) =
@@ -1051,8 +1096,15 @@ impl Core {
                         } else {
                             body
                         };
-                        // Declined requests stay quiet.
-                        if !s.store.is_declined(&sender.identity)? {
+                        // A new request may push out the oldest.
+                        if s.store.chat_kind(chat_id)?.as_deref() != Some("group")
+                            && s.store.count_messages_from(chat_id, &sender.identity)? == 1
+                            && self.is_request(s, chat_id)?
+                        {
+                            self.trim_requests(s)?;
+                        }
+                        // Requests, invites and declined requests stay quiet.
+                        if !s.store.is_declined(&sender.identity)? && !self.is_quiet(s, chat_id)? {
                             let muted = s.store.chat_muted_until(chat_id)?.is_some_and(|t| t > now_ms());
                             events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me, muted });
                         }
