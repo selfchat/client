@@ -7,6 +7,10 @@ mod files;
 mod hello;
 mod mailbox;
 mod power;
+#[cfg(desktop)]
+mod tray;
+#[cfg(mobile)]
+#[path = "tray_mobile.rs"]
 mod tray;
 
 use std::sync::Arc;
@@ -301,23 +305,27 @@ pub fn run() {
 
     let builder = specta_builder();
 
-    #[cfg(debug_assertions)]
+    // Desktop dev builds only: an iPad can't write into the source tree.
+    #[cfg(all(debug_assertions, desktop))]
     export_bindings("../src/app/core/bindings.ts");
 
     let app = tauri::Builder::default();
     // One copy at a time: opening selfchat again shows the running one.
     // Dev builds skip this so test profiles can run side by side.
-    #[cfg(not(debug_assertions))]
+    #[cfg(all(desktop, not(debug_assertions)))]
     let app = app.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
-    #[cfg(debug_assertions)]
+    #[cfg(all(desktop, debug_assertions))]
     use tauri_plugin_single_instance as _;
-    app.plugin(tauri_plugin_autostart::init(
+    // Starting with the computer and updates: desktop only.
+    #[cfg(desktop)]
+    let app = app
+        .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::AUTOSTART_ARG]),
         ))
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    app.plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(builder.invoke_handler())

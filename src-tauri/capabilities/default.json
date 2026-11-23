@@ -13,7 +13,6 @@
     "dialog:allow-save",
     "dialog:allow-open",
     "opener:default",
-    "updater:default",
     "process:allow-restart",
     "notification:default"
   ]

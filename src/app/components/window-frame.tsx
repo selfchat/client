@@ -3,12 +3,14 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, Square, X } from "lucide-react";
 import { cn } from "@selfchat/ui";
+import { isMobileDevice } from "../lib/platform";
 
 const inTauri = isTauri();
 
 /** Minimise, maximise and close for the custom titlebar. */
 export function WindowControls() {
-  if (!inTauri) return null;
+  // The iPad has no windows to minimise or close.
+  if (!inTauri || isMobileDevice) return null;
   const win = getCurrentWindow();
   const btn = "flex h-full w-11 items-center justify-center text-muted hover:bg-hover hover:text-fg";
   return (

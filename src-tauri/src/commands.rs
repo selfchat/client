@@ -1211,18 +1211,35 @@ pub async fn use_friend_code(app: AppHandle, code: String) -> R<()> {
 #[tauri::command]
 #[specta::specta]
 pub async fn start_at_login(app: AppHandle) -> R<bool> {
-    use tauri_plugin_autostart::ManagerExt;
-    app.autolaunch().is_enabled().map_err(|e| CommandError { message: e.to_string() })
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        app.autolaunch().is_enabled().map_err(|e| CommandError { message: e.to_string() })
+    }
+    // iPad and phones don't start apps with the device.
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Ok(false)
+    }
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn set_start_at_login(app: AppHandle, on: bool) -> R<bool> {
-    use tauri_plugin_autostart::ManagerExt;
-    let launcher = app.autolaunch();
-    let done = if on { launcher.enable() } else { launcher.disable() };
-    done.map_err(|e| CommandError { message: format!("Couldn't change that: {e}") })?;
-    launcher.is_enabled().map_err(|e| CommandError { message: e.to_string() })
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        let launcher = app.autolaunch();
+        let done = if on { launcher.enable() } else { launcher.disable() };
+        done.map_err(|e| CommandError { message: format!("Couldn't change that: {e}") })?;
+        launcher.is_enabled().map_err(|e| CommandError { message: e.to_string() })
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, on);
+        Err(CommandError { message: "This device doesn't start apps by itself.".into() })
+    }
 }
 
 /// Seconds since the last keyboard or mouse input anywhere on the computer,
@@ -1230,7 +1247,11 @@ pub async fn set_start_at_login(app: AppHandle, on: bool) -> R<bool> {
 #[tauri::command]
 #[specta::specta]
 pub async fn system_idle_seconds() -> Option<u32> {
-    user_idle::UserIdle::get_time().ok().map(|t| t.as_seconds().min(u64::from(u32::MAX)) as u32)
+    #[cfg(desktop)]
+    return user_idle::UserIdle::get_time().ok().map(|t| t.as_seconds().min(u64::from(u32::MAX)) as u32);
+    // iPad and phones: the app only runs while you're using it.
+    #[cfg(mobile)]
+    None
 }
 
 /// Whether the computer is locked (Windows). Elsewhere, always false: Away
@@ -1270,6 +1291,7 @@ async fn call_net(app: &AppHandle) -> R<Arc<selfchat_core::net::Net>> {
 #[tauri::command]
 #[specta::specta]
 pub async fn start_call(app: AppHandle, chat_id: String) -> R<selfchat_core::CallInfo> {
+    crate::audio::ensure_microphone().await.map_err(|message| CommandError { message })?;
     Ok(call_net(&app).await?.start_call(&chat_id).await?)
 }
 
@@ -1284,6 +1306,7 @@ pub async fn join_call(app: AppHandle, chat_id: String) -> R<selfchat_core::Call
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_call(app: AppHandle) -> R<()> {
+    crate::audio::ensure_microphone().await.map_err(|message| CommandError { message })?;
     Ok(call_net(&app).await?.answer_call().await?)
 }
 
