@@ -57,6 +57,24 @@ export function usePeopleActions() {
         await api.declineRequest(c.identityId);
         void navigate({ to: "/direct" });
       }),
+    acceptInvite: (chatId: string) =>
+      run(async () => {
+        await api.acceptInvite(chatId);
+        void navigate({ to: "/direct/$chatId", params: { chatId } });
+      }),
+    declineInvite: (chatId: string) =>
+      run(async () => {
+        await api.declineInvite(chatId, false);
+        void navigate({ to: "/direct" });
+      }),
+    blockInviter: (chatId: string, inviter: Contact) =>
+      confirm(`Block ${inviter.name} and leave the group? They won't be able to message you or add you to groups, and they won't be told.`) &&
+      run(async () => {
+        await api.declineInvite(chatId, true);
+        void navigate({ to: "/direct" });
+      }),
+    declineAll: (count: number) =>
+      confirm(`Decline all ${count} requests? Nobody is told.`) && run(() => api.declineAllRequests()),
   };
 }
 

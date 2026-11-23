@@ -28,7 +28,19 @@ interface Db {
   settings: Settings;
   words: string[];
   contacts: Contact[];
-  chats: { id: string; members: string[]; readUpTo: number; createdAt: number; title?: string; group?: boolean; closedAt?: number; mutedUntil?: number }[];
+  chats: {
+    id: string;
+    members: string[];
+    readUpTo: number;
+    createdAt: number;
+    title?: string;
+    group?: boolean;
+    closedAt?: number;
+    mutedUntil?: number;
+    /** A group invite from someone who isn't your friend. */
+    invitedBy?: string;
+    inviteDeclined?: boolean;
+  }[];
   messages: Message[];
   /** Friend requests you declined. */
   declined?: string[];
@@ -127,24 +139,27 @@ function summary(chatId: string): ChatSummary {
   if (!chat) throw new CoreError("That chat doesn't exist.");
   const members = db.contacts.filter((c) => chat.members.includes(c.identityId));
   const msgs = db.messages.filter((m) => m.chatId === chatId);
+  const request =
+    !chat.group &&
+    members.some((m) => m.friend === false && !m.blocked && !declined().has(m.identityId)) &&
+    msgs.some((m) => !m.mine) &&
+    !msgs.some((m) => m.mine);
+  const quiet = request || !!chat.invitedBy;
   return {
     id: chat.id,
     kind: chat.group ? "group" : "direct",
     title: chat.title || members.map((m) => m.name).join(", "),
     members,
     lastMessage: msgs.at(-1) ?? null,
-    unread: msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
+    unread: quiet ? 0 : msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
     readUpTo: chat.readUpTo,
     ready: true,
     left: false,
     owner: null,
     grants: [],
     rights: { addPeople: true, removePeople: true, editGroup: true, manage: true },
-    request:
-      !chat.group &&
-      members.some((m) => m.friend === false && !m.blocked && !declined().has(m.identityId)) &&
-      msgs.some((m) => !m.mine) &&
-      !msgs.some((m) => m.mine),
+    request,
+    invitedBy: chat.invitedBy ?? null,
     closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
     mutedUntil: chat.mutedUntil !== undefined && chat.mutedUntil > Date.now() ? chat.mutedUntil : null,
   };
@@ -292,6 +307,30 @@ function demo(): Db {
   ];
   demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
 
+  // Erin, met in the trip group, wrote first: a friend request. Frank,
+  // whom Alice doesn't know, added her to a group: an invite.
+  const erin = rid();
+  const frank = rid();
+  for (const [identityId, name, color] of [[erin, "Erin", "#f54291"], [frank, "Frank", "#42f5b0"]] as const) {
+    db.contacts.push({
+      identityId,
+      name,
+      color,
+      avatar: null,
+      about: null,
+      status: null,
+      safetyCode: safetyCode(me(), identityId),
+      presence: "offline",
+      addedAt: now - 864e5,
+      friend: false,
+      blocked: false,
+    });
+  }
+  db.chats.push({ id: `dm-${erin}`, members: [erin], readUpTo: 0, createdAt: now - 3 * 3600 * 1000 });
+  db.messages.push(demoMessage(`dm-${erin}`, erin, "Hi! We met in the trip group. Photos here: https://example.com/album", now - 3 * 3600 * 1000));
+  db.chats.push({ id: "group-invite-demo", members: [frank, erin], readUpTo: 0, createdAt: now - 2 * 3600 * 1000, title: "Crypto deals", group: true, invitedBy: frank });
+  db.messages.push(demoMessage("group-invite-demo", frank, "Big returns, join now", now - 2 * 3600 * 1000));
+
   // A group Alice owns.
   const groupId = "group-demo";
   db.chats.push({ id: groupId, members: [bob, carol], readUpTo: now, createdAt: now - 5 * 864e5, title: "Weekend trip", group: true });
@@ -421,7 +460,7 @@ export const mockApi: CoreApi = {
   listContacts: async () => delay(db.contacts.filter((c) => c.friend !== false)),
 
   async listChats() {
-    const list = db.chats.map((c) => summary(c.id));
+    const list = db.chats.filter((c) => !c.inviteDeclined).map((c) => summary(c.id));
     list.sort((a, b) => (b.lastMessage?.sentAt ?? 0) - (a.lastMessage?.sentAt ?? 0));
     return delay(list);
   },
@@ -689,6 +728,28 @@ export const mockApi: CoreApi = {
   async useFriendCode() {},
   async declineRequest(identity) {
     declined().add(identity);
+    persist();
+  },
+  async declineAllRequests() {
+    for (const c of db.chats) {
+      if (c.invitedBy) Object.assign(c, { invitedBy: undefined, inviteDeclined: true });
+      else if (summary(c.id).request) c.members.forEach((m) => declined().add(m));
+    }
+    persist();
+  },
+  async acceptInvite(chatId) {
+    const c = db.chats.find((x) => x.id === chatId);
+    if (!c?.invitedBy) throw new CoreError("That chat doesn't exist.");
+    c.invitedBy = undefined;
+    persist();
+    return summary(chatId);
+  },
+  async declineInvite(chatId, block) {
+    const c = db.chats.find((x) => x.id === chatId);
+    if (!c?.invitedBy) throw new CoreError("That chat doesn't exist.");
+    if (block) await mockApi.block(c.invitedBy);
+    Object.assign(c, { invitedBy: undefined, inviteDeclined: true });
+    db.messages = db.messages.filter((m) => m.chatId !== chatId);
     persist();
   },
   async resendMessage(id) {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMinus, UserPlus, Users } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, LogoMark, Pane, PaneHeader, cn, collapse, popDown, spring } from "@selfchat/ui";
+import { Avatar, Button, GroupAvatar, LogoMark, Pane, PaneHeader, cn, collapse, popDown, spring } from "@selfchat/ui";
 import type { ChatSummary, Contact } from "../../../core/api";
 import { useChats, useContacts } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
@@ -21,7 +21,9 @@ type Tab = "online" | "all";
 function Friends() {
   const open = useUi((s) => s.open);
   const contacts = useContacts().data ?? [];
-  const requests = (useChats().data ?? []).filter((c) => c.request);
+  const chats = useChats().data ?? [];
+  const requests = chats.filter((c) => c.request);
+  const invites = chats.filter((c) => c.invitedBy);
   const [tab, setTab] = useState<Tab>("online");
   const [query, setQuery] = useState("");
   const shown = contacts
@@ -43,10 +45,10 @@ function Friends() {
       </PaneHeader>
 
       <div className="flex-1 overflow-y-auto px-5 py-4">
-        <Requests requests={requests} />
+        <Requests requests={requests} invites={invites} />
         <MailboxOffersBanner />
         {contacts.length === 0 ? (
-          requests.length === 0 &&
+          requests.length + invites.length === 0 &&
           <Empty onAdd={() => open("addFriend")} />
         ) : (
           <>
@@ -80,57 +82,84 @@ function Friends() {
   );
 }
 
-/** Friend requests: people who wrote to you but aren't your friends yet. */
-function Requests({ requests }: { requests: ChatSummary[] }) {
+/**
+ * Friend requests (people who wrote to you but aren't your friends yet) and
+ * group invites (from people who aren't your friends). Quiet: no sound or
+ * notification, and nothing from an invite shows until you join.
+ */
+function Requests({ requests, invites }: { requests: ChatSummary[]; invites: ChatSummary[] }) {
   const navigate = useNavigate();
   const actions = usePeopleActions();
+  const count = requests.length + invites.length;
+  const title = invites.length === 0 ? "Friend requests" : requests.length === 0 ? "Group invites" : "Requests";
   return (
     <AnimatePresence initial={false}>
-      {requests.length > 0 && (
+      {count > 0 && (
         <motion.section key="requests" {...collapse} className="mb-5 overflow-hidden">
-          <h3 className="mb-1 px-1 text-[12px] font-medium tracking-wide text-muted uppercase">Friend requests — {requests.length}</h3>
+          <div className="mb-1 flex h-6 items-center justify-between px-1">
+            <h3 className="text-[12px] font-medium tracking-wide text-muted uppercase">
+              {title} — {count}
+            </h3>
+            {count > 1 && (
+              <button
+                type="button"
+                onClick={() => void actions.declineAll(count)}
+                className="rounded-md px-1.5 py-0.5 text-[12.5px] text-muted hover:bg-hover hover:text-danger"
+              >
+                Decline all
+              </button>
+            )}
+          </div>
           <ul className="flex flex-col gap-1.5">
             <AnimatePresence initial={false}>
+              {invites.map((chat) => {
+                const inviter = chat.members.find((m) => m.identityId === chat.invitedBy);
+                if (!inviter) return null;
+                const others = chat.members.filter((m) => m.identityId !== inviter.identityId);
+                return (
+                  <motion.li key={chat.id} layout {...collapse} className={requestRow}>
+                    <span className="flex min-w-0 flex-1 items-center gap-3">
+                      <GroupAvatar people={[inviter, ...others]} />
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium text-fg">{chat.title}</span>
+                        <span className="block truncate text-[12.5px] text-muted">
+                          <span className="text-fg/80">{inviter.name}</span> added you to this group
+                          {others.length > 0 && ` · with ${others.map((m) => m.name).join(", ")}`}
+                        </span>
+                      </span>
+                    </span>
+                    <RequestButtons
+                      name={chat.title}
+                      blockLabel={`Block ${inviter.name}`}
+                      onBlock={() => void actions.blockInviter(chat.id, inviter)}
+                      onDecline={() => void actions.declineInvite(chat.id)}
+                      acceptLabel="Join"
+                      onAccept={() => void actions.acceptInvite(chat.id)}
+                    />
+                  </motion.li>
+                );
+              })}
               {requests.map((chat) => {
                 const c = chat.members[0];
                 if (!c) return null;
                 const open = () => navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
                 return (
-                  <motion.li
-                    key={chat.id}
-                    layout
-                    {...collapse}
-                    className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5"
-                  >
+                  <motion.li key={chat.id} layout {...collapse} className={requestRow}>
                     <button type="button" onClick={open} className="flex min-w-0 flex-1 items-center gap-3 text-left" data-tooltip="Read their message">
                       <Avatar name={c.name} color={c.color} src={c.avatar} />
                       <span className="min-w-0">
                         <span className="block truncate font-medium text-fg">{c.name}</span>
-                        <span className="block truncate text-[12.5px] text-muted">
-                          {chat.lastMessage?.body || "Wants to be friends"}
-                        </span>
+                        <span className="block truncate text-[12.5px] text-muted">{chat.lastMessage?.body || "Wants to be friends"}</span>
                       </span>
                     </button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Decline ${c.name}`}
-                      data-tooltip="Decline"
-                      onClick={() => void actions.decline(c)}
-                      className="rounded-full bg-surface-2 hover:text-danger"
-                    >
-                      <X />
-                    </Button>
-                    <Button
-                      variant="primary"
-                      size="icon"
-                      aria-label={`Approve ${c.name}`}
-                      data-tooltip="Approve"
-                      onClick={() => void actions.approve(c)}
-                      className="rounded-full"
-                    >
-                      <Check />
-                    </Button>
+                    <RequestButtons
+                      name={c.name}
+                      blockLabel={`Block ${c.name}`}
+                      onBlock={() => void actions.block(c)}
+                      onDecline={() => void actions.decline(c)}
+                      acceptLabel="Approve"
+                      onAccept={() => void actions.approve(c)}
+                    />
                   </motion.li>
                 );
               })}
@@ -139,6 +168,39 @@ function Requests({ requests }: { requests: ChatSummary[] }) {
         </motion.section>
       )}
     </AnimatePresence>
+  );
+}
+
+const requestRow = "flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5";
+
+/** Block, Decline and Approve (or Join) for one request. */
+function RequestButtons({
+  name,
+  blockLabel,
+  onBlock,
+  onDecline,
+  acceptLabel,
+  onAccept,
+}: {
+  name: string;
+  blockLabel: string;
+  onBlock: () => void;
+  onDecline: () => void;
+  acceptLabel: string;
+  onAccept: () => void;
+}) {
+  return (
+    <span className="flex shrink-0 items-center gap-1.5">
+      <Button variant="ghost" size="icon" aria-label={blockLabel} data-tooltip="Block" onClick={onBlock} className="rounded-full hover:text-danger">
+        <Ban />
+      </Button>
+      <Button variant="ghost" size="icon" aria-label={`Decline ${name}`} data-tooltip="Decline" onClick={onDecline} className="rounded-full bg-surface-2 hover:text-danger">
+        <X />
+      </Button>
+      <Button variant="primary" size="icon" aria-label={`${acceptLabel} ${name}`} data-tooltip={acceptLabel} onClick={onAccept} className="rounded-full">
+        <Check />
+      </Button>
+    </span>
   );
 }
 

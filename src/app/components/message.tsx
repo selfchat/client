@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Ban, Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
 import { clockTime, longDate } from "../lib/format";
+import { formatSize } from "../lib/images";
 import { EmojiButton } from "./emoji-button";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
@@ -46,8 +47,11 @@ function rememberReaction(emoji: string) {
   }
 }
 
-/** Links, @mentions and emoji in a message's text. */
-export function MessageText({ text, mentionNames }: { text: string; mentionNames: string[] }) {
+/**
+ * Links, @mentions and emoji in a message's text. `plain` (a request's
+ * message) shows links as text you can't click.
+ */
+export function MessageText({ text, mentionNames, plain }: { text: string; mentionNames: string[]; plain?: boolean }) {
   const names = [...mentionNames].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const pattern = new RegExp(
     `(https?://[^\\s<>]+[^\\s<>.,;:!?'")\\]])${names.length ? `|(@(?:${names.join("|")}))` : ""}`,
@@ -58,7 +62,9 @@ export function MessageText({ text, mentionNames }: { text: string; mentionNames
   for (const m of text.matchAll(pattern)) {
     const i = m.index ?? 0;
     if (i > last) out.push(<EmojiText key={`t${last}`} text={text.slice(last, i)} />);
-    if (m[1]) {
+    if (m[1] && plain) {
+      out.push(<span key={`l${i}`}>{m[1]}</span>);
+    } else if (m[1]) {
       const url = m[1];
       out.push(
         <a
@@ -107,6 +113,7 @@ export function ChatMessage({
   onPin,
   fresh,
   moderator,
+  quiet,
 }: {
   m: Message;
   author: Person;
@@ -125,6 +132,8 @@ export function ChatMessage({
   fresh?: boolean;
   /** You may delete someone else's message for everyone here (a group owner, or someone they allow). */
   moderator?: boolean;
+  /** From someone you haven't accepted: no links, previews or files until you do. */
+  quiet?: boolean;
 }) {
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState(false);
@@ -228,7 +237,7 @@ export function ChatMessage({
                 isEmojiOnly(m.body) && "emoji-only py-0.5",
               )}
             >
-              <MessageText text={m.body} mentionNames={mentionNames} />
+              <MessageText text={m.body} mentionNames={mentionNames} plain={quiet} />
               {m.editedAt && (
                 <span className="ml-1.5 text-[11px] text-faint" data-tooltip={`Edited ${longDate(m.editedAt)}`}>
                   (edited)
@@ -237,8 +246,8 @@ export function ChatMessage({
             </p>
           )
         )}
-        {m.attachments.length > 0 && <Attachments m={m} />}
-        {m.embed && <EmbedCard embed={m.embed} />}
+        {m.attachments.length > 0 && (quiet ? <HeldFiles m={m} /> : <Attachments m={m} />)}
+        {m.embed && !quiet && <EmbedCard embed={m.embed} />}
         {m.reactions.length > 0 && (
           <div className="mt-1 flex flex-wrap items-center gap-1">
             <AnimatePresence initial={false} mode="popLayout">
@@ -490,3 +499,19 @@ function EditBox({ m, people, onDone }: { m: Message; people: Map<string, Person
   );
 }
 
+
+/** A request's files: names only. Nothing downloads until you accept. */
+function HeldFiles({ m }: { m: Message }) {
+  return (
+    <ul className="mt-1.5 flex flex-col gap-1">
+      {m.attachments.map((a) => (
+        <li key={a.id} className="flex w-fit max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-muted">
+          <FileLock2 className="size-3.5 shrink-0 text-faint" />
+          <span className="truncate">{a.name}</span>
+          <span className="shrink-0 text-faint">{formatSize(a.size)}</span>
+        </li>
+      ))}
+      <li className="text-[11.5px] text-faint">Files download once you accept.</li>
+    </ul>
+  );
+}

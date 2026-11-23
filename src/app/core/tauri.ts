@@ -104,6 +104,13 @@ export const tauriApi: CoreApi = {
   declineRequest: async (identity) => {
     await un(commands.declineRequest(identity));
   },
+  declineAllRequests: async () => {
+    await un(commands.declineAllRequests());
+  },
+  acceptInvite: (chatId) => un(commands.acceptInvite(chatId)),
+  declineInvite: async (chatId, block) => {
+    await un(commands.declineInvite(chatId, block));
+  },
   resendMessage: async (id) => {
     await un(commands.resendMessage(id));
   },

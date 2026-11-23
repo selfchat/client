@@ -10,7 +10,7 @@ import { personItems, useContextMenu, usePeopleActions } from "../../components/
 import { mutedText, useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
 import { hasDraft, useDrafts } from "../../core/drafts";
-import { shortTime } from "../../lib/format";
+import { requestsLabel, shortTime } from "../../lib/format";
 
 export const Route = createFileRoute("/_app/direct")({
   component: DirectLayout,
@@ -34,7 +34,8 @@ export function ChatAvatar({ chat, size = "md" }: { chat: ChatSummary; size?: "s
       color={other?.color ?? "#6c7168"}
       src={other?.avatar}
       size={size}
-      status={other?.presence}
+      // Only friends share their status.
+      status={other?.friend && !other.blocked ? other.presence : undefined}
     />
   );
 }
@@ -227,9 +228,11 @@ function ChatList() {
     });
 
   const requests = (chats.data ?? []).filter((c) => c.request);
-  // Requests wait on the Friends page, and closed chats stay off the list,
-  // unless you're reading one.
-  const all = (chats.data ?? []).filter((c) => (!c.request && !c.closed) || c.id === active);
+  const invites = (chats.data ?? []).filter((c) => c.invitedBy);
+  const waiting = requests.length + invites.length;
+  // Requests and invites wait on the Friends page, and closed chats stay off
+  // the list, unless you're reading one.
+  const all = (chats.data ?? []).filter((c) => !c.invitedBy && ((!c.request && !c.closed) || c.id === active));
   const groups = all.filter((c) => c.kind === "group");
   const people = all.filter((c) => c.kind !== "group");
   const row = (c: ChatSummary) => (
@@ -250,8 +253,8 @@ function ChatList() {
       <div className="flex-1 overflow-y-auto p-2">
         <RoomRow
           title="Friends"
-          subtitle={requests.length > 0 ? `${requests.length} friend request${requests.length === 1 ? "" : "s"}` : undefined}
-          unread={requests.length}
+          subtitle={waiting > 0 ? requestsLabel(requests.length, invites.length) : undefined}
+          unread={waiting}
           leading={<span className="flex size-9 items-center justify-center rounded-[12px] bg-surface-2 text-muted"><Users className="size-4" /></span>}
           active={!active}
           onClick={() => navigate({ to: "/direct" })}

@@ -390,7 +390,8 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const navigate = useNavigate();
-  const chats = useChats().data ?? [];
+  // Group invites stay on the Friends page until you join.
+  const chats = (useChats().data ?? []).filter((c) => !c.invitedBy);
   const state = useAppState().data;
   const updateSettings = useUpdateSettings();
   const openDialog = useUi((s) => s.open);

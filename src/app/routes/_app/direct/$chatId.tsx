@@ -64,12 +64,16 @@ function ChatScreen() {
       </Pane>
     );
   }
+  // A group from someone who isn't your friend: only its name and people
+  // show until you join.
+  if (chat.invitedBy) return <InvitePane chat={chat} />;
   return (
     <>
       <ChatPane chat={chat} />
       <AnimatePresence initial={false}>
         {inspectorOpen && (
-          <motion.div key="details" {...details.panel} className="flex shrink-0 overflow-hidden">
+          // In a narrow window the chat keeps the room; details come back when it's wider.
+          <motion.div key="details" {...details.panel} className="flex shrink-0 overflow-hidden max-[1040px]:hidden">
             <motion.div {...details.content} className="flex w-[300px] shrink-0">
               {chat.kind === "group" ? <GroupInspector chat={chat} /> : chat.members[0] && <PersonInspector contact={chat.members[0]} />}
             </motion.div>
@@ -303,16 +307,24 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         <ChatAvatar chat={chat} size="sm" />
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-medium">{name}</h2>
-          <p className="flex items-center gap-1 text-[11.5px] text-faint">
+          <p className="flex min-w-0 items-center gap-1 overflow-hidden text-[11.5px] whitespace-nowrap text-faint">
             {!group && chat.members[0] && (
               <>
-                <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} className="max-w-[260px] truncate" />
+                {chat.members[0].blocked ? (
+                  <span>Blocked</span>
+                ) : chat.members[0].friend ? (
+                  <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} className="max-w-[260px] truncate" />
+                ) : (
+                  <span>Not your friend yet</span>
+                )}
                 <span aria-hidden>·</span>
               </>
             )}
-            <Lock className="size-3" />
-            {chat.ready ? "End-to-end encrypted" : "Setting up encryption"}
-            {group && ` · ${chat.members.length + 1} people`}
+            <Lock className="size-3 shrink-0" />
+            <span className="truncate">
+              {chat.ready ? "End-to-end encrypted" : "Setting up encryption"}
+              {group && ` · ${chat.members.length + 1} people`}
+            </span>
           </p>
         </div>
         <Button variant="ghost" size="icon-sm" aria-label="Voice call" data-tooltip="Voice calls arrive in a later update" data-tooltip-side="bottom" disabled>
@@ -377,6 +389,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             onJump={jump}
             onPin={chat.rights.editGroup ? (id, on) => pin.mutate({ id, on }) : undefined}
             moderator={chat.kind === "group" && !!chat.owner && chat.rights.editGroup}
+            quiet={chat.request}
           />
         )}
       </div>
@@ -571,6 +584,7 @@ function MessageList({
   onJump,
   onPin,
   moderator,
+  quiet,
 }: {
   messages: Message[];
   /** Messages from others after this are new: a divider goes before the first. */
@@ -585,6 +599,8 @@ function MessageList({
   /** Missing when you may not pin here. */
   onPin?: (id: string, on: boolean) => void;
   moderator: boolean;
+  /** A friend request: no links, previews or files. */
+  quiet: boolean;
 }) {
   // Messages already here when the chat opened stay still; new ones slide in.
   const shown = useRef<{ chat: string; ids: Set<string> } | null>(null);
@@ -634,6 +650,7 @@ function MessageList({
               onPin={onPin && ((on) => onPin(m.id, on))}
               fresh={!initial.has(m.id) && (!m.mine || m.id.startsWith("local-"))}
               moderator={moderator}
+              quiet={quiet}
             />
           </Fragment>
         );
@@ -647,10 +664,18 @@ function PersonInspector({ contact }: { contact: Contact }) {
   return (
     <Pane className="w-[300px] shrink-0">
       <div className="flex flex-col items-center border-b border-line px-5 pt-8 pb-6 text-center">
-        <Avatar name={contact.name} color={contact.color} src={contact.avatar} size="xl" />
+        <Avatar
+          name={contact.name}
+          color={contact.color}
+          src={contact.avatar}
+          size="xl"
+          status={contact.friend && !contact.blocked ? contact.presence : undefined}
+        />
         <h3 className="mt-3 font-display text-lg font-semibold tracking-tight">{contact.name}</h3>
         {statusText(contact.status) && <p className="mt-1 text-[13px] text-muted">{statusText(contact.status)}</p>}
-        <p className="mt-0.5 text-[12.5px] text-faint">Friends since {longDate(contact.addedAt)}</p>
+        <p className="mt-0.5 text-[12.5px] text-faint">
+          {contact.blocked ? "Blocked" : contact.friend ? `Friends since ${longDate(contact.addedAt)}` : "Not your friend yet"}
+        </p>
       </div>
       {contact.about && (
         <section className="border-b border-line px-5 py-4">
@@ -1060,5 +1085,38 @@ function PinnedSection({ chatId }: { chatId: string }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/** A group invite from someone who isn't your friend, before you answer it. */
+function InvitePane({ chat }: { chat: ChatSummary }) {
+  const actions = usePeopleActions();
+  const inviter = chat.members.find((m) => m.identityId === chat.invitedBy);
+  const others = chat.members.filter((m) => m.identityId !== chat.invitedBy);
+  return (
+    <Pane className="min-w-0 flex-1 items-center justify-center p-6">
+      <div className="flex max-w-sm flex-col items-center text-center">
+        <ChatAvatar chat={chat} size="xl" />
+        <h2 className="mt-4 font-display text-xl font-semibold tracking-tight">{chat.title}</h2>
+        <p className="mt-2 text-muted">
+          <span className="font-medium text-fg">{inviter?.name ?? "Someone"}</span> added you to this group, and isn't your friend.
+          {others.length > 0 && <> Also in it: {others.map((m) => m.name).join(", ")}.</>}
+        </p>
+        <p className="mt-2 text-[13px] text-faint">Nothing from the group shows, and nobody there hears from you, until you join.</p>
+        <div className="mt-5 flex gap-2">
+          <Button variant="primary" onClick={() => void actions.acceptInvite(chat.id)}>
+            Join
+          </Button>
+          <Button variant="ghost" onClick={() => void actions.declineInvite(chat.id)}>
+            Decline
+          </Button>
+          {inviter && (
+            <Button variant="ghost" className="text-danger" onClick={() => void actions.blockInviter(chat.id, inviter)}>
+              Block {inviter.name}
+            </Button>
+          )}
+        </div>
+      </div>
+    </Pane>
   );
 }

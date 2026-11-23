@@ -147,7 +147,7 @@ export interface CoreApi {
   unblock(identity: string): Promise<void>;
   /** The people you've blocked. */
   blockedPeople(): Promise<Contact[]>;
-  /** Your 6-digit friend code; `fresh` asks for a new one. */
+  /** Your friend code (8 letters and numbers); `fresh` asks for a new one. */
   friendCode(fresh: boolean): Promise<FriendCode>;
   /** Whose friend code this is (their name, to check, and link, to add). */
   findFriendCode(code: string): Promise<FoundFriend>;
@@ -160,6 +160,12 @@ export interface CoreApi {
   approveRequest(identity: string): Promise<ChatSummary>;
   /** Declines a friend request; the chat goes away and they aren't told. */
   declineRequest(identity: string): Promise<void>;
+  /** Declines every friend request and group invite waiting. */
+  declineAllRequests(): Promise<void>;
+  /** Joins a group someone who isn't your friend added you to. */
+  acceptInvite(chatId: string): Promise<ChatSummary>;
+  /** Declines a group invite: you leave it quietly, and with `block`, block who sent it. */
+  declineInvite(chatId: string, block: boolean): Promise<void>;
   /** Sends a message that wasn't sent again. */
   resendMessage(messageId: string): Promise<void>;
   markRead(chatId: string): Promise<void>;
