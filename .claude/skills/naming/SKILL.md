@@ -88,7 +88,7 @@ request as the code that needs it.
 | **chat** | Any conversation. | `chat`, `Chat*` | conversation, thread (we don't have threads) |
 | **direct chat** | A chat between you and one friend. | `direct`, `direct_chat_id`, `ChatKind::Direct` | DM (on screen), private chat, 1:1 |
 | **group** | A chat with several friends, end-to-end encrypted, no server. | `group`, `ChatKind::Group` | group chat, group DM, channel, room |
-| **Direct messages** | The home screen tab that lists your direct chats and groups. The only place the words "direct messages" appear. | `/direct` route | DMs, Inbox, Chats |
+| **Direct messages** | The home tab in the title bar, which lists your direct chats and groups; and, in its chat list, the section and filter for direct chats. Nowhere else. | `/direct` route, `people` filter | DMs, Inbox, Chats, People |
 | **message** | One thing sent in a chat: text, files, or both. | `Message` | post, chat (for one message) |
 | **file** | Anything attached to a message, pictures included. | `attachment`, `blob` (stored bytes) | attachment (on screen), media, upload |
 | **reaction**, **reply**, **forward**, **pin**, **edit** | What you can do to a message. | same words | react-to, quote, share (for forward) |

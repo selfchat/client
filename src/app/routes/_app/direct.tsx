@@ -117,19 +117,19 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
 }
 
 /** One "+" for starting something: a friend or a group. */
-/** The "+" by Direct messages: a new group. Friends are added from the Friends page. */
+/** Starts a new group. Friends are added from the Friends page. */
 function NewGroupButton({ onClick }: { onClick: () => void }) {
   return (
     <motion.button
       type="button"
-      whileTap={{ scale: 0.92 }}
-      aria-label="New group"
-      data-tooltip="New group"
-      data-tooltip-side="bottom"
+      whileTap={{ scale: 0.97 }}
       onClick={onClick}
-      className="flex size-7 items-center justify-center rounded-lg bg-surface-2 text-muted transition-colors hover:bg-volt hover:text-[#141514]"
+      className="flex h-8 w-full items-center gap-2 rounded-[10px] px-2 text-[13.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
     >
-      <Plus className="size-4" />
+      <span className="flex size-6 items-center justify-center rounded-lg bg-surface-2">
+        <Plus className="size-3.5" />
+      </span>
+      New group
     </motion.button>
   );
 }
@@ -191,8 +191,8 @@ function ChatList() {
 
   return (
     <Pane className="w-[280px] shrink-0">
-      <PaneHeader className="justify-between">
-        <h2 className="font-display text-[15px] font-semibold tracking-tight">Direct messages</h2>
+      {/* The title bar already says Direct messages; this row is for starting things. */}
+      <PaneHeader>
         <NewGroupButton onClick={() => open("newGroup")} />
       </PaneHeader>
       <div className="flex-1 overflow-y-auto p-2">
@@ -210,7 +210,7 @@ function ChatList() {
             {(
               [
                 ["all", "All", all],
-                ["people", "People", people],
+                ["people", "Direct messages", people],
                 ["groups", "Groups", groups],
               ] as const
             ).map(([id, label, list]) => (
@@ -221,7 +221,7 @@ function ChatList() {
                 aria-selected={filter === id}
                 onClick={() => setFilter(id)}
                 className={cn(
-                  "relative isolate flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1 text-[12.5px] transition-colors",
+                  "relative isolate flex flex-auto items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] whitespace-nowrap transition-colors",
                   filter === id ? "font-medium text-fg" : "text-muted hover:text-fg",
                 )}
               >
@@ -272,7 +272,7 @@ function ChatList() {
             {people.length > 0 && (
               <Section
                 id="people"
-                title="People"
+                title="Direct messages"
                 icon={<MessageCircle className="size-3.5" />}
                 chats={people}
                 collapsed={collapsed.includes("people")}
@@ -295,7 +295,7 @@ function ChatList() {
                     </Button>
                   </>
                 ) : (
-                  "No chats with friends yet."
+                  "No direct messages yet."
                 )}
               </div>
             )}
