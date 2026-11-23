@@ -691,6 +691,27 @@ pub struct NetworkStatus {
     pub network_id: String,
 }
 
+/// A page of GIFs from GIF search; ask for page `next` for more.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GifPage {
+    pub gifs: Vec<GifInfo>,
+    pub next: Option<u32>,
+}
+
+/// A GIF found by GIF search. Sizes in pixels.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GifInfo {
+    pub id: String,
+    /// What it shows, for screen readers and the file name.
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// One of your mailbox servers.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

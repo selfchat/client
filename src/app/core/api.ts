@@ -30,6 +30,7 @@ import type { AppLock,
   StagedFile,
   StorageInfo,
   FileCleanup,
+  GifPage,
   UserStatus,
 } from "./bindings";
 import { mockApi } from "./mock";
@@ -78,6 +79,8 @@ export type {
   StorageChat,
   StorageInfo,
   FileCleanup,
+  GifPage,
+  GifInfo,
   Theme,
   UserStatus,
 } from "./bindings";
@@ -142,6 +145,12 @@ export interface CoreApi {
   fileCleanup(): Promise<FileCleanup>;
   /** Sets the clean-up (0 days for never) and runs it now. */
   setFileCleanup(olderThanDays: number, minBytes: number): Promise<FileCleanup>;
+  /** Whether one of your mailbox servers offers GIF search. */
+  gifsAvailable(): Promise<boolean>;
+  /** GIFs matching the words, or trending ones when empty; `page` from the last answer's `next`. */
+  gifSearch(query: string, page: number): Promise<GifPage>;
+  /** A GIF from the last searches as a data URL: the small preview, or the whole GIF to send. */
+  gifData(id: string, preview: boolean): Promise<string>;
   /** Files dropped on the window: called with "over" while dragging, then the paths. Returns an unsubscribe. */
   onFileDrop(cb: (e: { type: "over" | "leave" } | { type: "drop"; paths: string[] }) => void): () => void;
   /** Changes what a member of a group may do (the owner only). */

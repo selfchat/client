@@ -757,6 +757,36 @@ pub async fn held_for(app: AppHandle) -> R<Vec<selfchat_core::HeldFor>> {
     })
 }
 
+// GIFs ----------------------------------------------------------------------------------
+
+/// Whether one of your mailbox servers offers GIF search.
+#[tauri::command]
+#[specta::specta]
+pub async fn gifs_available(app: AppHandle) -> R<bool> {
+    let net = app.state::<NetState>().0.lock().await.clone();
+    Ok(match net {
+        Some(net) => net.gif_server().await.is_some(),
+        None => false,
+    })
+}
+
+/// GIFs matching `query`, or trending ones when it's empty, through your
+/// mailbox server.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_search(app: AppHandle, query: String, page: u32) -> R<selfchat_core::GifPage> {
+    Ok(running_net(&app).await?.gif_search(&query, page).await?)
+}
+
+/// A GIF from the last searches as a data URL: the small preview, or the
+/// whole GIF to send.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_data(app: AppHandle, id: String, preview: bool) -> R<String> {
+    let bytes = running_net(&app).await?.gif_bytes(&id, preview).await?;
+    Ok(format!("data:image/gif;base64,{}", selfchat_proto::dm::encode_bytes(&bytes)))
+}
+
 // Backups on your mailbox ---------------------------------------------------------------
 
 #[tauri::command]

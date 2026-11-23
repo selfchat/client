@@ -5,13 +5,14 @@ import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText,
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
+import { GifButton, useGifsAvailable } from "../../../components/gif-button";
 import { ChatMessage, mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
 import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
-import { api, errorMessage, type ChatSummary, type Contact, type Message, type OutgoingFile } from "../../../core/api";
+import { api, errorMessage, type ChatSummary, type Contact, type GifInfo, type Message, type OutgoingFile } from "../../../core/api";
 import { addLinkPreview } from "../../../lib/link-preview";
 import { formatSize } from "../../../lib/images";
 import { fromBlobs, fromPaths, prepare, type Pending } from "../../../lib/outgoing";
@@ -93,6 +94,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const profile = useProfile();
   const messages = useMessages(chat.id);
   const send = useSendMessage(chat.id);
+  const gifs = useGifsAvailable();
   const markRead = useMarkRead();
   const typing = useTyping(chat.id).data ?? [];
   const toggleInspector = useUi((s) => s.toggleInspector);
@@ -175,6 +177,20 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       { body: text, options: { replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: prepared } },
       { onSuccess: (m) => void addLinkPreview(m) },
     );
+  };
+
+  // A GIF goes as a file, fetched through your mailbox server first.
+  const sendGif = async (g: GifInfo) => {
+    const url = await api.gifData(g.id, false);
+    const [head, data] = url.split(",", 2);
+    const mime = /^data:([^;]+)/.exec(head)?.[1] ?? "image/gif";
+    const name = `${g.title.replace(/[\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "GIF"}.${mime === "image/gif" ? "gif" : "webp"}`;
+    const replying = replyTo;
+    setReplyTo(null);
+    send.mutate({
+      body: "",
+      options: { replyTo: replying?.id ?? null, mentions: [], files: [{ path: null, data, name, mime, width: g.width || null, height: g.height || null }] },
+    });
   };
 
   const editLast = () => {
@@ -462,7 +478,12 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           onEditLast={editLast}
           onEscape={() => setReplyTo(null)}
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
-          tools={(insert) => <EmojiButton onPick={insert} />}
+          tools={(insert) => (
+            <>
+              {gifs && !chat.request && <GifButton onPick={sendGif} />}
+              <EmojiButton onPick={insert} />
+            </>
+          )}
           leading={
             <button
               type="button"

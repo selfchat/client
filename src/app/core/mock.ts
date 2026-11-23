@@ -395,6 +395,16 @@ function download(name: string, content: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** A moving coloured square standing in for a GIF in the preview. */
+function demoGif(id: string): string {
+  const hue = [...id].reduce((h, c) => h + c.charCodeAt(0), 0) % 360;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180"><rect width="240" height="180" fill="hsl(${hue} 55% 45%)"/><circle r="28" cy="90" fill="hsl(${(hue + 150) % 360} 80% 70%)"><animate attributeName="cx" values="40;200;40" dur="1.6s" repeatCount="indefinite"/></circle></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
+}
+
+/** Files sent in the preview with their data, by attachment id. */
+const previewFiles = new Map<string, string>();
+
 /** Settings › Storage › Clean up automatically, in the preview. */
 const cleanup = { olderThanDays: 0, minBytes: 0, lastRun: 0, lastFreed: 0 };
 
@@ -490,7 +500,8 @@ export const mockApi: CoreApi = {
     const them = db.chats.find((c) => c.id === chatId);
     const blocked = !them?.group && db.contacts.find((c) => them?.members.includes(c.identityId) && c.blocked);
     if (blocked) throw new CoreError(`You blocked ${blocked.name}. Unblock them to send messages.`);
-    if (!body.trim()) throw new CoreError("Type a message first.");
+    const files = options?.files ?? [];
+    if (!body.trim() && !files.length) throw new CoreError("Type a message first.");
     const reply = options?.replyTo ? db.messages.find((m) => m.id === options.replyTo) : undefined;
     const msg: Message = {
       id: rid(),
@@ -502,7 +513,12 @@ export const mockApi: CoreApi = {
       status: "waiting",
       replyTo: reply ? { id: reply.id, authorId: reply.authorId, snippet: reply.body.slice(0, 140) } : null,
       mentions: options?.mentions ?? [],
-      attachments: [],
+      // Files sent with their data (a GIF) show in the preview; others don't.
+      attachments: files.map((f) => {
+        const id = rid();
+        if (f.data) previewFiles.set(id, `data:${f.mime ?? "application/octet-stream"};base64,${f.data}`);
+        return { id, name: f.name ?? "file", mime: f.mime ?? "application/octet-stream", size: Math.round(((f.data?.length ?? 0) * 3) / 4), width: f.width, height: f.height, ready: !!f.data, fetching: false, progress: 1, thumb: null };
+      }),
       embed: null,
       forwarded: false,
       editedAt: null,
@@ -674,7 +690,7 @@ export const mockApi: CoreApi = {
   },
   linkPreview: async () => null,
   setEmbed: async () => {},
-  attachmentUrl: () => "",
+  attachmentUrl: (_m, id) => previewFiles.get(id) ?? "",
   saveAttachmentAs: async () => false,
   downloadAttachment: async () => {},
   pickFiles: async () => [],
@@ -698,10 +714,23 @@ export const mockApi: CoreApi = {
     return freed;
   },
   fileCleanup: async () => ({ ...cleanup }),
+  gifsAvailable: async () => true,
+  async gifSearch(query, page) {
+    await new Promise((r) => setTimeout(r, 250));
+    const words = ["Wave", "Thumbs up", "Dance", "Laugh", "Wow", "Cheers", "Nope", "Party", "Clap", "High five", "Sleepy", "Hug"];
+    const gifs = words
+      .filter((w) => !query.trim() || w.toLowerCase().includes(query.trim().toLowerCase()) || query.length > 6)
+      .map((w, i) => ({ id: `demo-gif-${page}-${i}`, title: w, width: 220 + ((i * 37) % 120), height: 160 + ((i * 53) % 90) }));
+    return { gifs, next: page < 2 && gifs.length ? page + 1 : null };
+  },
+  async gifData(id) {
+    return demoGif(id);
+  },
   async setFileCleanup(olderThanDays, minBytes) {
     Object.assign(cleanup, { olderThanDays, minBytes, lastRun: Date.now(), lastFreed: 0 });
     return { ...cleanup };
-  },  onFileDrop: () => () => {},
+  },
+  onFileDrop: () => () => {},
   async removeFriend(identity) {
     const c = db.contacts.find((x) => x.identityId === identity);
     if (c) c.friend = false;

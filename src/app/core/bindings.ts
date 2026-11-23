@@ -989,6 +989,41 @@ async removeFiles(attachmentIds: string[]) : Promise<Result<number, CommandError
 }
 },
 /**
+ * Whether one of your mailbox servers offers GIF search.
+ */
+async gifsAvailable() : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gifs_available") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * GIFs matching `query`, or trending ones when it's empty, through your
+ * mailbox server.
+ */
+async gifSearch(query: string, page: number) : Promise<Result<GifPage, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_search", { query, page }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A GIF from the last searches as a data URL: the small preview, or the
+ * whole GIF to send.
+ */
+async gifData(id: string, preview: boolean) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_data", { id, preview }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * How old received files are cleaned up on this device.
  */
 async fileCleanup() : Promise<Result<FileCleanup, CommandError>> {
@@ -1338,6 +1373,18 @@ short: string;
  * second. For copying and the QR code.
  */
 full: string }
+/**
+ * A GIF found by GIF search. Sizes in pixels.
+ */
+export type GifInfo = { id: string; 
+/**
+ * What it shows, for screen readers and the file name.
+ */
+title: string; width: number; height: number }
+/**
+ * A page of GIFs from GIF search; ask for page `next` for more.
+ */
+export type GifPage = { gifs: GifInfo[]; next: number | null }
 /**
  * What one member of a group may do besides talking.
  */

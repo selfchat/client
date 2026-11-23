@@ -69,6 +69,7 @@ import { InlineEdit } from "../../components/inline-edit";
 import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
+import { useGifButton } from "../../components/gif-button";
 import { lockNow } from "../../components/app-lock";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -115,7 +116,7 @@ const groups: { label: string; pages: Page[] }[] = [
     label: "Messages",
     pages: [
       { id: "sounds", label: "Sounds", icon: Volume2, keywords: "chime volume notification audio", body: () => <SoundsSection /> },
-      { id: "media", label: "Files", icon: Paperclip, keywords: "photos pictures images download size", body: () => <MediaSection /> },
+      { id: "media", label: "Files", icon: Paperclip, keywords: "photos pictures images download size gif gifs", body: () => <MediaSection /> },
     ],
   },
   {
@@ -1689,8 +1690,21 @@ function MediaSection() {
             ]}
           />
         </Row>
+        <GifButtonRow />
       </div>
     </Section>
+  );
+}
+
+function GifButtonRow() {
+  const { on, set } = useGifButton();
+  return (
+    <Row
+      title="GIF button"
+      detail="Search GIFs in the chat bar. Searches go through your mailbox server, so the GIF service doesn't see who you are. Needs a mailbox server set up for GIFs."
+    >
+      <Switch checked={on} onCheckedChange={set} label="GIF button" />
+    </Row>
   );
 }
 

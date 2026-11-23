@@ -38,6 +38,7 @@ mod friend_code;
 mod add_device;
 mod restore;
 mod setup;
+mod gifs;
 pub use add_device::{DeviceCodeBoard, DeviceCodeListener, DeviceCodeState};
 pub use restore::fetch_backup;
 

@@ -71,6 +71,9 @@ export const tauriApi: CoreApi = {
   removeFiles: (ids) => un(commands.removeFiles(ids)),
   fileCleanup: () => un(commands.fileCleanup()),
   setFileCleanup: (days, min) => un(commands.setFileCleanup(days, min)),
+  gifsAvailable: () => un(commands.gifsAvailable()),
+  gifSearch: (query, page) => un(commands.gifSearch(query, page)),
+  gifData: (id, preview) => un(commands.gifData(id, preview)),
   async pickFiles() {
     const picked = await open({ title: "Send files", multiple: true, directory: false });
     if (!picked) return [];
