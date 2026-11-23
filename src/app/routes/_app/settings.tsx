@@ -35,7 +35,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { Avatar, Button, Field, Input, Pane, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
+import { Avatar, Button, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
 import { api, errorMessage, type CheckState, type CustomStatus, type Settings, type Theme } from "../../core/api";
 import {
   qk,
@@ -365,7 +365,6 @@ function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode
   );
 }
 
-const select = "h-9 rounded-[10px] border border-line bg-surface px-2.5 text-fg outline-none";
 
 function useSetting() {
   const settings = useAppState().data?.settings;
@@ -1091,16 +1090,16 @@ function PrivacySection() {
     <Section id="privacy" title="Privacy" description="Choose who can reach you if they aren't your friend. Applies on all your devices.">
       <div className={card}>
         <Row title="Friend requests" detail="Who can add you with your link or code, or from a group.">
-          <select
-            aria-label="Who can send you friend requests"
-            className={select}
+          <Select
+            label="Who can send you friend requests"
             value={s.privacy.friendRequests}
-            onChange={(e) => privacy({ friendRequests: e.target.value as Settings["privacy"]["friendRequests"] })}
-          >
-            <option value="everyone">Everyone</option>
-            <option value="groupMembers">People in your groups</option>
-            <option value="nobody">Nobody</option>
-          </select>
+            onChange={(v) => privacy({ friendRequests: v })}
+            options={[
+              { value: "everyone", label: "Everyone" },
+              { value: "groupMembers", label: "People in your groups" },
+              { value: "nobody", label: "Nobody" },
+            ]}
+          />
         </Row>
         <Row title="Messages from anyone" detail="People who aren't your friends can write to you without sending a request first.">
           <Switch
@@ -1119,15 +1118,15 @@ function PrivacySection() {
       </div>
       <div className={card}>
         <Row title="Your profile" detail="Who sees your picture, About me and status. Everyone else sees your name.">
-          <select
-            aria-label="Who sees your profile"
-            className={select}
+          <Select
+            label="Who sees your profile"
             value={s.privacy.profileToGroups ? "groups" : "friends"}
-            onChange={(e) => privacy({ profileToGroups: e.target.value === "groups" })}
-          >
-            <option value="groups">Friends and your groups</option>
-            <option value="friends">Friends only</option>
-          </select>
+            onChange={(v) => privacy({ profileToGroups: v === "groups" })}
+            options={[
+              { value: "groups", label: "Friends and your groups" },
+              { value: "friends", label: "Friends only" },
+            ]}
+          />
         </Row>
         <Row title="Pictures from anyone" detail="Show the pictures of people who aren't your friends. Off, you see their initials.">
           <Switch label="Pictures from anyone" checked={s.privacy.picturesFromAnyone} onCheckedChange={(v) => privacy({ picturesFromAnyone: v })} />
@@ -1332,13 +1331,18 @@ function BackgroundSection() {
               : `Friends see you as Away after ${s.awayAfterMin} minutes without using the computer, and while it's locked. You're Online again as soon as you're back.`
           }
         >
-          <select aria-label="Show as Away" className={select} value={s.awayAfterMin} onChange={(e) => set({ awayAfterMin: Number(e.target.value) })}>
-            <option value={5}>After 5 minutes</option>
-            <option value={10}>After 10 minutes</option>
-            <option value={15}>After 15 minutes</option>
-            <option value={30}>After 30 minutes</option>
-            <option value={0}>Never</option>
-          </select>
+          <Select
+            label="Show as Away"
+            value={s.awayAfterMin}
+            onChange={(v) => set({ awayAfterMin: v })}
+            options={[
+              { value: 5, label: "After 5 minutes" },
+              { value: 10, label: "After 10 minutes" },
+              { value: 15, label: "After 15 minutes" },
+              { value: 30, label: "After 30 minutes" },
+              { value: 0, label: "Never" },
+            ]}
+          />
         </Row>
       </div>
     </Section>
@@ -1469,22 +1473,32 @@ function MediaSection() {
     >
       <div className={card}>
         <Row title="Photo size" detail="Photos are shrunk and their location removed. Tick Original quality to send one as it is.">
-          <select className={select} value={s.photoMaxPx} onChange={(e) => set({ photoMaxPx: Number(e.target.value) })}>
-            <option value={1600}>1,600 px</option>
-            <option value={2560}>2,560 px</option>
-            <option value={4096}>4,096 px</option>
-          </select>
+          <Select
+            label="Photo size"
+            value={s.photoMaxPx}
+            onChange={(v) => set({ photoMaxPx: v })}
+            options={[
+              { value: 1600, label: "1,600 px" },
+              { value: 2560, label: "2,560 px" },
+              { value: 4096, label: "4,096 px" },
+            ]}
+          />
         </Row>
         <Row
           title="Download files automatically"
           detail="Bigger files wait until you click Download."
         >
-          <select className={select} value={s.autoDownloadMb} onChange={(e) => set({ autoDownloadMb: Number(e.target.value) })}>
-            <option value={0}>Never</option>
-            <option value={10}>Up to 10 MB</option>
-            <option value={50}>Up to 50 MB</option>
-            <option value={200}>Up to 200 MB</option>
-          </select>
+          <Select
+            label="Download files automatically"
+            value={s.autoDownloadMb}
+            onChange={(v) => set({ autoDownloadMb: v })}
+            options={[
+              { value: 0, label: "Never" },
+              { value: 10, label: "Up to 10 MB" },
+              { value: 50, label: "Up to 50 MB" },
+              { value: 200, label: "Up to 200 MB" },
+            ]}
+          />
         </Row>
       </div>
     </Section>
@@ -1518,22 +1532,15 @@ function TextSizeRow() {
   const [size, setSize] = useState(textSize);
   return (
     <Row title="Text size" detail="Makes everything in selfchat bigger or smaller, on this device.">
-      <select
-        aria-label="Text size"
-        className={select}
+      <Select
+        label="Text size"
         value={size}
-        onChange={(e) => {
-          const n = Number(e.target.value);
+        onChange={(n) => {
           setSize(n);
           applyTextSize(n, true);
         }}
-      >
-        {TEXT_SIZES.map((t) => (
-          <option key={t.value} value={t.value}>
-            {t.label}
-          </option>
-        ))}
-      </select>
+        options={TEXT_SIZES.map((t) => ({ value: t.value as number, label: t.label }))}
+      />
     </Row>
   );
 }

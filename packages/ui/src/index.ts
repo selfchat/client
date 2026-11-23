@@ -3,6 +3,7 @@ export { LogoMark, Wordmark } from "./logo";
 export { Button, type ButtonProps } from "./button";
 export { Input, Textarea, Field } from "./input";
 export { Switch } from "./switch";
+export { Select, type SelectOption } from "./select";
 export { Avatar, GroupAvatar, STATUS_TEXT } from "./avatar";
 export { Dialog } from "./dialog";
 export { StatusDot, Kbd, LivePill, Pane, PaneHeader, Spinner, type DotState } from "./bits";
