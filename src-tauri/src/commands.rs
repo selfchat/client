@@ -875,3 +875,28 @@ pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
 pub async fn current_call(app: AppHandle) -> Option<selfchat_core::CallInfo> {
     app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.current_call())
 }
+
+/// The microphones and speakers there are, and which ones calls use.
+#[tauri::command]
+#[specta::specta]
+pub async fn call_devices(app: AppHandle) -> R<crate::audio::CallDevices> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.devices())
+        .await
+        .map_err(|_| CommandError { message: "Couldn't list the microphones and speakers.".into() })
+}
+
+/// Picks the microphone or speaker calls use (`None` for the system's). A
+/// call that's on switches straight away.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_call_device(app: AppHandle, kind: crate::audio::CallDeviceKind, id: Option<String>) -> R<crate::audio::CallDevices> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        audio.choose(kind, id)?;
+        Ok(audio.devices())
+    })
+    .await
+    .map_err(|_| CommandError { message: "Couldn't change that.".into() })?
+    .map_err(|message: String| CommandError { message })
+}

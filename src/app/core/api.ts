@@ -1,5 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type {
+  CallDevices,
+  CallDeviceKind,
   CallInfo,
   HeldFor,
   MailboxOfferInfo,
@@ -36,6 +38,9 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  CallDevice,
+  CallDevices,
+  CallDeviceKind,
   CallInfo,
   CallOutcome,
   CallRecord,
@@ -259,6 +264,10 @@ export interface CoreApi {
   setMicrophone(on: boolean): Promise<void>;
   /** The call on this device right now, if any. */
   currentCall(): Promise<CallInfo | null>;
+  /** The microphones and speakers there are, and which ones calls use. */
+  callDevices(): Promise<CallDevices>;
+  /** Picks the microphone or speaker calls use (null: the system's). A call that's on switches straight away. */
+  setCallDevice(kind: CallDeviceKind, id: string | null): Promise<CallDevices>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
   /** Asks where to save, then writes the words. False if cancelled. */

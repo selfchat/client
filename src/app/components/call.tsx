@@ -3,15 +3,17 @@
  * the ringtone and notification for a call ringing this device, and the
  * call records in a chat.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Mic, MicOff, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
+import { Check, Headphones, Mic, MicOff, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { sendNotification } from "@tauri-apps/plugin-notification";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import { Avatar, Button, arrive, collapse, fade } from "@selfchat/ui";
-import { api, errorMessage, type CallInfo, type Message } from "../core/api";
+import { Avatar, Button, Spinner, arrive, cn, collapse, fade, popDown } from "@selfchat/ui";
+import { api, errorMessage, type CallDevice, type CallDeviceKind, type CallDevices, type CallInfo, type Message } from "../core/api";
 import { useCall, useContacts } from "../core/queries";
 import { canNotify, isDnd } from "../core/presence";
 import { startRinging } from "../core/sounds";
@@ -130,6 +132,7 @@ function CallPanel({ call }: { call: CallInfo }) {
               </motion.span>
             </AnimatePresence>
           </Button>
+          <DeviceMenu />
           <Button size="sm" variant="danger" onClick={() => void attempt(() => api.hangUp())}>
             <PhoneOff className="size-4" />
             Hang up
@@ -221,5 +224,146 @@ export function CallRow({ m, fresh, canCall }: { m: Message; fresh?: boolean; ca
         )}
       </div>
     </motion.div>
+  );
+}
+
+/** Picks the microphone and speaker for calls. Changes apply to the call straight away. */
+function DeviceMenu() {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  const ref = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const qc = useQueryClient();
+  // Listed fresh each time it opens: headphones come and go.
+  const devices = useQuery({ queryKey: ["call-devices"], queryFn: () => api.callDevices(), enabled: open, staleTime: 0 });
+  const choose = useMutation({
+    mutationFn: ({ kind, id }: { kind: CallDeviceKind; id: string | null }) => api.setCallDevice(kind, id),
+    onSuccess: (d) => qc.setQueryData(["call-devices"], d),
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!ref.current?.contains(t) && !menuRef.current?.contains(t)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const toggle = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (r) setPos({ top: r.bottom + 6, right: window.innerWidth - r.right });
+    setOpen((o) => !o);
+  };
+
+  return (
+    <>
+      <Button
+        ref={ref}
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Microphone and speaker"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        data-tooltip="Microphone and speaker"
+        data-tooltip-side="bottom"
+        onClick={toggle}
+      >
+        <Headphones />
+      </Button>
+      {createPortal(
+        <AnimatePresence>
+          {open && pos && (
+            <motion.div
+              {...popDown}
+              ref={menuRef}
+              role="menu"
+              aria-label="Microphone and speaker"
+              style={{ position: "fixed", top: pos.top, right: pos.right, transformOrigin: "top right" }}
+              className="z-50 w-[300px] rounded-xl border border-line bg-pane p-1.5 shadow-pane"
+            >
+              {devices.data ? (
+                <>
+                  <DeviceList
+                    title="Microphone"
+                    devices={devices.data.microphones}
+                    chosen={devices.data.microphone}
+                    system={devices.data.systemMicrophone}
+                    onChoose={(id) => choose.mutate({ kind: "microphone", id })}
+                  />
+                  <div className="my-1.5 h-px bg-line" />
+                  <DeviceList
+                    title="Speaker"
+                    devices={devices.data.speakers}
+                    chosen={devices.data.speaker}
+                    system={devices.data.systemSpeaker}
+                    onChoose={(id) => choose.mutate({ kind: "speaker", id })}
+                  />
+                </>
+              ) : devices.error ? (
+                <p className="px-2.5 py-2 text-[12.5px] text-danger">{errorMessage(devices.error)}</p>
+              ) : (
+                <div className="flex justify-center py-4">
+                  <Spinner />
+                </div>
+              )}
+              {choose.error && <p className="px-2.5 pt-1 pb-1.5 text-[12px] text-danger">{errorMessage(choose.error)}</p>}
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+function DeviceList({
+  title,
+  devices,
+  chosen,
+  system,
+  onChoose,
+}: {
+  title: string;
+  devices: CallDevice[];
+  chosen: CallDevices["microphone"];
+  system: string | null;
+  onChoose: (id: string | null) => void;
+}) {
+  // A device you picked that isn't connected now: calls use the system's.
+  const missing = chosen != null && !devices.some((d) => d.id === chosen);
+  const items: { id: string | null; name: string; detail?: string }[] = [
+    { id: null, name: "Same as the system", detail: system ?? undefined },
+    ...devices.map((d) => ({ id: d.id, name: d.name })),
+  ];
+  return (
+    <div role="group" aria-label={title}>
+      <p className="px-2.5 pt-1 pb-1 text-[11.5px] font-medium text-faint">{title}</p>
+      {items.map((item) => {
+        const on = item.id === chosen || (item.id === null && missing);
+        return (
+          <button
+            key={item.id ?? "system"}
+            type="button"
+            role="menuitemradio"
+            aria-checked={on}
+            onClick={() => onChoose(item.id)}
+            className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-hover", on && "font-medium")}
+          >
+            <span className="flex size-4 shrink-0 items-center justify-center">{on && <Check className="size-4 text-volt-text" />}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{item.name}</span>
+              {item.detail && <span className="block truncate text-[11.5px] font-normal text-faint">{item.detail}</span>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }

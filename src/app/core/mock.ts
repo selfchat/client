@@ -727,6 +727,10 @@ export const mockApi: CoreApi = {
   hangUp: async () => {},
   setMicrophone: async () => {},
   currentCall: async () => null,
+  callDevices: async () => ({ microphones: [], speakers: [], microphone: null, speaker: null, systemMicrophone: null, systemSpeaker: null }),
+  async setCallDevice() {
+    throw new CoreError("Calls need the desktop app.");
+  },
   async setMailbox(on) {
     db.settings = { ...db.settings, builtinMailbox: on };
     persist();

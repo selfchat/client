@@ -955,6 +955,29 @@ async setMicrophone(on: boolean) : Promise<Result<null, CommandError>> {
  */
 async currentCall() : Promise<CallInfo | null> {
     return await TAURI_INVOKE("current_call");
+},
+/**
+ * The microphones and speakers there are, and which ones calls use.
+ */
+async callDevices() : Promise<Result<CallDevices, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("call_devices") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Picks the microphone or speaker calls use (`None` for the system's). A
+ * call that's on switches straight away.
+ */
+async setCallDevice(kind: CallDeviceKind, id: string | null) : Promise<Result<CallDevices, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_call_device", { kind, id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -989,6 +1012,34 @@ progress: number;
  * A small preview: a blurred placeholder, or a video's first frame.
  */
 thumb: string | null }
+/**
+ * A microphone or speaker the call can use.
+ */
+export type CallDevice = { 
+/**
+ * Stable for as long as the device is connected.
+ */
+id: string; name: string }
+/**
+ * Microphone or speaker.
+ */
+export type CallDeviceKind = "microphone" | "speaker"
+/**
+ * The microphones and speakers there are, and which ones calls use.
+ */
+export type CallDevices = { microphones: CallDevice[]; speakers: CallDevice[]; 
+/**
+ * The microphone you picked; `None` follows the system's.
+ */
+microphone: string | null; 
+/**
+ * The speaker you picked; `None` follows the system's.
+ */
+speaker: string | null; 
+/**
+ * The system's own microphone and speaker right now, by name.
+ */
+systemMicrophone: string | null; systemSpeaker: string | null }
 /**
  * The call on this device right now.
  */
