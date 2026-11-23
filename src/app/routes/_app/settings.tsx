@@ -15,6 +15,7 @@ import {
   Inbox,
   Info,
   KeyRound,
+  Lock,
   Laptop,
   Monitor,
   Moon,
@@ -94,7 +95,16 @@ const groups: { label: string; pages: Page[] }[] = [
   },
   {
     label: "Privacy and safety",
-    pages: [{ id: "blocked", label: "Blocked people", icon: Ban, keywords: "block unblock spam", body: () => <BlockedSection /> }],
+    pages: [
+      {
+        id: "privacy",
+        label: "Privacy",
+        icon: Lock,
+        keywords: "friend requests messages invites groups strangers spam who can",
+        body: () => <PrivacySection />,
+      },
+      { id: "blocked", label: "Blocked people", icon: Ban, keywords: "block unblock spam", body: () => <BlockedSection /> },
+    ],
   },
   {
     label: "Messages",
@@ -369,7 +379,7 @@ function ProfileSection() {
   if (!profile) return null;
 
   return (
-    <Section id="profile" title="Profile" description="How friends see you: your username and picture. selfchat never asks for an email address or phone number.">
+    <Section id="profile" title="Profile" description="How friends see you. No email address or phone number needed.">
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
         <div
           aria-hidden
@@ -424,7 +434,7 @@ function ProfileSection() {
               <ShieldCheck className="size-4 text-volt-text" /> Safety code
             </span>
           }
-          detail="You have a different safety code with each friend. Open a friend's profile and compare it with them, in person or on a call: if it matches, nobody is in the middle."
+          detail="Each friend has their own. Compare it with them in person or on a call: if it matches, nobody is in the middle."
         >
           <Button size="sm" variant="ghost" onClick={() => setDetails((d) => !d)}>
             {details ? "Hide details" : "Show details"}
@@ -566,7 +576,7 @@ function RecoverySection() {
     <Section
       id="recovery"
       title="Recovery words"
-      description="24 words that get your account back if you lose all your devices. Write them down and keep them somewhere private."
+      description="24 words that get your account back if you lose every device. Keep them somewhere private."
     >
       <div
         className={cn(
@@ -622,7 +632,7 @@ function DevicesSection() {
     <Section
       id="devices"
       title="Your devices"
-      description="Use selfchat on your computer, laptop and phone. Every device gets all your friends and chats, and they stay in sync."
+      description="Use selfchat on all your devices, with the same friends and chats on each."
     >
       <div className={card}>
         {devices.map((d) => (
@@ -748,12 +758,12 @@ function MailboxSection() {
     <Section
       id="node"
       title="Mailbox"
-      description="Messages go straight from device to device. A mailbox holds them while your devices are off, so nothing gets missed."
+      description="Holds your messages while your devices are off, so nothing gets missed."
     >
       <div className={card}>
         <Row
           title="Built-in mailbox"
-          detail="Use this computer as your mailbox while it's on. It holds messages for your other devices, and from friends who write while you're away. It can't read them."
+          detail="Hold messages on this computer while it's on. It can't read them."
         >
           <Switch label="Built-in mailbox" checked={s.builtinMailbox} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
         </Row>
@@ -982,7 +992,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
 
         {!node.builtin && !node.builtinOn && (
           <div className={card}>
-            <Row title="Remove this mailbox" detail="Your devices stop using it, all of them. Whatever it holds stays on the server until you delete it there, and you can pair it again later.">
+            <Row title="Remove this mailbox" detail="All your devices stop using it. What it holds stays on the server.">
               <Button
                 size="sm"
                 variant="ghost"
@@ -1043,7 +1053,7 @@ function ConnectionSection() {
   const check = useConnectionCheck();
   const navigate = useNavigate();
   return (
-    <Section id="connection" title="Connection check" description="A quick look at what's working right now.">
+    <Section id="connection" title="Connection check" description="See what's working right now.">
       <div className={card}>
         {check.data?.map((item) => (
           <Row
@@ -1071,11 +1081,49 @@ function ConnectionSection() {
   );
 }
 
+function PrivacySection() {
+  const [s, set] = useSetting();
+  if (!s) return null;
+  const privacy = (patch: Partial<Settings["privacy"]>) => set({ privacy: { ...s.privacy, ...patch } });
+  return (
+    <Section id="privacy" title="Privacy" description="Choose who can reach you if they aren't your friend. Applies on all your devices.">
+      <div className={card}>
+        <Row title="Friend requests" detail="Who can add you with your link or code, or from a group.">
+          <select
+            aria-label="Who can send you friend requests"
+            className={select}
+            value={s.privacy.friendRequests}
+            onChange={(e) => privacy({ friendRequests: e.target.value as Settings["privacy"]["friendRequests"] })}
+          >
+            <option value="everyone">Everyone</option>
+            <option value="groupMembers">People in your groups</option>
+            <option value="nobody">Nobody</option>
+          </select>
+        </Row>
+        <Row title="Messages from anyone" detail="People who aren't your friends can write to you without sending a request first.">
+          <Switch
+            label="Messages from anyone"
+            checked={s.privacy.messagesFromAnyone}
+            onCheckedChange={(v) => privacy({ messagesFromAnyone: v })}
+          />
+        </Row>
+        <Row title="Group invites from anyone" detail="People who aren't your friends can invite you to groups. You still choose to join.">
+          <Switch
+            label="Group invites from anyone"
+            checked={s.privacy.invitesFromAnyone}
+            onCheckedChange={(v) => privacy({ invitesFromAnyone: v })}
+          />
+        </Row>
+      </div>
+    </Section>
+  );
+}
+
 function BlockedSection() {
   const blocked = useBlocked().data ?? [];
   const actions = usePeopleActions();
   return (
-    <Section id="blocked" title="Blocked people" description="Blocked people can't message you or see when you're online. They aren't told you blocked them.">
+    <Section id="blocked" title="Blocked people" description="Blocked people can't message you or see your status. They aren't told.">
       {blocked.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line px-6 py-10 text-center">
           <Ban className="size-6 text-faint" />
@@ -1109,7 +1157,7 @@ function BackupsSection() {
     <Section
       id="backups"
       title="Backups"
-      description="A copy of your chats and contacts, locked with your recovery words. Nobody can open it without them."
+      description="A copy of your chats and friends, locked with your recovery words."
     >
       <div className={card}>
         <Row
@@ -1185,7 +1233,7 @@ function BackgroundSection() {
     <Section
       id="background"
       title="Running in the background"
-      description="Keep selfchat running so messages reach you and your mailbox keeps working, even with the window closed. To quit completely, right-click the selfchat icon in the tray (the menu bar on a Mac) and choose Quit."
+      description="Keep getting messages with the window closed. To quit, use Quit in the tray icon's menu."
     >
       <div className={card}>
         <Row
@@ -1261,10 +1309,10 @@ function SoundsSection() {
     <Section
       id="sounds"
       title="Sounds"
-      description="Sounds play whether selfchat is in front, behind other windows or minimised. Do not disturb turns them all off."
+      description="Choose which sounds play. Do not disturb turns them all off."
     >
       <div className={card}>
-        <Row title="New message" detail="A soft chime when a message arrives, unless you're already reading that chat.">
+        <Row title="New message" detail="A soft chime, unless you're reading that chat.">
           <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)}>
             <Volume2 /> Play
           </Button>
@@ -1276,7 +1324,7 @@ function SoundsSection() {
           </Button>
           <Switch label="Message sent" checked={s.soundSent} onCheckedChange={(v) => set({ soundSent: v })} />
         </Row>
-        <Row title="Volume" detail="How loud selfchat's sounds are.">
+        <Row title="Volume">
           <VolumeSlider value={s.soundVolume} onChange={(v) => set({ soundVolume: v })} />
         </Row>
       </div>
@@ -1336,12 +1384,12 @@ function StorageSection() {
   const [freed, setFreed] = useState<number | null>(null);
   const d = info.data;
   return (
-    <Section id="storage" title="Storage" description="How much space files use on this device. Messages themselves take up very little.">
+    <Section id="storage" title="Storage" description="Space used by files on this device.">
       <div className={card}>
         <Row title="Files you sent" detail="Kept so friends can still download them from you.">
           <span className="text-[13px] text-muted">{d ? formatSize(d.sentBytes) : "…"}</span>
         </Row>
-        <Row title="Files you received" detail="Clear them to free up space. You can download them again from the chat.">
+        <Row title="Files you received" detail="Clear them to free up space. You can download them again.">
           <span className="text-[13px] text-muted">{d ? formatSize(d.receivedBytes) : "…"}</span>
           <Button
             size="sm"
@@ -1374,10 +1422,10 @@ function MediaSection() {
     <Section
       id="media"
       title="Files"
-      description="Send files up to 100 MB each, end-to-end encrypted. Friends download them from your device, or from your mailbox when you're offline."
+      description="Send files up to 100 MB each, end-to-end encrypted."
     >
       <div className={card}>
-        <Row title="Photo size" detail="Photos are resized to this before sending, and their location and camera details are removed. To send a photo as it is, tick Original quality.">
+        <Row title="Photo size" detail="Photos are shrunk and their location removed. Tick Original quality to send one as it is.">
           <select className={select} value={s.photoMaxPx} onChange={(e) => set({ photoMaxPx: Number(e.target.value) })}>
             <option value={1600}>1,600 px</option>
             <option value={2560}>2,560 px</option>
@@ -1386,7 +1434,7 @@ function MediaSection() {
         </Row>
         <Row
           title="Download files automatically"
-          detail="Files up to this size download as soon as they arrive. Bigger ones wait until you click Download."
+          detail="Bigger files wait until you click Download."
         >
           <select className={select} value={s.autoDownloadMb} onChange={(e) => set({ autoDownloadMb: Number(e.target.value) })}>
             <option value={0}>Never</option>
@@ -1444,7 +1492,7 @@ function AppearanceSection() {
     },
   ];
   return (
-    <Section id="appearance" title="Appearance" description="Choose how selfchat looks. Match system follows your computer's light or dark setting.">
+    <Section id="appearance" title="Appearance" description="Choose how selfchat looks.">
       <div className="grid grid-cols-3 gap-3">
         {options.map((o) => {
           const on = s.theme === o.id;
@@ -1494,7 +1542,7 @@ function AboutSection() {
     <Section
       id="about"
       title="About and updates"
-      description="selfchat updates itself. Every update is signed, and selfchat checks the signature before installing it."
+      description="selfchat updates itself, and checks each update's signature first."
     >
       <div className={card}>
         <Row title={`selfchat ${version ?? (api.kind === "preview" ? "browser preview" : "")}`} detail={status}>

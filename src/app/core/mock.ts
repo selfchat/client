@@ -62,6 +62,7 @@ const defaultSettings: Settings = {
   trayHintShown: false,
   awayAfterMin: 10,
   hold: { on: false, everyone: true, chosen: [], perPersonMb: 1024, totalMb: 10240, keepDays: 30, deleteOldest: false, mailboxes: null },
+  privacy: { friendRequests: "everyone", messagesFromAnyone: false, invitesFromAnyone: true },
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
