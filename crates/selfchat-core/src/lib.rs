@@ -370,6 +370,7 @@ impl Core {
             avatar: None,
             about: None,
             status: None,
+            banner: None,
         };
         session.store.put_profile(&profile)?;
         session.store.put_settings(&Settings::default())?;
@@ -423,6 +424,7 @@ impl Core {
                     avatar: None,
                     about: None,
                     status: None,
+                    banner: None,
                 })?;
                 session.store.put_settings(&Settings::default())?;
             }
@@ -489,6 +491,24 @@ impl Core {
         let profile = self.with(|s| {
             let mut p = s.profile()?;
             p.avatar = avatar;
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
+    /// Sets your profile banner (None removes it) and tells every chat.
+    pub fn set_banner(&self, banner: Option<String>) -> Result<Profile> {
+        if let Some(b) = &banner {
+            if selfchat_proto::dm::Banner::parse(b).is_none() {
+                return Err(Error::Protocol("That banner can't be used. Try a smaller picture.".into()));
+            }
+        }
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.banner = banner;
             s.store.put_profile(&p)?;
             self.broadcast_profile(s, &p)?;
             Ok(p)
@@ -796,7 +816,11 @@ impl Core {
                 .contacts()?
                 .into_iter()
                 .filter(|c| !hidden.contains(&c.identity_id))
-                .map(|c| Ok(self.with_presence(to_contact(&me, c))))
+                .map(|c| {
+                    let mut c = self.with_presence(to_contact(&me, c));
+                    c.banner = s.store.banner(&c.identity_id)?;
+                    Ok(c)
+                })
                 .collect()
         })
     }
@@ -1088,6 +1112,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         avatar: c.avatar,
         about: c.about,
         status: c.status.filter(status_live),
+        banner: None,
         added_at: c.added_at,
     }
 }

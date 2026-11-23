@@ -825,3 +825,25 @@ async fn ignore_and_what_strangers_see() {
     carol.core.ignore(&bob_id, false).unwrap();
     assert!(carol.core.ignored_people().unwrap().is_empty());
 }
+
+/// A profile banner (colour, gradient or picture) reaches friends, and
+/// removing it removes it for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn banners_reach_friends() {
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup).await;
+    bob.go_online(&lookup).await;
+    let id = befriend(&alice, &bob).await.id;
+    alice.core.send_message(&id, "hi").unwrap();
+    eventually("Bob has the chat", || bob.chat(&id).is_some()).await;
+    let alice_on_bob = || bob.core.contacts().unwrap().into_iter().next().and_then(|c| c.banner);
+
+    assert!(alice.core.set_banner(Some("javascript:alert(1)".into())).is_err(), "only colours, gradients and pictures");
+    alice.core.set_banner(Some("gradient:#c8f542,#42d6f5,135".into())).unwrap();
+    assert_eq!(alice.core.state().unwrap().profile.unwrap().banner.as_deref(), Some("gradient:#c8f542,#42d6f5,135"));
+    eventually("Bob sees Alice's banner", || alice_on_bob().as_deref() == Some("gradient:#c8f542,#42d6f5,135")).await;
+    alice.core.set_banner(None).unwrap();
+    eventually("and sees it removed", || alice_on_bob().is_none()).await;
+}

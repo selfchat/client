@@ -412,6 +412,14 @@ export function useSetAvatar() {
   });
 }
 
+export function useSetBanner() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (banner: string | null) => api.setBanner(banner),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
+  });
+}
+
 export function useSetGroupGrant() {
   const qc = useQueryClient();
   return useMutation({

@@ -14,6 +14,7 @@ import {
   HardDrive,
   Inbox,
   Info,
+  ImagePlus,
   KeyRound,
   Lock,
   Laptop,
@@ -68,6 +69,8 @@ import { InlineEdit } from "../../components/inline-edit";
 import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
+import { bannerStyle } from "../../lib/banner";
+import { BannerPicker } from "../../components/banner-picker";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -377,18 +380,22 @@ function ProfileSection() {
   const setAvatar = useSetAvatar();
   const [picError, setPicError] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
+  const [banner, setBanner] = useState(false);
   if (!profile) return null;
 
   return (
     <Section id="profile" title="Profile" description="How friends see you. No email address or phone number needed.">
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-        <div
-          aria-hidden
-          className="h-24"
-          style={{
-            background: `linear-gradient(120deg, color-mix(in oklab, ${profile.color} 70%, var(--color-surface)), color-mix(in oklab, ${profile.color} 25%, var(--color-surface)))`,
-          }}
-        />
+        <div className="relative h-24" style={bannerStyle(profile.banner, profile.color)}>
+          <Button
+            size="sm"
+            className="absolute top-2.5 right-2.5 border-transparent bg-black/40 text-white hover:bg-black/55"
+            onClick={() => setBanner(true)}
+          >
+            <ImagePlus /> Change banner
+          </Button>
+        </div>
+        <BannerPicker open={banner} onClose={() => setBanner(false)} current={profile.banner} color={profile.color} />
         <div className="flex items-end gap-4 px-5 pb-5">
           <label className="group relative -mt-10 cursor-pointer rounded-[31px] bg-surface p-1" data-tooltip="Change your picture">
             <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="xl" />

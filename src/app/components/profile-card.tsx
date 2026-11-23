@@ -14,6 +14,7 @@ import type { Contact, Presence, UserStatus } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { statusText } from "./custom-status";
+import { bannerStyle } from "../lib/banner";
 import { personItems, usePeopleActions } from "./people";
 import { PRESENCE_TEXT } from "./presence-label";
 import { useMyStatus } from "./status-menu";
@@ -135,7 +136,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
       className="fixed z-[60] overflow-hidden rounded-[18px] border border-line bg-pane shadow-pane"
     >
       {/* A banner in their colour, softened so text on the card stays calm. */}
-      <div className="h-[72px]" style={{ background: `linear-gradient(135deg, ${color}66, ${color}22)` }} />
+      <div className="h-[72px]" style={bannerStyle(isMe ? me!.banner : contact!.banner, color)} />
       {!isMe && (
         <div className="absolute top-2.5 right-2.5">
           <button

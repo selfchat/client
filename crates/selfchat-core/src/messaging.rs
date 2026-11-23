@@ -160,7 +160,7 @@ impl Core {
                 break;
             }
         }
-        Ok(if strangers { AppMessage::Profile { name: p.name.clone(), color: p.color.clone(), avatar: None, about: None, status: None } } else { msg })
+        Ok(if strangers { AppMessage::Profile { name: p.name.clone(), color: p.color.clone(), avatar: None, about: None, status: None, banner: None } } else { msg })
     }
 
     /// Your profile as sent to chats: everything set, so "" and an empty
@@ -173,6 +173,7 @@ impl Core {
             avatar: Some(p.avatar.clone().unwrap_or_default()),
             about: Some(p.about.clone().unwrap_or_default()),
             status: Some(p.status.clone().filter(crate::status_live).unwrap_or(empty).into()),
+            banner: Some(p.banner.clone().unwrap_or_default()),
         }
     }
 
@@ -1211,9 +1212,11 @@ impl Core {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }
-            AppMessage::Profile { name, color, avatar, about, status } => {
+            AppMessage::Profile { name, color, avatar, about, status, banner } => {
                 // Ignore a picture we wouldn't show; "" removes it.
                 let avatar = avatar.filter(|a| a.is_empty() || crate::valid_avatar(a));
+                // A banner this version can't read is left as it was; "" removes it.
+                let banner = banner.filter(|b| b.is_empty() || dm::Banner::parse(b).is_some());
                 // "" clears "About me"; an empty status clears it. Too long: cut.
                 let about = about.map(|a| {
                     let a: String = a.trim().chars().take(dm::MAX_ABOUT_CHARS).collect();
@@ -1228,6 +1231,9 @@ impl Core {
                 if sender.identity != me {
                     s.store.update_contact_profile(&sender.identity, &clean_name(&name), &color, avatar.as_deref())?;
                     s.store.update_contact_extras(&sender.identity, about.as_ref().map(|a| a.as_deref()), status.as_ref().map(|st| st.as_ref()))?;
+                    if let Some(b) = &banner {
+                        s.store.set_banner(&sender.identity, (!b.is_empty()).then_some(b.as_str()))?;
+                    }
                     events.push(CoreEvent::Chats);
                 } else if let Some(mut p) = s.store.profile()? {
                     // Changed on another of your devices.
@@ -1239,7 +1245,13 @@ impl Core {
                     };
                     let about = about.unwrap_or_else(|| p.about.clone());
                     let status = status.unwrap_or_else(|| p.status.clone());
-                    if p.name != name || p.color != color || p.avatar != pic || p.about != about || p.status != status {
+                    let banner = match banner {
+                        Some(b) if b.is_empty() => None,
+                        Some(b) => Some(b),
+                        None => p.banner.clone(),
+                    };
+                    if p.name != name || p.color != color || p.avatar != pic || p.about != about || p.status != status || p.banner != banner {
+                        p.banner = banner;
                         p.name = name;
                         p.color = color;
                         p.avatar = pic;

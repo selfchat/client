@@ -245,6 +245,8 @@ export interface CoreApi {
   setMailbox(on: boolean): Promise<Settings>;
   /** Sets or removes your profile picture (a small data URL). */
   setAvatar(avatar: string | null): Promise<Profile>;
+  /** Sets or removes your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a picture. */
+  setBanner(banner: string | null): Promise<Profile>;
   /** Sets your "About me" ("" clears it). */
   setAbout(about: string): Promise<Profile>;
   /** Sets your custom status, or clears it (null). */

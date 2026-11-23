@@ -189,6 +189,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     friend: true,
     blocked: false,
     ignored: false,
+    banner: null,
   };
   db.contacts.push(contact);
   const chatId = `dm-${identityId}`;
@@ -336,6 +337,7 @@ function demo(): Db {
       friend: false,
       blocked: false,
     ignored: false,
+    banner: null,
     });
   }
   db.chats.push({ id: `dm-${erin}`, members: [erin], readUpTo: 0, createdAt: now - 3 * 3600 * 1000 });
@@ -786,6 +788,11 @@ export const mockApi: CoreApi = {
   },
   async setAvatar(avatar) {
     if (db.profile) db.profile = { ...db.profile, avatar };
+    persist();
+    return delay(db.profile!);
+  },
+  async setBanner(banner) {
+    if (db.profile) db.profile = { ...db.profile, banner };
     persist();
     return delay(db.profile!);
   },

@@ -197,6 +197,7 @@ export const tauriApi: CoreApi = {
   removeDevice: (id) => un(commands.removeDevice(id)),
   setMailbox: (on) => un(commands.setMailbox(on)),
   setAvatar: (avatar) => un(commands.setAvatar(avatar)),
+  setBanner: (banner) => un(commands.setBanner(banner)),
   setAbout: (about) => un(commands.setAbout(about)),
   setCustomStatus: (status) => un(commands.setCustomStatus(status)),
   setTyping: async (chatId, typing) => {

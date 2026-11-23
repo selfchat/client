@@ -503,6 +503,13 @@ pub async fn set_avatar(core: CoreState<'_>, avatar: Option<String>) -> R<Profil
     Ok(core.set_avatar(avatar)?)
 }
 
+/// Sets or removes your profile banner (a colour, a gradient or a picture).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_banner(core: CoreState<'_>, banner: Option<String>) -> R<Profile> {
+    Ok(core.set_banner(banner)?)
+}
+
 /// Sets your "About me" ("" clears it).
 #[tauri::command]
 #[specta::specta]

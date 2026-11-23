@@ -21,6 +21,10 @@ pub struct Profile {
     /// Your custom status ("On holiday until Monday"), until it ends.
     #[serde(default)]
     pub status: Option<crate::CustomStatus>,
+    /// Your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a
+    /// picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
+    #[serde(default)]
+    pub banner: Option<String>,
 }
 
 /// A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
@@ -88,6 +92,8 @@ pub struct Contact {
     pub about: Option<String>,
     /// Their custom status, while it lasts.
     pub status: Option<crate::CustomStatus>,
+    /// Their profile banner, as on [`Profile::banner`].
+    pub banner: Option<String>,
     /// Compare with the friend in person to check the keys are real.
     pub safety_code: String,
     /// Their status, as far as this device has heard.

@@ -566,6 +566,17 @@ async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> 
 }
 },
 /**
+ * Sets or removes your profile banner (a colour, a gradient or a picture).
+ */
+async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_banner", { banner }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Sets your "About me" ("" clears it).
  */
 async setAbout(about: string) : Promise<Result<Profile, CommandError>> {
@@ -1073,6 +1084,10 @@ about: string | null;
  */
 status: CustomStatus | null; 
 /**
+ * Their profile banner, as on [`Profile::banner`].
+ */
+banner: string | null; 
+/**
  * Compare with the friend in person to check the keys are real.
  */
 safetyCode: string; 
@@ -1540,7 +1555,12 @@ about?: string | null;
 /**
  * Your custom status ("On holiday until Monday"), until it ends.
  */
-status?: CustomStatus | null }
+status?: CustomStatus | null; 
+/**
+ * Your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a
+ * picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
+ */
+banner?: string | null }
 /**
  * One emoji's reactions on a message.
  */

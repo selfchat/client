@@ -116,6 +116,7 @@ impl Core {
                     let mut c = crate::to_contact(&me, c);
                     c.blocked = true;
                     c.ignored = s.store.is_ignored(&c.identity_id)?;
+        c.banner = s.store.banner(&c.identity_id)?;
                     out.push(c);
                 }
             }
@@ -186,8 +187,13 @@ impl Core {
         c.friend = !s.store.is_contact_hidden(&c.identity_id)?;
         c.blocked = s.store.is_blocked(&c.identity_id)?;
         c.ignored = s.store.is_ignored(&c.identity_id)?;
+        c.banner = s.store.banner(&c.identity_id)?;
         if !c.friend && !s.store.settings()?.privacy.pictures_from_anyone {
             c.avatar = None;
+            // A banner picture is a picture too; colours and gradients stay.
+            if c.banner.as_deref().is_some_and(|b| b.starts_with("data:")) {
+                c.banner = None;
+            }
         }
         Ok(c)
     }
