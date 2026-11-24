@@ -131,7 +131,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage_info,
             clear_received_files,
             remove_files,
-            set_chat_sound,
             download_link_video,
             remove_from_this_device,
             gifs_available,
