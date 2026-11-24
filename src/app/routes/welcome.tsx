@@ -8,6 +8,7 @@ import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "../components/recovery";
+import { DocsLink } from "../components/docs-link";
 import { WindowFrame } from "../components/window-frame";
 
 export const Route = createFileRoute("/welcome")({
@@ -154,6 +155,7 @@ function Welcome() {
                         There's no password to reset, so pick how you'd get back in if you lost this {deviceWord()}. One is
                         enough; both is best.
                       </p>
+                      <DocsLink path="privacy-and-safety/recovery-words" className="mt-2" />
                     </div>
                     <div className="flex flex-col gap-2.5">
                       <Choice

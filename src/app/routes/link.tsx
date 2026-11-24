@@ -8,6 +8,7 @@ import { api, errorMessage, type DeviceCodeStatus } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { QRCodeSVG } from "qrcode.react";
 import { WindowFrame } from "../components/window-frame";
+import { DocsLink } from "../components/docs-link";
 
 export const Route = createFileRoute("/link")({
   beforeLoad: async ({ context }) => {
@@ -96,6 +97,7 @@ function LinkScreen() {
                   On a device where you already use selfchat, open{" "}
                   <span className="text-fg">Settings → Your devices → Add a device</span> and type this code, or scan it.
                 </p>
+                <DocsLink path="devices" className="mt-2" />
               </div>
 
               <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-surface px-6 py-8">

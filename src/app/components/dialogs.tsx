@@ -42,6 +42,7 @@ import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "./recov
 import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
 import { ClearHistoryDialog, MuteDialog } from "./chat-actions";
 import { snippet, useMessageSearch } from "./search";
+import { DocsLink } from "./docs-link";
 
 export function Dialogs() {
   const dialog = useUi((s) => s.dialog);
@@ -123,6 +124,9 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
 
   return (
     <Dialog open={open} onClose={onClose} title="Add a friend" description="Give them your code, or type theirs." className="max-w-lg">
+      <DocsLink path="getting-started/add-friends" className="mb-4">
+        How adding friends works
+      </DocsLink>
       <MyCode />
 
       <form
