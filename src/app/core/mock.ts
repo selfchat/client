@@ -979,6 +979,7 @@ export const mockApi: CoreApi = {
   hangUp: async () => {},
   setMicrophone: async () => {},
   currentCall: async () => null,
+  chatPath: async () => ({ direct: true, rttMs: 18 }),
   callDevices: async () => ({ microphones: [], speakers: [], microphone: null, speaker: null, systemMicrophone: null, systemSpeaker: null }),
   callStats: async () => null,
   async setCallDevice() {
