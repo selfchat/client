@@ -143,27 +143,10 @@
   vertical-align: 0;
 }
 
+/* Rules for any page. The app's window rules (a fixed, unscrollable
+   body) are in the app's own src/app/styles.css, so a website using this
+   file still scrolls. */
 @layer base {
-  html,
-  body,
-  #root {
-    height: 100%;
-  }
-  body {
-    background: var(--sc-ground);
-    color: var(--sc-fg);
-    font-family: var(--font-sans);
-    font-size: 14px;
-    -webkit-font-smoothing: antialiased;
-    user-select: none;
-    overflow: hidden;
-  }
-  /* Text people may want to copy stays selectable. */
-  input,
-  textarea,
-  [data-selectable] {
-    user-select: text;
-  }
   /* Anything you can click shows the hand; disabled things don't. */
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
