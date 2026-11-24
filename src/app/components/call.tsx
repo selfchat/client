@@ -495,7 +495,7 @@ function CallDetailsDialog({ open, onClose, call }: { open: boolean; onClose: ()
   const s = useLatestCallStats();
   const times = samples.map((x) => x.at);
   return (
-    <Dialog open={open} onClose={onClose} title="Call details" description={`Your call with ${call.friendName}, updated every second.`} className="max-w-2xl">
+    <Dialog open={open} onClose={onClose} title="Call details" description={`Your call with ${call.friendName}, updated every second.`} className="max-w-3xl">
       {!s ? (
         <p className="text-[13px] text-muted">Gathering call details…</p>
       ) : (

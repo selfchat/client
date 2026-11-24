@@ -37,13 +37,28 @@ export const QUALITY_TEXT: Record<CallQuality, string> = {
   poor: "Poor",
 };
 
-/** Call details' numbers, grouped as the window shows them. */
+/** Call details' numbers, grouped as the window shows them, short enough for its columns. */
 export function detailGroups(s: CallStats): { title: string; rows: [string, string][] }[] {
   const r = Object.fromEntries(detailRows(s));
   const pick = (...labels: string[]) => labels.map((l) => [l, r[l] ?? "–"] as [string, string]);
+  const route = s.direct == null ? "Connecting…" : s.direct ? "Direct" : "Through a relay";
   return [
-    { title: "Connection", rows: [...pick("Connection", "Round trip", "Jitter", "Packet size", "Window", "Network loss")] },
-    { title: "Voice", rows: [["Quality", s.quality ? QUALITY_TEXT[s.quality] : "Checking"], ["Bitrate", `${s.bitrateKbps} kbps`], ...pick("Codec", "Packet loss", "Lost · late", "Filled in")] },
-    { title: "Sound", rows: pick("Microphone", "Speaker", "Sending", "Receiving", "Audio packets", "Buffer") },
+    {
+      title: "Connection",
+      rows: [["Route", route], ["Address", s.remote ?? "–"], ...pick("Round trip", "Jitter", "Packet size", "Network loss")],
+    },
+    {
+      title: "Voice",
+      rows: [
+        ["Quality", s.quality ? QUALITY_TEXT[s.quality] : "Checking"],
+        ["Bitrate", `${s.bitrateKbps} kbps`],
+        ["Codec", "Opus, 48 kHz"],
+        ...pick("Packet loss", "Lost · late", "Filled in"),
+      ],
+    },
+    {
+      title: "Sound",
+      rows: [...pick("Microphone", "Speaker", "Sending", "Receiving"), ["Packets", `${s.audioSent} · ${s.audioReceived}`], ...pick("Buffer")],
+    },
   ];
 }
