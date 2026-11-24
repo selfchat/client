@@ -115,7 +115,26 @@ impl Core {
     /// the start of a word) in the text or a file's name. Newest first, at
     /// most `limit`. Optionally only in one chat, from one person, or with files.
     pub fn search_messages(&self, query: &str, chat_id: Option<&str>, from: Option<&str>, files_only: bool, limit: u32) -> Result<Vec<Message>> {
-        self.with(|s| self.enrich(s, s.store.search(query, chat_id, from, files_only, limit.clamp(1, 200))?))
+        self.with(|s| {
+            let mut rows = s.store.search(query, chat_id, from, files_only, limit.clamp(1, 200))?;
+            // Groups you haven't joined don't show, even in search.
+            let mut hidden = std::collections::HashMap::new();
+            let mut keep = Vec::with_capacity(rows.len());
+            for row in rows.drain(..) {
+                let skip = match hidden.get(&row.chat_id) {
+                    Some(h) => *h,
+                    None => {
+                        let h = Self::invite_open_or_declined(s, &row.chat_id)?;
+                        hidden.insert(row.chat_id.clone(), h);
+                        h
+                    }
+                };
+                if !skip {
+                    keep.push(row);
+                }
+            }
+            self.enrich(s, keep)
+        })
     }
 }
 

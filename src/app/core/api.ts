@@ -1,5 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type {
+  AppLock,
   CallDevices,
   CallStats,
   CallDeviceKind,
@@ -33,7 +34,14 @@ import type {
   Settings,
   StagedFile,
   StorageInfo,
+  FileCleanup,
+  GifPage,
+  GifStatus,
   UserStatus,
+  FriendRecovery,
+  RecoveryFriend,
+  HelpCheck,
+  HelpStatus,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -88,8 +96,16 @@ export type {
   StagedFile,
   StorageChat,
   StorageInfo,
+  FileCleanup,
+  GifPage,
+  GifStatus,
+  GifInfo,
   Theme,
   UserStatus,
+  FriendRecovery,
+  RecoveryFriend,
+  HelpCheck,
+  HelpStatus,
 } from "./bindings";
 
 export { CoreError, errorMessage } from "./errors";
@@ -108,6 +124,8 @@ export interface CoreApi {
   updateProfile(name: string, color: string): Promise<Profile>;
   updateSettings(settings: Settings): Promise<Settings>;
   friendLink(): Promise<FriendLinks>;
+  /** "Reset my link": older links and QR codes stop working for new requests. */
+  resetFriendLink(): Promise<FriendLinks>;
   addFriend(link: string): Promise<ChatSummary>;
   listContacts(): Promise<Contact[]>;
   listChats(): Promise<ChatSummary[]>;
@@ -124,6 +142,8 @@ export interface CoreApi {
   forwardMessage(messageId: string, toChat: string): Promise<Message>;
   /** A preview of a link, fetched by this device. Null if there's nothing to show. */
   linkPreview(url: string): Promise<LinkPreview | null>;
+  /** Downloads a video link to send as a file; its path, or null when it isn't a video file. */
+  downloadLinkVideo(url: string): Promise<string | null>;
   setEmbed(messageId: string, embed: EmbedInfo): Promise<void>;
   /** Where the UI can load a file in a message. */
   attachmentUrl(messageId: string, attachmentId: string): string;
@@ -138,6 +158,26 @@ export interface CoreApi {
   lastMailboxBackup(): Promise<number | null>;
   /** Restores with only the recovery words, from your mailbox. */
   restoreFromMailbox(words: string): Promise<Profile>;
+  /** Makes new recovery words and moves your account to them. Returns the new words, to save. */
+  replaceRecoveryWords(): Promise<string[]>;
+  /** Who holds a share of your recovery words. */
+  friendRecovery(): Promise<FriendRecovery>;
+  /** Gives each friend a share of your recovery words; any `needed` of them can help you back in. */
+  setFriendRecovery(friends: string[], needed: number): Promise<FriendRecovery>;
+  /** Asks every friend holding a share to delete it. */
+  turnOffFriendRecovery(): Promise<FriendRecovery>;
+  /** Friends whose share you hold. */
+  heldShares(): Promise<RecoveryFriend[]>;
+  /** Reads a friend's help link: the code to compare, and whose share you hold. */
+  checkHelpLink(link: string): Promise<HelpCheck>;
+  /** Sends the share you hold for `account` to the new device behind `link`. */
+  helpFriend(link: string, account: string): Promise<void>;
+  /** On a new device: starts asking friends for help, or shows how it's going. */
+  startHelp(): Promise<HelpStatus>;
+  helpStatus(): Promise<HelpStatus | null>;
+  /** The recovery words friends' help rebuilt, once enough helped. */
+  helpWords(): Promise<string[] | null>;
+  stopHelp(): Promise<void>;
   /** Registers picked or dropped files so they can be previewed before sending. */
   stageFiles(paths: string[]): Promise<StagedFile[]>;
   /** Where the UI can load a staged file. */
@@ -146,6 +186,22 @@ export interface CoreApi {
   storageInfo(): Promise<StorageInfo>;
   /** Deletes files others sent you; returns the bytes freed. */
   clearReceivedFiles(): Promise<number>;
+  /** Deletes these files from this device (yours and pinned ones stay); returns the bytes freed. */
+  removeFiles(attachmentIds: string[]): Promise<number>;
+  /** How old received files are cleaned up on this device. */
+  fileCleanup(): Promise<FileCleanup>;
+  /** Sets the clean-up (0 days for never) and runs it now. */
+  setFileCleanup(olderThanDays: number, minBytes: number): Promise<FileCleanup>;
+  /** Removes selfchat from this device (your other devices keep the account), then restarts at the start screen. */
+  removeFromThisDevice(): Promise<void>;
+  /** How GIF search works right now: your mailbox server, a friend's, directly, or not yet. */
+  gifStatus(): Promise<GifStatus>;
+  /** Lets the friends one of your mailboxes holds mail for search GIFs through it, or stops it. */
+  shareMailboxGifs(id: string, on: boolean): Promise<void>;
+  /** GIFs matching the words, or trending ones when empty; `page` from the last answer's `next`. */
+  gifSearch(query: string, page: number): Promise<GifPage>;
+  /** A GIF from the last searches as a data URL: the small preview, or the whole GIF to send. */
+  gifData(id: string, preview: boolean): Promise<string>;
   /** Files dropped on the window: called with "over" while dragging, then the paths. Returns an unsubscribe. */
   onFileDrop(cb: (e: { type: "over" | "leave" } | { type: "drop"; paths: string[] }) => void): () => void;
   /** Changes what a member of a group may do (the owner only). */
@@ -159,7 +215,10 @@ export interface CoreApi {
   unblock(identity: string): Promise<void>;
   /** The people you've blocked. */
   blockedPeople(): Promise<Contact[]>;
-  /** Your 6-digit friend code; `fresh` asks for a new one. */
+  /** Ignores someone (`on`): their messages fold away and don't notify. */
+  ignorePerson(identity: string, on: boolean): Promise<void>;
+  ignoredPeople(): Promise<Contact[]>;
+  /** Your friend code (8 letters and numbers); `fresh` asks for a new one. */
   friendCode(fresh: boolean): Promise<FriendCode>;
   /** Whose friend code this is (their name, to check, and link, to add). */
   findFriendCode(code: string): Promise<FoundFriend>;
@@ -172,6 +231,12 @@ export interface CoreApi {
   approveRequest(identity: string): Promise<ChatSummary>;
   /** Declines a friend request; the chat goes away and they aren't told. */
   declineRequest(identity: string): Promise<void>;
+  /** Declines every friend request and group invite waiting. */
+  declineAllRequests(): Promise<void>;
+  /** Joins a group someone who isn't your friend added you to. */
+  acceptInvite(chatId: string): Promise<ChatSummary>;
+  /** Declines a group invite: you leave it quietly, and with `block`, block who sent it. */
+  declineInvite(chatId: string, block: boolean): Promise<void>;
   /** Sends a message that wasn't sent again. */
   resendMessage(messageId: string): Promise<void>;
   markRead(chatId: string): Promise<void>;
@@ -246,6 +311,18 @@ export interface CoreApi {
   setMailbox(on: boolean): Promise<Settings>;
   /** Sets or removes your profile picture (a small data URL). */
   setAvatar(avatar: string | null): Promise<Profile>;
+  /** The app lock on this device. */
+  appLock(): Promise<AppLock>;
+  /** Sets a PIN and turns the app lock on, or turns it off (null). */
+  setAppLockPin(pin: string | null): Promise<AppLock>;
+  setAppLockOptions(afterMin: number, hello: boolean, onNetworkChange: boolean): Promise<AppLock>;
+  checkAppLockPin(pin: string): Promise<boolean>;
+  /** What this computer's own unlock is called ("Windows Hello", "Touch ID", ...), or null when it has none the app lock can use. */
+  systemUnlock(): Promise<string | null>;
+  /** Asks the computer's own unlock. True when it's you. */
+  systemUnlockVerify(): Promise<boolean>;
+  /** Sets or removes your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a picture. */
+  setBanner(banner: string | null): Promise<Profile>;
   /** Sets your "About me" ("" clears it). */
   setAbout(about: string): Promise<Profile>;
   /** Sets your custom status, or clears it (null). */

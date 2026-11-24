@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Copy, KeyRound, Loader2, Lock, MonitorSmartphone } from "lucide-react";
-import { Button } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { Button, slide } from "@selfchat/ui";
 import { api, errorMessage, type DeviceCodeStatus } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
+import { QRCodeSVG } from "qrcode.react";
 import { WindowFrame } from "../components/window-frame";
+import { DocsLink } from "../components/docs-link";
 
 export const Route = createFileRoute("/link")({
   beforeLoad: async ({ context }) => {
@@ -16,7 +19,7 @@ export const Route = createFileRoute("/link")({
 });
 
 /**
- * "I already use selfchat": this device shows a code; you type it on a
+ * "Sign in with your phone or computer": this device shows a code; you type it on a
  * device that has your account, and everything comes across.
  */
 function LinkScreen() {
@@ -77,22 +80,24 @@ function LinkScreen() {
             <ArrowLeft className="size-4" /> Back
           </button>
 
+          <AnimatePresence mode="wait" initial={false}>
           {state === "done" ? (
-            <div className="flex flex-col items-start gap-3">
+            <motion.div key="done" {...slide} className="flex flex-col items-start gap-3">
               <span className="grid size-12 place-items-center rounded-2xl bg-accent/15 text-accent">
                 <Check className="size-6" />
               </span>
               <h1 className="font-display text-3xl font-semibold tracking-tight">You're all set</h1>
               <p className="text-muted">Your friends, chats and history are on this device now.</p>
-            </div>
+            </motion.div>
           ) : (
-            <>
+            <motion.div key="waiting" {...slide} className="flex flex-col gap-6">
               <div>
                 <h1 className="font-display text-3xl font-semibold tracking-tight">Add this device to your account</h1>
                 <p className="mt-2 text-muted">
                   On a device where you already use selfchat, open{" "}
-                  <span className="text-fg">Settings → Your devices → Add a device</span> and type this code.
+                  <span className="text-fg">Settings → Your devices → Add a device</span> and type this code, or scan it.
                 </p>
+                <DocsLink path="devices" className="mt-2" />
               </div>
 
               <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-surface px-6 py-8">
@@ -105,6 +110,15 @@ function LinkScreen() {
                   </div>
                 ) : (
                   <Loader2 className="size-8 animate-spin text-muted" />
+                )}
+                {status?.code && (
+                  <figure className="flex flex-col items-center gap-1.5">
+                    {/* The same code, for a phone to scan instead of typing it. */}
+                    <span className="rounded-xl bg-white p-2">
+                      <QRCodeSVG value={status.code} size={112} level="M" bgColor="#ffffff" fgColor="#0f1211" title={`Device code ${status.code}`} />
+                    </span>
+                    <figcaption className="text-[12px] text-faint">Or scan it with your phone</figcaption>
+                  </figure>
                 )}
                 <p className="flex items-center gap-2 text-[13px] text-muted">
                   {state === "receiving" ? (
@@ -140,8 +154,9 @@ function LinkScreen() {
                 <Lock className="size-3.5" /> Everything is sent straight between your devices, encrypted with this
                 code.
               </p>
-            </>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
       </div>
     </WindowFrame>

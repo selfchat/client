@@ -96,10 +96,35 @@ impl Core {
         Ok(out)
     }
 
-    /// Where to collect your mail: each mailbox with your key for it.
+    /// Friends' mailboxes that hold mail for you: (mailbox, your inbox key
+    /// there, the friend's name). For searching GIFs through one.
+    pub fn friend_mailboxes(&self) -> Result<Vec<(String, String, String)>> {
+        self.with(|s| {
+            let mut out: Vec<(String, String, String)> = Vec::new();
+            for o in s.store.offers()? {
+                if o.outgoing || o.state != "accepted" || out.iter().any(|(m, ..)| *m == o.mailbox) {
+                    continue;
+                }
+                let name = s.store.contact(&o.identity)?.map(|c| c.name).unwrap_or_else(|| "a friend".into());
+                out.push((o.mailbox.clone(), Self::inbox_key(s, &o.mailbox).encode(), name));
+            }
+            Ok(out)
+        })
+    }
+
+    /// Where to collect your mail: each mailbox with your key for it. For a
+    /// while after you replaced your recovery words, also your old inbox on
+    /// each, for mail sent before friends heard.
     pub fn inboxes_to_collect(&self) -> Result<Vec<(String, String)>> {
         self.with(|s| {
-            Ok(self.my_mailboxes(s)?.into_iter().map(|m| (m.mailbox.clone(), Self::inbox_key(s, &m.mailbox).encode())).collect())
+            let mut out: Vec<(String, String)> =
+                self.my_mailboxes(s)?.into_iter().map(|m| (m.mailbox.clone(), Self::inbox_key(s, &m.mailbox).encode())).collect();
+            if let Some(old) = Self::retired_words(s) {
+                let old: Vec<(String, String)> =
+                    out.iter().map(|(mailbox, _)| (mailbox.clone(), InboxKey::derive(&old.inbox_root(), mailbox).encode())).collect();
+                out.extend(old);
+            }
+            Ok(out)
         })
     }
 
@@ -133,8 +158,18 @@ impl Core {
     /// Opens mail collected from an inbox: sealed to you, or (from a
     /// mailbox that held it before sealing) as it was sent.
     pub fn open_deposit(&self, payload: &[u8]) -> Result<Vec<u8>> {
-        let seed = self.with(|s| Ok(s.words.derive(selfchat_proto::identity::LABEL_IDENTITY)))?;
-        Ok(crate::crypto::open_sealed(&seed, payload).unwrap_or_else(|_| payload.to_vec()))
+        let (seed, old) = self.with(|s| {
+            let label = selfchat_proto::identity::LABEL_IDENTITY;
+            Ok((s.words.derive(label), Self::retired_words(s).map(|w| w.derive(label))))
+        })?;
+        if let Ok(plain) = crate::crypto::open_sealed(&seed, payload) {
+            return Ok(plain);
+        }
+        // Sealed to the key you replaced, before the sender heard.
+        if let Some(plain) = old.and_then(|old| crate::crypto::open_sealed(&old, payload).ok()) {
+            return Ok(plain);
+        }
+        Ok(payload.to_vec())
     }
 
     /// A friend's mailboxes, from their identity record.
@@ -150,7 +185,7 @@ impl Core {
                 let name = s.store.contact(&o.identity)?.map(|c| c.name).unwrap_or_else(|| "Someone".into());
                 out.push(MailboxOfferInfo { id: o.id, identity: o.identity, name, outgoing: o.outgoing, state: o.state, at: o.at });
             }
-            out.sort_by(|a, b| b.at.cmp(&a.at));
+            out.sort_by_key(|o| std::cmp::Reverse(o.at));
             Ok(out)
         })
     }
@@ -364,6 +399,19 @@ impl Core {
                 })?;
             }
             AppMessage::MailboxReply(reply) => {
+                // A friend who replaced their recovery words has a new inbox
+                // on a mailbox that already holds their mail.
+                if let Some(o) = s.store.offer(&reply.id)?.filter(|o| o.outgoing && o.identity == from && o.state == "accepted") {
+                    let Some(inbox) = reply.inbox.filter(|i| reply.accept && selfchat_proto::inbox::valid_id(i) && o.inbox.as_deref() != Some(i.as_str()))
+                    else {
+                        return Ok(false);
+                    };
+                    let hold = s.store.settings()?.hold;
+                    s.store.set_offer_state(&o.id, "accepted", Some(&inbox))?;
+                    let rule = InboxRule { inbox, limit_bytes: hold.per_person_mb.map(|m| u64::from(m) * MB), keep: Some(hold.keep()) };
+                    s.store.queue_command(&o.mailbox, &OwnerCommand::Hold { rule })?;
+                    return Ok(true);
+                }
                 let Some(o) = s.store.offer(&reply.id)?.filter(|o| o.outgoing && o.identity == from && o.state == "pending") else {
                     return Ok(false);
                 };

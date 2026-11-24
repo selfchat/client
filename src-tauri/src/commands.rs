@@ -10,7 +10,7 @@ use selfchat_core::{
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use crate::{ensure_network, mailbox, LinkSession, NetState};
+use crate::{ensure_network, mailbox, HelpState, LinkSession, NetState};
 
 /// What the UI gets when a command fails: a plain-words message it can show.
 #[derive(Debug, Serialize, specta::Type)]
@@ -91,6 +91,14 @@ pub async fn update_settings(core: CoreState<'_>, settings: Settings) -> R<Setti
 #[specta::specta]
 pub async fn friend_link(core: CoreState<'_>) -> R<FriendLinks> {
     Ok(core.friend_link()?)
+}
+
+/// "Reset my link": older links and QR codes stop working for new friend
+/// requests. Returns the new links.
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_friend_link(core: CoreState<'_>) -> R<FriendLinks> {
+    Ok(core.reset_friend_link()?)
 }
 
 #[tauri::command]
@@ -488,11 +496,86 @@ pub async fn typing_in(core: CoreState<'_>, chat_id: String) -> R<Vec<String>> {
     Ok(core.typing_in(&chat_id)?)
 }
 
+/// Before restarting to update: open the window when the new version
+/// starts, even if this one started hidden with the computer.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_after_update(app: AppHandle) -> R<()> {
+    let dir = app.path().app_data_dir().map_err(|e| CommandError::from(selfchat_core::Error::Protocol(e.to_string())))?;
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(dir.join(crate::tray::SHOW_AFTER_UPDATE), b"1").map_err(|e| CommandError::from(selfchat_core::Error::Protocol(e.to_string())))?;
+    Ok(())
+}
+
+/// The app lock on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn app_lock(core: CoreState<'_>) -> R<selfchat_core::AppLock> {
+    Ok(core.app_lock()?)
+}
+
+/// Sets a PIN and turns the app lock on, or turns it off (`None`).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_app_lock_pin(core: CoreState<'_>, pin: Option<String>) -> R<selfchat_core::AppLock> {
+    Ok(core.set_app_lock_pin(pin.as_deref())?)
+}
+
+/// When the app lock comes on, and whether to offer the computer's own unlock.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_app_lock_options(
+    core: CoreState<'_>,
+    after_min: u32,
+    hello: bool,
+    on_network_change: bool,
+) -> R<selfchat_core::AppLock> {
+    Ok(core.set_app_lock_options(after_min, hello, on_network_change)?)
+}
+
+/// Whether a PIN opens the app lock.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_app_lock_pin(core: CoreState<'_>, pin: String) -> R<bool> {
+    Ok(core.check_app_lock_pin(&pin)?)
+}
+
+/// What the computer's own unlock is called on screen ("Windows Hello",
+/// "Touch ID", ...), or None when it has none the app lock can use.
+#[tauri::command]
+#[specta::specta]
+pub async fn system_unlock() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(crate::hello::name).await.ok().flatten()
+}
+
+/// Asks the computer's own unlock to open the app. True when it's you.
+#[tauri::command]
+#[specta::specta]
+pub async fn system_unlock_verify(app: AppHandle) -> bool {
+    #[cfg(windows)]
+    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = {
+        let _ = &app;
+        0
+    };
+    tauri::async_runtime::spawn_blocking(move || crate::hello::verify(hwnd, "Open selfchat"))
+        .await
+        .unwrap_or(false)
+}
+
 /// Sets or removes your profile picture (a small `data:image/...` URL).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_avatar(core: CoreState<'_>, avatar: Option<String>) -> R<Profile> {
     Ok(core.set_avatar(avatar)?)
+}
+
+/// Sets or removes your profile banner (a colour, a gradient or a picture).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_banner(core: CoreState<'_>, banner: Option<String>) -> R<Profile> {
+    Ok(core.set_banner(banner)?)
 }
 
 /// Sets your "About me" ("" clears it).
@@ -550,13 +633,33 @@ pub async fn forward_message(core: CoreState<'_>, message_id: String, to_chat: S
 #[specta::specta]
 pub async fn link_preview(url: String) -> R<Option<LinkPreview>> {
     match selfchat_core::preview::link_preview(&url).await {
-        Ok(p) if p.title.is_some() || p.image.is_some() || p.video.is_some() => Ok(Some(p)),
+        Ok(p) if p.title.is_some() || p.image.is_some() || p.video.is_some() || p.is_video_file => Ok(Some(p)),
         Ok(_) => Ok(None),
         Err(e) => {
             tracing::debug!(error = %e, "no link preview");
             Ok(None)
         }
     }
+}
+
+/// Downloads a video link (an .mp4 or the like) to send as a file, so
+/// friends watch it without contacting the site. Returns its path, or
+/// nothing when the link isn't a video file. Old downloads are cleared.
+#[tauri::command]
+#[specta::specta]
+pub async fn download_link_video(app: AppHandle, url: String) -> R<Option<String>> {
+    let dir = app.path().app_cache_dir().map_err(|e| CommandError { message: e.to_string() })?.join("link-videos");
+    // Sent ones are copied into selfchat's own encrypted files; these can go.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default().as_secs() > 60 * 60);
+            if old {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let path = selfchat_core::preview::download_video(&url, &dir, selfchat_core::MAX_FILE_BYTES).await?;
+    Ok(path.map(|p| p.to_string_lossy().into_owned()))
 }
 
 /// Attaches a (shrunk) preview to one of your messages.
@@ -618,6 +721,30 @@ pub async fn clear_received_files(core: CoreState<'_>) -> R<u64> {
     Ok(core.clear_received_files()?)
 }
 
+/// Deletes these files from this device (files you sent and pinned ones
+/// stay); returns the bytes freed.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_files(core: CoreState<'_>, attachment_ids: Vec<String>) -> R<u64> {
+    Ok(core.remove_files(&attachment_ids)?)
+}
+
+/// How old received files are cleaned up on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn file_cleanup(core: CoreState<'_>) -> R<selfchat_core::FileCleanup> {
+    Ok(core.file_cleanup()?)
+}
+
+/// Sets the clean-up (0 days for never) and runs it now; returns it after.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_file_cleanup(core: CoreState<'_>, older_than_days: u32, min_bytes: u64) -> R<selfchat_core::FileCleanup> {
+    core.set_file_cleanup(older_than_days, min_bytes)?;
+    core.clean_up_files(true)?;
+    Ok(core.file_cleanup()?)
+}
+
 // Holding mail for friends ---------------------------------------------------------------
 
 /// Offers to and from friends to hold mail, newest first.
@@ -664,6 +791,132 @@ pub async fn held_for(app: AppHandle) -> R<Vec<selfchat_core::HeldFor>> {
         Some(net) => net.held_for().await,
         None => Vec::new(),
     })
+}
+
+// Leaving this device -------------------------------------------------------------------
+
+/// Removes selfchat from this device: tells your other devices this one is
+/// leaving (waiting up to 10 seconds for that to go), then deletes the
+/// account's data, files, built-in mailbox and key-store entries here, and
+/// restarts at the start screen. Your other devices and recovery words keep
+/// the account.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_from_this_device(app: AppHandle) -> R<()> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    if core.has_account() && core.announce_leaving().is_ok() {
+        let started = std::time::Instant::now();
+        while !core.leaving_sent() && started.elapsed() < std::time::Duration::from_secs(10) {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    }
+    if let Some(net) = app.state::<NetState>().0.lock().await.take() {
+        net.shutdown().await;
+    }
+    if let Err(e) = app.state::<mailbox::Mailbox>().erase().await {
+        tracing::warn!(error = %e, "couldn't delete the built-in mailbox");
+    }
+    core.erase_this_device()?;
+    app.restart();
+}
+
+// GIFs ----------------------------------------------------------------------------------
+
+/// The GIF service key this build carries for searching directly, if any.
+/// Set at build time (`SELFCHAT_KLIPY_KEY`); never in the repository.
+fn direct_gifs() -> Option<&'static selfchat_node::gifs::Gifs> {
+    static GIFS: std::sync::OnceLock<Option<selfchat_node::gifs::Gifs>> = std::sync::OnceLock::new();
+    GIFS.get_or_init(|| {
+        option_env!("SELFCHAT_KLIPY_KEY")
+            .filter(|k| !k.trim().is_empty())
+            .map(|k| selfchat_node::gifs::Gifs::new(selfchat_node::GifService { klipy_key: k.trim().to_owned() }))
+    })
+    .as_ref()
+}
+
+/// Where GIF searches go now: a mailbox server (yours, then a friend's),
+/// or directly when you chose that and this build can.
+enum GifWay {
+    Server(Arc<selfchat_core::net::Net>, selfchat_core::net::GifRoute),
+    Direct(&'static selfchat_node::gifs::Gifs),
+}
+
+async fn gif_way(app: &AppHandle) -> Option<GifWay> {
+    let net = app.state::<NetState>().0.lock().await.clone();
+    if let Some(net) = net {
+        if let Some(route) = net.gif_route().await {
+            return Some(GifWay::Server(net, route));
+        }
+    }
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let direct_on = core.state().map(|s| s.settings.gifs_direct).unwrap_or(false);
+    direct_gifs().filter(|_| direct_on).map(GifWay::Direct)
+}
+
+fn no_gifs() -> CommandError {
+    CommandError { message: "GIF search isn't set up yet.".into() }
+}
+
+/// How GIF search works right now: through your mailbox server, a
+/// friend's, directly, or not yet.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_status(app: AppHandle) -> R<selfchat_core::GifStatus> {
+    let (route, friend) = match gif_way(&app).await {
+        Some(GifWay::Server(_, selfchat_core::net::GifRoute::Own { .. })) => ("own", None),
+        Some(GifWay::Server(_, selfchat_core::net::GifRoute::Friend { friend, .. })) => ("friend", Some(friend)),
+        Some(GifWay::Direct(_)) => ("direct", None),
+        None => ("none", None),
+    };
+    Ok(selfchat_core::GifStatus { route: route.into(), friend, direct_available: direct_gifs().is_some() })
+}
+
+/// GIFs matching `query`, or trending ones when it's empty.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_search(app: AppHandle, query: String, page: u32) -> R<selfchat_core::GifPage> {
+    match gif_way(&app).await.ok_or_else(no_gifs)? {
+        GifWay::Server(net, route) => Ok(net.gif_search(&route, &query, page).await?),
+        GifWay::Direct(gifs) => {
+            let (found, next) = gifs.search(&query, page).await.map_err(|e| CommandError { message: e.to_string() })?;
+            Ok(selfchat_core::GifPage {
+                gifs: found.into_iter().map(|g| selfchat_core::GifInfo { id: g.id, title: g.title, width: g.width, height: g.height }).collect(),
+                next,
+            })
+        }
+    }
+}
+
+/// A GIF from the last searches as a data URL: the small preview, or the
+/// whole GIF to send.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_data(app: AppHandle, id: String, preview: bool) -> R<String> {
+    let bytes = match gif_way(&app).await.ok_or_else(no_gifs)? {
+        GifWay::Server(net, route) => net.gif_bytes(&route, &id, preview).await?,
+        GifWay::Direct(gifs) => {
+            let mut bytes = Vec::new();
+            loop {
+                let (part, total) = gifs
+                    .part(&id, preview, bytes.len() as u64, 512 * 1024)
+                    .await
+                    .map_err(|e| CommandError { message: e.to_string() })?;
+                bytes.extend_from_slice(&part);
+                if part.is_empty() || bytes.len() as u64 >= total {
+                    break bytes;
+                }
+            }
+        }
+    };
+    Ok(format!("data:image/gif;base64,{}", selfchat_proto::dm::encode_bytes(&bytes)))
+}
+
+/// Lets the friends one of your mailboxes holds mail for search GIFs
+/// through it, or stops it.
+#[tauri::command]
+#[specta::specta]
+pub async fn share_mailbox_gifs(core: CoreState<'_>, id: String, on: bool) -> R<()> {
+    Ok(core.share_mailbox_gifs(&id, on)?)
 }
 
 // Backups on your mailbox ---------------------------------------------------------------
@@ -740,6 +993,41 @@ pub async fn approve_request(core: CoreState<'_>, identity: String) -> R<ChatSum
 #[specta::specta]
 pub async fn decline_request(core: CoreState<'_>, identity: String) -> R<()> {
     Ok(core.decline_request(&identity)?)
+}
+
+/// Ignores someone (`on`), or stops ignoring them.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignore_person(core: CoreState<'_>, identity: String, on: bool) -> R<()> {
+    Ok(core.ignore(&identity, on)?)
+}
+
+/// The people you've ignored.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignored_people(core: CoreState<'_>) -> R<Vec<selfchat_core::Contact>> {
+    Ok(core.ignored_people()?)
+}
+
+/// Declines every friend request and group invite waiting.
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_all_requests(core: CoreState<'_>) -> R<()> {
+    Ok(core.decline_all_requests()?)
+}
+
+/// Joins a group someone who isn't your friend added you to.
+#[tauri::command]
+#[specta::specta]
+pub async fn accept_invite(core: CoreState<'_>, chat_id: String) -> R<ChatSummary> {
+    Ok(core.accept_invite(&chat_id)?)
+}
+
+/// Declines a group invite: you leave it quietly. `block` blocks who sent it.
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_invite(core: CoreState<'_>, chat_id: String, block: bool) -> R<()> {
+    Ok(core.decline_invite(&chat_id, block)?)
 }
 
 // Friend codes ------------------------------------------------------------------------
@@ -907,4 +1195,110 @@ pub async fn set_call_device(app: AppHandle, kind: crate::audio::CallDeviceKind,
 #[specta::specta]
 pub async fn call_stats(app: AppHandle) -> Option<selfchat_core::CallStats> {
     app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.call_stats())
+// Replacing recovery words -----------------------------------------------------
+
+/// Makes new recovery words and moves your account to them. Returns the
+/// new words, to save.
+#[tauri::command]
+#[specta::specta]
+pub async fn replace_recovery_words(core: CoreState<'_>) -> R<Vec<String>> {
+    Ok(core.replace_recovery_words()?)
+}
+
+// Friend recovery -------------------------------------------------------------
+
+/// Who holds a share of your recovery words.
+#[tauri::command]
+#[specta::specta]
+pub async fn friend_recovery(core: CoreState<'_>) -> R<selfchat_core::FriendRecovery> {
+    Ok(core.friend_recovery()?)
+}
+
+/// Gives each friend a share of your recovery words; any `needed` of them
+/// can help you back in.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_friend_recovery(core: CoreState<'_>, friends: Vec<String>, needed: u8) -> R<selfchat_core::FriendRecovery> {
+    Ok(core.set_friend_recovery(&friends, needed)?)
+}
+
+/// Asks every friend holding a share to delete it.
+#[tauri::command]
+#[specta::specta]
+pub async fn turn_off_friend_recovery(core: CoreState<'_>) -> R<selfchat_core::FriendRecovery> {
+    Ok(core.turn_off_friend_recovery()?)
+}
+
+/// Friends whose share you hold.
+#[tauri::command]
+#[specta::specta]
+pub async fn held_shares(core: CoreState<'_>) -> R<Vec<selfchat_core::RecoveryFriend>> {
+    Ok(core.held_shares()?)
+}
+
+/// Reads a friend's help link: the code to compare, and whose share you hold.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_help_link(core: CoreState<'_>, link: String) -> R<selfchat_core::HelpCheck> {
+    Ok(core.check_help_link(&link)?)
+}
+
+/// Sends the share you hold for `account` to the new device behind `link`.
+#[tauri::command]
+#[specta::specta]
+pub async fn help_friend(app: AppHandle, link: String, account: String) -> R<()> {
+    Ok(running_net(&app).await?.help_friend(&link, &account).await?)
+}
+
+/// On a new device: starts asking friends for help, or shows how it's going.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_help(app: AppHandle) -> R<selfchat_core::net::HelpStatus> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    if core.has_account() {
+        return Err(CommandError { message: "This device already has an account.".into() });
+    }
+    let state = app.state::<HelpState>();
+    let mut slot = state.0.lock().await;
+    if let Some(s) = slot.as_ref() {
+        return Ok(s.status());
+    }
+    let session = selfchat_core::net::HelpSession::start(NetConfig::default()).await?;
+    let status = session.status();
+    *slot = Some(session);
+    Ok(status)
+}
+
+/// How asking friends for help is going, if it started.
+#[tauri::command]
+#[specta::specta]
+pub async fn help_status(app: AppHandle) -> Option<selfchat_core::net::HelpStatus> {
+    let state = app.state::<HelpState>();
+    let slot = state.0.lock().await;
+    slot.as_ref().map(|s| s.status())
+}
+
+/// The recovery words your friends' help rebuilt, once enough helped.
+/// Stops listening for more.
+#[tauri::command]
+#[specta::specta]
+pub async fn help_words(app: AppHandle) -> Option<Vec<String>> {
+    let state = app.state::<HelpState>();
+    let mut slot = state.0.lock().await;
+    let words = slot.as_ref().and_then(|s| s.words())?;
+    if let Some(s) = slot.take() {
+        s.stop().await;
+    }
+    Some(words)
+}
+
+/// Stops asking friends for help.
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_help(app: AppHandle) {
+    let state = app.state::<HelpState>();
+    let session = state.0.lock().await.take();
+    if let Some(s) = session {
+        s.stop().await;
+    }
 }

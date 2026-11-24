@@ -92,6 +92,10 @@ impl Core {
     /// Encrypts an application message for the chat's active group and
     /// queues it for every other device. False if encryption isn't set up.
     pub(crate) fn send_app(&self, s: &Session, chat_id: &str, msg: &AppMessage, message_id: Option<&str>) -> Result<bool> {
+        // A group you haven't joined (or declined) hears nothing from you.
+        if Self::invite_open_or_declined(s, chat_id)? {
+            return Ok(false);
+        }
         let Some(group) = s.store.active_group(chat_id)? else {
             return Ok(false);
         };
@@ -119,7 +123,8 @@ impl Core {
     }
 
     pub(crate) fn send_read_receipt(&self, s: &Session, chat_id: &str) -> Result<()> {
-        if self.blocked_in_direct(s, chat_id)?.is_some() {
+        // Someone you haven't accepted doesn't learn you've read it.
+        if self.blocked_in_direct(s, chat_id)?.is_some() || self.is_quiet(s, chat_id)? {
             return Ok(());
         }
         let latest = s.store.latest_incoming(chat_id, &s.me())?;
@@ -130,18 +135,37 @@ impl Core {
     }
 
     pub(crate) fn broadcast_profile(&self, s: &Session, p: &crate::Profile) -> Result<()> {
-        let msg = Self::profile_message(p);
         for chat in s.store.chats()? {
             if s.store.chat_left_at(&chat.id)?.is_none() {
+                let msg = self.profile_for(s, &chat.id, p)?;
                 self.send_app(s, &chat.id, &msg, None)?;
             }
         }
         Ok(())
     }
 
+    /// Your profile for one chat. With "Your profile: friends only", a chat
+    /// with anyone who isn't your friend gets only your name and colour;
+    /// what they already had stays as it was.
+    pub(crate) fn profile_for(&self, s: &Session, chat_id: &str, p: &crate::Profile) -> Result<AppMessage> {
+        let msg = Self::profile_message(p);
+        if s.store.settings()?.privacy.profile_to_groups {
+            return Ok(msg);
+        }
+        let me = s.me();
+        let mut strangers = false;
+        for m in s.store.chat_members(chat_id)? {
+            if m != me && s.store.is_contact_hidden(&m)? {
+                strangers = true;
+                break;
+            }
+        }
+        Ok(if strangers { AppMessage::Profile { name: p.name.clone(), color: p.color.clone(), avatar: None, about: None, status: None, banner: None } } else { msg })
+    }
+
     /// Your profile as sent to chats: everything set, so "" and an empty
     /// status clear what friends had.
-    fn profile_message(p: &crate::Profile) -> AppMessage {
+    pub(crate) fn profile_message(p: &crate::Profile) -> AppMessage {
         let empty = crate::CustomStatus { text: String::new(), emoji: None, until: None };
         AppMessage::Profile {
             name: p.name.clone(),
@@ -149,6 +173,7 @@ impl Core {
             avatar: Some(p.avatar.clone().unwrap_or_default()),
             about: Some(p.about.clone().unwrap_or_default()),
             status: Some(p.status.clone().filter(crate::status_live).unwrap_or(empty).into()),
+            banner: Some(p.banner.clone().unwrap_or_default()),
         }
     }
 
@@ -296,17 +321,25 @@ impl Core {
                     .collect(),
                 nodes: s.store.nodes()?.into_iter().map(|n| n.id).collect(),
                 mailboxes: self.my_mailboxes(s)?,
+                moved: None,
             })
         })
     }
 
-    /// Every known device of every friend, and your other devices.
+    /// Every known device of every friend, and your other devices: who
+    /// hears your status. People who aren't friends hear it only when they
+    /// share a group with you and "Your profile" includes groups.
     pub fn contact_devices(&self) -> Result<Vec<String>> {
         self.with(|s| {
+            let groups_too = s.store.settings()?.privacy.profile_to_groups;
             Ok(s.store
                 .contacts()?
                 .into_iter()
                 .filter(|c| !Self::is_blocked(s, &c.identity_id))
+                .filter(|c| {
+                    !s.store.is_contact_hidden(&c.identity_id).unwrap_or(true)
+                        || (groups_too && s.store.shares_group(&c.identity_id).unwrap_or(false))
+                })
                 .flat_map(|c| c.devices)
                 .chain(s.store.my_devices()?.into_iter().map(|d| d.device))
                 .collect())
@@ -316,6 +349,9 @@ impl Core {
     /// Friends' devices in a chat, for typing signals.
     pub fn typing_targets(&self, chat_id: &str) -> Result<Vec<String>> {
         self.with(|s| {
+            if Self::invite_open_or_declined(s, chat_id)? {
+                return Ok(Vec::new());
+            }
             let me = s.me();
             if let Some(g) = s.store.active_group(chat_id)? {
                 return Ok(s
@@ -425,6 +461,24 @@ impl Core {
             s.store.nodes()?.iter().find(|n| n.id == id).ok_or(Error::Protocol("That mailbox is gone.".into()))?;
             s.store.set_node_info(id, name.as_deref(), None)?;
             s.store.queue_command(id, &selfchat_proto::mailbox::OwnerCommand::SetName { name: name.clone() })
+        })?;
+        self.emit(CoreEvent::Network);
+        self.wake();
+        Ok(())
+    }
+
+    /// Lets the friends one of your mailboxes holds mail for search GIFs
+    /// through it, or stops it.
+    pub fn share_mailbox_gifs(&self, id: &str, on: bool) -> Result<()> {
+        self.with(|s| {
+            let node = s.store.nodes()?.into_iter().find(|n| n.id == id).ok_or(Error::Protocol("That mailbox is gone.".into()))?;
+            // Shown at once; the server says the same once it has the command.
+            let mut features: Vec<String> = node.features.into_iter().filter(|f| f != "gifsForFriends").collect();
+            if on {
+                features.push("gifsForFriends".into());
+            }
+            s.store.set_node_info(id, None, Some(&features))?;
+            s.store.queue_command(id, &selfchat_proto::mailbox::OwnerCommand::ShareGifs { on })
         })?;
         self.emit(CoreEvent::Network);
         self.wake();
@@ -633,12 +687,15 @@ impl Core {
                 self.enqueue_mls(s, &group.group_id, &commit, &existing, None)?;
             }
             let info = self.chat_info(s, chat_id)?;
-            let request = serde_json::to_string(&Request::Welcome {
-                from: s.cert.clone(),
-                welcome: dm::encode_bytes(&welcome),
-                chat: info.clone(),
-            })?;
             for cert in &new_certs {
+                // Each person's copy carries what a first contact to them needs.
+                let first = (cert.identity != s.me()).then(|| Self::first_contact_for(s, &cert.identity)).transpose()?;
+                let request = serde_json::to_string(&Request::Welcome {
+                    from: s.cert.clone(),
+                    welcome: dm::encode_bytes(&welcome),
+                    chat: info.clone(),
+                    first,
+                })?;
                 s.store.enqueue(&cert.device, &request, None, now_ms())?;
             }
             if chat.kind == "group" {
@@ -689,8 +746,14 @@ impl Core {
                     tracing::warn!(device = %row.device, %reason, "a device refused a message");
                     s.store.outbox_delete(row.seq)?;
                     if let Some(id) = &row.message_id {
+                        let was = s.store.message_status(id)?;
                         s.store.set_status(id, MessageStatus::Failed)?;
                         changed = s.store.message_chat(id)?;
+                        if was.as_deref() != Some("failed") {
+                            if let Some(chat_id) = changed.clone() {
+                                self.emit(CoreEvent::SendFailed { chat_id });
+                            }
+                        }
                     }
                 }
                 Delivery::RetryLater => {
@@ -728,8 +791,12 @@ impl Core {
     }
 
     fn handle_verified(&self, from: &DeviceCert, req: Request) -> Response {
-        let from = from.clone();
         let result = self.with(|s| {
+            // Someone who replaced their recovery words: their old key only
+            // from devices already known as theirs.
+            let Some(from) = Self::admit(s, from)? else {
+                return Ok((refuse("That account moved to a new key."), vec![]));
+            };
             s.store.outbox_wake(&from.device)?;
             if from.identity == s.me() && from.device != s.my_device() {
                 // Another device of yours. Its certificate is signed by your
@@ -745,9 +812,8 @@ impl Core {
                 Request::Presence { .. } if blocked => Ok((Response::Ok, vec![])),
                 Request::Typing { .. } if blocked => Ok((Response::Ok, vec![])),
                 Request::KeyPackage { .. } | Request::Blob { .. } if blocked => Ok((refuse("Not available."), vec![])),
-                Request::Welcome { ref chat, .. } if blocked && chat.kind == dm::ChatKind::Direct => {
-                    Ok((refuse("Not available."), vec![]))
-                }
+                // Nobody you blocked can start a chat with you or add you to a group.
+                Request::Welcome { .. } if blocked => Ok((refuse("Not available."), vec![])),
                 Request::Presence { presence, .. } => {
                     let p = match presence.state {
                         dm::PresenceState::Online => crate::Presence::Online,
@@ -758,16 +824,22 @@ impl Core {
                     self.set_presence(&from.identity, p, presence.ttl);
                     Ok((Response::Ok, vec![]))
                 }
+                Request::KeyPackage { ref first, .. } if !Self::first_contact_allowed(s, &from.identity, first.as_ref())? => {
+                    Ok((refuse("Not available."), vec![]))
+                }
                 Request::KeyPackage { .. } => {
                     let kp = s.mls.key_package()?;
                     s.save_mls()?;
                     Ok((Response::KeyPackage { key_package: dm::encode_bytes(&kp) }, vec![]))
                 }
-                Request::Welcome { welcome, chat, .. } => self.handle_welcome(s, &from, &welcome, chat),
+                Request::Welcome { welcome, chat, first, .. } => self.handle_welcome(s, &from, &welcome, chat, first.as_ref()),
                 Request::Mls { group, message, .. } => self.handle_mls(s, &group, &message),
                 Request::Blob { id, offset, .. } => Ok((self.blob_chunk(s, &from.identity, &id, offset)?, vec![])),
                 Request::Typing { chat, typing, .. } => {
-                    if from.identity != s.me() && s.store.chat_members(&chat)?.contains(&from.identity) {
+                    if from.identity != s.me()
+                        && s.store.chat_members(&chat)?.contains(&from.identity)
+                        && !self.is_quiet(s, &chat)?
+                    {
                         self.set_typing_from(&chat, &from.identity, typing);
                     }
                     Ok((Response::Ok, vec![]))
@@ -778,7 +850,7 @@ impl Core {
                 Request::Ring { .. } | Request::CallEnd { .. } => Ok((refuse("Not available."), vec![])),
             }
         });
-        match result {
+        let response = match result {
             Ok((response, events)) => {
                 for e in events {
                     self.emit(e);
@@ -790,10 +862,20 @@ impl Core {
                 tracing::warn!(error = %e, "couldn't handle a request");
                 refuse(e.to_string())
             }
-        }
+        };
+        // New recovery words from another of your devices.
+        self.finish_pending_switch();
+        response
     }
 
-    fn handle_welcome(&self, s: &Session, from: &DeviceCert, welcome: &str, info: ChatInfo) -> Result<(Response, Vec<CoreEvent>)> {
+    fn handle_welcome(
+        &self,
+        s: &Session,
+        from: &DeviceCert,
+        welcome: &str,
+        info: ChatInfo,
+        first: Option<&selfchat_proto::first_contact::FirstContact>,
+    ) -> Result<(Response, Vec<CoreEvent>)> {
         let me = s.me();
         let now = now_ms();
         let kind = match info.kind {
@@ -818,6 +900,26 @@ impl Core {
         if !from_me && s.store.chat_exists(&info.id)? && !s.store.chat_members(&info.id)?.contains(&from.identity) {
             return Ok((refuse("That chat belongs to someone else."), vec![]));
         }
+        // A group from someone who isn't your friend waits as an invite. One
+        // you declined stays declined, unless a friend adds you again.
+        let inviter_is_friend = !s.store.is_contact_hidden(&from.identity)?;
+        // Your privacy settings: who may send you a friend request, and
+        // whether someone who isn't your friend may invite you to a group.
+        if !from_me && !inviter_is_friend && !s.store.chat_exists(&info.id)? {
+            let allowed = match kind {
+                ChatKind::Direct => Self::may_request(s, &from.identity)?,
+                ChatKind::Group => s.store.settings()?.privacy.invites_from_anyone,
+            };
+            if !allowed || !Self::first_contact_allowed(s, &from.identity, first)? {
+                return Ok((refuse("Not available."), vec![]));
+            }
+        }
+        let existed = s.store.chat_exists(&info.id)?;
+        let invite = kind == ChatKind::Group && !from_me && !inviter_is_friend;
+        if invite && s.store.invite_declined(&info.id)? {
+            return Ok((Response::Ok, vec![]));
+        }
+        let invite = invite && (!existed || s.store.chat_invite(&info.id)?.is_some());
         let gid = s.mls.join(&dm::decode_bytes(welcome)?)?;
         s.save_mls()?;
         let group_id = hex::encode(&gid);
@@ -862,8 +964,10 @@ impl Core {
                 }
             }
             s.store.put_contact(&row)?;
-            // People you meet in a group aren't your friends until you add them.
-            if !known && kind == ChatKind::Group {
+            // People you meet in a group aren't your friends until you add
+            // them, and someone who added you is a friend request until you
+            // approve it.
+            if !known && (kind == ChatKind::Group || !from_me) {
                 s.store.set_contact_hidden(identity, true)?;
             }
         }
@@ -886,6 +990,14 @@ impl Core {
         }
         s.store.set_chat_left(&info.id, None)?;
         s.store.set_awaiting_welcome(&info.id, None)?;
+        if invite {
+            s.store.set_chat_invite(&info.id, Some(&from.identity))?;
+            self.trim_requests(s)?;
+        } else if kind == ChatKind::Group && !from_me {
+            // A friend added you: any invite or decline before is over.
+            s.store.set_chat_invite(&info.id, None)?;
+            s.store.set_invite_declined(&info.id, None)?;
+        }
 
         // Pick the group to send through (see the module docs).
         let take = match s.store.active_group(&info.id)? {
@@ -900,10 +1012,14 @@ impl Core {
             s.store.set_active_group(&info.id, &group_id)?;
         }
         self.retry_held(s, &group_id)?;
+        // A friend's group that came before their friend link did.
+        if !from_me && !s.store.is_contact_hidden(&from.identity)? {
+            self.accept_invites_from(s, &from.identity)?;
+        }
         if take {
             self.flush_unqueued(s, &info.id)?;
             let p = s.profile()?;
-            let msg = Self::profile_message(&p);
+            let msg = self.profile_for(s, &info.id, &p)?;
             self.send_app(s, &info.id, &msg, None)?;
         }
         Ok((Response::Ok, vec![CoreEvent::Chats, CoreEvent::Messages { chat_id: info.id }]))
@@ -916,6 +1032,10 @@ impl Core {
             s.store.hold_for_later(group_id, &bytes, now_ms())?;
             return Ok((Response::Ok, vec![]));
         };
+        // You declined this group: nothing from it is read.
+        if s.store.invite_declined(&group.chat_id)? {
+            return Ok((Response::Ok, vec![]));
+        }
         let mut events = Vec::new();
         self.process_one(s, &group, &bytes, &mut events)?;
         Ok((Response::Ok, events))
@@ -925,8 +1045,12 @@ impl Core {
     fn process_one(&self, s: &Session, group: &GroupRow, bytes: &[u8], events: &mut Vec<CoreEvent>) -> Result<bool> {
         let gid = gid_bytes(&group.group_id)?;
         let chat_id = group.chat_id.clone();
+        // People who replaced their recovery words may still have places
+        // certified by their old key: they count as who they are now.
+        let now = |ids: &[String]| ids.iter().map(|i| Self::current_id(s, i)).collect::<Vec<_>>();
         let processed = s.mls.process_checked(&gid, bytes, &|sender, roster, added, removed| {
-            crate::groups::commit_allowed(s, &chat_id, &sender.identity, roster, added, removed).unwrap_or(false)
+            crate::groups::commit_allowed(s, &chat_id, &Self::current_id(s, &sender.identity), &now(roster), &now(added), &now(removed))
+                .unwrap_or(false)
         })?;
         s.save_mls()?;
         match processed {
@@ -935,14 +1059,18 @@ impl Core {
                 return Ok(false);
             }
             Processed::Ignored => {}
-            Processed::App { sender, data } => self.handle_app(s, &group.chat_id, &sender, &data, events)?,
+            Processed::App { mut sender, data } => {
+                sender.identity = Self::current_id(s, &sender.identity);
+                self.handle_app(s, &group.chat_id, &sender, &data, events)?
+            }
             Processed::Commit { removed_me, .. } => {
                 if removed_me {
                     s.store.set_chat_left(&group.chat_id, Some(now_ms()))?;
                 } else {
                     // New devices join the chat's people and our contacts.
                     let me = s.me();
-                    for c in s.mls.members(&gid)? {
+                    for mut c in s.mls.members(&gid)? {
+                        c.identity = Self::current_id(s, &c.identity);
                         if c.identity == me {
                             continue;
                         }
@@ -1002,6 +1130,12 @@ impl Core {
     fn handle_app(&self, s: &Session, chat_id: &str, sender: &DeviceCert, data: &[u8], events: &mut Vec<CoreEvent>) -> Result<()> {
         let me = s.me();
         let msg: AppMessage = serde_json::from_slice(data).map_err(|_| Error::Protocol("A message couldn't be read.".into()))?;
+        if s.store.invite_declined(chat_id)? {
+            return Ok(());
+        }
+        if s.store.chat_invite(chat_id)?.is_some() && !crate::invites::kept_before_accepting(&msg) {
+            return Ok(());
+        }
         // Nothing from people you blocked, except what keeps a group working.
         if sender.identity != me
             && Self::is_blocked(s, &sender.identity)
@@ -1013,6 +1147,10 @@ impl Core {
         match msg {
             AppMessage::Text { id, body, sent_at, reply_to, mentions, attachments, forwarded } => {
                 if id.len() > 64 {
+                    return Ok(());
+                }
+                // Only a few messages from someone you haven't accepted.
+                if self.over_request_limit(s, chat_id, &sender.identity)? {
                     return Ok(());
                 }
                 let (reply_to, mentions, attachments) =
@@ -1054,8 +1192,19 @@ impl Core {
                         } else {
                             body
                         };
-                        // Declined requests stay quiet.
-                        if !s.store.is_declined(&sender.identity)? {
+                        // A new request may push out the oldest.
+                        if s.store.chat_kind(chat_id)?.as_deref() != Some("group")
+                            && s.store.count_messages_from(chat_id, &sender.identity)? == 1
+                            && self.is_request(s, chat_id)?
+                        {
+                            self.trim_requests(s)?;
+                        }
+                        // Requests, invites, declined requests and people you
+                        // ignored stay quiet.
+                        if !s.store.is_declined(&sender.identity)?
+                            && !s.store.is_ignored(&sender.identity)?
+                            && !self.is_quiet(s, chat_id)?
+                        {
                             let muted = s.store.chat_muted_until(chat_id)?.is_some_and(|t| t > now_ms());
                             events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me, muted });
                         }
@@ -1096,6 +1245,18 @@ impl Core {
                 }
             }
             m @ AppMessage::Call { .. } => self.handle_call_record(s, chat_id, sender, m, events)?,
+            AppMessage::KeyChange { change } => {
+                // From the old key itself, and signed by both.
+                if Self::current_id(s, &change.old) == sender.identity && self.apply_key_change(s, &change)? {
+                    events.push(CoreEvent::Chats);
+                    events.push(CoreEvent::Recovery);
+                }
+            }
+            m @ (AppMessage::RecoveryShare { .. } | AppMessage::RecoveryDrop { .. }) => {
+                if self.handle_recovery_message(s, chat_id, &sender.identity, m)? {
+                    events.push(CoreEvent::Recovery);
+                }
+            }
             AppMessage::Unknown => {}
             AppMessage::Read { up_to } => {
                 if sender.identity == me {
@@ -1107,9 +1268,11 @@ impl Core {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }
-            AppMessage::Profile { name, color, avatar, about, status } => {
+            AppMessage::Profile { name, color, avatar, about, status, banner } => {
                 // Ignore a picture we wouldn't show; "" removes it.
                 let avatar = avatar.filter(|a| a.is_empty() || crate::valid_avatar(a));
+                // A banner this version can't read is left as it was; "" removes it.
+                let banner = banner.filter(|b| b.is_empty() || dm::Banner::parse(b).is_some());
                 // "" clears "About me"; an empty status clears it. Too long: cut.
                 let about = about.map(|a| {
                     let a: String = a.trim().chars().take(dm::MAX_ABOUT_CHARS).collect();
@@ -1124,6 +1287,9 @@ impl Core {
                 if sender.identity != me {
                     s.store.update_contact_profile(&sender.identity, &clean_name(&name), &color, avatar.as_deref())?;
                     s.store.update_contact_extras(&sender.identity, about.as_ref().map(|a| a.as_deref()), status.as_ref().map(|st| st.as_ref()))?;
+                    if let Some(b) = &banner {
+                        s.store.set_banner(&sender.identity, (!b.is_empty()).then_some(b.as_str()))?;
+                    }
                     events.push(CoreEvent::Chats);
                 } else if let Some(mut p) = s.store.profile()? {
                     // Changed on another of your devices.
@@ -1135,7 +1301,13 @@ impl Core {
                     };
                     let about = about.unwrap_or_else(|| p.about.clone());
                     let status = status.unwrap_or_else(|| p.status.clone());
-                    if p.name != name || p.color != color || p.avatar != pic || p.about != about || p.status != status {
+                    let banner = match banner {
+                        Some(b) if b.is_empty() => None,
+                        Some(b) => Some(b),
+                        None => p.banner.clone(),
+                    };
+                    if p.name != name || p.color != color || p.avatar != pic || p.about != about || p.status != status || p.banner != banner {
+                        p.banner = banner;
                         p.name = name;
                         p.color = color;
                         p.avatar = pic;

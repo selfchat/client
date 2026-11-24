@@ -1,3 +1,3 @@
 # Web client
 
-The same UI in a browser, spaces only (no private DMs). Phase 2.
+The same UI in a browser, communities only (no private DMs). Phase 2.

@@ -4,6 +4,7 @@ description = "selfchat: chat you run yourself"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
 license.workspace = true
 default-run = "selfchat-app"
 
@@ -27,7 +28,7 @@ tauri-build = { version = "2", features = [] }
 selfchat-core = { workspace = true, features = ["specta"] }
 selfchat-proto.workspace = true
 # The built-in mailbox: the same node as selfchat-server, in-process.
-selfchat-node = { git = "https://github.com/selfchat/server", rev = "89ddd985becda0c1c258af9c3e38c7220e9aad3b", default-features = false, features = ["iroh"] }
+selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.20.0", default-features = false, features = ["iroh", "gifs"] }
 serde.workspace = true
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
@@ -43,7 +44,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "time"] }
 # The microphone and speakers, for calls.
 cpal = "0.18"
 tracing = "0.1"
@@ -54,3 +55,13 @@ specta-typescript = "=0.0.9"
 [target.'cfg(windows)'.dependencies]
 # Telling whether the computer is locked or going to sleep, for Away.
 windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
+# Windows Hello for the app lock.
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+windows-future = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Touch ID (or the Mac's password) for the app lock.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LABiometryType"] }

@@ -3,9 +3,9 @@ resolver = "2"
 members = ["src-tauri", "crates/selfchat-core"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.94"
 license = "UNLICENSED"
 repository = "https://github.com/selfchat/client"
 
@@ -15,9 +15,7 @@ selfchat-core = { path = "crates/selfchat-core" }
 # The shared protocol, owned by selfchat/server and pinned by tag. Protocol
 # changes land there first; bump the tag here in a pull request. To work on
 # both at once, temporarily use: { path = "../server/crates/selfchat-proto" }
-# TEMPORARY: selfchat/server#77 (protocol 0.16, voice calls) before its tag.
-# Pin `tag = "v0.16.0"` here and below before merging.
-selfchat-proto = { git = "https://github.com/selfchat/server", rev = "89ddd985becda0c1c258af9c3e38c7220e9aad3b" }
+selfchat-proto = { git = "https://github.com/selfchat/server", tag = "v0.20.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

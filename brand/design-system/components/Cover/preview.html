@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>selfchat</title>
+
+
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--chrome); color: var(--ink); font-family: var(--font-sans); overflow: hidden; }
+  .cover { position: relative; height: 288px; overflow: hidden; }
+  .art { position: absolute; top: 0; left: 480px; width: 480px; height: 288px; overflow: hidden; }
+  .art svg { display: block; width: 520px; height: 288px; }
+  .volt { fill: var(--volt); }
+  .tint { fill: var(--volt-soft); }
+  .win { fill: var(--raised); }
+  .in { fill: var(--ink-3); }
+  .ink { fill: var(--on-volt); }
+  .r { rx: var(--radius-lg); }
+  .words { position: absolute; left: var(--space-8); bottom: var(--space-6); max-width: 440px; }
+  .name { margin: 0; font-family: var(--font-display); font-size: 88px; line-height: .92; font-weight: 700; letter-spacing: -0.03em; color: var(--ink); }
+  .tag { margin: var(--space-3) 0 0 4px; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+</style>
+<link rel="stylesheet" href="../../../fonts/fonts.css"><link rel="stylesheet" href="../theme.css"><link rel="stylesheet" href="../bundle.css">
+</head>
+<body>
+<div class="cover">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 520 288" width="520" height="288">
+<!--
+  blocks      volt 112×216 slab bled off the top (the brand, largest field) · volt-soft 112×56 under it (tint) · raised 352×240 "window" bled off the right edge (the pane the app floats on chrome) · ground chrome — ≈45% of the 480×288 box
+  arrangement one tall volt slab with its tint satellite, beside a window pane; bottoms share one line space-6 above the edge, space-4 gutters, like panes on the chrome
+  pattern     literal motif row: the logo's bubble (a radius-lg pill with one square tail corner) as a conversation inside the window, ink-3 incoming left, volt outgoing right; the mark itself cut into the slab in on-volt
+  scales      bubble height 28 (radius-lg × 2), pitch 36 (28 + space-2); gutters space-4; edge inset space-6; corners radius-lg throughout
+-->
+<rect class="volt r" x="24" y="-16" width="112" height="216" rx="14"/>
+<rect class="tint r" x="24" y="208" width="112" height="56" rx="14"/>
+<rect class="ink r" x="40" y="92" width="64" height="36" rx="14"/><rect class="ink" x="90" y="114" width="14" height="14"/>
+<rect class="ink r" x="56" y="134" width="64" height="36" rx="14"/><rect class="ink" x="56" y="134" width="14" height="14"/>
+<rect class="win r" x="152" y="24" width="352" height="240" rx="14"/>
+<rect class="in r" x="176" y="48" width="136" height="28" rx="14"/><rect class="in" x="176" y="62" width="14" height="14"/>
+<rect class="volt r" x="328" y="84" width="128" height="28" rx="14"/><rect class="volt" x="442" y="98" width="14" height="14"/>
+<rect class="in r" x="176" y="120" width="184" height="28" rx="14"/>
+<rect class="in r" x="176" y="156" width="104" height="28" rx="14"/><rect class="in" x="176" y="170" width="14" height="14"/>
+<rect class="volt r" x="296" y="192" width="160" height="28" rx="14"/><rect class="volt" x="442" y="206" width="14" height="14"/>
+<rect class="in r" x="176" y="228" width="56" height="28" rx="14"/><rect class="in" x="176" y="242" width="14" height="14"/>
+</svg>
+</div>
+<div class="words">
+<h1 class="name">selfchat</h1>
+<p class="tag">Community chat you host yourself.</p>
+</div>
+</div>
+</body>
+</html>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import { Avatar, Button, Dialog, Field, Input, cn } from "@selfchat/ui";
 import { errorMessage, type Contact } from "../core/api";
 import { useAddToGroup, useChats, useContacts, useCreateGroup } from "../core/queries";
@@ -15,12 +15,28 @@ function PeoplePicker({
   picked: string[];
   onToggle: (id: string) => void;
 }) {
+  const [query, setQuery] = useState("");
   if (contacts.length === 0) {
     return <p className="rounded-xl border border-line px-4 py-6 text-center text-muted">Add a friend first.</p>;
   }
+  const q = query.trim().toLowerCase();
+  const shown = contacts.filter((c) => c.name.toLowerCase().includes(q));
   return (
-    <ul className="max-h-64 overflow-y-auto rounded-xl border border-line p-1">
-      {contacts.map((c) => {
+    <div className="overflow-hidden rounded-xl border border-line">
+      <label className="flex h-10 items-center gap-2 border-b border-line px-3">
+        <Search className="size-4 shrink-0 text-faint" />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search friends"
+          aria-label="Search friends"
+          className="min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-faint"
+        />
+        {picked.length > 0 && <span className="shrink-0 text-[12px] text-faint">{picked.length} picked</span>}
+      </label>
+    <ul className="max-h-64 overflow-y-auto p-1">
+      {shown.length === 0 && <li className="px-2.5 py-4 text-center text-[13px] text-muted">No friends match that.</li>}
+      {shown.map((c) => {
         const on = picked.includes(c.identityId);
         return (
           <li key={c.identityId}>
@@ -45,6 +61,7 @@ function PeoplePicker({
         );
       })}
     </ul>
+    </div>
   );
 }
 
@@ -83,7 +100,7 @@ export function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () =
           <Input maxLength={80} placeholder="e.g. Braai club" value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium text-muted">People</span>
+          <span className="text-[13px] font-medium text-muted">Friends</span>
           <PeoplePicker
             contacts={contacts}
             picked={picked}

@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "./cn";
+import { useFocusTrap } from "./focus";
 
 export function Dialog({
   open,
@@ -23,10 +24,10 @@ export function Dialog({
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  useFocusTrap(panel, open);
 
   useEffect(() => {
     if (!open) return;
-    const prev = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close.current();
     };
@@ -37,7 +38,6 @@ export function Dialog({
     });
     return () => {
       window.removeEventListener("keydown", onKey);
-      prev?.focus?.();
     };
   }, [open]);
 

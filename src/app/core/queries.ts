@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { playSound } from "./sounds";
-import { api, type ChatSummary, type GroupGrant, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
+import { api, type AppState, type ChatSummary, type GroupGrant, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
 
 export const qk = {
   state: ["state"] as const,
@@ -89,6 +89,11 @@ export function useBlocked() {
   return useQuery({ queryKey: ["blocked"], queryFn: () => api.blockedPeople() });
 }
 
+/** The people you've ignored. */
+export function useIgnored() {
+  return useQuery({ queryKey: ["ignored"], queryFn: () => api.ignoredPeople() });
+}
+
 /** Sends a message that wasn't sent again. */
 export function useResend(chatId: string) {
   const qc = useQueryClient();
@@ -122,6 +127,15 @@ export function useFriendLink() {
   return useQuery({ queryKey: qk.friendLink, queryFn: () => api.friendLink(), staleTime: 60_000 });
 }
 
+/** "Reset my link", then shows the new one everywhere. */
+export function useResetFriendLink() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.resetFriendLink(),
+    onSuccess: (links) => qc.setQueryData(qk.friendLink, links),
+  });
+}
+
 export function useConnectionCheck() {
   return useQuery({ queryKey: qk.check, queryFn: () => api.connectionCheck() });
 }
@@ -135,6 +149,15 @@ export interface Outgoing {
   options?: SendOptions;
 }
 
+/**
+ * A sent message keeps the key it had while it was still on its way, so
+ * the list doesn't swap one row for another (which made it jump).
+ */
+const sentKeys = new Map<string, string>();
+export function messageKey(id: string) {
+  return sentKeys.get(id) ?? id;
+}
+
 export function useSendMessage(chatId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -146,7 +169,8 @@ export function useSendMessage(chatId: string) {
       const temp: Message = {
         id: `local-${crypto.randomUUID()}`,
         chatId,
-        authorId: "",
+        // Your own id, so it groups with your messages above as the real one will.
+        authorId: qc.getQueryData<AppState>(qk.state)?.profile?.identityId ?? "",
         mine: true,
         body: body.trim(),
         sentAt: Date.now(),
@@ -178,6 +202,7 @@ export function useSendMessage(chatId: string) {
     },
     onSuccess: (msg, _body, ctx) => {
       void playSound("sent");
+      if (ctx?.tempId) sentKeys.set(msg.id, ctx.tempId);
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => {
         const rest = (old ?? []).filter((m) => m.id !== ctx?.tempId && m.id !== msg.id);
         return [...rest, msg].sort((a, b) => a.sentAt - b.sentAt);
@@ -222,6 +247,7 @@ export function useUpdateSettings() {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: qk.state });
       qc.invalidateQueries({ queryKey: qk.check });
+      qc.invalidateQueries({ queryKey: ["gifStatus"] });
     },
   });
 }
@@ -279,9 +305,13 @@ export function useCoreEvents() {
           void qc.invalidateQueries({ queryKey: ["call"] });
         } else if (e.kind === "devices") {
           void qc.invalidateQueries({ queryKey: ["devices"] });
+        } else if (e.kind === "recovery") {
+          void qc.invalidateQueries({ queryKey: ["friend-recovery"] });
+          void qc.invalidateQueries({ queryKey: ["held-shares"] });
         } else if (e.kind === "network") {
           void qc.invalidateQueries({ queryKey: ["network"] });
           void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
+          void qc.invalidateQueries({ queryKey: ["gifStatus"] });
           void qc.invalidateQueries({ queryKey: qk.check });
           void qc.invalidateQueries({ queryKey: ["mailbox-offers"] });
         }
@@ -397,6 +427,14 @@ export function useSetAvatar() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (avatar: string | null) => api.setAvatar(avatar),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
+  });
+}
+
+export function useSetBanner() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (banner: string | null) => api.setBanner(banner),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
   });
 }

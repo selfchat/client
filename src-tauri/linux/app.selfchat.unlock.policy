@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- selfchat's app lock: asks for your own password (or fingerprint,
+     where the system is set up for it) to open selfchat. Grants nothing
+     else; selfchat only checks that you passed. -->
+<policyconfig>
+  <vendor>selfchat</vendor>
+  <action id="app.selfchat.unlock">
+    <description>Open selfchat</description>
+    <message>Confirm it's you to open selfchat</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

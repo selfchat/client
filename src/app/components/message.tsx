@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Ban, Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, EmojiText, StatusIcon, arrive, cn, ease, isEmojiOnly, popDown, spring } from "@selfchat/ui";
+import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, popDown, reactionPop, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
 import { clockTime, longDate } from "../lib/format";
+import { formatSize } from "../lib/images";
+import { useProfileTrigger } from "./profile-card";
 import { EmojiButton } from "./emoji-button";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
@@ -14,6 +16,8 @@ export interface Person {
   name: string;
   color: string;
   avatar?: string | null;
+  /** You ignored them: their messages fold away. */
+  ignored?: boolean;
 }
 
 const STATUS_TEXT = { waiting: "Waiting", stored: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" } as const;
@@ -46,8 +50,11 @@ function rememberReaction(emoji: string) {
   }
 }
 
-/** Links, @mentions and emoji in a message's text. */
-export function MessageText({ text, mentionNames }: { text: string; mentionNames: string[] }) {
+/**
+ * Links, @mentions and emoji in a message's text. `plain` (a request's
+ * message) shows links as text you can't click.
+ */
+export function MessageText({ text, mentionNames, plain }: { text: string; mentionNames: string[]; plain?: boolean }) {
   const names = [...mentionNames].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const pattern = new RegExp(
     `(https?://[^\\s<>]+[^\\s<>.,;:!?'")\\]])${names.length ? `|(@(?:${names.join("|")}))` : ""}`,
@@ -58,7 +65,9 @@ export function MessageText({ text, mentionNames }: { text: string; mentionNames
   for (const m of text.matchAll(pattern)) {
     const i = m.index ?? 0;
     if (i > last) out.push(<EmojiText key={`t${last}`} text={text.slice(last, i)} />);
-    if (m[1]) {
+    if (m[1] && plain) {
+      out.push(<span key={`l${i}`}>{m[1]}</span>);
+    } else if (m[1]) {
       const url = m[1];
       out.push(
         <a
@@ -107,6 +116,7 @@ export function ChatMessage({
   onPin,
   fresh,
   moderator,
+  quiet,
 }: {
   m: Message;
   author: Person;
@@ -125,6 +135,8 @@ export function ChatMessage({
   fresh?: boolean;
   /** You may delete someone else's message for everyone here (a group owner, or someone they allow). */
   moderator?: boolean;
+  /** From someone you haven't accepted: no links, previews or files until you do. */
+  quiet?: boolean;
 }) {
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState(false);
@@ -133,6 +145,23 @@ export function ChatMessage({
   const failed = m.mine && m.status === "failed";
   const resend = useResend(m.chatId);
   const mentionsMe = !m.mine && m.mentions.includes(me);
+  const profile = useProfileTrigger(m.authorId);
+  const [shown, setShown] = useState(false);
+  // Reactions already there when the message showed stay still; new ones pop in.
+  const before = useRef(new Map(m.reactions.map((r) => [r.emoji, r.count])));
+  // One that's taken away and comes back pops in again.
+  for (const e of [...before.current.keys()]) if (!m.reactions.some((r) => r.emoji === e)) before.current.delete(e);
+  if (!m.mine && author.ignored && !shown) {
+    return (
+      <div className="flex items-center gap-2 px-4 py-1 pl-[60px] text-[12.5px] text-faint">
+        <EyeOff className="size-3.5 shrink-0" />
+        <span>A message from {author.name}, who you ignored.</span>
+        <button type="button" onClick={() => setShown(true)} className="rounded-md px-1 text-muted hover:bg-hover hover:text-fg">
+          Show
+        </button>
+      </div>
+    );
+  }
   const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
   const react = (emoji: string, on: boolean) => {
     if (on) rememberReaction(emoji);
@@ -191,12 +220,18 @@ export function ChatMessage({
         </>
       )}
       <div className={cn("w-9 shrink-0", m.replyTo && "pt-4")}>
-        {(!continued || m.replyTo) && <Avatar name={author.name} color={author.color} src={author.avatar} />}
+        {(!continued || m.replyTo) && (
+          <span {...profile} aria-label={`${author.name}'s profile`} className="block rounded-[12px] transition-[filter] hover:brightness-110">
+            <Avatar name={author.name} color={author.color} src={author.avatar} />
+          </span>
+        )}
       </div>
       <div className={cn("min-w-0 flex-1", m.replyTo && "pt-4")}>
         {(!continued || m.replyTo) && (
           <div className="flex items-baseline gap-2">
-            <span className="font-medium text-fg">{author.name}</span>
+            <span {...profile} className="cursor-pointer font-medium text-fg hover:underline">
+              {author.name}
+            </span>
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
               {clockTime(m.sentAt)}
             </span>
@@ -228,7 +263,7 @@ export function ChatMessage({
                 isEmojiOnly(m.body) && "emoji-only py-0.5",
               )}
             >
-              <MessageText text={m.body} mentionNames={mentionNames} />
+              <MessageText text={m.body} mentionNames={mentionNames} plain={quiet} />
               {m.editedAt && (
                 <span className="ml-1.5 text-[11px] text-faint" data-tooltip={`Edited ${longDate(m.editedAt)}`}>
                   (edited)
@@ -237,43 +272,36 @@ export function ChatMessage({
             </p>
           )
         )}
-        {m.attachments.length > 0 && <Attachments m={m} />}
-        {m.embed && <EmbedCard embed={m.embed} />}
-        {m.reactions.length > 0 && (
-          <div className="mt-1 flex flex-wrap items-center gap-1">
-            <AnimatePresence initial={false} mode="popLayout">
-            {m.reactions.map((r) => (
-              <motion.button
-                key={r.emoji}
-                layout
-                initial={{ opacity: 0, scale: 0.6 }}
-                animate={{ opacity: 1, scale: 1, transition: spring.snappy }}
-                exit={{ opacity: 0, scale: 0.6, transition: { duration: 0.1 } }}
-                whileTap={{ scale: 0.9 }}
-                type="button"
-                onClick={() => toggle(r.emoji)}
-                aria-pressed={r.mine}
-                data-tooltip={r.people.map((p) => (p === me ? "You" : (people.get(p)?.name ?? "Someone"))).join(", ")}
-                className={cn(
-                  "flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[12.5px]",
-                  r.mine ? "border-volt/60 bg-volt-soft text-fg" : "border-line bg-surface text-muted hover:border-line-strong",
-                )}
-              >
-                <span className="emoji text-[15px]">{r.emoji}</span>
-                <motion.span key={r.count} initial={{ y: -6, opacity: 0 }} animate={{ y: 0, opacity: 1, transition: ease }} className="font-medium">
-                  {r.count}
-                </motion.span>
-              </motion.button>
-            ))}
-            </AnimatePresence>
-            <EmojiButton
-              onPick={(e) => react(e, true)}
-              label="Add reaction"
-              icon={<SmilePlus className="size-3.5" />}
-              className="size-6 rounded-lg border border-line bg-surface"
-            />
-          </div>
-        )}
+        {m.attachments.length > 0 && (quiet ? <HeldFiles m={m} /> : <Attachments m={m} />)}
+        {m.embed && !quiet && <EmbedCard embed={m.embed} />}
+        <AnimatePresence initial={false}>
+          {m.reactions.length > 0 && (
+            // The row opens when the first reaction lands.
+            <motion.div key="reactions" {...collapse} className="overflow-hidden">
+              <div className="flex flex-wrap items-center gap-1 pt-1">
+                <AnimatePresence mode="popLayout">
+                  {m.reactions.map((r) => (
+                    <ReactionChip
+                      key={r.emoji}
+                      emoji={r.emoji}
+                      count={r.count}
+                      mine={r.mine}
+                      before={before.current.get(r.emoji)}
+                      names={r.people.map((p) => (p === me ? "You" : (people.get(p)?.name ?? "Someone")))}
+                      onClick={() => toggle(r.emoji)}
+                    />
+                  ))}
+                </AnimatePresence>
+                <EmojiButton
+                  onPick={(e) => react(e, true)}
+                  label="Add reaction"
+                  icon={<SmilePlus className="size-3.5" />}
+                  className="size-6 rounded-lg border border-line bg-surface"
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         {failed && (
           <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-danger">
             <StatusIcon status="failed" /> Not sent
@@ -375,6 +403,68 @@ export function ChatMessage({
       )}
       </AnimatePresence>
     </motion.div>
+  );
+}
+
+/**
+ * One reaction under a message. A new one pops in with a bounce; when its
+ * count changes, the emoji bumps and the number rolls. Ones that were
+ * already there when the chat opened don't move.
+ */
+function ReactionChip({
+  emoji,
+  count,
+  mine,
+  before,
+  names,
+  onClick,
+}: {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  /** Its count when the message first showed; missing if it's new since. */
+  before: number | undefined;
+  names: string[];
+  onClick: () => void;
+}) {
+  // A count that moved since the message showed (not a brand-new chip,
+  // which pops in on its own).
+  const changed = before !== undefined && before !== count;
+  return (
+    <motion.button
+      layout
+      {...reactionPop}
+      initial={before === undefined ? reactionPop.initial : false}
+      whileTap={{ scale: 0.85 }}
+      type="button"
+      onClick={onClick}
+      aria-pressed={mine}
+      aria-label={`${emoji} ${count}: ${names.map((n) => (n === "You" ? "you" : n)).join(", ")}`}
+      data-tooltip={names.join(", ")}
+      className={cn(
+        "flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[12.5px] transition-colors",
+        mine ? "border-volt/60 bg-volt-soft text-fg" : "border-line bg-surface text-muted hover:border-line-strong",
+      )}
+    >
+      <motion.span
+        key={`e${count}`}
+        initial={changed ? { scale: 1.45, rotate: -12 } : false}
+        animate={{ scale: 1, rotate: 0, transition: spring.bouncy }}
+        className="emoji inline-block text-[15px]"
+      >
+        {emoji}
+      </motion.span>
+      <span className="relative inline-flex overflow-hidden">
+        <motion.span
+          key={`c${count}`}
+          initial={changed ? { y: -10, opacity: 0 } : false}
+          animate={{ y: 0, opacity: 1, transition: spring.snappy }}
+          className="font-medium tabular-nums"
+        >
+          {count}
+        </motion.span>
+      </span>
+    </motion.button>
   );
 }
 
@@ -490,3 +580,19 @@ function EditBox({ m, people, onDone }: { m: Message; people: Map<string, Person
   );
 }
 
+
+/** A request's files: names only. Nothing downloads until you accept. */
+function HeldFiles({ m }: { m: Message }) {
+  return (
+    <ul className="mt-1.5 flex flex-col gap-1">
+      {m.attachments.map((a) => (
+        <li key={a.id} className="flex w-fit max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-muted">
+          <FileLock2 className="size-3.5 shrink-0 text-faint" />
+          <span className="truncate">{a.name}</span>
+          <span className="shrink-0 text-faint">{formatSize(a.size)}</span>
+        </li>
+      ))}
+      <li className="text-[11.5px] text-faint">Files download once you accept.</li>
+    </ul>
+  );
+}

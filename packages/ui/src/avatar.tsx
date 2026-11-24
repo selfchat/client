@@ -1,4 +1,5 @@
 import { cn } from "./cn";
+import { Avatar as AvatarRoot, AvatarBadge, AvatarFallback, AvatarImage } from "./shadcn/avatar";
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -14,6 +15,26 @@ const sizes = {
   md: "size-9 text-[13px] rounded-[12px]",
   lg: "size-14 text-lg rounded-[19px]",
   xl: "size-20 text-2xl rounded-[27px]",
+} as const;
+
+/** The status badge, sized to the avatar as shadcn's AvatarBadge is (in
+ *  the corner, inside the avatar's box), with a ring cut out of it. */
+const dots = {
+  "2xs": "size-1.5 ring-1",
+  xs: "size-2 ring-[1.5px]",
+  sm: "size-2.5 ring-2",
+  md: "size-3 ring-2",
+  lg: "size-4 ring-[2.5px]",
+  xl: "size-5 ring-[3px]",
+} as const;
+
+/** What each status dot means, for its tooltip and screen readers. */
+export const STATUS_TEXT = {
+  online: "Online",
+  away: "Away",
+  busy: "Do not disturb",
+  offline: "Offline",
+  checking: "Checking status…",
 } as const;
 
 /** Squircle avatar with initials. A role dot, not a coloured name, marks roles. */
@@ -35,32 +56,33 @@ export function Avatar({
   className?: string;
 }) {
   return (
-    <span className={cn("relative inline-flex shrink-0", className)}>
-      {src ? (
-        <img src={src} alt="" aria-hidden draggable={false} className={cn("object-cover", sizes[size])} />
-      ) : (
-        <span
-          aria-hidden
-          className={cn("inline-flex items-center justify-center font-display font-semibold", sizes[size])}
-          style={{ background: color, color: "#141514" }}
-        >
-          {initials(name)}
-        </span>
-      )}
+    <AvatarRoot className={cn(sizes[size], className)}>
+      {src && <AvatarImage src={src} alt="" aria-hidden draggable={false} />}
+      <AvatarFallback aria-hidden className="font-display font-semibold" style={{ background: color, color: "#0f1211" }}>
+        {initials(name)}
+      </AvatarFallback>
       {status && (
-        <span
-          aria-label={status}
+        <AvatarBadge
+          role="img"
+          aria-label={STATUS_TEXT[status]}
+          data-tooltip={STATUS_TEXT[status]}
           className={cn(
-            "absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-pane",
+            // A bigger target than the dot, for its tooltip.
+            "after:absolute after:-inset-1.5 after:rounded-full after:content-['']",
+            dots[size],
             status === "online" && "bg-success",
             status === "away" && "bg-warning",
             status === "busy" && "bg-danger",
-            status === "offline" && "bg-faint",
+            // Offline is a hollow ring, so it reads apart from the others.
+            status === "offline" && "bg-pane shadow-[inset_0_0_0_2px_var(--color-faint)]",
             status === "checking" && "animate-pulse bg-faint/60 motion-reduce:animate-none",
           )}
-        />
+        >
+          {/* Do not disturb: a bar across, as on a road sign. */}
+          {status === "busy" && <span className="h-[2px] w-1/2 rounded-full bg-pane" />}
+        </AvatarBadge>
       )}
-    </span>
+    </AvatarRoot>
   );
 }
 

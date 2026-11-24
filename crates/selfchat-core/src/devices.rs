@@ -13,8 +13,9 @@ use selfchat_proto::identity::{DeviceCert, DeviceKey, RecoveryWords};
 use selfchat_proto::link::LinkAccount;
 use serde::{Deserialize, Serialize};
 
+use crate::own::OwnNote;
 use crate::messaging::gid_bytes;
-use crate::{backup, now_ms, Core, CoreEvent, DeviceInfo, Error, Result};
+use crate::{backup, now_ms, Core, CoreEvent, DeviceInfo, Error, Result, Session};
 
 /// Devices of yours seen within this long count as online.
 const ONLINE_MS: i64 = 3 * 60 * 1000;
@@ -178,19 +179,62 @@ impl Core {
             if device == s.my_device() {
                 return Err(Error::Protocol("To remove this device, remove it from another one.".into()));
             }
-            s.store.remove_my_device(device)?;
-            for chat in s.store.chats()? {
-                let Some(group) = s.store.active_group(&chat.id)? else { continue };
-                let everyone = self.other_devices(s, &group.group_id)?;
-                if let Some(commit) = s.mls.remove_device(&gid_bytes(&group.group_id)?, device)? {
-                    s.save_mls()?;
-                    self.enqueue_mls(s, &group.group_id, &commit, &everyone, None)?;
-                }
-            }
-            Ok(())
+            self.remove_device_in(s, device, true)
         })?;
         self.emit(CoreEvent::Devices);
         self.wake();
+        Ok(())
+    }
+
+    /// Takes `device` off your account, and with `from_chats` out of every
+    /// chat too (one commit per group, so only one device should do that).
+    pub(crate) fn remove_device_in(&self, s: &Session, device: &str, from_chats: bool) -> Result<()> {
+        s.store.remove_my_device(device)?;
+        if !from_chats {
+            return Ok(());
+        }
+        for chat in s.store.chats()? {
+            let Some(group) = s.store.active_group(&chat.id)? else { continue };
+            let everyone = self.other_devices(s, &group.group_id)?;
+            if let Some(commit) = s.mls.remove_device(&gid_bytes(&group.group_id)?, device)? {
+                s.save_mls()?;
+                self.enqueue_mls(s, &group.group_id, &commit, &everyone, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    // Leaving this device ----------------------------------------------------
+
+    /// Tells your other devices this one is leaving, so they take it off
+    /// your account and out of your chats. Send it, wait for
+    /// [`Core::leaving_sent`], then [`Core::erase_this_device`].
+    pub fn announce_leaving(&self) -> Result<()> {
+        self.with(|s| self.tell_own(s, &OwnNote::Left))
+    }
+
+    /// Whether everything waiting for your other devices has gone (true
+    /// when there's no account or no other device).
+    pub fn leaving_sent(&self) -> bool {
+        self.with(|s| {
+            let mine: Vec<String> = s.store.my_devices()?.into_iter().map(|d| d.device).collect();
+            Ok(s.store.outbox_devices()?.iter().all(|d| !mine.contains(d)))
+        })
+        .unwrap_or(true)
+    }
+
+    /// Deletes everything selfchat keeps on this device: the database, files
+    /// and the key-store entry. Afterwards there's no account here; your
+    /// other devices and your recovery words still have it.
+    pub fn erase_this_device(&self) -> Result<()> {
+        // Closing the session closes the database before it's deleted.
+        drop(self.lock().take());
+        self.secrets.delete()?;
+        if self.data_dir.exists() {
+            std::fs::remove_dir_all(&self.data_dir)?;
+        }
+        std::fs::create_dir_all(&self.data_dir)?;
+        self.emit(CoreEvent::Profile);
         Ok(())
     }
 }

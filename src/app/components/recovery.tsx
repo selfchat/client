@@ -1,8 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, Printer } from "lucide-react";
-import { Button, Input, cn } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Ban, Download, Lock, Printer, ShieldAlert } from "lucide-react";
+import { Button, Dialog, Input, cn, slide } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
+import { DocsLink } from "./docs-link";
 
 export function WordsGrid({ words, className }: { words: string[]; className?: string }) {
   return (
@@ -128,5 +131,141 @@ export function ConfirmWords({
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * What the recovery words mean, said plainly before they're shown: they
+ * are the account, and nobody can get it back without them.
+ */
+export function WordsWarning() {
+  return (
+    <div className="rounded-2xl border border-warning/40 bg-warning/10 p-4">
+      <p className="flex items-center gap-2 font-medium text-fg">
+        <ShieldAlert className="size-4 shrink-0 text-warning" /> These 24 words are your account
+      </p>
+      <ul className="mt-2.5 flex flex-col gap-2 text-[13px] leading-relaxed text-muted">
+        <li className="flex gap-2.5">
+          <Lock className="mt-0.5 size-3.5 shrink-0 text-faint" />
+          <span>
+            <span className="text-fg">Anyone who has them can open your account</span> and read your new messages. Never
+            share them, not even with someone saying they're from selfchat.
+          </span>
+        </li>
+        <li className="flex gap-2.5">
+          <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-faint" />
+          <span>
+            <span className="text-fg">If you lose them and every device, your account is gone.</span> There's no
+            password reset and no company that can get it back.
+          </span>
+        </li>
+        <li className="flex gap-2.5">
+          <Ban className="mt-0.5 size-3.5 shrink-0 text-faint" />
+          <span>
+            Write them on paper, or print them, and keep it somewhere very safe, like with your passport. Don't screenshot
+            them, email them or keep them in a chat or notes app.
+          </span>
+        </li>
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Replacing your recovery words, if someone else may have seen them: new
+ * words and a new identity key. Friends and chats stay; the old words stop
+ * working once friends' apps and your mailboxes hear about it.
+ */
+export function ReplaceWordsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [step, setStep] = useState<"intro" | "words" | "confirm">("intro");
+  const [words, setWords] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const qc = useQueryClient();
+
+  useEffect(() => {
+    if (open && !words) {
+      setStep("intro");
+      setError(null);
+    }
+  }, [open, words]);
+
+  const replace = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setWords(await api.replaceRecoveryWords());
+      setStep("words");
+      await qc.invalidateQueries();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finish = async () => {
+    await api.confirmRecoverySaved();
+    await qc.invalidateQueries();
+    setWords(null);
+    onClose();
+  };
+
+  return (
+    <Dialog
+      open={open}
+      // Once the words are replaced, closing waits until they're saved.
+      onClose={() => !busy && !words && onClose()}
+      title={words ? "Save your new recovery words" : "Replace your recovery words"}
+      description={
+        words ? "Your old words don't open your account any more. These do." : "If someone else may have seen your words, make new ones."
+      }
+      className="max-w-xl"
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={step} {...slide} className="text-left">
+          {step === "intro" && (
+            <>
+              <ul className="flex list-disc flex-col gap-1.5 pl-5 text-[13.5px] text-muted">
+                <li>You get 24 new words. Your friends, chats and devices stay.</li>
+                <li>Your friends' apps switch to your new key and show that it changed, with a new safety code.</li>
+                <li>Your old words stop working: friends' apps and your mailboxes refuse them from then on.</li>
+                <li>Friends who keep a piece of your words get new pieces.</li>
+              </ul>
+              <DocsLink path="privacy-and-safety/recovery-words#if-someone-saw-your-words" className="mt-3">
+                What replacing your words does
+              </DocsLink>
+              {error && (
+                <p role="alert" className="mt-3 text-[13px] text-danger">
+                  {error}
+                </p>
+              )}
+              <div className="mt-5 flex justify-end gap-2">
+                <Button variant="ghost" onClick={onClose} disabled={busy}>
+                  Cancel
+                </Button>
+                <Button variant="danger" onClick={() => void replace()} disabled={busy}>
+                  {busy ? "Replacing…" : "Make new words"}
+                </Button>
+              </div>
+            </>
+          )}
+          {step === "words" && words && (
+            <div className="flex flex-col gap-4">
+              <WordsGrid words={words} />
+              <SaveWordsActions words={words} />
+              <div className="flex justify-end">
+                <Button variant="primary" onClick={() => setStep("confirm")}>
+                  I've saved them
+                </Button>
+              </div>
+            </div>
+          )}
+          {step === "confirm" && words && (
+            <ConfirmWords words={words} onBack={() => setStep("words")} onConfirmed={() => void finish()} />
+          )}
+        </motion.div>
+      </AnimatePresence>
+    </Dialog>
   );
 }

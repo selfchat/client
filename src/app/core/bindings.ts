@@ -79,6 +79,18 @@ async friendLink() : Promise<Result<FriendLinks, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * "Reset my link": older links and QR codes stop working for new friend
+ * requests. Returns the new links.
+ */
+async resetFriendLink() : Promise<Result<FriendLinks, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reset_friend_link") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async addFriend(link: string) : Promise<Result<ChatSummary, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("add_friend", { link }) };
@@ -554,6 +566,86 @@ async setAvatar(avatar: string | null) : Promise<Result<Profile, CommandError>> 
 }
 },
 /**
+ * Before restarting to update: open the window when the new version
+ * starts, even if this one started hidden with the computer.
+ */
+async showAfterUpdate() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("show_after_update") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The app lock on this device.
+ */
+async appLock() : Promise<Result<AppLock, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("app_lock") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets a PIN and turns the app lock on, or turns it off (`None`).
+ */
+async setAppLockPin(pin: string | null) : Promise<Result<AppLock, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_pin", { pin }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * When the app lock comes on, and whether to offer the computer's own unlock.
+ */
+async setAppLockOptions(afterMin: number, hello: boolean, onNetworkChange: boolean) : Promise<Result<AppLock, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_options", { afterMin, hello, onNetworkChange }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether a PIN opens the app lock.
+ */
+async checkAppLockPin(pin: string) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_app_lock_pin", { pin }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What the computer's own unlock is called on screen ("Windows Hello",
+ * "Touch ID", ...), or None when it has none the app lock can use.
+ */
+async systemUnlock() : Promise<string | null> {
+    return await TAURI_INVOKE("system_unlock");
+},
+/**
+ * Asks the computer's own unlock to open the app. True when it's you.
+ */
+async systemUnlockVerify() : Promise<boolean> {
+    return await TAURI_INVOKE("system_unlock_verify");
+},
+/**
+ * Sets or removes your profile banner (a colour, a gradient or a picture).
+ */
+async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_banner", { banner }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Sets your "About me" ("" clears it).
  */
 async setAbout(about: string) : Promise<Result<Profile, CommandError>> {
@@ -668,6 +760,61 @@ async approveRequest(identity: string) : Promise<Result<ChatSummary, CommandErro
 async declineRequest(identity: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("decline_request", { identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Declines every friend request and group invite waiting.
+ */
+async declineAllRequests() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decline_all_requests") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ignores someone (`on`), or stops ignoring them.
+ */
+async ignorePerson(identity: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ignore_person", { identity, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The people you've ignored.
+ */
+async ignoredPeople() : Promise<Result<Contact[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ignored_people") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Joins a group someone who isn't your friend added you to.
+ */
+async acceptInvite(chatId: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("accept_invite", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Declines a group invite: you leave it quietly. `block` blocks who sent it.
+ */
+async declineInvite(chatId: string, block: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("decline_invite", { chatId, block }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -853,6 +1000,224 @@ async clearReceivedFiles() : Promise<Result<number, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Deletes these files from this device (files you sent and pinned ones
+ * stay); returns the bytes freed.
+ */
+async removeFiles(attachmentIds: string[]) : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_files", { attachmentIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Downloads a video link (an .mp4 or the like) to send as a file, so
+ * friends watch it without contacting the site. Returns its path, or
+ * nothing when the link isn't a video file. Old downloads are cleared.
+ */
+async downloadLinkVideo(url: string) : Promise<Result<string | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_link_video", { url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Removes selfchat from this device: tells your other devices this one is
+ * leaving (waiting up to 10 seconds for that to go), then deletes the
+ * account's data, files, built-in mailbox and key-store entries here, and
+ * restarts at the start screen. Your other devices and recovery words keep
+ * the account.
+ */
+async removeFromThisDevice() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_from_this_device") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How GIF search works right now: through your mailbox server, a
+ * friend's, directly, or not yet.
+ */
+async gifStatus() : Promise<Result<GifStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lets the friends one of your mailboxes holds mail for search GIFs
+ * through it, or stops it.
+ */
+async shareMailboxGifs(id: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("share_mailbox_gifs", { id, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * GIFs matching `query`, or trending ones when it's empty.
+ */
+async gifSearch(query: string, page: number) : Promise<Result<GifPage, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_search", { query, page }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A GIF from the last searches as a data URL: the small preview, or the
+ * whole GIF to send.
+ */
+async gifData(id: string, preview: boolean) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_data", { id, preview }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How old received files are cleaned up on this device.
+ */
+async fileCleanup() : Promise<Result<FileCleanup, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("file_cleanup") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Makes new recovery words and moves your account to them. Returns the
+ * new words, to save.
+ */
+async replaceRecoveryWords() : Promise<Result<string[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("replace_recovery_words") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Who holds a share of your recovery words.
+ */
+async friendRecovery() : Promise<Result<FriendRecovery, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("friend_recovery") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Gives each friend a share of your recovery words; any `needed` of them
+ * can help you back in.
+ */
+async setFriendRecovery(friends: string[], needed: number) : Promise<Result<FriendRecovery, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_friend_recovery", { friends, needed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Asks every friend holding a share to delete it.
+ */
+async turnOffFriendRecovery() : Promise<Result<FriendRecovery, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("turn_off_friend_recovery") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Friends whose share you hold.
+ */
+async heldShares() : Promise<Result<RecoveryFriend[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("held_shares") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Reads a friend's help link: the code to compare, and whose share you hold.
+ */
+async checkHelpLink(link: string) : Promise<Result<HelpCheck, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_help_link", { link }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sends the share you hold for `account` to the new device behind `link`.
+ */
+async helpFriend(link: string, account: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("help_friend", { link, account }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a new device: starts asking friends for help, or shows how it's going.
+ */
+async startHelp() : Promise<Result<HelpStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_help") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How asking friends for help is going, if it started.
+ */
+async helpStatus() : Promise<HelpStatus | null> {
+    return await TAURI_INVOKE("help_status");
+},
+/**
+ * The recovery words your friends' help rebuilt, once enough helped.
+ * Stops listening for more.
+ */
+async helpWords() : Promise<string[] | null> {
+    return await TAURI_INVOKE("help_words");
+},
+/**
+ * Stops asking friends for help.
+ */
+async stopHelp() : Promise<void> {
+    await TAURI_INVOKE("stop_help");
+},
+/**
+ * Sets the clean-up (0 days for never) and runs it now; returns it after.
+ */
+async setFileCleanup(olderThanDays: number, minBytes: number) : Promise<Result<FileCleanup, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_file_cleanup", { olderThanDays, minBytes }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async backUpNow() : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("back_up_now") };
@@ -893,98 +1258,6 @@ async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
-},
-/**
- * Calls the friend in a direct chat: rings all their devices. Fails when
- * none of them rang (that leaves a missed call in the chat).
- */
-async startCall(chatId: string) : Promise<Result<CallInfo, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("start_call", { chatId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Answers the call ringing this device.
- */
-async answerCall() : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("answer_call") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Declines the call ringing this device.
- */
-async declineCall() : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("decline_call") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Ends the call, stops your call ringing, or declines one ringing you.
- */
-async hangUp() : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("hang_up") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Turns your microphone on or off for the call.
- */
-async setMicrophone(on: boolean) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_microphone", { on }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * The call on this device right now, if any.
- */
-async currentCall() : Promise<CallInfo | null> {
-    return await TAURI_INVOKE("current_call");
-},
-/**
- * The microphones and speakers there are, and which ones calls use.
- */
-async callDevices() : Promise<Result<CallDevices, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("call_devices") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Picks the microphone or speaker calls use (`None` for the system's). A
- * call that's on switches straight away.
- */
-async setCallDevice(kind: CallDeviceKind, id: string | null) : Promise<Result<CallDevices, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_call_device", { kind, id }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * The numbers behind the call that's on, for Call details. Updated once a
- * second; nothing before the call starts.
- */
-async callStats() : Promise<CallStats | null> {
-    return await TAURI_INVOKE("call_stats");
 }
 }
 
@@ -998,6 +1271,27 @@ async callStats() : Promise<CallStats | null> {
 
 /** user-defined types **/
 
+/**
+ * How the app lock is set on this device.
+ */
+export type AppLock = { 
+/**
+ * A PIN is set: selfchat asks for it when it opens.
+ */
+on: boolean; 
+/**
+ * Also lock after this many minutes away; 0 only when selfchat opens.
+ */
+afterMin: number; 
+/**
+ * Offer the computer's own unlock (where it has one) instead of typing the PIN.
+ */
+hello: boolean; 
+/**
+ * Also lock when this device's network changes (another Wi-Fi, a VPN,
+ * another place).
+ */
+onNetworkChange: boolean }
 export type AppState = { profile: Profile | null; settings: Settings }
 /**
  * A file sent with a message.
@@ -1019,171 +1313,6 @@ progress: number;
  * A small preview: a blurred placeholder, or a video's first frame.
  */
 thumb: string | null }
-/**
- * A microphone or speaker the call can use.
- */
-export type CallDevice = { 
-/**
- * Stable for as long as the device is connected.
- */
-id: string; name: string }
-/**
- * Microphone or speaker.
- */
-export type CallDeviceKind = "microphone" | "speaker"
-/**
- * The microphones and speakers there are, and which ones calls use.
- */
-export type CallDevices = { microphones: CallDevice[]; speakers: CallDevice[]; 
-/**
- * The microphone you picked; `None` follows the system's.
- */
-microphone: string | null; 
-/**
- * The speaker you picked; `None` follows the system's.
- */
-speaker: string | null; 
-/**
- * The system's own microphone and speaker right now, by name.
- */
-systemMicrophone: string | null; systemSpeaker: string | null }
-/**
- * The call on this device right now.
- */
-export type CallInfo = { id: string; 
-/**
- * The direct chat it belongs to.
- */
-chatId: string; 
-/**
- * The friend on the other end.
- */
-friendId: string; friendName: string; 
-/**
- * You called them.
- */
-outgoing: boolean; state: CallState; 
-/**
- * When it was answered (ms since the epoch), for the timer.
- */
-answeredAt: number | null; 
-/**
- * Your microphone reaches the call.
- */
-microphone: boolean; 
-/**
- * Devices are connected directly, not through a relay. `None` until known.
- */
-direct: boolean | null; 
-/**
- * Round-trip time, once known.
- */
-rttMs: number | null; 
-/**
- * Something wrong with this device's audio, in plain words.
- */
-problem: string | null }
-/**
- * How a call went, kept with its message in the chat.
- */
-export type CallOutcome = 
-/**
- * Nobody answered, or the caller hung up first.
- */
-"missed" | 
-/**
- * The person called declined.
- */
-"declined" | 
-/**
- * They talked.
- */
-"answered"
-/**
- * A call that ended. The message's author is the person who called.
- */
-export type CallRecord = { outcome: CallOutcome; 
-/**
- * How long they talked, in milliseconds.
- */
-durationMs: number }
-/**
- * Where a call is.
- */
-export type CallState = 
-/**
- * Your call is ringing their devices, or their call is ringing yours.
- */
-"ringing" | 
-/**
- * Answered; the audio is starting.
- */
-"connecting" | 
-/**
- * You're talking.
- */
-"active"
-/**
- * The numbers behind a call, for Call details. Worked out once a second.
- */
-export type CallStats = { 
-/**
- * Connected directly, not through a relay.
- */
-direct: boolean | null; 
-/**
- * The other device's address (direct), or the relay's name.
- */
-remote: string | null; rttMs: number | null; 
-/**
- * Largest packet the path carries, in bytes.
- */
-mtu: number | null; 
-/**
- * How much may be in flight at once, in kilobytes.
- */
-congestionWindowKb: number | null; 
-/**
- * Network packets lost (all of the call's traffic, not just audio).
- */
-networkLost: number; 
-/**
- * Everything the call sends and receives, in kilobits a second.
- */
-sendKbps: number; receiveKbps: number; 
-/**
- * Audio packets sent and received.
- */
-audioSent: number; audioReceived: number; 
-/**
- * Audio packets that never arrived, and that arrived too late to play.
- */
-audioLost: number; audioLate: number; 
-/**
- * Lost and late together, as a share of what was sent to us, 0 to 100.
- */
-lossPercent: number; 
-/**
- * How unevenly packets arrive (RFC 3550 interarrival jitter).
- */
-jitterMs: number; 
-/**
- * Audio waiting in the jitter buffer, and in the speakers' queue.
- */
-bufferMs: number; speakerBufferMs: number; 
-/**
- * Frames Opus filled in for lost or late packets.
- */
-concealed: number; 
-/**
- * Loudness over the last second, in dB below full scale. `None` while
- * your microphone is off.
- */
-microphoneDb: number | null; speakerDb: number | null; 
-/**
- * The codec and its settings, like "Opus 32 kbps, 48 kHz mono, 20 ms".
- */
-codec: string }
 export type ChatKind = "direct" | "group"
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
@@ -1217,6 +1346,11 @@ rights: GroupRights;
  * waiting for you to approve or decline it.
  */
 request: boolean; 
+/**
+ * A group someone who isn't your friend added you to: who that was,
+ * until you accept or decline. Nothing from it shows until you accept.
+ */
+invitedBy: string | null; 
 /**
  * You closed it and nothing new has come since: off the chat list, but
  * it opens again from your friends or the switcher.
@@ -1258,6 +1392,10 @@ about: string | null;
  */
 status: CustomStatus | null; 
 /**
+ * Their profile banner, as on [`Profile::banner`].
+ */
+banner: string | null; 
+/**
  * Compare with the friend in person to check the keys are real.
  */
 safetyCode: string; 
@@ -1272,7 +1410,16 @@ friend: boolean;
 /**
  * You blocked them.
  */
-blocked: boolean }
+blocked: boolean; 
+/**
+ * You ignored them: their messages fold away and don't notify.
+ */
+ignored: boolean; 
+/**
+ * When they replaced their recovery words (ms), if they did: their
+ * identity key and safety code changed then.
+ */
+keyChangedAt: number | null }
 /**
  * Pushed to the UI when something changes, so it can refresh.
  */
@@ -1298,6 +1445,10 @@ export type CoreEvent =
  */
 { kind: "profile" } | 
 /**
+ * One of your messages couldn't be sent.
+ */
+{ kind: "sendFailed"; chatId: string } | 
+/**
  * Someone started or stopped typing in a chat.
  */
 { kind: "typing"; chatId: string } | 
@@ -1306,9 +1457,9 @@ export type CoreEvent =
  */
 { kind: "devices" } | 
 /**
- * The call on this device started, changed or ended.
+ * Friend recovery changed: who holds a share of yours, or whose you hold.
  */
-{ kind: "call" }
+{ kind: "recovery" }
 /**
  * A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
  * friends as selfchat-proto's `dm::CustomStatus`.
@@ -1355,6 +1506,22 @@ export type EmbedInfo = { url: string; title: string | null; description: string
  */
 video: string | null }
 /**
+ * Cleaning up files on this device by itself.
+ */
+export type FileCleanup = { 
+/**
+ * Delete received files older than this many days; 0 never.
+ */
+olderThanDays: number; 
+/**
+ * Only files at least this big (bytes); 0 any size.
+ */
+minBytes: number; 
+/**
+ * When it last ran (ms), and what it freed.
+ */
+lastRun: number; lastFreed: number }
+/**
  * Whose friend code it is: their name, to check, and their link, to add.
  */
 export type FoundFriend = { name: string; link: string; 
@@ -1397,6 +1564,55 @@ short: string;
  */
 full: string }
 /**
+ * Friend recovery, for Settings › Recovery words.
+ */
+export type FriendRecovery = { 
+/**
+ * Friends hold shares of your recovery words.
+ */
+on: boolean; 
+/**
+ * How many of them are needed to help you back in.
+ */
+needed: number; 
+/**
+ * The friends who hold one.
+ */
+friends: RecoveryFriend[]; 
+/**
+ * When you last chose them (ms).
+ */
+chosenAt: number | null }
+/**
+ * A GIF found by GIF search. Sizes in pixels.
+ */
+export type GifInfo = { id: string; 
+/**
+ * What it shows, for screen readers and the file name.
+ */
+title: string; width: number; height: number }
+/**
+ * A page of GIFs from GIF search; ask for page `next` for more.
+ */
+export type GifPage = { gifs: GifInfo[]; next: number | null }
+/**
+ * How GIF search works right now, for the GIF button and Settings.
+ */
+export type GifStatus = { 
+/**
+ * `"own"` (your mailbox server), `"friend"` (a friend's), `"direct"`,
+ * or `"none"`.
+ */
+route: string; 
+/**
+ * The friend whose mailbox server it goes through.
+ */
+friend: string | null; 
+/**
+ * This build can search directly (it has a GIF key).
+ */
+directAvailable: boolean }
+/**
  * What one member of a group may do besides talking.
  */
 export type GroupGrant = { identity: string; addPeople: boolean; removePeople: boolean; 
@@ -1420,6 +1636,42 @@ export type HeldFor = {
  * The friend, or None for your own mail.
  */
 identity: string | null; name: string; messages: number; bytes: number }
+/**
+ * What opening a friend's help link shows.
+ */
+export type HelpCheck = { 
+/**
+ * The code to compare with your friend: their new device shows it too.
+ */
+code: string; 
+/**
+ * Friends whose share you hold: the request is from one of them.
+ */
+people: RecoveryFriend[] }
+/**
+ * What a new device asking for help shows.
+ */
+export type HelpStatus = { 
+/**
+ * The help link to send your friends.
+ */
+link: string; 
+/**
+ * The code your friends compare with you.
+ */
+code: string; 
+/**
+ * How many friends have helped so far.
+ */
+helped: number; 
+/**
+ * How many are needed, once the first has helped.
+ */
+needed: number | null; 
+/**
+ * Enough friends helped: your recovery words are back.
+ */
+done: boolean }
 /**
  * "Hold messages for my friends" and its details. Limits left unset are
  * unlimited.
@@ -1462,7 +1714,12 @@ image: string | null; isImage: boolean;
 /**
  * e.g. `youtube:dQw4w9WgXcQ`.
  */
-video: string | null }
+video: string | null; 
+/**
+ * The link is a video file itself (an .mp4 or the like): the app
+ * downloads it with [`download_video`] and sends it as a file.
+ */
+isVideoFile?: boolean }
 /**
  * One of your mailbox servers.
  */
@@ -1611,11 +1868,7 @@ pinned: boolean;
 /**
  * Deleted for everyone: show "This message was deleted".
  */
-deleted: boolean; 
-/**
- * A call that ended: show it as a call, with `body` as its summary.
- */
-call: CallRecord | null }
+deleted: boolean }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's mailbox server.
@@ -1651,7 +1904,13 @@ outbox: number;
  * This device is on a Tailscale network, so your other devices on it
  * connect directly.
  */
-tailscale?: boolean }
+tailscale?: boolean; 
+/**
+ * Changes when this device's network addresses change (another Wi-Fi,
+ * a VPN, another place), for the app lock. Empty until known. Not the
+ * addresses themselves.
+ */
+networkId?: string }
 export type NewAccount = { profile: Profile; words: string[] }
 /**
  * A file to send: a path on this device, or bytes (pasted pictures).
@@ -1678,6 +1937,45 @@ export type Presence = "online" | "away" | "busy" | "offline" |
  * added); becomes Offline once their devices have been tried.
  */
 "checking"
+/**
+ * Who can reach you without being your friend.
+ */
+export type PrivacySettings = { 
+/**
+ * Who can send you a friend request, by your link, your code or from
+ * a group.
+ */
+friendRequests: RequestsFrom; 
+/**
+ * Someone who isn't your friend can write to you straight away; off,
+ * their first messages wait as a friend request.
+ */
+messagesFromAnyone: boolean; 
+/**
+ * Someone who isn't your friend can invite you to a group (you still
+ * join or decline); off, only friends can.
+ */
+invitesFromAnyone: boolean; 
+/**
+ * People in your groups see your picture, About me and status too;
+ * off, only friends do (others see your name and colour).
+ */
+profileToGroups: boolean; 
+/**
+ * Show the pictures of people who aren't your friends; off, their
+ * initials.
+ */
+picturesFromAnyone: boolean; 
+/**
+ * Show the first message of a friend request in the list; off, only
+ * the name until you open it.
+ */
+requestPreviews: boolean; 
+/**
+ * "Slow down bots": a stranger's first request must carry a proof of
+ * work for you. Off until most apps send one.
+ */
+requireFirstContactWork: boolean }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.
@@ -1690,7 +1988,12 @@ about?: string | null;
 /**
  * Your custom status ("On holiday until Monday"), until it ends.
  */
-status?: CustomStatus | null }
+status?: CustomStatus | null; 
+/**
+ * Your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a
+ * picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
+ */
+banner?: string | null }
 /**
  * One emoji's reactions on a message.
  */
@@ -1704,6 +2007,11 @@ mine: boolean;
  */
 people: string[] }
 /**
+ * A friend in friend recovery: one who holds a share of yours, or one
+ * whose share you hold.
+ */
+export type RecoveryFriend = { identityId: string; name: string; color: string; avatar: string | null }
+/**
  * The message a reply points to, as shown above the reply.
  */
 export type ReplyPreview = { id: string; 
@@ -1715,6 +2023,22 @@ authorId: string | null;
  * The start of its text, or a file's name.
  */
 snippet: string }
+/**
+ * Who can send you a friend request.
+ */
+export type RequestsFrom = 
+/**
+ * Anyone with your link or code, and people in your groups.
+ */
+"everyone" | 
+/**
+ * Only people you're in a group with.
+ */
+"groupMembers" | 
+/**
+ * Nobody: only you can add friends.
+ */
+"nobody"
 /**
  * Options for sending a message.
  */
@@ -1758,6 +2082,28 @@ soundSent: boolean;
  */
 soundVolume: number; 
 /**
+ * Sounds turned off by name, beyond the two switches above (e.g.
+ * `"mention"`, `"callEnded"`). On this device.
+ */
+soundsOff: string[]; 
+/**
+ * Which ringing pattern plays for a call.
+ */
+ringtone: string; 
+/**
+ * Volume for ringing, 0 to 100, apart from the other sounds.
+ */
+ringVolume: number; 
+/**
+ * A call still rings on Do not disturb.
+ */
+ringOnDnd: boolean; 
+/**
+ * Search GIFs directly when no mailbox server offers them (the GIF
+ * service then sees this device's address). On this device.
+ */
+gifsDirect: boolean; 
+/**
  * Back up to your mailbox servers every day.
  */
 autoBackup: boolean; 
@@ -1782,7 +2128,12 @@ awayAfterMin: number;
 /**
  * Holding messages for friends on your mailboxes.
  */
-hold: HoldSettings }
+hold: HoldSettings; 
+/**
+ * Who can reach you without being your friend. Follows you to all
+ * your devices.
+ */
+privacy: PrivacySettings }
 /**
  * A file ready to preview and send.
  */

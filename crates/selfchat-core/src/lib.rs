@@ -13,21 +13,31 @@
 pub mod audio;
 pub mod backup;
 mod calls;
+mod cleanup;
 pub mod crypto;
 mod devices;
 mod files;
 mod groups;
+mod invites;
+mod first;
+mod lock;
 pub mod preview;
 mod rich;
 pub mod error;
 mod messaging;
 mod people;
+mod recovery;
+mod keys;
+pub use recovery::{FriendRecovery, HelpCheck, RecoveryFriend};
 mod tidy;
 mod mailboxes;
 mod mailbox_sync;
 pub use mailboxes::{HeldFor, MailboxOfferInfo};
 mod own;
 pub use people::SEND_TIMEOUT_MS;
+pub use lock::AppLock;
+pub use cleanup::FileCleanup;
+pub use invites::{MAX_INVITE_MESSAGES, MAX_PENDING_REQUESTS, MAX_REQUEST_MESSAGES};
 pub mod mls;
 pub mod net;
 pub mod secrets;
@@ -70,10 +80,16 @@ struct DeviceSecrets {
     /// When this device's key was made, for its certificate.
     #[serde(default)]
     device_created: i64,
+    /// The words you replaced, kept for a while so mail sent to the old
+    /// key still opens and the old key's record can say where you moved.
+    #[serde(default)]
+    retired_words: Option<String>,
 }
 
 struct Session {
     words: RecoveryWords,
+    /// The words before you last replaced them (see [`keys`]).
+    retired: Option<RecoveryWords>,
     identity: Identity,
     device: DeviceKey,
     /// This device's certificate, signed by the identity.
@@ -136,6 +152,9 @@ pub struct Core {
     resync_offers: std::sync::atomic::AtomicBool,
     /// Files being fetched now.
     fetching: Mutex<std::collections::HashSet<String>>,
+    /// New recovery words from another of your devices, to switch to once
+    /// the request that brought them is handled.
+    pending_switch: Mutex<Option<(RecoveryWords, selfchat_proto::key_change::KeyChange)>>,
     /// Large files you asked to download.
     wanted: Mutex<std::collections::HashSet<String>>,
 }
@@ -163,7 +182,9 @@ fn color_for(id: &IdentityId) -> String {
     AVATAR_COLORS[id.0[0] as usize % AVATAR_COLORS.len()].to_string()
 }
 
-/// Both sides of a DM compute the same chat id.
+/// Both sides of a DM compute the same chat id. After someone replaces
+/// their recovery words the chat keeps the id it had: find it with
+/// [`Core::direct_chat_with`].
 fn direct_chat_id(a: &str, b: &str) -> String {
     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
     let mut h = blake3::Hasher::new_derive_key("selfchat/direct-chat-id/v1");
@@ -207,6 +228,7 @@ impl Core {
             mailbox_checks: Mutex::new(Vec::new()),
             resync_offers: std::sync::atomic::AtomicBool::new(false),
             fetching: Mutex::new(std::collections::HashSet::new()),
+            pending_switch: Mutex::new(None),
             wanted: Mutex::new(std::collections::HashSet::new()),
         };
         if let Some(raw) = core.secrets.get()? {
@@ -268,6 +290,7 @@ impl Core {
 
     fn unlock(&self, s: &DeviceSecrets) -> Result<Session> {
         let words = RecoveryWords::parse(&s.words)?;
+        let retired = s.retired_words.as_deref().and_then(|w| RecoveryWords::parse(w).ok());
         let device = DeviceKey::from_bytes(&*key32(&s.device_key)?);
         let store = Store::open(&self.data_dir.join(DB_FILE), &*key32(&s.db_key)?)?;
         let identity = words.identity();
@@ -280,6 +303,7 @@ impl Core {
             store,
             mls,
             words,
+            retired,
         })
     }
 
@@ -306,6 +330,7 @@ impl Core {
             device_key: hex::encode(*device.to_bytes()),
             db_key: hex::encode(*db_key),
             device_created,
+            retired_words: None,
         };
         let identity = words.identity();
         let cert = identity.certify(&device, device_created);
@@ -317,6 +342,7 @@ impl Core {
             cert,
             mls,
             words,
+            retired: None,
         };
         self.secrets.set(&serde_json::to_string(&secrets)?)?;
         Ok(session)
@@ -369,6 +395,7 @@ impl Core {
             avatar: None,
             about: None,
             status: None,
+            banner: None,
         };
         session.store.put_profile(&profile)?;
         session.store.put_settings(&Settings::default())?;
@@ -422,6 +449,7 @@ impl Core {
                     avatar: None,
                     about: None,
                     status: None,
+                    banner: None,
                 })?;
                 session.store.put_settings(&Settings::default())?;
             }
@@ -429,6 +457,22 @@ impl Core {
         let profile = session.profile()?;
         *self.lock() = Some(session);
         Ok(profile)
+    }
+
+    /// Your direct chat with `friend`, if there is one: the id both sides
+    /// computed when it started, or (after either of you replaced your
+    /// recovery words) the one it kept.
+    pub(crate) fn direct_chat_with(&self, s: &Session, friend: &str) -> Result<Option<String>> {
+        let derived = direct_chat_id(&s.me(), friend);
+        if s.store.chat_exists(&derived)? {
+            return Ok(Some(derived));
+        }
+        s.store.direct_chat_of(friend)
+    }
+
+    /// Whether `chat_id` is your direct chat with `friend`.
+    pub(crate) fn is_direct_with(&self, s: &Session, chat_id: &str, friend: &str) -> Result<bool> {
+        Ok(s.store.chat_kind(chat_id)?.as_deref() == Some("direct") && s.store.chat_members(chat_id)?.iter().any(|m| m == friend))
     }
 
     pub fn recovery_words(&self) -> Result<Vec<String>> {
@@ -496,6 +540,24 @@ impl Core {
         Ok(profile)
     }
 
+    /// Sets your profile banner (None removes it) and tells every chat.
+    pub fn set_banner(&self, banner: Option<String>) -> Result<Profile> {
+        if let Some(b) = &banner {
+            if selfchat_proto::dm::Banner::parse(b).is_none() {
+                return Err(Error::Protocol("That banner can't be used. Try a smaller picture.".into()));
+            }
+        }
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.banner = banner;
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
     /// Sets your "About me" ("" clears it) and tells every chat.
     pub fn set_about(&self, about: &str) -> Result<Profile> {
         let about = about.trim();
@@ -542,11 +604,14 @@ impl Core {
 
     pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
         self.with(|s| {
-            let before = s.store.settings()?.hold;
+            let before = s.store.settings()?;
             s.store.put_settings(&settings)?;
-            // "Hold messages for my friends" follows you to your other devices.
-            if before != settings.hold {
+            // "Hold messages for my friends" and privacy follow you to your other devices.
+            if before.hold != settings.hold {
                 self.hold_changed(s, &settings.hold)?;
+            }
+            if before.privacy != settings.privacy {
+                self.privacy_changed(s, &settings.privacy)?;
             }
             Ok(settings)
         })
@@ -575,9 +640,12 @@ impl Core {
         let relay = self.relay_url.lock().unwrap_or_else(|p| p.into_inner()).clone();
         self.with(|s| {
             let id = s.identity.id();
+            // Every link carries the current invite token ("Reset my link"
+            // changes it).
+            let token = Self::my_invite_token(s)?;
             Ok(FriendLinks {
-                short: friend_link::encode_short(&id),
-                full: friend_link::encode_hinted(&id, &s.device.public(), relay.as_deref()),
+                short: friend_link::with_invite(&friend_link::encode_short(&id), &token),
+                full: friend_link::with_invite(&friend_link::encode_hinted(&id, &s.device.public(), relay.as_deref()), &token),
             })
         })
     }
@@ -606,6 +674,7 @@ impl Core {
             if them == me {
                 return Err(Error::OwnFriendLink);
             }
+            Self::remember_invite(s, &them, link.invite.as_deref())?;
             let now = now_ms();
             // Short links have no name: it arrives, authenticated, when the
             // chat is set up.
@@ -638,6 +707,7 @@ impl Core {
                 st.set_contact_hidden(&them, false)?;
                 st.ensure_chat(&chat_id, ChatKind::Direct, &[&me, &them], now)
             })?;
+            self.accept_invites_from(s, &them)?;
             self.summary(s, &chat_id)
         })?;
         self.emit(CoreEvent::Chats);
@@ -669,7 +739,12 @@ impl Core {
     pub(crate) fn mark_checked(&self, identities: impl IntoIterator<Item = String>) {
         let changed = {
             let mut c = self.checked.lock().unwrap_or_else(|p| p.into_inner());
-            identities.into_iter().fold(false, |acc, i| c.insert(i) || acc)
+            // Every one goes in; any new one is a change.
+            let mut changed = false;
+            for i in identities {
+                changed |= c.insert(i);
+            }
+            changed
         };
         if changed {
             self.emit(CoreEvent::Chats);
@@ -718,6 +793,14 @@ impl Core {
             names.sort();
             Ok(names)
         })
+    }
+
+    /// A friend moved to a new key: their status goes with them.
+    pub(crate) fn move_presence(&self, old: &str, new: &str) {
+        let mut map = self.presence.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(v) = map.remove(old) {
+            map.insert(new.to_owned(), v);
+        }
     }
 
     pub(crate) fn set_presence(&self, identity: &str, presence: Presence, ttl_secs: u32) {
@@ -787,7 +870,12 @@ impl Core {
                 .contacts()?
                 .into_iter()
                 .filter(|c| !hidden.contains(&c.identity_id))
-                .map(|c| Ok(self.with_presence(to_contact(&me, c))))
+                .map(|c| {
+                    let mut c = self.with_presence(to_contact(&me, c));
+                    c.banner = s.store.banner(&c.identity_id)?;
+                    c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
+                    Ok(c)
+                })
                 .collect()
         })
     }
@@ -832,7 +920,8 @@ impl Core {
             title,
             members,
             last_message: s.store.last_message(&chat.id)?.map(|m| m.into_message(&me)),
-            unread: s.store.unread_count(&chat.id, &me)?,
+            // Requests and invites never count as unread.
+            unread: if self.is_quiet(s, &chat.id)? { 0 } else { s.store.unread_count(&chat.id, &me)? },
             read_up_to: chat.read_up_to,
             ready,
             left: s.store.chat_left_at(&chat.id)?.is_some(),
@@ -840,17 +929,23 @@ impl Core {
             grants: s.store.chat_grants(&chat.id)?.into_iter().map(Into::into).collect(),
             rights: groups::rights(s, &chat.id, &me)?,
             request: kind == ChatKind::Direct && self.is_request(s, &chat.id)?,
+            invited_by: if kind == ChatKind::Group { s.store.chat_invite(&chat.id)? } else { None },
             closed: s.store.chat_closed(&chat.id)?,
             muted_until: s.store.chat_muted_until(&chat.id)?.filter(|t| *t > now_ms()),
         })
     }
 
-    /// Your chats, without requests you declined.
+    /// Your chats, without requests and group invites you declined.
     pub fn chats(&self) -> Result<Vec<ChatSummary>> {
         self.with(|s| {
             let mut out = Vec::new();
             for c in s.store.chats()? {
-                if c.kind != "group" && self.declined_in_direct(s, &c.id)? {
+                let declined = if c.kind == "group" {
+                    s.store.invite_declined(&c.id)?
+                } else {
+                    self.declined_in_direct(s, &c.id)?
+                };
+                if declined {
                     continue;
                 }
                 out.push(self.summary(s, &c.id)?);
@@ -1065,13 +1160,16 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         safety_code: them.map(|t| safety_code(me, &t)).unwrap_or_default(),
         friend: true,
         blocked: false,
+        ignored: false,
         identity_id: c.identity_id,
         name: c.name,
         color: c.color,
         avatar: c.avatar,
         about: c.about,
         status: c.status.filter(status_live),
+        banner: None,
         added_at: c.added_at,
+        key_changed_at: None,
     }
 }
 
@@ -1136,7 +1234,7 @@ mod tests {
 
         assert!(matches!(a.add_friend(&a.friend_link().unwrap().short), Err(Error::OwnFriendLink)));
         let links = b.friend_link().unwrap();
-        assert!(links.short.len() < 60, "short link is short: {}", links.short);
+        assert!(links.short.len() < 90, "short link is short, with its invite token: {}", links.short);
         let chat_a = a.add_friend(&links.short).unwrap();
         let chat_b = b.add_friend(&a.friend_link().unwrap().full).unwrap();
         assert_eq!(chat_a.id, chat_b.id, "both sides agree on the DM id");

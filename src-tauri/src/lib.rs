@@ -4,6 +4,7 @@
 mod audio;
 mod commands;
 mod files;
+mod hello;
 mod mailbox;
 mod power;
 mod tray;
@@ -23,6 +24,10 @@ pub struct NetState(pub Mutex<Option<Arc<Net>>>);
 #[derive(Default)]
 pub struct LinkSession(pub Mutex<Option<DeviceCodeListener>>);
 
+/// On a new device: waiting for friends to help you back in.
+#[derive(Default)]
+pub struct HelpState(pub Mutex<Option<Arc<selfchat_core::net::HelpSession>>>);
+
 /// Builds the command list. Also used by `export_bindings` to write the
 /// TypeScript types the UI imports.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
@@ -38,6 +43,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update_profile,
             update_settings,
             friend_link,
+            reset_friend_link,
             add_friend,
             list_contacts,
             list_chats,
@@ -86,6 +92,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_mailbox,
             set_typing,
             set_avatar,
+            show_after_update,
+            app_lock,
+            set_app_lock_pin,
+            set_app_lock_options,
+            check_app_lock_pin,
+            system_unlock,
+            system_unlock_verify,
+            set_banner,
             set_about,
             set_custom_status,
             edit_message,
@@ -98,6 +112,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             resend_message,
             approve_request,
             decline_request,
+            decline_all_requests,
+            ignore_person,
+            ignored_people,
+            accept_invite,
+            decline_invite,
             friend_code,
             find_friend_code,
             use_friend_code,
@@ -116,6 +135,26 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stage_files,
             storage_info,
             clear_received_files,
+            remove_files,
+            download_link_video,
+            remove_from_this_device,
+            gif_status,
+            share_mailbox_gifs,
+            gif_search,
+            gif_data,
+            file_cleanup,
+            replace_recovery_words,
+            friend_recovery,
+            set_friend_recovery,
+            turn_off_friend_recovery,
+            held_shares,
+            check_help_link,
+            help_friend,
+            start_help,
+            help_status,
+            help_words,
+            stop_help,
+            set_file_cleanup,
             back_up_now,
             last_mailbox_backup,
             restore_from_mailbox,
@@ -150,6 +189,7 @@ pub async fn ensure_network(app: &AppHandle) {
     if !core.has_account() {
         return;
     }
+    schedule_file_cleanup(core.clone());
     {
         let state = app.state::<NetState>();
         let mut net = state.0.lock().await;
@@ -169,6 +209,23 @@ pub async fn ensure_network(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move { mailbox::sync(&app).await });
+}
+
+/// Cleans up old files once a day, when Settings › Storage says to. Started
+/// once, with networking.
+fn schedule_file_cleanup(core: Arc<Core>) {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || loop {
+        match core.clean_up_files(false) {
+            Ok(freed) if freed > 0 => tracing::info!(freed, "cleaned up old files"),
+            Err(e) => tracing::warn!(error = %e, "couldn't clean up old files"),
+            _ => {}
+        }
+        std::thread::sleep(std::time::Duration::from_secs(60 * 60));
+    });
 }
 
 /// The main window, from tauri.conf.json. Debug builds started by the UI
@@ -224,6 +281,8 @@ pub fn run() {
     // Dev builds skip this so test profiles can run side by side.
     #[cfg(not(debug_assertions))]
     let app = app.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    #[cfg(debug_assertions)]
+    use tauri_plugin_single_instance as _;
     app.plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::AUTOSTART_ARG]),
@@ -249,6 +308,7 @@ pub fn run() {
         })
         .manage(NetState::default())
         .manage(LinkSession::default())
+        .manage(HelpState::default())
         .manage(files::Staged::default())
         .on_window_event(tray::on_window_event)
         .setup(move |app| {

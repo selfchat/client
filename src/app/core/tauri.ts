@@ -26,6 +26,7 @@ export const tauriApi: CoreApi = {
   updateProfile: (name, color) => un(commands.updateProfile(name, color)),
   updateSettings: (s) => un(commands.updateSettings(s)),
   friendLink: () => un(commands.friendLink()),
+  resetFriendLink: () => un(commands.resetFriendLink()),
   addFriend: (link) => un(commands.addFriend(link)),
   listContacts: () => un(commands.listContacts()),
   listChats: () => un(commands.listChats()),
@@ -41,6 +42,7 @@ export const tauriApi: CoreApi = {
   },
   forwardMessage: (id, to) => un(commands.forwardMessage(id, to)),
   linkPreview: (url) => un(commands.linkPreview(url)),
+  downloadLinkVideo: (url) => un(commands.downloadLinkVideo(url)),
   setEmbed: async (id, embed) => {
     await un(commands.setEmbed(id, embed));
   },
@@ -64,10 +66,29 @@ export const tauriApi: CoreApi = {
   },
   lastMailboxBackup: () => un(commands.lastMailboxBackup()),
   restoreFromMailbox: (words) => un(commands.restoreFromMailbox(words)),
+  replaceRecoveryWords: () => un(commands.replaceRecoveryWords()),
+  friendRecovery: () => un(commands.friendRecovery()),
+  setFriendRecovery: (friends, needed) => un(commands.setFriendRecovery(friends, needed)),
+  turnOffFriendRecovery: () => un(commands.turnOffFriendRecovery()),
+  heldShares: () => un(commands.heldShares()),
+  checkHelpLink: (link) => un(commands.checkHelpLink(link)),
+  helpFriend: (link, account) => un(commands.helpFriend(link, account)).then(() => {}),
+  startHelp: () => un(commands.startHelp()),
+  helpStatus: () => commands.helpStatus(),
+  helpWords: () => commands.helpWords(),
+  stopHelp: () => commands.stopHelp(),
   localFileUrl: (token) =>
     /Windows/i.test(navigator.userAgent) ? `http://localfile.localhost/${token}` : `localfile://localhost/${token}`,
   storageInfo: () => un(commands.storageInfo()),
   clearReceivedFiles: () => un(commands.clearReceivedFiles()),
+  removeFiles: (ids) => un(commands.removeFiles(ids)),
+  fileCleanup: () => un(commands.fileCleanup()),
+  setFileCleanup: (days, min) => un(commands.setFileCleanup(days, min)),
+  removeFromThisDevice: () => un(commands.removeFromThisDevice()).then(() => {}),
+  gifStatus: () => un(commands.gifStatus()),
+  shareMailboxGifs: (id, on) => un(commands.shareMailboxGifs(id, on)).then(() => {}),
+  gifSearch: (query, page) => un(commands.gifSearch(query, page)),
+  gifData: (id, preview) => un(commands.gifData(id, preview)),
   async pickFiles() {
     const picked = await open({ title: "Send files", multiple: true, directory: false });
     if (!picked) return [];
@@ -93,6 +114,10 @@ export const tauriApi: CoreApi = {
     await un(commands.unblock(identity));
   },
   blockedPeople: () => un(commands.blockedPeople()),
+  ignorePerson: async (identity, on) => {
+    await un(commands.ignorePerson(identity, on));
+  },
+  ignoredPeople: () => un(commands.ignoredPeople()),
   approveRequest: (identity) => un(commands.approveRequest(identity)),
   friendCode: (fresh) => un(commands.friendCode(fresh)),
   startAtLogin: () => un(commands.startAtLogin()),
@@ -103,6 +128,13 @@ export const tauriApi: CoreApi = {
   },
   declineRequest: async (identity) => {
     await un(commands.declineRequest(identity));
+  },
+  declineAllRequests: async () => {
+    await un(commands.declineAllRequests());
+  },
+  acceptInvite: (chatId) => un(commands.acceptInvite(chatId)),
+  declineInvite: async (chatId, block) => {
+    await un(commands.declineInvite(chatId, block));
   },
   resendMessage: async (id) => {
     await un(commands.resendMessage(id));
@@ -185,6 +217,13 @@ export const tauriApi: CoreApi = {
   removeDevice: (id) => un(commands.removeDevice(id)),
   setMailbox: (on) => un(commands.setMailbox(on)),
   setAvatar: (avatar) => un(commands.setAvatar(avatar)),
+  appLock: () => un(commands.appLock()),
+  setAppLockPin: (pin) => un(commands.setAppLockPin(pin)),
+  setAppLockOptions: (afterMin, hello, onNetworkChange) => un(commands.setAppLockOptions(afterMin, hello, onNetworkChange)),
+  checkAppLockPin: (pin) => un(commands.checkAppLockPin(pin)),
+  systemUnlock: () => commands.systemUnlock(),
+  systemUnlockVerify: () => commands.systemUnlockVerify(),
+  setBanner: (banner) => un(commands.setBanner(banner)),
   setAbout: (about) => un(commands.setAbout(about)),
   setCustomStatus: (status) => un(commands.setCustomStatus(status)),
   setTyping: async (chatId, typing) => {

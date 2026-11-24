@@ -1,39 +1,46 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { MessageCircle, Plus, Search } from "lucide-react";
-import { Kbd, LogoMark, SpaceTab } from "@selfchat/ui";
+import { Kbd, LogoMark, CommunityTab } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useChats } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { WindowControls } from "./window-frame";
 import { UpdatePill } from "./update-pill";
 
-/** Spaces are tabs here. Direct messages is always the first tab. */
+/** Communities are tabs here. Direct messages is always the first tab. */
 export function Titlebar() {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const open = useUi((s) => s.open);
-  const unread = (useChats().data ?? []).some((c) => c.unread > 0);
+  const chats = useChats().data ?? [];
+  const unread = chats.some((c) => c.unread > 0);
+  const lastChatId = useUi((s) => s.lastChatId);
+  // From Settings, back to the chat you had open; in Direct messages, to Friends.
+  const openDirect = () => {
+    const last = !path.startsWith("/direct") && chats.find((c) => c.id === lastChatId && !c.closed);
+    void (last ? navigate({ to: "/direct/$chatId", params: { chatId: last.id } }) : navigate({ to: "/direct" }));
+  };
   const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
 
   return (
     <header data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-1 px-2">
       <div data-tauri-drag-region className="flex items-center pr-2 pl-1.5">
-        <LogoMark className="size-5" />
+        <LogoMark className="size-5" small />
       </div>
-      <nav className="flex items-center gap-1" aria-label="Spaces">
-        <SpaceTab
+      <nav className="flex items-center gap-1" aria-label="Communities">
+        <CommunityTab
           label="Direct messages"
           icon={<MessageCircle className="size-4" />}
           active={path.startsWith("/direct")}
           unread={unread}
-          onClick={() => navigate({ to: "/direct" })}
+          onClick={openDirect}
         />
         <button
           type="button"
-          aria-label="Create or join a space"
-          data-tooltip="Create or join a space"
+          aria-label="Create or join a community"
+          data-tooltip="Create or join a community"
           data-tooltip-side="bottom"
-          onClick={() => open("createSpace")}
+          onClick={() => open("createCommunity")}
           className="flex size-8 items-center justify-center rounded-[10px] text-faint hover:bg-hover hover:text-fg"
         >
           <Plus className="size-4" />
