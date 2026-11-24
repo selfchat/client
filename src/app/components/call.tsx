@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, MessageSquare, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -198,18 +198,7 @@ function CallPanel({ call }: { call: CallInfo }) {
                 )}
                 <CallPerson name={call.friendName} color={friendColor} src={friendSrc} speaking={!!levels?.them} label={call.friendName} />
               </div>
-              <div className="flex items-center gap-2">
-                <CallControls call={call} big />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Open the chat"
-                  data-tooltip="Open the chat"
-                  onClick={() => void navigate({ to: "/direct/$chatId", params: { chatId: call.chatId } })}
-                >
-                  <MessageSquare />
-                </Button>
-              </div>
+              <CallControls call={call} big />
             </div>
           </motion.div>
         )}
