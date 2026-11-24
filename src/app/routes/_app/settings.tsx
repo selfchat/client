@@ -901,8 +901,10 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
                   Get a free key from KLIPY at <span className="font-medium text-fg">partner.klipy.com</span>.
                 </li>
                 <li>
-                  On the server, add it as <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_KLIPY_KEY</code>{" "}
-                  (in its settings file or environment), then restart it.
+                  On the server, add the line{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_KLIPY_KEY=your-key</code> to{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">/etc/selfchat/selfchat.env</code> (on a NAS
+                  or with Docker, add it to the container's settings), then restart the server.
                 </li>
                 <li>That's it: GIFs turn on by themselves within a few minutes.</li>
               </ol>
