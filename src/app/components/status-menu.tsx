@@ -40,6 +40,14 @@ export function StatusIcon({ status, className }: { status: UserStatus | Presenc
   return <span className={cn(base, "border-2 border-faint")} />;
 }
 
+/** Your status as the avatar's dot shows it. */
+const AVATAR_STATUS: Record<UserStatus, "online" | "away" | "busy" | "offline"> = {
+  online: "online",
+  away: "away",
+  doNotDisturb: "busy",
+  invisible: "offline",
+};
+
 /** Your status right now, allowing for an end time and being idle. */
 export function useMyStatus(): { status: UserStatus; shown: UserStatus; until: number | null } {
   const settings = useAppState().data?.settings;
@@ -217,12 +225,14 @@ export function MeCard() {
         }}
         className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-hover"
       >
-        <span className="relative">
-          <Avatar name={state.profile.name} color={state.profile.color} src={state.profile.avatar} size="sm" />
-          <span className="absolute -right-1 -bottom-1 rounded-full bg-pane p-[2px]">
-            <StatusIcon status={net?.online === false ? "invisible" : shown} className="size-2.5" />
-          </span>
-        </span>
+        {/* The same status dot as everyone else's avatar. */}
+        <Avatar
+          name={state.profile.name}
+          color={state.profile.color}
+          src={state.profile.avatar}
+          size="sm"
+          status={net?.online === false ? "offline" : AVATAR_STATUS[shown]}
+        />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{state.profile.name}</span>
           <span className="block truncate text-[11.5px] text-faint">{net?.online && custom ? custom : line}</span>
