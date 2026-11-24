@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, HeadphoneOff, Headphones, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
+import { Check, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -192,8 +192,8 @@ export function SignalBars({ quality, className }: { quality: CallQuality | null
 /**
  * The call's controls, in the corner over your own card: the connection
  * (bars; hover for the latency, click for Call details), who you're with,
- * your microphone, the call's sound, the call settings (microphone and speaker),
- * and hanging up. Mount where
+ * your microphone (with an arrow to pick it and the speaker), the call's
+ * sound, and hanging up. Mount where
  * the card is; it shows only during a call.
  */
 export function CallDock() {
@@ -222,13 +222,14 @@ export function CallDock() {
               <DockLine call={call} />
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
+              <span className="flex">
               <Button
                 variant="ghost"
                 size="icon-sm"
                 aria-pressed={!call.microphone}
                 aria-label={call.microphone ? "Mute microphone" : "Unmute microphone"}
                 data-tooltip={call.microphone ? "Mute microphone" : "Unmute microphone"}
-                className={cn(!call.microphone && "bg-danger/15 text-danger hover:bg-danger/25")}
+                className={cn("rounded-r-none", !call.microphone && "bg-danger/15 text-danger hover:bg-danger/25")}
                 onClick={() => void attempt(() => api.setMicrophone(!call.microphone))}
               >
                 <AnimatePresence mode="wait" initial={false}>
@@ -237,6 +238,8 @@ export function CallDock() {
                   </motion.span>
                 </AnimatePresence>
               </Button>
+              <DeviceMenu above />
+              </span>
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -252,7 +255,6 @@ export function CallDock() {
                   </motion.span>
                 </AnimatePresence>
               </Button>
-              <DeviceMenu above />
               <Button size="icon-sm" variant="danger" className="ml-1" aria-label="Hang up" data-tooltip="Hang up" onClick={() => void attempt(() => api.hangUp())}>
                 <PhoneOff className="size-4" />
               </Button>
@@ -418,14 +420,15 @@ function DeviceMenu({ above = false }: { above?: boolean }) {
         ref={ref}
         variant="ghost"
         size="icon-sm"
-        aria-label="Call settings"
+        aria-label="Microphone and speaker"
         aria-expanded={open}
         aria-haspopup="menu"
-        data-tooltip="Call settings"
+        data-tooltip="Microphone and speaker"
         data-tooltip-side={above ? undefined : "bottom"}
+        className="w-4 rounded-l-none text-muted"
         onClick={toggle}
       >
-        <Settings />
+        <ChevronUp className={cn("size-3.5!", !above && "rotate-180")} />
       </Button>
       {createPortal(
         <AnimatePresence>
@@ -434,7 +437,7 @@ function DeviceMenu({ above = false }: { above?: boolean }) {
               {...(above ? popUp : popDown)}
               ref={menuRef}
               role="menu"
-              aria-label="Call settings"
+              aria-label="Microphone and speaker"
               style={{ position: "fixed", ...pos, transformOrigin: above ? "bottom left" : "top right" }}
               className="z-50 w-[300px] rounded-xl border border-line bg-pane p-1.5 shadow-pane"
             >
