@@ -279,6 +279,11 @@ export function useNetworkStatus() {
   return useQuery({ queryKey: ["network"], queryFn: () => api.networkStatus(), refetchInterval: 30_000 });
 }
 
+/** How messages reach the others in a chat: directly or through a relay. Checked every few seconds. */
+export function useChatPath(chatId: string) {
+  return useQuery({ queryKey: ["chat-path", chatId], queryFn: () => api.chatPath(chatId), refetchInterval: 5_000 });
+}
+
 /**
  * Listens for changes pushed by the core and refreshes exactly what changed,
  * so new messages and status changes show the moment they happen.

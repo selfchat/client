@@ -1157,6 +1157,17 @@ pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
     Ok(())
 }
 
+/// How messages reach the others in a chat right now: directly or through
+/// a relay. Nothing when no connection to them is open.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_path(app: AppHandle, chat_id: String) -> R<Option<selfchat_core::ChatPath>> {
+    match app.state::<NetState>().0.lock().await.as_ref() {
+        Some(n) => Ok(n.chat_path(&chat_id)?),
+        None => Ok(None),
+    }
+}
+
 /// The call on this device right now, if any.
 #[tauri::command]
 #[specta::specta]

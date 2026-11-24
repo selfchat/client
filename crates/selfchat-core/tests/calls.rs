@@ -10,7 +10,7 @@ use iroh::address_lookup::MemoryLookup;
 use selfchat_core::audio::{rms, AudioDevice, AudioPorts, Speaker, FRAME_10MS};
 use selfchat_core::net::{DeviceCodeBoard, DeviceCodeListener, Net, NetConfig};
 use selfchat_core::secrets::MemorySecrets;
-use selfchat_core::{CallOutcome, CallState, Core};
+use selfchat_core::{CallOutcome, CallState, Core, MessageStatus};
 
 /// A microphone that hums a tone that comes and goes, like speech, and
 /// speakers that record what they play. Both run in real time.
@@ -345,4 +345,35 @@ async fn only_friends_ring() {
     assert!(alice.net().start_call(&chat).await.is_err());
     assert!(bob.state().is_none());
     assert!(bob.net().start_call(&chat).await.is_err());
+}
+
+/// Not about calls, but it needs this file's second-device setup: a message
+/// is delivered once the friend has it, even while one of their devices is
+/// off. That device catches up later without holding the message at
+/// "waiting" (and "Waiting for Bob to come online") meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delivered_while_another_device_is_off() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+
+    // Bob adds his laptop, which then goes off.
+    let mut laptop = Device::blank();
+    let listener = DeviceCodeListener::start(laptop.core.clone(), cfg(&lookup, &board)).await.unwrap();
+    lookup.set_endpoint_info(listener.addr());
+    bob.net().add_device(&listener.code).await.unwrap();
+    listener.finished().await;
+    listener.stop().await;
+    laptop.go_online(&lookup, &board).await;
+    eventually("the laptop joins the chat", || laptop.core.chats().unwrap().iter().any(|c| c.id == chat && c.ready)).await;
+    alice.core.send_message(&chat, "both of you?").unwrap();
+    eventually("the laptop gets it", || laptop.core.messages(&chat, None, 10).unwrap_or_default().iter().any(|m| m.body == "both of you?")).await;
+    laptop.net.take().unwrap().shutdown().await;
+
+    let sent = alice.core.send_message(&chat, "just you now").unwrap();
+    eventually("Bob gets it", || bob.core.messages(&chat, None, 10).unwrap_or_default().iter().any(|m| m.body == "just you now")).await;
+    eventually("Alice sees it delivered, not waiting for the laptop", || {
+        alice.core.messages(&chat, None, 10).unwrap_or_default().iter().any(|m| m.id == sent.id && m.status == MessageStatus::Delivered)
+    })
+    .await;
 }
