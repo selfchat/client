@@ -32,7 +32,9 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # The machine CI's Linux jobs use (the CI_RUNNER repository variable),
+    # so releases don't depend on GitHub-hosted minutes.
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     # The release commit itself (pushed with GITHUB_TOKEN) doesn't start
     # workflows, but skip it anyway if it ever does.
     if: ${{ !startsWith(github.event.head_commit.message, 'Release v') }}
@@ -40,6 +42,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+
+      # A self-hosted runner may not have these; GitHub's machines do.
+      - name: Tools
+        run: |
+          set -euo pipefail
+          missing=""
+          command -v jq >/dev/null || missing="$missing jq"
+          command -v gh >/dev/null || missing="$missing gh"
+          if [ -n "$missing" ]; then
+            sudo -E apt-get update && sudo -E apt-get install -y $missing
+          fi
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: https://npm.pkg.github.com
+          scope: "@selfchat"
 
       - name: Find the pull request
         id: pr
@@ -147,13 +166,6 @@ jobs:
           git push origin "v$v"
           echo "Building v$v: https://github.com/selfchat/client-releases/actions"
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        if: steps.pr.outputs.skip != 'true'
-        with:
-          node-version: 22
-          registry-url: https://npm.pkg.github.com
-          scope: "@selfchat"
-
       - name: Publish @selfchat/ui
         if: steps.pr.outputs.skip != 'true'
         working-directory: packages/ui
@@ -161,3 +173,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # set-version.mjs already gave it the release's version.
         run: npm publish
+
+      # The runner may be a machine of ours: don't leave the deploy key on it.
+      - name: Clean up
+        if: always()
+        run: rm -f ~/.ssh/releases
