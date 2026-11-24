@@ -98,7 +98,7 @@ jobs:
           NEEDRESTART_MODE: l
         run: |
           if ! pkg-config --exists dbus-1 openssl 2>/dev/null || ! command -v cmake >/dev/null; then
-            sudo -E apt-get update && sudo -E apt-get install -y libdbus-1-dev libssl-dev pkg-config cmake
+            sudo -E apt-get update && sudo -E apt-get install -y libdbus-1-dev libssl-dev libasound2-dev pkg-config cmake
           fi
       # Includes two and three devices messaging over real iroh connections
       # on localhost, with MLS end to end.
