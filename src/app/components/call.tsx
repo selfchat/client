@@ -203,26 +203,24 @@ export function CallDock() {
     <AnimatePresence initial={false}>
       {show && call && (
         <motion.div key="dock" {...collapse} className="overflow-hidden border-t border-line">
-          <div className="flex flex-col gap-2 px-3 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setDetails(true)}
-                disabled={call.state !== "active"}
-                aria-label={`Call details. ${signalText(call)}`}
-                data-tooltip={signalText(call)}
-                className="flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-hover disabled:hover:bg-transparent"
-              >
-                <SignalBars quality={call.quality} />
-              </button>
-              <div className="min-w-0 flex-1">
-                <p className={cn("truncate text-[12.5px] font-medium", call.state === "active" ? "text-success" : "text-fg")}>
-                  {call.state === "active" ? "In a call" : call.state === "connecting" ? "Connecting…" : "Calling…"}
-                </p>
-                <p className="truncate text-[11.5px] text-muted">{call.friendName}</p>
-              </div>
+          <div className="flex items-center gap-2.5 px-3 py-2.5">
+            <button
+              type="button"
+              onClick={() => setDetails(true)}
+              disabled={call.state !== "active"}
+              aria-label={`Call details. ${signalText(call)}`}
+              data-tooltip={signalText(call)}
+              className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-hover disabled:hover:bg-transparent"
+            >
+              <SignalBars quality={call.quality} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className={cn("truncate text-[12.5px] leading-tight font-medium", call.state === "active" ? "text-success" : "text-fg")}>
+                {call.state === "active" ? "In a call" : call.state === "connecting" ? "Connecting…" : "Calling…"}
+              </p>
+              <DockLine call={call} />
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5">
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -239,8 +237,7 @@ export function CallDock() {
                 </AnimatePresence>
               </Button>
               <DeviceMenu above />
-              <span className="flex-1" />
-              <Button size="sm" variant="danger" aria-label="Hang up" data-tooltip="Hang up" onClick={() => void attempt(() => api.hangUp())}>
+              <Button size="icon-sm" variant="danger" className="ml-1" aria-label="Hang up" data-tooltip="Hang up" onClick={() => void attempt(() => api.hangUp())}>
                 <PhoneOff className="size-4" />
               </Button>
             </div>
@@ -249,6 +246,22 @@ export function CallDock() {
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+/** Who you're with, and the timer once the call is live: "Bob · 3:07". */
+function DockLine({ call }: { call: CallInfo }) {
+  const now = useNow(call.state === "active");
+  return (
+    <p className="flex min-w-0 items-center gap-1 text-[11.5px] leading-tight text-muted">
+      <span className="truncate">{call.friendName}</span>
+      {call.state === "active" && call.answeredAt != null && (
+        <>
+          <span aria-hidden>·</span>
+          <span className="shrink-0 tabular-nums">{callClock(now - call.answeredAt)}</span>
+        </>
+      )}
+    </p>
   );
 }
 
