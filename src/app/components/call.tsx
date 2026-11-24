@@ -7,12 +7,12 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, MessageSquare, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import { Avatar, Button, Dialog, Spinner, arrive, cn, collapse, fade, popDown, popUp } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Spinner, arrive, cn, collapse, fade, pop, popDown, popUp } from "@selfchat/ui";
 import {
   api,
   errorMessage,
@@ -100,15 +100,24 @@ export function CallBar() {
   );
 }
 
-/** Who's talking, checked a few times a second while the call is live. */
+/** Who's talking, and your microphone's level, a few times a second while the call is live. */
 function useCallLevels(live: boolean) {
   return useQuery({ queryKey: ["call-levels"], queryFn: () => api.callLevels(), enabled: live, refetchInterval: live ? 150 : false }).data;
 }
 
+/** Whether the strip at the top is open to the big call view. Kept for the call. */
+const useCallOpen = create<{ open: boolean; toggle: () => void; close: () => void }>((set) => ({
+  open: false,
+  toggle: () => set((s) => ({ open: !s.open })),
+  close: () => set({ open: false }),
+}));
+
 /**
  * The strip across the top while a call rings or runs: both of you, with a
- * green ring around whoever's talking. Answering and declining happen here;
- * the call's controls live in the corner (`CallDock`).
+ * green ring around whoever's talking. Answering and declining happen here.
+ * Clicking it opens the big call view: both pictures large, with the
+ * call's controls centred under them. The controls also live in the corner
+ * (`CallDock`).
  */
 function CallPanel({ call }: { call: CallInfo }) {
   const navigate = useNavigate();
@@ -117,41 +126,144 @@ function CallPanel({ call }: { call: CallInfo }) {
   const ringingMe = !call.outgoing && call.state === "ringing";
   const live = call.state === "active";
   const levels = useCallLevels(live);
+  const open = useCallOpen((s) => s.open) && !ringingMe;
+  const toggle = useCallOpen((s) => s.toggle);
+  const close = useCallOpen((s) => s.close);
+  // A new call starts with the strip closed.
+  useEffect(() => close, [call.id, close]);
+  const friendColor = friend?.color ?? "#6c7168";
+  const friendSrc = friend?.avatar ?? null;
   return (
-    <div className="mx-2 mb-2 flex items-center gap-3 rounded-xl border border-volt/30 bg-volt-soft px-4 py-2">
-      <button
-        type="button"
-        className="flex min-w-0 flex-1 items-center gap-3 text-left"
-        onClick={() => void navigate({ to: "/direct/$chatId", params: { chatId: call.chatId } })}
-      >
-        <span className="flex -space-x-1.5">
-          {me && <SpeakingAvatar name={me.name} color={me.color} src={me.avatar ?? null} speaking={!!levels?.me} label="You" />}
-          <SpeakingAvatar name={call.friendName} color={friend?.color ?? "#6c7168"} src={friend?.avatar ?? null} speaking={!!levels?.them} label={call.friendName} />
+    <div className="mx-2 mb-2 rounded-xl border border-volt/30 bg-volt-soft">
+      <div className="flex items-center gap-3 px-4 py-2">
+        <button
+          type="button"
+          aria-expanded={ringingMe ? undefined : open}
+          aria-label={ringingMe ? undefined : open ? "Make the call smaller" : "Make the call bigger"}
+          data-tooltip={ringingMe ? undefined : open ? "Make smaller" : "Make bigger"}
+          data-tooltip-side="bottom"
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          onClick={() => (ringingMe ? void navigate({ to: "/direct/$chatId", params: { chatId: call.chatId } }) : toggle())}
+        >
+          <AnimatePresence initial={false}>
+            {!open && (
+              <motion.span key="small" {...fade} className="flex -space-x-1.5">
+                {me && <SpeakingAvatar name={me.name} color={me.color} src={me.avatar ?? null} speaking={!!levels?.me} label="You" />}
+                <SpeakingAvatar name={call.friendName} color={friendColor} src={friendSrc} speaking={!!levels?.them} label={call.friendName} />
+              </motion.span>
+            )}
+          </AnimatePresence>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13px] font-medium">{call.friendName}</p>
+            <CallLine call={call} />
+          </div>
+          {!ringingMe && <ChevronDown aria-hidden className={cn("size-4 shrink-0 text-muted transition-transform", open && "rotate-180")} />}
+        </button>
+        {ringingMe ? (
+          <>
+            <Button size="sm" variant="danger" onClick={() => void attempt(() => api.declineCall())}>
+              <PhoneOff className="size-4" />
+              Decline
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void attempt(() => api.answerCall())}>
+              <Phone className="size-4" />
+              Answer
+            </Button>
+          </>
+        ) : (
+          call.state === "ringing" &&
+          !open && (
+            <Button size="sm" variant="danger" onClick={() => void attempt(() => api.hangUp())}>
+              <PhoneOff className="size-4" />
+              Cancel
+            </Button>
+          )
+        )}
+      </div>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div key="big" {...collapse} className="overflow-hidden">
+            <div className="flex flex-col items-center gap-5 px-4 pt-3 pb-5">
+              <div className="flex items-start justify-center gap-10">
+                {me && (
+                  <CallPerson
+                    name={me.name}
+                    color={me.color}
+                    src={me.avatar ?? null}
+                    speaking={!!levels?.me}
+                    label="You"
+                    muted={!call.microphone}
+                    soundOff={call.deafened}
+                  />
+                )}
+                <CallPerson name={call.friendName} color={friendColor} src={friendSrc} speaking={!!levels?.them} label={call.friendName} />
+              </div>
+              <div className="flex items-center gap-2">
+                <CallControls call={call} big />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Open the chat"
+                  data-tooltip="Open the chat"
+                  onClick={() => void navigate({ to: "/direct/$chatId", params: { chatId: call.chatId } })}
+                >
+                  <MessageSquare />
+                </Button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** One person in the big call view: a large picture with the talking ring, and their name. */
+function CallPerson({
+  name,
+  color,
+  src,
+  speaking,
+  label,
+  muted = false,
+  soundOff = false,
+}: {
+  name: string;
+  color: string;
+  src: string | null;
+  speaking: boolean;
+  label: string;
+  muted?: boolean;
+  soundOff?: boolean;
+}) {
+  return (
+    <div className="flex w-28 flex-col items-center gap-2">
+      <span className="relative inline-flex">
+        <span className="overflow-hidden rounded-full">
+          <Avatar name={name} color={color} src={src} size="xl" className="rounded-full" />
         </span>
-        <div className="min-w-0">
-          <p className="truncate text-[13px] font-medium">{call.friendName}</p>
-          <CallLine call={call} />
-        </div>
-      </button>
-      {ringingMe ? (
-        <>
-          <Button size="sm" variant="danger" onClick={() => void attempt(() => api.declineCall())}>
-            <PhoneOff className="size-4" />
-            Decline
-          </Button>
-          <Button size="sm" variant="primary" onClick={() => void attempt(() => api.answerCall())}>
-            <Phone className="size-4" />
-            Answer
-          </Button>
-        </>
-      ) : (
-        call.state === "ringing" && (
-          <Button size="sm" variant="danger" onClick={() => void attempt(() => api.hangUp())}>
-            <PhoneOff className="size-4" />
-            Cancel
-          </Button>
-        )
-      )}
+        <AnimatePresence>
+          {speaking && (
+            <motion.span key="talking" {...fade} aria-hidden className="pointer-events-none absolute -inset-[4px] rounded-full ring-[3px] ring-success" />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {(muted || soundOff) && (
+            <motion.span
+              key="muted"
+              {...pop}
+              aria-hidden
+              className="absolute -right-0.5 -bottom-0.5 flex size-7 items-center justify-center rounded-full bg-danger text-white ring-[3px] ring-[color-mix(in_oklab,var(--color-volt-soft),var(--color-pane))]"
+            >
+              {soundOff ? <HeadphoneOff className="size-3.5" /> : <MicOff className="size-3.5" />}
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </span>
+      <p className="w-full truncate text-center text-[13px] font-medium">{name}</p>
+      <span className="sr-only">
+        {speaking ? `${label} is talking.` : ""} {soundOff ? `${label} turned off sound.` : muted ? `${label} muted the microphone.` : ""}
+      </span>
     </div>
   );
 }
@@ -190,11 +302,70 @@ export function SignalBars({ quality, className }: { quality: CallQuality | null
 }
 
 /**
+ * The call's buttons: your microphone and the call's sound, each with an
+ * arrow for its device and volume, and hanging up. Small in the corner,
+ * `big` in the big call view (its menus open downwards there).
+ */
+function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) {
+  const size = big ? "icon" : "icon-sm";
+  const off = "bg-danger/15 text-danger hover:bg-danger/25";
+  return (
+    <div className={cn("flex shrink-0 items-center", big ? "gap-2" : "gap-0.5")}>
+      <span className="flex">
+        <Button
+          variant={big ? "secondary" : "ghost"}
+          size={size}
+          aria-pressed={!call.microphone}
+          aria-label={call.microphone ? "Mute microphone" : "Unmute microphone"}
+          data-tooltip={call.microphone ? "Mute microphone" : "Unmute microphone"}
+          className={cn("rounded-r-none", !call.microphone && off)}
+          onClick={() => void attempt(() => api.setMicrophone(!call.microphone))}
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span key={call.microphone ? "on" : "off"} {...fade} className="inline-flex">
+              {call.microphone ? <Mic /> : <MicOff />}
+            </motion.span>
+          </AnimatePresence>
+        </Button>
+        <AudioMenu kind="microphone" above={!big} big={big} />
+      </span>
+      <span className="flex">
+        <Button
+          variant={big ? "secondary" : "ghost"}
+          size={size}
+          aria-pressed={call.deafened}
+          aria-label={call.deafened ? "Turn on sound" : "Turn off sound"}
+          data-tooltip={call.deafened ? "Turn on sound" : "Turn off sound"}
+          className={cn("rounded-r-none", call.deafened && off)}
+          onClick={() => void attempt(() => api.setDeafened(!call.deafened))}
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span key={call.deafened ? "off" : "on"} {...fade} className="inline-flex">
+              {call.deafened ? <HeadphoneOff /> : <Headphones />}
+            </motion.span>
+          </AnimatePresence>
+        </Button>
+        <AudioMenu kind="speaker" above={!big} big={big} />
+      </span>
+      <Button
+        size={size}
+        variant="danger"
+        className={big ? "ml-2 w-14 rounded-full bg-danger text-white hover:bg-danger/85" : "ml-1"}
+        aria-label="Hang up"
+        data-tooltip="Hang up"
+        onClick={() => void attempt(() => api.hangUp())}
+      >
+        <PhoneOff className="size-4" />
+      </Button>
+    </div>
+  );
+}
+
+/**
  * The call's controls, in the corner over your own card: the connection
- * (bars; hover for the latency, click for Call details), who you're with,
- * your microphone (with an arrow to pick it and the speaker), the call's
- * sound, and hanging up. Mount where
- * the card is; it shows only during a call.
+ * (bars; hover for the latency, click for Call details), who you're with
+ * and for how long, then the call's buttons. Mount where the card is; it
+ * shows only during a call.
  */
 export function CallDock() {
   const call = useCall().data ?? null;
@@ -221,44 +392,7 @@ export function CallDock() {
               </p>
               <DockLine call={call} />
             </div>
-            <div className="flex shrink-0 items-center gap-0.5">
-              <span className="flex">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-pressed={!call.microphone}
-                aria-label={call.microphone ? "Mute microphone" : "Unmute microphone"}
-                data-tooltip={call.microphone ? "Mute microphone" : "Unmute microphone"}
-                className={cn("rounded-r-none", !call.microphone && "bg-danger/15 text-danger hover:bg-danger/25")}
-                onClick={() => void attempt(() => api.setMicrophone(!call.microphone))}
-              >
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.span key={call.microphone ? "on" : "off"} {...fade} className="inline-flex">
-                    {call.microphone ? <Mic /> : <MicOff />}
-                  </motion.span>
-                </AnimatePresence>
-              </Button>
-              <DeviceMenu above />
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-pressed={call.deafened}
-                aria-label={call.deafened ? "Turn on sound" : "Turn off sound"}
-                data-tooltip={call.deafened ? "Turn on sound" : "Turn off sound"}
-                className={cn(call.deafened && "bg-danger/15 text-danger hover:bg-danger/25")}
-                onClick={() => void attempt(() => api.setDeafened(!call.deafened))}
-              >
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.span key={call.deafened ? "off" : "on"} {...fade} className="inline-flex">
-                    {call.deafened ? <HeadphoneOff /> : <Headphones />}
-                  </motion.span>
-                </AnimatePresence>
-              </Button>
-              <Button size="icon-sm" variant="danger" className="ml-1" aria-label="Hang up" data-tooltip="Hang up" onClick={() => void attempt(() => api.hangUp())}>
-                <PhoneOff className="size-4" />
-              </Button>
-            </div>
+            <CallControls call={call} />
           </div>
           <CallDetailsDialog open={details} onClose={() => setDetails(false)} call={call} />
         </motion.div>
@@ -379,19 +513,47 @@ export function CallRow({ m, fresh, canCall }: { m: Message; fresh?: boolean; ca
   );
 }
 
-/** Picks the microphone and speaker for calls. Changes apply to the call straight away. */
-function DeviceMenu({ above = false }: { above?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top?: number; bottom?: number; left?: number; right?: number } | null>(null);
-  const ref = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+/**
+ * The microphones and speakers there are, which ones calls use and how
+ * loud, with ways to change them. Changes apply to a call straight away.
+ * Used by the call's menus and by Settings › Sounds.
+ */
+export function useCallAudio(enabled = true) {
   const qc = useQueryClient();
-  // Listed fresh each time it opens: headphones come and go.
-  const devices = useQuery({ queryKey: ["call-devices"], queryFn: () => api.callDevices(), enabled: open, staleTime: 0 });
+  // Listed fresh each time: headphones come and go.
+  const devices = useQuery({ queryKey: ["call-devices"], queryFn: () => api.callDevices(), enabled, staleTime: 0 });
   const choose = useMutation({
     mutationFn: ({ kind, id }: { kind: CallDeviceKind; id: string | null }) => api.setCallDevice(kind, id),
     onSuccess: (d) => qc.setQueryData(["call-devices"], d),
   });
+  const setVolume = (kind: CallDeviceKind, percent: number) => {
+    qc.setQueryData<CallDevices>(["call-devices"], (d) =>
+      d ? { ...d, ...(kind === "microphone" ? { microphoneVolume: percent } : { speakerVolume: percent }) } : d,
+    );
+    void api.setCallVolume(kind, percent).catch((e) => useNotice.getState().set(errorMessage(e)));
+  };
+  return { devices, choose, setVolume };
+}
+
+const AUDIO_TEXT = {
+  microphone: { device: "Microphone", volume: "Microphone volume", menu: "Microphone and its volume" },
+  speaker: { device: "Speaker", volume: "Speaker volume", menu: "Speaker and its volume" },
+} as const;
+
+/**
+ * The arrow joined to the microphone or sound button: which device the
+ * call uses, how loud, your microphone's level, and a way to Settings.
+ */
+function AudioMenu({ kind, above = false, big = false }: { kind: CallDeviceKind; above?: boolean; big?: boolean }) {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
+  const ref = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const { devices, choose, setVolume } = useCallAudio(open);
+  const levels = useCallLevels(open && kind === "microphone");
+  const text = AUDIO_TEXT[kind];
 
   useEffect(() => {
     if (!open) return;
@@ -408,27 +570,40 @@ function DeviceMenu({ above = false }: { above?: boolean }) {
     };
   }, [open]);
 
+  const WIDTH = 280;
   const toggle = () => {
     const r = ref.current?.getBoundingClientRect();
-    if (r) setPos(above ? { bottom: window.innerHeight - r.top + 6, left: r.left } : { top: r.bottom + 6, right: window.innerWidth - r.right });
+    if (r) {
+      // Centred on the arrow, kept on screen.
+      const left = Math.min(Math.max(8, r.left + r.width / 2 - WIDTH / 2), window.innerWidth - WIDTH - 8);
+      setPos(above ? { bottom: window.innerHeight - r.top + 6, left } : { top: r.bottom + 6, left });
+    }
+    setPicking(false);
     setOpen((o) => !o);
   };
+
+  const d = devices.data;
+  const list = d ? (kind === "microphone" ? d.microphones : d.speakers) : [];
+  const chosen = d ? (kind === "microphone" ? d.microphone : d.speaker) : null;
+  const system = d ? (kind === "microphone" ? d.systemMicrophone : d.systemSpeaker) : null;
+  const chosenName = (chosen != null && list.find((x) => x.id === chosen)?.name) || "Same as the system";
+  const volume = d ? (kind === "microphone" ? d.microphoneVolume : d.speakerVolume) : 100;
 
   return (
     <>
       <Button
         ref={ref}
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Microphone and speaker"
+        variant={big ? "secondary" : "ghost"}
+        size={big ? "icon" : "icon-sm"}
+        aria-label={text.menu}
         aria-expanded={open}
         aria-haspopup="menu"
-        data-tooltip="Microphone and speaker"
+        data-tooltip={text.menu}
         data-tooltip-side={above ? undefined : "bottom"}
-        className="w-4 rounded-l-none text-muted"
+        className={cn("rounded-l-none text-muted", big ? "w-6 border-l-0" : "w-4")}
         onClick={toggle}
       >
-        <ChevronUp className={cn("size-3.5!", !above && "rotate-180")} />
+        <ChevronUp className={cn("size-3.5! transition-transform", open === above && "rotate-180")} />
       </Button>
       {createPortal(
         <AnimatePresence>
@@ -437,27 +612,50 @@ function DeviceMenu({ above = false }: { above?: boolean }) {
               {...(above ? popUp : popDown)}
               ref={menuRef}
               role="menu"
-              aria-label="Microphone and speaker"
-              style={{ position: "fixed", ...pos, transformOrigin: above ? "bottom left" : "top right" }}
-              className="z-50 w-[300px] rounded-xl border border-line bg-pane p-1.5 shadow-pane"
+              aria-label={text.menu}
+              style={{ position: "fixed", ...pos, width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
+              className="z-50 rounded-xl border border-line bg-pane p-1.5 shadow-pane"
             >
-              {devices.data ? (
+              {d ? (
                 <>
-                  <DeviceList
-                    title="Microphone"
-                    devices={devices.data.microphones}
-                    chosen={devices.data.microphone}
-                    system={devices.data.systemMicrophone}
-                    onChoose={(id) => choose.mutate({ kind: "microphone", id })}
-                  />
+                  <button
+                    type="button"
+                    aria-expanded={picking}
+                    onClick={() => setPicking((p) => !p)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium">{text.device}</span>
+                      <span className="block truncate text-[11.5px] text-muted">{chosenName}</span>
+                    </span>
+                    <ChevronRight className={cn("size-4 shrink-0 text-muted transition-transform", picking && "rotate-90")} />
+                  </button>
+                  <AnimatePresence initial={false}>
+                    {picking && (
+                      <motion.div key="list" {...collapse} className="overflow-hidden">
+                        <DeviceList
+                          title={text.device}
+                          devices={list}
+                          chosen={chosen}
+                          system={system}
+                          onChoose={(id) => {
+                            choose.mutate({ kind, id });
+                            setPicking(false);
+                          }}
+                        />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                   <div className="my-1.5 h-px bg-line" />
-                  <DeviceList
-                    title="Speaker"
-                    devices={devices.data.speakers}
-                    chosen={devices.data.speaker}
-                    system={devices.data.systemSpeaker}
-                    onChoose={(id) => choose.mutate({ kind: "speaker", id })}
-                  />
+                  <div className="px-2.5 py-1.5">
+                    <CallVolume label={text.volume} value={volume} onChange={(v) => setVolume(kind, v)} />
+                  </div>
+                  {kind === "microphone" && (
+                    <div className="px-2.5 pt-1 pb-2">
+                      <p className="mb-1.5 text-[13px] font-medium">Microphone level</p>
+                      <LevelMeter db={levels?.microphoneDb ?? null} />
+                    </div>
+                  )}
                 </>
               ) : devices.error ? (
                 <p className="px-2.5 py-2 text-[12.5px] text-danger">{errorMessage(devices.error)}</p>
@@ -467,12 +665,77 @@ function DeviceMenu({ above = false }: { above?: boolean }) {
                 </div>
               )}
               {choose.error && <p className="px-2.5 pt-1 pb-1.5 text-[12px] text-danger">{errorMessage(choose.error)}</p>}
+              <div className="my-1.5 h-px bg-line" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  void navigate({ to: "/settings", hash: "sounds" });
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-hover"
+              >
+                <Settings className="size-4 text-muted" />
+                Sound settings
+              </button>
             </motion.div>
           )}
         </AnimatePresence>,
         document.body,
       )}
     </>
+  );
+}
+
+/** A call volume from 0 to 200%: 100 is as it comes. */
+export function CallVolume({
+  label,
+  value,
+  onChange,
+  bare = false,
+  className,
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  /** Leave the label to the row it's in (it's still read out). */
+  bare?: boolean;
+  className?: string;
+}) {
+  return (
+    <label className={cn("block", className)}>
+      <span className="mb-1.5 flex items-baseline justify-between">
+        <span className={cn("text-[13px] font-medium", bare && "sr-only")}>{label}</span>
+        <span className="ml-auto text-[12px] text-muted tabular-nums">{value}%</span>
+      </span>
+      <input
+        type="range"
+        min={0}
+        max={200}
+        step={5}
+        value={value}
+        aria-valuetext={`${value}%`}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full accent-[var(--color-volt)]"
+      />
+    </label>
+  );
+}
+
+const METER_BARS = 28;
+/** The quietest level the meter shows, in dB. */
+const METER_FLOOR_DB = -60;
+
+/** Your microphone's level as a row of bars, so you can see it hears you. */
+function LevelMeter({ db }: { db: number | null }) {
+  const fraction = db == null ? 0 : Math.min(1, Math.max(0, (db - METER_FLOOR_DB) / -METER_FLOOR_DB));
+  const lit = Math.round(fraction * METER_BARS);
+  return (
+    <div role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} className="flex h-4 items-stretch gap-[3px]">
+      {Array.from({ length: METER_BARS }, (_, i) => (
+        <span key={i} className={cn("flex-1 rounded-full", i < lit ? "bg-success" : "bg-line-strong")} />
+      ))}
+    </div>
   );
 }
 
@@ -497,7 +760,6 @@ function DeviceList({
   ];
   return (
     <div role="group" aria-label={title}>
-      <p className="px-2.5 pt-1 pb-1 text-[11.5px] font-medium text-faint">{title}</p>
       {items.map((item) => {
         const on = item.id === chosen || (item.id === null && missing);
         return (

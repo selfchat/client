@@ -12,6 +12,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -47,7 +48,14 @@ pub struct CallDevices {
     /// The system's own microphone and speaker right now, by name.
     pub system_microphone: Option<String>,
     pub system_speaker: Option<String>,
+    /// How loud the microphone is sent, in percent: 100 as it comes, up to 200.
+    pub microphone_volume: u16,
+    /// How loud the call plays, in percent: 100 as it comes, up to 200.
+    pub speaker_volume: u16,
 }
+
+/// The highest volume, in percent.
+pub const MAX_VOLUME: u16 = 200;
 
 /// Microphone or speaker.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -58,11 +66,50 @@ pub enum CallDeviceKind {
 }
 
 /// What you picked, as saved.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 struct Choice {
     microphone: Option<String>,
     speaker: Option<String>,
+    microphone_volume: u16,
+    speaker_volume: u16,
+}
+
+impl Default for Choice {
+    fn default() -> Self {
+        Self { microphone: None, speaker: None, microphone_volume: 100, speaker_volume: 100 }
+    }
+}
+
+impl Choice {
+    /// The system's own devices, whatever the volumes.
+    fn system_devices(&self) -> bool {
+        self.microphone.is_none() && self.speaker.is_none()
+    }
+}
+
+/// The volumes the streams apply, as gains, changed without restarting them.
+struct Gains {
+    microphone: AtomicU32,
+    speaker: AtomicU32,
+}
+
+impl Gains {
+    fn new(choice: &Choice) -> Self {
+        let g = Self { microphone: AtomicU32::new(0), speaker: AtomicU32::new(0) };
+        g.set(choice);
+        g
+    }
+
+    fn set(&self, choice: &Choice) {
+        let gain = |percent: u16| (f32::from(percent.min(MAX_VOLUME)) / 100.0).to_bits();
+        self.microphone.store(gain(choice.microphone_volume), Ordering::Relaxed);
+        self.speaker.store(gain(choice.speaker_volume), Ordering::Relaxed);
+    }
+
+    fn get(cell: &AtomicU32) -> f32 {
+        f32::from_bits(cell.load(Ordering::Relaxed))
+    }
 }
 
 /// Tells the audio thread to rebuild its streams, or to stop.
@@ -84,6 +131,7 @@ impl Drop for Guard {
 pub struct SystemAudio {
     path: PathBuf,
     choice: Arc<Mutex<Choice>>,
+    gains: Arc<Gains>,
     /// The call's audio thread, while there is one.
     live: Mutex<Option<Sender<Control>>>,
 }
@@ -91,8 +139,9 @@ pub struct SystemAudio {
 impl SystemAudio {
     /// Reads what you picked from `path`, if anything.
     pub fn new(path: PathBuf) -> Self {
-        let choice = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { path, choice: Arc::new(Mutex::new(choice)), live: Mutex::new(None) }
+        let choice: Choice = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let gains = Arc::new(Gains::new(&choice));
+        Self { path, choice: Arc::new(Mutex::new(choice)), gains, live: Mutex::new(None) }
     }
 
     fn choice(&self) -> Choice {
@@ -117,6 +166,8 @@ impl SystemAudio {
             speakers: list(host.output_devices().ok().map(Iterator::collect)),
             microphone: choice.microphone,
             speaker: choice.speaker,
+            microphone_volume: choice.microphone_volume,
+            speaker_volume: choice.speaker_volume,
             system_microphone: host.default_input_device().as_ref().and_then(device_name),
             system_speaker: host.default_output_device().as_ref().and_then(device_name),
         }
@@ -133,15 +184,36 @@ impl SystemAudio {
             }
             choice.clone()
         };
-        if let Ok(json) = serde_json::to_vec_pretty(&saved) {
-            if let Err(e) = std::fs::write(&self.path, json) {
-                tracing::warn!(error = %e, "couldn't save the call's devices");
-            }
-        }
+        self.save(&saved);
         if let Some(live) = self.live.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
             let _ = live.send(Control::Rebuild);
         }
         Ok(())
+    }
+
+    /// Sets how loud the microphone is sent or the call plays, in percent
+    /// (100 as it comes, up to `MAX_VOLUME`), and saves it. A call that's
+    /// on changes straight away.
+    pub fn set_volume(&self, kind: CallDeviceKind, percent: u16) {
+        let saved = {
+            let mut choice = self.choice.lock().unwrap_or_else(|p| p.into_inner());
+            let percent = percent.min(MAX_VOLUME);
+            match kind {
+                CallDeviceKind::Microphone => choice.microphone_volume = percent,
+                CallDeviceKind::Speaker => choice.speaker_volume = percent,
+            }
+            choice.clone()
+        };
+        self.gains.set(&saved);
+        self.save(&saved);
+    }
+
+    fn save(&self, choice: &Choice) {
+        if let Ok(json) = serde_json::to_vec_pretty(choice) {
+            if let Err(e) = std::fs::write(&self.path, json) {
+                tracing::warn!(error = %e, "couldn't save the call's devices");
+            }
+        }
     }
 }
 
@@ -153,10 +225,11 @@ impl AudioDevice for SystemAudio {
         let (control_tx, control_rx) = mpsc::channel::<Control>();
         let out = speaker.clone();
         let choice = self.choice.clone();
+        let gains = self.gains.clone();
         let rebuild = control_tx.clone();
         std::thread::Builder::new()
             .name("call-audio".into())
-            .spawn(move || run(tx, out, choice, rebuild, control_rx, ready_tx))
+            .spawn(move || run(tx, out, choice, gains, rebuild, control_rx, ready_tx))
             .map_err(|_| "Couldn't start the call's audio.".to_string())?;
         ready_rx.recv_timeout(OPEN_WITHIN).map_err(|_| "The microphone or speakers didn't start.".to_string())??;
         *self.live.lock().unwrap_or_else(|p| p.into_inner()) = Some(control_tx.clone());
@@ -169,6 +242,7 @@ fn run(
     mic: tokio::sync::mpsc::Sender<Vec<f32>>,
     speaker: Arc<Speaker>,
     choice: Arc<Mutex<Choice>>,
+    gains: Arc<Gains>,
     rebuild: Sender<Control>,
     control: Receiver<Control>,
     ready: Sender<Result<(), String>>,
@@ -176,9 +250,15 @@ fn run(
     let mut first = true;
     loop {
         let picked = choice.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        let streams = start(&picked, mic.clone(), speaker.clone(), rebuild.clone())
+        let streams = start(&picked, mic.clone(), speaker.clone(), gains.clone(), rebuild.clone())
             // The device you picked is gone or won't start: use the system's.
-            .or_else(|e| if picked == Choice::default() { Err(e) } else { start(&Choice::default(), mic.clone(), speaker.clone(), rebuild.clone()) });
+            .or_else(|e| {
+                if picked.system_devices() {
+                    Err(e)
+                } else {
+                    start(&Choice::default(), mic.clone(), speaker.clone(), gains.clone(), rebuild.clone())
+                }
+            });
         if first {
             first = false;
             let ok = streams.as_ref().map(|_| ()).map_err(Clone::clone);
@@ -219,6 +299,7 @@ fn start(
     choice: &Choice,
     mic: tokio::sync::mpsc::Sender<Vec<f32>>,
     speaker: Arc<Speaker>,
+    gains: Arc<Gains>,
     rebuild: Sender<Control>,
 ) -> Result<(Stream, Stream), String> {
     let host = cpal::default_host();
@@ -246,17 +327,17 @@ fn start(
         }
     };
     let input_stream = match in_cfg.sample_format() {
-        SampleFormat::F32 => input_stream::<f32>(&input, in_cfg.config(), mic, on_error("microphone", rebuild.clone())),
-        SampleFormat::I16 => input_stream::<i16>(&input, in_cfg.config(), mic, on_error("microphone", rebuild.clone())),
-        SampleFormat::U16 => input_stream::<u16>(&input, in_cfg.config(), mic, on_error("microphone", rebuild.clone())),
-        SampleFormat::I32 => input_stream::<i32>(&input, in_cfg.config(), mic, on_error("microphone", rebuild.clone())),
+        SampleFormat::F32 => input_stream::<f32>(&input, in_cfg.config(), mic, gains.clone(), on_error("microphone", rebuild.clone())),
+        SampleFormat::I16 => input_stream::<i16>(&input, in_cfg.config(), mic, gains.clone(), on_error("microphone", rebuild.clone())),
+        SampleFormat::U16 => input_stream::<u16>(&input, in_cfg.config(), mic, gains.clone(), on_error("microphone", rebuild.clone())),
+        SampleFormat::I32 => input_stream::<i32>(&input, in_cfg.config(), mic, gains.clone(), on_error("microphone", rebuild.clone())),
         _ => Err("The microphone uses an audio format selfchat doesn't support.".into()),
     }?;
     let output_stream = match out_cfg.sample_format() {
-        SampleFormat::F32 => output_stream::<f32>(&output, out_cfg.config(), speaker, on_error("speaker", rebuild.clone())),
-        SampleFormat::I16 => output_stream::<i16>(&output, out_cfg.config(), speaker, on_error("speaker", rebuild.clone())),
-        SampleFormat::U16 => output_stream::<u16>(&output, out_cfg.config(), speaker, on_error("speaker", rebuild.clone())),
-        SampleFormat::I32 => output_stream::<i32>(&output, out_cfg.config(), speaker, on_error("speaker", rebuild)),
+        SampleFormat::F32 => output_stream::<f32>(&output, out_cfg.config(), speaker.clone(), gains.clone(), on_error("speaker", rebuild.clone())),
+        SampleFormat::I16 => output_stream::<i16>(&output, out_cfg.config(), speaker.clone(), gains.clone(), on_error("speaker", rebuild.clone())),
+        SampleFormat::U16 => output_stream::<u16>(&output, out_cfg.config(), speaker.clone(), gains.clone(), on_error("speaker", rebuild.clone())),
+        SampleFormat::I32 => output_stream::<i32>(&output, out_cfg.config(), speaker.clone(), gains.clone(), on_error("speaker", rebuild)),
         _ => Err("The speakers use an audio format selfchat doesn't support.".into()),
     }?;
     input_stream.play().map_err(|_| "The microphone can't be used. Check selfchat may use it.")?;
@@ -268,6 +349,7 @@ fn input_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     mic: tokio::sync::mpsc::Sender<Vec<f32>>,
+    gains: Arc<Gains>,
     on_error: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream, String>
 where
@@ -280,8 +362,9 @@ where
         .build_input_stream(
             config,
             move |data: &[T], _: &cpal::InputCallbackInfo| {
+                let gain = Gains::get(&gains.microphone);
                 samples.clear();
-                samples.extend(data.iter().map(|s| s.to_sample::<f32>()));
+                samples.extend(data.iter().map(|s| (s.to_sample::<f32>() * gain).clamp(-1.0, 1.0)));
                 // Never wait in the audio callback: drop a frame instead.
                 chunker.push(&samples, |frame| {
                     let _ = mic.try_send(frame);
@@ -297,6 +380,7 @@ fn output_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     speaker: Arc<Speaker>,
+    gains: Arc<Gains>,
     on_error: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream, String>
 where
@@ -310,8 +394,9 @@ where
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
                 samples.resize(data.len(), 0.0);
                 feed.fill(&speaker, &mut samples);
+                let gain = Gains::get(&gains.speaker);
                 for (d, s) in data.iter_mut().zip(&samples) {
-                    *d = T::from_sample(*s);
+                    *d = T::from_sample((*s * gain).clamp(-1.0, 1.0));
                 }
             },
             on_error,
@@ -333,9 +418,26 @@ mod tests {
         audio.choose(CallDeviceKind::Microphone, Some("mic-1".into())).unwrap();
         audio.choose(CallDeviceKind::Speaker, Some("spk-2".into())).unwrap();
         let again = SystemAudio::new(path.clone());
-        assert_eq!(again.choice(), Choice { microphone: Some("mic-1".into()), speaker: Some("spk-2".into()) });
+        assert_eq!(again.choice(), Choice { microphone: Some("mic-1".into()), speaker: Some("spk-2".into()), ..Choice::default() });
         again.choose(CallDeviceKind::Microphone, None).unwrap();
         assert_eq!(SystemAudio::new(path).choice().microphone, None, "back to the system's");
+    }
+
+    #[test]
+    fn volumes_are_saved_capped_and_default_to_full() {
+        let dir = tempfile_dir();
+        let path = dir.join("call-devices.json");
+        let audio = SystemAudio::new(path.clone());
+        assert_eq!((audio.choice().microphone_volume, audio.choice().speaker_volume), (100, 100));
+        audio.set_volume(CallDeviceKind::Microphone, 150);
+        audio.set_volume(CallDeviceKind::Speaker, 999);
+        assert_eq!(Gains::get(&audio.gains.microphone), 1.5);
+        let again = SystemAudio::new(path.clone());
+        assert_eq!((again.choice().microphone_volume, again.choice().speaker_volume), (150, MAX_VOLUME));
+        // A file saved before volumes existed keeps them at 100.
+        std::fs::write(&path, br#"{"microphone":"mic-1"}"#).unwrap();
+        let old = SystemAudio::new(path).choice();
+        assert_eq!((old.microphone.as_deref(), old.microphone_volume, old.speaker_volume), (Some("mic-1"), 100, 100));
     }
 
     #[test]

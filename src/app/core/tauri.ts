@@ -249,6 +249,9 @@ export const tauriApi: CoreApi = {
   currentCall: () => commands.currentCall(),
   callDevices: () => un(commands.callDevices()),
   setCallDevice: (kind, id) => un(commands.setCallDevice(kind, id)),
+  setCallVolume: async (kind, percent) => {
+    await un(commands.setCallVolume(kind, percent));
+  },
   callStats: () => commands.callStats(),
   callLevels: () => commands.callLevels(),
 

@@ -1197,6 +1197,17 @@ pub async fn set_call_device(app: AppHandle, kind: crate::audio::CallDeviceKind,
     .map_err(|message: String| CommandError { message })
 }
 
+/// Sets how loud your microphone is sent, or how loud calls play, in
+/// percent (100 as it comes, up to 200). A call that's on changes at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_call_volume(app: AppHandle, kind: crate::audio::CallDeviceKind, percent: u16) -> R<()> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.set_volume(kind, percent))
+        .await
+        .map_err(|_| CommandError { message: "Couldn't change the volume.".into() })
+}
+
 /// The numbers behind the call that's on, for Call details. Updated once a
 /// second; nothing before the call starts.
 #[tauri::command]

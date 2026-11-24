@@ -1356,6 +1356,18 @@ async setCallDevice(kind: CallDeviceKind, id: string | null) : Promise<Result<Ca
 }
 },
 /**
+ * Sets how loud your microphone is sent, or how loud calls play, in
+ * percent (100 as it comes, up to 200). A call that's on changes at once.
+ */
+async setCallVolume(kind: CallDeviceKind, percent: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_call_volume", { kind, percent }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The numbers behind the call that's on, for Call details. Updated once a
  * second; nothing before the call starts.
  */
@@ -1449,14 +1461,35 @@ speaker: string | null;
 /**
  * The system's own microphone and speaker right now, by name.
  */
-systemMicrophone: string | null; systemSpeaker: string | null }
+systemMicrophone: string | null; systemSpeaker: string | null;
+/**
+ * How loud the microphone is sent, in percent: 100 as it comes, up to 200.
+ */
+microphoneVolume: number;
+/**
+ * How loud the call plays, in percent: 100 as it comes, up to 200.
+ */
+speakerVolume: number }
 /**
  * The call on this device right now.
  */
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */
-export type CallLevels = { me: boolean; them: boolean }
+export type CallLevels = {
+/**
+ * You're talking (and your microphone is on).
+ */
+me: boolean;
+/**
+ * The friend is talking.
+ */
+them: boolean;
+/**
+ * How loud your microphone is right now, in dB (about -90 for
+ * silence, 0 for as loud as it goes), whether or not it's muted.
+ */
+microphoneDb: number }
 /**
  * How well a call's connection is doing, from its latency, jitter and
  * packet loss. The voice's bitrate follows it.

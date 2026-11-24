@@ -168,6 +168,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             current_call,
             call_devices,
             set_call_device,
+            set_call_volume,
             call_stats,
             call_levels,
         ])

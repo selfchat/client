@@ -146,7 +146,8 @@ impl Net {
             let s = s.as_ref()?;
             let l = s.levels.as_ref()?;
             let mic_on = s.mic.load(Ordering::Relaxed);
-            Some(CallLevels { me: mic_on && Levels::get(&l.mic) > TALKING_DB, them: Levels::get(&l.speaker) > TALKING_DB })
+            let mic = Levels::get(&l.mic);
+            Some(CallLevels { me: mic_on && mic > TALKING_DB, them: Levels::get(&l.speaker) > TALKING_DB, microphone_db: mic })
         })
     }
 
@@ -689,10 +690,11 @@ async fn send_audio(
         }
         for mut frame in frames {
             let on = mic_on.load(Ordering::Relaxed);
+            // The level shows even while muted, for the input meter.
+            Levels::hold(&levels.mic, level_db(rms(&frame)));
             if !on {
                 frame.fill(0.0);
             }
-            Levels::hold(&levels.mic, if on { level_db(rms(&frame)) } else { -90.0 });
             if let Some(opus) = encoder.encode(&frame) {
                 let _ = conn.send_datagram(AudioPacket { seq, opus: &opus }.encode().into());
                 seq = seq.wrapping_add(1);

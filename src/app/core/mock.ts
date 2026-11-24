@@ -27,6 +27,23 @@ const KEY = "selfchat-preview-v1";
 let mockCall: import("./bindings").CallInfo | null = null;
 let mockCallSent = 0;
 let mockMicBeforeDeaf = true;
+/** The preview's pretend microphones and speakers. */
+let mockDevices: import("./bindings").CallDevices = {
+  microphones: [
+    { id: "mic-headset", name: "Headset microphone" },
+    { id: "mic-webcam", name: "Webcam microphone" },
+  ],
+  speakers: [
+    { id: "spk-headset", name: "Headset" },
+    { id: "spk-built-in", name: "Built-in speakers" },
+  ],
+  microphone: null,
+  speaker: null,
+  systemMicrophone: "Headset microphone",
+  systemSpeaker: "Headset",
+  microphoneVolume: 100,
+  speakerVolume: 100,
+};
 function emitMock(e: CoreEvent) {
   for (const l of listeners) l(e);
 }
@@ -1032,9 +1049,11 @@ export const mockApi: CoreApi = {
     const t = Date.now() / 1000;
     const turn = Math.floor(t / 4) % 2 === 0;
     const words = Math.sin(t * 7) > -0.3;
-    return { me: mockCall.microphone && turn && words, them: !turn && words };
+    const talking = turn && words;
+    const db = talking ? -28 + Math.sin(t * 13) * 8 + (mockDevices.microphoneVolume - 100) / 10 : -70 + Math.random() * 6;
+    return { me: mockCall.microphone && talking, them: !turn && words, microphoneDb: db };
   },
-  callDevices: async () => ({ microphones: [], speakers: [], microphone: null, speaker: null, systemMicrophone: null, systemSpeaker: null }),
+  callDevices: async () => ({ ...mockDevices }),
   async callStats() {
     if (mockCall?.state !== "active") return null;
     // A good connection that wobbles a little, and settles on Excellent.
@@ -1072,8 +1091,13 @@ export const mockApi: CoreApi = {
       quality,
     };
   },
-  async setCallDevice() {
-    throw new CoreError("Calls need the desktop app.");
+  async setCallDevice(kind, id) {
+    mockDevices = kind === "microphone" ? { ...mockDevices, microphone: id } : { ...mockDevices, speaker: id };
+    return { ...mockDevices };
+  },
+  async setCallVolume(kind, percent) {
+    const v = Math.max(0, Math.min(200, Math.round(percent)));
+    mockDevices = kind === "microphone" ? { ...mockDevices, microphoneVolume: v } : { ...mockDevices, speakerVolume: v };
   },
   async setMailbox(on) {
     db.settings = { ...db.settings, builtinMailbox: on };

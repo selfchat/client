@@ -338,6 +338,9 @@ pub struct CallLevels {
     pub me: bool,
     /// The friend is talking.
     pub them: bool,
+    /// How loud your microphone is right now, in dB (about -90 for
+    /// silence, 0 for as loud as it goes), whether or not it's muted.
+    pub microphone_db: f32,
 }
 
 /// Where a call is.

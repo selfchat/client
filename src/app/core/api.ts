@@ -352,6 +352,8 @@ export interface CoreApi {
   callDevices(): Promise<CallDevices>;
   /** Picks the microphone or speaker calls use (null: the system's). A call that's on switches straight away. */
   setCallDevice(kind: CallDeviceKind, id: string | null): Promise<CallDevices>;
+  /** How loud your microphone is sent, or calls play, in percent (100 as it comes, up to 200). */
+  setCallVolume(kind: CallDeviceKind, percent: number): Promise<void>;
   /** The numbers behind the call that's on, for Call details. Null before it starts. */
   callStats(): Promise<CallStats | null>;
   /** Who's talking in the call right now. */
