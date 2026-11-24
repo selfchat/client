@@ -4,6 +4,7 @@ description = "selfchat: chat you run yourself"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
 license.workspace = true
 default-run = "selfchat-app"
 

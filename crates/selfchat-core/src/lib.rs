@@ -702,7 +702,12 @@ impl Core {
     pub(crate) fn mark_checked(&self, identities: impl IntoIterator<Item = String>) {
         let changed = {
             let mut c = self.checked.lock().unwrap_or_else(|p| p.into_inner());
-            identities.into_iter().fold(false, |acc, i| c.insert(i) || acc)
+            // Every one goes in; any new one is a change.
+            let mut changed = false;
+            for i in identities {
+                changed |= c.insert(i);
+            }
+            changed
         };
         if changed {
             self.emit(CoreEvent::Chats);
