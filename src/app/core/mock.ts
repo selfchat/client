@@ -149,6 +149,32 @@ function declined() {
 let mockCode: { code: string; expiresAt: number; used: boolean } | null = null;
 let mockStartAtLogin = false;
 let mockPin: string | null = null;
+let mockRecovery: { friends: string[]; needed: number; at: number } | null = null;
+let mockHelp: number | null = null;
+const PREVIEW_WORDS =
+  "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual".split(" ");
+
+function recoveryFriend(c: Contact) {
+  return { identityId: c.identityId, name: c.name, color: c.color, avatar: c.avatar ?? null };
+}
+
+function mockFriendRecovery() {
+  if (!mockRecovery) return { on: false, needed: 0, friends: [], chosenAt: null };
+  const friends = db.contacts.filter((c) => mockRecovery!.friends.includes(c.identityId)).map(recoveryFriend);
+  return { on: true, needed: mockRecovery.needed, friends, chosenAt: mockRecovery.at };
+}
+
+function mockHelpStatus() {
+  const helped = Math.min(2, Math.floor((Date.now() - (mockHelp ?? Date.now())) / 6000));
+  return {
+    link: "selfchat://help/k4X9mQ2vT7nR1pZ8wY3sL6dF0hJ5gB2cN9aE4uI7oK1?k=Qm3vX8nT2pR7wZ1sL4dF9hJ6gB0cN5aE2uI8oK3yM7",
+    code: "4821 0937 5512",
+    helped,
+    needed: helped > 0 ? 2 : null,
+    done: helped >= 2,
+  };
+}
+
 let mockLock = { on: false, afterMin: 15, hello: true, onNetworkChange: true };
 let mockLinkResets = 0;
 
@@ -197,6 +223,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     friend: true,
     blocked: false,
     ignored: false,
+    keyChangedAt: null,
     banner: null,
   };
   db.contacts.push(contact);
@@ -345,6 +372,7 @@ function demo(): Db {
       friend: false,
       blocked: false,
     ignored: false,
+    keyChangedAt: null,
     banner: null,
     });
   }
@@ -722,6 +750,51 @@ export const mockApi: CoreApi = {
   async restoreFromMailbox() {
     throw new CoreError("Restoring from a mailbox needs the desktop app.");
   },
+  async replaceRecoveryWords() {
+    requireProfile();
+    db.words = [...db.words].sort(() => Math.random() - 0.5);
+    db.profile = { ...db.profile!, recoverySaved: false };
+    persist();
+    return delay(db.words);
+  },
+  async friendRecovery() {
+    return mockFriendRecovery();
+  },
+  async setFriendRecovery(friends, needed) {
+    if (needed < 2 || friends.length < needed || friends.length > 10)
+      throw new CoreError("Choose up to 10 friends, and need at least 2 of them.");
+    mockRecovery = { friends, needed, at: Date.now() };
+    return delay(mockFriendRecovery());
+  },
+  async turnOffFriendRecovery() {
+    mockRecovery = null;
+    return delay(mockFriendRecovery());
+  },
+  // The preview holds a share for the first two friends, so helping can be tried.
+  heldShares: async () => db.contacts.slice(0, 2).map(recoveryFriend),
+  async checkHelpLink(link) {
+    if (!link.trim().startsWith("selfchat://help/")) throw new CoreError("That isn't a help link. Ask your friend to send it again.");
+    const people = db.contacts.slice(0, 2).map(recoveryFriend);
+    if (!people.length) throw new CoreError("You don't hold anyone's recovery share, so you can't help with this one.");
+    return delay({ code: "4821 0937 5512", people });
+  },
+  helpFriend: async () => {
+    await delay(null);
+  },
+  // A new device asking for help: a friend helps every few seconds.
+  async startHelp() {
+    mockHelp ??= Date.now();
+    return mockHelpStatus();
+  },
+  helpStatus: async () => (mockHelp ? mockHelpStatus() : null),
+  async helpWords() {
+    if (!mockHelp || !mockHelpStatus().done) return null;
+    mockHelp = null;
+    return PREVIEW_WORDS;
+  },
+  stopHelp: async () => {
+    mockHelp = null;
+  },
   localFileUrl: () => "",
   storageInfo: async () => ({ sentBytes: 0, receivedBytes: 0, chats: [] }),
   clearReceivedFiles: async () => 0,
@@ -876,8 +949,8 @@ export const mockApi: CoreApi = {
     return mockLock;
   },
   checkAppLockPin: async (pin) => pin === mockPin,
-  helloAvailable: async () => false,
-  helloVerify: async () => false,
+  systemUnlock: async () => null,
+  systemUnlockVerify: async () => false,
   async setBanner(banner) {
     if (db.profile) db.profile = { ...db.profile, banner };
     persist();

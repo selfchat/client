@@ -188,6 +188,7 @@ impl Core {
         c.blocked = s.store.is_blocked(&c.identity_id)?;
         c.ignored = s.store.is_ignored(&c.identity_id)?;
         c.banner = s.store.banner(&c.identity_id)?;
+        c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
         if !c.friend && !s.store.settings()?.privacy.pictures_from_anyone {
             c.avatar = None;
             // A banner picture is a picture too; colours and gradients stay.

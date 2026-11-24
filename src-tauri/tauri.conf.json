@@ -48,6 +48,14 @@
     },
     "macOS": {
       "signingIdentity": "-"
+    },
+    "linux": {
+      "deb": {
+        "files": { "/usr/share/polkit-1/actions/app.selfchat.unlock.policy": "linux/app.selfchat.unlock.policy" }
+      },
+      "rpm": {
+        "files": { "/usr/share/polkit-1/actions/app.selfchat.unlock.policy": "linux/app.selfchat.unlock.policy" }
+      }
     }
   },
   "plugins": {

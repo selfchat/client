@@ -105,6 +105,9 @@ pub struct Contact {
     pub blocked: bool,
     /// You ignored them: their messages fold away and don't notify.
     pub ignored: bool,
+    /// When they replaced their recovery words (ms), if they did: their
+    /// identity key and safety code changed then.
+    pub key_changed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -695,6 +698,8 @@ pub enum CoreEvent {
     Typing { chat_id: String },
     /// Your devices changed (one linked, removed or seen).
     Devices,
+    /// Friend recovery changed: who holds a share of yours, or whose you hold.
+    Recovery,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

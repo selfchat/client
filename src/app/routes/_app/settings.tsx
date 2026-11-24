@@ -63,7 +63,7 @@ import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
 import { decodeSound, playRaw, ringtoneSound, type SoundName } from "../../core/sounds";
 import { MAX_SECONDS, readSoundFile, useCustomSound } from "../../lib/custom-sound";
-import { SaveWordsActions, WordsGrid } from "../../components/recovery";
+import { ReplaceWordsDialog, SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
 import { CustomStatusDialog, statusText } from "../../components/custom-status";
@@ -74,7 +74,8 @@ import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
-import { lockNow } from "../../components/app-lock";
+import { lockNow, systemUnlockDetail } from "../../components/app-lock";
+import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
 
@@ -100,7 +101,7 @@ const groups: { label: string; pages: Page[] }[] = [
     label: "You",
     pages: [
       { id: "profile", label: "Profile", icon: UserRound, keywords: "username name picture photo avatar identity key", body: () => <ProfileSection /> },
-      { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase", body: () => <RecoverySection /> },
+      { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase friends help recovery", body: () => <RecoverySection /> },
       { id: "devices", label: "Your devices", icon: Laptop, keywords: "phone laptop computer link add sync", body: () => <DevicesSection /> },
     ],
   },
@@ -114,7 +115,7 @@ const groups: { label: string; pages: Page[] }[] = [
         keywords: "friend requests messages invites groups strangers spam who can",
         body: () => <PrivacySection />,
       },
-      { id: "lock", label: "App lock", icon: LockKeyhole, keywords: "pin password windows hello lock protect", body: () => <AppLockSection /> },
+      { id: "lock", label: "App lock", icon: LockKeyhole, keywords: "pin password windows hello touch id fingerprint lock protect", body: () => <AppLockSection /> },
       { id: "blocked", label: "Blocked and ignored", icon: Ban, keywords: "block unblock ignore spam", body: () => <BlockedSection /> },
     ],
   },
@@ -639,7 +640,95 @@ function RecoverySection() {
           </motion.div>
         )}
       </AnimatePresence>
+      <FriendRecoveryCards />
+      <ReplaceWordsCard />
     </Section>
+  );
+}
+
+/** Replacing your recovery words if someone else may have seen them. */
+function ReplaceWordsCard() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <p className={groupLabel}>If someone saw your words</p>
+      <div className={card}>
+        <Row
+          title="Replace your recovery words"
+          detail="Get 24 new words. Your friends and chats stay, and the old words stop working."
+        >
+          <Button size="sm" variant="danger" onClick={() => setOpen(true)}>
+            Replace words
+          </Button>
+        </Row>
+      </div>
+      <ReplaceWordsDialog open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+/** Friend recovery: who keeps a piece of your words, and helping friends. */
+function FriendRecoveryCards() {
+  const fr = useFriendRecovery().data;
+  const held = useHeldShares().data ?? [];
+  const qc = useQueryClient();
+  const [choosing, setChoosing] = useState(false);
+  const [helping, setHelping] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const names = fr?.friends.map((f) => f.name) ?? [];
+  return (
+    <>
+      <p className={groupLabel}>Friend recovery</p>
+      <div className={card}>
+        <Row
+          title="Friends who can help"
+          detail={
+            fr?.on
+              ? `${namesList(names)} each keep a piece of your words. Any ${fr.needed} of them can help you back in.`
+              : "Friends you trust each keep a piece of your words. Enough of them together can help you back in."
+          }
+        >
+          <div className="flex gap-2">
+            {fr?.on && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={async () => {
+                  if (!confirm("Turn off friend recovery? Your friends will be asked to delete the pieces they keep.")) return;
+                  setBusy(true);
+                  try {
+                    await api.turnOffFriendRecovery();
+                    await qc.invalidateQueries({ queryKey: ["friend-recovery"] });
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Turn off
+              </Button>
+            )}
+            <Button size="sm" onClick={() => setChoosing(true)}>
+              {fr?.on ? "Change" : "Choose friends"}
+            </Button>
+          </div>
+        </Row>
+        <Row
+          title="Help a friend get back in"
+          detail={
+            held.length
+              ? `You keep a piece for ${namesList(held.map((h) => h.name))}. Open the help link they send you.`
+              : "When a friend chooses you, you keep a piece of their words here."
+          }
+        >
+          <Button size="sm" disabled={!held.length} onClick={() => setHelping(true)}>
+            Open a help link
+          </Button>
+        </Row>
+      </div>
+      <ChooseFriendsDialog open={choosing} onClose={() => setChoosing(false)} />
+      <HelpFriendDialog open={helping} onClose={() => setHelping(false)} />
+    </>
   );
 }
 
@@ -1184,7 +1273,7 @@ function ConnectionSection() {
 
 function AppLockSection() {
   const lock = useQuery({ queryKey: ["app-lock"], queryFn: () => api.appLock() });
-  const hello = useQuery({ queryKey: ["hello"], queryFn: () => api.helloAvailable() });
+  const system = useQuery({ queryKey: ["system-unlock"], queryFn: () => api.systemUnlock() });
   const qc = useQueryClient();
   const [choosing, setChoosing] = useState(false);
   const l = lock.data;
@@ -1227,9 +1316,9 @@ function AppLockSection() {
                   onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, l.hello, v).then(refresh)}
                 />
               </Row>
-              {hello.data && (
-                <Row title="Windows Hello" detail="Unlock with your face, fingerprint or Windows PIN instead of typing.">
-                  <Switch label="Windows Hello" checked={l.hello} onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, v, l.onNetworkChange).then(refresh)} />
+              {system.data && (
+                <Row title={`Use ${system.data}`} detail={systemUnlockDetail(system.data)}>
+                  <Switch label={`Use ${system.data}`} checked={l.hello} onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, v, l.onNetworkChange).then(refresh)} />
                 </Row>
               )}
               <Row title="PIN">

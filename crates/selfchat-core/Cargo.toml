@@ -66,5 +66,5 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [dev-dependencies]
 tempfile = "3"
 # A real personal node for the offline-delivery tests.
-selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.17.0", default-features = false, features = ["iroh"] }
+selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.18.0", default-features = false, features = ["iroh"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

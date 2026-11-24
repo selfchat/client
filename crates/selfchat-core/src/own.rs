@@ -51,6 +51,10 @@ pub(crate) enum OwnNote {
     /// The sending device is leaving: its account data there is being
     /// deleted. The others take it off the account and out of the chats.
     Left,
+    /// You replaced your recovery words on the sending device: these are
+    /// the new ones, and the change both keys signed ([`crate::keys`]).
+    /// Sealed with the old words' key, like every note before it.
+    KeyChanged { words: String, change: selfchat_proto::key_change::KeyChange },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -84,8 +88,16 @@ impl Core {
         if from.identity != s.me() {
             return Err(Error::Protocol("Only your own devices can send this.".into()));
         }
-        let key = s.words.derive(LABEL_OWN);
-        let plain = crypto::open(&key, &dm::decode_bytes(sealed)?, AAD)?;
+        // Sealed with your words, or (from a device still catching up) with
+        // the ones you replaced.
+        let bytes = dm::decode_bytes(sealed)?;
+        let plain = match crypto::open(&s.words.derive(LABEL_OWN), &bytes, AAD) {
+            Ok(p) => p,
+            Err(e) => match Self::retired_words(s) {
+                Some(old) => crypto::open(&old.derive(LABEL_OWN), &bytes, AAD)?,
+                None => return Err(e),
+            },
+        };
         let note: OwnNote = serde_json::from_slice(&plain).map_err(|_| Error::Protocol("A note couldn't be read.".into()))?;
         let mut events = vec![CoreEvent::Chats];
         match note {
@@ -156,6 +168,10 @@ impl Core {
                     self.remove_device_in(s, &leaving, first)?;
                     events.push(CoreEvent::Devices);
                 }
+            }
+            OwnNote::KeyChanged { words, change } => {
+                // Switched to once this request is handled.
+                self.note_key_changed(s, &words, change)?;
             }
             OwnNote::Unknown => {}
         }
