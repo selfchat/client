@@ -38,7 +38,6 @@ interface Db {
     group?: boolean;
     closedAt?: number;
     mutedUntil?: number;
-    sound?: string;
     /** A group invite from someone who isn't your friend. */
     invitedBy?: string;
     inviteDeclined?: boolean;
@@ -180,7 +179,6 @@ function summary(chatId: string): ChatSummary {
     invitedBy: chat.invitedBy ?? null,
     closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
     mutedUntil: chat.mutedUntil !== undefined && chat.mutedUntil > Date.now() ? chat.mutedUntil : null,
-    sound: chat.sound ?? null,
   };
 }
 
@@ -737,11 +735,6 @@ export const mockApi: CoreApi = {
     return freed;
   },
   fileCleanup: async () => ({ ...cleanup }),
-  async setChatSound(chatId, sound) {
-    const chat = db.chats.find((c) => c.id === chatId);
-    if (chat) chat.sound = sound ?? undefined;
-    persist();
-  },
   async removeFromThisDevice() {
     // The preview keeps its data in this browser: forget it and start over.
     try {

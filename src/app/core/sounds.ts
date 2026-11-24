@@ -14,6 +14,7 @@
  */
 import { api } from "./api";
 import { RINGING, RINGTONES, shouldPlay, type Ringtone, type SoundName } from "../lib/sound-rules";
+import { useCustomSound } from "../lib/custom-sound";
 
 export type { SoundName } from "../lib/sound-rules";
 
@@ -31,7 +32,7 @@ interface Note {
 
 // A major: A4 440, C#5 554.37, E5 659.25, A5 880, C#6 1108.73, E6 1318.51.
 const A3 = 220, E3 = 164.81, Cs4 = 277.18, E4 = 329.63, A4 = 440, Cs5 = 554.37, D5 = 587.33, E5 = 659.25;
-const A5 = 880, Cs6 = 1108.73, D6 = 1174.66, E6 = 1318.51, A6 = 1760, Cs7 = 2217.46;
+const A5 = 880, Cs6 = 1108.73, D6 = 1174.66, E6 = 1318.51, A6 = 1760;
 
 /** A note with a quiet octave above it, which makes it ring like a bell. */
 const bell = (freq: number, at: number, length: number, gain = 0.5): Note[] => [
@@ -51,11 +52,6 @@ const SOUNDS: Record<SoundName, Note[]> = {
   reading: bell(A5, 0, 0.12, 0.22),
   // A short low falling note.
   notSent: [{ freq: [A4, E4], at: 0, length: 0.24, wave: "triangle", gain: 0.4 }],
-  // A chat's own sounds, in the same family.
-  bell: [...bell(Cs6, 0, 0.5, 0.45), ...bell(E5, 0.02, 0.45, 0.25)],
-  drop: [{ freq: [Cs6, E5], at: 0, length: 0.16, wave: "sine", gain: 0.5 }, ...bell(A5, 0.14, 0.2, 0.35)],
-  pluck: [...bell(E5, 0, 0.1, 0.5), ...bell(A5, 0.07, 0.1, 0.5), ...bell(Cs6, 0.14, 0.22, 0.45)],
-  glass: [...bell(A6, 0, 0.35, 0.3), ...bell(Cs7, 0.06, 0.4, 0.22)],
 
   // Calls --------------------------------------------------------------------
   // Ringtones: each one round of a repeating pattern.
@@ -176,10 +172,51 @@ function whenRunning(go: (ac: AudioContext) => void) {
   void ac.resume().then(() => ac.state === "running" && go(ac));
 }
 
-/** Plays a sound now at `volume` (0 to 100), ignoring settings. For previews. */
-export function playRaw(name: SoundName, volume: number) {
+/** Decodes a sound file (for checking one you pick). */
+export async function decodeSound(data: ArrayBuffer): Promise<AudioBuffer> {
+  const ac = audio();
+  if (!ac) throw new Error("Sound isn't available here.");
+  return ac.decodeAudioData(data);
+}
+
+/** A data URL's bytes, decoded here: the app's content policy doesn't let fetch read data URLs. */
+function dataBytes(url: string): ArrayBuffer {
+  const raw = atob(url.slice(url.indexOf(",") + 1));
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes.buffer;
+}
+
+let custom: { data: string; buffer: Promise<AudioBuffer> } | null = null;
+
+/** Your own message sound, decoded once. */
+function customBuffer(data: string): Promise<AudioBuffer> {
+  if (custom?.data !== data) custom = { data, buffer: decodeSound(dataBytes(data)) };
+  return custom.buffer;
+}
+
+/** Plays your own sound file at `volume`. */
+function playFile(ac: AudioContext, data: string, volume: number) {
+  void customBuffer(data)
+    .then((buffer) => {
+      const src = ac.createBufferSource();
+      src.buffer = buffer;
+      const gain = ac.createGain();
+      gain.gain.value = Math.min(1, volume / 100);
+      src.connect(gain).connect(ac.destination);
+      src.start();
+    })
+    .catch(() => schedule(ac, "message", output(ac, volume)));
+}
+
+/**
+ * Plays a sound now at `volume` (0 to 100), ignoring settings. For
+ * previews. A new message uses your own sound when you've picked one.
+ */
+export function playRaw(name: SoundName, volume: number, { builtIn = false }: { builtIn?: boolean } = {}) {
   if (volume <= 0) return;
-  whenRunning((ac) => schedule(ac, name, output(ac, volume)));
+  const own = name === "message" && !builtIn ? useCustomSound.getState().sound : null;
+  whenRunning((ac) => (own ? playFile(ac, own.data, volume) : schedule(ac, name, output(ac, volume))));
 }
 
 /** The ringing pattern for a ringtone setting. */

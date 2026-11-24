@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -36,6 +36,7 @@ import {
   Users,
   Volume2,
   X,
+  Upload,
 } from "lucide-react";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
 import { api, errorMessage, type CheckState, type CustomStatus, type Settings, type Theme } from "../../core/api";
@@ -60,7 +61,8 @@ import {
 import { useUi } from "../../core/ui-store";
 import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
-import { playRaw, ringtoneSound, type SoundName } from "../../core/sounds";
+import { decodeSound, playRaw, ringtoneSound, type SoundName } from "../../core/sounds";
+import { MAX_SECONDS, readSoundFile, useCustomSound } from "../../lib/custom-sound";
 import { SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
@@ -1525,6 +1527,55 @@ function SoundRow({ title, detail, names, s, set }: { title: string; detail?: st
   );
 }
 
+/** Your own sound for new messages, picked from a file, on this device. */
+function OwnSoundRow({ volume }: { volume: number }) {
+  const { sound, set } = useCustomSound();
+  const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Row
+      title="Your own sound"
+      detail={
+        error ? (
+          <span className="text-danger">{error}</span>
+        ) : sound ? (
+          `New messages play ${sound.name} on this device.`
+        ) : (
+          `Use a sound file of yours for new messages, up to ${MAX_SECONDS} seconds, on this device.`
+        )
+      }
+    >
+      <input
+        ref={input}
+        type="file"
+        accept="audio/*"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setError(null);
+          try {
+            const picked = await readSoundFile(file, decodeSound);
+            set(picked);
+            playRaw("message", volume);
+          } catch (err) {
+            setError(errorMessage(err));
+          }
+        }}
+      />
+      {sound && (
+        <Button size="sm" variant="ghost" onClick={() => set(null)}>
+          Use the chime
+        </Button>
+      )}
+      <Button size="sm" onClick={() => input.current?.click()}>
+        <Upload /> {sound ? "Change" : "Choose a sound"}
+      </Button>
+    </Row>
+  );
+}
+
 function SoundsSection() {
   const [s, set] = useSetting();
   if (!s) return null;
@@ -1532,12 +1583,13 @@ function SoundsSection() {
     <Section id="sounds" title="Sounds" description="Choose which sounds play. Do not disturb turns them all off.">
       <h4 className={groupLabel}>Messages</h4>
       <div className={card}>
-        <Row title="New message" detail="A soft chime. Each chat can have its own sound, in its menu.">
+        <Row title="New message" detail="A soft chime, or your own sound below.">
           <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)} aria-label="Preview new message">
             <Volume2 /> Play
           </Button>
           <Switch label="New message" checked={s.soundMessages} onCheckedChange={(v) => set({ soundMessages: v })} />
         </Row>
+        <OwnSoundRow volume={s.soundVolume} />
         <SoundRow s={s} set={set} names={["mention"]} title="Mentions" detail="When someone @-mentions you, also in muted chats." />
         <SoundRow s={s} set={set} names={["reading"]} title="Chat you're reading" detail="One quiet note for a message in the chat you have open." />
         <SoundRow s={s} set={set} names={["notSent"]} title="Not sent" detail="When one of your messages couldn't be sent." />

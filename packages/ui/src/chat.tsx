@@ -434,8 +434,15 @@ export const Composer = forwardRef<
         )}
         </AnimatePresence>
         {/* Its own surface and a firm edge, so it reads as the place to type,
-            not another message; the edge lights up in your accent while typing. */}
-        <div className="rounded-2xl border border-line-strong bg-surface-2 shadow-pane transition-[border-color,box-shadow] duration-150 focus-within:border-volt/70 focus-within:ring-3 focus-within:ring-volt/15">
+            not another message. The edge lights up in your accent once you
+            start typing, not just because the box has focus: it's focused
+            as soon as a chat opens, before you've touched it. */}
+        <div
+          className={cn(
+            "rounded-2xl border bg-surface-2 shadow-pane transition-[border-color,box-shadow] duration-150",
+            text ? "border-volt/70 ring-3 ring-volt/15" : "border-line-strong",
+          )}
+        >
           {above}
           <div className="flex items-end gap-2 px-3 py-2.5">
             {leading}

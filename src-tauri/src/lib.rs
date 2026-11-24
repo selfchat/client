@@ -131,7 +131,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage_info,
             clear_received_files,
             remove_files,
-            set_chat_sound,
             download_link_video,
             remove_from_this_device,
             gifs_available,
@@ -253,6 +252,8 @@ pub fn run() {
     // Dev builds skip this so test profiles can run side by side.
     #[cfg(not(debug_assertions))]
     let app = app.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    #[cfg(debug_assertions)]
+    use tauri_plugin_single_instance as _;
     app.plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::AUTOSTART_ARG]),
