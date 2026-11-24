@@ -5775,7 +5775,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6458,7 +6458,7 @@ dependencies = [
 [[package]]
 name = "selfchat-node"
 version = "0.17.0"
-source = "git+https://github.com/selfchat/server?rev=db04ec1d0ba8aca63c737d52e3fd38b82aca94c4#db04ec1d0ba8aca63c737d52e3fd38b82aca94c4"
+source = "git+https://github.com/selfchat/server?tag=v0.17.0#185bf9f3331a62abab4d34c543279e9a1225b141"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6486,7 +6486,7 @@ dependencies = [
 [[package]]
 name = "selfchat-proto"
 version = "0.17.0"
-source = "git+https://github.com/selfchat/server?rev=db04ec1d0ba8aca63c737d52e3fd38b82aca94c4#db04ec1d0ba8aca63c737d52e3fd38b82aca94c4"
+source = "git+https://github.com/selfchat/server?tag=v0.17.0#185bf9f3331a62abab4d34c543279e9a1225b141"
 dependencies = [
  "base64 0.22.1",
  "bip39",
