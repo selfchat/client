@@ -311,6 +311,36 @@ pub struct CallStats {
     pub speaker_db: Option<f32>,
     /// The codec and its settings, like "Opus 32 kbps, 48 kHz mono, 20 ms".
     pub codec: String,
+    /// The voice's bitrate now, in kilobits a second. It follows `quality`.
+    pub bitrate_kbps: u32,
+    /// How well the connection is doing.
+    pub quality: Option<CallQuality>,
+}
+
+/// How well a call's connection is doing, from its latency, jitter and
+/// packet loss. The voice's bitrate follows it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum CallQuality {
+    Poor,
+    Fair,
+    Good,
+    Excellent,
+}
+
+/// Who's talking in a call right now, for the green ring around a picture.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallLevels {
+    /// You're talking (and your microphone is on).
+    pub me: bool,
+    /// The friend is talking.
+    pub them: bool,
+    /// How loud your microphone is right now, in dB (about -90 for
+    /// silence, 0 for as loud as it goes), whether or not it's muted.
+    pub microphone_db: f32,
 }
 
 /// Where a call is.
@@ -344,12 +374,17 @@ pub struct CallInfo {
     pub answered_at: Option<i64>,
     /// Your microphone reaches the call.
     pub microphone: bool,
+    /// You hear nothing from the call, and your microphone is off.
+    #[serde(default)]
+    pub deafened: bool,
     /// Devices are connected directly, not through a relay. `None` until known.
     pub direct: Option<bool>,
     /// Round-trip time, once known.
     pub rtt_ms: Option<u32>,
     /// Something wrong with this device's audio, in plain words.
     pub problem: Option<String>,
+    /// How well the connection is doing, once known.
+    pub quality: Option<CallQuality>,
 }
 
 /// Your 6-digit friend code, while it works.
@@ -808,6 +843,17 @@ pub enum CoreEvent {
     Call,
     /// Friend recovery changed: who holds a share of yours, or whose you hold.
     Recovery,
+}
+
+/// How messages reach the others in a chat right now.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPath {
+    /// Straight between your devices, not through a relay.
+    pub direct: bool,
+    /// Round-trip time, once known.
+    pub rtt_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

@@ -1157,6 +1157,25 @@ pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
     Ok(())
 }
 
+/// Stops you hearing the call (and turns your microphone off), or undoes it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_deafened(app: AppHandle, on: bool) -> R<()> {
+    call_net(&app).await?.set_deafened(on);
+    Ok(())
+}
+
+/// How messages reach the others in a chat right now: directly or through
+/// a relay. Nothing when no connection to them is open.
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_path(app: AppHandle, chat_id: String) -> R<Option<selfchat_core::ChatPath>> {
+    match app.state::<NetState>().0.lock().await.as_ref() {
+        Some(n) => Ok(n.chat_path(&chat_id)?),
+        None => Ok(None),
+    }
+}
+
 /// The call on this device right now, if any.
 #[tauri::command]
 #[specta::specta]
@@ -1187,6 +1206,17 @@ pub async fn set_call_device(app: AppHandle, kind: crate::audio::CallDeviceKind,
     .await
     .map_err(|_| CommandError { message: "Couldn't change that.".into() })?
     .map_err(|message: String| CommandError { message })
+}
+
+/// Sets how loud your microphone is sent, or how loud calls play, in
+/// percent (100 as it comes, up to 200). A call that's on changes at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_call_volume(app: AppHandle, kind: crate::audio::CallDeviceKind, percent: u16) -> R<()> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.set_volume(kind, percent))
+        .await
+        .map_err(|_| CommandError { message: "Couldn't change the volume.".into() })
 }
 
 /// The numbers behind the call that's on, for Call details. Updated once a
@@ -1303,4 +1333,11 @@ pub async fn stop_help(app: AppHandle) {
     if let Some(s) = session {
         s.stop().await;
     }
+}
+
+/// Who's talking in the call right now, for the green ring around a picture.
+#[tauri::command]
+#[specta::specta]
+pub async fn call_levels(app: AppHandle) -> Option<selfchat_core::CallLevels> {
+    app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.call_levels())
 }

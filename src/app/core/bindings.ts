@@ -1316,10 +1316,33 @@ async setMicrophone(on: boolean) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Stops you hearing the call (and turns your microphone off), or undoes it.
+ */
+async setDeafened(on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_deafened", { on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The call on this device right now, if any.
  */
 async currentCall() : Promise<CallInfo | null> {
     return await TAURI_INVOKE("current_call");
+},
+/**
+ * How messages reach the others in a chat right now: directly or through
+ * a relay. Nothing when no connection to them is open.
+ */
+async chatPath(chatId: string) : Promise<Result<ChatPath | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("chat_path", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 /**
  * The microphones and speakers there are, and which ones calls use.
@@ -1345,11 +1368,29 @@ async setCallDevice(kind: CallDeviceKind, id: string | null) : Promise<Result<Ca
 }
 },
 /**
+ * Sets how loud your microphone is sent, or how loud calls play, in
+ * percent (100 as it comes, up to 200). A call that's on changes at once.
+ */
+async setCallVolume(kind: CallDeviceKind, percent: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_call_volume", { kind, percent }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The numbers behind the call that's on, for Call details. Updated once a
  * second; nothing before the call starts.
  */
 async callStats() : Promise<CallStats | null> {
     return await TAURI_INVOKE("call_stats");
+},
+/**
+ * Who's talking in the call right now, for the green ring around a picture.
+ */
+async callLevels() : Promise<CallLevels | null> {
+    return await TAURI_INVOKE("call_levels");
 }
 }
 
@@ -1432,7 +1473,15 @@ speaker: string | null;
 /**
  * The system's own microphone and speaker right now, by name.
  */
-systemMicrophone: string | null; systemSpeaker: string | null }
+systemMicrophone: string | null; systemSpeaker: string | null; 
+/**
+ * How loud the microphone is sent, in percent: 100 as it comes, up to 200.
+ */
+microphoneVolume: number; 
+/**
+ * How loud the call plays, in percent: 100 as it comes, up to 200.
+ */
+speakerVolume: number }
 /**
  * The call on this device right now.
  */
@@ -1458,6 +1507,10 @@ answeredAt: number | null;
  */
 microphone: boolean; 
 /**
+ * You hear nothing from the call, and your microphone is off.
+ */
+deafened?: boolean; 
+/**
  * Devices are connected directly, not through a relay. `None` until known.
  */
 direct: boolean | null; 
@@ -1468,7 +1521,28 @@ rttMs: number | null;
 /**
  * Something wrong with this device's audio, in plain words.
  */
-problem: string | null }
+problem: string | null; 
+/**
+ * How well the connection is doing, once known.
+ */
+quality: CallQuality | null }
+/**
+ * Who's talking in a call right now, for the green ring around a picture.
+ */
+export type CallLevels = { 
+/**
+ * You're talking (and your microphone is on).
+ */
+me: boolean; 
+/**
+ * The friend is talking.
+ */
+them: boolean; 
+/**
+ * How loud your microphone is right now, in dB (about -90 for
+ * silence, 0 for as loud as it goes), whether or not it's muted.
+ */
+microphoneDb: number }
 /**
  * How a call went, kept with its message in the chat.
  */
@@ -1485,6 +1559,11 @@ export type CallOutcome =
  * They talked.
  */
 "answered"
+/**
+ * How well a call's connection is doing, from its latency, jitter and
+ * packet loss. The voice's bitrate follows it.
+ */
+export type CallQuality = "poor" | "fair" | "good" | "excellent"
 /**
  * A call that ended. The message's author is the person who called.
  */
@@ -1569,8 +1648,28 @@ microphoneDb: number | null; speakerDb: number | null;
 /**
  * The codec and its settings, like "Opus 32 kbps, 48 kHz mono, 20 ms".
  */
-codec: string }
+codec: string; 
+/**
+ * The voice's bitrate now, in kilobits a second. It follows `quality`.
+ */
+bitrateKbps: number; 
+/**
+ * How well the connection is doing.
+ */
+quality: CallQuality | null }
 export type ChatKind = "direct" | "group"
+/**
+ * How messages reach the others in a chat right now.
+ */
+export type ChatPath = { 
+/**
+ * Straight between your devices, not through a relay.
+ */
+direct: boolean; 
+/**
+ * Round-trip time, once known.
+ */
+rttMs: number | null }
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
  * Messages from others sent after this (ms) are unread. The chat opens

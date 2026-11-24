@@ -1,8 +1,10 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type {
   AppLock,
+  ChatPath,
   CallDevices,
   CallStats,
+  CallLevels,
   CallDeviceKind,
   CallInfo,
   HeldFor,
@@ -47,8 +49,11 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  ChatPath,
   CallDevice,
   CallStats,
+  CallLevels,
+  CallQuality,
   CallDevices,
   CallDeviceKind,
   CallInfo,
@@ -341,14 +346,22 @@ export interface CoreApi {
   hangUp(): Promise<void>;
   /** Turns your microphone on or off for the call. */
   setMicrophone(on: boolean): Promise<void>;
+  /** Stops you hearing the call, and turns your microphone off; or undoes it. */
+  setDeafened(on: boolean): Promise<void>;
   /** The call on this device right now, if any. */
   currentCall(): Promise<CallInfo | null>;
+  /** How messages reach the others in a chat right now: directly or through a relay. Null when no connection is open. */
+  chatPath(chatId: string): Promise<ChatPath | null>;
   /** The microphones and speakers there are, and which ones calls use. */
   callDevices(): Promise<CallDevices>;
   /** Picks the microphone or speaker calls use (null: the system's). A call that's on switches straight away. */
   setCallDevice(kind: CallDeviceKind, id: string | null): Promise<CallDevices>;
+  /** How loud your microphone is sent, or calls play, in percent (100 as it comes, up to 200). */
+  setCallVolume(kind: CallDeviceKind, percent: number): Promise<void>;
   /** The numbers behind the call that's on, for Call details. Null before it starts. */
   callStats(): Promise<CallStats | null>;
+  /** Who's talking in the call right now. */
+  callLevels(): Promise<CallLevels | null>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
   /** Asks where to save, then writes the words. False if cancelled. */

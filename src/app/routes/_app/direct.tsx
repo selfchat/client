@@ -1,5 +1,6 @@
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
+import { CallDock } from "../../components/call";
 import { AnimatePresence, motion } from "motion/react";
 import { BellOff, ChevronDown, MessageCircle, Plus, Users } from "lucide-react";
 import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, spring } from "@selfchat/ui";
@@ -302,6 +303,7 @@ function ChatList() {
           </div>
         )}
       </div>
+      <CallDock />
       <MeCard />
     </Pane>
   );

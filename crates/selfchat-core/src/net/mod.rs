@@ -47,7 +47,7 @@ pub use add_device::{DeviceCodeBoard, DeviceCodeListener, DeviceCodeState};
 pub use restore::fetch_backup;
 
 use crate::messaging::Delivery;
-use crate::{now_ms, Core, Error, Result};
+use crate::{now_ms, ChatPath, Core, Error, Result};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// When a friend has a mailbox server, don't wait long for their device.
@@ -328,6 +328,28 @@ impl Net {
                 tracing::debug!(error = %e, "couldn't republish identity record");
             }
         }
+    }
+
+    /// How messages reach the others in a chat right now: directly, or
+    /// through a relay, from the connections open to their devices. `None`
+    /// when none is open (they connect again when there's something to send).
+    pub fn chat_path(&self, chat_id: &str) -> Result<Option<ChatPath>> {
+        let devices = self.core.typing_targets(chat_id)?;
+        let conns = self.conns.lock().expect("conns lock");
+        let mut found: Option<ChatPath> = None;
+        for d in devices {
+            let Ok(id) = endpoint_id(&d) else { continue };
+            let Some(conn) = conns.get(&id).filter(|c| c.close_reason().is_none()) else { continue };
+            let paths = conn.paths();
+            let Some(path) = paths.iter().find(|p| p.is_selected()) else { continue };
+            let here = ChatPath { direct: path.is_ip(), rtt_ms: u32::try_from(path.rtt().as_millis()).ok() };
+            found = Some(match found {
+                // Direct only if every open connection is.
+                Some(f) => ChatPath { direct: f.direct && here.direct, rtt_ms: f.rtt_ms.max(here.rtt_ms) },
+                None => here,
+            });
+        }
+        Ok(found)
     }
 
     pub async fn shutdown(&self) {

@@ -2217,12 +2217,11 @@ impl Store {
         Ok(())
     }
 
-    pub fn outbox_left_for_message(&self, message_id: &str) -> Result<i64> {
-        Ok(self.conn.query_row(
-            "SELECT count(*) FROM outbox WHERE message_id = ?1",
-            [message_id],
-            |r| r.get(0),
-        )?)
+    /// The devices a message hasn't reached yet.
+    pub fn outbox_devices_for_message(&self, message_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT device FROM outbox WHERE message_id = ?1")?;
+        let rows = stmt.query_map([message_id], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn outbox_len(&self) -> Result<i64> {

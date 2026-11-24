@@ -15,7 +15,7 @@
 //!
 //! One call at a time: a device in a call answers a ring with "busy".
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -27,10 +27,39 @@ use selfchat_proto::identity::DeviceCert;
 
 use super::{device_of, endpoint_id, net_err, read_frame, Net, CONNECT_TIMEOUT};
 use crate::audio::{
-    level_db, AudioDevice, AudioPorts, EchoCanceller, JitterBuffer, JitterMeter, Next, NullAudio, Speaker, VoiceDecoder, VoiceEncoder,
-    FRAME_10MS, VOICE_BITRATE,
+    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, EchoCanceller, JitterBuffer, JitterMeter, Next, NullAudio,
+    QualityControl, Speaker, Tuning, VoiceDecoder, VoiceEncoder, FRAME_10MS, VOICE_BITRATE,
 };
-use crate::{now_ms, CallInfo, CallOutcome, CallState, CallStats, CoreEvent, Error, Result};
+use crate::{now_ms, CallInfo, CallLevels, CallOutcome, CallQuality, CallState, CallStats, CoreEvent, Error, Result};
+
+/// Louder than this (dB below full scale) counts as talking.
+const TALKING_DB: f32 = -45.0;
+/// How fast a held level falls back, in dB a 20 ms frame: about a quarter
+/// second from talking to quiet, so the ring doesn't flicker between words.
+const LEVEL_FALL_DB: f32 = 2.0;
+
+/// The loudness of each side right now, held a moment.
+struct Levels {
+    mic: AtomicU32,
+    speaker: AtomicU32,
+}
+
+impl Default for Levels {
+    fn default() -> Self {
+        Self { mic: AtomicU32::new((-90.0f32).to_bits()), speaker: AtomicU32::new((-90.0f32).to_bits()) }
+    }
+}
+
+impl Levels {
+    fn hold(cell: &AtomicU32, db: f32) {
+        let was = f32::from_bits(cell.load(Ordering::Relaxed));
+        cell.store(db.max(was - LEVEL_FALL_DB).to_bits(), Ordering::Relaxed);
+    }
+
+    fn get(cell: &AtomicU32) -> f32 {
+        f32::from_bits(cell.load(Ordering::Relaxed))
+    }
+}
 
 /// How long to try reaching each of a friend's devices to ring it.
 const RING_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -57,13 +86,19 @@ pub(crate) struct CallSlot {
     device: Option<String>,
     conn: Option<Connection>,
     mic: Arc<AtomicBool>,
+    /// You hear nothing from the call.
+    deaf: Arc<AtomicBool>,
+    /// Whether the microphone was on before you deafened, to put it back.
+    mic_before_deaf: bool,
     /// Call details, once the call is on.
     stats: Option<CallStats>,
+    /// Who's talking, once the audio runs.
+    levels: Option<Arc<Levels>>,
 }
 
 impl CallSlot {
     fn new(info: CallInfo) -> Self {
-        Self { info, rung: Vec::new(), device: None, conn: None, mic: Arc::new(AtomicBool::new(true)), stats: None }
+        Self { info, rung: Vec::new(), device: None, conn: None, mic: Arc::new(AtomicBool::new(true)), deaf: Arc::new(AtomicBool::new(false)), mic_before_deaf: true, stats: None, levels: None }
     }
 
     fn is(&self, id: &str, outgoing: bool, state: CallState) -> bool {
@@ -105,6 +140,17 @@ impl Net {
         self.slot(|s| s.as_ref().and_then(|s| s.stats.clone()))
     }
 
+    /// Who's talking right now, while the call's audio runs.
+    pub fn call_levels(&self) -> Option<CallLevels> {
+        self.slot(|s| {
+            let s = s.as_ref()?;
+            let l = s.levels.as_ref()?;
+            let mic_on = s.mic.load(Ordering::Relaxed);
+            let mic = Levels::get(&l.mic);
+            Some(CallLevels { me: mic_on && mic > TALKING_DB, them: Levels::get(&l.speaker) > TALKING_DB, microphone_db: mic })
+        })
+    }
+
     /// Calls the friend in a direct chat: rings all their devices. Returns
     /// once each has rung or couldn't be reached; fails if none rang, which
     /// leaves a missed call in the chat.
@@ -122,9 +168,11 @@ impl Net {
             state: CallState::Ringing,
             answered_at: None,
             microphone: true,
+            deafened: false,
             direct: None,
             rtt_ms: None,
             problem: None,
+            quality: None,
         };
         self.slot(|s| {
             if s.is_some() {
@@ -228,9 +276,11 @@ impl Net {
                     state: CallState::Ringing,
                     answered_at: None,
                     microphone: true,
+                    deafened: false,
                     direct: None,
                     rtt_ms: None,
                     problem: None,
+                    quality: None,
                 });
                 slot.device = Some(remote.to_owned());
                 *s = Some(slot);
@@ -368,12 +418,41 @@ impl Net {
         }
     }
 
-    /// Lets your voice reach the call, or stops it.
+    /// Lets your voice reach the call, or stops it. Turning it on while
+    /// deafened lets you hear the call again too.
     pub fn set_microphone(&self, on: bool) {
         let changed = self.slot(|s| match s.as_mut() {
-            Some(s) if s.info.microphone != on => {
+            Some(s) if s.info.microphone != on || (on && s.info.deafened) => {
                 s.mic.store(on, Ordering::Relaxed);
                 s.info.microphone = on;
+                if on {
+                    s.deaf.store(false, Ordering::Relaxed);
+                    s.info.deafened = false;
+                }
+                true
+            }
+            _ => false,
+        });
+        if changed {
+            self.call_changed();
+        }
+    }
+
+    /// Stops you hearing the call, and turns your microphone off while you
+    /// can't hear. Undeafening puts the microphone back how it was.
+    pub fn set_deafened(&self, on: bool) {
+        let changed = self.slot(|s| match s.as_mut() {
+            Some(s) if s.info.deafened != on => {
+                let mic = if on {
+                    s.mic_before_deaf = s.info.microphone;
+                    false
+                } else {
+                    s.mic_before_deaf
+                };
+                s.deaf.store(on, Ordering::Relaxed);
+                s.info.deafened = on;
+                s.mic.store(mic, Ordering::Relaxed);
+                s.info.microphone = mic;
                 true
             }
             _ => false,
@@ -496,13 +575,26 @@ async fn run_call(net: Weak<Net>, conn: Connection, id: String, mic_on: Arc<Atom
     let jitter = Arc::new(Mutex::new(JitterBuffer::default()));
     let heard = Arc::new(Mutex::new(Instant::now()));
     let meter = Arc::new(Mutex::new(Meter::default()));
-    let watched = Watched { jitter: jitter.clone(), heard: heard.clone(), meter: meter.clone(), speaker: speaker.clone() };
+    let levels = Arc::new(Levels::default());
+    let tuning: Arc<Mutex<Option<Tuning>>> = Arc::new(Mutex::new(None));
+    let deaf = net
+        .upgrade()
+        .and_then(|n| {
+            n.slot(|s| {
+                s.as_mut().filter(|s| s.info.id == id).map(|s| {
+                    s.levels = Some(levels.clone());
+                    s.deaf.clone()
+                })
+            })
+        })
+        .unwrap_or_default();
+    let watched = Watched { jitter: jitter.clone(), heard: heard.clone(), meter: meter.clone(), speaker: speaker.clone(), tuning: tuning.clone() };
 
     tokio::select! {
         _ = conn.closed() => {}
-        _ = send_audio(&conn, mic, encoder, aec.clone(), mic_on, meter.clone()) => {}
+        _ = send_audio(&conn, mic, encoder, aec.clone(), mic_on, meter.clone(), levels.clone(), tuning) => {}
         _ = receive_audio(&conn, jitter.clone(), heard, meter.clone()) => {}
-        _ = play_audio(&speaker, decoder, aec, jitter, meter) => {}
+        _ = play_audio(&speaker, decoder, aec, jitter, meter, levels, deaf) => {}
         _ = watch_call(&net, &conn, &id, watched) => {}
     }
     conn.close(HANG_UP.into(), b"hang up");
@@ -548,6 +640,8 @@ struct Watched {
     heard: Arc<Mutex<Instant>>,
     meter: Arc<Mutex<Meter>>,
     speaker: Arc<Speaker>,
+    /// The voice's settings for the connection now, for the sender to pick up.
+    tuning: Arc<Mutex<Option<Tuning>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -556,6 +650,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Microphone to datagrams, every 20 ms. Sends silence while the microphone
 /// is off, and while it's quiet so the other side knows the call is alive.
+#[allow(clippy::too_many_arguments)] // each is one part of the call's audio
 async fn send_audio(
     conn: &Connection,
     mut mic: tokio::sync::mpsc::Receiver<Vec<f32>>,
@@ -563,6 +658,8 @@ async fn send_audio(
     aec: Arc<Mutex<EchoCanceller>>,
     mic_on: Arc<AtomicBool>,
     meter: Arc<Mutex<Meter>>,
+    levels: Arc<Levels>,
+    tuning: Arc<Mutex<Option<Tuning>>>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -571,6 +668,10 @@ async fn send_audio(
     let mut seq: u32 = 0;
     loop {
         tick.tick().await;
+        // The connection's quality changed: retune the voice.
+        if let Some(t) = lock(&tuning).take() {
+            encoder.tune(t);
+        }
         while let Ok(mut frame) = mic.try_recv() {
             if frame.len() != FRAME_10MS {
                 continue;
@@ -590,6 +691,8 @@ async fn send_audio(
         }
         for mut frame in frames {
             let on = mic_on.load(Ordering::Relaxed);
+            // The level shows even while muted, for the input meter.
+            Levels::hold(&levels.mic, level_db(rms(&frame)));
             if !on {
                 frame.fill(0.0);
             }
@@ -625,6 +728,8 @@ async fn play_audio(
     aec: Arc<Mutex<EchoCanceller>>,
     jitter: Arc<Mutex<JitterBuffer>>,
     meter: Arc<Mutex<Meter>>,
+    levels: Arc<Levels>,
+    deaf: Arc<AtomicBool>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -634,11 +739,17 @@ async fn play_audio(
             continue;
         }
         let next = lock(&jitter).pop();
-        let pcm = match next {
+        let mut pcm = match next {
             Next::Packet(p) => decoder.decode(Some(&p)),
             Next::Lost => decoder.decode(None),
             Next::Wait => continue,
         };
+        // Who's talking still shows while you're deafened.
+        Levels::hold(&levels.speaker, level_db(rms(&pcm)));
+        // Deafened: keep decoding so the voice picks up cleanly, play silence.
+        if deaf.load(Ordering::Relaxed) {
+            pcm.fill(0.0);
+        }
         {
             let mut aec = lock(&aec);
             for half in pcm.chunks(FRAME_10MS) {
@@ -654,21 +765,64 @@ async fn play_audio(
 /// silent.
 async fn watch_call(net: &Weak<Net>, conn: &Connection, id: &str, w: Watched) {
     let mut last = (Instant::now(), 0u64, 0u64);
+    let mut control = QualityControl::default();
+    let mut tuned = tuning_for(CallQuality::Good);
+    tuned.bitrate = VOICE_BITRATE;
+    // What the last second's loss is measured against: (network packets
+    // lost, audio sent, audio missing, audio expected) so far.
+    let mut before = (0u32, 0u32, 0u32, 0u32);
     loop {
         if let Some(n) = net.upgrade() {
             n.update_path(id, conn);
-            let stats = call_stats(conn, &w, &mut last);
-            n.slot(|s| {
-                if let Some(s) = s.as_mut().filter(|s| s.info.id == id) {
+            let mut stats = call_stats(conn, &w, &mut last);
+            // How well the connection did this second, both ways: our audio
+            // getting through (the network's losses), and theirs reaching us.
+            let missing = stats.audio_lost + stats.audio_late;
+            let expected = missing + stats.audio_received;
+            let pct = |part: u32, whole: u32| if whole == 0 { 0.0 } else { part as f32 * 100.0 / whole as f32 };
+            let out_loss = pct(stats.network_lost.saturating_sub(before.0), stats.audio_sent.saturating_sub(before.1));
+            let in_loss = pct(missing.saturating_sub(before.2), expected.saturating_sub(before.3));
+            before = (stats.network_lost, stats.audio_sent, missing, expected);
+            let quality = control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, out_loss.max(in_loss)));
+            // Through a relay the voice stays at Good's bitrate at most:
+            // relays limit how fast each device may send.
+            let relayed = !conn.paths().iter().find(|p| p.is_selected()).is_some_and(|p| p.is_ip());
+            let want = tuning_for(relay_cap(quality, relayed));
+            if want != tuned {
+                tuned = want;
+                *lock(&w.tuning) = Some(want);
+            }
+            stats.quality = Some(quality);
+            stats.bitrate_kbps = tuned.bitrate / 1000;
+            stats.codec = format!("Opus {} kbps, {} kHz mono, {} ms", tuned.bitrate / 1000, call::SAMPLE_RATE / 1000, call::FRAME_MS);
+            let changed = n.slot(|s| match s.as_mut().filter(|s| s.info.id == id) {
+                Some(s) => {
                     s.stats = Some(stats);
+                    let changed = s.info.quality != Some(quality);
+                    s.info.quality = Some(quality);
+                    changed
                 }
+                None => false,
             });
+            if changed {
+                n.call_changed();
+            }
         }
         tokio::time::sleep(PATH_EVERY).await;
         if lock(&w.heard).elapsed() > SILENT_FOR {
             conn.close(LOST.into(), b"lost");
             return;
         }
+    }
+}
+
+/// The quality the voice is tuned for: Excellent drops to Good through a
+/// relay, which limits how fast each device may send.
+fn relay_cap(quality: CallQuality, relayed: bool) -> CallQuality {
+    if relayed && quality == CallQuality::Excellent {
+        CallQuality::Good
+    } else {
+        quality
     }
 }
 
@@ -724,5 +878,19 @@ fn call_stats(conn: &Connection, w: &Watched, last: &mut (Instant, u64, u64)) ->
         microphone_db,
         speaker_db,
         codec: format!("Opus {} kbps, {} kHz mono, {frame_ms} ms", VOICE_BITRATE / 1000, call::SAMPLE_RATE / 1000),
+        bitrate_kbps: VOICE_BITRATE / 1000,
+        quality: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relay_caps_the_voice_at_good() {
+        assert_eq!(relay_cap(CallQuality::Excellent, true), CallQuality::Good);
+        assert_eq!(relay_cap(CallQuality::Excellent, false), CallQuality::Excellent);
+        assert_eq!(relay_cap(CallQuality::Fair, true), CallQuality::Fair, "lower stays as it is");
     }
 }

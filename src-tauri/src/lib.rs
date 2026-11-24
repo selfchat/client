@@ -164,10 +164,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             decline_call,
             hang_up,
             set_microphone,
+            set_deafened,
             current_call,
+            chat_path,
             call_devices,
             set_call_device,
+            set_call_volume,
             call_stats,
+            call_levels,
         ])
         .typ::<CoreEvent>()
 }
