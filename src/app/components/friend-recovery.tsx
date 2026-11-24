@@ -17,6 +17,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { Avatar, Button, Checkbox, Dialog, Field, Select, Textarea, cn, slide } from "@selfchat/ui";
 import { api, errorMessage, type HelpCheck, type HelpStatus } from "../core/api";
 import { useContacts } from "../core/queries";
+import { DocsLink } from "./docs-link";
 
 export function useFriendRecovery() {
   return useQuery({ queryKey: ["friend-recovery"], queryFn: () => api.friendRecovery() });
@@ -119,6 +120,9 @@ export function ChooseFriendsDialog({ open, onClose }: { open: boolean; onClose:
         <p className="mt-3 text-[12.5px] text-faint">
           Pick friends who don't all know each other well, and whom you can reach on a call or in person.
         </p>
+        <DocsLink path="privacy-and-safety/recovery-words#friends-who-can-help" className="mt-2">
+          How friend recovery works
+        </DocsLink>
         {error && (
           <p role="alert" className="mt-3 text-[13px] text-danger">
             {error}
@@ -196,6 +200,9 @@ export function HelpFriendDialog({ open, onClose }: { open: boolean; onClose: ()
         <motion.div key={step} {...slide} className="text-left">
           {step === "link" && (
             <>
+              <DocsLink path="privacy-and-safety/recovery-words#when-a-friend-asks-you-for-help" className="mb-3">
+                How helping a friend works
+              </DocsLink>
               <Field label="Help link" hint="Your friend's new device shows it, starting with selfchat://help/">
                 <Textarea
                   autoFocus
@@ -338,6 +345,9 @@ export function AskFriendsDialog({ open, onClose, onWords }: { open: boolean; on
           </p>
         ) : (
           <>
+            <DocsLink path="privacy-and-safety/recovery-words#without-your-words-ask-friends-for-help" className="mb-3">
+              How asking friends for help works
+            </DocsLink>
             <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[13.5px] text-muted">
               <li>Send this link to the friends you chose, any way you like.</li>
               <li>Call them or meet them, and read out the help code below. They help only if it matches.</li>

@@ -75,6 +75,8 @@ import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
+import { DocsLink } from "../../components/docs-link";
+import { SETTINGS_DOCS } from "../../lib/docs";
 import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
@@ -353,6 +355,7 @@ function Section({ id, title, description, children }: { id: string; title: stri
         <div className="min-w-0">
           <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">{title}</h3>
           {description && <p className="mt-1.5 max-w-[56ch] leading-relaxed text-muted">{description}</p>}
+          {SETTINGS_DOCS[id] && <DocsLink path={SETTINGS_DOCS[id]} className="mt-2" />}
         </div>
       </header>
       {/* Direct children are spaced by the gap; buttons keep their own width. */}

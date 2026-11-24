@@ -7,6 +7,7 @@ import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { WindowFrame } from "../components/window-frame";
 import { AskFriendsDialog } from "../components/friend-recovery";
+import { DocsLink } from "../components/docs-link";
 
 export const Route = createFileRoute("/restore")({
   beforeLoad: async ({ context }) => {
@@ -67,6 +68,7 @@ function Restore() {
           <div>
             <h1 className="font-display text-3xl font-semibold tracking-tight">Welcome back</h1>
             <p className="mt-2 text-muted">Enter your 24 recovery words, then pick where your chats come back from.</p>
+            <DocsLink path="privacy-and-safety/recovery-words#get-your-account-back" className="mt-2" />
           </div>
 
           <Field label="Recovery words" hint={`${count} of 24 words`}>
