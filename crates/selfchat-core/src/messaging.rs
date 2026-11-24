@@ -1257,7 +1257,9 @@ impl Core {
                     events.push(CoreEvent::Recovery);
                 }
             }
-            AppMessage::Unknown => {}
+            // Friends of friends (protocol 0.19) isn't in this app yet: a
+            // vouch is kept by apps that show who you both know.
+            AppMessage::Unknown | AppMessage::Vouch { .. } => {}
             AppMessage::Read { up_to } => {
                 if sender.identity == me {
                     // Read on another of your devices: read here too.

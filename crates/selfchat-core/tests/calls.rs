@@ -144,6 +144,8 @@ async fn friends(lookup: &MemoryLookup, board: &DeviceCodeBoard) -> (Device, Dev
     let chat = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
     alice.core.send_message(&chat, "hi").unwrap();
     eventually("Bob gets Alice's message", || bob.core.messages(&chat, None, 10).unwrap_or_default().len() == 1).await;
+    // A link adds a friend request; only friends can call.
+    bob.core.approve_request(&alice.core.state().unwrap().profile.unwrap().identity_id).unwrap();
     bob.core.send_message(&chat, "hello").unwrap();
     eventually("Alice gets Bob's reply", || alice.core.messages(&chat, None, 10).unwrap_or_default().len() == 2).await;
     (alice, bob, chat)

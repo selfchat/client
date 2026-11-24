@@ -82,7 +82,8 @@ impl Core {
     /// you have one, and a proof of work for them.
     pub(crate) fn first_contact_for(s: &Session, identity: &str) -> Result<FirstContact> {
         let invite = s.store.meta(&meta_invite_key(identity))?;
-        Ok(FirstContact { invite, work: Some(Self::work_for(&s.me(), identity)) })
+        // Vouches from friends (protocol 0.19) come with friends of friends.
+        Ok(FirstContact { invite, work: Some(Self::work_for(&s.me(), identity)), vouches: Vec::new() })
     }
 
     /// What a key package request to `device` carries, if it belongs to
@@ -167,15 +168,15 @@ mod tests {
         assert!(allowed(None));
         let new = token(&a.reset_friend_link().unwrap().full);
         assert!(!allowed(None), "after a reset, a token is needed");
-        assert!(!allowed(Some(FirstContact { invite: old, work: None })), "the old one no longer works");
-        assert!(allowed(Some(FirstContact { invite: new.clone(), work: None })));
+        assert!(!allowed(Some(FirstContact { invite: old, work: None, vouches: Vec::new() })), "the old one no longer works");
+        assert!(allowed(Some(FirstContact { invite: new.clone(), work: None, vouches: Vec::new() })));
         // Slow down bots: a valid proof of work is needed too.
         let mut st = a.state().unwrap().settings;
         st.privacy.require_first_contact_work = true;
         a.update_settings(st).unwrap();
-        assert!(!allowed(Some(FirstContact { invite: new.clone(), work: None })));
+        assert!(!allowed(Some(FirstContact { invite: new.clone(), work: None, vouches: Vec::new() })));
         let me = a.state().unwrap().profile.unwrap().identity_id;
         let work = solve(&stranger, &me, crate::now_ms() / 1000, DEFAULT_WORK_BITS);
-        assert!(allowed(Some(FirstContact { invite: new, work: Some(work) })));
+        assert!(allowed(Some(FirstContact { invite: new, work: Some(work), vouches: Vec::new() })));
     }
 }

@@ -322,35 +322,6 @@ export async function playLoop(
   return handle;
 }
 
-/** How often the ringtone repeats while a call rings this device. */
-const RING_EVERY_MS = 3000;
-
-/**
- * Rings until the returned function is called. Silent in Do not disturb;
- * otherwise at your sound volume, whatever your message sound settings.
- */
-export function startRinging(): () => void {
-  let stopped = false;
-  let timer: ReturnType<typeof setInterval> | undefined;
-  void (async () => {
-    let s;
-    try {
-      s = (await api.getState()).settings;
-    } catch {
-      return;
-    }
-    const now = Date.now();
-    if (stopped || (s.status === "doNotDisturb" && (s.statusUntil == null || s.statusUntil > now))) return;
-    const volume = Math.max(s.soundVolume, 30);
-    playRaw("ring", volume);
-    timer = setInterval(() => playRaw("ring", volume), RING_EVERY_MS);
-  })();
-  return () => {
-    stopped = true;
-    if (timer) clearInterval(timer);
-  };
-}
-
 /**
  * Rings this device until the returned function is called: your ringtone,
  * at the ringing volume, unless Do not disturb says not to.

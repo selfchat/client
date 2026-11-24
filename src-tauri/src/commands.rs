@@ -1195,6 +1195,8 @@ pub async fn set_call_device(app: AppHandle, kind: crate::audio::CallDeviceKind,
 #[specta::specta]
 pub async fn call_stats(app: AppHandle) -> Option<selfchat_core::CallStats> {
     app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.call_stats())
+}
+
 // Replacing recovery words -----------------------------------------------------
 
 /// Makes new recovery words and moves your account to them. Returns the
