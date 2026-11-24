@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Headphones, Mic, MicOff, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
+import { Check, HeadphoneOff, Headphones, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -192,7 +192,8 @@ export function SignalBars({ quality, className }: { quality: CallQuality | null
 /**
  * The call's controls, in the corner over your own card: the connection
  * (bars; hover for the latency, click for Call details), who you're with,
- * your microphone, the microphone and speaker, and hanging up. Mount where
+ * your microphone, the call's sound, the call settings (microphone and speaker),
+ * and hanging up. Mount where
  * the card is; it shows only during a call.
  */
 export function CallDock() {
@@ -233,6 +234,21 @@ export function CallDock() {
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.span key={call.microphone ? "on" : "off"} {...fade} className="inline-flex">
                     {call.microphone ? <Mic /> : <MicOff />}
+                  </motion.span>
+                </AnimatePresence>
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-pressed={call.deafened}
+                aria-label={call.deafened ? "Turn on sound" : "Turn off sound"}
+                data-tooltip={call.deafened ? "Turn on sound" : "Turn off sound"}
+                className={cn(call.deafened && "bg-danger/15 text-danger hover:bg-danger/25")}
+                onClick={() => void attempt(() => api.setDeafened(!call.deafened))}
+              >
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span key={call.deafened ? "off" : "on"} {...fade} className="inline-flex">
+                    {call.deafened ? <HeadphoneOff /> : <Headphones />}
                   </motion.span>
                 </AnimatePresence>
               </Button>
@@ -402,14 +418,14 @@ function DeviceMenu({ above = false }: { above?: boolean }) {
         ref={ref}
         variant="ghost"
         size="icon-sm"
-        aria-label="Microphone and speaker"
+        aria-label="Call settings"
         aria-expanded={open}
         aria-haspopup="menu"
-        data-tooltip="Microphone and speaker"
+        data-tooltip="Call settings"
         data-tooltip-side={above ? undefined : "bottom"}
         onClick={toggle}
       >
-        <Headphones />
+        <Settings />
       </Button>
       {createPortal(
         <AnimatePresence>
@@ -418,7 +434,7 @@ function DeviceMenu({ above = false }: { above?: boolean }) {
               {...(above ? popUp : popDown)}
               ref={menuRef}
               role="menu"
-              aria-label="Microphone and speaker"
+              aria-label="Call settings"
               style={{ position: "fixed", ...pos, transformOrigin: above ? "bottom left" : "top right" }}
               className="z-50 w-[300px] rounded-xl border border-line bg-pane p-1.5 shadow-pane"
             >

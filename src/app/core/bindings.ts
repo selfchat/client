@@ -1316,6 +1316,17 @@ async setMicrophone(on: boolean) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Stops you hearing the call (and turns your microphone off), or undoes it.
+ */
+async setDeafened(on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_deafened", { on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The call on this device right now, if any.
  */
 async currentCall() : Promise<CallInfo | null> {
@@ -1472,6 +1483,10 @@ answeredAt: number | null;
  * Your microphone reaches the call.
  */
 microphone: boolean; 
+/**
+ * You hear nothing from the call, and your microphone is off.
+ */
+deafened: boolean; 
 /**
  * Devices are connected directly, not through a relay. `None` until known.
  */

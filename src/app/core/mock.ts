@@ -26,6 +26,7 @@ const KEY = "selfchat-preview-v1";
 /** The preview's simulated call, and who hears about it changing. */
 let mockCall: import("./bindings").CallInfo | null = null;
 let mockCallSent = 0;
+let mockMicBeforeDeaf = true;
 function emitMock(e: CoreEvent) {
   for (const l of listeners) l(e);
 }
@@ -991,6 +992,7 @@ export const mockApi: CoreApi = {
       state: "ringing",
       answeredAt: null,
       microphone: true,
+      deafened: false,
       direct: null,
       rttMs: null,
       problem: null,
@@ -1013,7 +1015,14 @@ export const mockApi: CoreApi = {
     emitMock({ kind: "call" });
   },
   async setMicrophone(on) {
-    if (mockCall) mockCall = { ...mockCall, microphone: on };
+    if (mockCall) mockCall = { ...mockCall, microphone: on, deafened: on ? false : mockCall.deafened };
+    emitMock({ kind: "call" });
+  },
+  async setDeafened(on) {
+    if (mockCall && mockCall.deafened !== on) {
+      if (on) mockMicBeforeDeaf = mockCall.microphone;
+      mockCall = { ...mockCall, deafened: on, microphone: on ? false : mockMicBeforeDeaf };
+    }
     emitMock({ kind: "call" });
   },
   currentCall: async () => mockCall,

@@ -1157,6 +1157,14 @@ pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
     Ok(())
 }
 
+/// Stops you hearing the call (and turns your microphone off), or undoes it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_deafened(app: AppHandle, on: bool) -> R<()> {
+    call_net(&app).await?.set_deafened(on);
+    Ok(())
+}
+
 /// The call on this device right now, if any.
 #[tauri::command]
 #[specta::specta]

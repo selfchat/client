@@ -371,6 +371,9 @@ pub struct CallInfo {
     pub answered_at: Option<i64>,
     /// Your microphone reaches the call.
     pub microphone: bool,
+    /// You hear nothing from the call, and your microphone is off.
+    #[serde(default)]
+    pub deafened: bool,
     /// Devices are connected directly, not through a relay. `None` until known.
     pub direct: Option<bool>,
     /// Round-trip time, once known.

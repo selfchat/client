@@ -86,6 +86,10 @@ pub(crate) struct CallSlot {
     device: Option<String>,
     conn: Option<Connection>,
     mic: Arc<AtomicBool>,
+    /// You hear nothing from the call.
+    deaf: Arc<AtomicBool>,
+    /// Whether the microphone was on before you deafened, to put it back.
+    mic_before_deaf: bool,
     /// Call details, once the call is on.
     stats: Option<CallStats>,
     /// Who's talking, once the audio runs.
@@ -94,7 +98,7 @@ pub(crate) struct CallSlot {
 
 impl CallSlot {
     fn new(info: CallInfo) -> Self {
-        Self { info, rung: Vec::new(), device: None, conn: None, mic: Arc::new(AtomicBool::new(true)), stats: None, levels: None }
+        Self { info, rung: Vec::new(), device: None, conn: None, mic: Arc::new(AtomicBool::new(true)), deaf: Arc::new(AtomicBool::new(false)), mic_before_deaf: true, stats: None, levels: None }
     }
 
     fn is(&self, id: &str, outgoing: bool, state: CallState) -> bool {
@@ -163,6 +167,7 @@ impl Net {
             state: CallState::Ringing,
             answered_at: None,
             microphone: true,
+            deafened: false,
             direct: None,
             rtt_ms: None,
             problem: None,
@@ -270,6 +275,7 @@ impl Net {
                     state: CallState::Ringing,
                     answered_at: None,
                     microphone: true,
+                    deafened: false,
                     direct: None,
                     rtt_ms: None,
                     problem: None,
@@ -411,12 +417,41 @@ impl Net {
         }
     }
 
-    /// Lets your voice reach the call, or stops it.
+    /// Lets your voice reach the call, or stops it. Turning it on while
+    /// deafened lets you hear the call again too.
     pub fn set_microphone(&self, on: bool) {
         let changed = self.slot(|s| match s.as_mut() {
-            Some(s) if s.info.microphone != on => {
+            Some(s) if s.info.microphone != on || (on && s.info.deafened) => {
                 s.mic.store(on, Ordering::Relaxed);
                 s.info.microphone = on;
+                if on {
+                    s.deaf.store(false, Ordering::Relaxed);
+                    s.info.deafened = false;
+                }
+                true
+            }
+            _ => false,
+        });
+        if changed {
+            self.call_changed();
+        }
+    }
+
+    /// Stops you hearing the call, and turns your microphone off while you
+    /// can't hear. Undeafening puts the microphone back how it was.
+    pub fn set_deafened(&self, on: bool) {
+        let changed = self.slot(|s| match s.as_mut() {
+            Some(s) if s.info.deafened != on => {
+                let mic = if on {
+                    s.mic_before_deaf = s.info.microphone;
+                    false
+                } else {
+                    s.mic_before_deaf
+                };
+                s.deaf.store(on, Ordering::Relaxed);
+                s.info.deafened = on;
+                s.mic.store(mic, Ordering::Relaxed);
+                s.info.microphone = mic;
                 true
             }
             _ => false,
@@ -541,20 +576,24 @@ async fn run_call(net: Weak<Net>, conn: Connection, id: String, mic_on: Arc<Atom
     let meter = Arc::new(Mutex::new(Meter::default()));
     let levels = Arc::new(Levels::default());
     let tuning: Arc<Mutex<Option<Tuning>>> = Arc::new(Mutex::new(None));
-    if let Some(n) = net.upgrade() {
-        n.slot(|s| {
-            if let Some(s) = s.as_mut().filter(|s| s.info.id == id) {
-                s.levels = Some(levels.clone());
-            }
-        });
-    }
+    let deaf = net
+        .upgrade()
+        .and_then(|n| {
+            n.slot(|s| {
+                s.as_mut().filter(|s| s.info.id == id).map(|s| {
+                    s.levels = Some(levels.clone());
+                    s.deaf.clone()
+                })
+            })
+        })
+        .unwrap_or_default();
     let watched = Watched { jitter: jitter.clone(), heard: heard.clone(), meter: meter.clone(), speaker: speaker.clone(), tuning: tuning.clone() };
 
     tokio::select! {
         _ = conn.closed() => {}
         _ = send_audio(&conn, mic, encoder, aec.clone(), mic_on, meter.clone(), levels.clone(), tuning) => {}
         _ = receive_audio(&conn, jitter.clone(), heard, meter.clone()) => {}
-        _ = play_audio(&speaker, decoder, aec, jitter, meter, levels) => {}
+        _ = play_audio(&speaker, decoder, aec, jitter, meter, levels, deaf) => {}
         _ = watch_call(&net, &conn, &id, watched) => {}
     }
     conn.close(HANG_UP.into(), b"hang up");
@@ -687,6 +726,7 @@ async fn play_audio(
     jitter: Arc<Mutex<JitterBuffer>>,
     meter: Arc<Mutex<Meter>>,
     levels: Arc<Levels>,
+    deaf: Arc<AtomicBool>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -696,11 +736,17 @@ async fn play_audio(
             continue;
         }
         let next = lock(&jitter).pop();
-        let pcm = match next {
+        let mut pcm = match next {
             Next::Packet(p) => decoder.decode(Some(&p)),
             Next::Lost => decoder.decode(None),
             Next::Wait => continue,
         };
+        // Who's talking still shows while you're deafened.
+        Levels::hold(&levels.speaker, level_db(rms(&pcm)));
+        // Deafened: keep decoding so the voice picks up cleanly, play silence.
+        if deaf.load(Ordering::Relaxed) {
+            pcm.fill(0.0);
+        }
         {
             let mut aec = lock(&aec);
             for half in pcm.chunks(FRAME_10MS) {
@@ -708,7 +754,6 @@ async fn play_audio(
             }
         }
         lock(&meter).speaker.add(&pcm);
-        Levels::hold(&levels.speaker, level_db(rms(&pcm)));
         speaker.push(&pcm);
     }
 }

@@ -344,6 +344,8 @@ export interface CoreApi {
   hangUp(): Promise<void>;
   /** Turns your microphone on or off for the call. */
   setMicrophone(on: boolean): Promise<void>;
+  /** Stops you hearing the call, and turns your microphone off; or undoes it. */
+  setDeafened(on: boolean): Promise<void>;
   /** The call on this device right now, if any. */
   currentCall(): Promise<CallInfo | null>;
   /** The microphones and speakers there are, and which ones calls use. */
