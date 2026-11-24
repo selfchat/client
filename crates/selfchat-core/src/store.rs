@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 25;
+const SCHEMA_VERSION: i64 = 26;
+
+/// Where a device was last reached: (device, relay, direct addresses).
+pub type KnownAddr = (String, Option<String>, Vec<String>);
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -317,6 +320,18 @@ const MIGRATION_25: &str = r#"
 ALTER TABLE messages ADD COLUMN call TEXT;
 "#;
 
+/// Where each device was last reached (its relay and direct addresses), so
+/// the app can connect again straight after starting instead of waiting for
+/// a lookup. Only ever written from connections that worked.
+const MIGRATION_26: &str = r#"
+CREATE TABLE device_addrs (
+    device  TEXT PRIMARY KEY,
+    relay   TEXT,
+    ips     TEXT NOT NULL DEFAULT '[]',
+    at      INTEGER NOT NULL
+);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted, call";
@@ -595,6 +610,9 @@ impl Store {
         }
         if version < 25 {
             self.conn.execute_batch(MIGRATION_25)?;
+        }
+        if version < 26 {
+            self.conn.execute_batch(MIGRATION_26)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -2209,6 +2227,40 @@ impl Store {
 
     pub fn outbox_len(&self) -> Result<i64> {
         Ok(self.conn.query_row("SELECT count(*) FROM outbox", [], |r| r.get(0))?)
+    }
+
+    // Device addresses -------------------------------------------------------
+
+    /// Where a device was last reached. False if it's the same as already
+    /// saved (and saved recently), so nothing was written.
+    pub fn put_device_addr(&self, device: &str, relay: Option<&str>, ips: &[String], at: i64) -> Result<bool> {
+        let ips = serde_json::to_string(ips)?;
+        let same: Option<(Option<String>, String, i64)> = self
+            .conn
+            .query_row("SELECT relay, ips, at FROM device_addrs WHERE device = ?1", [device], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        // Unchanged and saved within the hour: leave it.
+        if same.is_some_and(|(r, i, t)| r.as_deref() == relay && i == ips && at - t < 60 * 60 * 1000) {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "INSERT INTO device_addrs (device, relay, ips, at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(device) DO UPDATE SET relay = excluded.relay, ips = excluded.ips, at = excluded.at",
+            params![device, relay, ips, at],
+        )?;
+        Ok(true)
+    }
+
+    /// Devices reached since `since` (ms): (device, relay, direct addresses).
+    pub fn device_addrs(&self, since: i64) -> Result<Vec<KnownAddr>> {
+        let mut stmt = self.conn.prepare("SELECT device, relay, ips FROM device_addrs WHERE at >= ?1")?;
+        let rows = stmt.query_map([since], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (device, relay, ips) = row?;
+            out.push((device, relay, serde_json::from_str(&ips).unwrap_or_default()));
+        }
+        Ok(out)
     }
 
     // Inbox pending ----------------------------------------------------------
