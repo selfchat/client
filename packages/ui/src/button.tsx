@@ -25,20 +25,20 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: Size;
 }
 
+/** A button's classes, for a link or anything else that should look like one. */
+export function buttonClass({ variant = "secondary", size = "md", className }: { variant?: Variant; size?: Size; className?: string } = {}) {
+  return cn(
+    "inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap transition-colors",
+    "disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
+    variants[variant],
+    variant !== "link" && sizes[size],
+    className,
+  );
+}
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = "secondary", size = "md", type = "button", ...props }, ref) => (
-    <button
-      ref={ref}
-      type={type}
-      className={cn(
-        "inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap transition-colors",
-        "disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
-        variants[variant],
-        variant !== "link" && sizes[size],
-        className,
-      )}
-      {...props}
-    />
+    <button ref={ref} type={type} className={buttonClass({ variant, size, className })} {...props} />
   ),
 );
 Button.displayName = "Button";

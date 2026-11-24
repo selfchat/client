@@ -1,12 +1,15 @@
 /*
  * selfchat design tokens. Graphite (dark) is the default; Paper (light) is
  * set with data-theme="paper" on <html>. Import after "tailwindcss".
+ * Sites whose theme switch sets a "dark" or "light" class on <html> (the
+ * website) get the same themes from those classes.
  */
 
 @source "./";
 
 :root,
-[data-theme="graphite"] {
+[data-theme="graphite"],
+.dark {
   color-scheme: dark;
   --sc-ground: #111211;
   --sc-pane: #191a19;
@@ -31,7 +34,8 @@
   --sc-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px rgb(0 0 0 / 0.35);
 }
 
-[data-theme="paper"] {
+[data-theme="paper"],
+.light {
   color-scheme: light;
   --sc-ground: #e4e2db;
   --sc-pane: #f6f5f1;
@@ -139,27 +143,10 @@
   vertical-align: 0;
 }
 
+/* Rules for any page. The app's window rules (a fixed, unscrollable
+   body) are in the app's own src/app/styles.css, so a website using this
+   file still scrolls. */
 @layer base {
-  html,
-  body,
-  #root {
-    height: 100%;
-  }
-  body {
-    background: var(--sc-ground);
-    color: var(--sc-fg);
-    font-family: var(--font-sans);
-    font-size: 14px;
-    -webkit-font-smoothing: antialiased;
-    user-select: none;
-    overflow: hidden;
-  }
-  /* Text people may want to copy stays selectable. */
-  input,
-  textarea,
-  [data-selectable] {
-    user-select: text;
-  }
   /* Anything you can click shows the hand; disabled things don't. */
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),

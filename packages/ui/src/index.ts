@@ -1,6 +1,6 @@
 export { cn } from "./cn";
 export { LogoMark, Wordmark } from "./logo";
-export { Button, type ButtonProps } from "./button";
+export { Button, buttonClass, type ButtonProps } from "./button";
 export { Input, Textarea, Field } from "./input";
 export { Switch } from "./switch";
 export { Select, type SelectOption } from "./select";
