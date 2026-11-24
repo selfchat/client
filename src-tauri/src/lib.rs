@@ -166,6 +166,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_microphone,
             set_deafened,
             current_call,
+            chat_path,
             call_devices,
             set_call_device,
             set_call_volume,

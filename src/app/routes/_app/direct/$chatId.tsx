@@ -12,7 +12,7 @@ import { personItems, useContextMenu, usePeopleActions } from "../../../componen
 import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
-import { api, errorMessage, type ChatSummary, type Contact, type GifInfo, type Message, type OutgoingFile } from "../../../core/api";
+import { api, errorMessage, type ChatPath, type ChatSummary, type Contact, type GifInfo, type Message, type OutgoingFile } from "../../../core/api";
 import { addLinkPreview } from "../../../lib/link-preview";
 import { formatSize } from "../../../lib/images";
 import { fromBlobs, fromPaths, prepare, type Pending } from "../../../lib/outgoing";
@@ -33,6 +33,7 @@ import {
   useSetGroupGrant,
   useTyping,
   useCall,
+  useChatPath,
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { useDraft, useDrafts } from "../../../core/drafts";
@@ -42,6 +43,35 @@ import { useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
 import { CallRow, startCall } from "../../../components/call";
+
+/** How messages reach the others in a chat, for its header. */
+type MessageRoute = "direct" | "relay" | "mailbox";
+
+const ROUTE_LABEL: Record<MessageRoute, string> = { direct: "Direct", relay: "Through a relay", mailbox: "Through their mailbox" };
+
+/** The header's tooltip for how messages reach them. */
+function routeText(route: MessageRoute, path: ChatPath | null, group: boolean, name: string): string {
+  const rtt = path?.rttMs != null ? ` Round trip ${path.rttMs} ms.` : "";
+  const them = group ? "the others" : name;
+  if (route === "direct") return `Messages go straight between your devices${group ? " and theirs" : ""}, with nothing in between.${rtt}`;
+  if (route === "relay") return `Messages go through a relay${group ? " to some of them" : ""}: it passes them on but can't read them.${rtt}`;
+  return `Your device can't connect to ${them} right now, so messages wait on their mailbox until their app collects them.`;
+}
+
+/** How long a message may wait before the chat says who it's waiting for. */
+const WAITING_NOTICE_AFTER_MS = 5000;
+
+/** The time now, updated every second while `on`. */
+function useTicking(on: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
+}
 
 export const Route = createFileRoute("/_app/direct/$chatId")({
   component: ChatScreen,
@@ -105,6 +135,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const group = chat.kind === "group";
+  const path = useChatPath(chat.id).data ?? null;
   const inCall = !!useCall().data;
   const canCall = !group && chat.ready && !chat.left;
   const name = group ? chat.title : (chat.members[0]?.name ?? chat.title);
@@ -317,7 +348,17 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     setNewBelow(0);
   };
 
-  const waiting = messages.data?.some((m) => m.mine && m.status === "waiting");
+  // "Waiting for … to come online" only once a message has waited a while:
+  // every message waits a moment while it's delivered, and a notice that
+  // flashes on each send says something's wrong when nothing is.
+  const waitingSince = Math.min(Infinity, ...(messages.data ?? []).filter((m) => m.mine && m.status === "waiting").map((m) => m.sentAt));
+  const now = useTicking(Number.isFinite(waitingSince));
+  const waiting = now - waitingSince > WAITING_NOTICE_AFTER_MS;
+  // How messages reach them: a connection that's open says Direct or
+  // Through a relay; with none open, your newest message waiting on their
+  // mailbox (Sent) says your devices can't connect right now.
+  const newestMine = (messages.data ?? []).reduce<Message | null>((a, m) => (m.mine && (!a || m.sentAt > a.sentAt) ? m : a), null);
+  const route: MessageRoute | null = path ? (path.direct ? "direct" : "relay") : newestMine?.status === "stored" ? "mailbox" : null;
 
   return (
     <Pane className="relative min-w-0 flex-1">
@@ -359,6 +400,20 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
               {chat.ready ? "End-to-end encrypted" : "Setting up encryption"}
               {group && ` · ${chat.members.length + 1} people`}
             </span>
+            <AnimatePresence mode="wait" initial={false}>
+              {route && (
+                <motion.span key={route} {...fade} className="flex shrink-0 items-center gap-1">
+                  <span aria-hidden>·</span>
+                  <span
+                    data-tooltip={routeText(route, path, group, name)}
+                    data-tooltip-side="bottom"
+                    className={cn(route === "direct" && "text-success", route === "mailbox" && "text-warning")}
+                  >
+                    {ROUTE_LABEL[route]}
+                  </span>
+                </motion.span>
+              )}
+            </AnimatePresence>
           </p>
         </div>
         {!group && (
@@ -710,7 +765,9 @@ function MessageList({
               onForward={() => onForward(m)}
               onJump={onJump}
               onPin={onPin && ((on) => onPin(m.id, on))}
-              fresh={!initial.has(m.id) && (!m.mine || m.id.startsWith("local-"))}
+              // Yours fade in from the moment you send; the real message
+              // keeps the row (and its animation) of the one on its way.
+              fresh={!initial.has(m.id) && (!m.mine || messageKey(m.id).startsWith("local-"))}
               moderator={moderator}
               quiet={quiet}
             />

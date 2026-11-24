@@ -1333,6 +1333,18 @@ async currentCall() : Promise<CallInfo | null> {
     return await TAURI_INVOKE("current_call");
 },
 /**
+ * How messages reach the others in a chat right now: directly or through
+ * a relay. Nothing when no connection to them is open.
+ */
+async chatPath(chatId: string) : Promise<Result<ChatPath | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("chat_path", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The microphones and speakers there are, and which ones calls use.
  */
 async callDevices() : Promise<Result<CallDevices, CommandError>> {
@@ -1646,6 +1658,18 @@ bitrateKbps: number;
  */
 quality: CallQuality | null }
 export type ChatKind = "direct" | "group"
+/**
+ * How messages reach the others in a chat right now.
+ */
+export type ChatPath = { 
+/**
+ * Straight between your devices, not through a relay.
+ */
+direct: boolean; 
+/**
+ * Round-trip time, once known.
+ */
+rttMs: number | null }
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**
  * Messages from others sent after this (ms) are unread. The chat opens

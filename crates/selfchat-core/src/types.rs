@@ -845,6 +845,17 @@ pub enum CoreEvent {
     Recovery,
 }
 
+/// How messages reach the others in a chat right now.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPath {
+    /// Straight between your devices, not through a relay.
+    pub direct: bool,
+    /// Round-trip time, once known.
+    pub rtt_ms: Option<u32>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]

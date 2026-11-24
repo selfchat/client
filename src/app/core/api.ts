@@ -1,6 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type {
   AppLock,
+  ChatPath,
   CallDevices,
   CallStats,
   CallLevels,
@@ -48,6 +49,7 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  ChatPath,
   CallDevice,
   CallStats,
   CallLevels,
@@ -348,6 +350,8 @@ export interface CoreApi {
   setDeafened(on: boolean): Promise<void>;
   /** The call on this device right now, if any. */
   currentCall(): Promise<CallInfo | null>;
+  /** How messages reach the others in a chat right now: directly or through a relay. Null when no connection is open. */
+  chatPath(chatId: string): Promise<ChatPath | null>;
   /** The microphones and speakers there are, and which ones calls use. */
   callDevices(): Promise<CallDevices>;
   /** Picks the microphone or speaker calls use (null: the system's). A call that's on switches straight away. */

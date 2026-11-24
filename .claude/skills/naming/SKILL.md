@@ -174,7 +174,7 @@ hold your messages if they offer and you accept.
 | Write | Means | Code | Never |
 |---|---|---|---|
 | **direct** | Devices talking straight to each other. | `direct`, `is_ip` | peer-to-peer (on screen), P2P, local |
-| **relay** | A server that passes encrypted traffic (messages, files and calls) between two devices when they can't connect directly. It can't read anything. A call shows **Direct** or **Through a relay**. | iroh relay, `relay` | mailbox, proxy, TURN (that's a call relay) |
+| **relay** | A server that passes encrypted traffic (messages, files and calls) between two devices when they can't connect directly. It can't read anything. A call shows **Direct** or **Through a relay**; a chat's header also says **Through their mailbox** when your devices can't connect. | iroh relay, `relay` | mailbox, proxy, TURN (that's a call relay) |
 | **push relay** | The server that wakes phones for new messages. | `selfchat-push-relay` | push server, notification server |
 | **call relay** | The server that passes voice room audio and video when a direct path fails. Calls between two devices use the **relay** instead. | TURN | relay (on its own, for voice rooms) |
 | **Connection check** | The settings page that shows what's working. | `connection_check` | diagnostics, network test, health check (on screen) |
