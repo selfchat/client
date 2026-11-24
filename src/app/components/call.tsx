@@ -28,7 +28,7 @@ import { useCallHistory, useCallSampling, useLatestCallStats } from "../lib/call
 import { LineChart } from "./line-chart";
 import { canNotify, isDnd } from "../core/presence";
 import { detailGroups, QUALITY_TEXT } from "../lib/call-details";
-import { startRinging } from "../core/sounds";
+import { playLoop, playSound, startRinging, type LoopHandle } from "../core/sounds";
 
 /** A short note about a call that ended before it showed, like "Bob can't take a call right now." */
 const useNotice = create<{ text: string | null; set: (text: string | null) => void }>((set) => ({
@@ -71,6 +71,7 @@ export function CallBar() {
   const notice = useNotice((s) => s.text);
   const clear = useNotice((s) => s.set);
   useIncomingRing(call);
+  useCallSounds(call);
   useCallSampling(call?.state === "active" ? call.id : null);
 
   useEffect(() => {
@@ -456,6 +457,45 @@ function useNow(on: boolean) {
     return () => clearInterval(t);
   }, [on]);
   return now;
+}
+
+/**
+ * The call's sounds on this device: ringback while your call rings them,
+ * then connected, ended or no answer, and a click for muting or turning
+ * sound off. `playSound` decides whether each plays (your settings, Do not
+ * disturb).
+ */
+function useCallSounds(call: CallInfo | null) {
+  const before = useRef<CallInfo | null>(null);
+  const ringback = useRef<LoopHandle | null>(null);
+  const ringingOut = !!call && call.outgoing && call.state === "ringing";
+  // Ringback runs while your call rings, and stops the moment that changes.
+  useEffect(() => {
+    if (!ringingOut) return;
+    let stopped = false;
+    void playLoop("ringback").then((h) => (stopped ? h.stop() : (ringback.current = h)));
+    return () => {
+      stopped = true;
+      ringback.current?.stop();
+      ringback.current = null;
+    };
+  }, [ringingOut, call?.id]);
+  useEffect(() => {
+    const was = before.current;
+    before.current = call;
+    if (!was && !call) return;
+    if (was && call && was.id === call.id) {
+      if (was.state !== "active" && call.state === "active") void playSound("callConnected");
+      else if (call.state === "active" && !call.deafened && !was.deafened && was.microphone !== call.microphone) void playSound(call.microphone ? "unmute" : "mute");
+      if (call.state === "active" && was.deafened !== call.deafened) void playSound(call.deafened ? "deafen" : "undeafen");
+      return;
+    }
+    // A call ended (or another took its place).
+    if (was && (!call || call.id !== was.id)) {
+      if (was.state === "active") void playSound("callEnded");
+      else if (was.outgoing) void playSound("noAnswer");
+    }
+  }, [call]);
 }
 
 /** Rings while a call rings this device, and says so if the window isn't in front. */
