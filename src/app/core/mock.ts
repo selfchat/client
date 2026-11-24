@@ -22,6 +22,13 @@ import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
 
 const KEY = "selfchat-preview-v1";
+
+/** The preview's simulated call, and who hears about it changing. */
+let mockCall: import("./bindings").CallInfo | null = null;
+let mockCallSent = 0;
+function emitMock(e: CoreEvent) {
+  for (const l of listeners) l(e);
+}
 const LINK_PREFIX = "selfchat://add/";
 
 interface Db {
@@ -971,16 +978,91 @@ export const mockApi: CoreApi = {
     return delay(db.profile!);
   },
   typingIn: async () => [],
-  async startCall() {
-    throw new CoreError("Calls need the desktop app.");
+  async startCall(chatId) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    const friend = db.contacts.find((c) => chat?.members.includes(c.identityId));
+    if (!friend) throw new CoreError("Calls are for direct chats.");
+    mockCall = {
+      id: rid(),
+      chatId,
+      friendId: friend.identityId,
+      friendName: friend.name,
+      outgoing: true,
+      state: "ringing",
+      answeredAt: null,
+      microphone: true,
+      direct: null,
+      rttMs: null,
+      problem: null,
+      quality: null,
+    };
+    mockCallSent = 0;
+    emitMock({ kind: "call" });
+    // They answer after a moment.
+    setTimeout(() => {
+      if (!mockCall) return;
+      mockCall = { ...mockCall, state: "active", answeredAt: Date.now(), direct: true, rttMs: 18, quality: "good" };
+      emitMock({ kind: "call" });
+    }, 2000);
+    return mockCall;
   },
   answerCall: async () => {},
   declineCall: async () => {},
-  hangUp: async () => {},
-  setMicrophone: async () => {},
-  currentCall: async () => null,
+  async hangUp() {
+    mockCall = null;
+    emitMock({ kind: "call" });
+  },
+  async setMicrophone(on) {
+    if (mockCall) mockCall = { ...mockCall, microphone: on };
+    emitMock({ kind: "call" });
+  },
+  currentCall: async () => mockCall,
+  async callLevels() {
+    if (mockCall?.state !== "active") return null;
+    // Take turns talking, a few seconds each, with pauses between words.
+    const t = Date.now() / 1000;
+    const turn = Math.floor(t / 4) % 2 === 0;
+    const words = Math.sin(t * 7) > -0.3;
+    return { me: mockCall.microphone && turn && words, them: !turn && words };
+  },
   callDevices: async () => ({ microphones: [], speakers: [], microphone: null, speaker: null, systemMicrophone: null, systemSpeaker: null }),
-  callStats: async () => null,
+  async callStats() {
+    if (mockCall?.state !== "active") return null;
+    // A good connection that wobbles a little, and settles on Excellent.
+    const secs = (Date.now() - (mockCall.answeredAt ?? Date.now())) / 1000;
+    const quality = secs > 6 ? "excellent" : "good";
+    if (mockCall.quality !== quality) {
+      mockCall = { ...mockCall, quality };
+      emitMock({ kind: "call" });
+    }
+    const rtt = Math.round(16 + Math.sin(secs / 3) * 4 + Math.random() * 6);
+    const bitrate = quality === "excellent" ? 64 : 40;
+    mockCallSent += 50;
+    return {
+      direct: true,
+      remote: "192.168.1.24:51820",
+      rttMs: rtt,
+      mtu: 1452,
+      congestionWindowKb: 120,
+      networkLost: 0,
+      sendKbps: bitrate + 6 + Math.random() * 3,
+      receiveKbps: bitrate + 4 + Math.random() * 3,
+      audioSent: mockCallSent,
+      audioReceived: mockCallSent - 1,
+      audioLost: 0,
+      audioLate: 1,
+      lossPercent: 0.1,
+      jitterMs: 2 + Math.random() * 2,
+      bufferMs: 40,
+      speakerBufferMs: 20,
+      concealed: 1,
+      microphoneDb: mockCall.microphone ? -32 - Math.random() * 6 : null,
+      speakerDb: -30 - Math.random() * 6,
+      codec: `Opus ${bitrate} kbps, 48 kHz mono, 20 ms`,
+      bitrateKbps: bitrate,
+      quality,
+    };
+  },
   async setCallDevice() {
     throw new CoreError("Calls need the desktop app.");
   },

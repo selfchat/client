@@ -1350,6 +1350,12 @@ async setCallDevice(kind: CallDeviceKind, id: string | null) : Promise<Result<Ca
  */
 async callStats() : Promise<CallStats | null> {
     return await TAURI_INVOKE("call_stats");
+},
+/**
+ * Who's talking in the call right now, for the green ring around a picture.
+ */
+async callLevels() : Promise<CallLevels | null> {
+    return await TAURI_INVOKE("call_levels");
 }
 }
 
@@ -1436,6 +1442,15 @@ systemMicrophone: string | null; systemSpeaker: string | null }
 /**
  * The call on this device right now.
  */
+/**
+ * Who's talking in a call right now, for the green ring around a picture.
+ */
+export type CallLevels = { me: boolean; them: boolean }
+/**
+ * How well a call's connection is doing, from its latency, jitter and
+ * packet loss. The voice's bitrate follows it.
+ */
+export type CallQuality = "poor" | "fair" | "good" | "excellent"
 export type CallInfo = { id: string; 
 /**
  * The direct chat it belongs to.
@@ -1468,7 +1483,11 @@ rttMs: number | null;
 /**
  * Something wrong with this device's audio, in plain words.
  */
-problem: string | null }
+problem: string | null; 
+/**
+ * How well the connection is doing, once known.
+ */
+quality: CallQuality | null }
 /**
  * How a call went, kept with its message in the chat.
  */
@@ -1569,7 +1588,15 @@ microphoneDb: number | null; speakerDb: number | null;
 /**
  * The codec and its settings, like "Opus 32 kbps, 48 kHz mono, 20 ms".
  */
-codec: string }
+codec: string; 
+/**
+ * The voice's bitrate now, in kilobits a second. It follows `quality`.
+ */
+bitrateKbps: number; 
+/**
+ * How well the connection is doing.
+ */
+quality: CallQuality | null }
 export type ChatKind = "direct" | "group"
 export type ChatSummary = { id: string; kind: ChatKind; title: string; members: Contact[]; lastMessage: Message | null; unread: number; 
 /**

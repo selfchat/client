@@ -3,6 +3,7 @@ import type {
   AppLock,
   CallDevices,
   CallStats,
+  CallLevels,
   CallDeviceKind,
   CallInfo,
   HeldFor,
@@ -49,6 +50,8 @@ import { tauriApi } from "./tauri";
 export type {
   CallDevice,
   CallStats,
+  CallLevels,
+  CallQuality,
   CallDevices,
   CallDeviceKind,
   CallInfo,
@@ -349,6 +352,8 @@ export interface CoreApi {
   setCallDevice(kind: CallDeviceKind, id: string | null): Promise<CallDevices>;
   /** The numbers behind the call that's on, for Call details. Null before it starts. */
   callStats(): Promise<CallStats | null>;
+  /** Who's talking in the call right now. */
+  callLevels(): Promise<CallLevels | null>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
   /** Asks where to save, then writes the words. False if cancelled. */
