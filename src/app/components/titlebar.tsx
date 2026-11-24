@@ -25,7 +25,7 @@ export function Titlebar() {
   return (
     <header data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-1 px-2">
       <div data-tauri-drag-region className="flex items-center pr-2 pl-1.5">
-        <LogoMark className="size-5" />
+        <LogoMark className="size-5" small />
       </div>
       <nav className="flex items-center gap-1" aria-label="Communities">
         <CommunityTab
