@@ -16,14 +16,18 @@ const sizes = {
   xl: "size-20 text-2xl rounded-[27px]",
 } as const;
 
-/** The status dot, sized to the avatar, with a ring cut out of it. */
+/**
+ * The status dot, sized to the avatar, with a ring cut out of it. Small,
+ * so it doesn't crowd the picture; its hover area reaches a little past
+ * it (the `after:` box), so the tooltip is still easy to get.
+ */
 const dots = {
-  "2xs": "-right-0.5 -bottom-0.5 size-2 ring-[1.5px]",
-  xs: "-right-0.5 -bottom-0.5 size-2.5 ring-2",
-  sm: "-right-1 -bottom-1 size-3 ring-2",
-  md: "-right-1 -bottom-1 size-3.5 ring-[2.5px]",
-  lg: "-right-0.5 -bottom-0.5 size-[18px] ring-[3px]",
-  xl: "right-0 bottom-0 size-[22px] ring-4",
+  "2xs": "-right-px -bottom-px size-1.5 ring-[1.5px]",
+  xs: "-right-0.5 -bottom-0.5 size-2 ring-[1.5px]",
+  sm: "-right-0.5 -bottom-0.5 size-2.5 ring-2",
+  md: "-right-0.5 -bottom-0.5 size-3 ring-2",
+  lg: "-right-0.5 -bottom-0.5 size-3.5 ring-[2.5px]",
+  xl: "right-0.5 bottom-0.5 size-[18px] ring-[3px]",
 } as const;
 
 /** What each status dot means, for its tooltip and screen readers. */
@@ -72,13 +76,13 @@ export function Avatar({
           aria-label={STATUS_TEXT[status]}
           data-tooltip={STATUS_TEXT[status]}
           className={cn(
-            "absolute inline-flex items-center justify-center rounded-full ring-pane",
+            "absolute inline-flex items-center justify-center rounded-full ring-pane after:absolute after:-inset-1.5 after:rounded-full after:content-['']",
             dots[size],
             status === "online" && "bg-success",
             status === "away" && "bg-warning",
             status === "busy" && "bg-danger",
             // Offline is a hollow ring, so it reads apart from the others.
-            status === "offline" && "bg-pane shadow-[inset_0_0_0_2.5px_var(--color-faint)]",
+            status === "offline" && "bg-pane shadow-[inset_0_0_0_2px_var(--color-faint)]",
             status === "checking" && "animate-pulse bg-faint/60 motion-reduce:animate-none",
           )}
         >
