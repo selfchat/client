@@ -7,11 +7,10 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, EyeOff, Eye, MessageCircle, Music, ShieldCheck, UserMinus, UserPlus } from "lucide-react";
+import { Ban, EyeOff, Eye, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown } from "@selfchat/ui";
 import { api, errorMessage, type Contact } from "../core/api";
-import { useUi } from "../core/ui-store";
 import { qk } from "../core/queries";
 
 export interface MenuItem {
@@ -24,7 +23,6 @@ export interface MenuItem {
 /** Friend, unfriend, block and unblock, with the lists kept fresh. */
 export function usePeopleActions() {
   const qc = useQueryClient();
-  const openDialog = useUi((s) => s.open);
   const navigate = useNavigate();
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qk.contacts });
@@ -43,7 +41,6 @@ export function usePeopleActions() {
   };
   return {
     message: (chatId: string) => void navigate({ to: "/direct/$chatId", params: { chatId } }),
-    chatSound: (chatId: string) => openDialog("chatSound", chatId),
     befriend: (c: Contact) =>
       run(async () => {
         const chat = await api.befriend(c.identityId);
@@ -91,7 +88,6 @@ export function personItems(
 ): MenuItem[] {
   const items: MenuItem[] = [];
   if (chatId && !c.blocked) items.push({ label: "Message", icon: <MessageCircle />, run: () => actions.message(chatId) });
-  if (chatId && !c.blocked) items.push({ label: "Notification sound…", icon: <Music />, run: () => actions.chatSound(chatId) });
   if (!c.friend && !c.blocked) items.push({ label: "Add friend", icon: <UserPlus />, run: () => void actions.befriend(c) });
   if (c.friend) items.push({ label: "Remove friend", icon: <UserMinus />, run: () => void actions.removeFriend(c), danger: true });
   if (!c.blocked)

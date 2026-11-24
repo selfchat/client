@@ -292,7 +292,8 @@ const MIGRATION_21: &str = r#"
 CREATE TABLE ignored (identity TEXT PRIMARY KEY, at INTEGER NOT NULL);
 "#;
 
-/// A chat's own notification sound (a name from the app's sounds).
+/// A chat's own notification sound. Only 0.5.0 used it; the column stays
+/// so databases from then still open.
 const MIGRATION_22: &str = r#"
 ALTER TABLE chats ADD COLUMN sound TEXT;
 "#;
@@ -417,8 +418,6 @@ pub struct ChatExtras {
     pub invited_by: Option<String>,
     /// You declined this group's invite.
     pub invite_declined_at: Option<i64>,
-    /// Its own notification sound.
-    pub sound: Option<String>,
 }
 
 /// Where you stand with someone: friend or not, blocked, request declined.
@@ -805,20 +804,6 @@ impl Store {
     }
 
     /// Mutes a chat until then (ms), or unmutes it (`None`).
-    pub fn set_chat_sound(&self, chat_id: &str, sound: Option<&str>) -> Result<()> {
-        self.conn.execute("UPDATE chats SET sound = ?2 WHERE id = ?1", params![chat_id, sound])?;
-        Ok(())
-    }
-
-    /// The chat's own notification sound, if it has one.
-    pub fn chat_sound(&self, chat_id: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row("SELECT sound FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
-            .optional()?
-            .flatten())
-    }
-
     pub fn set_chat_muted(&self, chat_id: &str, until: Option<i64>) -> Result<()> {
         self.conn.execute("UPDATE chats SET muted_until = ?2 WHERE id = ?1", params![chat_id, until])?;
         Ok(())
@@ -1330,7 +1315,7 @@ impl Store {
     pub fn chat_extras(&self) -> Result<Vec<ChatExtras>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, creator, grants, left_at, closed_at, muted_until, cleared_up_to, read_sent_up_to, invited_by,
-                invite_declined_at, sound FROM chats",
+                invite_declined_at FROM chats",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(ChatExtras {
@@ -1344,7 +1329,6 @@ impl Store {
                 read_sent_up_to: r.get(7)?,
                 invited_by: r.get(8)?,
                 invite_declined_at: r.get(9)?,
-                sound: r.get(10)?,
             })
         })?;
         rows.map(|r| r.map_err(Into::into)).collect()
@@ -1354,7 +1338,7 @@ impl Store {
         self.conn.execute(
             "UPDATE chats SET creator = COALESCE(?2, creator), grants = COALESCE(?3, grants), left_at = ?4,
                 closed_at = ?5, muted_until = ?6, cleared_up_to = MAX(cleared_up_to, ?7),
-                read_sent_up_to = MAX(read_sent_up_to, ?8), invited_by = ?9, invite_declined_at = ?10, sound = ?11
+                read_sent_up_to = MAX(read_sent_up_to, ?8), invited_by = ?9, invite_declined_at = ?10
              WHERE id = ?1",
             params![
                 e.id,
@@ -1366,8 +1350,7 @@ impl Store {
                 e.cleared_up_to,
                 e.read_sent_up_to,
                 e.invited_by,
-                e.invite_declined_at,
-                e.sound
+                e.invite_declined_at
             ],
         )?;
         Ok(())

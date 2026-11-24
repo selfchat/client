@@ -646,6 +646,17 @@ async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> 
 }
 },
 /**
+ * Sets or removes your profile banner (a colour, a gradient or a picture).
+ */
+async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_banner", { banner }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Sets your "About me" ("" clears it).
  */
 async setAbout(about: string) : Promise<Result<Profile, CommandError>> {
@@ -1013,17 +1024,6 @@ async removeFiles(attachmentIds: string[]) : Promise<Result<number, CommandError
 }
 },
 /**
- * Gives a chat its own notification sound, or the default (`None`).
- */
-async setChatSound(chatId: string, sound: string | null) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_chat_sound", { chatId, sound }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Downloads a video link (an .mp4 or the like) to send as a file, so
  * friends watch it without contacting the site. Returns its path, or
  * nothing when the link isn't a video file. Old downloads are cleared.
@@ -1359,12 +1359,7 @@ closed: boolean;
  * Muted until then (ms): no notification or chime, except when you're
  * @-mentioned. [`MUTED_FOREVER`] until you unmute it.
  */
-mutedUntil: number | null; 
-/**
- * Its own notification sound (a sound's name in the app), or the
- * default. Follows you to your other devices.
- */
-sound: string | null }
+mutedUntil: number | null }
 /**
  * One line on the connection check screen.
  */

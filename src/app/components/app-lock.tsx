@@ -155,7 +155,7 @@ function LockScreen({ reason, onUnlock }: { reason: Reason; onUnlock: () => void
         style={{ background: `radial-gradient(circle, ${color}, transparent 65%)` }}
       />
       <div className="relative flex items-center justify-between px-8 pt-6">
-        <Wordmark className="opacity-80 [&_svg]:size-6 [&>span]:text-[15px]" />
+        <Wordmark className="h-6 opacity-80" />
         <span className="flex items-center gap-1.5 text-[12.5px] text-faint">
           <Lock className="size-3.5" /> Locked
         </span>

@@ -22,10 +22,35 @@ screen that already does it right, don't invent a new pattern.
 - **Keep every feature.** A redesign moves and restyles things; it never
   drops what people could do before.
 
+## The brand kit
+
+`brand/` is the brand kit: logos, app icons for every platform, web icons,
+social images, colours (`brand/colors/tokens.json`), icons and the
+written guidelines (`brand/design-system/brand-book.md`,
+`brand/guidelines/selfchat-brand-guidelines.pdf`). It's the source for the
+logo, the app icons and the colour values in `packages/ui/src/styles.css`.
+Use its files, never redraw them. Where the brand book's words differ from
+the naming skill ("space" for a community), the naming skill wins.
+
+- **Logo:** `LogoMark` and `Wordmark` from `@selfchat/ui`. Pass `small`
+  when the mark is 24 px or smaller. The mark is volt on Graphite and ink
+  on Paper (`--sc-logo`); never recolour, rotate or mirror it.
+- **App icons:** `src-tauri/icons` comes from `brand/app-icon` (desktop
+  and Android files as they are; iOS generated with `pnpm tauri icon
+  brand/app-icon/selfchat-appicon-1024.png`).
+
 ## Colour and themes
 
 - Two themes: **Graphite** (dark) and **Paper** (light). New installs
   follow the system. Every change must look right in both.
+- The values come from the brand kit; the token names are the app's.
+  Beyond the ones below, the kit's other tokens are there for screens
+  that need them: `canvas` (the chat pane), `field` (sunken inputs),
+  `fg-inverse` (tooltips), `focus`, `danger-fill` with `on-danger`,
+  presence (`online`, `idle`, `dnd`, `offline`), `speaking`, `mention`,
+  and role dots (`role-volt`, `role-aqua`, `role-sky`, `role-lilac`,
+  `role-rose`, `role-amber`; dots only, never text). `shadow-pop` is for
+  things that float.
 - Only use the tokens (Tailwind names in brackets), never raw colours:
   - surfaces, back to front: `ground` (window) → `pane` (panels) →
     `surface` (cards, inputs, menus) → `surface-2` (chips, icon wells) →

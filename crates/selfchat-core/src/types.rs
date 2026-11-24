@@ -154,9 +154,6 @@ pub struct ChatSummary {
     /// Muted until then (ms): no notification or chime, except when you're
     /// @-mentioned. [`MUTED_FOREVER`] until you unmute it.
     pub muted_until: Option<i64>,
-    /// Its own notification sound (a sound's name in the app), or the
-    /// default. Follows you to your other devices.
-    pub sound: Option<String>,
 }
 
 /// `muted_until` for "until I unmute it" (the year 9999, still exact in JavaScript).

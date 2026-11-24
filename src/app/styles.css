@@ -3,6 +3,31 @@
 
 @source "../../packages/ui/src";
 
+/* The app is one window that never scrolls as a whole: each pane scrolls
+   inside it. Text isn't selectable, like a native app, except where
+   people may want to copy it. */
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--sc-ground);
+    color: var(--sc-fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    overflow: hidden;
+  }
+  input,
+  textarea,
+  [data-selectable] {
+    user-select: text;
+  }
+}
+
 /* Recovery words print-out: only the sheet prints, never the app. */
 .print-only {
   display: none;

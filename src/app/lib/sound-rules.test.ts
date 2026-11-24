@@ -20,8 +20,6 @@ const dnd: SoundSettings = { ...base, status: "doNotDisturb" };
 test("your switches turn sounds off", () => {
   assert.equal(shouldPlay("message", { now: NOW, settings: base }), true);
   assert.equal(shouldPlay("message", { now: NOW, settings: { ...base, soundMessages: false } }), false);
-  // A chat's own sound follows the New message switch.
-  assert.equal(shouldPlay("bell", { now: NOW, settings: { ...base, soundMessages: false } }), false);
   assert.equal(shouldPlay("sent", { now: NOW, settings: base }), false);
   assert.equal(shouldPlay("sent", { now: NOW, settings: { ...base, soundSent: true } }), true);
   assert.equal(shouldPlay("reading", { now: NOW, settings: base }), false, "off until you turn it on");
@@ -51,9 +49,7 @@ test("the same sound doesn't play twice within a moment", () => {
   assert.equal(shouldPlay("mention", { now: NOW, settings: base, lastPlayed }), true, "a different sound may");
 });
 
-test("a new message picks a mention's sound, the chat's own, or the chime", () => {
-  assert.equal(messageSound(null, false), "message");
-  assert.equal(messageSound("bell", false), "bell");
-  assert.equal(messageSound("bell", true), "mention");
-  assert.equal(messageSound("notASound", false), "message");
+test("a new message plays the message sound, or the mention one", () => {
+  assert.equal(messageSound(false), "message");
+  assert.equal(messageSound(true), "mention");
 });

@@ -109,9 +109,11 @@ has one.
 
 ## Sounds (selfchat/client)
 
-Every sound is made in code with the Web Audio API in
+Every sound of selfchat's is made in code with the Web Audio API in
 `src/app/core/sounds.ts`: no audio files, so they're tiny, never
-licensed, and match each other.
+licensed, and match each other. The one exception is a sound you pick
+yourself for new messages (Settings › Sounds › Your own sound,
+`src/app/lib/custom-sound.ts`); selfchat ships none.
 
 - **A sound is a list of notes** (`freq`, `at`, `length`, `wave`, `gain`)
   in `SOUNDS`, with a soft attack and a quick fade. Keep them short

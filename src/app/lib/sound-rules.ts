@@ -13,11 +13,6 @@ export const SOUND_KINDS = {
   mention: "messages",
   reading: "messages",
   notSent: "messages",
-  // A chat's own sound instead of `message` (Notification sound in a chat's menu).
-  bell: "messages",
-  drop: "messages",
-  pluck: "messages",
-  glass: "messages",
   // Calls
   ringChime: "calls",
   ringBells: "calls",
@@ -49,15 +44,8 @@ export type SoundName = keyof typeof SOUND_KINDS;
 export const RINGTONES = { chime: "ringChime", bells: "ringBells", pulse: "ringPulse" } as const satisfies Record<string, SoundName>;
 export type Ringtone = keyof typeof RINGTONES;
 
-/** Sounds a chat can have instead of the usual message chime. */
-export const CHAT_SOUNDS = ["message", "bell", "drop", "pluck", "glass"] as const satisfies readonly SoundName[];
-export type ChatSound = (typeof CHAT_SOUNDS)[number];
-
 /** Ringing and ringback play at the ringing volume; everything else at the main one. */
 export const RINGING: readonly SoundName[] = ["ringChime", "ringBells", "ringPulse", "ringback"];
-
-/** Sounds a chat's sound stands in for, and that follow the New message switch. */
-const MESSAGE_LIKE: readonly SoundName[] = ["message", "bell", "drop", "pluck", "glass"];
 
 /** The same sound won't play again within this long. */
 export const MIN_GAP_MS = 1200;
@@ -90,7 +78,7 @@ export function isDnd(s: SoundSettings, now: number): boolean {
 export function shouldPlay(name: SoundName, ctx: PlayContext): boolean {
   const s = ctx.settings;
   // Your switches.
-  if (MESSAGE_LIKE.includes(name) ? !s.soundMessages : s.soundsOff.includes(name)) return false;
+  if (name === "message" ? !s.soundMessages : s.soundsOff.includes(name)) return false;
   if (name === "sent" && !s.soundSent) return false;
   // Do not disturb: no message sounds, and a call rings only if you chose
   // that. Sounds of a call you're in still play: you're on it.
@@ -105,8 +93,7 @@ export function shouldPlay(name: SoundName, ctx: PlayContext): boolean {
   return true;
 }
 
-/** The sound for a new message: a mention's, the chat's own, or the usual chime. */
-export function messageSound(chatSound: string | null | undefined, mention: boolean): SoundName {
-  if (mention) return "mention";
-  return (CHAT_SOUNDS as readonly string[]).includes(chatSound ?? "") ? (chatSound as ChatSound) : "message";
+/** The sound for a new message: a mention's, or the usual one. */
+export function messageSound(mention: boolean): SoundName {
+  return mention ? "mention" : "message";
 }

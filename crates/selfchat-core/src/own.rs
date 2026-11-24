@@ -48,8 +48,6 @@ pub(crate) enum OwnNote {
     LinkReset { counter: u32 },
     /// Privacy settings changed at `at` (ms).
     Privacy { privacy: crate::PrivacySettings, at: i64 },
-    /// A chat's notification sound changed.
-    Sound { chat: String, sound: Option<String> },
     /// The sending device is leaving: its account data there is being
     /// deleted. The others take it off the account and out of the chats.
     Left,
@@ -159,11 +157,6 @@ impl Core {
                 self.apply_privacy(s, privacy, at)?;
                 events.push(CoreEvent::Profile);
             }
-            OwnNote::Sound { chat, sound } => {
-                if s.store.chat_exists(&chat)? && sound.as_deref().is_none_or(crate::tidy::valid_sound) {
-                    s.store.set_chat_sound(&chat, sound.as_deref())?;
-                }
-            }
             OwnNote::Left => {
                 // Every device takes it off the list; only one (the first by
                 // id) takes it out of the chats, so groups get one commit.
@@ -234,32 +227,6 @@ mod tests {
         phone.erase_this_device().unwrap();
         assert!(!phone.has_account());
         assert_eq!(std::fs::read_dir(dirs[0].path()).unwrap().count(), 0, "nothing left in the data folder");
-    }
-
-    #[test]
-    fn a_chats_sound_is_kept_and_reaches_your_other_device() {
-        let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
-        let (phone, _) = core(dirs[0].path());
-        let (laptop, _) = core(dirs[1].path());
-        let (bob, _) = core(dirs[2].path());
-        let acct = phone.create_account("Alice", "#c8f542").unwrap();
-        bob.create_account("Bob", "#42d6f5").unwrap();
-        laptop.restore_account(&acct.words.join(" "), "Alice", "#c8f542", None).unwrap();
-        let link = bob.friend_link().unwrap().full;
-        let chat = phone.add_friend(&link).unwrap();
-        laptop.add_friend(&link).unwrap();
-
-        phone.set_chat_sound(&chat.id, Some("bell")).unwrap();
-        assert_eq!(phone.chats().unwrap()[0].sound.as_deref(), Some("bell"));
-        assert!(phone.set_chat_sound(&chat.id, Some("../x")).is_err(), "only sound names");
-
-        let note = OwnNote::Sound { chat: chat.id.clone(), sound: Some("bell".into()) };
-        let (cert, sealed) = phone.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &note)?))).unwrap();
-        laptop.with(|s| laptop.handle_own(s, &cert, &sealed)).unwrap();
-        assert_eq!(laptop.chats().unwrap()[0].sound.as_deref(), Some("bell"));
-
-        phone.set_chat_sound(&chat.id, None).unwrap();
-        assert_eq!(phone.chats().unwrap()[0].sound, None);
     }
 
     #[test]
