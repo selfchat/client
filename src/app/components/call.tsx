@@ -226,8 +226,8 @@ export function CallDock() {
                 variant="ghost"
                 size="icon-sm"
                 aria-pressed={!call.microphone}
-                aria-label={call.microphone ? "Turn off microphone" : "Turn on microphone"}
-                data-tooltip={call.microphone ? "Turn off microphone" : "Turn on microphone"}
+                aria-label={call.microphone ? "Mute microphone" : "Unmute microphone"}
+                data-tooltip={call.microphone ? "Mute microphone" : "Unmute microphone"}
                 className={cn(!call.microphone && "bg-danger/15 text-danger hover:bg-danger/25")}
                 onClick={() => void attempt(() => api.setMicrophone(!call.microphone))}
               >
