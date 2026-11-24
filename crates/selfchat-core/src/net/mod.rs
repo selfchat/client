@@ -52,6 +52,9 @@ use crate::{now_ms, ChatPath, Core, Error, Result};
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// When a friend has a mailbox server, don't wait long for their device.
 const QUICK_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+/// Where a device was reached up to this long ago is still worth trying
+/// first after a restart.
+const KNOWN_ADDR_MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// After a device fails, go straight to its node for this long.
 const UNREACHABLE_FOR_MS: i64 = 30 * 1000;
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -273,6 +276,9 @@ impl Net {
         for (id, relay) in core.mailbox_addresses().unwrap_or_default() {
             net.add_hint(&id, relay.as_deref());
         }
+        // Friends' devices where they were last reached: connect at once,
+        // without waiting ~30 s for a lookup (or 4 s, then using a mailbox).
+        net.learn_known_addrs();
         if let Err(e) = core.announce_mailboxes_once() {
             tracing::debug!(error = %e, "couldn't tell your other devices about your mailboxes");
         }
@@ -424,8 +430,56 @@ impl Net {
         .and_then(|r| r);
         if result.is_err() {
             self.conns.lock().expect("conns lock").remove(&id);
+        } else {
+            self.remember_addr(device, id);
         }
         result
+    }
+
+    /// Saves where a device was just reached: its relay and the direct
+    /// addresses the connection used, so after a restart the app connects
+    /// at once instead of waiting for a lookup.
+    fn remember_addr(&self, device: &str, id: EndpointId) {
+        let Some(conn) = self.conns.lock().expect("conns lock").get(&id).cloned() else { return };
+        let mut relay = None;
+        let mut ips: Vec<String> = Vec::new();
+        for p in conn.paths().iter() {
+            match p.remote_addr() {
+                iroh::TransportAddr::Relay(url) => relay = Some(url.to_string()),
+                iroh::TransportAddr::Ip(a) => {
+                    let a = a.to_string();
+                    if !ips.contains(&a) {
+                        ips.push(a);
+                    }
+                }
+                _ => {}
+            }
+        }
+        ips.sort();
+        if relay.is_none() && ips.is_empty() {
+            return;
+        }
+        if let Err(e) = self.core.remember_device_addr(device, relay.as_deref(), &ips) {
+            tracing::debug!(error = %e, "couldn't save where a device was");
+        }
+    }
+
+    /// Hands the network where devices were last reached, so the first
+    /// connection after starting doesn't wait for a lookup. Lookups still
+    /// run, for devices that have moved.
+    fn learn_known_addrs(&self) {
+        let Ok(known) = self.core.known_device_addrs(KNOWN_ADDR_MAX_AGE_MS) else { return };
+        for (device, relay, ips) in known {
+            let Ok(id) = endpoint_id(&device) else { continue };
+            let mut addr = EndpointAddr::new(id);
+            if let Some(url) = relay.and_then(|r| r.parse::<iroh::RelayUrl>().ok()) {
+                addr = addr.with_relay_url(url);
+            }
+            for ip in ips.iter().filter_map(|a| a.parse::<std::net::SocketAddr>().ok()) {
+                addr = addr.with_ip_addr(ip);
+            }
+            self.hints.add_endpoint_info(addr);
+        }
     }
 
     fn add_hint(&self, id: &str, relay: Option<&str>) {

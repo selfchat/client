@@ -659,6 +659,17 @@ impl Core {
         std::mem::take(&mut *self.hints.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
+    /// Saves where a device was just reached, for connecting again quickly
+    /// after the app starts.
+    pub(crate) fn remember_device_addr(&self, device: &str, relay: Option<&str>, ips: &[String]) -> Result<()> {
+        self.with(|s| s.store.put_device_addr(device, relay, ips, now_ms()).map(|_| ()))
+    }
+
+    /// Where devices were last reached, in the last `max_age_ms`.
+    pub(crate) fn known_device_addrs(&self, max_age_ms: i64) -> Result<Vec<store::KnownAddr>> {
+        self.with(|s| s.store.device_addrs(now_ms() - max_age_ms))
+    }
+
     /// Friends to look up on the DHT now, added since the last call.
     pub(crate) fn take_lookups(&self) -> Vec<String> {
         std::mem::take(&mut *self.lookups.lock().unwrap_or_else(|p| p.into_inner()))

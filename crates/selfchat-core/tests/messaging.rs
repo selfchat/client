@@ -847,3 +847,33 @@ async fn banners_reach_friends() {
     alice.core.set_banner(None).unwrap();
     eventually("and sees it removed", || alice_on_bob().is_none()).await;
 }
+
+/// After a restart the app connects to friends where they were last
+/// reached, without waiting for a lookup: here the lookup after the restart
+/// doesn't know Bob at all, so the saved address is the only way to him.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reconnects_after_a_restart_without_a_lookup() {
+    logs();
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup).await;
+    bob.go_online(&lookup).await;
+    let chat = befriend(&alice, &bob).await;
+    alice.core.send_message(&chat.id, "before").unwrap();
+    eventually("Bob gets the first message", || bob.bodies(&chat.id).contains(&"before".to_string())).await;
+
+    // Alice restarts, and her new lookup has never heard of Bob.
+    alice.go_offline().await;
+    let empty = MemoryLookup::new();
+    // Nor does Bob's know where the restarted Alice is, so Bob can't
+    // reach her first: Alice has to find him.
+    alice.go_online(&empty).await;
+
+    let after = alice.core.send_message(&chat.id, "after a restart").unwrap();
+    eventually("Bob gets it straight from Alice", || bob.bodies(&chat.id).contains(&"after a restart".to_string())).await;
+    eventually("and it shows delivered, not left on a mailbox", || {
+        alice.core.messages(&chat.id, None, 10).unwrap_or_default().iter().any(|m| m.id == after.id && m.status == MessageStatus::Delivered)
+    })
+    .await;
+}
