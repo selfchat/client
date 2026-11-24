@@ -184,7 +184,7 @@ function CallPanel({ call }: { call: CallInfo }) {
         {open && (
           <motion.div key="big" {...collapse} className="overflow-hidden">
             <div className="flex flex-col items-center gap-5 px-4 pt-3 pb-5">
-              <div className="flex items-start justify-center gap-10">
+              <div className="flex items-start justify-center gap-3">
                 {me && (
                   <CallPerson
                     name={me.name}
@@ -226,14 +226,12 @@ function CallPerson({
   soundOff?: boolean;
 }) {
   return (
-    <div className="flex w-28 flex-col items-center gap-2">
+    <div className="flex w-24 flex-col items-center gap-2">
       <span className="relative inline-flex">
-        <span className="overflow-hidden rounded-full">
-          <Avatar name={name} color={color} src={src} size="xl" className="rounded-full" />
-        </span>
+        <Avatar name={name} color={color} src={src} size="xl" />
         <AnimatePresence>
           {speaking && (
-            <motion.span key="talking" {...fade} aria-hidden className="pointer-events-none absolute -inset-[4px] rounded-full ring-[3px] ring-success" />
+            <motion.span key="talking" {...fade} aria-hidden className="pointer-events-none absolute -inset-[4px] rounded-[30px] ring-[3px] ring-success" />
           )}
         </AnimatePresence>
         <AnimatePresence>
