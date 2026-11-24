@@ -495,7 +495,7 @@ impl Core {
                 .into_iter()
                 .map(|(id, (bytes, files))| StorageChat { title: titles.get(&id).cloned().unwrap_or_default(), chat_id: id, bytes, files })
                 .collect();
-            chats.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+            chats.sort_by_key(|c| std::cmp::Reverse(c.bytes));
             Ok(StorageInfo { sent_bytes: sent, received_bytes: received, chats })
         })
     }

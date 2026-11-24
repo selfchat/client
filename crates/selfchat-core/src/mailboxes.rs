@@ -150,7 +150,7 @@ impl Core {
                 let name = s.store.contact(&o.identity)?.map(|c| c.name).unwrap_or_else(|| "Someone".into());
                 out.push(MailboxOfferInfo { id: o.id, identity: o.identity, name, outgoing: o.outgoing, state: o.state, at: o.at });
             }
-            out.sort_by(|a, b| b.at.cmp(&a.at));
+            out.sort_by_key(|o| std::cmp::Reverse(o.at));
             Ok(out)
         })
     }

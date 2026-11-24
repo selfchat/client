@@ -91,10 +91,6 @@ export function useMessageNotifications(currentChatId: string | null) {
   chat.current = currentChatId;
   const notified = useRef<{ chatId: string; at: number } | null>(null);
   const navigate = useNavigate();
-  // Each chat's own sound, kept fresh for the listener.
-  const chats = useChats().data;
-  const sounds = useRef(new Map<string, string | null>());
-  sounds.current = new Map((chats ?? []).map((c) => [c.id, c.sound]));
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -129,7 +125,7 @@ export function useMessageNotifications(currentChatId: string | null) {
       const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === e.chatId;
       // Checks Do not disturb, muted chats and your sound settings itself.
       if (reading) return void playSound("reading", { muted: e.muted, mention: e.mentionsMe });
-      void playSound(messageSound(sounds.current.get(e.chatId), e.mentionsMe), { muted: e.muted, mention: e.mentionsMe });
+      void playSound(messageSound(e.mentionsMe), { muted: e.muted, mention: e.mentionsMe });
       if (e.muted && !e.mentionsMe) return;
       if (document.hasFocus()) return;
       void (async () => {
