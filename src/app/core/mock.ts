@@ -1045,7 +1045,7 @@ export const mockApi: CoreApi = {
       emitMock({ kind: "call" });
     }
     const rtt = Math.round(16 + Math.sin(secs / 3) * 4 + Math.random() * 6);
-    const bitrate = quality === "excellent" ? 64 : 40;
+    const bitrate = quality === "excellent" ? 128 : 64;
     mockCallSent += 50;
     return {
       direct: true,

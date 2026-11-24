@@ -149,8 +149,8 @@ pub struct Tuning {
 pub fn tuning_for(q: crate::CallQuality) -> Tuning {
     use crate::CallQuality::*;
     match q {
-        Excellent => Tuning { bitrate: 64_000, loss_percent: 2, fullband: true },
-        Good => Tuning { bitrate: 40_000, loss_percent: 5, fullband: true },
+        Excellent => Tuning { bitrate: 128_000, loss_percent: 2, fullband: true },
+        Good => Tuning { bitrate: 64_000, loss_percent: 5, fullband: true },
         Fair => Tuning { bitrate: 24_000, loss_percent: 10, fullband: false },
         Poor => Tuning { bitrate: 16_000, loss_percent: 20, fullband: false },
     }
@@ -722,7 +722,7 @@ mod tests {
         use crate::CallQuality::*;
         // Two people in one city on fibre: a few ms, no loss.
         assert_eq!(quality_for(Some(8), 1.0, 0.0), Excellent);
-        assert_eq!(tuning_for(Excellent).bitrate, 64_000);
+        assert_eq!(tuning_for(Excellent).bitrate, 128_000);
         assert_eq!(quality_for(Some(180), 5.0, 0.5), Good);
         assert_eq!(quality_for(Some(90), 40.0, 0.0), Fair);
         assert_eq!(quality_for(Some(90), 5.0, 12.0), Poor);
