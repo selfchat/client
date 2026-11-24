@@ -726,7 +726,8 @@ impl Core {
                     s.store.outbox_delete(row.seq)?;
                     if let Some(id) = &row.message_id {
                         s.store.mark_reached(id)?;
-                        if s.store.outbox_left_for_message(id)? == 0 && s.store.message_status(id)?.as_deref() == Some("waiting") {
+                        let status = s.store.message_status(id)?;
+                        if matches!(status.as_deref(), Some("waiting" | "stored")) && !Self::someone_still_waiting(s, id)? {
                             s.store.set_status(id, MessageStatus::Delivered)?;
                             changed = s.store.message_chat(id)?;
                         }
@@ -736,7 +737,7 @@ impl Core {
                     s.store.outbox_delete(row.seq)?;
                     if let Some(id) = &row.message_id {
                         s.store.mark_reached(id)?;
-                        if s.store.outbox_left_for_message(id)? == 0 && s.store.message_status(id)?.as_deref() == Some("waiting") {
+                        if s.store.message_status(id)?.as_deref() == Some("waiting") && !Self::someone_still_waiting(s, id)? {
                             s.store.set_status(id, MessageStatus::Stored)?;
                             changed = s.store.message_chat(id)?;
                         }
@@ -771,6 +772,30 @@ impl Core {
         let outbox = self.with(|s| s.store.outbox_len()).unwrap_or(0);
         self.update_network(|n| n.outbox = outbox as u32);
         Ok(())
+    }
+
+    /// Whether someone else in a message's chat hasn't got it on any of their
+    /// devices yet (directly or on a mailbox). A message is delivered once
+    /// each person has it somewhere: their devices that were off, and your
+    /// own other devices, catch up in the background without holding it at
+    /// "waiting".
+    fn someone_still_waiting(s: &Session, message_id: &str) -> Result<bool> {
+        let left: std::collections::HashSet<String> = s.store.outbox_devices_for_message(message_id)?.into_iter().collect();
+        if left.is_empty() {
+            return Ok(false);
+        }
+        let Some(chat) = s.store.message_chat(message_id)? else { return Ok(false) };
+        let Some(group) = s.store.active_group(&chat)? else { return Ok(true) };
+        let me = s.me();
+        // Each other person, and whether any of their devices has it.
+        let mut reached: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        for c in s.mls.members(&gid_bytes(&group.group_id)?)? {
+            if c.identity == me {
+                continue;
+            }
+            *reached.entry(c.identity).or_default() |= !left.contains(&c.device);
+        }
+        Ok(reached.values().any(|r| !r))
     }
 
     /// A device got in touch, so it's probably reachable: try its queue now.

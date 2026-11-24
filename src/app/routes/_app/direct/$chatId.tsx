@@ -43,6 +43,21 @@ import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
 import { CallRow, startCall } from "../../../components/call";
 
+/** How long a message may wait before the chat says who it's waiting for. */
+const WAITING_NOTICE_AFTER_MS = 5000;
+
+/** The time now, updated every second while `on`. */
+function useTicking(on: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
+}
+
 export const Route = createFileRoute("/_app/direct/$chatId")({
   component: ChatScreen,
 });
@@ -317,7 +332,12 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     setNewBelow(0);
   };
 
-  const waiting = messages.data?.some((m) => m.mine && m.status === "waiting");
+  // "Waiting for … to come online" only once a message has waited a while:
+  // every message waits a moment while it's delivered, and a notice that
+  // flashes on each send says something's wrong when nothing is.
+  const waitingSince = Math.min(Infinity, ...(messages.data ?? []).filter((m) => m.mine && m.status === "waiting").map((m) => m.sentAt));
+  const now = useTicking(Number.isFinite(waitingSince));
+  const waiting = now - waitingSince > WAITING_NOTICE_AFTER_MS;
 
   return (
     <Pane className="relative min-w-0 flex-1">
