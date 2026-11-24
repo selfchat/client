@@ -650,6 +650,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Microphone to datagrams, every 20 ms. Sends silence while the microphone
 /// is off, and while it's quiet so the other side knows the call is alive.
+#[allow(clippy::too_many_arguments)] // each is one part of the call's audio
 async fn send_audio(
     conn: &Connection,
     mut mic: tokio::sync::mpsc::Receiver<Vec<f32>>,

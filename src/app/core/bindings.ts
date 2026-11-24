@@ -1461,11 +1461,11 @@ speaker: string | null;
 /**
  * The system's own microphone and speaker right now, by name.
  */
-systemMicrophone: string | null; systemSpeaker: string | null;
+systemMicrophone: string | null; systemSpeaker: string | null; 
 /**
  * How loud the microphone is sent, in percent: 100 as it comes, up to 200.
  */
-microphoneVolume: number;
+microphoneVolume: number; 
 /**
  * How loud the call plays, in percent: 100 as it comes, up to 200.
  */
@@ -1473,28 +1473,6 @@ speakerVolume: number }
 /**
  * The call on this device right now.
  */
-/**
- * Who's talking in a call right now, for the green ring around a picture.
- */
-export type CallLevels = {
-/**
- * You're talking (and your microphone is on).
- */
-me: boolean;
-/**
- * The friend is talking.
- */
-them: boolean;
-/**
- * How loud your microphone is right now, in dB (about -90 for
- * silence, 0 for as loud as it goes), whether or not it's muted.
- */
-microphoneDb: number }
-/**
- * How well a call's connection is doing, from its latency, jitter and
- * packet loss. The voice's bitrate follows it.
- */
-export type CallQuality = "poor" | "fair" | "good" | "excellent"
 export type CallInfo = { id: string; 
 /**
  * The direct chat it belongs to.
@@ -1519,7 +1497,7 @@ microphone: boolean;
 /**
  * You hear nothing from the call, and your microphone is off.
  */
-deafened: boolean; 
+deafened?: boolean; 
 /**
  * Devices are connected directly, not through a relay. `None` until known.
  */
@@ -1537,6 +1515,23 @@ problem: string | null;
  */
 quality: CallQuality | null }
 /**
+ * Who's talking in a call right now, for the green ring around a picture.
+ */
+export type CallLevels = { 
+/**
+ * You're talking (and your microphone is on).
+ */
+me: boolean; 
+/**
+ * The friend is talking.
+ */
+them: boolean; 
+/**
+ * How loud your microphone is right now, in dB (about -90 for
+ * silence, 0 for as loud as it goes), whether or not it's muted.
+ */
+microphoneDb: number }
+/**
  * How a call went, kept with its message in the chat.
  */
 export type CallOutcome = 
@@ -1552,6 +1547,11 @@ export type CallOutcome =
  * They talked.
  */
 "answered"
+/**
+ * How well a call's connection is doing, from its latency, jitter and
+ * packet loss. The voice's bitrate follows it.
+ */
+export type CallQuality = "poor" | "fair" | "good" | "excellent"
 /**
  * A call that ended. The message's author is the person who called.
  */

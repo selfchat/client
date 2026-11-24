@@ -192,7 +192,9 @@ async fn call_answer_talk_and_hang_up() {
     assert!(stats.rtt_ms.is_some() && stats.mtu.is_some_and(|m| m >= 1200), "{stats:?}");
     assert!(stats.loss_percent < 5.0, "localhost loses nothing much: {stats:?}");
     assert!(stats.send_kbps > 10.0 && stats.receive_kbps > 10.0, "{stats:?}");
-    assert!(stats.codec.starts_with("Opus 32 kbps, 48 kHz mono, 20 ms"), "{}", stats.codec);
+    // The bitrate follows the connection, so only its shape is fixed.
+    assert!(stats.codec.starts_with("Opus ") && stats.codec.ends_with(" kbps, 48 kHz mono, 20 ms"), "{}", stats.codec);
+    assert!(stats.bitrate_kbps >= 16 && stats.bitrate_kbps <= 128, "{stats:?}");
     assert!(stats.microphone_db.is_some_and(|db| db > -60.0), "Bob's microphone hums: {stats:?}");
     assert!(stats.speaker_db.is_some_and(|db| db > -60.0), "and he hears Alice: {stats:?}");
 
