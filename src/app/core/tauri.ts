@@ -66,6 +66,7 @@ export const tauriApi: CoreApi = {
   },
   lastMailboxBackup: () => un(commands.lastMailboxBackup()),
   restoreFromMailbox: (words) => un(commands.restoreFromMailbox(words)),
+  replaceRecoveryWords: () => un(commands.replaceRecoveryWords()),
   friendRecovery: () => un(commands.friendRecovery()),
   setFriendRecovery: (friends, needed) => un(commands.setFriendRecovery(friends, needed)),
   turnOffFriendRecovery: () => un(commands.turnOffFriendRecovery()),

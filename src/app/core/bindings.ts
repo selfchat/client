@@ -1098,6 +1098,18 @@ async fileCleanup() : Promise<Result<FileCleanup, CommandError>> {
 }
 },
 /**
+ * Makes new recovery words and moves your account to them. Returns the
+ * new words, to save.
+ */
+async replaceRecoveryWords() : Promise<Result<string[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("replace_recovery_words") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Who holds a share of your recovery words.
  */
 async friendRecovery() : Promise<Result<FriendRecovery, CommandError>> {
@@ -1406,7 +1418,12 @@ blocked: boolean;
 /**
  * You ignored them: their messages fold away and don't notify.
  */
-ignored: boolean }
+ignored: boolean; 
+/**
+ * When they replaced their recovery words (ms), if they did: their
+ * identity key and safety code changed then.
+ */
+keyChangedAt: number | null }
 /**
  * Pushed to the UI when something changes, so it can refresh.
  */

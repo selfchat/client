@@ -61,7 +61,7 @@ import { useUi } from "../../core/ui-store";
 import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
 import { playRaw, ringtoneSound, type SoundName } from "../../core/sounds";
-import { SaveWordsActions, WordsGrid } from "../../components/recovery";
+import { ReplaceWordsDialog, SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
 import { CustomStatusDialog, statusText } from "../../components/custom-status";
@@ -639,7 +639,29 @@ function RecoverySection() {
         )}
       </AnimatePresence>
       <FriendRecoveryCards />
+      <ReplaceWordsCard />
     </Section>
+  );
+}
+
+/** Replacing your recovery words if someone else may have seen them. */
+function ReplaceWordsCard() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <p className={groupLabel}>If someone saw your words</p>
+      <div className={card}>
+        <Row
+          title="Replace your recovery words"
+          detail="Get 24 new words. Your friends and chats stay, and the old words stop working."
+        >
+          <Button size="sm" variant="danger" onClick={() => setOpen(true)}>
+            Replace words
+          </Button>
+        </Row>
+      </div>
+      <ReplaceWordsDialog open={open} onClose={() => setOpen(false)} />
+    </>
   );
 }
 

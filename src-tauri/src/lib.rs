@@ -142,6 +142,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             gif_search,
             gif_data,
             file_cleanup,
+            replace_recovery_words,
             friend_recovery,
             set_friend_recovery,
             turn_off_friend_recovery,

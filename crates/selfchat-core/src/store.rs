@@ -1073,6 +1073,81 @@ impl Store {
         Ok(())
     }
 
+    // Replaced recovery words ------------------------------------------------
+
+    /// Notes that `identity` moved to `moved_to`: nothing more is taken from it.
+    pub fn retire_key(&self, identity: &str, moved_to: &str, at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO retired_keys (identity, moved_to, at) VALUES (?1, ?2, ?3) ON CONFLICT(identity) DO NOTHING",
+            params![identity, moved_to, at],
+        )?;
+        Ok(())
+    }
+
+    /// Where a retired key moved to, if it's retired.
+    pub fn retired_key(&self, identity: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT moved_to FROM retired_keys WHERE identity = ?1", [identity], |r| r.get(0)).optional()?)
+    }
+
+    /// Someone (you, or a friend) replaced their recovery words: everything
+    /// that named `old` names `new` now. The shares you kept for `old` are
+    /// deleted, as they open only the old words.
+    pub fn rename_identity(&self, old: &str, new: &str) -> Result<()> {
+        self.transaction(|s| {
+            let c = &s.conn;
+            // Keys and lists where `new` may already be: keep one row.
+            for (table, col) in [
+                ("contacts", "identity_id"),
+                ("chat_members", "identity_id"),
+                ("pending_adds", "identity"),
+                ("reactions", "identity"),
+                ("blocked", "identity"),
+                ("declined", "identity"),
+                ("ignored", "identity"),
+                ("banners", "identity"),
+            ] {
+                c.execute(&format!("UPDATE OR IGNORE {table} SET {col} = ?2 WHERE {col} = ?1"), params![old, new])?;
+                c.execute(&format!("DELETE FROM {table} WHERE {col} = ?1"), params![old])?;
+            }
+            for (table, col) in [
+                ("profile", "identity_id"),
+                ("messages", "author_id"),
+                ("chats", "creator"),
+                ("chats", "invited_by"),
+                ("groups", "creator"),
+                ("pins", "pinned_by"),
+                ("mailbox_offers", "identity"),
+                ("retired_keys", "moved_to"),
+            ] {
+                c.execute(&format!("UPDATE {table} SET {col} = ?2 WHERE {col} = ?1"), params![old, new])?;
+            }
+            // Lists of people kept as JSON. Keys are 43 base64url characters,
+            // so one never appears inside another.
+            c.execute("UPDATE messages SET mentions = REPLACE(mentions, ?1, ?2) WHERE instr(mentions, ?1) > 0", params![old, new])?;
+            c.execute("UPDATE chats SET grants = REPLACE(grants, ?1, ?2) WHERE instr(grants, ?1) > 0", params![old, new])?;
+            c.execute("DELETE FROM recovery_held WHERE account = ?1", params![old])?;
+            Ok(())
+        })
+    }
+
+    /// Deletes a contact row and nothing else.
+    pub fn forget_contact(&self, identity: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM contacts WHERE identity_id = ?1", [identity])?;
+        Ok(())
+    }
+
+    /// When `identity` last replaced their recovery words, if they did.
+    pub fn key_changed_at(&self, identity: &str) -> Result<Option<i64>> {
+        Ok(self.conn.query_row("SELECT MAX(at) FROM retired_keys WHERE moved_to = ?1", [identity], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Every retired key: (identity, moved to, when).
+    pub fn retired_keys(&self) -> Result<Vec<(String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT identity, moved_to, at FROM retired_keys")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
     pub fn uploaded_blobs(&self, node: &str) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare("SELECT blob_id FROM blob_uploads WHERE node_id = ?1")?;
         let rows = stmt.query_map([node], |r| r.get(0))?;
@@ -1797,6 +1872,13 @@ impl Store {
                 Self::group_from_row,
             )
             .optional()?)
+    }
+
+    /// Every chat's group that sends, for changes that reach all chats.
+    pub fn active_groups(&self) -> Result<Vec<GroupRow>> {
+        let mut stmt = self.conn.prepare("SELECT group_id, chat_id, creator, active FROM groups WHERE active = 1")?;
+        let rows = stmt.query_map([], Self::group_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     pub fn active_group(&self, chat_id: &str) -> Result<Option<GroupRow>> {

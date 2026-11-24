@@ -47,6 +47,9 @@ pub(crate) struct BackupData {
     /// Shares of friends' recovery words you keep: (account, share JSON, when).
     #[serde(default)]
     pub held_shares: Vec<(String, String, i64)>,
+    /// People who replaced their recovery words: (old key, new key, when).
+    #[serde(default)]
+    pub retired_keys: Vec<(String, String, i64)>,
 }
 
 /// One of your mailboxes, in a backup or a new device's link.
@@ -89,6 +92,7 @@ impl BackupData {
             removed_mailboxes: store.removed_nodes()?,
             friend_recovery: store.meta("friend_recovery")?,
             held_shares: store.held_shares()?,
+            retired_keys: store.retired_keys()?,
         })
     }
 
@@ -137,6 +141,9 @@ impl BackupData {
             }
             for (account, share, at) in &self.held_shares {
                 s.put_held_share(account, share, *at)?;
+            }
+            for (old, new, at) in &self.retired_keys {
+                s.retire_key(old, new, *at)?;
             }
             Ok(())
         })

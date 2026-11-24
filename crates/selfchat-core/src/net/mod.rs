@@ -497,6 +497,16 @@ impl Net {
             if n.core.take_republish() {
                 n.republish().await;
             }
+            // After replacing your recovery words: your mailboxes move you to
+            // the new key before they take anything signed with it.
+            if let Some((change, mailboxes)) = n.core.key_change_to_send() {
+                for m in mailboxes {
+                    match n.node_call(&m, &NodeRequest::KeyChange { change: change.clone() }).await {
+                        Ok(NodeResponse::Ok) => n.core.key_change_sent(&m),
+                        other => tracing::debug!(mailbox = %m, ?other, "a mailbox didn't take the key change yet"),
+                    }
+                }
+            }
             n.send_commands(None).await;
             for id in n.core.take_mailbox_checks() {
                 n.check_mailbox(&id).await;
@@ -941,6 +951,10 @@ impl Net {
             tokio::spawn(async move {
                 for identity in lookups {
                     match n.resolve_record(&identity).await {
+                        Ok(Some(record)) if record.moved.is_some() => {
+                            // They replaced their recovery words while you were away.
+                            let _ = n.core.note_moved_record(&identity, record.moved.as_deref().unwrap_or_default());
+                        }
                         Ok(Some(record)) => {
                             let _ = n.core.add_contact_devices(&identity, &record.devices);
                             let _ = n.core.set_contact_nodes(&identity, &record.nodes);
@@ -1225,6 +1239,13 @@ impl Net {
                 Ok(()) => n.core.update_network(|s| s.published = true),
                 Err(e) => tracing::debug!(error = %e, "couldn't publish identity record"),
             }
+            // After replacing your recovery words, the old key's record says
+            // where you moved, for friends who were away.
+            if let Some((secret, txt)) = n.core.moved_record() {
+                if let Err(e) = n.publish_txt(&secret, &txt).await {
+                    tracing::debug!(error = %e, "couldn't publish where you moved");
+                }
+            }
             if last_resolve.is_none_or(|t| t.elapsed() >= RESOLVE_EVERY) {
                 last_resolve = Some(std::time::Instant::now());
                 for identity in n.core.contact_identities().unwrap_or_default() {
@@ -1245,11 +1266,16 @@ impl Net {
     }
 
     async fn publish_record(&self) -> Result<()> {
-        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding devices online is turned off.".into()))?;
         let ids = self.core.net_identity()?;
-        let key = SecretKey::from_bytes(&ids.identity_secret);
         let txt = self.core.identity_record()?.to_txt()?;
-        let packet = SignedPacket::from_txt_strings(&key, RECORD_NAME, &txt, RECORD_TTL).map_err(net_err)?;
+        self.publish_txt(&ids.identity_secret, &txt).await
+    }
+
+    /// Publishes TXT strings as the record of the identity `secret` opens.
+    async fn publish_txt(&self, secret: &[u8; 32], txt: &[String]) -> Result<()> {
+        let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding devices online is turned off.".into()))?;
+        let key = SecretKey::from_bytes(secret);
+        let packet = SignedPacket::from_txt_strings(&key, RECORD_NAME, txt, RECORD_TTL).map_err(net_err)?;
         let item = MutableItem::new_signed_unchecked(
             *packet.public_key().as_bytes(),
             packet.signature().to_bytes(),

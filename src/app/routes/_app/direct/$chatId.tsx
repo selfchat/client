@@ -396,6 +396,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       <AnimatePresence initial={false}>
         {searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}
       </AnimatePresence>
+      {!group && chat.members[0] && <KeyChangedBar contact={chat.members[0]} />}
 
       <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
         {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
@@ -735,12 +736,63 @@ function PersonInspector({ contact }: { contact: Contact }) {
   );
 }
 
+/** How long a friend's new key is pointed out in your chat with them. */
+const KEY_CHANGE_NOTICE_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** "Bob replaced their recovery words": until you dismiss it, for two weeks. */
+function KeyChangedBar({ contact }: { contact: Contact }) {
+  const at = contact.keyChangedAt;
+  const key = `key-change-seen:${contact.identityId}:${at}`;
+  const [seen, setSeen] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const show = !!at && !seen && Date.now() - at < KEY_CHANGE_NOTICE_MS;
+  return (
+    <AnimatePresence initial={false}>
+      {show && (
+        <motion.div key="key-changed" {...collapse} className="overflow-hidden">
+          <div className="mx-3 mt-2 flex items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-[13px]">
+            <ShieldCheck className="size-4 shrink-0 text-warning" />
+            <p className="min-w-0 flex-1 text-fg">
+              {contact.name} replaced their recovery words, so your safety code with them changed. Compare it again in person or on a
+              call.
+            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                try {
+                  localStorage.setItem(key, "1");
+                } catch {
+                  // Shows again next time; nothing else depends on it.
+                }
+                setSeen(true);
+              }}
+            >
+              Got it
+            </Button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
 function SafetyCode({ contact }: { contact: Contact }) {
   return (
     <section className="border-b border-line px-5 py-4">
       <h4 className="flex items-center gap-1.5 text-[13px] font-medium">
         <ShieldCheck className="size-4 text-volt-text" /> Safety code
       </h4>
+      {contact.keyChangedAt && (
+        <p className="mt-2 rounded-lg bg-warning/10 px-2.5 py-1.5 text-[12.5px] leading-relaxed text-fg">
+          {contact.name} replaced their recovery words on {longDate(contact.keyChangedAt)}, so this code changed. Compare it again.
+        </p>
+      )}
       <p data-selectable className="mt-2 grid grid-cols-4 gap-x-2 gap-y-1 font-mono text-[12.5px] text-muted">
         {contact.safetyCode.split(" ").map((g, i) => (
           <span key={i}>{g}</span>

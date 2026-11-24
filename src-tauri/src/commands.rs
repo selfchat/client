@@ -1049,6 +1049,16 @@ pub async fn screen_locked() -> bool {
     false
 }
 
+// Replacing recovery words -----------------------------------------------------
+
+/// Makes new recovery words and moves your account to them. Returns the
+/// new words, to save.
+#[tauri::command]
+#[specta::specta]
+pub async fn replace_recovery_words(core: CoreState<'_>) -> R<Vec<String>> {
+    Ok(core.replace_recovery_words()?)
+}
+
 // Friend recovery -------------------------------------------------------------
 
 /// Who holds a share of your recovery words.

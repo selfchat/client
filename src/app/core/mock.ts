@@ -224,6 +224,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     friend: true,
     blocked: false,
     ignored: false,
+    keyChangedAt: null,
     banner: null,
   };
   db.contacts.push(contact);
@@ -372,6 +373,7 @@ function demo(): Db {
       friend: false,
       blocked: false,
     ignored: false,
+    keyChangedAt: null,
     banner: null,
     });
   }
@@ -748,6 +750,13 @@ export const mockApi: CoreApi = {
   lastMailboxBackup: async () => null,
   async restoreFromMailbox() {
     throw new CoreError("Restoring from a mailbox needs the desktop app.");
+  },
+  async replaceRecoveryWords() {
+    requireProfile();
+    db.words = [...db.words].sort(() => Math.random() - 0.5);
+    db.profile = { ...db.profile!, recoverySaved: false };
+    persist();
+    return delay(db.words);
   },
   async friendRecovery() {
     return mockFriendRecovery();

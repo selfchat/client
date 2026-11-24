@@ -25,6 +25,7 @@ pub mod error;
 mod messaging;
 mod people;
 mod recovery;
+mod keys;
 pub use recovery::{FriendRecovery, HelpCheck, RecoveryFriend};
 mod tidy;
 mod mailboxes;
@@ -77,10 +78,16 @@ struct DeviceSecrets {
     /// When this device's key was made, for its certificate.
     #[serde(default)]
     device_created: i64,
+    /// The words you replaced, kept for a while so mail sent to the old
+    /// key still opens and the old key's record can say where you moved.
+    #[serde(default)]
+    retired_words: Option<String>,
 }
 
 struct Session {
     words: RecoveryWords,
+    /// The words before you last replaced them (see [`keys`]).
+    retired: Option<RecoveryWords>,
     identity: Identity,
     device: DeviceKey,
     /// This device's certificate, signed by the identity.
@@ -143,6 +150,9 @@ pub struct Core {
     resync_offers: std::sync::atomic::AtomicBool,
     /// Files being fetched now.
     fetching: Mutex<std::collections::HashSet<String>>,
+    /// New recovery words from another of your devices, to switch to once
+    /// the request that brought them is handled.
+    pending_switch: Mutex<Option<(RecoveryWords, selfchat_proto::key_change::KeyChange)>>,
     /// Large files you asked to download.
     wanted: Mutex<std::collections::HashSet<String>>,
 }
@@ -170,7 +180,8 @@ fn color_for(id: &IdentityId) -> String {
     AVATAR_COLORS[id.0[0] as usize % AVATAR_COLORS.len()].to_string()
 }
 
-/// Both sides of a DM compute the same chat id. Find a friend's with
+/// Both sides of a DM compute the same chat id. After someone replaces
+/// their recovery words the chat keeps the id it had: find it with
 /// [`Core::direct_chat_with`].
 fn direct_chat_id(a: &str, b: &str) -> String {
     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
@@ -215,6 +226,7 @@ impl Core {
             mailbox_checks: Mutex::new(Vec::new()),
             resync_offers: std::sync::atomic::AtomicBool::new(false),
             fetching: Mutex::new(std::collections::HashSet::new()),
+            pending_switch: Mutex::new(None),
             wanted: Mutex::new(std::collections::HashSet::new()),
         };
         if let Some(raw) = core.secrets.get()? {
@@ -276,6 +288,7 @@ impl Core {
 
     fn unlock(&self, s: &DeviceSecrets) -> Result<Session> {
         let words = RecoveryWords::parse(&s.words)?;
+        let retired = s.retired_words.as_deref().and_then(|w| RecoveryWords::parse(w).ok());
         let device = DeviceKey::from_bytes(&*key32(&s.device_key)?);
         let store = Store::open(&self.data_dir.join(DB_FILE), &*key32(&s.db_key)?)?;
         let identity = words.identity();
@@ -288,6 +301,7 @@ impl Core {
             store,
             mls,
             words,
+            retired,
         })
     }
 
@@ -314,6 +328,7 @@ impl Core {
             device_key: hex::encode(*device.to_bytes()),
             db_key: hex::encode(*db_key),
             device_created,
+            retired_words: None,
         };
         let identity = words.identity();
         let cert = identity.certify(&device, device_created);
@@ -325,6 +340,7 @@ impl Core {
             cert,
             mls,
             words,
+            retired: None,
         };
         self.secrets.set(&serde_json::to_string(&secrets)?)?;
         Ok(session)
@@ -441,7 +457,9 @@ impl Core {
         Ok(profile)
     }
 
-    /// Your direct chat with `friend`, if there is one.
+    /// Your direct chat with `friend`, if there is one: the id both sides
+    /// computed when it started, or (after either of you replaced your
+    /// recovery words) the one it kept.
     pub(crate) fn direct_chat_with(&self, s: &Session, friend: &str) -> Result<Option<String>> {
         let derived = direct_chat_id(&s.me(), friend);
         if s.store.chat_exists(&derived)? {
@@ -770,6 +788,14 @@ impl Core {
         })
     }
 
+    /// A friend moved to a new key: their status goes with them.
+    pub(crate) fn move_presence(&self, old: &str, new: &str) {
+        let mut map = self.presence.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(v) = map.remove(old) {
+            map.insert(new.to_owned(), v);
+        }
+    }
+
     pub(crate) fn set_presence(&self, identity: &str, presence: Presence, ttl_secs: u32) {
         self.checked.lock().unwrap_or_else(|p| p.into_inner()).insert(identity.to_owned());
         let until = now_ms() + i64::from(ttl_secs.min(3600)) * 1000;
@@ -840,6 +866,7 @@ impl Core {
                 .map(|c| {
                     let mut c = self.with_presence(to_contact(&me, c));
                     c.banner = s.store.banner(&c.identity_id)?;
+                    c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
                     Ok(c)
                 })
                 .collect()
@@ -1136,6 +1163,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         status: c.status.filter(status_live),
         banner: None,
         added_at: c.added_at,
+        key_changed_at: None,
     }
 }
 
