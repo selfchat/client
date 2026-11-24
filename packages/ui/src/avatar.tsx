@@ -1,4 +1,5 @@
 import { cn } from "./cn";
+import { Avatar as AvatarRoot, AvatarBadge, AvatarFallback, AvatarImage } from "./shadcn/avatar";
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -16,18 +17,15 @@ const sizes = {
   xl: "size-20 text-2xl rounded-[27px]",
 } as const;
 
-/**
- * The status dot, sized to the avatar, with a ring cut out of it. Small,
- * so it doesn't crowd the picture; its hover area reaches a little past
- * it (the `after:` box), so the tooltip is still easy to get.
- */
+/** The status badge, sized to the avatar as shadcn's AvatarBadge is (in
+ *  the corner, inside the avatar's box), with a ring cut out of it. */
 const dots = {
-  "2xs": "-right-px -bottom-px size-1.5 ring-[1.5px]",
-  xs: "-right-0.5 -bottom-0.5 size-2 ring-[1.5px]",
-  sm: "-right-0.5 -bottom-0.5 size-2.5 ring-2",
-  md: "-right-0.5 -bottom-0.5 size-3 ring-2",
-  lg: "-right-0.5 -bottom-0.5 size-3.5 ring-[2.5px]",
-  xl: "right-0.5 bottom-0.5 size-[18px] ring-[3px]",
+  "2xs": "size-1.5 ring-1",
+  xs: "size-2 ring-[1.5px]",
+  sm: "size-2.5 ring-2",
+  md: "size-3 ring-2",
+  lg: "size-4 ring-[2.5px]",
+  xl: "size-5 ring-[3px]",
 } as const;
 
 /** What each status dot means, for its tooltip and screen readers. */
@@ -58,25 +56,19 @@ export function Avatar({
   className?: string;
 }) {
   return (
-    <span className={cn("relative inline-flex shrink-0", className)}>
-      {src ? (
-        <img src={src} alt="" aria-hidden draggable={false} className={cn("object-cover", sizes[size])} />
-      ) : (
-        <span
-          aria-hidden
-          className={cn("inline-flex items-center justify-center font-display font-semibold", sizes[size])}
-          style={{ background: color, color: "#141514" }}
-        >
-          {initials(name)}
-        </span>
-      )}
+    <AvatarRoot className={cn(sizes[size], className)}>
+      {src && <AvatarImage src={src} alt="" aria-hidden draggable={false} />}
+      <AvatarFallback aria-hidden className="font-display font-semibold" style={{ background: color, color: "#141514" }}>
+        {initials(name)}
+      </AvatarFallback>
       {status && (
-        <span
+        <AvatarBadge
           role="img"
           aria-label={STATUS_TEXT[status]}
           data-tooltip={STATUS_TEXT[status]}
           className={cn(
-            "absolute inline-flex items-center justify-center rounded-full ring-pane after:absolute after:-inset-1.5 after:rounded-full after:content-['']",
+            // A bigger target than the dot, for its tooltip.
+            "after:absolute after:-inset-1.5 after:rounded-full after:content-['']",
             dots[size],
             status === "online" && "bg-success",
             status === "away" && "bg-warning",
@@ -88,9 +80,9 @@ export function Avatar({
         >
           {/* Do not disturb: a bar across, as on a road sign. */}
           {status === "busy" && <span className="h-[2px] w-1/2 rounded-full bg-pane" />}
-        </span>
+        </AvatarBadge>
       )}
-    </span>
+    </AvatarRoot>
   );
 }
 
