@@ -1304,3 +1304,10 @@ pub async fn stop_help(app: AppHandle) {
         s.stop().await;
     }
 }
+
+/// Who's talking in the call right now, for the green ring around a picture.
+#[tauri::command]
+#[specta::specta]
+pub async fn call_levels(app: AppHandle) -> Option<selfchat_core::CallLevels> {
+    app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.call_levels())
+}

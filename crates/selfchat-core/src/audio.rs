@@ -129,8 +129,96 @@ impl EchoCanceller {
     }
 }
 
-/// The voice's bitrate, in bits a second.
+/// The voice's bitrate when a call starts, in bits a second, before the
+/// connection is known.
 pub const VOICE_BITRATE: u32 = 32_000;
+
+/// How the voice is sent for a connection of some quality: its bitrate, how
+/// much loss Opus prepares for (in-band FEC), and whether it keeps the full
+/// audio band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tuning {
+    pub bitrate: u32,
+    pub loss_percent: i32,
+    pub fullband: bool,
+}
+
+/// The voice for each quality: a fast, clean connection gets near-studio
+/// voice; a lossy or slow one fewer bits and more protection, so it stays
+/// clear rather than breaking up.
+pub fn tuning_for(q: crate::CallQuality) -> Tuning {
+    use crate::CallQuality::*;
+    match q {
+        Excellent => Tuning { bitrate: 64_000, loss_percent: 2, fullband: true },
+        Good => Tuning { bitrate: 40_000, loss_percent: 5, fullband: true },
+        Fair => Tuning { bitrate: 24_000, loss_percent: 10, fullband: false },
+        Poor => Tuning { bitrate: 16_000, loss_percent: 20, fullband: false },
+    }
+}
+
+/// How well a connection is doing, from one second of it: the round trip,
+/// how unevenly packets arrive, and the worse of the loss either way.
+pub fn quality_for(rtt_ms: Option<u32>, jitter_ms: f32, loss_percent: f32) -> crate::CallQuality {
+    use crate::CallQuality::*;
+    let rtt = rtt_ms.unwrap_or(150);
+    if loss_percent >= 8.0 || rtt > 400 || jitter_ms > 60.0 {
+        Poor
+    } else if loss_percent >= 3.0 || rtt > 250 || jitter_ms > 30.0 {
+        Fair
+    } else if loss_percent >= 1.0 || rtt > 120 || jitter_ms > 15.0 {
+        Good
+    } else {
+        Excellent
+    }
+}
+
+/// Settles on a quality: down at once when the connection gets worse, up
+/// one step at a time after [`Self::UP_AFTER`] good seconds, so the voice
+/// doesn't flap between rates.
+#[derive(Debug, Default)]
+pub struct QualityControl {
+    now: Option<crate::CallQuality>,
+    better_for: u32,
+}
+
+impl QualityControl {
+    pub const UP_AFTER: u32 = 5;
+
+    /// One second's reading in; the quality to use out.
+    pub fn observe(&mut self, seen: crate::CallQuality) -> crate::CallQuality {
+        use crate::CallQuality::*;
+        let now = match self.now {
+            // Start a notch below what the first second showed.
+            None => match seen {
+                Excellent => Good,
+                q => q,
+            },
+            Some(cur) if seen < cur => {
+                self.better_for = 0;
+                seen
+            }
+            Some(cur) if seen > cur => {
+                self.better_for += 1;
+                if self.better_for >= Self::UP_AFTER {
+                    self.better_for = 0;
+                    match cur {
+                        Poor => Fair,
+                        Fair => Good,
+                        _ => Excellent,
+                    }
+                } else {
+                    cur
+                }
+            }
+            Some(cur) => {
+                self.better_for = 0;
+                cur
+            }
+        };
+        self.now = Some(now);
+        now
+    }
+}
 
 /// 20 ms of 48 kHz mono in, an Opus packet out.
 pub struct VoiceEncoder {
@@ -146,6 +234,13 @@ impl VoiceEncoder {
         let _ = enc.set_inband_fec(true);
         let _ = enc.set_packet_loss_perc(10);
         Ok(Self { enc })
+    }
+
+    /// Sets the bitrate, loss protection and band for the connection now.
+    pub fn tune(&mut self, t: Tuning) {
+        let _ = self.enc.set_bitrate(opus::Bitrate::Bits(t.bitrate as i32));
+        let _ = self.enc.set_packet_loss_perc(t.loss_percent);
+        let _ = self.enc.set_bandwidth(if t.fullband { opus::Bandwidth::Fullband } else { opus::Bandwidth::Wideband });
     }
 
     pub fn encode(&mut self, frame: &[f32]) -> Option<Vec<u8>> {
@@ -621,4 +716,33 @@ mod tests {
         aec.capture(&mut near);
         assert_eq!(near.len(), FRAME_10MS);
     }
+
+    #[test]
+    fn a_clean_fast_connection_gets_the_best_voice() {
+        use crate::CallQuality::*;
+        // Two people in one city on fibre: a few ms, no loss.
+        assert_eq!(quality_for(Some(8), 1.0, 0.0), Excellent);
+        assert_eq!(tuning_for(Excellent).bitrate, 64_000);
+        assert_eq!(quality_for(Some(180), 5.0, 0.5), Good);
+        assert_eq!(quality_for(Some(90), 40.0, 0.0), Fair);
+        assert_eq!(quality_for(Some(90), 5.0, 12.0), Poor);
+        assert!(tuning_for(Poor).loss_percent > tuning_for(Excellent).loss_percent);
+    }
+
+    #[test]
+    fn quality_drops_at_once_and_climbs_slowly() {
+        use crate::CallQuality::*;
+        let mut c = QualityControl::default();
+        assert_eq!(c.observe(Excellent), Good, "starts a notch down");
+        for _ in 0..QualityControl::UP_AFTER - 1 {
+            assert_eq!(c.observe(Excellent), Good);
+        }
+        assert_eq!(c.observe(Excellent), Excellent);
+        assert_eq!(c.observe(Poor), Poor, "a bad second drops it at once");
+        for _ in 0..QualityControl::UP_AFTER {
+            c.observe(Excellent);
+        }
+        assert_eq!(c.observe(Excellent), Fair, "back up one step at a time");
+    }
+
 }

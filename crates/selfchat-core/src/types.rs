@@ -311,6 +311,33 @@ pub struct CallStats {
     pub speaker_db: Option<f32>,
     /// The codec and its settings, like "Opus 32 kbps, 48 kHz mono, 20 ms".
     pub codec: String,
+    /// The voice's bitrate now, in kilobits a second. It follows `quality`.
+    pub bitrate_kbps: u32,
+    /// How well the connection is doing.
+    pub quality: Option<CallQuality>,
+}
+
+/// How well a call's connection is doing, from its latency, jitter and
+/// packet loss. The voice's bitrate follows it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum CallQuality {
+    Poor,
+    Fair,
+    Good,
+    Excellent,
+}
+
+/// Who's talking in a call right now, for the green ring around a picture.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallLevels {
+    /// You're talking (and your microphone is on).
+    pub me: bool,
+    /// The friend is talking.
+    pub them: bool,
 }
 
 /// Where a call is.
@@ -350,6 +377,8 @@ pub struct CallInfo {
     pub rtt_ms: Option<u32>,
     /// Something wrong with this device's audio, in plain words.
     pub problem: Option<String>,
+    /// How well the connection is doing, once known.
+    pub quality: Option<CallQuality>,
 }
 
 /// Your 6-digit friend code, while it works.
