@@ -243,11 +243,18 @@ export const tauriApi: CoreApi = {
   setMicrophone: async (on) => {
     await un(commands.setMicrophone(on));
   },
+  setDeafened: async (on) => {
+    await un(commands.setDeafened(on));
+  },
   currentCall: () => commands.currentCall(),
   chatPath: (chatId) => un(commands.chatPath(chatId)),
   callDevices: () => un(commands.callDevices()),
   setCallDevice: (kind, id) => un(commands.setCallDevice(kind, id)),
+  setCallVolume: async (kind, percent) => {
+    await un(commands.setCallVolume(kind, percent));
+  },
   callStats: () => commands.callStats(),
+  callLevels: () => commands.callLevels(),
 
   onEvent(cb) {
     const unlisten = listen<CoreEvent>("core", (e) => cb(e.payload));

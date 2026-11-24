@@ -80,6 +80,7 @@ import { SETTINGS_DOCS } from "../../lib/docs";
 import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
+import { CallVolume, useCallAudio } from "../../components/call";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -1807,10 +1808,54 @@ function SoundsSection() {
         <SoundRow s={s} set={set} names={["youJoin", "youLeave"]} title="You join or leave" detail="In group calls and voice rooms." />
         <SoundRow s={s} set={set} names={["join", "leave"]} title="Others join or leave" />
         <SoundRow s={s} set={set} names={["mute", "unmute"]} title="Mute and unmute" />
-        <SoundRow s={s} set={set} names={["deafen", "undeafen"]} title="Deafen and undeafen" />
+        <SoundRow s={s} set={set} names={["deafen", "undeafen"]} title="Sound off and on" />
         <SoundRow s={s} set={set} names={["pttOn", "pttOff"]} title="Push to talk" detail="A tiny tick when you start and stop talking." />
       </div>
+
+      <h4 className={groupLabel}>Microphone and speaker</h4>
+      <CallSoundRows />
     </Section>
+  );
+}
+
+/** The microphone and speaker calls use, and how loud each is. The same as the arrows by a call's buttons. */
+function CallSoundRows() {
+  const { devices, choose, setVolume } = useCallAudio();
+  const d = devices.data;
+  if (devices.error) return <p className="px-1 text-[13px] text-danger">{errorMessage(devices.error)}</p>;
+  if (!d) return null;
+  const SYSTEM = "system";
+  const options = (list: { id: string; name: string }[], system: string | null) => [
+    { value: SYSTEM, label: system ? `Same as the system (${system})` : "Same as the system" },
+    ...list.map((x) => ({ value: x.id, label: x.name })),
+  ];
+  return (
+    <div className={card}>
+      <Row title="Microphone" detail="What you talk into on a call.">
+        <Select
+          label="Microphone"
+          className="max-w-56"
+          value={d.microphone ?? SYSTEM}
+          onChange={(v) => choose.mutate({ kind: "microphone", id: v === SYSTEM ? null : v })}
+          options={options(d.microphones, d.systemMicrophone)}
+        />
+      </Row>
+      <Row title="Speaker" detail="Where you hear a call.">
+        <Select
+          label="Speaker"
+          className="max-w-56"
+          value={d.speaker ?? SYSTEM}
+          onChange={(v) => choose.mutate({ kind: "speaker", id: v === SYSTEM ? null : v })}
+          options={options(d.speakers, d.systemSpeaker)}
+        />
+      </Row>
+      <Row title="Microphone volume" detail="How loud your voice is sent. 100% is as your microphone hears it.">
+        <CallVolume bare label="Microphone volume" value={d.microphoneVolume} onChange={(v) => setVolume("microphone", v)} className="w-44" />
+      </Row>
+      <Row title="Speaker volume" detail="How loud calls play. 100% is as they come.">
+        <CallVolume bare label="Speaker volume" value={d.speakerVolume} onChange={(v) => setVolume("speaker", v)} className="w-44" />
+      </Row>
+    </div>
   );
 }
 

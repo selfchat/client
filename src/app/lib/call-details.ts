@@ -2,7 +2,7 @@
  * What Call details shows: the numbers behind a call, in plain labels.
  * Kept apart from the component so `pnpm test:ui` can check it.
  */
-import type { CallStats } from "../core/bindings";
+import type { CallQuality, CallStats } from "../core/bindings";
 
 const db = (v: number | null) => (v == null ? "Off" : `${v.toFixed(1)} dB`);
 
@@ -26,5 +26,39 @@ export function detailRows(s: CallStats): [string, string][] {
     ["Window", s.congestionWindowKb == null ? "–" : `${s.congestionWindowKb} KB`],
     ["Network loss", `${s.networkLost} packets`],
     ["Codec", s.codec],
+  ];
+}
+
+/** What each quality is called on screen. */
+export const QUALITY_TEXT: Record<CallQuality, string> = {
+  excellent: "Excellent",
+  good: "Good",
+  fair: "Fair",
+  poor: "Poor",
+};
+
+/** Call details' numbers, grouped as the window shows them, short enough for its columns. */
+export function detailGroups(s: CallStats): { title: string; rows: [string, string][] }[] {
+  const r = Object.fromEntries(detailRows(s));
+  const pick = (...labels: string[]) => labels.map((l) => [l, r[l] ?? "–"] as [string, string]);
+  const route = s.direct == null ? "Connecting…" : s.direct ? "Direct" : "Through a relay";
+  return [
+    {
+      title: "Connection",
+      rows: [["Route", route], ["Address", s.remote ?? "–"], ...pick("Round trip", "Jitter", "Packet size", "Network loss")],
+    },
+    {
+      title: "Voice",
+      rows: [
+        ["Quality", s.quality ? QUALITY_TEXT[s.quality] : "Checking"],
+        ["Bitrate", `${s.bitrateKbps} kbps`],
+        ["Codec", "Opus, 48 kHz"],
+        ...pick("Packet loss", "Lost · late", "Filled in"),
+      ],
+    },
+    {
+      title: "Sound",
+      rows: [...pick("Microphone", "Speaker", "Sending", "Receiving"), ["Packets", `${s.audioSent} · ${s.audioReceived}`], ...pick("Buffer")],
+    },
   ];
 }
