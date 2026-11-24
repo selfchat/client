@@ -25,6 +25,16 @@ use serde::{Deserialize, Serialize};
 const OPEN_WITHIN: Duration = Duration::from_secs(5);
 /// After a device fails, wait this long before trying again.
 const RETRY_AFTER: Duration = Duration::from_millis(500);
+/// How often to log that a device skipped some audio, at most.
+const GLITCH_LOG_EVERY: Duration = Duration::from_secs(30);
+
+/// A device error that's only a moment's glitch, not a broken stream: it
+/// skipped or ran short of audio (a busy computer, another app on the same
+/// device), or the system wouldn't give it real-time priority. The stream
+/// carries on by itself; restarting it would only cause more glitches.
+fn passing(e: &cpal::Error) -> bool {
+    matches!(e.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied)
+}
 
 /// A microphone or speaker the call can use.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
@@ -319,7 +329,19 @@ fn start(
     let out_cfg = output.default_output_config().map_err(|_| "The speakers can't be used.")?;
 
     let on_error = |what: &'static str, rebuild: Sender<Control>| {
+        let mut glitches = 0u32;
+        let mut logged = std::time::Instant::now();
         move |e: cpal::Error| {
+            if passing(&e) {
+                // Counted, and mentioned now and then rather than every time.
+                glitches += 1;
+                if logged.elapsed() >= GLITCH_LOG_EVERY {
+                    tracing::debug!(glitches, "{what} skipped some audio");
+                    glitches = 0;
+                    logged = std::time::Instant::now();
+                }
+                return;
+            }
             // Unplugged, or taken by something else: start again, on the
             // system's device if this one's gone.
             tracing::warn!(error = %e, "{what} error");
@@ -438,6 +460,14 @@ mod tests {
         std::fs::write(&path, br#"{"microphone":"mic-1"}"#).unwrap();
         let old = SystemAudio::new(path).choice();
         assert_eq!((old.microphone.as_deref(), old.microphone_volume, old.speaker_volume), (Some("mic-1"), 100, 100));
+    }
+
+    #[test]
+    fn glitches_dont_restart_the_devices() {
+        assert!(passing(&cpal::ErrorKind::Xrun.into()));
+        assert!(passing(&cpal::ErrorKind::RealtimeDenied.into()));
+        assert!(!passing(&cpal::ErrorKind::DeviceNotAvailable.into()));
+        assert!(!passing(&cpal::ErrorKind::StreamInvalidated.into()));
     }
 
     #[test]

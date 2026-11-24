@@ -783,7 +783,10 @@ async fn watch_call(net: &Weak<Net>, conn: &Connection, id: &str, w: Watched) {
             let in_loss = pct(missing.saturating_sub(before.2), expected.saturating_sub(before.3));
             before = (stats.network_lost, stats.audio_sent, missing, expected);
             let quality = control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, out_loss.max(in_loss)));
-            let want = tuning_for(quality);
+            // Through a relay the voice stays at Good's bitrate at most:
+            // relays limit how fast each device may send.
+            let relayed = !conn.paths().iter().find(|p| p.is_selected()).is_some_and(|p| p.is_ip());
+            let want = tuning_for(relay_cap(quality, relayed));
             if want != tuned {
                 tuned = want;
                 *lock(&w.tuning) = Some(want);
@@ -809,6 +812,16 @@ async fn watch_call(net: &Weak<Net>, conn: &Connection, id: &str, w: Watched) {
             conn.close(LOST.into(), b"lost");
             return;
         }
+    }
+}
+
+/// The quality the voice is tuned for: Excellent drops to Good through a
+/// relay, which limits how fast each device may send.
+fn relay_cap(quality: CallQuality, relayed: bool) -> CallQuality {
+    if relayed && quality == CallQuality::Excellent {
+        CallQuality::Good
+    } else {
+        quality
     }
 }
 
@@ -866,5 +879,17 @@ fn call_stats(conn: &Connection, w: &Watched, last: &mut (Instant, u64, u64)) ->
         codec: format!("Opus {} kbps, {} kHz mono, {frame_ms} ms", VOICE_BITRATE / 1000, call::SAMPLE_RATE / 1000),
         bitrate_kbps: VOICE_BITRATE / 1000,
         quality: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relay_caps_the_voice_at_good() {
+        assert_eq!(relay_cap(CallQuality::Excellent, true), CallQuality::Good);
+        assert_eq!(relay_cap(CallQuality::Excellent, false), CallQuality::Excellent);
+        assert_eq!(relay_cap(CallQuality::Fair, true), CallQuality::Fair, "lower stays as it is");
     }
 }
