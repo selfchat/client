@@ -113,3 +113,10 @@ The updater's private key and password are GitHub secrets in
 selfchat/client-releases. Keep the copy in `~/.tauri/selfchat-updater.key` (and its
 `.password`) somewhere safe: without them no update can be signed, and
 installed apps would never update again.
+
+## Licence
+
+selfchat is free software under the [GNU Affero General Public License v3.0
+or later](LICENSE). You may use, study, change and share it. If you share a
+changed version, or run one for other people to use, you have to publish
+your changes under the same licence.

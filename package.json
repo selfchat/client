@@ -1,5 +1,6 @@
 {
   "name": "selfchat-app-workspace",
+  "license": "AGPL-3.0-or-later",
   "private": true,
   "packageManager": "pnpm@10.28.1",
   "scripts": {
