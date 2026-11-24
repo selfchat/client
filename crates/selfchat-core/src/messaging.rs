@@ -467,6 +467,24 @@ impl Core {
         Ok(())
     }
 
+    /// Lets the friends one of your mailboxes holds mail for search GIFs
+    /// through it, or stops it.
+    pub fn share_mailbox_gifs(&self, id: &str, on: bool) -> Result<()> {
+        self.with(|s| {
+            let node = s.store.nodes()?.into_iter().find(|n| n.id == id).ok_or(Error::Protocol("That mailbox is gone.".into()))?;
+            // Shown at once; the server says the same once it has the command.
+            let mut features: Vec<String> = node.features.into_iter().filter(|f| f != "gifsForFriends").collect();
+            if on {
+                features.push("gifsForFriends".into());
+            }
+            s.store.set_node_info(id, None, Some(&features))?;
+            s.store.queue_command(id, &selfchat_proto::mailbox::OwnerCommand::ShareGifs { on })
+        })?;
+        self.emit(CoreEvent::Network);
+        self.wake();
+        Ok(())
+    }
+
     /// Tells a mailbox to forget one of your devices: it can't collect mail
     /// or backups there any more.
     pub fn forget_mailbox_device(&self, node: &str, device: &str) -> Result<()> {

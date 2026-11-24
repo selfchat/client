@@ -41,6 +41,7 @@ mod setup;
 mod gifs;
 pub mod help;
 pub use help::{HelpSession, HelpStatus};
+pub use gifs::GifRoute;
 pub use add_device::{DeviceCodeBoard, DeviceCodeListener, DeviceCodeState};
 pub use restore::fetch_backup;
 

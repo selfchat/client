@@ -464,6 +464,9 @@ pub struct Settings {
     pub ring_volume: u8,
     /// A call still rings on Do not disturb.
     pub ring_on_dnd: bool,
+    /// Search GIFs directly when no mailbox server offers them (the GIF
+    /// service then sees this device's address). On this device.
+    pub gifs_direct: bool,
     /// Back up to your mailbox servers every day.
     pub auto_backup: bool,
     /// Closing the window keeps selfchat running in the tray, so messages
@@ -634,6 +637,7 @@ impl Default for Settings {
             ringtone: "chime".into(),
             ring_volume: 100,
             ring_on_dnd: false,
+            gifs_direct: false,
             auto_backup: true,
             close_to_tray: true,
             start_minimized: true,
@@ -730,6 +734,20 @@ pub struct NetworkStatus {
 pub struct GifPage {
     pub gifs: Vec<GifInfo>,
     pub next: Option<u32>,
+}
+
+/// How GIF search works right now, for the GIF button and Settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GifStatus {
+    /// `"own"` (your mailbox server), `"friend"` (a friend's), `"direct"`,
+    /// or `"none"`.
+    pub route: String,
+    /// The friend whose mailbox server it goes through.
+    pub friend: Option<String>,
+    /// This build can search directly (it has a GIF key).
+    pub direct_available: bool,
 }
 
 /// A GIF found by GIF search. Sizes in pixels.

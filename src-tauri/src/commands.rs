@@ -822,23 +822,69 @@ pub async fn remove_from_this_device(app: AppHandle) -> R<()> {
 
 // GIFs ----------------------------------------------------------------------------------
 
-/// Whether one of your mailbox servers offers GIF search.
-#[tauri::command]
-#[specta::specta]
-pub async fn gifs_available(app: AppHandle) -> R<bool> {
-    let net = app.state::<NetState>().0.lock().await.clone();
-    Ok(match net {
-        Some(net) => net.gif_server().await.is_some(),
-        None => false,
+/// The GIF service key this build carries for searching directly, if any.
+/// Set at build time (`SELFCHAT_KLIPY_KEY`); never in the repository.
+fn direct_gifs() -> Option<&'static selfchat_node::gifs::Gifs> {
+    static GIFS: std::sync::OnceLock<Option<selfchat_node::gifs::Gifs>> = std::sync::OnceLock::new();
+    GIFS.get_or_init(|| {
+        option_env!("SELFCHAT_KLIPY_KEY")
+            .filter(|k| !k.trim().is_empty())
+            .map(|k| selfchat_node::gifs::Gifs::new(selfchat_node::GifService { klipy_key: k.trim().to_owned() }))
     })
+    .as_ref()
 }
 
-/// GIFs matching `query`, or trending ones when it's empty, through your
-/// mailbox server.
+/// Where GIF searches go now: a mailbox server (yours, then a friend's),
+/// or directly when you chose that and this build can.
+enum GifWay {
+    Server(Arc<selfchat_core::net::Net>, selfchat_core::net::GifRoute),
+    Direct(&'static selfchat_node::gifs::Gifs),
+}
+
+async fn gif_way(app: &AppHandle) -> Option<GifWay> {
+    let net = app.state::<NetState>().0.lock().await.clone();
+    if let Some(net) = net {
+        if let Some(route) = net.gif_route().await {
+            return Some(GifWay::Server(net, route));
+        }
+    }
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let direct_on = core.state().map(|s| s.settings.gifs_direct).unwrap_or(false);
+    direct_gifs().filter(|_| direct_on).map(GifWay::Direct)
+}
+
+fn no_gifs() -> CommandError {
+    CommandError { message: "GIF search isn't set up yet.".into() }
+}
+
+/// How GIF search works right now: through your mailbox server, a
+/// friend's, directly, or not yet.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_status(app: AppHandle) -> R<selfchat_core::GifStatus> {
+    let (route, friend) = match gif_way(&app).await {
+        Some(GifWay::Server(_, selfchat_core::net::GifRoute::Own { .. })) => ("own", None),
+        Some(GifWay::Server(_, selfchat_core::net::GifRoute::Friend { friend, .. })) => ("friend", Some(friend)),
+        Some(GifWay::Direct(_)) => ("direct", None),
+        None => ("none", None),
+    };
+    Ok(selfchat_core::GifStatus { route: route.into(), friend, direct_available: direct_gifs().is_some() })
+}
+
+/// GIFs matching `query`, or trending ones when it's empty.
 #[tauri::command]
 #[specta::specta]
 pub async fn gif_search(app: AppHandle, query: String, page: u32) -> R<selfchat_core::GifPage> {
-    Ok(running_net(&app).await?.gif_search(&query, page).await?)
+    match gif_way(&app).await.ok_or_else(no_gifs)? {
+        GifWay::Server(net, route) => Ok(net.gif_search(&route, &query, page).await?),
+        GifWay::Direct(gifs) => {
+            let (found, next) = gifs.search(&query, page).await.map_err(|e| CommandError { message: e.to_string() })?;
+            Ok(selfchat_core::GifPage {
+                gifs: found.into_iter().map(|g| selfchat_core::GifInfo { id: g.id, title: g.title, width: g.width, height: g.height }).collect(),
+                next,
+            })
+        }
+    }
 }
 
 /// A GIF from the last searches as a data URL: the small preview, or the
@@ -846,8 +892,31 @@ pub async fn gif_search(app: AppHandle, query: String, page: u32) -> R<selfchat_
 #[tauri::command]
 #[specta::specta]
 pub async fn gif_data(app: AppHandle, id: String, preview: bool) -> R<String> {
-    let bytes = running_net(&app).await?.gif_bytes(&id, preview).await?;
+    let bytes = match gif_way(&app).await.ok_or_else(no_gifs)? {
+        GifWay::Server(net, route) => net.gif_bytes(&route, &id, preview).await?,
+        GifWay::Direct(gifs) => {
+            let mut bytes = Vec::new();
+            loop {
+                let (part, total) = gifs
+                    .part(&id, preview, bytes.len() as u64, 512 * 1024)
+                    .await
+                    .map_err(|e| CommandError { message: e.to_string() })?;
+                bytes.extend_from_slice(&part);
+                if part.is_empty() || bytes.len() as u64 >= total {
+                    break bytes;
+                }
+            }
+        }
+    };
     Ok(format!("data:image/gif;base64,{}", selfchat_proto::dm::encode_bytes(&bytes)))
+}
+
+/// Lets the friends one of your mailboxes holds mail for search GIFs
+/// through it, or stops it.
+#[tauri::command]
+#[specta::specta]
+pub async fn share_mailbox_gifs(core: CoreState<'_>, id: String, on: bool) -> R<()> {
+    Ok(core.share_mailbox_gifs(&id, on)?)
 }
 
 // Backups on your mailbox ---------------------------------------------------------------

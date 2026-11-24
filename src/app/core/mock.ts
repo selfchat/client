@@ -66,6 +66,7 @@ const defaultSettings: Settings = {
   ringtone: "chime",
   ringVolume: 100,
   ringOnDnd: false,
+  gifsDirect: false,
   hold: { on: false, everyone: true, chosen: [], perPersonMb: 1024, totalMb: 10240, keepDays: 30, deleteOldest: false, mailboxes: null },
   privacy: {
     friendRequests: "everyone",
@@ -817,7 +818,9 @@ export const mockApi: CoreApi = {
     }
     location.assign("/");
   },
-  gifsAvailable: async () => true,
+  // The preview has no mailbox server: GIFs work once you choose to search directly.
+  gifStatus: async () => ({ route: db.settings.gifsDirect ? "direct" : "none", friend: null, directAvailable: true }),
+  shareMailboxGifs: async () => {},
   async gifSearch(query, page) {
     await new Promise((r) => setTimeout(r, 250));
     const words = ["Wave", "Thumbs up", "Dance", "Laugh", "Wow", "Cheers", "Nope", "Party", "Clap", "High five", "Sleepy", "Hug"];

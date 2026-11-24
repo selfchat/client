@@ -72,7 +72,7 @@ import { InlineEdit } from "../../components/inline-edit";
 import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
-import { useGifButton } from "../../components/gif-button";
+import { gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
 import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
@@ -953,6 +953,81 @@ function MailboxSection() {
   );
 }
 
+/**
+ * GIFs on one of your mailbox servers: whether it can search them, how to
+ * turn that on (in plain steps), and sharing it with the friends it holds
+ * mail for.
+ */
+function MailboxGifs({ id, features }: { id: string; features: string[] }) {
+  const qc = useQueryClient();
+  const has = features.includes("gifs");
+  const [shared, setShared] = useState(features.includes("gifsForFriends"));
+  const [how, setHow] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div>
+      <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">GIFs</h4>
+      <div className={card}>
+        <Row
+          title="GIF search"
+          detail={
+            has
+              ? "On. Your GIF searches go through this server, so the GIF service never sees you."
+              : "Off. Give this server a GIF key and your GIF searches go through it, privately."
+          }
+        >
+          {!has && (
+            <Button size="sm" variant="ghost" onClick={() => setHow((h) => !h)}>
+              {how ? "Hide" : "Show me how"}
+            </Button>
+          )}
+        </Row>
+        <AnimatePresence initial={false}>
+          {!has && how && (
+            <motion.div key="how" {...collapse} className="overflow-hidden">
+              <ol className="list-decimal space-y-1.5 border-t border-line py-3 pl-9 text-[13px] text-muted">
+                <li>
+                  Get a free key from KLIPY at <span className="font-medium text-fg">partner.klipy.com</span>.
+                </li>
+                <li>
+                  On the server, add the line{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_KLIPY_KEY=your-key</code> to{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">/etc/selfchat/selfchat.env</code> (on a NAS
+                  or with Docker, add it to the container's settings), then restart the server.
+                </li>
+                <li>That's it: GIFs turn on by themselves within a few minutes.</li>
+              </ol>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        {has && (
+          <Row
+            title="Share GIF search with friends"
+            detail="Friends this server holds messages for can search GIFs through it too. They use your GIF key, up to 120 GIFs a minute each."
+          >
+            <Switch
+              label="Share GIF search with friends"
+              checked={shared}
+              onCheckedChange={async (v) => {
+                setError(null);
+                setShared(v);
+                try {
+                  await api.shareMailboxGifs(id, v);
+                  void qc.invalidateQueries({ queryKey: ["gifStatus"] });
+                } catch (e) {
+                  setShared(!v);
+                  setError(errorMessage(e));
+                }
+              }}
+            />
+          </Row>
+        )}
+      </div>
+      {error && <p className="mt-2 px-1 text-[12.5px] text-danger">{error}</p>}
+    </div>
+  );
+}
+
 /** Settings › Mailbox › one mailbox: how it's reached, its health, what it holds. */
 function MailboxDetailsSection({ id }: { id: string }) {
   const navigate = useNavigate();
@@ -1026,6 +1101,8 @@ function MailboxDetailsSection({ id }: { id: string }) {
             </Row>
           </div>
         </div>
+
+        {!node.builtin && !node.builtinOn && <MailboxGifs id={id} features={node.features} />}
 
         <div>
           <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Health</h4>
@@ -1936,13 +2013,22 @@ function MediaSection() {
 
 function GifButtonRow() {
   const { on, set } = useGifButton();
+  const [s, setSetting] = useSetting();
+  const status = useGifStatus().data;
   return (
-    <Row
-      title="GIF button"
-      detail="Search GIFs in the chat bar. Searches go through your mailbox server, so the GIF service doesn't see who you are. Needs a mailbox server set up for GIFs."
-    >
-      <Switch checked={on} onCheckedChange={set} label="GIF button" />
-    </Row>
+    <>
+      <Row title="GIF button" detail={on ? gifRouteText(status) : "Search and send GIFs from the chat bar."}>
+        <Switch checked={on} onCheckedChange={set} label="GIF button" />
+      </Row>
+      {on && status?.directAvailable && s && (
+        <Row
+          title="Search GIFs directly"
+          detail="When no mailbox server can search for you. The GIF service, KLIPY, then sees your internet address and what you search for, but never your name or chats."
+        >
+          <Switch checked={s.gifsDirect} onCheckedChange={(v) => setSetting({ gifsDirect: v })} label="Search GIFs directly" />
+        </Row>
+      )}
+    </>
   );
 }
 
