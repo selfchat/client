@@ -72,7 +72,7 @@ import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { useGifButton } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
-import { lockNow } from "../../components/app-lock";
+import { lockNow, systemUnlockDetail } from "../../components/app-lock";
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
 
@@ -112,7 +112,7 @@ const groups: { label: string; pages: Page[] }[] = [
         keywords: "friend requests messages invites groups strangers spam who can",
         body: () => <PrivacySection />,
       },
-      { id: "lock", label: "App lock", icon: LockKeyhole, keywords: "pin password windows hello lock protect", body: () => <AppLockSection /> },
+      { id: "lock", label: "App lock", icon: LockKeyhole, keywords: "pin password windows hello touch id fingerprint lock protect", body: () => <AppLockSection /> },
       { id: "blocked", label: "Blocked and ignored", icon: Ban, keywords: "block unblock ignore spam", body: () => <BlockedSection /> },
     ],
   },
@@ -1105,7 +1105,7 @@ function ConnectionSection() {
 
 function AppLockSection() {
   const lock = useQuery({ queryKey: ["app-lock"], queryFn: () => api.appLock() });
-  const hello = useQuery({ queryKey: ["hello"], queryFn: () => api.helloAvailable() });
+  const system = useQuery({ queryKey: ["system-unlock"], queryFn: () => api.systemUnlock() });
   const qc = useQueryClient();
   const [choosing, setChoosing] = useState(false);
   const l = lock.data;
@@ -1148,9 +1148,9 @@ function AppLockSection() {
                   onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, l.hello, v).then(refresh)}
                 />
               </Row>
-              {hello.data && (
-                <Row title="Windows Hello" detail="Unlock with your face, fingerprint or Windows PIN instead of typing.">
-                  <Switch label="Windows Hello" checked={l.hello} onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, v, l.onNetworkChange).then(refresh)} />
+              {system.data && (
+                <Row title={`Use ${system.data}`} detail={systemUnlockDetail(system.data)}>
+                  <Switch label={`Use ${system.data}`} checked={l.hello} onCheckedChange={(v) => void api.setAppLockOptions(l.afterMin, v, l.onNetworkChange).then(refresh)} />
                 </Row>
               )}
               <Row title="PIN">

@@ -274,9 +274,10 @@ export interface CoreApi {
   setAppLockPin(pin: string | null): Promise<AppLock>;
   setAppLockOptions(afterMin: number, hello: boolean, onNetworkChange: boolean): Promise<AppLock>;
   checkAppLockPin(pin: string): Promise<boolean>;
-  /** Whether Windows Hello can unlock the app on this computer. */
-  helloAvailable(): Promise<boolean>;
-  helloVerify(): Promise<boolean>;
+  /** What this computer's own unlock is called ("Windows Hello", "Touch ID", ...), or null when it has none the app lock can use. */
+  systemUnlock(): Promise<string | null>;
+  /** Asks the computer's own unlock. True when it's you. */
+  systemUnlockVerify(): Promise<boolean>;
   /** Sets or removes your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a picture. */
   setBanner(banner: string | null): Promise<Profile>;
   /** Sets your "About me" ("" clears it). */

@@ -611,7 +611,7 @@ async setAppLockPin(pin: string | null) : Promise<Result<AppLock, CommandError>>
 }
 },
 /**
- * When the app lock comes on, and whether to offer Windows Hello.
+ * When the app lock comes on, and whether to offer the computer's own unlock.
  */
 async setAppLockOptions(afterMin: number, hello: boolean, onNetworkChange: boolean) : Promise<Result<AppLock, CommandError>> {
     try {
@@ -633,16 +633,28 @@ async checkAppLockPin(pin: string) : Promise<Result<boolean, CommandError>> {
 }
 },
 /**
- * Whether Windows Hello can unlock the app on this computer.
+ * What the computer's own unlock is called on screen ("Windows Hello",
+ * "Touch ID", ...), or None when it has none the app lock can use.
  */
-async helloAvailable() : Promise<boolean> {
-    return await TAURI_INVOKE("hello_available");
+async systemUnlock() : Promise<string | null> {
+    return await TAURI_INVOKE("system_unlock");
 },
 /**
- * Asks Windows Hello to unlock the app. True when it's you.
+ * Asks the computer's own unlock to open the app. True when it's you.
  */
-async helloVerify() : Promise<boolean> {
-    return await TAURI_INVOKE("hello_verify");
+async systemUnlockVerify() : Promise<boolean> {
+    return await TAURI_INVOKE("system_unlock_verify");
+},
+/**
+ * Sets or removes your profile banner (a colour, a gradient or a picture).
+ */
+async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_banner", { banner }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 /**
  * Sets your "About me" ("" clears it).
@@ -1173,7 +1185,7 @@ on: boolean;
  */
 afterMin: number; 
 /**
- * Offer Windows Hello (where the system has it) instead of typing the PIN.
+ * Offer the computer's own unlock (where it has one) instead of typing the PIN.
  */
 hello: boolean; 
 /**

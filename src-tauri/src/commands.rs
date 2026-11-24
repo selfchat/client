@@ -528,7 +528,7 @@ pub async fn set_app_lock_pin(core: CoreState<'_>, pin: Option<String>) -> R<sel
     Ok(core.set_app_lock_pin(pin.as_deref())?)
 }
 
-/// When the app lock comes on, and whether to offer Windows Hello.
+/// When the app lock comes on, and whether to offer the computer's own unlock.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_app_lock_options(
@@ -547,17 +547,18 @@ pub async fn check_app_lock_pin(core: CoreState<'_>, pin: String) -> R<bool> {
     Ok(core.check_app_lock_pin(&pin)?)
 }
 
-/// Whether Windows Hello can unlock the app on this computer.
+/// What the computer's own unlock is called on screen ("Windows Hello",
+/// "Touch ID", ...), or None when it has none the app lock can use.
 #[tauri::command]
 #[specta::specta]
-pub async fn hello_available() -> bool {
-    tauri::async_runtime::spawn_blocking(crate::hello::available).await.unwrap_or(false)
+pub async fn system_unlock() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(crate::hello::name).await.ok().flatten()
 }
 
-/// Asks Windows Hello to unlock the app. True when it's you.
+/// Asks the computer's own unlock to open the app. True when it's you.
 #[tauri::command]
 #[specta::specta]
-pub async fn hello_verify(app: AppHandle) -> bool {
+pub async fn system_unlock_verify(app: AppHandle) -> bool {
     #[cfg(windows)]
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
     #[cfg(not(windows))]

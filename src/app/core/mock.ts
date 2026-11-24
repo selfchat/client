@@ -880,8 +880,8 @@ export const mockApi: CoreApi = {
     return mockLock;
   },
   checkAppLockPin: async (pin) => pin === mockPin,
-  helloAvailable: async () => false,
-  helloVerify: async () => false,
+  systemUnlock: async () => null,
+  systemUnlockVerify: async () => false,
   async setBanner(banner) {
     if (db.profile) db.profile = { ...db.profile, banner };
     persist();
