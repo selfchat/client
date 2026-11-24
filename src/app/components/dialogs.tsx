@@ -274,7 +274,7 @@ export function MyCode() {
             <div className="flex gap-4 border-t border-line px-4 py-4">
               <div className="rounded-xl bg-white p-2">
                 {link.data ? (
-                  <QRCodeSVG value={link.data.full} size={108} level="M" bgColor="#ffffff" fgColor="#141514" />
+                  <QRCodeSVG value={link.data.full} size={108} level="M" bgColor="#ffffff" fgColor="#0f1211" />
                 ) : (
                   <div className="size-[108px]" />
                 )}

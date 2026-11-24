@@ -58,7 +58,7 @@ export function Avatar({
   return (
     <AvatarRoot className={cn(sizes[size], className)}>
       {src && <AvatarImage src={src} alt="" aria-hidden draggable={false} />}
-      <AvatarFallback aria-hidden className="font-display font-semibold" style={{ background: color, color: "#141514" }}>
+      <AvatarFallback aria-hidden className="font-display font-semibold" style={{ background: color, color: "#0f1211" }}>
         {initials(name)}
       </AvatarFallback>
       {status && (

@@ -1859,8 +1859,8 @@ function GifButtonRow() {
 
 /** Each theme's own colours, so its preview shows it whatever theme is on. */
 const themePreview = {
-  graphite: { ground: "#111211", pane: "#191a19", surface: "#2a2c2a", line: "#2e312e", fg: "#eceee8" },
-  paper: { ground: "#e4e2db", pane: "#f6f5f1", surface: "#eeede8", line: "#dcd9d0", fg: "#1a1b19" },
+  graphite: { ground: "#0a0c0b", pane: "#121615", surface: "#2a3330", line: "#262e2b", fg: "#eef2f0" },
+  paper: { ground: "#e2e7e4", pane: "#f6f8f7", surface: "#eef2f0", line: "#dce3df", fg: "#0f1211" },
 };
 
 function ThemeMini({ t }: { t: (typeof themePreview)["paper"] }) {

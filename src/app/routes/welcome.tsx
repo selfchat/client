@@ -69,7 +69,7 @@ function Welcome() {
             className="pointer-events-none absolute -top-32 -left-24 size-[420px] rounded-full opacity-25 blur-3xl"
             style={{ background: "radial-gradient(circle, var(--color-volt), transparent 70%)" }}
           />
-          <Wordmark className="relative [&_svg]:size-8 [&>span]:text-xl" />
+          <Wordmark className="relative h-8" />
           <div className="relative">
             <h1 className="font-display text-[38px] leading-[1.05] font-semibold tracking-tight">Chat you run yourself.</h1>
             <ul className="mt-6 flex flex-col gap-3.5 text-[14px] text-muted">
@@ -90,7 +90,7 @@ function Welcome() {
                 {step === "hello" && (
                   <div className="flex flex-col gap-6">
                     <div className="lg:hidden">
-                      <Wordmark className="[&_svg]:size-8 [&>span]:text-xl" />
+                      <Wordmark className="h-8" />
                     </div>
                     <div>
                       <h2 className="font-display text-3xl font-semibold tracking-tight">Welcome to selfchat</h2>

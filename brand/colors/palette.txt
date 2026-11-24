@@ -1,0 +1,39 @@
+selfchat colours
+name           graphite    paper       usage
+chrome         #0a0c0b     #e2e7e4     Window ground: titlebar, space tabs strip and the 6px gutters between panes. The darkest layer in Graphite.
+panel          #121615     #f6f8f7     Side panes: room sidebar and inspector. Text: ink, ink-2, ink-3.
+canvas         #171c1a     #ffffff     The chat pane, the one you read in. Slightly lifted from panel in Graphite so focus lands on the conversation.
+raised         #1f2523     #ffffff     Popovers, menus, the composer shell, dialogs. Pair with shadow-pop; in Paper also with line.
+field          #0e1211     #eef2f0     Text fields and search: a sunken well, no border at rest.
+hover          #212826     #e9eeeb     Row and ghost-button hover.
+selected       #2a3330     #dde5e1     The active room row, the active space tab body.
+line           #262e2b     #dce3df     Hairlines: pane edges, dividers, the raised-surface edge in Paper. Decorative only.
+line-control   #5f6a65     #848f8a     Borders that identify a control: outline buttons, checkbox and switch edges. 3:1 on canvas and panel.
+ink            #eef2f0     #0f1211     Primary text and icons on every surface.
+ink-2          #a9b2ae     #4a534f     Secondary text: timestamps, meta, room names at rest. 4.5:1+ on chrome, panel, canvas, field.
+ink-3          #87908c     #5f6964     Faint text: placeholders, section labels, disabled hints. Still 4.5:1 on panel, canvas and field.
+ink-inverse    #0f1211     #eef2f0     Text on ink-filled surfaces (tooltips are inverted).
+volt           #c8f542     #c8f542     THE brand colour. Primary button fill, the logo, speaking rings, online. Never body text in Paper.
+volt-hover     #d6ff5e     #b8e532     Primary button hover.
+volt-edge      #c8f542     #93b51c     Edge of volt fills. In Paper it draws a 1px border so volt holds its shape on white.
+on-volt        #0f1211     #0f1211     Text and icons on a volt fill. Never white.
+volt-text      #c8f542     #466000     Volt used as text or a line icon: links, active tab label, unread markers. 4.5:1 on canvas and panel in both themes.
+volt-soft      #c8f5421a   #86b0001f   Tinted ground: messages that mention you, the selected reaction, the drop zone.
+focus          #c8f542     #466000     Keyboard focus ring: 2px solid, 2px offset in the surface colour.
+speaking       #c8f542     #5a8700     The speaking ring and active voice-tile border. Volt in Graphite, deep olive in Paper (3:1 on white).
+online         #c8f542     #4f8a00     Presence: online. Filled dot.
+idle           #f2b544     #b06f00     Presence: idle. Crescent.
+dnd            #ff5d6e     #d0283e     Presence: do not disturb. Dot with a bar cut out.
+offline        #6f7974     #848f8a     Presence: offline/invisible. Hollow ring.
+danger         #ff7380     #b81d33     Destructive text and icons: Leave, Delete, errors. 4.5:1 on canvas.
+danger-fill    #d3283e     #c42036     Destructive button fill, with ink-on-danger text.
+on-danger      #ffffff     #ffffff     Text on danger-fill.
+warning        #f2b544     #8a5800     Warnings and slow-mode notices as text.
+unread         #eef2f0     #0f1211     Unread room name weight + the 4px pip beside it. Same as ink: unread is shown by weight, not colour.
+mention        #c8f542     #c8f542     Mention count badge fill (with on-volt text).
+role-volt      #c8f542     #5a8700     Role dot for the top role (admins). Graphic only.
+role-aqua      #5ee6d0     #0f9c87     Role dot. Graphic only (3:1), never colours a name.
+role-sky       #7cb8ff     #2f74d0     Role dot.
+role-lilac     #c9a2ff     #8a55d6     Role dot.
+role-rose      #ff8fa3     #d14d68     Role dot.
+role-amber     #f2b544     #b8800f     Role dot.

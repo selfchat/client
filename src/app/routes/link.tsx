@@ -113,7 +113,7 @@ function LinkScreen() {
                   <figure className="flex flex-col items-center gap-1.5">
                     {/* The same code, for a phone to scan instead of typing it. */}
                     <span className="rounded-xl bg-white p-2">
-                      <QRCodeSVG value={status.code} size={112} level="M" bgColor="#ffffff" fgColor="#141514" title={`Device code ${status.code}`} />
+                      <QRCodeSVG value={status.code} size={112} level="M" bgColor="#ffffff" fgColor="#0f1211" title={`Device code ${status.code}`} />
                     </span>
                     <figcaption className="text-[12px] text-faint">Or scan it with your phone</figcaption>
                   </figure>
