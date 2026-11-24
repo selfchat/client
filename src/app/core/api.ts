@@ -31,6 +31,7 @@ import type { AppLock,
   StorageInfo,
   FileCleanup,
   GifPage,
+  GifStatus,
   UserStatus,
 } from "./bindings";
 import { mockApi } from "./mock";
@@ -80,6 +81,7 @@ export type {
   StorageInfo,
   FileCleanup,
   GifPage,
+  GifStatus,
   GifInfo,
   Theme,
   UserStatus,
@@ -151,8 +153,10 @@ export interface CoreApi {
   setFileCleanup(olderThanDays: number, minBytes: number): Promise<FileCleanup>;
   /** Removes selfchat from this device (your other devices keep the account), then restarts at the start screen. */
   removeFromThisDevice(): Promise<void>;
-  /** Whether one of your mailbox servers offers GIF search. */
-  gifsAvailable(): Promise<boolean>;
+  /** How GIF search works right now: your mailbox server, a friend's, directly, or not yet. */
+  gifStatus(): Promise<GifStatus>;
+  /** Lets the friends one of your mailboxes holds mail for search GIFs through it, or stops it. */
+  shareMailboxGifs(id: string, on: boolean): Promise<void>;
   /** GIFs matching the words, or trending ones when empty; `page` from the last answer's `next`. */
   gifSearch(query: string, page: number): Promise<GifPage>;
   /** A GIF from the last searches as a data URL: the small preview, or the whole GIF to send. */
