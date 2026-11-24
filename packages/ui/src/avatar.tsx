@@ -61,7 +61,7 @@ export function Avatar({
         <span
           aria-hidden
           className={cn("inline-flex items-center justify-center font-display font-semibold", sizes[size])}
-          style={{ background: color, color: "#141514" }}
+          style={{ background: color, color: "#0f1211" }}
         >
           {initials(name)}
         </span>
