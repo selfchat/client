@@ -74,7 +74,8 @@ export const tauriApi: CoreApi = {
   fileCleanup: () => un(commands.fileCleanup()),
   setFileCleanup: (days, min) => un(commands.setFileCleanup(days, min)),
   removeFromThisDevice: () => un(commands.removeFromThisDevice()).then(() => {}),
-  gifsAvailable: () => un(commands.gifsAvailable()),
+  gifStatus: () => un(commands.gifStatus()),
+  shareMailboxGifs: (id, on) => un(commands.shareMailboxGifs(id, on)).then(() => {}),
   gifSearch: (query, page) => un(commands.gifSearch(query, page)),
   gifData: (id, preview) => un(commands.gifData(id, preview)),
   async pickFiles() {

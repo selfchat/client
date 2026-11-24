@@ -246,6 +246,7 @@ export function useUpdateSettings() {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: qk.state });
       qc.invalidateQueries({ queryKey: qk.check });
+      qc.invalidateQueries({ queryKey: ["gifStatus"] });
     },
   });
 }
@@ -304,6 +305,7 @@ export function useCoreEvents() {
         } else if (e.kind === "network") {
           void qc.invalidateQueries({ queryKey: ["network"] });
           void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
+          void qc.invalidateQueries({ queryKey: ["gifStatus"] });
           void qc.invalidateQueries({ queryKey: qk.check });
           void qc.invalidateQueries({ queryKey: ["mailbox-offers"] });
         }

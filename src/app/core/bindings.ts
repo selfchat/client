@@ -1040,19 +1040,31 @@ async removeFromThisDevice() : Promise<Result<null, CommandError>> {
 }
 },
 /**
- * Whether one of your mailbox servers offers GIF search.
+ * How GIF search works right now: through your mailbox server, a
+ * friend's, directly, or not yet.
  */
-async gifsAvailable() : Promise<Result<boolean, CommandError>> {
+async gifStatus() : Promise<Result<GifStatus, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("gifs_available") };
+    return { status: "ok", data: await TAURI_INVOKE("gif_status") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * GIFs matching `query`, or trending ones when it's empty, through your
- * mailbox server.
+ * Lets the friends one of your mailboxes holds mail for search GIFs
+ * through it, or stops it.
+ */
+async shareMailboxGifs(id: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("share_mailbox_gifs", { id, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * GIFs matching `query`, or trending ones when it's empty.
  */
 async gifSearch(query: string, page: number) : Promise<Result<GifPage, CommandError>> {
     try {
@@ -1444,6 +1456,23 @@ title: string; width: number; height: number }
  * A page of GIFs from GIF search; ask for page `next` for more.
  */
 export type GifPage = { gifs: GifInfo[]; next: number | null }
+/**
+ * How GIF search works right now, for the GIF button and Settings.
+ */
+export type GifStatus = { 
+/**
+ * `"own"` (your mailbox server), `"friend"` (a friend's), `"direct"`,
+ * or `"none"`.
+ */
+route: string; 
+/**
+ * The friend whose mailbox server it goes through.
+ */
+friend: string | null; 
+/**
+ * This build can search directly (it has a GIF key).
+ */
+directAvailable: boolean }
 /**
  * What one member of a group may do besides talking.
  */
@@ -1889,6 +1918,11 @@ ringVolume: number;
  * A call still rings on Do not disturb.
  */
 ringOnDnd: boolean; 
+/**
+ * Search GIFs directly when no mailbox server offers them (the GIF
+ * service then sees this device's address). On this device.
+ */
+gifsDirect: boolean; 
 /**
  * Back up to your mailbox servers every day.
  */

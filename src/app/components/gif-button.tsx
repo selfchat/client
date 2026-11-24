@@ -6,14 +6,15 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button, Spinner, cn, popDown, popUp } from "@selfchat/ui";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
-import { api, errorMessage, type GifInfo } from "../core/api";
+import { api, errorMessage, type GifInfo, type GifStatus } from "../core/api";
 import { usePickerPanel } from "./emoji-button";
+import { useAppState, useUpdateSettings } from "../core/queries";
 
 const PICKER_W = 380;
 const PICKER_H = 440;
@@ -40,25 +41,53 @@ export const useGifButton = create<{ on: boolean; set: (on: boolean) => void }>(
 
 /**
  * The GIF button: `shown` unless you turned it off in Settings, and
- * `ready` once one of your mailbox servers offers GIF search. Until then it
- * shows greyed out and explains what it needs.
+ * `ready` once GIF search has a way to work: your mailbox server, a
+ * friend's, or searching directly if you chose that. Until then it shows
+ * greyed out and walks you through turning GIFs on.
  */
 export function useGifsAvailable() {
   const on = useGifButton((s) => s.on);
-  const q = useQuery({ queryKey: ["gifsAvailable"], queryFn: () => api.gifsAvailable(), staleTime: 10 * 60_000, enabled: on });
-  return { shown: on, ready: on && !!q.data };
+  const q = useGifStatus(on);
+  return { shown: on, ready: on && !!q.data && q.data.route !== "none", status: q.data };
 }
 
-export function GifButton({ onPick, ready }: { onPick: (gif: GifInfo) => Promise<void>; ready: boolean }) {
+/** How GIF search works now. Refreshed when settings change. */
+export function useGifStatus(enabled = true) {
+  return useQuery({ queryKey: ["gifStatus"], queryFn: () => api.gifStatus(), staleTime: 5 * 60_000, enabled });
+}
+
+/** Where searches go, in a few plain words, for the picker and Settings. */
+export function gifRouteText(status: GifStatus | undefined): string {
+  switch (status?.route) {
+    case "own":
+      return "Searched through your mailbox server.";
+    case "friend":
+      return `Searched through ${status.friend ?? "a friend"}'s mailbox server.`;
+    case "direct":
+      return "Searched directly. KLIPY sees your address.";
+    default:
+      return "GIFs aren't set up yet.";
+  }
+}
+
+export function GifButton({
+  onPick,
+  ready,
+  status,
+}: {
+  onPick: (gif: GifInfo) => Promise<void>;
+  ready: boolean;
+  status: GifStatus | undefined;
+}) {
   const [open, setOpen] = useState(false);
   const { box, panel, pos } = usePickerPanel(open, () => setOpen(false), PICKER_W, ready ? PICKER_H : NEEDS_H);
   return (
     <div ref={box} className="relative">
       <button
         type="button"
-        aria-label={ready ? "GIFs" : "GIFs, needs a mailbox server"}
+        aria-label={ready ? "GIFs" : "GIFs, not set up yet"}
         aria-disabled={!ready}
-        data-tooltip={ready ? "GIFs" : "GIFs need a mailbox server"}
+        data-tooltip={ready ? "GIFs" : "Turn on GIFs"}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cn(
@@ -89,13 +118,14 @@ export function GifButton({ onPick, ready }: { onPick: (gif: GifInfo) => Promise
             >
               {ready ? (
                 <GifPicker
+                  route={gifRouteText(status)}
                   onPick={async (g) => {
                     await onPick(g);
                     setOpen(false);
                   }}
                 />
               ) : (
-                <NeedsServer onClose={() => setOpen(false)} />
+                <GifSetup onClose={() => setOpen(false)} directAvailable={!!status?.directAvailable} />
               )}
             </motion.div>
           )}
@@ -106,26 +136,61 @@ export function GifButton({ onPick, ready }: { onPick: (gif: GifInfo) => Promise
   );
 }
 
-/** Height of the "needs a mailbox server" note, for placing it. */
-const NEEDS_H = 190;
+/** Height of the setup guide, for placing it. */
+const NEEDS_H = 420;
 
-/** What GIFs need, shown from the greyed-out button. */
-function NeedsServer({ onClose }: { onClose: () => void }) {
+/**
+ * Turning GIFs on, for people who haven't: two plain choices, the quick
+ * one and the private one, with what each means.
+ */
+function GifSetup({ onClose, directAvailable }: { onClose: () => void; directAvailable: boolean }) {
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const update = useUpdateSettings();
+  const settings = useAppState().data?.settings;
+  const [busy, setBusy] = useState(false);
   return (
-    <div className="flex flex-col gap-2 px-4 py-4">
-      <p className="font-medium">GIFs need a mailbox server</p>
-      <p className="text-[13px] leading-relaxed text-muted">
-        Searches go through your own mailbox server, so the GIF service never learns who you are. Set one up with a GIF
-        key, and this button turns on by itself.
-      </p>
-      <div className="mt-1 flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          Not now
-        </Button>
+    <div className="flex flex-col gap-3 px-4 py-4">
+      <div>
+        <p className="font-medium">Turn on GIFs</p>
+        <p className="mt-0.5 text-[13px] text-muted">Pick how selfchat finds GIFs. You can change it later in Settings › Files.</p>
+      </div>
+      {directAvailable && (
+        <div className="rounded-xl border border-line bg-surface-2 px-3.5 py-3">
+          <p className="text-[13.5px] font-medium">Search directly</p>
+          <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">
+            Works straight away. The GIF service, KLIPY, sees your internet address and what you search for. It never sees
+            your name, your friends or your chats.
+          </p>
+          <Button
+            size="sm"
+            variant="primary"
+            className="mt-2.5"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                if (settings) await update.mutateAsync({ ...settings, gifsDirect: true });
+                await qc.invalidateQueries({ queryKey: ["gifStatus"] });
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Turn on GIFs
+          </Button>
+        </div>
+      )}
+      <div className="rounded-xl border border-line px-3.5 py-3">
+        <p className="text-[13.5px] font-medium">Through a mailbox server</p>
+        <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">
+          More private. If you or a friend has a mailbox server with GIFs on, searches go through it and the GIF service
+          never sees you. It turns on by itself.
+        </p>
         <Button
           size="sm"
-          variant="primary"
+          variant="ghost"
+          className="mt-2 -ml-2"
           onClick={() => {
             onClose();
             void navigate({ to: "/settings", hash: "node" });
@@ -138,7 +203,7 @@ function NeedsServer({ onClose }: { onClose: () => void }) {
   );
 }
 
-function GifPicker({ onPick }: { onPick: (gif: GifInfo) => Promise<void> }) {
+function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>; route: string }) {
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const [sending, setSending] = useState<string | null>(null);
@@ -230,7 +295,7 @@ function GifPicker({ onPick }: { onPick: (gif: GifInfo) => Promise<void> }) {
         )}
       </div>
       <div className="flex shrink-0 items-center justify-between border-t border-line px-3 py-1.5 text-[11px] text-faint">
-        <span className={cn(error && "text-danger")}>{error ?? "Searched through your mailbox server."}</span>
+        <span className={cn(error && "text-danger")}>{error ?? route}</span>
         <span>Powered by KLIPY</span>
       </div>
     </>

@@ -215,6 +215,19 @@ not for someone reading the code.
 - **Description:** `## Why` (one or two sentences), `## Done when` (a
   checklist people can tick), and `## Not included` when it helps.
 
+## Docs (selfchat/website)
+
+The guides people read are in the selfchat/website repository (`/docs`,
+Next.js and Fumadocs). **When a change here alters something people see
+or do** (a new setting, a renamed button, a new step, a removed option),
+update the docs in the same session: a pull request in selfchat/website,
+linked from this one, and listed under "How it was tested" or "Left out".
+Follow that repository's AGENTS.md and `.claude/skills/docs/SKILL.md`:
+plain words first, technical details folded into an in-depth
+`<UnderTheHood>` box checked against the code, the app's exact labels, and
+anything not yet released clearly marked as coming. When a planned
+feature (calls, communities) ships, remove its "coming" marks in the docs.
+
 ## Checks before you push
 
 - selfchat/client: `cargo test --workspace`, `cargo clippy --workspace
