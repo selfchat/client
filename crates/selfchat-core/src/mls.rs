@@ -11,7 +11,7 @@
 
 use openmls::prelude::tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
 use openmls::prelude::{
-    BasicCredential, Ciphersuite, Credential, CredentialWithKey, GroupId, KeyPackage, KeyPackageIn, MlsGroup,
+    BasicCredential, Ciphersuite, Credential, CredentialWithKey, GroupId, KeyPackage, KeyPackageIn, LeafNodeParameters, MlsGroup,
     MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, OpenMlsProvider,
     ProcessedMessageContent, ProtocolVersion, SenderRatchetConfiguration, SignatureScheme, StagedWelcome,
 };
@@ -236,6 +236,17 @@ impl Mls {
             .map_err(mls)?;
         group.merge_pending_commit(&self.provider).map_err(mls)?;
         Ok(Some(commit.to_bytes().map_err(mls)?))
+    }
+
+    /// Puts this device's current certificate on its place in a group:
+    /// after you replaced your recovery words, the certificate names your
+    /// new key (the device key stays the same). Returns the commit.
+    pub fn update_credential(&self, group_id: &[u8]) -> Result<Vec<u8>> {
+        let mut group = self.load(group_id)?;
+        let params = LeafNodeParameters::builder().with_credential_with_key(self.credential.clone()).build();
+        let bundle = group.self_update(&self.provider, &self.signer, params).map_err(mls)?;
+        group.merge_pending_commit(&self.provider).map_err(mls)?;
+        bundle.commit().to_bytes().map_err(mls)
     }
 
     /// Joins a group from a Welcome. Returns the group id.

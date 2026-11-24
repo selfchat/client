@@ -321,6 +321,7 @@ impl Core {
                     .collect(),
                 nodes: s.store.nodes()?.into_iter().map(|n| n.id).collect(),
                 mailboxes: self.my_mailboxes(s)?,
+                moved: None,
             })
         })
     }
@@ -790,8 +791,12 @@ impl Core {
     }
 
     fn handle_verified(&self, from: &DeviceCert, req: Request) -> Response {
-        let from = from.clone();
         let result = self.with(|s| {
+            // Someone who replaced their recovery words: their old key only
+            // from devices already known as theirs.
+            let Some(from) = Self::admit(s, from)? else {
+                return Ok((refuse("That account moved to a new key."), vec![]));
+            };
             s.store.outbox_wake(&from.device)?;
             if from.identity == s.me() && from.device != s.my_device() {
                 // Another device of yours. Its certificate is signed by your
@@ -842,7 +847,7 @@ impl Core {
                 Request::Own { sealed, .. } => Ok((Response::Ok, self.handle_own(s, &from, &sealed)?)),
             }
         });
-        match result {
+        let response = match result {
             Ok((response, events)) => {
                 for e in events {
                     self.emit(e);
@@ -854,7 +859,10 @@ impl Core {
                 tracing::warn!(error = %e, "couldn't handle a request");
                 refuse(e.to_string())
             }
-        }
+        };
+        // New recovery words from another of your devices.
+        self.finish_pending_switch();
+        response
     }
 
     fn handle_welcome(
@@ -1034,8 +1042,12 @@ impl Core {
     fn process_one(&self, s: &Session, group: &GroupRow, bytes: &[u8], events: &mut Vec<CoreEvent>) -> Result<bool> {
         let gid = gid_bytes(&group.group_id)?;
         let chat_id = group.chat_id.clone();
+        // People who replaced their recovery words may still have places
+        // certified by their old key: they count as who they are now.
+        let now = |ids: &[String]| ids.iter().map(|i| Self::current_id(s, i)).collect::<Vec<_>>();
         let processed = s.mls.process_checked(&gid, bytes, &|sender, roster, added, removed| {
-            crate::groups::commit_allowed(s, &chat_id, &sender.identity, roster, added, removed).unwrap_or(false)
+            crate::groups::commit_allowed(s, &chat_id, &Self::current_id(s, &sender.identity), &now(roster), &now(added), &now(removed))
+                .unwrap_or(false)
         })?;
         s.save_mls()?;
         match processed {
@@ -1044,14 +1056,18 @@ impl Core {
                 return Ok(false);
             }
             Processed::Ignored => {}
-            Processed::App { sender, data } => self.handle_app(s, &group.chat_id, &sender, &data, events)?,
+            Processed::App { mut sender, data } => {
+                sender.identity = Self::current_id(s, &sender.identity);
+                self.handle_app(s, &group.chat_id, &sender, &data, events)?
+            }
             Processed::Commit { removed_me, .. } => {
                 if removed_me {
                     s.store.set_chat_left(&group.chat_id, Some(now_ms()))?;
                 } else {
                     // New devices join the chat's people and our contacts.
                     let me = s.me();
-                    for c in s.mls.members(&gid)? {
+                    for mut c in s.mls.members(&gid)? {
+                        c.identity = Self::current_id(s, &c.identity);
                         if c.identity == me {
                             continue;
                         }
@@ -1223,6 +1239,18 @@ impl Core {
             m @ (AppMessage::MailboxOffer(_) | AppMessage::MailboxReply(_) | AppMessage::MailboxStop { .. }) => {
                 if self.handle_mailbox_message(s, chat_id, &sender.identity, m)? {
                     events.push(CoreEvent::Network);
+                }
+            }
+            AppMessage::KeyChange { change } => {
+                // From the old key itself, and signed by both.
+                if Self::current_id(s, &change.old) == sender.identity && self.apply_key_change(s, &change)? {
+                    events.push(CoreEvent::Chats);
+                    events.push(CoreEvent::Recovery);
+                }
+            }
+            m @ (AppMessage::RecoveryShare { .. } | AppMessage::RecoveryDrop { .. }) => {
+                if self.handle_recovery_message(s, chat_id, &sender.identity, m)? {
+                    events.push(CoreEvent::Recovery);
                 }
             }
             AppMessage::Unknown => {}

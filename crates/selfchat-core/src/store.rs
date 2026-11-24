@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 23;
+const SCHEMA_VERSION: i64 = 24;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -303,6 +303,14 @@ const MIGRATION_23: &str = r#"
 CREATE TABLE banners (identity TEXT PRIMARY KEY, banner TEXT NOT NULL);
 "#;
 
+/// Friend recovery: the shares of friends' recovery words you keep for them
+/// (the newest from each), and what the database calls each person who
+/// replaced their recovery words, so nothing more comes from their old key.
+const MIGRATION_24: &str = r#"
+CREATE TABLE recovery_held (account TEXT PRIMARY KEY, share TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE retired_keys (identity TEXT PRIMARY KEY, moved_to TEXT NOT NULL, at INTEGER NOT NULL);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -572,6 +580,9 @@ impl Store {
         if version < 23 {
             self.conn.execute_batch(MIGRATION_23)?;
         }
+        if version < 24 {
+            self.conn.execute_batch(MIGRATION_24)?;
+        }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
@@ -753,6 +764,19 @@ impl Store {
     /// "direct" or "group", if the chat exists.
     pub fn chat_kind(&self, id: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT kind FROM chats WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+    }
+
+    /// The direct chat that has `identity` in it, if any.
+    pub fn direct_chat_of(&self, identity: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT c.id FROM chats c JOIN chat_members m ON m.chat_id = c.id
+                 WHERE c.kind = 'direct' AND m.identity_id = ?1 ORDER BY c.created_at LIMIT 1",
+                [identity],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     pub fn chat_exists(&self, id: &str) -> Result<bool> {
@@ -1003,6 +1027,110 @@ impl Store {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    // Friend recovery -------------------------------------------------------
+
+    /// Keeps a friend's share (as JSON), replacing the one held before.
+    pub fn put_held_share(&self, account: &str, share: &str, at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO recovery_held (account, share, at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(account) DO UPDATE SET share = ?2, at = ?3",
+            params![account, share, at],
+        )?;
+        Ok(())
+    }
+
+    /// The share held for a friend, as JSON.
+    pub fn held_share(&self, account: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT share FROM recovery_held WHERE account = ?1", [account], |r| r.get(0)).optional()?)
+    }
+
+    /// Every share held for friends: (account, share JSON, when), newest first.
+    pub fn held_shares(&self) -> Result<Vec<(String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT account, share, at FROM recovery_held ORDER BY at DESC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn drop_held_share(&self, account: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM recovery_held WHERE account = ?1", [account])?;
+        Ok(())
+    }
+
+    // Replaced recovery words ------------------------------------------------
+
+    /// Notes that `identity` moved to `moved_to`: nothing more is taken from it.
+    pub fn retire_key(&self, identity: &str, moved_to: &str, at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO retired_keys (identity, moved_to, at) VALUES (?1, ?2, ?3) ON CONFLICT(identity) DO NOTHING",
+            params![identity, moved_to, at],
+        )?;
+        Ok(())
+    }
+
+    /// Where a retired key moved to, if it's retired.
+    pub fn retired_key(&self, identity: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT moved_to FROM retired_keys WHERE identity = ?1", [identity], |r| r.get(0)).optional()?)
+    }
+
+    /// Someone (you, or a friend) replaced their recovery words: everything
+    /// that named `old` names `new` now. The shares you kept for `old` are
+    /// deleted, as they open only the old words.
+    pub fn rename_identity(&self, old: &str, new: &str) -> Result<()> {
+        self.transaction(|s| {
+            let c = &s.conn;
+            // Keys and lists where `new` may already be: keep one row.
+            for (table, col) in [
+                ("contacts", "identity_id"),
+                ("chat_members", "identity_id"),
+                ("pending_adds", "identity"),
+                ("reactions", "identity"),
+                ("blocked", "identity"),
+                ("declined", "identity"),
+                ("ignored", "identity"),
+                ("banners", "identity"),
+            ] {
+                c.execute(&format!("UPDATE OR IGNORE {table} SET {col} = ?2 WHERE {col} = ?1"), params![old, new])?;
+                c.execute(&format!("DELETE FROM {table} WHERE {col} = ?1"), params![old])?;
+            }
+            for (table, col) in [
+                ("profile", "identity_id"),
+                ("messages", "author_id"),
+                ("chats", "creator"),
+                ("chats", "invited_by"),
+                ("groups", "creator"),
+                ("pins", "pinned_by"),
+                ("mailbox_offers", "identity"),
+                ("retired_keys", "moved_to"),
+            ] {
+                c.execute(&format!("UPDATE {table} SET {col} = ?2 WHERE {col} = ?1"), params![old, new])?;
+            }
+            // Lists of people kept as JSON. Keys are 43 base64url characters,
+            // so one never appears inside another.
+            c.execute("UPDATE messages SET mentions = REPLACE(mentions, ?1, ?2) WHERE instr(mentions, ?1) > 0", params![old, new])?;
+            c.execute("UPDATE chats SET grants = REPLACE(grants, ?1, ?2) WHERE instr(grants, ?1) > 0", params![old, new])?;
+            c.execute("DELETE FROM recovery_held WHERE account = ?1", params![old])?;
+            Ok(())
+        })
+    }
+
+    /// Deletes a contact row and nothing else.
+    pub fn forget_contact(&self, identity: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM contacts WHERE identity_id = ?1", [identity])?;
+        Ok(())
+    }
+
+    /// When `identity` last replaced their recovery words, if they did.
+    pub fn key_changed_at(&self, identity: &str) -> Result<Option<i64>> {
+        Ok(self.conn.query_row("SELECT MAX(at) FROM retired_keys WHERE moved_to = ?1", [identity], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Every retired key: (identity, moved to, when).
+    pub fn retired_keys(&self) -> Result<Vec<(String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT identity, moved_to, at FROM retired_keys")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     pub fn uploaded_blobs(&self, node: &str) -> Result<Vec<String>> {
@@ -1727,6 +1855,13 @@ impl Store {
                 Self::group_from_row,
             )
             .optional()?)
+    }
+
+    /// Every chat's group that sends, for changes that reach all chats.
+    pub fn active_groups(&self) -> Result<Vec<GroupRow>> {
+        let mut stmt = self.conn.prepare("SELECT group_id, chat_id, creator, active FROM groups WHERE active = 1")?;
+        let rows = stmt.query_map([], Self::group_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     pub fn active_group(&self, chat_id: &str) -> Result<Option<GroupRow>> {

@@ -1,5 +1,6 @@
 /**
- * The app lock: asks for your PIN (or Windows Hello) when selfchat opens,
+ * The app lock: asks for your PIN (or the computer's own unlock: Windows
+ * Hello, Touch ID or the system password) when selfchat opens,
  * after the time away you chose, and when this device's network changes.
  * It keeps people who use your computer out of your chats.
  */
@@ -13,6 +14,13 @@ import { RemoveDeviceForm } from "./remove-device";
 import { useAppState, useNetworkStatus } from "../core/queries";
 
 type Reason = "start" | "away" | "network" | "manual";
+
+/** The Settings row's detail for the computer's own unlock, by its name. */
+export function systemUnlockDetail(name: string): string {
+  if (name === "Windows Hello") return "Unlock with your face, fingerprint or Windows PIN instead of typing.";
+  if (name === "Touch ID") return "Unlock with your fingerprint instead of typing.";
+  return `Unlock with ${name} instead of selfchat's PIN.`;
+}
 
 const useLock = create<{ locked: Reason | null; ready: boolean }>(() => ({ locked: null, ready: false }));
 
@@ -88,7 +96,8 @@ function LockScreen({ reason, onUnlock }: { reason: Reason; onUnlock: () => void
   const profile = useAppState().data?.profile;
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [hello, setHello] = useState(false);
+  // The computer's own unlock, when it's on and this computer has one.
+  const [system, setSystem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [help, setHelp] = useState<"info" | "remove" | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -96,22 +105,22 @@ function LockScreen({ reason, onUnlock }: { reason: Reason; onUnlock: () => void
   const shake = useAnimationControls();
   useFocusTrap(box, true);
 
-  const askHello = async () => {
+  const askSystem = async () => {
     setBusy(true);
     try {
-      if (await api.helloVerify()) onUnlock();
+      if (await api.systemUnlockVerify()) onUnlock();
     } finally {
       setBusy(false);
       input.current?.focus();
     }
   };
 
-  // Offer Windows Hello at once when it's on and available.
+  // Offer the computer's own unlock at once when it's on and available.
   useEffect(() => {
-    void Promise.all([api.appLock(), api.helloAvailable()]).then(([l, ok]) => {
-      const use = l.hello && ok;
-      setHello(use);
-      if (use) void askHello();
+    void Promise.all([api.appLock(), api.systemUnlock()]).then(([l, name]) => {
+      const use = l.hello && name ? name : null;
+      setSystem(use);
+      if (use) void askSystem();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -215,9 +224,9 @@ function LockScreen({ reason, onUnlock }: { reason: Reason; onUnlock: () => void
             <Button variant="primary" size="lg" type="submit" className="w-full" disabled={pin.length < 4 || busy}>
               Unlock
             </Button>
-            {hello && (
-              <Button variant="secondary" size="lg" type="button" className="w-full" onClick={() => void askHello()} disabled={busy}>
-                <Fingerprint /> Use Windows Hello
+            {system && (
+              <Button variant="secondary" size="lg" type="button" className="w-full" onClick={() => void askSystem()} disabled={busy}>
+                <Fingerprint /> Use {system}
               </Button>
             )}
           </form>

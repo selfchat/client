@@ -1,4 +1,4 @@
-//! App lock: a PIN (and on Windows, Windows Hello) to open selfchat on this
+//! App lock: a PIN (and the computer's own unlock: Windows Hello, Touch ID or the system password) to open selfchat on this
 //! device. It keeps people who use your computer out of your chats; it
 //! isn't encryption (the database is already encrypted with a key in the
 //! OS key store). Kept on this device only, never in backups or synced.
@@ -29,7 +29,7 @@ pub struct AppLock {
     pub on: bool,
     /// Also lock after this many minutes away; 0 only when selfchat opens.
     pub after_min: u32,
-    /// Offer Windows Hello (where the system has it) instead of typing the PIN.
+    /// Offer the computer's own unlock (where it has one) instead of typing the PIN.
     pub hello: bool,
     /// Also lock when this device's network changes (another Wi-Fi, a VPN,
     /// another place).
@@ -59,7 +59,7 @@ impl Core {
         })
     }
 
-    /// Changes when the lock comes on and whether to offer Windows Hello.
+    /// Changes when the lock comes on and whether to offer the computer's own unlock.
     pub fn set_app_lock_options(&self, after_min: u32, hello: bool, on_network_change: bool) -> Result<AppLock> {
         self.with(|s| {
             let opts = AppLock { on: false, after_min: after_min.min(24 * 60), hello, on_network_change };

@@ -23,6 +23,10 @@ pub struct NetState(pub Mutex<Option<Arc<Net>>>);
 #[derive(Default)]
 pub struct LinkSession(pub Mutex<Option<DeviceCodeListener>>);
 
+/// On a new device: waiting for friends to help you back in.
+#[derive(Default)]
+pub struct HelpState(pub Mutex<Option<Arc<selfchat_core::net::HelpSession>>>);
+
 /// Builds the command list. Also used by `export_bindings` to write the
 /// TypeScript types the UI imports.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
@@ -92,8 +96,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_app_lock_pin,
             set_app_lock_options,
             check_app_lock_pin,
-            hello_available,
-            hello_verify,
+            system_unlock,
+            system_unlock_verify,
             set_banner,
             set_about,
             set_custom_status,
@@ -138,6 +142,17 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             gif_search,
             gif_data,
             file_cleanup,
+            replace_recovery_words,
+            friend_recovery,
+            set_friend_recovery,
+            turn_off_friend_recovery,
+            held_shares,
+            check_help_link,
+            help_friend,
+            start_help,
+            help_status,
+            help_words,
+            stop_help,
             set_file_cleanup,
             back_up_now,
             last_mailbox_backup,
@@ -280,6 +295,7 @@ pub fn run() {
         })
         .manage(NetState::default())
         .manage(LinkSession::default())
+        .manage(HelpState::default())
         .manage(files::Staged::default())
         .on_window_event(tray::on_window_event)
         .setup(move |app| {

@@ -4830,6 +4830,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-local-authentication"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48e0b8b339e0d9d2ed4416b7f93f9d4daadff7d4dd797f89867cde11aeac607"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-osa-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6389,6 +6400,10 @@ dependencies = [
 name = "selfchat-app"
 version = "0.5.0"
 dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+ "objc2-local-authentication",
  "selfchat-core",
  "selfchat-node",
  "selfchat-proto",
@@ -6457,8 +6472,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-node"
-version = "0.17.0"
-source = "git+https://github.com/selfchat/server?tag=v0.17.0#185bf9f3331a62abab4d34c543279e9a1225b141"
+version = "0.18.0"
+source = "git+https://github.com/selfchat/server?tag=v0.18.0#d58377d4a24b68799ea179b2198b9ec1a68ee2a1"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6485,12 +6500,13 @@ dependencies = [
 
 [[package]]
 name = "selfchat-proto"
-version = "0.17.0"
-source = "git+https://github.com/selfchat/server?tag=v0.17.0#185bf9f3331a62abab4d34c543279e9a1225b141"
+version = "0.18.0"
+source = "git+https://github.com/selfchat/server?tag=v0.18.0#d58377d4a24b68799ea179b2198b9ec1a68ee2a1"
 dependencies = [
  "base64 0.22.1",
  "bip39",
  "blake3",
+ "chacha20poly1305",
  "ed25519-dalek 2.2.0",
  "hex",
  "hkdf 0.12.4",
@@ -6499,6 +6515,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "x25519-dalek 2.0.1",
  "zeroize",
 ]
 

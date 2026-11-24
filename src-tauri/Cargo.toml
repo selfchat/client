@@ -28,7 +28,7 @@ tauri-build = { version = "2", features = [] }
 selfchat-core = { workspace = true, features = ["specta"] }
 selfchat-proto.workspace = true
 # The built-in mailbox: the same node as selfchat-server, in-process.
-selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.17.0", default-features = false, features = ["iroh", "gifs"] }
+selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.18.0", default-features = false, features = ["iroh", "gifs"] }
 serde.workspace = true
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
@@ -56,3 +56,10 @@ windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops"
 # Windows Hello for the app lock.
 windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
 windows-future = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Touch ID (or the Mac's password) for the app lock.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LABiometryType"] }
