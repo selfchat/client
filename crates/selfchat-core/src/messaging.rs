@@ -321,6 +321,7 @@ impl Core {
                     .collect(),
                 nodes: s.store.nodes()?.into_iter().map(|n| n.id).collect(),
                 mailboxes: self.my_mailboxes(s)?,
+                moved: None,
             })
         })
     }
@@ -1205,6 +1206,13 @@ impl Core {
             m @ (AppMessage::MailboxOffer(_) | AppMessage::MailboxReply(_) | AppMessage::MailboxStop { .. }) => {
                 if self.handle_mailbox_message(s, chat_id, &sender.identity, m)? {
                     events.push(CoreEvent::Network);
+                }
+            }
+            // Replacing recovery words comes in its own change.
+            AppMessage::KeyChange { .. } => {}
+            m @ (AppMessage::RecoveryShare { .. } | AppMessage::RecoveryDrop { .. }) => {
+                if self.handle_recovery_message(s, chat_id, &sender.identity, m)? {
+                    events.push(CoreEvent::Recovery);
                 }
             }
             AppMessage::Unknown => {}

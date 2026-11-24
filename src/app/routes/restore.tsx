@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileArchive, HardDrive, Server, Smartphone } from "lucide-react";
+import { ArrowLeft, FileArchive, HardDrive, Server, Smartphone, Users } from "lucide-react";
 import { Button, Field, Input, Textarea, cn } from "@selfchat/ui";
 import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { WindowFrame } from "../components/window-frame";
+import { AskFriendsDialog } from "../components/friend-recovery";
 
 export const Route = createFileRoute("/restore")({
   beforeLoad: async ({ context }) => {
@@ -24,6 +25,7 @@ function Restore() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -78,6 +80,13 @@ function Restore() {
               onChange={(e) => setWords(e.target.value)}
             />
           </Field>
+          <button
+            type="button"
+            onClick={() => setAsking(true)}
+            className="-mt-3 inline-flex w-fit items-center gap-1.5 text-[13px] text-volt-text hover:underline"
+          >
+            <Users className="size-3.5" /> Don't have your words? Ask friends for help
+          </button>
 
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 text-[13px] font-medium text-muted">Restore from</legend>
@@ -122,6 +131,14 @@ function Restore() {
           )}
 
           {error && <p className="text-[13px] text-danger">{error}</p>}
+          <AskFriendsDialog
+            open={asking}
+            onClose={() => setAsking(false)}
+            onWords={(w) => {
+              setWords(w.join(" "));
+              setAsking(false);
+            }}
+          />
           <Button variant="primary" size="lg" type="submit" disabled={!ready || busy}>
             {busy ? "Restoring…" : "Restore my account"}
           </Button>

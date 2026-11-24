@@ -32,6 +32,10 @@ import type { AppLock,
   FileCleanup,
   GifPage,
   UserStatus,
+  FriendRecovery,
+  RecoveryFriend,
+  HelpCheck,
+  HelpStatus,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -83,6 +87,10 @@ export type {
   GifInfo,
   Theme,
   UserStatus,
+  FriendRecovery,
+  RecoveryFriend,
+  HelpCheck,
+  HelpStatus,
 } from "./bindings";
 
 export { CoreError, errorMessage } from "./errors";
@@ -135,6 +143,24 @@ export interface CoreApi {
   lastMailboxBackup(): Promise<number | null>;
   /** Restores with only the recovery words, from your mailbox. */
   restoreFromMailbox(words: string): Promise<Profile>;
+  /** Who holds a share of your recovery words. */
+  friendRecovery(): Promise<FriendRecovery>;
+  /** Gives each friend a share of your recovery words; any `needed` of them can help you back in. */
+  setFriendRecovery(friends: string[], needed: number): Promise<FriendRecovery>;
+  /** Asks every friend holding a share to delete it. */
+  turnOffFriendRecovery(): Promise<FriendRecovery>;
+  /** Friends whose share you hold. */
+  heldShares(): Promise<RecoveryFriend[]>;
+  /** Reads a friend's help link: the code to compare, and whose share you hold. */
+  checkHelpLink(link: string): Promise<HelpCheck>;
+  /** Sends the share you hold for `account` to the new device behind `link`. */
+  helpFriend(link: string, account: string): Promise<void>;
+  /** On a new device: starts asking friends for help, or shows how it's going. */
+  startHelp(): Promise<HelpStatus>;
+  helpStatus(): Promise<HelpStatus | null>;
+  /** The recovery words friends' help rebuilt, once enough helped. */
+  helpWords(): Promise<string[] | null>;
+  stopHelp(): Promise<void>;
   /** Registers picked or dropped files so they can be previewed before sending. */
   stageFiles(paths: string[]): Promise<StagedFile[]>;
   /** Where the UI can load a staged file. */

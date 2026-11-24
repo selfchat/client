@@ -39,18 +39,20 @@ mod add_device;
 mod restore;
 mod setup;
 mod gifs;
+pub mod help;
+pub use help::{HelpSession, HelpStatus};
 pub use add_device::{DeviceCodeBoard, DeviceCodeListener, DeviceCodeState};
 pub use restore::fetch_backup;
 
 use crate::messaging::Delivery;
 use crate::{now_ms, Core, Error, Result};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// When a friend has a mailbox server, don't wait long for their device.
 const QUICK_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// After a device fails, go straight to its node for this long.
 const UNREACHABLE_FOR_MS: i64 = 30 * 1000;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_secs(3);
 const RECORD_TTL: u32 = 60 * 60;
 const REPUBLISH_EVERY: Duration = Duration::from_secs(30 * 60);

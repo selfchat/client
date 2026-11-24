@@ -24,6 +24,8 @@ mod rich;
 pub mod error;
 mod messaging;
 mod people;
+mod recovery;
+pub use recovery::{FriendRecovery, HelpCheck, RecoveryFriend};
 mod tidy;
 mod mailboxes;
 mod mailbox_sync;
@@ -168,7 +170,8 @@ fn color_for(id: &IdentityId) -> String {
     AVATAR_COLORS[id.0[0] as usize % AVATAR_COLORS.len()].to_string()
 }
 
-/// Both sides of a DM compute the same chat id.
+/// Both sides of a DM compute the same chat id. Find a friend's with
+/// [`Core::direct_chat_with`].
 fn direct_chat_id(a: &str, b: &str) -> String {
     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
     let mut h = blake3::Hasher::new_derive_key("selfchat/direct-chat-id/v1");
@@ -436,6 +439,20 @@ impl Core {
         let profile = session.profile()?;
         *self.lock() = Some(session);
         Ok(profile)
+    }
+
+    /// Your direct chat with `friend`, if there is one.
+    pub(crate) fn direct_chat_with(&self, s: &Session, friend: &str) -> Result<Option<String>> {
+        let derived = direct_chat_id(&s.me(), friend);
+        if s.store.chat_exists(&derived)? {
+            return Ok(Some(derived));
+        }
+        s.store.direct_chat_of(friend)
+    }
+
+    /// Whether `chat_id` is your direct chat with `friend`.
+    pub(crate) fn is_direct_with(&self, s: &Session, chat_id: &str, friend: &str) -> Result<bool> {
+        Ok(s.store.chat_kind(chat_id)?.as_deref() == Some("direct") && s.store.chat_members(chat_id)?.iter().any(|m| m == friend))
     }
 
     pub fn recovery_words(&self) -> Result<Vec<String>> {

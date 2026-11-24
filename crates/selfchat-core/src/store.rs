@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 23;
+const SCHEMA_VERSION: i64 = 24;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -302,6 +302,14 @@ const MIGRATION_23: &str = r#"
 CREATE TABLE banners (identity TEXT PRIMARY KEY, banner TEXT NOT NULL);
 "#;
 
+/// Friend recovery: the shares of friends' recovery words you keep for them
+/// (the newest from each), and what the database calls each person who
+/// replaced their recovery words, so nothing more comes from their old key.
+const MIGRATION_24: &str = r#"
+CREATE TABLE recovery_held (account TEXT PRIMARY KEY, share TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE retired_keys (identity TEXT PRIMARY KEY, moved_to TEXT NOT NULL, at INTEGER NOT NULL);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted";
@@ -573,6 +581,9 @@ impl Store {
         if version < 23 {
             self.conn.execute_batch(MIGRATION_23)?;
         }
+        if version < 24 {
+            self.conn.execute_batch(MIGRATION_24)?;
+        }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
@@ -754,6 +765,19 @@ impl Store {
     /// "direct" or "group", if the chat exists.
     pub fn chat_kind(&self, id: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT kind FROM chats WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+    }
+
+    /// The direct chat that has `identity` in it, if any.
+    pub fn direct_chat_of(&self, identity: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT c.id FROM chats c JOIN chat_members m ON m.chat_id = c.id
+                 WHERE c.kind = 'direct' AND m.identity_id = ?1 ORDER BY c.created_at LIMIT 1",
+                [identity],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     pub fn chat_exists(&self, id: &str) -> Result<bool> {
@@ -1017,6 +1041,35 @@ impl Store {
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
             params![key, value],
         )?;
+        Ok(())
+    }
+
+    // Friend recovery -------------------------------------------------------
+
+    /// Keeps a friend's share (as JSON), replacing the one held before.
+    pub fn put_held_share(&self, account: &str, share: &str, at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO recovery_held (account, share, at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(account) DO UPDATE SET share = ?2, at = ?3",
+            params![account, share, at],
+        )?;
+        Ok(())
+    }
+
+    /// The share held for a friend, as JSON.
+    pub fn held_share(&self, account: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT share FROM recovery_held WHERE account = ?1", [account], |r| r.get(0)).optional()?)
+    }
+
+    /// Every share held for friends: (account, share JSON, when), newest first.
+    pub fn held_shares(&self) -> Result<Vec<(String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT account, share, at FROM recovery_held ORDER BY at DESC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn drop_held_share(&self, account: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM recovery_held WHERE account = ?1", [account])?;
         Ok(())
     }
 

@@ -694,6 +694,8 @@ pub enum CoreEvent {
     Typing { chat_id: String },
     /// Your devices changed (one linked, removed or seen).
     Devices,
+    /// Friend recovery changed: who holds a share of yours, or whose you hold.
+    Recovery,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

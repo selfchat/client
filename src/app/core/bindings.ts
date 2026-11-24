@@ -578,17 +578,6 @@ async showAfterUpdate() : Promise<Result<null, CommandError>> {
 }
 },
 /**
- * Sets or removes your profile banner (a colour, a gradient or a picture).
- */
-async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_banner", { banner }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * The app lock on this device.
  */
 async appLock() : Promise<Result<AppLock, CommandError>> {
@@ -1109,6 +1098,103 @@ async fileCleanup() : Promise<Result<FileCleanup, CommandError>> {
 }
 },
 /**
+ * Who holds a share of your recovery words.
+ */
+async friendRecovery() : Promise<Result<FriendRecovery, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("friend_recovery") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Gives each friend a share of your recovery words; any `needed` of them
+ * can help you back in.
+ */
+async setFriendRecovery(friends: string[], needed: number) : Promise<Result<FriendRecovery, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_friend_recovery", { friends, needed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Asks every friend holding a share to delete it.
+ */
+async turnOffFriendRecovery() : Promise<Result<FriendRecovery, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("turn_off_friend_recovery") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Friends whose share you hold.
+ */
+async heldShares() : Promise<Result<RecoveryFriend[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("held_shares") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Reads a friend's help link: the code to compare, and whose share you hold.
+ */
+async checkHelpLink(link: string) : Promise<Result<HelpCheck, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_help_link", { link }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sends the share you hold for `account` to the new device behind `link`.
+ */
+async helpFriend(link: string, account: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("help_friend", { link, account }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a new device: starts asking friends for help, or shows how it's going.
+ */
+async startHelp() : Promise<Result<HelpStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_help") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How asking friends for help is going, if it started.
+ */
+async helpStatus() : Promise<HelpStatus | null> {
+    return await TAURI_INVOKE("help_status");
+},
+/**
+ * The recovery words your friends' help rebuilt, once enough helped.
+ * Stops listening for more.
+ */
+async helpWords() : Promise<string[] | null> {
+    return await TAURI_INVOKE("help_words");
+},
+/**
+ * Stops asking friends for help.
+ */
+async stopHelp() : Promise<void> {
+    await TAURI_INVOKE("stop_help");
+},
+/**
  * Sets the clean-up (0 days for never) and runs it now; returns it after.
  */
 async setFileCleanup(olderThanDays: number, minBytes: number) : Promise<Result<FileCleanup, CommandError>> {
@@ -1356,7 +1442,11 @@ export type CoreEvent =
 /**
  * Your devices changed (one linked, removed or seen).
  */
-{ kind: "devices" }
+{ kind: "devices" } | 
+/**
+ * Friend recovery changed: who holds a share of yours, or whose you hold.
+ */
+{ kind: "recovery" }
 /**
  * A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
  * friends as selfchat-proto's `dm::CustomStatus`.
@@ -1461,6 +1551,26 @@ short: string;
  */
 full: string }
 /**
+ * Friend recovery, for Settings › Recovery words.
+ */
+export type FriendRecovery = { 
+/**
+ * Friends hold shares of your recovery words.
+ */
+on: boolean; 
+/**
+ * How many of them are needed to help you back in.
+ */
+needed: number; 
+/**
+ * The friends who hold one.
+ */
+friends: RecoveryFriend[]; 
+/**
+ * When you last chose them (ms).
+ */
+chosenAt: number | null }
+/**
  * A GIF found by GIF search. Sizes in pixels.
  */
 export type GifInfo = { id: string; 
@@ -1496,6 +1606,42 @@ export type HeldFor = {
  * The friend, or None for your own mail.
  */
 identity: string | null; name: string; messages: number; bytes: number }
+/**
+ * What opening a friend's help link shows.
+ */
+export type HelpCheck = { 
+/**
+ * The code to compare with your friend: their new device shows it too.
+ */
+code: string; 
+/**
+ * Friends whose share you hold: the request is from one of them.
+ */
+people: RecoveryFriend[] }
+/**
+ * What a new device asking for help shows.
+ */
+export type HelpStatus = { 
+/**
+ * The help link to send your friends.
+ */
+link: string; 
+/**
+ * The code your friends compare with you.
+ */
+code: string; 
+/**
+ * How many friends have helped so far.
+ */
+helped: number; 
+/**
+ * How many are needed, once the first has helped.
+ */
+needed: number | null; 
+/**
+ * Enough friends helped: your recovery words are back.
+ */
+done: boolean }
 /**
  * "Hold messages for my friends" and its details. Limits left unset are
  * unlimited.
@@ -1830,6 +1976,11 @@ mine: boolean;
  * Who reacted, oldest first.
  */
 people: string[] }
+/**
+ * A friend in friend recovery: one who holds a share of yours, or one
+ * whose share you hold.
+ */
+export type RecoveryFriend = { identityId: string; name: string; color: string; avatar: string | null }
 /**
  * The message a reply points to, as shown above the reply.
  */

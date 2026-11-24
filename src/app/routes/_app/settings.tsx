@@ -73,6 +73,7 @@ import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { useGifButton } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
+import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
 
@@ -98,7 +99,7 @@ const groups: { label: string; pages: Page[] }[] = [
     label: "You",
     pages: [
       { id: "profile", label: "Profile", icon: UserRound, keywords: "username name picture photo avatar identity key", body: () => <ProfileSection /> },
-      { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase", body: () => <RecoverySection /> },
+      { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase friends help recovery", body: () => <RecoverySection /> },
       { id: "devices", label: "Your devices", icon: Laptop, keywords: "phone laptop computer link add sync", body: () => <DevicesSection /> },
     ],
   },
@@ -637,7 +638,73 @@ function RecoverySection() {
           </motion.div>
         )}
       </AnimatePresence>
+      <FriendRecoveryCards />
     </Section>
+  );
+}
+
+/** Friend recovery: who keeps a piece of your words, and helping friends. */
+function FriendRecoveryCards() {
+  const fr = useFriendRecovery().data;
+  const held = useHeldShares().data ?? [];
+  const qc = useQueryClient();
+  const [choosing, setChoosing] = useState(false);
+  const [helping, setHelping] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const names = fr?.friends.map((f) => f.name) ?? [];
+  return (
+    <>
+      <p className={groupLabel}>Friend recovery</p>
+      <div className={card}>
+        <Row
+          title="Friends who can help"
+          detail={
+            fr?.on
+              ? `${namesList(names)} each keep a piece of your words. Any ${fr.needed} of them can help you back in.`
+              : "Friends you trust each keep a piece of your words. Enough of them together can help you back in."
+          }
+        >
+          <div className="flex gap-2">
+            {fr?.on && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={async () => {
+                  if (!confirm("Turn off friend recovery? Your friends will be asked to delete the pieces they keep.")) return;
+                  setBusy(true);
+                  try {
+                    await api.turnOffFriendRecovery();
+                    await qc.invalidateQueries({ queryKey: ["friend-recovery"] });
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Turn off
+              </Button>
+            )}
+            <Button size="sm" onClick={() => setChoosing(true)}>
+              {fr?.on ? "Change" : "Choose friends"}
+            </Button>
+          </div>
+        </Row>
+        <Row
+          title="Help a friend get back in"
+          detail={
+            held.length
+              ? `You keep a piece for ${namesList(held.map((h) => h.name))}. Open the help link they send you.`
+              : "When a friend chooses you, you keep a piece of their words here."
+          }
+        >
+          <Button size="sm" disabled={!held.length} onClick={() => setHelping(true)}>
+            Open a help link
+          </Button>
+        </Row>
+      </div>
+      <ChooseFriendsDialog open={choosing} onClose={() => setChoosing(false)} />
+      <HelpFriendDialog open={helping} onClose={() => setHelping(false)} />
+    </>
   );
 }
 

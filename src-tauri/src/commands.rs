@@ -10,7 +10,7 @@ use selfchat_core::{
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use crate::{ensure_network, mailbox, LinkSession, NetState};
+use crate::{ensure_network, mailbox, HelpState, LinkSession, NetState};
 
 /// What the UI gets when a command fails: a plain-words message it can show.
 #[derive(Debug, Serialize, specta::Type)]
@@ -1047,4 +1047,102 @@ pub async fn screen_locked() -> bool {
     }
     #[cfg(not(target_os = "windows"))]
     false
+}
+
+// Friend recovery -------------------------------------------------------------
+
+/// Who holds a share of your recovery words.
+#[tauri::command]
+#[specta::specta]
+pub async fn friend_recovery(core: CoreState<'_>) -> R<selfchat_core::FriendRecovery> {
+    Ok(core.friend_recovery()?)
+}
+
+/// Gives each friend a share of your recovery words; any `needed` of them
+/// can help you back in.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_friend_recovery(core: CoreState<'_>, friends: Vec<String>, needed: u8) -> R<selfchat_core::FriendRecovery> {
+    Ok(core.set_friend_recovery(&friends, needed)?)
+}
+
+/// Asks every friend holding a share to delete it.
+#[tauri::command]
+#[specta::specta]
+pub async fn turn_off_friend_recovery(core: CoreState<'_>) -> R<selfchat_core::FriendRecovery> {
+    Ok(core.turn_off_friend_recovery()?)
+}
+
+/// Friends whose share you hold.
+#[tauri::command]
+#[specta::specta]
+pub async fn held_shares(core: CoreState<'_>) -> R<Vec<selfchat_core::RecoveryFriend>> {
+    Ok(core.held_shares()?)
+}
+
+/// Reads a friend's help link: the code to compare, and whose share you hold.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_help_link(core: CoreState<'_>, link: String) -> R<selfchat_core::HelpCheck> {
+    Ok(core.check_help_link(&link)?)
+}
+
+/// Sends the share you hold for `account` to the new device behind `link`.
+#[tauri::command]
+#[specta::specta]
+pub async fn help_friend(app: AppHandle, link: String, account: String) -> R<()> {
+    Ok(running_net(&app).await?.help_friend(&link, &account).await?)
+}
+
+/// On a new device: starts asking friends for help, or shows how it's going.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_help(app: AppHandle) -> R<selfchat_core::net::HelpStatus> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    if core.has_account() {
+        return Err(CommandError { message: "This device already has an account.".into() });
+    }
+    let state = app.state::<HelpState>();
+    let mut slot = state.0.lock().await;
+    if let Some(s) = slot.as_ref() {
+        return Ok(s.status());
+    }
+    let session = selfchat_core::net::HelpSession::start(NetConfig::default()).await?;
+    let status = session.status();
+    *slot = Some(session);
+    Ok(status)
+}
+
+/// How asking friends for help is going, if it started.
+#[tauri::command]
+#[specta::specta]
+pub async fn help_status(app: AppHandle) -> Option<selfchat_core::net::HelpStatus> {
+    let state = app.state::<HelpState>();
+    let slot = state.0.lock().await;
+    slot.as_ref().map(|s| s.status())
+}
+
+/// The recovery words your friends' help rebuilt, once enough helped.
+/// Stops listening for more.
+#[tauri::command]
+#[specta::specta]
+pub async fn help_words(app: AppHandle) -> Option<Vec<String>> {
+    let state = app.state::<HelpState>();
+    let mut slot = state.0.lock().await;
+    let words = slot.as_ref().and_then(|s| s.words())?;
+    if let Some(s) = slot.take() {
+        s.stop().await;
+    }
+    Some(words)
+}
+
+/// Stops asking friends for help.
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_help(app: AppHandle) {
+    let state = app.state::<HelpState>();
+    let session = state.0.lock().await.take();
+    if let Some(s) = session {
+        s.stop().await;
+    }
 }

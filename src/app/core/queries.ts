@@ -301,6 +301,9 @@ export function useCoreEvents() {
           void qc.invalidateQueries({ queryKey: ["typing-any"] });
         } else if (e.kind === "devices") {
           void qc.invalidateQueries({ queryKey: ["devices"] });
+        } else if (e.kind === "recovery") {
+          void qc.invalidateQueries({ queryKey: ["friend-recovery"] });
+          void qc.invalidateQueries({ queryKey: ["held-shares"] });
         } else if (e.kind === "network") {
           void qc.invalidateQueries({ queryKey: ["network"] });
           void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
