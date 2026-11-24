@@ -34,6 +34,7 @@ use selfchat_proto::record::{IdentityRecord, RECORD_NAME};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+mod call;
 mod friend_code;
 mod add_device;
 mod restore;
@@ -88,19 +89,37 @@ pub struct NetConfig {
     pub localhost_only: bool,
     /// Link codes shared in memory instead of the DHT (tests).
     pub link_board: Option<DeviceCodeBoard>,
+    /// How long a call rings before giving up (shorter in tests).
+    pub ring_for: Duration,
 }
 
 impl Default for NetConfig {
     /// The real app: relays, DHT and mDNS.
     fn default() -> Self {
-        Self { relays: true, dht: true, mdns: true, static_lookup: None, localhost_only: false, link_board: None }
+        Self {
+            relays: true,
+            dht: true,
+            mdns: true,
+            static_lookup: None,
+            localhost_only: false,
+            link_board: None,
+            ring_for: Duration::from_secs(dm::RING_SECS),
+        }
     }
 }
 
 impl NetConfig {
     /// No relays, DHT or mDNS: only addresses in `lookup`. For tests.
     pub fn local(lookup: MemoryLookup) -> Self {
-        Self { relays: false, dht: false, mdns: false, static_lookup: Some(lookup), localhost_only: true, link_board: None }
+        Self {
+            relays: false,
+            dht: false,
+            mdns: false,
+            static_lookup: Some(lookup),
+            localhost_only: true,
+            link_board: None,
+            ring_for: Duration::from_secs(dm::RING_SECS),
+        }
     }
 }
 
@@ -140,6 +159,12 @@ pub struct Net {
     friend_code: Mutex<Option<(crate::FriendCode, JoinHandle<()>)>>,
     /// Setting up a server with a pasted command: how it's going.
     setup: Mutex<setup::SetupProgress>,
+    /// The call on this device, if any.
+    call: Mutex<Option<call::CallSlot>>,
+    /// The microphone and speakers calls use.
+    audio: call::CallAudio,
+    /// How long a call rings before giving up.
+    ring_for: Duration,
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -188,7 +213,7 @@ impl Net {
         let secret = SecretKey::from_bytes(&ids.device_secret);
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(secret)
-            .alpns(vec![dm::ALPN.to_vec(), selfchat_proto::setup::ALPN.to_vec()])
+            .alpns(vec![dm::ALPN.to_vec(), selfchat_proto::setup::ALPN.to_vec(), selfchat_proto::call::ALPN.to_vec()])
             .relay_mode(if cfg.relays { iroh::endpoint::default_relay_mode() } else { RelayMode::Disabled });
         if cfg.localhost_only {
             builder = builder
@@ -232,6 +257,9 @@ impl Net {
             blobs: Mutex::new((HashSet::new(), HashMap::new())),
             friend_code: Mutex::new(None),
             setup: Mutex::new(setup::SetupProgress::default()),
+            call: Mutex::new(None),
+            audio: call::CallAudio::default(),
+            ring_for: cfg.ring_for,
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -297,6 +325,7 @@ impl Net {
     }
 
     pub async fn shutdown(&self) {
+        self.hang_up();
         for t in self.tasks.lock().expect("tasks lock").drain(..) {
             t.abort();
         }
@@ -1116,6 +1145,12 @@ impl Net {
                             n.serve_setup(conn).await;
                         }
                     }
+                    // A friend's device answering your call.
+                    Ok(conn) if conn.alpn() == selfchat_proto::call::ALPN => {
+                        if let Some(n) = net.upgrade() {
+                            n.serve_call(conn).await;
+                        }
+                    }
                     Ok(conn) => {
                         if let Some(n) = net.upgrade() {
                             let remote = device_of(&conn.remote_id());
@@ -1141,6 +1176,9 @@ impl Net {
             let remote = remote.clone();
             tokio::spawn(async move {
                 let response = match read_frame(&mut recv).await.and_then(|b| Ok(dm::decode_frame_body::<Request>(&b)?)) {
+                    // Ringing needs the network layer, so it stays here.
+                    Ok(Request::Ring { from, chat, call }) => n.handle_ring(&remote, &from, &chat, &call),
+                    Ok(Request::CallEnd { from, call, reason }) => n.handle_call_end(&remote, &from, &call, reason),
                     Ok(req) => {
                         if matches!(req, Request::Presence { .. }) {
                             n.answer_presence(&remote);

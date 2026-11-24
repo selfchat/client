@@ -28,7 +28,7 @@ tauri-build = { version = "2", features = [] }
 selfchat-core = { workspace = true, features = ["specta"] }
 selfchat-proto.workspace = true
 # The built-in mailbox: the same node as selfchat-server, in-process.
-selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.18.0", default-features = false, features = ["iroh", "gifs"] }
+selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.20.0", default-features = false, features = ["iroh", "gifs"] }
 serde.workspace = true
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
@@ -45,6 +45,8 @@ tauri-plugin-notification = "2"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["sync", "time"] }
+# The microphone and speakers, for calls.
+cpal = "0.18"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }

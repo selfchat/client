@@ -321,3 +321,23 @@ export async function playLoop(
   }
   return handle;
 }
+
+/**
+ * Rings this device until the returned function is called: your ringtone,
+ * at the ringing volume, unless Do not disturb says not to.
+ */
+export function startRinging(): () => void {
+  let handle: LoopHandle | null = null;
+  let stopped = false;
+  void (async () => {
+    const s = await settings();
+    if (!s || stopped) return;
+    const loop = await playLoop(ringtoneSound(s.ringtone));
+    if (stopped) loop.stop();
+    else handle = loop;
+  })();
+  return () => {
+    stopped = true;
+    handle?.stop();
+  };
+}

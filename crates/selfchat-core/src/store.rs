@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 24;
+const SCHEMA_VERSION: i64 = 25;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE profile (
@@ -311,9 +311,15 @@ CREATE TABLE recovery_held (account TEXT PRIMARY KEY, share TEXT NOT NULL, at IN
 CREATE TABLE retired_keys (identity TEXT PRIMARY KEY, moved_to TEXT NOT NULL, at INTEGER NOT NULL);
 "#;
 
+/// Calls: a call that ended shows in its chat as a message with a record
+/// of how it went (JSON [`crate::CallRecord`]).
+const MIGRATION_25: &str = r#"
+ALTER TABLE messages ADD COLUMN call TEXT;
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
-                        forwarded, edited_at, author_device, deleted";
+                        forwarded, edited_at, author_device, deleted, call";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyDeviceRow {
@@ -458,6 +464,9 @@ pub struct MessageRow {
     /// Deleted for everyone: only "This message was deleted" is left.
     #[serde(default)]
     pub deleted: bool,
+    /// A call that ended, shown in the chat instead of text.
+    #[serde(default)]
+    pub call: Option<crate::CallRecord>,
 }
 
 impl MessageRow {
@@ -479,6 +488,7 @@ impl MessageRow {
             reactions: Vec::new(),
             pinned: false,
             deleted: self.deleted,
+            call: self.call,
         }
     }
 }
@@ -582,6 +592,9 @@ impl Store {
         }
         if version < 24 {
             self.conn.execute_batch(MIGRATION_24)?;
+        }
+        if version < 25 {
+            self.conn.execute_batch(MIGRATION_25)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -957,8 +970,8 @@ impl Store {
     pub fn put_message(&self, m: &MessageRow) -> Result<()> {
         self.conn.execute(
             "INSERT INTO messages (id, chat_id, author_id, body, sent_at, status, reply_to, mentions,
-                attachments, embed, forwarded, edited_at, author_device)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+                attachments, embed, forwarded, edited_at, author_device, call)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14
              WHERE ?5 > COALESCE((SELECT cleared_up_to FROM chats WHERE id = ?2), 0)
                AND NOT EXISTS (SELECT 1 FROM deleted_for_me WHERE message_id = ?1)
              ON CONFLICT(id) DO UPDATE SET status = ?6",
@@ -2052,8 +2065,8 @@ impl Store {
     pub fn insert_incoming(&self, m: &MessageRow) -> Result<bool> {
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO messages (id, chat_id, author_id, body, sent_at, status, reply_to, mentions,
-                attachments, embed, forwarded, edited_at, author_device, queued)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1
+                attachments, embed, forwarded, edited_at, author_device, call, queued)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1
              WHERE ?5 > COALESCE((SELECT cleared_up_to FROM chats WHERE id = ?2), 0)
                AND NOT EXISTS (SELECT 1 FROM deleted_for_me WHERE message_id = ?1)",
             message_params(m)?,
@@ -2278,6 +2291,7 @@ fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
         edited_at: r.get(11)?,
         author_device: r.get(12)?,
         deleted: r.get(13)?,
+        call: r.get::<_, Option<String>>(14)?.and_then(|j| serde_json::from_str(&j).ok()),
     })
 }
 
@@ -2313,6 +2327,7 @@ fn message_params(m: &MessageRow) -> Result<impl rusqlite::Params> {
         m.forwarded,
         m.edited_at,
         m.author_device.clone(),
+        m.call.as_ref().map(serde_json::to_string).transpose()?,
     ))
 }
 

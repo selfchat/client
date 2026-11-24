@@ -32,6 +32,7 @@ import {
   useSendMessage,
   useSetGroupGrant,
   useTyping,
+  useCall,
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { useDraft, useDrafts } from "../../../core/drafts";
@@ -40,6 +41,7 @@ import { ChatAvatar } from "../direct";
 import { useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
+import { CallRow, startCall } from "../../../components/call";
 
 export const Route = createFileRoute("/_app/direct/$chatId")({
   component: ChatScreen,
@@ -103,6 +105,8 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const group = chat.kind === "group";
+  const inCall = !!useCall().data;
+  const canCall = !group && chat.ready && !chat.left;
   const name = group ? chat.title : (chat.members[0]?.name ?? chat.title);
   // The reply and files waiting to go belong to the chat's draft, so they
   // stay when you switch chats.
@@ -357,9 +361,19 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             </span>
           </p>
         </div>
-        <Button variant="ghost" size="icon-sm" aria-label="Voice call" data-tooltip="Voice calls arrive in a later update" data-tooltip-side="bottom" disabled>
-          <Phone />
-        </Button>
+        {!group && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Voice call"
+            data-tooltip={inCall ? "You're already in a call" : "Voice call"}
+            data-tooltip-side="bottom"
+            disabled={!canCall || inCall}
+            onClick={() => void startCall(chat.id)}
+          >
+            <Phone />
+          </Button>
+        )}
         <Button variant="ghost" size="icon-sm" aria-label="Video call" data-tooltip="Video calls arrive in a later update" data-tooltip-side="bottom" disabled>
           <Video />
         </Button>
@@ -421,6 +435,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             onJump={jump}
             onPin={chat.rights.editGroup ? (id, on) => pin.mutate({ id, on }) : undefined}
             moderator={chat.kind === "group" && !!chat.owner && chat.rights.editGroup}
+            canCall={canCall && !inCall}
             quiet={chat.request}
           />
         )}
@@ -624,6 +639,7 @@ function MessageList({
   onJump,
   onPin,
   moderator,
+  canCall,
   quiet,
 }: {
   messages: Message[];
@@ -639,6 +655,8 @@ function MessageList({
   /** Missing when you may not pin here. */
   onPin?: (id: string, on: boolean) => void;
   moderator: boolean;
+  /** "Call back" works from call records. */
+  canCall: boolean;
   /** A friend request: no links, previews or files. */
   quiet: boolean;
 }) {
@@ -676,6 +694,9 @@ function MessageList({
                 <span className="h-px flex-1 bg-danger/40" />
               </div>
             )}
+            {m.call ? (
+              <CallRow m={m} fresh={!initial.has(m.id)} canCall={canCall} />
+            ) : (
             <ChatMessage
               m={m}
               author={author}
@@ -693,6 +714,7 @@ function MessageList({
               moderator={moderator}
               quiet={quiet}
             />
+            )}
           </Fragment>
         );
       })}

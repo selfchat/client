@@ -8,6 +8,7 @@ import { useUi } from "../core/ui-store";
 import { Titlebar } from "../components/titlebar";
 import { Dialogs } from "../components/dialogs";
 import { LaunchUpdateScreen } from "../components/update-pill";
+import { CallBar } from "../components/call";
 import { ProfileCardLayer } from "../components/profile-card";
 import { Announcer } from "../components/announcer";
 import { AppLockGate } from "../components/app-lock";
@@ -29,6 +30,7 @@ function AppLayout() {
   return (
     <div className="flex h-full flex-col bg-ground">
       <Titlebar />
+      <CallBar />
       <RecoveryReminder />
       <main className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
         <Outlet />

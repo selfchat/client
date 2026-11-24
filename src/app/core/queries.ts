@@ -195,6 +195,7 @@ export function useSendMessage(chatId: string) {
         reactions: [],
         pinned: false,
         deleted: false,
+        call: null,
       };
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => [...(old ?? []), temp]);
       return { tempId: temp.id };
@@ -300,6 +301,8 @@ export function useCoreEvents() {
         } else if (e.kind === "typing") {
           void qc.invalidateQueries({ queryKey: ["typing", e.chatId] });
           void qc.invalidateQueries({ queryKey: ["typing-any"] });
+        } else if (e.kind === "call") {
+          void qc.invalidateQueries({ queryKey: ["call"] });
         } else if (e.kind === "devices") {
           void qc.invalidateQueries({ queryKey: ["devices"] });
         } else if (e.kind === "recovery") {
@@ -442,4 +445,9 @@ export function useSetGroupGrant() {
     mutationFn: ({ chatId, grant }: { chatId: string; grant: GroupGrant }) => api.setGroupGrant(chatId, grant),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.chats }),
   });
+}
+
+/** The call on this device right now, if any. Kept fresh by `call` events. */
+export function useCall() {
+  return useQuery({ queryKey: ["call"], queryFn: () => api.currentCall() });
 }

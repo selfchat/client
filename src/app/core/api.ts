@@ -1,5 +1,10 @@
 import { isTauri } from "@tauri-apps/api/core";
-import type { AppLock,
+import type {
+  AppLock,
+  CallDevices,
+  CallStats,
+  CallDeviceKind,
+  CallInfo,
   HeldFor,
   MailboxOfferInfo,
   FoundFriend,
@@ -42,6 +47,14 @@ import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
 
 export type {
+  CallDevice,
+  CallStats,
+  CallDevices,
+  CallDeviceKind,
+  CallInfo,
+  CallOutcome,
+  CallRecord,
+  CallState,
   CustomStatus,
   HeldFor,
   HoldSettings,
@@ -318,6 +331,24 @@ export interface CoreApi {
   setTyping(chatId: string, typing: boolean): Promise<void>;
   /** Names of the friends typing in a chat right now. */
   typingIn(chatId: string): Promise<string[]>;
+  /** Calls the friend in a direct chat: rings all their devices. Fails when none rang. */
+  startCall(chatId: string): Promise<CallInfo>;
+  /** Answers the call ringing this device. */
+  answerCall(): Promise<void>;
+  /** Declines the call ringing this device. */
+  declineCall(): Promise<void>;
+  /** Ends the call, stops your call ringing, or declines one ringing you. */
+  hangUp(): Promise<void>;
+  /** Turns your microphone on or off for the call. */
+  setMicrophone(on: boolean): Promise<void>;
+  /** The call on this device right now, if any. */
+  currentCall(): Promise<CallInfo | null>;
+  /** The microphones and speakers there are, and which ones calls use. */
+  callDevices(): Promise<CallDevices>;
+  /** Picks the microphone or speaker calls use (null: the system's). A call that's on switches straight away. */
+  setCallDevice(kind: CallDeviceKind, id: string | null): Promise<CallDevices>;
+  /** The numbers behind the call that's on, for Call details. Null before it starts. */
+  callStats(): Promise<CallStats | null>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
   /** Asks where to save, then writes the words. False if cancelled. */

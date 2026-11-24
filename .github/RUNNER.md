@@ -34,20 +34,21 @@ to use sudo):
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential pkg-config libssl-dev libdbus-1-dev git curl ca-certificates
+sudo apt-get install -y build-essential cmake pkg-config libssl-dev libdbus-1-dev git curl ca-certificates
 ```
 
 - `build-essential`: a C compiler, for the encrypted database (SQLCipher)
   and other crates with C code.
 - `pkg-config`, `libssl-dev`: SQLCipher uses the system's OpenSSL on Linux.
 - `libdbus-1-dev`: the OS key store (Secret Service) on Linux.
+- `cmake`: builds Opus, the codec calls use.
 
 The jobs can install these themselves (the runner user has sudo), but do
 it once by hand anyway, and reboot after kernel updates: a pending kernel
 upgrade makes apt ask a question, which the jobs now skip.
 
-The Tauri desktop shell isn't built on Linux in CI, so WebKitGTK isn't
-needed.
+The Tauri desktop shell isn't built on Linux in CI, so WebKitGTK and
+`libasound2-dev` (the microphone and speakers) aren't needed.
 
 ## Safety
 

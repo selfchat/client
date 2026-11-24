@@ -46,6 +46,10 @@ iroh-dns = "1.4"
 iroh-mainline-address-lookup = "0.6"
 iroh-mdns-address-lookup = "0.6"
 n0-mainline = "0.7"
+# Calls: Opus for the voice (libopus, built from source with cmake) and
+# echo cancellation, noise suppression and level control in pure Rust.
+opus = "0.4"
+sonora = "0.3"
 
 # SQLCipher's crypto: Windows has no system OpenSSL, so it's built from
 # source there. macOS uses Apple's CommonCrypto and Linux the system OpenSSL
@@ -66,5 +70,5 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [dev-dependencies]
 tempfile = "3"
 # A real personal node for the offline-delivery tests.
-selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.18.0", default-features = false, features = ["iroh"] }
+selfchat-node = { git = "https://github.com/selfchat/server", tag = "v0.20.0", default-features = false, features = ["iroh"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

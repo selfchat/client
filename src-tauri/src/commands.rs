@@ -1111,6 +1111,92 @@ pub async fn screen_locked() -> bool {
     false
 }
 
+// Calls ----------------------------------------------------------------------
+
+async fn call_net(app: &AppHandle) -> R<Arc<selfchat_core::net::Net>> {
+    ensure_network(app).await;
+    app.state::<NetState>().0.lock().await.clone().ok_or_else(not_started)
+}
+
+/// Calls the friend in a direct chat: rings all their devices. Fails when
+/// none of them rang (that leaves a missed call in the chat).
+#[tauri::command]
+#[specta::specta]
+pub async fn start_call(app: AppHandle, chat_id: String) -> R<selfchat_core::CallInfo> {
+    Ok(call_net(&app).await?.start_call(&chat_id).await?)
+}
+
+/// Answers the call ringing this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn answer_call(app: AppHandle) -> R<()> {
+    Ok(call_net(&app).await?.answer_call().await?)
+}
+
+/// Declines the call ringing this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_call(app: AppHandle) -> R<()> {
+    call_net(&app).await?.decline_call();
+    Ok(())
+}
+
+/// Ends the call, stops your call ringing, or declines one ringing you.
+#[tauri::command]
+#[specta::specta]
+pub async fn hang_up(app: AppHandle) -> R<()> {
+    call_net(&app).await?.hang_up();
+    Ok(())
+}
+
+/// Turns your microphone on or off for the call.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
+    call_net(&app).await?.set_microphone(on);
+    Ok(())
+}
+
+/// The call on this device right now, if any.
+#[tauri::command]
+#[specta::specta]
+pub async fn current_call(app: AppHandle) -> Option<selfchat_core::CallInfo> {
+    app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.current_call())
+}
+
+/// The microphones and speakers there are, and which ones calls use.
+#[tauri::command]
+#[specta::specta]
+pub async fn call_devices(app: AppHandle) -> R<crate::audio::CallDevices> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.devices())
+        .await
+        .map_err(|_| CommandError { message: "Couldn't list the microphones and speakers.".into() })
+}
+
+/// Picks the microphone or speaker calls use (`None` for the system's). A
+/// call that's on switches straight away.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_call_device(app: AppHandle, kind: crate::audio::CallDeviceKind, id: Option<String>) -> R<crate::audio::CallDevices> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        audio.choose(kind, id)?;
+        Ok(audio.devices())
+    })
+    .await
+    .map_err(|_| CommandError { message: "Couldn't change that.".into() })?
+    .map_err(|message: String| CommandError { message })
+}
+
+/// The numbers behind the call that's on, for Call details. Updated once a
+/// second; nothing before the call starts.
+#[tauri::command]
+#[specta::specta]
+pub async fn call_stats(app: AppHandle) -> Option<selfchat_core::CallStats> {
+    app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.call_stats())
+}
+
 // Replacing recovery words -----------------------------------------------------
 
 /// Makes new recovery words and moves your account to them. Returns the

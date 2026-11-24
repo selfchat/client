@@ -60,7 +60,7 @@ export function useIdleTracking() {
 
 /** Asked once per run; a message never waits on the answer. */
 let notifyAllowed: Promise<boolean> | null = null;
-function canNotify() {
+export function canNotify() {
   notifyAllowed ??= isPermissionGranted()
     .then(async (ok) => ok || (await requestPermission()) === "granted")
     .catch(() => false);
@@ -154,7 +154,7 @@ export function useUnreadBadge() {
   }, [count]);
 }
 
-async function isDnd() {
+export async function isDnd() {
   try {
     const s = (await api.getState()).settings;
     return s.status === "doNotDisturb" && (s.statusUntil == null || s.statusUntil > Date.now());

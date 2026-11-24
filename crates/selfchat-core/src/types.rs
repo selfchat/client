@@ -244,6 +244,112 @@ pub struct Message {
     pub pinned: bool,
     /// Deleted for everyone: show "This message was deleted".
     pub deleted: bool,
+    /// A call that ended: show it as a call, with `body` as its summary.
+    pub call: Option<CallRecord>,
+}
+
+/// How a call went, kept with its message in the chat.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum CallOutcome {
+    /// Nobody answered, or the caller hung up first.
+    Missed,
+    /// The person called declined.
+    Declined,
+    /// They talked.
+    Answered,
+}
+
+/// A call that ended. The message's author is the person who called.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallRecord {
+    pub outcome: CallOutcome,
+    /// How long they talked, in milliseconds.
+    pub duration_ms: u32,
+}
+
+/// The numbers behind a call, for Call details. Worked out once a second.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallStats {
+    /// Connected directly, not through a relay.
+    pub direct: Option<bool>,
+    /// The other device's address (direct), or the relay's name.
+    pub remote: Option<String>,
+    pub rtt_ms: Option<u32>,
+    /// Largest packet the path carries, in bytes.
+    pub mtu: Option<u32>,
+    /// How much may be in flight at once, in kilobytes.
+    pub congestion_window_kb: Option<u32>,
+    /// Network packets lost (all of the call's traffic, not just audio).
+    pub network_lost: u32,
+    /// Everything the call sends and receives, in kilobits a second.
+    pub send_kbps: f32,
+    pub receive_kbps: f32,
+    /// Audio packets sent and received.
+    pub audio_sent: u32,
+    pub audio_received: u32,
+    /// Audio packets that never arrived, and that arrived too late to play.
+    pub audio_lost: u32,
+    pub audio_late: u32,
+    /// Lost and late together, as a share of what was sent to us, 0 to 100.
+    pub loss_percent: f32,
+    /// How unevenly packets arrive (RFC 3550 interarrival jitter).
+    pub jitter_ms: f32,
+    /// Audio waiting in the jitter buffer, and in the speakers' queue.
+    pub buffer_ms: u32,
+    pub speaker_buffer_ms: u32,
+    /// Frames Opus filled in for lost or late packets.
+    pub concealed: u32,
+    /// Loudness over the last second, in dB below full scale. `None` while
+    /// your microphone is off.
+    pub microphone_db: Option<f32>,
+    pub speaker_db: Option<f32>,
+    /// The codec and its settings, like "Opus 32 kbps, 48 kHz mono, 20 ms".
+    pub codec: String,
+}
+
+/// Where a call is.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum CallState {
+    /// Your call is ringing their devices, or their call is ringing yours.
+    Ringing,
+    /// Answered; the audio is starting.
+    Connecting,
+    /// You're talking.
+    Active,
+}
+
+/// The call on this device right now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallInfo {
+    pub id: String,
+    /// The direct chat it belongs to.
+    pub chat_id: String,
+    /// The friend on the other end.
+    pub friend_id: String,
+    pub friend_name: String,
+    /// You called them.
+    pub outgoing: bool,
+    pub state: CallState,
+    /// When it was answered (ms since the epoch), for the timer.
+    pub answered_at: Option<i64>,
+    /// Your microphone reaches the call.
+    pub microphone: bool,
+    /// Devices are connected directly, not through a relay. `None` until known.
+    pub direct: Option<bool>,
+    /// Round-trip time, once known.
+    pub rtt_ms: Option<u32>,
+    /// Something wrong with this device's audio, in plain words.
+    pub problem: Option<String>,
 }
 
 /// Your 6-digit friend code, while it works.
@@ -698,6 +804,8 @@ pub enum CoreEvent {
     Typing { chat_id: String },
     /// Your devices changed (one linked, removed or seen).
     Devices,
+    /// The call on this device started, changed or ended.
+    Call,
     /// Friend recovery changed: who holds a share of yours, or whose you hold.
     Recovery,
 }

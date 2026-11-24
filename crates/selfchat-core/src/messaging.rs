@@ -845,6 +845,9 @@ impl Core {
                     Ok((Response::Ok, vec![]))
                 }
                 Request::Own { sealed, .. } => Ok((Response::Ok, self.handle_own(s, &from, &sealed)?)),
+                // Ringing is the network layer's (`net::call`); it never
+                // reaches here.
+                Request::Ring { .. } | Request::CallEnd { .. } => Ok((refuse("Not available."), vec![])),
             }
         });
         let response = match result {
@@ -1241,6 +1244,7 @@ impl Core {
                     events.push(CoreEvent::Network);
                 }
             }
+            m @ AppMessage::Call { .. } => self.handle_call_record(s, chat_id, sender, m, events)?,
             AppMessage::KeyChange { change } => {
                 // From the old key itself, and signed by both.
                 if Self::current_id(s, &change.old) == sender.identity && self.apply_key_change(s, &change)? {
@@ -1253,7 +1257,9 @@ impl Core {
                     events.push(CoreEvent::Recovery);
                 }
             }
-            AppMessage::Unknown => {}
+            // Friends of friends (protocol 0.19) isn't in this app yet: a
+            // vouch is kept by apps that show who you both know.
+            AppMessage::Unknown | AppMessage::Vouch { .. } => {}
             AppMessage::Read { up_to } => {
                 if sender.identity == me {
                     // Read on another of your devices: read here too.

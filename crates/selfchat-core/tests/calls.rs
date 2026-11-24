@@ -1,0 +1,348 @@
+//! Voice calls over real iroh connections on localhost, with a fake
+//! microphone (a tone) and fake speakers (a recording). No relays, DHT or
+//! mDNS, and no real audio devices.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use iroh::address_lookup::MemoryLookup;
+use selfchat_core::audio::{rms, AudioDevice, AudioPorts, Speaker, FRAME_10MS};
+use selfchat_core::net::{DeviceCodeBoard, DeviceCodeListener, Net, NetConfig};
+use selfchat_core::secrets::MemorySecrets;
+use selfchat_core::{CallOutcome, CallState, Core};
+
+/// A microphone that hums a tone that comes and goes, like speech, and
+/// speakers that record what they play. Both run in real time.
+#[derive(Clone, Default)]
+struct FakeAudio {
+    heard: Arc<Mutex<Vec<f32>>>,
+}
+
+struct Stop(Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl AudioDevice for FakeAudio {
+    fn open(&self) -> Result<AudioPorts, String> {
+        let (tx, mic) = tokio::sync::mpsc::channel(64);
+        let speaker = Arc::new(Speaker::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (heard, out, done) = (self.heard.clone(), speaker.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut n = 0usize;
+            let start = std::time::Instant::now();
+            for tick in 1u32.. {
+                if done.load(Ordering::Relaxed) {
+                    return;
+                }
+                let frame: Vec<f32> = (0..FRAME_10MS)
+                    .map(|_| {
+                        n += 1;
+                        let t = n as f32 / 48_000.0;
+                        // 150 ms on, 100 ms off, gliding between 300 and 500 Hz.
+                        let on = (n / 7200) % 5 < 3;
+                        let f = 400.0 + 100.0 * (t * 3.0).sin();
+                        if on { 0.5 * (2.0 * std::f32::consts::PI * f * t).sin() } else { 0.0 }
+                    })
+                    .collect();
+                let _ = tx.try_send(frame);
+                let mut played = vec![0.0; FRAME_10MS];
+                out.pull(&mut played);
+                heard.lock().unwrap().extend(played);
+                let next = start + Duration::from_millis(10 * tick as u64);
+                std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
+            }
+        });
+        Ok(AudioPorts { mic, speaker, guard: Box::new(Stop(stop)) })
+    }
+}
+
+impl FakeAudio {
+    /// Loudness of the last `ms` the speakers played.
+    fn loudness(&self, ms: usize) -> f32 {
+        let heard = self.heard.lock().unwrap();
+        let n = (48 * ms).min(heard.len());
+        rms(&heard[heard.len() - n..])
+    }
+}
+
+struct Device {
+    core: Arc<Core>,
+    net: Option<Arc<Net>>,
+    audio: FakeAudio,
+    _dir: tempfile::TempDir,
+}
+
+fn cfg(lookup: &MemoryLookup, board: &DeviceCodeBoard) -> NetConfig {
+    NetConfig { link_board: Some(board.clone()), ring_for: Duration::from_secs(3), ..NetConfig::local(lookup.clone()) }
+}
+
+impl Device {
+    fn blank() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Arc::new(Core::open(dir.path(), Box::<MemorySecrets>::default()).unwrap());
+        Self { core, net: None, audio: FakeAudio::default(), _dir: dir }
+    }
+
+    fn new(name: &str) -> Self {
+        let d = Self::blank();
+        d.core.create_account(name, "#c8f542").unwrap();
+        d
+    }
+
+    async fn go_online(&mut self, lookup: &MemoryLookup, board: &DeviceCodeBoard) {
+        let net = Net::start(self.core.clone(), cfg(lookup, board)).await.unwrap();
+        net.set_audio_device(Arc::new(self.audio.clone()));
+        lookup.set_endpoint_info(net.addr());
+        self.net = Some(net);
+    }
+
+    fn net(&self) -> &Arc<Net> {
+        self.net.as_ref().unwrap()
+    }
+
+    fn state(&self) -> Option<CallState> {
+        self.net().current_call().map(|c| c.state)
+    }
+
+    /// Call records in a chat, oldest first: (summary, outcome, mine).
+    fn calls(&self, chat: &str) -> Vec<(String, CallOutcome, bool)> {
+        let mut ms = self.core.messages(chat, None, 100).unwrap_or_default();
+        ms.sort_by_key(|m| m.sent_at);
+        ms.into_iter().filter_map(|m| m.call.map(|c| (m.body, c.outcome, m.mine))).collect()
+    }
+}
+
+async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
+    for _ in 0..300 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+fn logs() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "warn".into()))
+        .with_test_writer()
+        .try_init();
+}
+
+/// Alice and Bob, friends with a working direct chat.
+async fn friends(lookup: &MemoryLookup, board: &DeviceCodeBoard) -> (Device, Device, String) {
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(lookup, board).await;
+    bob.go_online(lookup, board).await;
+    let chat = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    alice.core.send_message(&chat, "hi").unwrap();
+    eventually("Bob gets Alice's message", || bob.core.messages(&chat, None, 10).unwrap_or_default().len() == 1).await;
+    // A link adds a friend request; only friends can call.
+    bob.core.approve_request(&alice.core.state().unwrap().profile.unwrap().identity_id).unwrap();
+    bob.core.send_message(&chat, "hello").unwrap();
+    eventually("Alice gets Bob's reply", || alice.core.messages(&chat, None, 10).unwrap_or_default().len() == 2).await;
+    (alice, bob, chat)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn call_answer_talk_and_hang_up() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+
+    let call = alice.net().start_call(&chat).await.unwrap();
+    assert!(call.outgoing);
+    assert_eq!(call.friend_name, "Bob");
+    assert_eq!(alice.state(), Some(CallState::Ringing));
+    eventually("Bob's device rings", || bob.state() == Some(CallState::Ringing)).await;
+    let ringing = bob.net().current_call().unwrap();
+    assert!(!ringing.outgoing);
+    assert_eq!((ringing.friend_name.as_str(), ringing.chat_id.as_str()), ("Alice", chat.as_str()));
+    assert!(alice.net().start_call(&chat).await.is_err(), "one call at a time");
+
+    bob.net().answer_call().await.unwrap();
+    assert_eq!(bob.state(), Some(CallState::Active));
+    eventually("Alice sees it answered", || alice.state() == Some(CallState::Active)).await;
+    assert!(alice.net().current_call().unwrap().answered_at.is_some());
+    eventually("the call shows direct", || {
+        alice.net().current_call().and_then(|c| c.direct) == Some(true) && bob.net().current_call().and_then(|c| c.direct) == Some(true)
+    })
+    .await;
+
+    // They hear each other.
+    eventually("Bob hears Alice", || bob.audio.loudness(1000) > 0.05).await;
+    eventually("Alice hears Bob", || alice.audio.loudness(1000) > 0.05).await;
+
+    // Call details add up on both sides.
+    eventually("Call details fill in", || {
+        bob.net().call_stats().is_some_and(|s| s.audio_received > 50 && s.audio_sent > 50)
+            && alice.net().call_stats().is_some_and(|s| s.audio_received > 50)
+    })
+    .await;
+    let stats = bob.net().call_stats().unwrap();
+    assert_eq!(stats.direct, Some(true));
+    assert!(stats.remote.as_deref().is_some_and(|r| r.starts_with("127.0.0.1:")), "{:?}", stats.remote);
+    assert!(stats.rtt_ms.is_some() && stats.mtu.is_some_and(|m| m >= 1200), "{stats:?}");
+    assert!(stats.loss_percent < 5.0, "localhost loses nothing much: {stats:?}");
+    assert!(stats.send_kbps > 10.0 && stats.receive_kbps > 10.0, "{stats:?}");
+    assert!(stats.codec.starts_with("Opus 32 kbps, 48 kHz mono, 20 ms"), "{}", stats.codec);
+    assert!(stats.microphone_db.is_some_and(|db| db > -60.0), "Bob's microphone hums: {stats:?}");
+    assert!(stats.speaker_db.is_some_and(|db| db > -60.0), "and he hears Alice: {stats:?}");
+
+    // Alice turns off her microphone: Bob hears silence.
+    alice.net().set_microphone(false);
+    assert!(!alice.net().current_call().unwrap().microphone);
+    eventually("Bob hears nothing from Alice", || bob.audio.loudness(500) < 0.002).await;
+    eventually("Alice's details show her microphone off", || {
+        alice.net().call_stats().is_some_and(|s| s.microphone_db.is_none())
+    })
+    .await;
+    alice.net().set_microphone(true);
+    eventually("Bob hears Alice again", || bob.audio.loudness(1000) > 0.05).await;
+
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    alice.net().hang_up();
+    eventually("the call ends for both", || alice.state().is_none() && bob.state().is_none()).await;
+
+    eventually("both chats show the call", || alice.calls(&chat).len() == 1 && bob.calls(&chat).len() == 1).await;
+    let (body, outcome, mine) = alice.calls(&chat).remove(0);
+    assert_eq!((outcome, mine), (CallOutcome::Answered, true));
+    assert!(body.starts_with("Call, 0:0"), "{body}");
+    assert_eq!(bob.calls(&chat)[0].1, CallOutcome::Answered);
+    assert!(!bob.calls(&chat)[0].2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_device_rings_and_the_first_to_answer_takes_it() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+
+    // Bob adds his laptop.
+    let mut laptop = Device::blank();
+    let listener = DeviceCodeListener::start(laptop.core.clone(), cfg(&lookup, &board)).await.unwrap();
+    lookup.set_endpoint_info(listener.addr());
+    bob.net().add_device(&listener.code).await.unwrap();
+    listener.finished().await;
+    listener.stop().await;
+    laptop.go_online(&lookup, &board).await;
+    eventually("the laptop joins the chat", || laptop.core.chats().unwrap().iter().any(|c| c.id == chat && c.ready)).await;
+    // Alice's side learns about the laptop when it's in the chat.
+    alice.core.send_message(&chat, "both of you?").unwrap();
+    eventually("the laptop gets Alice's message", || {
+        laptop.core.messages(&chat, None, 10).unwrap_or_default().iter().any(|m| m.body == "both of you?")
+    })
+    .await;
+
+    alice.net().start_call(&chat).await.unwrap();
+    eventually("both of Bob's devices ring", || bob.state() == Some(CallState::Ringing) && laptop.state() == Some(CallState::Ringing)).await;
+
+    laptop.net().answer_call().await.unwrap();
+    eventually("Alice is talking to the laptop", || alice.state() == Some(CallState::Active)).await;
+    eventually("Bob's other device stops ringing", || bob.state().is_none()).await;
+    assert!(bob.net().answer_call().await.is_err(), "nothing left to answer");
+    eventually("Alice hears the laptop", || alice.audio.loudness(1000) > 0.05).await;
+
+    // The laptop hangs up this time; the record still comes from Alice.
+    laptop.net().hang_up();
+    eventually("the call ends", || alice.state().is_none() && laptop.state().is_none()).await;
+    eventually("all three show the call", || {
+        [&alice, &bob, &laptop].iter().all(|d| d.calls(&chat).iter().any(|c| c.1 == CallOutcome::Answered))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn missed_declined_and_cancelled_calls() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+    let notes = Arc::new(Mutex::new(Vec::new()));
+    {
+        let notes = notes.clone();
+        bob.core.set_event_sink(move |e| {
+            if let selfchat_core::CoreEvent::Incoming { body, .. } = e {
+                notes.lock().unwrap().push(body);
+            }
+        });
+    }
+
+    // Nobody answers: it rings out (3 s in tests) and both see a missed call.
+    alice.net().start_call(&chat).await.unwrap();
+    eventually("Bob's device rings", || bob.state() == Some(CallState::Ringing)).await;
+    eventually("it rings out for Alice", || alice.state().is_none()).await;
+    eventually("Bob's stops ringing", || bob.state().is_none()).await;
+    eventually("both see it", || alice.calls(&chat).len() == 1 && bob.calls(&chat).len() == 1).await;
+    assert_eq!(alice.calls(&chat)[0].0, "Call, no answer");
+    assert_eq!(bob.calls(&chat)[0].0, "Missed call");
+    eventually("Bob is told he missed it", || notes.lock().unwrap().iter().any(|b| b == "Missed call")).await;
+
+    // Bob declines.
+    alice.net().start_call(&chat).await.unwrap();
+    eventually("Bob's device rings", || bob.state() == Some(CallState::Ringing)).await;
+    bob.net().decline_call();
+    assert!(bob.state().is_none());
+    eventually("Alice hears it was declined", || alice.state().is_none()).await;
+    eventually("both see it", || alice.calls(&chat).len() == 2 && bob.calls(&chat).len() == 2).await;
+    assert_eq!(alice.calls(&chat)[1].0, "Call declined");
+    assert_eq!(bob.calls(&chat)[1].0, "Declined call");
+
+    // Alice hangs up while it rings: a missed call for Bob.
+    alice.net().start_call(&chat).await.unwrap();
+    eventually("Bob's device rings", || bob.state() == Some(CallState::Ringing)).await;
+    alice.net().hang_up();
+    assert!(alice.state().is_none());
+    eventually("Bob's stops ringing", || bob.state().is_none()).await;
+    eventually("both see it", || alice.calls(&chat).len() == 3 && bob.calls(&chat).len() == 3).await;
+    assert_eq!(bob.calls(&chat)[2].1, CallOutcome::Missed);
+
+    // Bob is busy on another call: Carol's call can't ring him.
+    let mut carol = Device::new("Carol");
+    carol.go_online(&lookup, &board).await;
+    let carol_chat = carol.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    carol.core.send_message(&carol_chat, "hey Bob").unwrap();
+    eventually("Bob gets Carol's message", || bob.core.messages(&carol_chat, None, 10).unwrap_or_default().len() == 1).await;
+    alice.net().start_call(&chat).await.unwrap();
+    eventually("Bob's device rings", || bob.state() == Some(CallState::Ringing)).await;
+    let busy = carol.net().start_call(&carol_chat).await.unwrap_err().to_string();
+    assert!(busy.contains("Bob can't take a call"), "{busy}");
+    assert!(carol.net().current_call().is_none());
+    assert_eq!(bob.net().current_call().unwrap().friend_name, "Alice", "Alice's call keeps ringing");
+    alice.net().hang_up();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn calling_someone_offline_leaves_a_missed_call() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, mut bob, chat) = friends(&lookup, &board).await;
+    bob.net.take().unwrap().shutdown().await;
+
+    let err = alice.net().start_call(&chat).await.unwrap_err().to_string();
+    assert!(err.contains("Bob can't take a call"), "{err}");
+    assert!(alice.state().is_none());
+    assert_eq!(alice.calls(&chat)[0].1, CallOutcome::Missed);
+
+    bob.go_online(&lookup, &board).await;
+    eventually("Bob sees the missed call when he's back", || bob.calls(&chat).first().map(|c| c.0.as_str()) == Some("Missed call")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_friends_ring() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+
+    // Bob blocks Alice: her call can't ring him, and he can't call her.
+    bob.core.block(&alice.core.state().unwrap().profile.unwrap().identity_id).unwrap();
+    assert!(alice.net().start_call(&chat).await.is_err());
+    assert!(bob.state().is_none());
+    assert!(bob.net().start_call(&chat).await.is_err());
+}

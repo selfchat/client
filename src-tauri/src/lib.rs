@@ -1,6 +1,7 @@
 //! The Tauri 2 shell: typed commands over selfchat-core. React only renders;
 //! everything sensitive runs here, in Rust.
 
+mod audio;
 mod commands;
 mod files;
 mod hello;
@@ -158,6 +159,15 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             last_mailbox_backup,
             restore_from_mailbox,
             typing_in,
+            start_call,
+            answer_call,
+            decline_call,
+            hang_up,
+            set_microphone,
+            current_call,
+            call_devices,
+            set_call_device,
+            call_stats,
         ])
         .typ::<CoreEvent>()
 }
@@ -187,7 +197,10 @@ pub async fn ensure_network(app: &AppHandle) {
             return;
         }
         match Net::start(core, NetConfig::default()).await {
-            Ok(n) => *net = Some(n),
+            Ok(n) => {
+                n.set_audio_device(app.state::<Arc<audio::SystemAudio>>().inner().clone());
+                *net = Some(n);
+            }
             Err(e) => {
                 tracing::error!(error = %e, "couldn't start networking");
                 return;
@@ -313,12 +326,14 @@ pub fn run() {
                 data_dir.join(format!("{folder}-mailbox")),
                 KeyringSecrets::new("selfchat", format!("mailbox-{user}")),
             ));
-            let core = Arc::new(Core::open(data_dir.join(folder), Box::new(KeyringSecrets::new("selfchat", user)))?);
+            let core = Arc::new(Core::open(data_dir.join(&folder), Box::new(KeyringSecrets::new("selfchat", user)))?);
             let handle = app.handle().clone();
             core.set_event_sink(move |event| {
                 let _ = handle.emit("core", event);
             });
             app.manage(core);
+            // The microphone and speaker you picked for calls, on this computer.
+            app.manage(Arc::new(audio::SystemAudio::new(data_dir.join(format!("{folder}-call-devices.json")))));
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { ensure_network(&handle).await });
             power::watch(app.handle());

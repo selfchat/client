@@ -1,0 +1,364 @@
+//! The computer's microphone and speakers, for calls.
+//!
+//! The microphone and speaker you picked (or the system's own), at whatever
+//! rate and channels they like; `selfchat_core::audio` turns that into the
+//! 48 kHz mono a call uses. The streams live on their own thread, because
+//! on some systems they can't move between threads. Picking another device
+//! during a call, or a device going away, rebuilds them on that thread
+//! without the call noticing. Dropping the guard stops them.
+//!
+//! What you picked is kept in a small file next to the app's data: it's
+//! about this computer's devices, so it isn't synced anywhere.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample, Stream};
+use selfchat_core::audio::{AudioDevice, AudioPorts, MicChunker, Speaker, SpeakerFeed};
+use serde::{Deserialize, Serialize};
+
+/// How long to wait for the devices to start.
+const OPEN_WITHIN: Duration = Duration::from_secs(5);
+/// After a device fails, wait this long before trying again.
+const RETRY_AFTER: Duration = Duration::from_millis(500);
+
+/// A microphone or speaker the call can use.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CallDevice {
+    /// Stable for as long as the device is connected.
+    pub id: String,
+    pub name: String,
+}
+
+/// The microphones and speakers there are, and which ones calls use.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CallDevices {
+    pub microphones: Vec<CallDevice>,
+    pub speakers: Vec<CallDevice>,
+    /// The microphone you picked; `None` follows the system's.
+    pub microphone: Option<String>,
+    /// The speaker you picked; `None` follows the system's.
+    pub speaker: Option<String>,
+    /// The system's own microphone and speaker right now, by name.
+    pub system_microphone: Option<String>,
+    pub system_speaker: Option<String>,
+}
+
+/// Microphone or speaker.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CallDeviceKind {
+    Microphone,
+    Speaker,
+}
+
+/// What you picked, as saved.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+struct Choice {
+    microphone: Option<String>,
+    speaker: Option<String>,
+}
+
+/// Tells the audio thread to rebuild its streams, or to stop.
+enum Control {
+    Rebuild,
+    Stop,
+}
+
+/// Stops the audio thread when the call's audio is dropped.
+struct Guard(Sender<Control>);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = self.0.send(Control::Stop);
+    }
+}
+
+/// The microphone and speaker calls use: the ones you picked, or the system's.
+pub struct SystemAudio {
+    path: PathBuf,
+    choice: Arc<Mutex<Choice>>,
+    /// The call's audio thread, while there is one.
+    live: Mutex<Option<Sender<Control>>>,
+}
+
+impl SystemAudio {
+    /// Reads what you picked from `path`, if anything.
+    pub fn new(path: PathBuf) -> Self {
+        let choice = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Self { path, choice: Arc::new(Mutex::new(choice)), live: Mutex::new(None) }
+    }
+
+    fn choice(&self) -> Choice {
+        self.choice.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// The devices there are, and which ones calls use. Takes a moment.
+    pub fn devices(&self) -> CallDevices {
+        let choice = self.choice();
+        let host = cpal::default_host();
+        let list = |devices: Option<Vec<cpal::Device>>| -> Vec<CallDevice> {
+            let mut out: Vec<CallDevice> = devices
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|d| Some(CallDevice { id: d.id().ok()?.to_string(), name: device_name(d)? }))
+                .collect();
+            out.dedup_by(|a, b| a.id == b.id);
+            out
+        };
+        CallDevices {
+            microphones: list(host.input_devices().ok().map(Iterator::collect)),
+            speakers: list(host.output_devices().ok().map(Iterator::collect)),
+            microphone: choice.microphone,
+            speaker: choice.speaker,
+            system_microphone: host.default_input_device().as_ref().and_then(device_name),
+            system_speaker: host.default_output_device().as_ref().and_then(device_name),
+        }
+    }
+
+    /// Picks the microphone or speaker calls use (`None` for the system's),
+    /// saves it, and switches a call that's on to it straight away.
+    pub fn choose(&self, kind: CallDeviceKind, id: Option<String>) -> Result<(), String> {
+        let saved = {
+            let mut choice = self.choice.lock().unwrap_or_else(|p| p.into_inner());
+            match kind {
+                CallDeviceKind::Microphone => choice.microphone = id,
+                CallDeviceKind::Speaker => choice.speaker = id,
+            }
+            choice.clone()
+        };
+        if let Ok(json) = serde_json::to_vec_pretty(&saved) {
+            if let Err(e) = std::fs::write(&self.path, json) {
+                tracing::warn!(error = %e, "couldn't save the call's devices");
+            }
+        }
+        if let Some(live) = self.live.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            let _ = live.send(Control::Rebuild);
+        }
+        Ok(())
+    }
+}
+
+impl AudioDevice for SystemAudio {
+    fn open(&self) -> Result<AudioPorts, String> {
+        let (tx, mic) = tokio::sync::mpsc::channel(32);
+        let speaker = Arc::new(Speaker::default());
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (control_tx, control_rx) = mpsc::channel::<Control>();
+        let out = speaker.clone();
+        let choice = self.choice.clone();
+        let rebuild = control_tx.clone();
+        std::thread::Builder::new()
+            .name("call-audio".into())
+            .spawn(move || run(tx, out, choice, rebuild, control_rx, ready_tx))
+            .map_err(|_| "Couldn't start the call's audio.".to_string())?;
+        ready_rx.recv_timeout(OPEN_WITHIN).map_err(|_| "The microphone or speakers didn't start.".to_string())??;
+        *self.live.lock().unwrap_or_else(|p| p.into_inner()) = Some(control_tx.clone());
+        Ok(AudioPorts { mic, speaker, guard: Box::new(Guard(control_tx)) })
+    }
+}
+
+/// The audio thread: keeps streams on the chosen devices until told to stop.
+fn run(
+    mic: tokio::sync::mpsc::Sender<Vec<f32>>,
+    speaker: Arc<Speaker>,
+    choice: Arc<Mutex<Choice>>,
+    rebuild: Sender<Control>,
+    control: Receiver<Control>,
+    ready: Sender<Result<(), String>>,
+) {
+    let mut first = true;
+    loop {
+        let picked = choice.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let streams = start(&picked, mic.clone(), speaker.clone(), rebuild.clone())
+            // The device you picked is gone or won't start: use the system's.
+            .or_else(|e| if picked == Choice::default() { Err(e) } else { start(&Choice::default(), mic.clone(), speaker.clone(), rebuild.clone()) });
+        if first {
+            first = false;
+            let ok = streams.as_ref().map(|_| ()).map_err(Clone::clone);
+            let failed = ok.is_err();
+            let _ = ready.send(ok);
+            if failed {
+                return;
+            }
+        } else if let Err(e) = &streams {
+            tracing::warn!(error = %e, "couldn't switch the call's audio");
+        }
+        // Wait for the next change. A burst of rebuilds (say a device
+        // erroring over and over) collapses into one.
+        let next = control.recv();
+        drop(streams);
+        match next {
+            Ok(Control::Rebuild) => {
+                std::thread::sleep(RETRY_AFTER);
+                if control.try_iter().any(|c| matches!(c, Control::Stop)) {
+                    return;
+                }
+            }
+            Ok(Control::Stop) | Err(_) => return,
+        }
+    }
+}
+
+fn device_name(d: &cpal::Device) -> Option<String> {
+    d.description().ok().map(|d| d.name().to_owned()).filter(|n| !n.is_empty())
+}
+
+/// The device with this id, if it's still there.
+fn find(devices: Result<impl Iterator<Item = cpal::Device>, cpal::Error>, id: &str) -> Option<cpal::Device> {
+    devices.ok()?.find(|d| d.id().ok().is_some_and(|i| i.to_string() == id))
+}
+
+fn start(
+    choice: &Choice,
+    mic: tokio::sync::mpsc::Sender<Vec<f32>>,
+    speaker: Arc<Speaker>,
+    rebuild: Sender<Control>,
+) -> Result<(Stream, Stream), String> {
+    let host = cpal::default_host();
+    let input = match &choice.microphone {
+        Some(id) => find(host.input_devices(), id),
+        None => None,
+    }
+    .or_else(|| host.default_input_device())
+    .ok_or("No microphone was found.")?;
+    let output = match &choice.speaker {
+        Some(id) => find(host.output_devices(), id),
+        None => None,
+    }
+    .or_else(|| host.default_output_device())
+    .ok_or("No speakers or headphones were found.")?;
+    let in_cfg = input.default_input_config().map_err(|_| "The microphone can't be used. Check selfchat may use it.")?;
+    let out_cfg = output.default_output_config().map_err(|_| "The speakers can't be used.")?;
+
+    let on_error = |what: &'static str, rebuild: Sender<Control>| {
+        move |e: cpal::Error| {
+            // Unplugged, or taken by something else: start again, on the
+            // system's device if this one's gone.
+            tracing::warn!(error = %e, "{what} error");
+            let _ = rebuild.send(Control::Rebuild);
+        }
+    };
+    let input_stream = match in_cfg.sample_format() {
+        SampleFormat::F32 => input_stream::<f32>(&input, in_cfg.config(), mic, on_error("microphone", rebuild.clone())),
+        SampleFormat::I16 => input_stream::<i16>(&input, in_cfg.config(), mic, on_error("microphone", rebuild.clone())),
+        SampleFormat::U16 => input_stream::<u16>(&input, in_cfg.config(), mic, on_error("microphone", rebuild.clone())),
+        SampleFormat::I32 => input_stream::<i32>(&input, in_cfg.config(), mic, on_error("microphone", rebuild.clone())),
+        _ => Err("The microphone uses an audio format selfchat doesn't support.".into()),
+    }?;
+    let output_stream = match out_cfg.sample_format() {
+        SampleFormat::F32 => output_stream::<f32>(&output, out_cfg.config(), speaker, on_error("speaker", rebuild.clone())),
+        SampleFormat::I16 => output_stream::<i16>(&output, out_cfg.config(), speaker, on_error("speaker", rebuild.clone())),
+        SampleFormat::U16 => output_stream::<u16>(&output, out_cfg.config(), speaker, on_error("speaker", rebuild.clone())),
+        SampleFormat::I32 => output_stream::<i32>(&output, out_cfg.config(), speaker, on_error("speaker", rebuild)),
+        _ => Err("The speakers use an audio format selfchat doesn't support.".into()),
+    }?;
+    input_stream.play().map_err(|_| "The microphone can't be used. Check selfchat may use it.")?;
+    output_stream.play().map_err(|_| "The speakers can't be used.")?;
+    Ok((input_stream, output_stream))
+}
+
+fn input_stream<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    mic: tokio::sync::mpsc::Sender<Vec<f32>>,
+    on_error: impl FnMut(cpal::Error) + Send + 'static,
+) -> Result<Stream, String>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let mut chunker = MicChunker::new(config.sample_rate, config.channels);
+    let mut samples = Vec::new();
+    device
+        .build_input_stream(
+            config,
+            move |data: &[T], _: &cpal::InputCallbackInfo| {
+                samples.clear();
+                samples.extend(data.iter().map(|s| s.to_sample::<f32>()));
+                // Never wait in the audio callback: drop a frame instead.
+                chunker.push(&samples, |frame| {
+                    let _ = mic.try_send(frame);
+                });
+            },
+            on_error,
+            None,
+        )
+        .map_err(|_| "The microphone can't be used. Check selfchat may use it.".into())
+}
+
+fn output_stream<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    speaker: Arc<Speaker>,
+    on_error: impl FnMut(cpal::Error) + Send + 'static,
+) -> Result<Stream, String>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let mut feed = SpeakerFeed::new(config.sample_rate, config.channels);
+    let mut samples = Vec::new();
+    device
+        .build_output_stream(
+            config,
+            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                samples.resize(data.len(), 0.0);
+                feed.fill(&speaker, &mut samples);
+                for (d, s) in data.iter_mut().zip(&samples) {
+                    *d = T::from_sample(*s);
+                }
+            },
+            on_error,
+            None,
+        )
+        .map_err(|_| "The speakers can't be used.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_are_saved_and_read_back() {
+        let dir = tempfile_dir();
+        let path = dir.join("call-devices.json");
+        let audio = SystemAudio::new(path.clone());
+        assert_eq!(audio.choice(), Choice::default(), "nothing picked yet: the system's");
+        audio.choose(CallDeviceKind::Microphone, Some("mic-1".into())).unwrap();
+        audio.choose(CallDeviceKind::Speaker, Some("spk-2".into())).unwrap();
+        let again = SystemAudio::new(path.clone());
+        assert_eq!(again.choice(), Choice { microphone: Some("mic-1".into()), speaker: Some("spk-2".into()) });
+        again.choose(CallDeviceKind::Microphone, None).unwrap();
+        assert_eq!(SystemAudio::new(path).choice().microphone, None, "back to the system's");
+    }
+
+    #[test]
+    fn a_damaged_file_means_the_systems_devices() {
+        let dir = tempfile_dir();
+        let path = dir.join("call-devices.json");
+        std::fs::write(&path, b"not json").unwrap();
+        assert_eq!(SystemAudio::new(path).choice(), Choice::default());
+    }
+
+    /// Lists the real devices; nothing is recorded or played.
+    #[test]
+    #[ignore = "uses this computer's audio devices"]
+    fn lists_this_computers_devices() {
+        let d = SystemAudio::new(tempfile_dir().join("call-devices.json")).devices();
+        println!("{d:#?}");
+        assert!(!d.speakers.is_empty(), "a computer with speakers lists them");
+        assert!(d.speakers.iter().all(|s| !s.id.is_empty() && !s.name.is_empty()));
+    }
+
+    fn tempfile_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("selfchat-audio-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+}

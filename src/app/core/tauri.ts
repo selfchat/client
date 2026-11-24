@@ -230,6 +230,23 @@ export const tauriApi: CoreApi = {
     await un(commands.setTyping(chatId, typing));
   },
   typingIn: (chatId) => un(commands.typingIn(chatId)),
+  startCall: (chatId) => un(commands.startCall(chatId)),
+  answerCall: async () => {
+    await un(commands.answerCall());
+  },
+  declineCall: async () => {
+    await un(commands.declineCall());
+  },
+  hangUp: async () => {
+    await un(commands.hangUp());
+  },
+  setMicrophone: async (on) => {
+    await un(commands.setMicrophone(on));
+  },
+  currentCall: () => commands.currentCall(),
+  callDevices: () => un(commands.callDevices()),
+  setCallDevice: (kind, id) => un(commands.setCallDevice(kind, id)),
+  callStats: () => commands.callStats(),
 
   onEvent(cb) {
     const unlisten = listen<CoreEvent>("core", (e) => cb(e.payload));

@@ -260,6 +260,7 @@ function seed() {
       reactions: [],
       pinned: false,
       deleted: false,
+      call: null,
       sentAt: t + i * 1000 * 60 * 3,
       status: "read",
     }),
@@ -283,6 +284,7 @@ function demoMessage(chatId: string, authorId: string, body: string, sentAt: num
     reactions: [],
     pinned: false,
     deleted: false,
+    call: null,
     sentAt,
     status: "read",
     ...extra,
@@ -573,6 +575,7 @@ export const mockApi: CoreApi = {
       reactions: [],
       pinned: false,
       deleted: false,
+      call: null,
     };
     db.messages.push(msg);
     persist();
@@ -968,6 +971,19 @@ export const mockApi: CoreApi = {
     return delay(db.profile!);
   },
   typingIn: async () => [],
+  async startCall() {
+    throw new CoreError("Calls need the desktop app.");
+  },
+  answerCall: async () => {},
+  declineCall: async () => {},
+  hangUp: async () => {},
+  setMicrophone: async () => {},
+  currentCall: async () => null,
+  callDevices: async () => ({ microphones: [], speakers: [], microphone: null, speaker: null, systemMicrophone: null, systemSpeaker: null }),
+  callStats: async () => null,
+  async setCallDevice() {
+    throw new CoreError("Calls need the desktop app.");
+  },
   async setMailbox(on) {
     db.settings = { ...db.settings, builtinMailbox: on };
     persist();
