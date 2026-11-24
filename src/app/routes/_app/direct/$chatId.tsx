@@ -765,7 +765,9 @@ function MessageList({
               onForward={() => onForward(m)}
               onJump={onJump}
               onPin={onPin && ((on) => onPin(m.id, on))}
-              fresh={!initial.has(m.id) && (!m.mine || m.id.startsWith("local-"))}
+              // Yours fade in from the moment you send; the real message
+              // keeps the row (and its animation) of the one on its way.
+              fresh={!initial.has(m.id) && (!m.mine || messageKey(m.id).startsWith("local-"))}
               moderator={moderator}
               quiet={quiet}
             />
