@@ -483,7 +483,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
           tools={(insert) => (
             <>
-              {gifs && !chat.request && <GifButton onPick={sendGif} />}
+              {gifs.shown && !chat.request && <GifButton onPick={sendGif} ready={gifs.ready} />}
               <EmojiButton onPick={insert} />
             </>
           )}
