@@ -87,6 +87,12 @@ build from PowerShell or cmd, or from Git Bash with
 Dev builds keep their own account (`device-dev` in the OS key store, data in
 `<app data>/dev`), so they never touch a real one.
 
+**Links to the guides.** Settings pages and some dialogs link to the guides
+in selfchat/website. Set `VITE_SELFCHAT_DOCS_URL` (like
+`https://example.com/docs`) when building a release; without it the links
+are hidden. `pnpm dev:browser` links to the website's own dev server at
+`http://localhost:3000/docs`.
+
 ## Release
 
 ```sh

@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Ban, Download, Lock, Printer, ShieldAlert } from "lucide-react";
 import { Button, Dialog, Input, cn, slide } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
+import { DocsLink } from "./docs-link";
 
 export function WordsGrid({ words, className }: { words: string[]; className?: string }) {
   return (
@@ -231,6 +232,9 @@ export function ReplaceWordsDialog({ open, onClose }: { open: boolean; onClose: 
                 <li>Your old words stop working: friends' apps and your mailboxes refuse them from then on.</li>
                 <li>Friends who keep a piece of your words get new pieces.</li>
               </ul>
+              <DocsLink path="privacy-and-safety/recovery-words#if-someone-saw-your-words" className="mt-3">
+                What replacing your words does
+              </DocsLink>
               {error && (
                 <p role="alert" className="mt-3 text-[13px] text-danger">
                   {error}
