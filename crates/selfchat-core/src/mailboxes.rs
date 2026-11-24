@@ -96,6 +96,22 @@ impl Core {
         Ok(out)
     }
 
+    /// Friends' mailboxes that hold mail for you: (mailbox, your inbox key
+    /// there, the friend's name). For searching GIFs through one.
+    pub fn friend_mailboxes(&self) -> Result<Vec<(String, String, String)>> {
+        self.with(|s| {
+            let mut out: Vec<(String, String, String)> = Vec::new();
+            for o in s.store.offers()? {
+                if o.outgoing || o.state != "accepted" || out.iter().any(|(m, ..)| *m == o.mailbox) {
+                    continue;
+                }
+                let name = s.store.contact(&o.identity)?.map(|c| c.name).unwrap_or_else(|| "a friend".into());
+                out.push((o.mailbox.clone(), Self::inbox_key(s, &o.mailbox).encode(), name));
+            }
+            Ok(out)
+        })
+    }
+
     /// Where to collect your mail: each mailbox with your key for it.
     pub fn inboxes_to_collect(&self) -> Result<Vec<(String, String)>> {
         self.with(|s| {
