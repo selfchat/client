@@ -4,6 +4,7 @@
  * nothing here is encrypted: it is for designing screens, not for chatting.
  */
 import type {
+  CallInfo,
   CoreEvent,
   MailboxOfferInfo,
   AppState,
@@ -1118,7 +1119,9 @@ export const mockApi: CoreApi = {
     // Joining a sample voice room: you're in at once, there's no one to ring.
     const room = voiceRoomLabel(chatId);
     if (room) {
-      mockCall = {
+      const call: CallInfo = {
+        group: false,
+        people: [],
         id: rid(),
         chatId,
         friendId: chatId,
@@ -1133,9 +1136,10 @@ export const mockApi: CoreApi = {
         problem: null,
         quality: "good",
       };
+      mockCall = call;
       mockCallSent = 0;
       emitMock({ kind: "call" });
-      return mockCall;
+      return call;
     }
     const chat = db.chats.find((c) => c.id === chatId);
     if (chat?.group) return startMockGroupCall(chat.id);

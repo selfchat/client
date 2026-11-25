@@ -172,6 +172,7 @@ function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps)
       title: `#${room.name}`,
       members: community.members.filter((m) => m.id !== ME).map((m) => memberContact(m)),
       lastMessage: null,
+      groupCall: null,
       unread: 0,
       readUpTo: 0,
       ready: true,

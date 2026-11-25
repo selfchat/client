@@ -41,7 +41,7 @@ import { ChatAvatar } from "../direct";
 import { useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
-import { CallRow, JoinCall, startCall } from "../../../components/call";
+import { JoinCall, startCall } from "../../../components/call";
 import { MessageList, jumpTo } from "../../../components/message-list";
 
 /** How messages reach the others in a chat, for its header. */
