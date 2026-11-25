@@ -3,13 +3,13 @@ import { LayoutGrid, MessageCircle, Search } from "lucide-react";
 import { Kbd, LivePill, LogoMark, CommunityTab } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall, useChats } from "../core/queries";
-import { findRoom, firstTextRoom, hasUnread, useCommunities } from "../core/communities";
+import { findChannel, firstTextChannel, hasUnread, useCommunities } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WindowControls } from "./window-frame";
 import { UpdatePill } from "./update-pill";
 import { LiveCallPill } from "./call";
 
-/** The two places: Direct messages, and Communities (each community is in the column beside its rooms). */
+/** The two places: Direct messages, and Communities (each community is in the column beside its channels). */
 export function Titlebar() {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -24,19 +24,19 @@ export function Titlebar() {
   };
   const communities = useCommunities((s) => s.communities);
   const lastCommunity = useCommunities((s) => s.lastCommunity);
-  const lastRoom = useCommunities((s) => s.lastRoom);
+  const lastChannel = useCommunities((s) => s.lastChannel);
   const communityUnread = communities.some(hasUnread);
-  // Back to the community and room you had open, or the first one.
+  // Back to the community and channel you had open, or the first one.
   const openCommunities = () => {
     const c = communities.find((x) => x.id === lastCommunity) ?? communities[0];
-    const room = c && (lastRoom[c.id] ?? firstTextRoom(c));
-    void (c && room
-      ? navigate({ to: "/communities/$communityId/$roomId", params: { communityId: c.id, roomId: room } })
+    const channel = c && (lastChannel[c.id] ?? firstTextChannel(c));
+    void (c && channel
+      ? navigate({ to: "/communities/$communityId/$channelId", params: { communityId: c.id, channelId: channel } })
       : navigate({ to: "/communities" }));
   };
-  // In a voice room: a pill from anywhere to get back to it.
+  // In a voice channel: a pill from anywhere to get back to it.
   const call = useCall().data;
-  const live = call ? findRoom(call.chatId) : null;
+  const live = call ? findChannel(call.chatId) : null;
   const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
 
   return (
@@ -64,10 +64,10 @@ export function Titlebar() {
       <div data-tauri-drag-region className="flex-1 self-stretch" />
 
       <LiveCallPill />
-      {live && !(path.startsWith("/communities") && path.endsWith(live.room.id)) && (
+      {live && !(path.startsWith("/communities") && path.endsWith(live.channel.id)) && (
         <LivePill
-          label={`${live.room.name} · ${live.community.name}`}
-          onClick={() => void navigate({ to: "/communities/$communityId/$roomId", params: { communityId: live.community.id, roomId: live.room.id } })}
+          label={`${live.channel.name} · ${live.community.name}`}
+          onClick={() => void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: live.community.id, channelId: live.channel.id } })}
         />
       )}
       <UpdatePill />

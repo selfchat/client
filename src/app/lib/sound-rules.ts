@@ -25,7 +25,7 @@ export const SOUND_KINDS = {
   dropped: "calls",
   reconnected: "calls",
   missedCall: "calls",
-  // Group calls and voice rooms
+  // Group calls and voice channels
   youJoin: "calls",
   youLeave: "calls",
   join: "calls",

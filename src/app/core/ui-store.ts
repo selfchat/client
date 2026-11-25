@@ -20,11 +20,11 @@ interface UiState {
   open: (d: Exclude<DialogName, null>, chatId?: string) => void;
   close: () => void;
   toggleInspector: () => void;
-  /** In a community: the members panel beside the room, and the rooms slide-over in a narrow window. */
+  /** In a community: the members panel beside the channel, and the channels slide-over in a narrow window. */
   membersOpen: boolean;
   toggleMembers: () => void;
-  roomsOpen: boolean;
-  setRoomsOpen: (on: boolean) => void;
+  channelsOpen: boolean;
+  setChannelsOpen: (on: boolean) => void;
   /** The profile card that's open: whose, and what was clicked to open it. */
   profile: { identity: string; anchor: DOMRect; at: number } | null;
   openProfile: (identity: string, anchor: DOMRect) => void;
@@ -48,8 +48,8 @@ export const useUi = create<UiState>((set) => ({
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
   membersOpen: true,
   toggleMembers: () => set((s) => ({ membersOpen: !s.membersOpen })),
-  roomsOpen: false,
-  setRoomsOpen: (roomsOpen) => set({ roomsOpen }),
+  channelsOpen: false,
+  setChannelsOpen: (channelsOpen) => set({ channelsOpen }),
   profile: null,
   openProfile: (identity, anchor) => set({ profile: { identity, anchor, at: Date.now() } }),
   closeProfile: () => set({ profile: null }),

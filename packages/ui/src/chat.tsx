@@ -37,7 +37,7 @@ export function CommunityTab({
   );
 }
 
-/** A room or DM in the left pane. Rooms get a type icon instead of #. */
+/** A channel or DM in the left pane. Channels get a type icon instead of #. */
 export function RoomRow({
   title,
   subtitle,
@@ -60,11 +60,11 @@ export function RoomRow({
   leading?: ReactNode;
   icon?: ReactNode;
   active?: boolean;
-  /** A count badge: unread messages, or mentions in a community room. */
+  /** A count badge: unread messages, or mentions in a community channel. */
   unread?: number;
-  /** Bold title without a count (a community room with something new in it). */
+  /** Bold title without a count (a community channel with something new in it). */
   bold?: boolean;
-  /** A quieter title (a muted room). */
+  /** A quieter title (a muted channel). */
   faint?: boolean;
   trailing?: ReactNode;
   /** A button of its own beside the row (a row is itself a button, so it can't hold one), like Join. */

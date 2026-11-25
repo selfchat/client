@@ -1,5 +1,5 @@
 /**
- * Communities in the app: your communities, their rooms, categories, roles
+ * Communities in the app: your communities, their channels, categories, roles
  * and members. Until communities run on a community server, the browser
  * preview fills this from sample data (`mock-communities.ts`) and the
  * desktop app starts with none.
@@ -17,8 +17,8 @@ export interface Role {
   color: RoleColor | null;
   /** The person who made the community. */
   owner?: boolean;
-  /** Can add, move and rename rooms and categories. */
-  manageRooms: boolean;
+  /** Can add, move and rename channels and categories. */
+  manageChannels: boolean;
   /** Listed in its own group in the members panel. */
   listed: boolean;
 }
@@ -35,7 +35,7 @@ export interface Member {
   about?: string;
 }
 
-export interface Room {
+export interface Channel {
   id: string;
   name: string;
   kind: "text" | "voice";
@@ -45,14 +45,14 @@ export interface Room {
   /** Of those, how many mention you. */
   mentions: number;
   muted: boolean;
-  /** Voice rooms: who is in it (not counting you). */
+  /** Voice channels: who is in it (not counting you). */
   voice: string[];
 }
 
 export interface Category {
   id: string;
   name: string;
-  rooms: string[];
+  channels: string[];
   folded: boolean;
 }
 
@@ -67,8 +67,8 @@ export interface Community {
   members: Member[];
   /** Your own entry in `members`. */
   me: string;
-  rooms: Record<string, Room>;
-  /** Rooms outside any category, in order. */
+  channels: Record<string, Channel>;
+  /** Channels outside any category, in order. */
   loose: string[];
   categories: Category[];
 }
@@ -78,67 +78,67 @@ export const ME = "me";
 
 interface CommunitiesState {
   communities: Community[];
-  /** The room you had open in each community, to come back to. */
-  lastRoom: Record<string, string>;
+  /** The channel you had open in each community, to come back to. */
+  lastChannel: Record<string, string>;
   lastCommunity: string | null;
   /** People you sent a friend request to from a community. */
   requested: string[];
   setOrder: (ids: string[]) => void;
   update: (id: string, fn: (c: Community) => Community) => void;
-  open: (communityId: string, roomId: string | null) => void;
+  open: (communityId: string, channelId: string | null) => void;
   readCommunity: (id: string) => void;
-  readRoom: (communityId: string, roomId: string) => void;
+  readChannel: (communityId: string, channelId: string) => void;
   setMuted: (id: string, on: boolean) => void;
-  setRoomMuted: (communityId: string, roomId: string, on: boolean) => void;
+  setChannelMuted: (communityId: string, channelId: string, on: boolean) => void;
   leave: (id: string) => void;
   fold: (communityId: string, categoryId: string) => void;
-  setLoose: (communityId: string, rooms: string[]) => void;
-  setCategoryRooms: (communityId: string, categoryId: string, rooms: string[]) => void;
+  setLoose: (communityId: string, channels: string[]) => void;
+  setCategoryChannels: (communityId: string, categoryId: string, channels: string[]) => void;
   setCategories: (communityId: string, ids: string[]) => void;
-  addRoom: (communityId: string, room: { name: string; kind: "text" | "voice"; categoryId: string | null }) => string;
+  addChannel: (communityId: string, channel: { name: string; kind: "text" | "voice"; categoryId: string | null }) => string;
   request: (identity: string) => void;
 }
 
 export const useCommunities = create<CommunitiesState>((set, get) => ({
   communities: api.kind === "preview" ? sampleCommunities() : [],
-  lastRoom: {},
+  lastChannel: {},
   lastCommunity: null,
   requested: [],
   setOrder: (ids) =>
     set((s) => ({ communities: ids.map((id) => s.communities.find((c) => c.id === id)!).filter(Boolean) })),
   update: (id, fn) => set((s) => ({ communities: s.communities.map((c) => (c.id === id ? fn(c) : c)) })),
-  open: (communityId, roomId) => {
-    set((s) => ({ lastCommunity: communityId, lastRoom: roomId ? { ...s.lastRoom, [communityId]: roomId } : s.lastRoom }));
-    if (roomId) get().readRoom(communityId, roomId);
+  open: (communityId, channelId) => {
+    set((s) => ({ lastCommunity: communityId, lastChannel: channelId ? { ...s.lastChannel, [communityId]: channelId } : s.lastChannel }));
+    if (channelId) get().readChannel(communityId, channelId);
   },
   readCommunity: (id) =>
     get().update(id, (c) => ({
       ...c,
-      rooms: Object.fromEntries(Object.entries(c.rooms).map(([k, r]) => [k, { ...r, unread: 0, mentions: 0 }])),
+      channels: Object.fromEntries(Object.entries(c.channels).map(([k, r]) => [k, { ...r, unread: 0, mentions: 0 }])),
     })),
-  readRoom: (communityId, roomId) =>
-    get().update(communityId, (c) => ({ ...c, rooms: { ...c.rooms, [roomId]: { ...c.rooms[roomId]!, unread: 0, mentions: 0 } } })),
+  readChannel: (communityId, channelId) =>
+    get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, unread: 0, mentions: 0 } } })),
   setMuted: (id, on) => get().update(id, (c) => ({ ...c, muted: on })),
-  setRoomMuted: (communityId, roomId, on) =>
-    get().update(communityId, (c) => ({ ...c, rooms: { ...c.rooms, [roomId]: { ...c.rooms[roomId]!, muted: on } } })),
+  setChannelMuted: (communityId, channelId, on) =>
+    get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, muted: on } } })),
   leave: (id) => set((s) => ({ communities: s.communities.filter((c) => c.id !== id) })),
   fold: (communityId, categoryId) =>
     get().update(communityId, (c) => ({
       ...c,
       categories: c.categories.map((k) => (k.id === categoryId ? { ...k, folded: !k.folded } : k)),
     })),
-  setLoose: (communityId, rooms) => get().update(communityId, (c) => ({ ...c, loose: rooms })),
-  setCategoryRooms: (communityId, categoryId, rooms) =>
-    get().update(communityId, (c) => ({ ...c, categories: c.categories.map((k) => (k.id === categoryId ? { ...k, rooms } : k)) })),
+  setLoose: (communityId, channels) => get().update(communityId, (c) => ({ ...c, loose: channels })),
+  setCategoryChannels: (communityId, categoryId, channels) =>
+    get().update(communityId, (c) => ({ ...c, categories: c.categories.map((k) => (k.id === categoryId ? { ...k, channels } : k)) })),
   setCategories: (communityId, ids) =>
     get().update(communityId, (c) => ({ ...c, categories: ids.map((id) => c.categories.find((k) => k.id === id)!).filter(Boolean) })),
-  addRoom: (communityId, { name, kind, categoryId }) => {
-    const id = `${communityId}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "room"}-${Date.now().toString(36)}`;
+  addChannel: (communityId, { name, kind, categoryId }) => {
+    const id = `${communityId}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "channel"}-${Date.now().toString(36)}`;
     get().update(communityId, (c) => ({
       ...c,
-      rooms: { ...c.rooms, [id]: { id, name, kind, unread: 0, mentions: 0, muted: false, voice: [] } },
+      channels: { ...c.channels, [id]: { id, name, kind, unread: 0, mentions: 0, muted: false, voice: [] } },
       loose: categoryId ? c.loose : [...c.loose, id],
-      categories: c.categories.map((k) => (k.id === categoryId ? { ...k, rooms: [...k.rooms, id] } : k)),
+      categories: c.categories.map((k) => (k.id === categoryId ? { ...k, channels: [...k.channels, id] } : k)),
     }));
     return id;
   },
@@ -150,29 +150,29 @@ export function roleOf(c: Community, member: Member): Role | null {
   return c.roles.find((r) => r.id === member.role) ?? null;
 }
 
-/** Whether you may add and move rooms here. */
-export function canManageRooms(c: Community): boolean {
+/** Whether you may add and move channels here. */
+export function canManageChannels(c: Community): boolean {
   const me = c.members.find((m) => m.id === c.me);
-  return !!me && !!roleOf(c, me)?.manageRooms;
+  return !!me && !!roleOf(c, me)?.manageChannels;
 }
 
-/** Rooms to show for a community in order: outside categories, then each category's. */
-export function allRooms(c: Community): Room[] {
-  return [...c.loose, ...c.categories.flatMap((k) => k.rooms)].map((id) => c.rooms[id]!).filter(Boolean);
+/** Channels to show for a community in order: outside categories, then each category's. */
+export function allChannels(c: Community): Channel[] {
+  return [...c.loose, ...c.categories.flatMap((k) => k.channels)].map((id) => c.channels[id]!).filter(Boolean);
 }
 
-/** The text room to open first in a community. */
-export function firstTextRoom(c: Community): string | null {
-  return allRooms(c).find((r) => r.kind === "text")?.id ?? allRooms(c)[0]?.id ?? null;
+/** The text channel to open first in a community. */
+export function firstTextChannel(c: Community): string | null {
+  return allChannels(c).find((r) => r.kind === "text")?.id ?? allChannels(c)[0]?.id ?? null;
 }
 
-/** Whether anything in the community is unread (not counting muted rooms). */
+/** Whether anything in the community is unread (not counting muted channels). */
 export function hasUnread(c: Community): boolean {
-  return !c.muted && allRooms(c).some((r) => !r.muted && r.unread > 0);
+  return !c.muted && allChannels(c).some((r) => !r.muted && r.unread > 0);
 }
 
 export function mentionCount(c: Community): number {
-  return c.muted ? 0 : allRooms(c).reduce((n, r) => n + (r.muted ? 0 : r.mentions), 0);
+  return c.muted ? 0 : allChannels(c).reduce((n, r) => n + (r.muted ? 0 : r.mentions), 0);
 }
 
 /** A person from any of your communities, by id: for profile cards. */
@@ -206,11 +206,11 @@ export function memberContact(m: Member, meIdentity?: string): Contact {
   };
 }
 
-/** The room (and its community) with this id, for the call bar and the live pill. */
-export function findRoom(roomId: string): { community: Community; room: Room } | null {
+/** The channel (and its community) with this id, for the call bar and the live pill. */
+export function findChannel(channelId: string): { community: Community; channel: Channel } | null {
   for (const community of useCommunities.getState().communities) {
-    const room = community.rooms[roomId];
-    if (room) return { community, room };
+    const channel = community.channels[channelId];
+    if (channel) return { community, channel };
   }
   return null;
 }

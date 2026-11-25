@@ -3,7 +3,7 @@
  * `/?demo`, then the Communities tab). Nothing here is real: it lets the
  * community layout be tried before communities run on a community server.
  */
-import type { Category, Community, Member, MemberStatus, Role, Room } from "./communities";
+import type { Category, Community, Member, MemberStatus, Role, Channel } from "./communities";
 import type { Message } from "./bindings";
 
 /** Your own entry in each community's members (same as `ME` in communities.ts). */
@@ -41,14 +41,14 @@ interface Spec {
   /** How many people (from NAMES, starting with Alice) are in it. */
   people: string[];
   offline?: string[];
-  rooms: {
-    /** Rooms outside categories. */
-    loose: RoomSpec[];
-    categories: { name: string; folded?: boolean; rooms: RoomSpec[] }[];
+  channels: {
+    /** Channels outside categories. */
+    loose: ChannelSpec[];
+    categories: { name: string; folded?: boolean; channels: ChannelSpec[] }[];
   };
 }
 
-type RoomSpec = {
+type ChannelSpec = {
   id: string;
   name: string;
   kind?: "text" | "voice";
@@ -72,10 +72,10 @@ function build(spec: Spec): Community {
       about: ABOUT[name],
     };
   });
-  const rooms: Record<string, Room> = {};
-  const room = (r: RoomSpec): string => {
+  const channels: Record<string, Channel> = {};
+  const channel = (r: ChannelSpec): string => {
     const id = `${spec.id}-${r.id}`;
-    rooms[id] = {
+    channels[id] = {
       id,
       name: r.name,
       kind: r.kind ?? "text",
@@ -87,18 +87,18 @@ function build(spec: Spec): Community {
     };
     return id;
   };
-  const loose = spec.rooms.loose.map(room);
-  const categories: Category[] = spec.rooms.categories.map((c) => ({
+  const loose = spec.channels.loose.map(channel);
+  const categories: Category[] = spec.channels.categories.map((c) => ({
     id: `${spec.id}-cat-${c.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
     name: c.name,
     folded: c.folded ?? false,
-    rooms: c.rooms.map(room),
+    channels: c.channels.map(channel),
   }));
-  return { id: spec.id, name: spec.name, color: spec.color, address: spec.address, muted: spec.muted ?? false, roles: spec.roles, members, me: ME_ID, rooms, loose, categories };
+  return { id: spec.id, name: spec.name, color: spec.color, address: spec.address, muted: spec.muted ?? false, roles: spec.roles, members, me: ME_ID, channels, loose, categories };
 }
 
-const owner: Role = { id: "owner", name: "Owner", color: "amber", owner: true, manageRooms: true, listed: true };
-const moderator: Role = { id: "moderator", name: "Moderators", color: "aqua", manageRooms: true, listed: true };
+const owner: Role = { id: "owner", name: "Owner", color: "amber", owner: true, manageChannels: true, listed: true };
+const moderator: Role = { id: "moderator", name: "Moderators", color: "aqua", manageChannels: true, listed: true };
 
 /** Four communities, with Alice as the owner of one, a moderator in another, and a member of two. */
 export function sampleCommunities(): Community[] {
@@ -108,16 +108,16 @@ export function sampleCommunities(): Community[] {
       name: "Book club",
       color: "#f2b544",
       address: "books.example.net",
-      roles: [owner, moderator, { id: "leads", name: "Reading leads", color: "lilac", manageRooms: false, listed: true }],
+      roles: [owner, moderator, { id: "leads", name: "Reading leads", color: "lilac", manageChannels: false, listed: true }],
       holders: { owner: ["Alice"], moderator: ["Bob"], leads: ["Carol", "Grace", "Olivia"] },
       people: NAMES.slice(0, 24),
       offline: ["Rupert", "Sybil", "Trent", "Victor", "Walter", "Xena", "Yara", "Zane", "Heidi"],
-      rooms: {
+      channels: {
         loose: [{ id: "announcements", name: "announcements", topic: "News about meetings and picks" }],
         categories: [
           {
             name: "General",
-            rooms: [
+            channels: [
               { id: "general", name: "general", topic: "Anything about books, and everything else" },
               { id: "recommendations", name: "recommendations", topic: "What should we read next?", unread: 2 },
               { id: "spoilers", name: "spoilers", topic: "Only for people who finished it" },
@@ -125,19 +125,19 @@ export function sampleCommunities(): Community[] {
           },
           {
             name: "This month",
-            rooms: [
+            channels: [
               { id: "current-book", name: "current-book", topic: "The Lighthouse Keepers: chapters 1 to 12", unread: 4, mentions: 1 },
               { id: "quotes", name: "quotes", topic: "Lines worth keeping" },
             ],
           },
           {
             name: "Voice",
-            rooms: [
+            channels: [
               { id: "reading-hour", name: "Reading hour", kind: "voice", voice: ["Bob", "Dave", "Carol"] },
               { id: "lounge", name: "Lounge", kind: "voice" },
             ],
           },
-          { name: "Archive", folded: true, rooms: [{ id: "past-picks", name: "past-picks", topic: "Every book we've read" }] },
+          { name: "Archive", folded: true, channels: [{ id: "past-picks", name: "past-picks", topic: "Every book we've read" }] },
         ],
       },
     }),
@@ -146,16 +146,16 @@ export function sampleCommunities(): Community[] {
       name: "Photography",
       color: "#42d6f5",
       address: "photos.example.net",
-      roles: [owner, moderator, { id: "pros", name: "Regulars", color: "sky", manageRooms: false, listed: true }],
+      roles: [owner, moderator, { id: "pros", name: "Regulars", color: "sky", manageChannels: false, listed: true }],
       holders: { owner: ["Carol"], moderator: ["Bob", "Erin"], pros: ["Frank", "Mallory"] },
       people: ["Alice", "Bob", "Carol", "Erin", "Frank", "Grace", "Heidi", "Ivan", "Judy", "Mallory", "Niaj", "Olivia", "Peggy", "Amir", "Bea", "Cyrus", "Dina", "Zane"],
       offline: ["Ivan", "Judy", "Niaj", "Peggy", "Zane"],
-      rooms: {
+      channels: {
         loose: [{ id: "welcome", name: "welcome", topic: "Say hello and read the pinned rules", unread: 1 }],
         categories: [
           {
             name: "Share",
-            rooms: [
+            channels: [
               { id: "your-shots", name: "your-shots", topic: "Post your best frames of the week", unread: 7 },
               { id: "feedback", name: "feedback", topic: "Kind, specific critique, please" },
               { id: "gear-talk", name: "gear-talk", topic: "Lenses, tripods and bags" },
@@ -163,14 +163,14 @@ export function sampleCommunities(): Community[] {
           },
           {
             name: "Challenges",
-            rooms: [
+            channels: [
               { id: "weekly-theme", name: "weekly-theme", topic: "This week: reflections" },
               { id: "results", name: "results", muted: true },
             ],
           },
           {
             name: "Voice",
-            rooms: [
+            channels: [
               { id: "critique-night", name: "Critique night", kind: "voice", voice: ["Frank", "Grace"] },
               { id: "editing", name: "Quiet editing", kind: "voice" },
             ],
@@ -183,16 +183,16 @@ export function sampleCommunities(): Community[] {
       name: "Weekend games",
       color: "#b07cf5",
       address: "games.example.net",
-      roles: [owner, moderator, { id: "hosts", name: "Table hosts", color: "rose", manageRooms: false, listed: true }],
+      roles: [owner, moderator, { id: "hosts", name: "Table hosts", color: "rose", manageChannels: false, listed: true }],
       holders: { owner: ["Dave"], moderator: ["Alice", "Judy"], hosts: ["Erin", "Heidi", "Ivan"] },
       people: NAMES,
       offline: ["Mallory", "Niaj", "Peggy", "Rupert", "Sybil", "Trent", "Victor", "Zane", "Amir"],
-      rooms: {
+      channels: {
         loose: [{ id: "rules", name: "rules", topic: "House rules, short and friendly" }],
         categories: [
           {
             name: "Chat",
-            rooms: [
+            channels: [
               { id: "general", name: "general", topic: "Who's playing what this weekend?", unread: 12, mentions: 2 },
               { id: "looking-for-group", name: "looking-for-group", topic: "Need a fourth? Ask here" },
               { id: "memes", name: "memes", muted: true, unread: 9 },
@@ -200,14 +200,14 @@ export function sampleCommunities(): Community[] {
           },
           {
             name: "Game nights",
-            rooms: [
+            channels: [
               { id: "board-games", name: "board-games", topic: "Saturday at 19:00" },
               { id: "table-1", name: "Table 1", kind: "voice", voice: ["Bob", "Erin", "Heidi"] },
               { id: "table-2", name: "Table 2", kind: "voice", voice: ["Carol"] },
               { id: "table-3", name: "Table 3", kind: "voice" },
             ],
           },
-          { name: "Planning", rooms: [{ id: "schedule", name: "schedule", topic: "Pick a date, add your name" }] },
+          { name: "Planning", channels: [{ id: "schedule", name: "schedule", topic: "Pick a date, add your name" }] },
         ],
       },
     }),
@@ -221,27 +221,27 @@ export function sampleCommunities(): Community[] {
       holders: { owner: ["Judy"], moderator: ["Carol"] },
       people: ["Alice", "Carol", "Dave", "Judy", "Olivia", "Peggy", "Amir", "Bea", "Cyrus", "Dina", "Erin", "Frank", "Grace", "Heidi", "Ivan"],
       offline: ["Peggy", "Cyrus", "Ivan"],
-      rooms: {
+      channels: {
         loose: [{ id: "general", name: "general", topic: "Seeds, cuttings and advice", unread: 5 }],
         categories: [
           {
             name: "Swaps",
-            rooms: [
+            channels: [
               { id: "seeds", name: "seeds", topic: "Offer or ask for seeds" },
               { id: "cuttings", name: "cuttings" },
             ],
           },
-          { name: "Voice", rooms: [{ id: "coffee-break", name: "Coffee break", kind: "voice", voice: ["Judy"] }] },
+          { name: "Voice", channels: [{ id: "coffee-break", name: "Coffee break", kind: "voice", voice: ["Judy"] }] },
         ],
       },
     }),
   ];
 }
 
-/** A voice room's name for the call bar, for the preview's pretend call. */
-export function voiceRoomLabel(roomId: string): string | null {
+/** A voice channel's name for the call bar, for the preview's pretend call. */
+export function voiceChannelLabel(channelId: string): string | null {
   for (const c of sampleCommunities()) {
-    const r = c.rooms[roomId];
+    const r = c.channels[channelId];
     if (r?.kind === "voice") return r.name;
   }
   return null;
@@ -249,14 +249,14 @@ export function voiceRoomLabel(roomId: string): string | null {
 
 type Make = (chatId: string, authorId: string, body: string, sentAt: number, extra?: Partial<Message>) => Message;
 
-/** Some messages for the text rooms that have a history. `me` is your own identity. */
-export function sampleRoomMessages(make: Make, me: string, now: number): Message[] {
+/** Some messages for the text channels that have a history. `me` is your own identity. */
+export function sampleChannelMessages(make: Make, me: string, now: number): Message[] {
   const min = 60_000;
   const hour = 60 * min;
   const day = 24 * hour;
   const out: Message[] = [];
-  const say = (room: string, who: string, body: string, ago: number, extra?: Partial<Message>) =>
-    out.push(make(room, who === "Alice" ? me : personId(who), body, now - ago, extra));
+  const say = (channel: string, who: string, body: string, ago: number, extra?: Partial<Message>) =>
+    out.push(make(channel, who === "Alice" ? me : personId(who), body, now - ago, extra));
 
   const announcements = "book-club-announcements";
   say(announcements, "Alice", "Welcome to the book club! Our next meeting is on the 14th, at 19:00.", 6 * day);
@@ -293,7 +293,7 @@ export function sampleRoomMessages(make: Make, me: string, now: number): Message
   say(games, "Heidi", "Count me in for table 1!", 7 * hour - 2 * min);
   say(games, "Bob", "I'll bring snacks and a spare deck.", 6 * hour);
   say(games, "Carol", "Is anyone up for a short co-op game before the main round?", 90 * min);
-  say(games, "Dave", "@Alice can you check the schedule room? I think the time is wrong.", 20 * min, { mentions: [me] });
+  say(games, "Dave", "@Alice can you check the schedule channel? I think the time is wrong.", 20 * min, { mentions: [me] });
 
   const rules = "weekend-games-rules";
   say(rules, "Dave", "Be kind. No spoiling twists. Say if you need to leave a game early.", 30 * day);

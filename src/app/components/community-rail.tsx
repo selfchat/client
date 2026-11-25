@@ -7,7 +7,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { motion, Reorder } from "motion/react";
 import { Bell, BellOff, CheckCheck, LogIn, LogOut, Plus, Settings } from "lucide-react";
 import { Avatar, Pane, cn, spring } from "@selfchat/ui";
-import { firstTextRoom, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
+import { firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
@@ -84,12 +84,12 @@ export function CommunityRail() {
 
 function RailItem({ community: c, active, onContextMenu }: { community: Community; active: boolean; onContextMenu: (e: React.MouseEvent) => void }) {
   const navigate = useNavigate();
-  const lastRoom = useCommunities((s) => s.lastRoom[c.id]);
+  const lastChannel = useCommunities((s) => s.lastChannel[c.id]);
   const unread = hasUnread(c);
   const mentions = mentionCount(c);
   const go = () => {
-    const room = lastRoom ?? firstTextRoom(c);
-    if (room) void navigate({ to: "/communities/$communityId/$roomId", params: { communityId: c.id, roomId: room } });
+    const channel = lastChannel ?? firstTextChannel(c);
+    if (channel) void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: c.id, channelId: channel } });
   };
   return (
     <Reorder.Item

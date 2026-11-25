@@ -1062,7 +1062,7 @@ function MailboxSection() {
         <Explainer
           icon={<Users className="size-4" />}
           title="Community servers"
-          body="Servers people run for communities, with rooms for a group of people. Your direct chats and groups never go through them."
+          body="Servers people run for communities, with channels for a group of people. Your direct chats and groups never go through them."
         />
       </div>
     </Section>
@@ -2277,7 +2277,7 @@ function SoundsSection() {
         <SoundRow s={s} set={set} names={["noAnswer", "declined"]} title="No answer or declined" />
         <SoundRow s={s} set={set} names={["dropped", "reconnected"]} title="Connection lost and back" />
         <SoundRow s={s} set={set} names={["missedCall"]} title="Missed call" />
-        <SoundRow s={s} set={set} names={["youJoin", "youLeave"]} title="You join or leave" detail="In group calls and voice rooms." />
+        <SoundRow s={s} set={set} names={["youJoin", "youLeave"]} title="You join or leave" detail="In group calls and voice channels." />
         <SoundRow s={s} set={set} names={["join", "leave"]} title="Others join or leave" />
         <SoundRow s={s} set={set} names={["mute", "unmute"]} title="Mute and unmute" />
         <SoundRow s={s} set={set} names={["deafen", "undeafen"]} title="Sound off and on" />

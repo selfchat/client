@@ -1,8 +1,8 @@
 /**
- * A community's rooms: its name and menu at the top, rooms outside any
- * category, then categories you can fold, each with its rooms and voice
- * rooms. People in a voice room show under it. Members who may manage
- * rooms can drag rooms and categories and add a room from a category's +.
+ * A community's channels: its name and menu at the top, channels outside any
+ * category, then categories you can fold, each with its channels and voice
+ * channels. People in a voice channel show under it. Members who may manage
+ * channels can drag channels and categories and add a channel from a category's +.
  */
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion, Reorder, useDragControls } from "motion/react";
@@ -10,20 +10,20 @@ import { Bell, BellOff, CheckCheck, ChevronDown, GripVertical, Hash, LogOut, Plu
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
-import { canManageRooms, useCommunities, type Category, type Community, type Room } from "../core/communities";
+import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { CallDock } from "./call";
 import { MeCard } from "./status-menu";
 import { useContextMenu } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
-import { TalkingAvatar, joinVoiceRoom, useVoiceRoom } from "./community-voice";
+import { TalkingAvatar, joinVoiceChannel, useVoiceChannel } from "./community-voice";
 
-export function RoomsPane({ community, activeRoom, className }: { community: Community; activeRoom: string | undefined; className?: string }) {
+export function ChannelsPane({ community, activeChannel, className }: { community: Community; activeChannel: string | undefined; className?: string }) {
   const navigate = useNavigate();
   const menu = useContextMenu();
   const show = useCommunityDialog((s) => s.show);
   const { leave, setCategories, setLoose, readCommunity } = useCommunities.getState();
-  const manage = canManageRooms(community);
+  const manage = canManageChannels(community);
 
   return (
     <Pane className={cn("w-[248px] shrink-0", className)}>
@@ -60,7 +60,7 @@ export function RoomsPane({ community, activeRoom, className }: { community: Com
       </PaneHeader>
 
       <div className="flex-1 overflow-x-hidden overflow-y-auto p-2">
-        <RoomList community={community} ids={community.loose} manage={manage} active={activeRoom} onReorder={(ids) => setLoose(community.id, ids)} />
+        <ChannelList community={community} ids={community.loose} manage={manage} active={activeChannel} onReorder={(ids) => setLoose(community.id, ids)} />
         <Reorder.Group
           as="div"
           axis="y"
@@ -70,15 +70,15 @@ export function RoomsPane({ community, activeRoom, className }: { community: Com
         >
           {community.categories.map((k) =>
             manage ? (
-              <DraggableCategory key={k.id} community={community} category={k} manage active={activeRoom} />
+              <DraggableCategory key={k.id} community={community} category={k} manage active={activeChannel} />
             ) : (
               <div key={k.id}>
-                <CategoryBlock community={community} category={k} manage={false} active={activeRoom} />
+                <CategoryBlock community={community} category={k} manage={false} active={activeChannel} />
               </div>
             ),
           )}
         </Reorder.Group>
-        {community.loose.length === 0 && community.categories.length === 0 && <p className="px-3 py-6 text-center text-[13px] text-muted">No rooms yet.</p>}
+        {community.loose.length === 0 && community.categories.length === 0 && <p className="px-3 py-6 text-center text-[13px] text-muted">No channels yet.</p>}
       </div>
       <CallDock />
       <MeCard />
@@ -110,11 +110,11 @@ function CategoryBlock({
   onGrip?: (e: React.PointerEvent) => void;
 }) {
   const fold = useCommunities((s) => s.fold);
-  const setCategoryRooms = useCommunities((s) => s.setCategoryRooms);
+  const setCategoryChannels = useCommunities((s) => s.setCategoryChannels);
   const show = useCommunityDialog((s) => s.show);
-  const rooms = k.rooms.map((id) => community.rooms[id]!).filter(Boolean);
-  const unread = rooms.some((r) => !r.muted && r.unread > 0);
-  const mentions = rooms.reduce((n, r) => n + (r.muted ? 0 : r.mentions), 0);
+  const channels = k.channels.map((id) => community.channels[id]!).filter(Boolean);
+  const unread = channels.some((r) => !r.muted && r.unread > 0);
+  const mentions = channels.reduce((n, r) => n + (r.muted ? 0 : r.mentions), 0);
   return (
     <section className="group/category mt-3" aria-labelledby={`cat-${k.id}`}>
       <div className="relative flex items-center gap-0.5 px-0.5 py-1">
@@ -150,9 +150,9 @@ function CategoryBlock({
         {manage && (
           <button
             type="button"
-            aria-label={`Add a room to ${k.name}`}
-            data-tooltip="Add a room"
-            onClick={() => show("addRoom", community.id, k.id)}
+            aria-label={`Add a channel to ${k.name}`}
+            data-tooltip="Add a channel"
+            onClick={() => show("addChannel", community.id, k.id)}
             className="rounded-md p-0.5 text-faint opacity-0 group-hover/category:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
           >
             <Plus className="size-3.5" />
@@ -161,9 +161,9 @@ function CategoryBlock({
       </div>
       <AnimatePresence initial={false}>
         {!k.folded && (
-          <motion.div key="rooms" {...collapse} className="overflow-hidden">
-            <RoomList community={community} ids={k.rooms} manage={manage} active={active} onReorder={(ids) => setCategoryRooms(community.id, k.id, ids)} />
-            {k.rooms.length === 0 && <p className="px-2 py-1.5 text-[12.5px] text-faint">No rooms in this category.</p>}
+          <motion.div key="channels" {...collapse} className="overflow-hidden">
+            <ChannelList community={community} ids={k.channels} manage={manage} active={active} onReorder={(ids) => setCategoryChannels(community.id, k.id, ids)} />
+            {k.channels.length === 0 && <p className="px-2 py-1.5 text-[12.5px] text-faint">No channels in this category.</p>}
           </motion.div>
         )}
       </AnimatePresence>
@@ -171,8 +171,8 @@ function CategoryBlock({
   );
 }
 
-/** Rooms in a row; drag to reorder when you may manage rooms. */
-function RoomList({
+/** Channels in a row; drag to reorder when you may manage channels. */
+function ChannelList({
   community,
   ids,
   manage,
@@ -190,64 +190,64 @@ function RoomList({
     <Reorder.Group as="div" axis="y" values={ids} onReorder={onReorder} className="flex flex-col gap-0.5">
       {ids.map((id) => (
         <Reorder.Item key={id} as="div" value={id} transition={spring.smooth} whileDrag={{ scale: 1.02, zIndex: 10 }}>
-          <RoomItem community={community} room={community.rooms[id]!} active={id === active} />
+          <ChannelItem community={community} channel={community.channels[id]!} active={id === active} />
         </Reorder.Item>
       ))}
     </Reorder.Group>
   ) : (
     <div className="flex flex-col gap-0.5">
       {ids.map((id) => (
-        <RoomItem key={id} community={community} room={community.rooms[id]!} active={id === active} />
+        <ChannelItem key={id} community={community} channel={community.channels[id]!} active={id === active} />
       ))}
     </div>
   );
 }
 
-function RoomItem({ community, room, active }: { community: Community; room: Room; active: boolean }) {
+function ChannelItem({ community, channel, active }: { community: Community; channel: Channel; active: boolean }) {
   const navigate = useNavigate();
   const menu = useContextMenu();
-  const setRoomsOpen = useUi((s) => s.setRoomsOpen);
-  const setRoomMuted = useCommunities((s) => s.setRoomMuted);
-  const readRoom = useCommunities((s) => s.readRoom);
+  const setChannelsOpen = useUi((s) => s.setChannelsOpen);
+  const setChannelMuted = useCommunities((s) => s.setChannelMuted);
+  const readChannel = useCommunities((s) => s.readChannel);
   const call = useCall().data;
-  const voice = room.kind === "voice";
+  const voice = channel.kind === "voice";
   const go = () => {
-    setRoomsOpen(false);
-    void navigate({ to: "/communities/$communityId/$roomId", params: { communityId: community.id, roomId: room.id } });
-    // A voice room joins as you click it.
-    if (voice && call?.chatId !== room.id) void (call ? api.hangUp().then(() => joinVoiceRoom(room.id)) : joinVoiceRoom(room.id));
+    setChannelsOpen(false);
+    void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: channel.id } });
+    // A voice channel joins as you click it.
+    if (voice && call?.chatId !== channel.id) void (call ? api.hangUp().then(() => joinVoiceChannel(channel.id)) : joinVoiceChannel(channel.id));
   };
-  const unread = !room.muted && room.unread > 0;
+  const unread = !channel.muted && channel.unread > 0;
   return (
     <div>
       {menu.menu}
       <RoomRow
-        title={room.name}
+        title={channel.name}
         icon={voice ? <Volume2 /> : <Hash />}
         active={active}
         bold={unread}
-        faint={room.muted}
-        unread={room.muted ? 0 : room.mentions}
+        faint={channel.muted}
+        unread={channel.muted ? 0 : channel.mentions}
         onClick={go}
         onContextMenu={(e) =>
           menu.open(e, [
-            { label: "Mark as read", icon: <CheckCheck />, run: () => readRoom(community.id, room.id) },
-            room.muted
-              ? { label: "Unmute room", icon: <Bell />, run: () => setRoomMuted(community.id, room.id, false) }
-              : { label: "Mute room", icon: <BellOff />, run: () => setRoomMuted(community.id, room.id, true) },
+            { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channel.id) },
+            channel.muted
+              ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channel.id, false) }
+              : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channel.id, true) },
           ])
         }
       />
-      {voice && <VoiceList community={community} room={room} />}
+      {voice && <VoiceList community={community} channel={channel} />}
     </div>
   );
 }
 
-/** Under a voice room: who's in it, with a ring around whoever's talking. */
-function VoiceList({ community, room }: { community: Community; room: Room }) {
-  const people = useVoiceRoom(community, room);
+/** Under a voice channel: who's in it, with a ring around whoever's talking. */
+function VoiceList({ community, channel }: { community: Community; channel: Channel }) {
+  const people = useVoiceChannel(community, channel);
   return (
-    <ul aria-label={`In ${room.name}`} className="mt-0.5 mb-1 flex flex-col gap-0.5 pl-7">
+    <ul aria-label={`In ${channel.name}`} className="mt-0.5 mb-1 flex flex-col gap-0.5 pl-7">
       <AnimatePresence initial={false}>
         {people.map((p) => (
           <motion.li key={p.id} layout="position" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0, transition: spring.smooth }} exit={{ opacity: 0, transition: { duration: 0.1 } }} className="flex items-center gap-2 rounded-lg px-1.5 py-0.5">

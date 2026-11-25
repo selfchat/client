@@ -9,7 +9,7 @@ import { dayLabel, isSameDay } from "../lib/format";
 const GROUP_MS = 5 * 60 * 1000;
 
 
-/** The messages of a chat or room: day dividers, grouped runs and the unread divider. */
+/** The messages of a chat or channel: day dividers, grouped runs and the unread divider. */
 export function MessageList({
   messages,
   unreadAfter,

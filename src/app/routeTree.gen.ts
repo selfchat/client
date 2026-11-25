@@ -22,7 +22,7 @@ import { Route as AppCommunitiesCommunityIdRouteImport } from './routes/_app/com
 import { Route as AppDirectIndexRouteImport } from './routes/_app/direct/index'
 import { Route as AppDirectChatIdRouteImport } from './routes/_app/direct/$chatId'
 import { Route as AppCommunitiesCommunityIdIndexRouteImport } from './routes/_app/communities/$communityId/index'
-import { Route as AppCommunitiesCommunityIdRoomIdRouteImport } from './routes/_app/communities/$communityId/$roomId'
+import { Route as AppCommunitiesCommunityIdChannelIdRouteImport } from './routes/_app/communities/$communityId/$channelId'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -90,10 +90,10 @@ const AppCommunitiesCommunityIdIndexRoute =
     path: '/',
     getParentRoute: () => AppCommunitiesCommunityIdRoute,
   } as any)
-const AppCommunitiesCommunityIdRoomIdRoute =
-  AppCommunitiesCommunityIdRoomIdRouteImport.update({
-    id: '/$roomId',
-    path: '/$roomId',
+const AppCommunitiesCommunityIdChannelIdRoute =
+  AppCommunitiesCommunityIdChannelIdRouteImport.update({
+    id: '/$channelId',
+    path: '/$channelId',
     getParentRoute: () => AppCommunitiesCommunityIdRoute,
   } as any)
 
@@ -109,7 +109,7 @@ export interface FileRoutesByFullPath {
   '/direct/$chatId': typeof AppDirectChatIdRoute
   '/communities/': typeof AppCommunitiesIndexRoute
   '/direct/': typeof AppDirectIndexRoute
-  '/communities/$communityId/$roomId': typeof AppCommunitiesCommunityIdRoomIdRoute
+  '/communities/$communityId/$channelId': typeof AppCommunitiesCommunityIdChannelIdRoute
   '/communities/$communityId/': typeof AppCommunitiesCommunityIdIndexRoute
 }
 export interface FileRoutesByTo {
@@ -121,7 +121,7 @@ export interface FileRoutesByTo {
   '/direct/$chatId': typeof AppDirectChatIdRoute
   '/communities': typeof AppCommunitiesIndexRoute
   '/direct': typeof AppDirectIndexRoute
-  '/communities/$communityId/$roomId': typeof AppCommunitiesCommunityIdRoomIdRoute
+  '/communities/$communityId/$channelId': typeof AppCommunitiesCommunityIdChannelIdRoute
   '/communities/$communityId': typeof AppCommunitiesCommunityIdIndexRoute
 }
 export interface FileRoutesById {
@@ -138,7 +138,7 @@ export interface FileRoutesById {
   '/_app/direct/$chatId': typeof AppDirectChatIdRoute
   '/_app/communities/': typeof AppCommunitiesIndexRoute
   '/_app/direct/': typeof AppDirectIndexRoute
-  '/_app/communities/$communityId/$roomId': typeof AppCommunitiesCommunityIdRoomIdRoute
+  '/_app/communities/$communityId/$channelId': typeof AppCommunitiesCommunityIdChannelIdRoute
   '/_app/communities/$communityId/': typeof AppCommunitiesCommunityIdIndexRoute
 }
 export interface FileRouteTypes {
@@ -155,7 +155,7 @@ export interface FileRouteTypes {
     | '/direct/$chatId'
     | '/communities/'
     | '/direct/'
-    | '/communities/$communityId/$roomId'
+    | '/communities/$communityId/$channelId'
     | '/communities/$communityId/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -167,7 +167,7 @@ export interface FileRouteTypes {
     | '/direct/$chatId'
     | '/communities'
     | '/direct'
-    | '/communities/$communityId/$roomId'
+    | '/communities/$communityId/$channelId'
     | '/communities/$communityId'
   id:
     | '__root__'
@@ -183,7 +183,7 @@ export interface FileRouteTypes {
     | '/_app/direct/$chatId'
     | '/_app/communities/'
     | '/_app/direct/'
-    | '/_app/communities/$communityId/$roomId'
+    | '/_app/communities/$communityId/$channelId'
     | '/_app/communities/$communityId/'
   fileRoutesById: FileRoutesById
 }
@@ -287,24 +287,24 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCommunitiesCommunityIdIndexRouteImport
       parentRoute: typeof AppCommunitiesCommunityIdRoute
     }
-    '/_app/communities/$communityId/$roomId': {
-      id: '/_app/communities/$communityId/$roomId'
-      path: '/$roomId'
-      fullPath: '/communities/$communityId/$roomId'
-      preLoaderRoute: typeof AppCommunitiesCommunityIdRoomIdRouteImport
+    '/_app/communities/$communityId/$channelId': {
+      id: '/_app/communities/$communityId/$channelId'
+      path: '/$channelId'
+      fullPath: '/communities/$communityId/$channelId'
+      preLoaderRoute: typeof AppCommunitiesCommunityIdChannelIdRouteImport
       parentRoute: typeof AppCommunitiesCommunityIdRoute
     }
   }
 }
 
 interface AppCommunitiesCommunityIdRouteChildren {
-  AppCommunitiesCommunityIdRoomIdRoute: typeof AppCommunitiesCommunityIdRoomIdRoute
+  AppCommunitiesCommunityIdChannelIdRoute: typeof AppCommunitiesCommunityIdChannelIdRoute
   AppCommunitiesCommunityIdIndexRoute: typeof AppCommunitiesCommunityIdIndexRoute
 }
 
 const AppCommunitiesCommunityIdRouteChildren: AppCommunitiesCommunityIdRouteChildren =
   {
-    AppCommunitiesCommunityIdRoomIdRoute: AppCommunitiesCommunityIdRoomIdRoute,
+    AppCommunitiesCommunityIdChannelIdRoute: AppCommunitiesCommunityIdChannelIdRoute,
     AppCommunitiesCommunityIdIndexRoute: AppCommunitiesCommunityIdIndexRoute,
   }
 

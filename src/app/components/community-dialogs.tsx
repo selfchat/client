@@ -1,7 +1,7 @@
 /**
  * Dialogs for a community: invite people, its settings, its notification
- * settings, and adding a room. Settings and invites are placeholders until
- * communities run on a community server; adding a room works on the sample.
+ * settings, and adding a channel. Settings and invites are placeholders until
+ * communities run on a community server; adding a channel works on the sample.
  */
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -10,12 +10,12 @@ import { create } from "zustand";
 import { Button, Dialog, Field, Input, Select, Switch, cn } from "@selfchat/ui";
 import { roleOf, useCommunities, type Community } from "../core/communities";
 
-type Kind = "invite" | "settings" | "notifications" | "addRoom";
+type Kind = "invite" | "settings" | "notifications" | "addChannel";
 
 interface DialogState {
   kind: Kind | null;
   communityId: string | null;
-  /** For adding a room: the category it starts in. */
+  /** For adding a channel: the category it starts in. */
   categoryId: string | null;
   show: (kind: Kind, communityId: string, categoryId?: string | null) => void;
   hide: () => void;
@@ -45,7 +45,7 @@ export function CommunityDialogs() {
       <InviteDialog open={kind === "invite"} onClose={hide} community={c} />
       <SettingsDialog open={kind === "settings"} onClose={hide} community={c} />
       <NotificationsDialog open={kind === "notifications"} onClose={hide} community={c} />
-      <AddRoomDialog open={kind === "addRoom"} onClose={hide} community={c} categoryId={categoryId} />
+      <AddChannelDialog open={kind === "addChannel"} onClose={hide} community={c} categoryId={categoryId} />
     </>
   );
 }
@@ -113,7 +113,7 @@ function SettingsDialog({ open, onClose, community }: { open: boolean; onClose: 
           <span className="text-muted">Your role: </span>
           <span className="font-medium">{role?.name.replace(/s$/, "") ?? "Member"}</span>
         </div>
-        <p className="text-[13px] text-faint">Sample only: roles, rooms and the community's picture are edited here once communities are ready.</p>
+        <p className="text-[13px] text-faint">Sample only: roles, channels and the community's picture are edited here once communities are ready.</p>
       </div>
     </Dialog>
   );
@@ -136,8 +136,8 @@ function NotificationsDialog({ open, onClose, community }: { open: boolean; onCl
   );
 }
 
-function AddRoomDialog({ open, onClose, community, categoryId }: { open: boolean; onClose: () => void; community: Community; categoryId: string | null }) {
-  const addRoom = useCommunities((s) => s.addRoom);
+function AddChannelDialog({ open, onClose, community, categoryId }: { open: boolean; onClose: () => void; community: Community; categoryId: string | null }) {
+  const addChannel = useCommunities((s) => s.addChannel);
   const navigate = useNavigate();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"text" | "voice">("text");
@@ -152,12 +152,12 @@ function AddRoomDialog({ open, onClose, community, categoryId }: { open: boolean
   const clean = name.trim();
   const submit = () => {
     if (!clean) return;
-    const id = addRoom(community.id, { name: kind === "text" ? clean.toLowerCase().replace(/\s+/g, "-") : clean, kind, categoryId: category || null });
+    const id = addChannel(community.id, { name: kind === "text" ? clean.toLowerCase().replace(/\s+/g, "-") : clean, kind, categoryId: category || null });
     onClose();
-    void navigate({ to: "/communities/$communityId/$roomId", params: { communityId: community.id, roomId: id } });
+    void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: id } });
   };
   return (
-    <Dialog open={open} onClose={onClose} title="Add a room" description={`A new place to talk in ${community.name}.`}>
+    <Dialog open={open} onClose={onClose} title="Add a channel" description={`A new place to talk in ${community.name}.`}>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -166,13 +166,13 @@ function AddRoomDialog({ open, onClose, community, categoryId }: { open: boolean
         }}
       >
         <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "text" ? "new-room" : "Quiet corner"} maxLength={40} data-autofocus />
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "text" ? "new-channel" : "Quiet corner"} maxLength={40} data-autofocus />
         </Field>
         <div role="radiogroup" aria-label="Type" className="grid grid-cols-2 gap-2">
           {(
             [
-              ["text", "Room", "Messages and files", <Hash key="t" />],
-              ["voice", "Voice room", "Talk out loud", <Volume2 key="v" />],
+              ["text", "Channel", "Messages and files", <Hash key="t" />],
+              ["voice", "Voice channel", "Talk out loud", <Volume2 key="v" />],
             ] as const
           ).map(([value, title, detail, icon]) => (
             <button
@@ -204,7 +204,7 @@ function AddRoomDialog({ open, onClose, community, categoryId }: { open: boolean
         </Field>
         <div className="mt-1 flex justify-end">
           <Button type="submit" variant="primary" disabled={!clean}>
-            Add room
+            Add channel
           </Button>
         </div>
       </form>

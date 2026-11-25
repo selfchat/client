@@ -1,5 +1,5 @@
 /**
- * Who is in a voice room: the people already there, and you once you join
+ * Who is in a voice channel: the people already there, and you once you join
  * (joining is the same call as a direct call, so its controls and live
  * pill show). In the preview the people there take turns talking.
  */
@@ -9,7 +9,7 @@ import { Avatar, fade } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall, useProfile } from "../core/queries";
 import { useCallLevels } from "./call";
-import { ME, type Community, type Member, type Room } from "../core/communities";
+import { ME, type Community, type Member, type Channel } from "../core/communities";
 
 export interface VoicePerson {
   id: string;
@@ -21,34 +21,34 @@ export interface VoicePerson {
   muted: boolean;
 }
 
-/** Joins a voice room, leaving the one you were in. */
-export async function joinVoiceRoom(roomId: string) {
+/** Joins a voice channel, leaving the one you were in. */
+export async function joinVoiceChannel(channelId: string) {
   try {
-    await api.startCall(roomId);
+    await api.startCall(channelId);
   } catch {
     // The call bar shows what went wrong.
   }
 }
 
-export function leaveVoiceRoom() {
+export function leaveVoiceChannel() {
   void api.hangUp().catch(() => {});
 }
 
-/** Whether you're in this room right now. */
-export function useInRoom(roomId: string): boolean {
-  return useCall().data?.chatId === roomId;
+/** Whether you're in this channel right now. */
+export function useInChannel(channelId: string): boolean {
+  return useCall().data?.chatId === channelId;
 }
 
-/** The people in a voice room, with who's talking now. */
-export function useVoiceRoom(community: Community, room: Room): VoicePerson[] {
+/** The people in a voice channel, with who's talking now. */
+export function useVoiceChannel(community: Community, channel: Channel): VoicePerson[] {
   const call = useCall().data ?? null;
   const profile = useProfile();
-  const inRoom = call?.chatId === room.id;
-  const levels = useCallLevels(inRoom && call?.state === "active");
+  const inChannel = call?.chatId === channel.id;
+  const levels = useCallLevels(inChannel && call?.state === "active");
   const [talking, setTalking] = useState<string | null>(null);
-  const others = room.voice.map((id) => community.members.find((m) => m.id === id)).filter((m): m is Member => !!m);
+  const others = channel.voice.map((id) => community.members.find((m) => m.id === id)).filter((m): m is Member => !!m);
 
-  // The preview: someone in the room talks for a moment, then someone else.
+  // The preview: someone in the channel talks for a moment, then someone else.
   const key = others.map((m) => m.id).join(",");
   useEffect(() => {
     if (!key || api.kind !== "preview") return setTalking(null);
@@ -71,7 +71,7 @@ export function useVoiceRoom(community: Community, room: Room): VoicePerson[] {
     talking: talking === m.id,
     muted: false,
   }));
-  if (inRoom && profile) {
+  if (inChannel && profile) {
     people.unshift({
       id: ME,
       name: profile.name,

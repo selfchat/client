@@ -1,7 +1,7 @@
 /**
- * A room in a community: a header with its name and topic, search and a
+ * A channel in a community: a header with its name and topic, search and a
  * button for the members; then messages and the composer (the same ones
- * direct chats use), or, in a voice room, a tile for each person in it.
+ * direct chats use), or, in a voice channel, a tile for each person in it.
  * The members panel sits beside it, or slides over it in a narrow window.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -10,9 +10,9 @@ import { CornerUpLeft, Hash, LogIn, LogOut, MicOff, PanelLeft, Search, Users, Vo
 import { Button, Composer, Pane, PaneHeader, Spinner, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import type { ChatSummary, Message } from "../core/api";
 import { useMessages, useProfile, useSendMessage } from "../core/queries";
-import { ME, memberContact, roleOf, useCommunities, type Community, type Room } from "../core/communities";
+import { ME, memberContact, roleOf, useCommunities, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
-import { WIDE_FOR_MEMBERS, WIDE_FOR_ROOMS, useMediaQuery } from "../lib/media-query";
+import { WIDE_FOR_MEMBERS, WIDE_FOR_CHANNELS, useMediaQuery } from "../lib/media-query";
 import { EmojiButton } from "./emoji-button";
 import { ForwardDialog } from "./forward-dialog";
 import { MessageList, jumpTo } from "./message-list";
@@ -20,33 +20,33 @@ import { mentionsIn, type Person } from "./message";
 import { ChatSearch } from "./search";
 import { useProfileTrigger } from "./profile-card";
 import { MembersPane } from "./community-members";
-import { TalkingAvatar, joinVoiceRoom, leaveVoiceRoom, useInRoom, useVoiceRoom, type VoicePerson } from "./community-voice";
+import { TalkingAvatar, joinVoiceChannel, leaveVoiceChannel, useInChannel, useVoiceChannel, type VoicePerson } from "./community-voice";
 
 const members = sidePanel(240);
 const sheet = drawer("right");
 
-export function CommunityRoom({ community, room }: { community: Community; room: Room }) {
+export function CommunityChannel({ community, channel }: { community: Community; channel: Channel }) {
   const open = useCommunities((s) => s.open);
-  useEffect(() => open(community.id, room.id), [community.id, room.id, open]);
+  useEffect(() => open(community.id, channel.id), [community.id, channel.id, open]);
 
   const wide = useMediaQuery(WIDE_FOR_MEMBERS);
   const dockedOpen = useUi((s) => s.membersOpen);
   const toggleDocked = useUi((s) => s.toggleMembers);
   const [sheetOpen, setSheetOpen] = useState(false);
-  // The members panel hides first in a narrow window; it opens over the room instead.
+  // The members panel hides first in a narrow window; it opens over the channel instead.
   useEffect(() => {
     if (wide) setSheetOpen(false);
   }, [wide]);
-  useEffect(() => setSheetOpen(false), [room.id]);
+  useEffect(() => setSheetOpen(false), [channel.id]);
   const shown = wide ? dockedOpen : sheetOpen;
   const toggle = () => (wide ? toggleDocked() : setSheetOpen((s) => !s));
 
   return (
     <>
-      {room.kind === "voice" ? (
-        <VoiceRoom community={community} room={room} membersShown={shown} onToggleMembers={toggle} />
+      {channel.kind === "voice" ? (
+        <VoiceChannel community={community} channel={channel} membersShown={shown} onToggleMembers={toggle} />
       ) : (
-        <TextRoom community={community} room={room} membersShown={shown} onToggleMembers={toggle} />
+        <TextChannel community={community} channel={channel} membersShown={shown} onToggleMembers={toggle} />
       )}
       <AnimatePresence initial={false}>
         {wide && dockedOpen && (
@@ -71,36 +71,36 @@ export function CommunityRoom({ community, room }: { community: Community; room:
   );
 }
 
-/** The room's name and topic, and the buttons on the right. */
-function RoomHeader({
-  room,
+/** The channel's name and topic, and the buttons on the right. */
+function ChannelHeader({
+  channel,
   membersShown,
   onToggleMembers,
   searching,
   onSearch,
 }: {
-  room: Room;
+  channel: Channel;
   membersShown: boolean;
   onToggleMembers: () => void;
   searching?: boolean;
   onSearch?: () => void;
 }) {
-  const docked = useMediaQuery(WIDE_FOR_ROOMS);
-  const setRoomsOpen = useUi((s) => s.setRoomsOpen);
+  const docked = useMediaQuery(WIDE_FOR_CHANNELS);
+  const setChannelsOpen = useUi((s) => s.setChannelsOpen);
   return (
     <PaneHeader>
       {!docked && (
-        <Button variant="ghost" size="icon-sm" aria-label="Show rooms" data-tooltip="Show rooms" data-tooltip-side="bottom" onClick={() => setRoomsOpen(true)}>
+        <Button variant="ghost" size="icon-sm" aria-label="Show channels" data-tooltip="Show channels" data-tooltip-side="bottom" onClick={() => setChannelsOpen(true)}>
           <PanelLeft />
         </Button>
       )}
-      <span className="flex shrink-0 text-faint [&_svg]:size-[18px]">{room.kind === "voice" ? <Volume2 /> : <Hash />}</span>
-      <h2 className="truncate font-medium">{room.name}</h2>
-      {room.topic && (
+      <span className="flex shrink-0 text-faint [&_svg]:size-[18px]">{channel.kind === "voice" ? <Volume2 /> : <Hash />}</span>
+      <h2 className="truncate font-medium">{channel.name}</h2>
+      {channel.topic && (
         <>
           <span aria-hidden className="hidden h-4 w-px shrink-0 bg-line-strong min-[900px]:block" />
-          <p className="hidden min-w-0 flex-1 truncate text-[13px] text-muted min-[900px]:block" data-tooltip={room.topic} data-tooltip-side="bottom">
-            {room.topic}
+          <p className="hidden min-w-0 flex-1 truncate text-[13px] text-muted min-[900px]:block" data-tooltip={channel.topic} data-tooltip-side="bottom">
+            {channel.topic}
           </p>
         </>
       )}
@@ -134,17 +134,17 @@ function RoomHeader({
   );
 }
 
-interface RoomProps {
+interface ChannelProps {
   community: Community;
-  room: Room;
+  channel: Channel;
   membersShown: boolean;
   onToggleMembers: () => void;
 }
 
-function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps) {
+function TextChannel({ community, channel, membersShown, onToggleMembers }: ChannelProps) {
   const profile = useProfile();
-  const messages = useMessages(room.id);
-  const send = useSendMessage(room.id);
+  const messages = useMessages(channel.id);
+  const send = useSendMessage(channel.id);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -164,12 +164,12 @@ function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps)
   const me = community.members.find((m) => m.id === community.me);
   const myRole = me && roleOf(community, me);
   const moderator = !!myRole && (!!myRole.owner || myRole.id === "moderator");
-  // What search needs to know about the room.
+  // What search needs to know about the channel.
   const chat = useMemo<ChatSummary>(
     () => ({
-      id: room.id,
+      id: channel.id,
       kind: "group",
-      title: `#${room.name}`,
+      title: `#${channel.name}`,
       members: community.members.filter((m) => m.id !== ME).map((m) => memberContact(m)),
       lastMessage: null,
       groupCall: null,
@@ -185,7 +185,7 @@ function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps)
       closed: false,
       mutedUntil: null,
     }),
-    [room.id, room.name, community.members],
+    [channel.id, channel.name, community.members],
   );
 
   useEffect(() => {
@@ -193,7 +193,7 @@ function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps)
     setEditing(null);
     setReplyTo(null);
     setSearching(false);
-  }, [room.id]);
+  }, [channel.id]);
 
   // Stay at the bottom as messages arrive.
   const list = messages.data;
@@ -201,16 +201,16 @@ function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps)
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [room.id, last]);
+  }, [channel.id, last]);
 
   // A result picked in search.
   const jump = useUi((s) => s.jump);
   const clearJump = useUi((s) => s.jumpTo);
   useEffect(() => {
-    if (!jump || jump.chatId !== room.id || !list) return;
+    if (!jump || jump.chatId !== channel.id || !list) return;
     clearJump(null);
     requestAnimationFrame(() => jumpTo(jump.id));
-  }, [jump, room.id, list, clearJump]);
+  }, [jump, channel.id, list, clearJump]);
 
   const submit = (text: string) => {
     const replying = replyTo;
@@ -225,7 +225,7 @@ function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps)
   return (
     <Pane className="relative min-w-0 flex-1">
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
-      <RoomHeader room={room} membersShown={membersShown} onToggleMembers={onToggleMembers} searching={searching} onSearch={() => setSearching((s) => !s)} />
+      <ChannelHeader channel={channel} membersShown={membersShown} onToggleMembers={onToggleMembers} searching={searching} onSearch={() => setSearching((s) => !s)} />
       <AnimatePresence initial={false}>{searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}</AnimatePresence>
 
       <div ref={scroller} className="relative flex-1 overflow-y-auto pt-3 pb-6">
@@ -239,9 +239,9 @@ function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps)
             <span className="flex size-14 items-center justify-center rounded-[19px] bg-surface-2 text-muted">
               <Hash className="size-7" />
             </span>
-            <h3 className="font-display text-xl font-semibold tracking-tight">Welcome to #{room.name}</h3>
+            <h3 className="font-display text-xl font-semibold tracking-tight">Welcome to #{channel.name}</h3>
             <p className="text-[13px] text-muted">
-              This is the start of <span className="font-medium text-fg">#{room.name}</span> in {community.name}.{room.topic ? ` ${room.topic}.` : ""}
+              This is the start of <span className="font-medium text-fg">#{channel.name}</span> in {community.name}.{channel.topic ? ` ${channel.topic}.` : ""}
             </p>
           </div>
         )}
@@ -267,9 +267,9 @@ function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps)
       </div>
 
       <Composer
-        key={room.id}
+        key={channel.id}
         ref={composer}
-        placeholder={`Message #${room.name}`}
+        placeholder={`Message #${channel.name}`}
         onSend={submit}
         people={mentionable}
         onEditLast={editLast}
@@ -304,13 +304,13 @@ function TextRoom({ community, room, membersShown, onToggleMembers }: RoomProps)
   );
 }
 
-/** A voice room: a tile for each person in it, and a button to join or leave. */
-function VoiceRoom({ community, room, membersShown, onToggleMembers }: RoomProps) {
-  const people = useVoiceRoom(community, room);
-  const joined = useInRoom(room.id);
+/** A voice channel: a tile for each person in it, and a button to join or leave. */
+function VoiceChannel({ community, channel, membersShown, onToggleMembers }: ChannelProps) {
+  const people = useVoiceChannel(community, channel);
+  const joined = useInChannel(channel.id);
   return (
     <Pane className="min-w-0 flex-1">
-      <RoomHeader room={room} membersShown={membersShown} onToggleMembers={onToggleMembers} />
+      <ChannelHeader channel={channel} membersShown={membersShown} onToggleMembers={onToggleMembers} />
       <div className="flex flex-1 flex-col overflow-y-auto p-5">
         {people.length === 0 ? (
           <div className="m-auto flex max-w-xs flex-col items-center gap-2 text-center">
@@ -321,7 +321,7 @@ function VoiceRoom({ community, room, membersShown, onToggleMembers }: RoomProps
             <p className="text-muted">Join, and anyone who comes in later will find you here.</p>
           </div>
         ) : (
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3" aria-label={`In ${room.name}`}>
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3" aria-label={`In ${channel.name}`}>
             <AnimatePresence initial={false}>
               {people.map((p) => (
                 <VoiceTile key={p.id} person={p} />
@@ -333,14 +333,14 @@ function VoiceRoom({ community, room, membersShown, onToggleMembers }: RoomProps
       <div className="flex flex-col items-center gap-2 border-t border-line px-4 py-4">
         {joined ? (
           <>
-            <p className="text-[13px] text-muted">You're in {room.name}. Mute, turn off sound or leave from the controls in the bottom left.</p>
-            <Button variant="danger" onClick={leaveVoiceRoom}>
-              <LogOut /> Leave voice room
+            <p className="text-[13px] text-muted">You're in {channel.name}. Mute, turn off sound or leave from the controls in the bottom left.</p>
+            <Button variant="danger" onClick={leaveVoiceChannel}>
+              <LogOut /> Leave voice channel
             </Button>
           </>
         ) : (
-          <Button variant="primary" onClick={() => void joinVoiceRoom(room.id)}>
-            <LogIn /> Join voice room
+          <Button variant="primary" onClick={() => void joinVoiceChannel(channel.id)}>
+            <LogIn /> Join voice channel
           </Button>
         )}
       </div>

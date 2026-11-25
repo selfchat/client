@@ -338,7 +338,7 @@ function CreateCommunityDialog({ open, start, onClose }: { open: boolean; start:
     }
   }, [open, start]);
   const titles: Record<CommunityStep, [string, string]> = {
-    choose: ["Create or join a community", "A place for a group of people, with rooms to talk in, members and roles."],
+    choose: ["Create or join a community", "A place for a group of people, with channels to talk in, members and roles."],
     create: ["Create a community", "A community runs on a computer that stays on. Pick where yours runs."],
     join: ["Join a community", "Paste the invite link someone sent you."],
   };

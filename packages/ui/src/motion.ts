@@ -101,7 +101,7 @@ export const collapse = {
 };
 
 /**
- * A panel sliding over the window from one edge (the rooms of a community
+ * A panel sliding over the window from one edge (the channels of a community
  * or its members in a narrow window), with a `fade` backdrop behind it.
  */
 export function drawer(from: "left" | "right") {

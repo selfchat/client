@@ -1,16 +1,16 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { LayoutGrid, LogIn, Plus } from "lucide-react";
 import { Button, Pane } from "@selfchat/ui";
-import { firstTextRoom, useCommunities } from "../../../core/communities";
+import { firstTextChannel, useCommunities } from "../../../core/communities";
 import { useUi } from "../../../core/ui-store";
 
 export const Route = createFileRoute("/_app/communities/")({
   // Back to where you were, or the first community.
   beforeLoad: () => {
-    const { communities, lastCommunity, lastRoom } = useCommunities.getState();
+    const { communities, lastCommunity, lastChannel } = useCommunities.getState();
     const community = communities.find((c) => c.id === lastCommunity) ?? communities[0];
-    const room = community && (lastRoom[community.id] ?? firstTextRoom(community));
-    if (community && room) throw redirect({ to: "/communities/$communityId/$roomId", params: { communityId: community.id, roomId: room } });
+    const channel = community && (lastChannel[community.id] ?? firstTextChannel(community));
+    if (community && channel) throw redirect({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: channel } });
   },
   component: NoCommunities,
 });
@@ -24,7 +24,7 @@ function NoCommunities() {
           <LayoutGrid className="size-5" />
         </span>
         <h2 className="font-display text-xl font-semibold tracking-tight">No communities yet</h2>
-        <p className="text-muted">A community is a place for a group of people, with rooms to talk in. Join one with an invite, or create your own.</p>
+        <p className="text-muted">A community is a place for a group of people, with channels to talk in. Join one with an invite, or create your own.</p>
         <div className="mt-1 flex gap-2">
           <Button onClick={() => open("joinCommunity")}>
             <LogIn /> Join a community

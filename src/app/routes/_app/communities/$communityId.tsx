@@ -4,8 +4,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { drawer, fade } from "@selfchat/ui";
 import { useCommunities } from "../../../core/communities";
 import { useUi } from "../../../core/ui-store";
-import { RoomsPane } from "../../../components/community-rooms";
-import { WIDE_FOR_ROOMS, useMediaQuery } from "../../../lib/media-query";
+import { ChannelsPane } from "../../../components/community-channels";
+import { WIDE_FOR_CHANNELS, useMediaQuery } from "../../../lib/media-query";
 
 export const Route = createFileRoute("/_app/communities/$communityId")({
   beforeLoad: ({ params }) => {
@@ -14,38 +14,38 @@ export const Route = createFileRoute("/_app/communities/$communityId")({
   component: CommunityLayout,
 });
 
-const rooms = drawer("left");
+const channels = drawer("left");
 
-/** A community: its rooms in a column (a slide-over in a narrow window), then the room. */
+/** A community: its channels in a column (a slide-over in a narrow window), then the channel. */
 function CommunityLayout() {
   const { communityId } = Route.useParams();
-  const roomId = useParams({ strict: false }).roomId;
+  const channelId = useParams({ strict: false }).channelId;
   const community = useCommunities((s) => s.communities.find((c) => c.id === communityId));
-  const docked = useMediaQuery(WIDE_FOR_ROOMS);
-  const roomsOpen = useUi((s) => s.roomsOpen);
-  const setRoomsOpen = useUi((s) => s.setRoomsOpen);
+  const docked = useMediaQuery(WIDE_FOR_CHANNELS);
+  const channelsOpen = useUi((s) => s.channelsOpen);
+  const setChannelsOpen = useUi((s) => s.setChannelsOpen);
 
   useEffect(() => {
-    if (docked) setRoomsOpen(false);
-  }, [docked, setRoomsOpen]);
+    if (docked) setChannelsOpen(false);
+  }, [docked, setChannelsOpen]);
   useEffect(() => {
-    if (!roomsOpen) return;
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setRoomsOpen(false);
+    if (!channelsOpen) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setChannelsOpen(false);
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [roomsOpen, setRoomsOpen]);
+  }, [channelsOpen, setChannelsOpen]);
 
   if (!community) return null;
   return (
     <>
-      {docked && <RoomsPane community={community} activeRoom={roomId} />}
+      {docked && <ChannelsPane community={community} activeChannel={channelId} />}
       <Outlet />
       <AnimatePresence>
-        {!docked && roomsOpen && (
+        {!docked && channelsOpen && (
           <>
-            <motion.div key="backdrop" {...fade} className="absolute inset-0 z-30 rounded-[14px] bg-black/45" onClick={() => setRoomsOpen(false)} />
-            <motion.div key="rooms" {...rooms} className="absolute top-0 bottom-0 left-[72px] z-40 flex" style={{ transformOrigin: "left" }}>
-              <RoomsPane community={community} activeRoom={roomId} className="shadow-pane" />
+            <motion.div key="backdrop" {...fade} className="absolute inset-0 z-30 rounded-[14px] bg-black/45" onClick={() => setChannelsOpen(false)} />
+            <motion.div key="channels" {...channels} className="absolute top-0 bottom-0 left-[72px] z-40 flex" style={{ transformOrigin: "left" }}>
+              <ChannelsPane community={community} activeChannel={channelId} className="shadow-pane" />
             </motion.div>
           </>
         )}

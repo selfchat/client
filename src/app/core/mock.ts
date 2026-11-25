@@ -21,7 +21,7 @@ import type {
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
-import { personId, sampleRoomMessages, voiceRoomLabel } from "./mock-communities";
+import { personId, sampleChannelMessages, voiceChannelLabel } from "./mock-communities";
 
 const KEY = "selfchat-preview-v1";
 
@@ -444,8 +444,8 @@ function demo(scenario: string | null = null): Db {
     mockGroupCalls.set(gid, { call: "demo-full", startedAt: now - 15 * minute, people: [bob, carol, dave, erin, frank] });
   }
 
-  // The sample communities (Communities tab) have a few rooms with a history.
-  db.messages.push(...sampleRoomMessages(demoMessage, me(), now));
+  // The sample communities (Communities tab) have a few channels with a history.
+  db.messages.push(...sampleChannelMessages(demoMessage, me(), now));
 
   persist();
   return db;
@@ -1116,16 +1116,16 @@ export const mockApi: CoreApi = {
   },
   typingIn: async () => [],
   async startCall(chatId) {
-    // Joining a sample voice room: you're in at once, there's no one to ring.
-    const room = voiceRoomLabel(chatId);
-    if (room) {
+    // Joining a sample voice channel: you're in at once, there's no one to ring.
+    const channel = voiceChannelLabel(chatId);
+    if (channel) {
       const call: CallInfo = {
         group: false,
         people: [],
         id: rid(),
         chatId,
         friendId: chatId,
-        friendName: room,
+        friendName: channel,
         outgoing: true,
         state: "active",
         answeredAt: Date.now(),

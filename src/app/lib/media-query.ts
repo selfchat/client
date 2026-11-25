@@ -13,7 +13,7 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
-/** Below this the members panel hides (it opens over the room instead). */
+/** Below this the members panel hides (it opens over the channel instead). */
 export const WIDE_FOR_MEMBERS = "(min-width: 1020px)";
-/** Below this the rooms column becomes a slide-over. */
-export const WIDE_FOR_ROOMS = "(min-width: 720px)";
+/** Below this the channels column becomes a slide-over. */
+export const WIDE_FOR_CHANNELS = "(min-width: 720px)";
