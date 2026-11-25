@@ -32,6 +32,9 @@ struct LinkData {
     /// Chat id → who started its group, so the new device agrees.
     #[serde(default)]
     creators: HashMap<String, String>,
+    /// Devices you removed, so the new device doesn't add them back.
+    #[serde(default)]
+    removed: Vec<String>,
 }
 
 /// The new device after setting itself up from a link.
@@ -106,7 +109,8 @@ impl Core {
                 }
             }
             let chats = creators.len();
-            let data = serde_json::to_string(&LinkData { backup, names, creators })?;
+            let removed = s.store.removed_devices()?;
+            let data = serde_json::to_string(&LinkData { backup, names, creators, removed })?;
             Ok((LinkAccount { words: s.words.phrase().to_string(), devices, data }, chats as u32 + 2))
         })
     }
@@ -130,7 +134,10 @@ impl Core {
             }
         }
         let me = session.my_device();
-        for d in account.devices.iter().filter(|d| **d != me) {
+        for d in data.removed.iter().filter(|d| **d != me) {
+            session.store.mark_device_removed(d, now)?;
+        }
+        for d in account.devices.iter().filter(|d| **d != me && !data.removed.contains(d)) {
             let name = data.names.get(d).cloned().unwrap_or_else(|| "Another device".into());
             session.store.put_my_device(d, &name, now)?;
         }
@@ -151,6 +158,8 @@ impl Core {
             if !cert.verify() || cert.identity != s.me() || cert.device == s.my_device() {
                 return Err(Error::UntrustedMember);
             }
+            // Linking a device again is the one way back after removing it.
+            s.store.unmark_device_removed(&cert.device)?;
             s.store.put_my_device(&cert.device, name, now_ms())?;
             s.store.my_device_seen(&cert.device, now_ms())?;
             Ok(s.store
@@ -174,12 +183,21 @@ impl Core {
     }
 
     /// Removes one of your devices from the account and from every chat.
+    /// Your other devices and your mailboxes hear too, and none of them
+    /// adds it back unless you link it again. (Anyone with your recovery
+    /// words can still link a new device: replacing them stops that.)
     pub fn remove_device(&self, device: &str) -> Result<()> {
         self.with(|s| {
             if device == s.my_device() {
                 return Err(Error::Protocol("To remove this device, remove it from another one.".into()));
             }
-            self.remove_device_in(s, device, true)
+            let at = now_ms();
+            self.remove_device_in(s, device, true)?;
+            self.tell_own(s, &OwnNote::DeviceRemoved { device: device.to_owned(), at })?;
+            for node in s.store.nodes()? {
+                s.store.queue_command(&node.id, &selfchat_proto::mailbox::OwnerCommand::Unpair { device: device.to_owned() })?;
+            }
+            Ok(())
         })?;
         self.emit(CoreEvent::Devices);
         self.wake();
@@ -190,6 +208,7 @@ impl Core {
     /// chat too (one commit per group, so only one device should do that).
     pub(crate) fn remove_device_in(&self, s: &Session, device: &str, from_chats: bool) -> Result<()> {
         s.store.remove_my_device(device)?;
+        s.store.mark_device_removed(device, now_ms())?;
         if !from_chats {
             return Ok(());
         }

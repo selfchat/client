@@ -684,9 +684,8 @@ impl Net {
         for item in items {
             ids.push(item.id.clone());
             let Some(bytes) = item.envelope.payload().and_then(|p| self.core.open_deposit(&p).ok()) else { continue };
-            let Ok(req) = serde_json::from_slice::<Request>(&bytes) else { continue };
             let core = self.core.clone();
-            let _ = tokio::task::spawn_blocking(move || core.handle_relayed(req)).await;
+            let _ = tokio::task::spawn_blocking(move || core.handle_mail(&bytes)).await;
         }
         let _ = self.node_call(mailbox, &NodeRequest::AckInbox { key: key.to_owned(), ids }).await;
     }
@@ -706,9 +705,8 @@ impl Net {
             for item in items {
                 ids.push(item.id.clone());
                 let Some(bytes) = item.envelope.payload() else { continue };
-                let Ok(req) = serde_json::from_slice::<Request>(&bytes) else { continue };
                 let core = self.core.clone();
-                let _ = tokio::task::spawn_blocking(move || core.handle_relayed(req)).await;
+                let _ = tokio::task::spawn_blocking(move || core.handle_mail(&bytes)).await;
             }
             let _ = self.node_call(node_id, &NodeRequest::Ack { cert, ids }).await;
         }
@@ -729,7 +727,8 @@ impl Net {
     /// for mailboxes from before inboxes, by identity on their mailbox
     /// servers. True if any took it.
     async fn deposit(&self, device: &str, req: &Request) -> bool {
-        let Ok(json) = serde_json::to_vec(req) else { return false };
+        // Signed by this device, so the person's app knows who sent it.
+        let Ok(json) = self.core.mail_for(device, req) else { return false };
         let inboxes = self.core.inboxes_for_device(device).unwrap_or_default();
         let sealed = if inboxes.is_empty() { None } else { self.core.seal_for_device(device, &json).ok() };
         for (inbox, mailbox) in sealed.as_ref().map(|_| inboxes).unwrap_or_default() {

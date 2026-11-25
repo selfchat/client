@@ -433,8 +433,8 @@ mod tests {
 
     #[test]
     fn choices_are_saved_and_read_back() {
-        let dir = tempfile_dir();
-        let path = dir.join("call-devices.json");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("call-devices.json");
         let audio = SystemAudio::new(path.clone());
         assert_eq!(audio.choice(), Choice::default(), "nothing picked yet: the system's");
         audio.choose(CallDeviceKind::Microphone, Some("mic-1".into())).unwrap();
@@ -447,8 +447,8 @@ mod tests {
 
     #[test]
     fn volumes_are_saved_capped_and_default_to_full() {
-        let dir = tempfile_dir();
-        let path = dir.join("call-devices.json");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("call-devices.json");
         let audio = SystemAudio::new(path.clone());
         assert_eq!((audio.choice().microphone_volume, audio.choice().speaker_volume), (100, 100));
         audio.set_volume(CallDeviceKind::Microphone, 150);
@@ -472,8 +472,8 @@ mod tests {
 
     #[test]
     fn a_damaged_file_means_the_systems_devices() {
-        let dir = tempfile_dir();
-        let path = dir.join("call-devices.json");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("call-devices.json");
         std::fs::write(&path, b"not json").unwrap();
         assert_eq!(SystemAudio::new(path).choice(), Choice::default());
     }
@@ -482,15 +482,11 @@ mod tests {
     #[test]
     #[ignore = "uses this computer's audio devices"]
     fn lists_this_computers_devices() {
-        let d = SystemAudio::new(tempfile_dir().join("call-devices.json")).devices();
+        let dir = tempfile::tempdir().unwrap();
+        let d = SystemAudio::new(dir.path().join("call-devices.json")).devices();
         println!("{d:#?}");
         assert!(!d.speakers.is_empty(), "a computer with speakers lists them");
         assert!(d.speakers.iter().all(|s| !s.id.is_empty() && !s.name.is_empty()));
     }
 
-    fn tempfile_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("selfchat-audio-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 }

@@ -268,6 +268,13 @@ impl Mls {
         Ok(group_id)
     }
 
+    /// Forgets a group this device joined but won't keep (a Welcome that
+    /// turned out not to be acceptable).
+    pub fn discard(&self, group_id: &[u8]) -> Result<()> {
+        let mut group = self.load(group_id)?;
+        group.delete(self.provider.storage()).map_err(mls)
+    }
+
     pub fn encrypt(&self, group_id: &[u8], data: &[u8]) -> Result<Vec<u8>> {
         let mut group = self.load(group_id)?;
         let msg = group.create_message(&self.provider, &self.signer, data).map_err(mls)?;

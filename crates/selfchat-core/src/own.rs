@@ -51,6 +51,10 @@ pub(crate) enum OwnNote {
     /// The sending device is leaving: its account data there is being
     /// deleted. The others take it off the account and out of the chats.
     Left,
+    /// You removed `device` from your account at `at` (ms), on the sending
+    /// device, which also took it out of the chats. The others take it off
+    /// the account and never add it back unless it's linked again.
+    DeviceRemoved { device: String, at: i64 },
     /// You replaced your recovery words on the sending device: these are
     /// the new ones, and the change both keys signed ([`crate::keys`]).
     /// Sealed with the old words' key, like every note before it.
@@ -172,6 +176,13 @@ impl Core {
             OwnNote::KeyChanged { words, change } => {
                 // Switched to once this request is handled.
                 self.note_key_changed(s, &words, change)?;
+            }
+            OwnNote::DeviceRemoved { device, at } => {
+                if device != s.my_device() {
+                    self.remove_device_in(s, &device, false)?;
+                    s.store.mark_device_removed(&device, at)?;
+                    events.push(CoreEvent::Devices);
+                }
             }
             OwnNote::Unknown => {}
         }

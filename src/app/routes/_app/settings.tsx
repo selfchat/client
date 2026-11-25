@@ -744,6 +744,7 @@ function DevicesSection() {
   const [code, setCode] = useState("");
   const [added, setAdded] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   return (
     <Section
       id="devices"
@@ -780,7 +781,7 @@ function DevicesSection() {
                 variant="ghost"
                 disabled={remove.isPending}
                 onClick={() => {
-                  if (confirm(`Remove ${d.name}? It will stop getting your messages. You can add it again later.`))
+                  if (confirm(`Remove ${d.name}? It will stop getting your messages, and only comes back if you add it again.`))
                     remove.mutate(d.id);
                 }}
               >
@@ -844,6 +845,17 @@ function DevicesSection() {
           <Smartphone /> Add a device
         </Button>
       )}
+      <div className={`${card} mt-4`}>
+        <Row
+          title="Lost a device"
+          detail="Remove it above to keep it out. Anyone with your recovery words can still add a new device, so replace them too."
+        >
+          <Button size="sm" variant="ghost" onClick={() => setReplacing(true)}>
+            Replace words
+          </Button>
+        </Row>
+      </div>
+      <ReplaceWordsDialog open={replacing} onClose={() => setReplacing(false)} />
       <TailscaleNote />
     </Section>
   );

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 26;
+const SCHEMA_VERSION: i64 = 27;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -332,6 +332,12 @@ CREATE TABLE device_addrs (
 );
 "#;
 
+/// Devices you removed from your account, so one that gets in touch again
+/// isn't added back. Only linking it again brings it back.
+const MIGRATION_27: &str = r#"
+CREATE TABLE devices_removed (device TEXT PRIMARY KEY, at INTEGER NOT NULL);
+"#;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted, call";
@@ -613,6 +619,9 @@ impl Store {
         }
         if version < 26 {
             self.conn.execute_batch(MIGRATION_26)?;
+        }
+        if version < 27 {
+            self.conn.execute_batch(MIGRATION_27)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1702,6 +1711,35 @@ impl Store {
     pub fn remove_my_device(&self, device: &str) -> Result<()> {
         self.conn.execute("DELETE FROM my_devices WHERE device = ?1", [device])?;
         Ok(())
+    }
+
+    /// Records a device as removed from your account (keeps the earliest time).
+    pub fn mark_device_removed(&self, device: &str, at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO devices_removed (device, at) VALUES (?1, ?2) ON CONFLICT(device) DO NOTHING",
+            params![device, at],
+        )?;
+        Ok(())
+    }
+
+    /// A device you linked again is no longer removed.
+    pub fn unmark_device_removed(&self, device: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM devices_removed WHERE device = ?1", [device])?;
+        Ok(())
+    }
+
+    pub fn is_device_removed(&self, device: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT 1 FROM devices_removed WHERE device = ?1", [device], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
+    pub fn removed_devices(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT device FROM devices_removed ORDER BY at")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     /// Set on a newly linked device until another device adds it to the chat.

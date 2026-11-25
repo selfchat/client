@@ -528,9 +528,11 @@ impl Core {
     }
 
     /// Handles a request that came through a mailbox server rather than from
-    /// the device itself. The certificate must still verify; MLS checks the
-    /// sender of everything inside.
-    pub fn handle_relayed(&self, req: Request) -> Response {
+    /// the device itself. Certificates are public, so `signed` says whether
+    /// the device the certificate names signed this mail (see
+    /// [`crate::mail`]). Unsigned mail is only read when the encryption
+    /// checks who sent it: MLS messages.
+    pub fn handle_relayed(&self, req: Request, signed: bool) -> Response {
         let from = req.from().clone();
         if !from.verify() {
             return refuse("This certificate doesn't check out.");
@@ -538,7 +540,9 @@ impl Core {
         match req {
             // Only meaningful live.
             Request::Ping { .. } | Request::Presence { .. } | Request::KeyPackage { .. } => Response::Ok,
-            other => self.handle_verified(&from, other),
+            other @ Request::Mls { .. } => self.handle_verified(&from, other, signed),
+            _ if !signed => refuse("Mail from a mailbox must be signed by the device that sent it."),
+            other => self.handle_verified(&from, other, true),
         }
     }
 
@@ -812,18 +816,28 @@ impl Core {
         if !from.verify() || from.device != remote {
             return refuse("This device's certificate doesn't match the connection.");
         }
-        self.handle_verified(&from, req)
+        self.handle_verified(&from, req, true)
     }
 
-    fn handle_verified(&self, from: &DeviceCert, req: Request) -> Response {
+    /// `proven`: the device `from` names sent this (it's the connection's
+    /// device, or it signed the mail). Unproven requests (unsigned MLS
+    /// messages from a mailbox) teach nothing about devices.
+    fn handle_verified(&self, from: &DeviceCert, req: Request, proven: bool) -> Response {
         let result = self.with(|s| {
             // Someone who replaced their recovery words: their old key only
             // from devices already known as theirs.
             let Some(from) = Self::admit(s, from)? else {
                 return Ok((refuse("That account moved to a new key."), vec![]));
             };
-            s.store.outbox_wake(&from.device)?;
-            if from.identity == s.me() && from.device != s.my_device() {
+            // A device you removed stays out, whatever it sends, until you
+            // link it again.
+            if from.identity == s.me() && s.store.is_device_removed(&from.device)? {
+                return Ok((refuse("This device was removed from the account."), vec![]));
+            }
+            if proven {
+                s.store.outbox_wake(&from.device)?;
+            }
+            if proven && from.identity == s.me() && from.device != s.my_device() {
                 // Another device of yours. Its certificate is signed by your
                 // account key, so it is yours even if this one hasn't met it.
                 if !s.store.is_my_device(&from.device)? {
@@ -916,14 +930,25 @@ impl Core {
         {
             return Ok((refuse("That chat id doesn't match."), vec![]));
         }
-        if kind == ChatKind::Direct
-            && from_me
-            && !info.members.iter().any(|m| m.identity != me && info.id == direct_chat_id(&me, &m.identity))
-        {
-            return Ok((refuse("That chat id doesn't match."), vec![]));
-        }
+        // The other person in a direct chat.
+        let other = match kind {
+            ChatKind::Direct if from_me => {
+                let Some(m) = info.members.iter().find(|m| m.identity != me && info.id == direct_chat_id(&me, &m.identity)) else {
+                    return Ok((refuse("That chat id doesn't match."), vec![]));
+                };
+                Some(m.identity.clone())
+            }
+            ChatKind::Direct => Some(from.identity.clone()),
+            ChatKind::Group => None,
+        };
         if !from_me && s.store.chat_exists(&info.id)? && !s.store.chat_members(&info.id)?.contains(&from.identity) {
             return Ok((refuse("That chat belongs to someone else."), vec![]));
+        }
+        // A direct chat can't be turned into a group, or a group into one.
+        let existing_kind = s.store.chat_kind(&info.id)?;
+        let kind_name = if kind == ChatKind::Group { "group" } else { "direct" };
+        if existing_kind.as_deref().is_some_and(|k| k != kind_name) {
+            return Ok((refuse("That chat id doesn't match."), vec![]));
         }
         // A group from someone who isn't your friend waits as an invite. One
         // you declined stays declined, unless a friend adds you again.
@@ -940,31 +965,72 @@ impl Core {
             }
         }
         let existed = s.store.chat_exists(&info.id)?;
+        let existing_group = existed && kind == ChatKind::Group;
+        let was_left = existed && s.store.chat_left_at(&info.id)?.is_some();
         let invite = kind == ChatKind::Group && !from_me && !inviter_is_friend;
         if invite && s.store.invite_declined(&info.id)? {
             return Ok((Response::Ok, vec![]));
         }
         let invite = invite && (!existed || s.store.chat_invite(&info.id)?.is_some());
         let gid = s.mls.join(&dm::decode_bytes(welcome)?)?;
-        s.save_mls()?;
         let group_id = hex::encode(&gid);
-        let roster = s.mls.members(&gid)?;
+        // Who's in the encrypted group (identity, device), as they're known now.
+        let in_group: Vec<(String, String)> = s
+            .mls
+            .members(&gid)?
+            .into_iter()
+            .map(|c| (Self::current_id(s, &c.identity), c.device))
+            .collect();
+        // The device that sent the Welcome must be in the group it's for,
+        // and a direct chat's group holds only its two people.
+        let stranger = other.as_ref().is_some_and(|o| in_group.iter().any(|(i, _)| *i != me && i != o));
+        if !in_group.iter().any(|(_, d)| *d == from.device) || stranger {
+            s.mls.discard(&gid)?;
+            s.save_mls()?;
+            return Ok((refuse("That group doesn't match the chat."), vec![]));
+        }
+        s.save_mls()?;
 
-        // People: everyone named in the chat info, plus everyone in the group.
+        // In a group you're already in, the sender may change only what an
+        // update sent inside the group could: its name, people and rights.
+        let can = if existing_group && !from_me {
+            crate::groups::rights(s, &info.id, &from.identity)?
+        } else {
+            crate::GroupRights { add_people: true, remove_people: true, edit_group: true, manage: true }
+        };
+        // Back into a group you'd left only from someone who may add people.
+        if was_left && !can.add_people {
+            s.mls.discard(&gid)?;
+            s.save_mls()?;
+            return Ok((refuse("Not available."), vec![]));
+        }
+        let current = s.store.chat_members(&info.id)?;
+
+        // People: a direct chat's two; a group's, those in its encrypted
+        // group (anyone else named joins with a later commit).
         let mut members: Vec<String> = vec![me.clone()];
-        for m in &info.members {
-            if !members.contains(&m.identity) && IdentityId::decode(&m.identity).is_some() {
-                members.push(m.identity.clone());
+        let mut add = |id: &str| {
+            if !members.iter().any(|m| m == id) && IdentityId::decode(id).is_some() {
+                members.push(id.to_owned());
+            }
+        };
+        match &other {
+            Some(o) => add(o),
+            None => {
+                for m in info.members.iter().filter(|m| in_group.iter().any(|(i, _)| *i == m.identity)) {
+                    add(&m.identity);
+                }
+                for (i, _) in &in_group {
+                    add(i);
+                }
             }
         }
-        for c in &roster {
-            if !members.contains(&c.identity) {
-                members.push(c.identity.clone());
-            }
+        if existing_group && !can.add_people {
+            members.retain(|m| *m == me || current.contains(m));
         }
         for identity in members.iter().filter(|m| **m != me) {
             let named = info.members.iter().find(|m| m.identity == *identity);
-            let devices: Vec<String> = roster.iter().filter(|c| c.identity == *identity).map(|c| c.device.clone()).collect();
+            let devices: Vec<String> = in_group.iter().filter(|(i, _)| i == identity).map(|(_, d)| d.clone()).collect();
             let known = s.store.contact(identity)?.is_some();
             let mut row = s.store.contact(identity)?.unwrap_or_else(|| ContactRow {
                 identity_id: identity.clone(),
@@ -998,19 +1064,20 @@ impl Core {
         }
         let refs: Vec<&str> = members.iter().map(String::as_str).collect();
         s.store.ensure_chat(&info.id, kind, &refs, now)?;
-        if kind == ChatKind::Group {
+        if kind == ChatKind::Group && can.edit_group {
             s.store.set_chat_title(&info.id, info.title.as_deref())?;
         }
         // Your other device adding this one to a chat someone else started:
-        // the chat's creator came with the link.
+        // the chat's creator came with the link. A group you're already in
+        // keeps its owner.
         let creator = match (s.store.chat_creator(&info.id)?, &info.owner) {
-            (Some(c), _) if from_me => c,
+            (Some(c), _) if from_me || existing_group => c,
             // A group names its owner; whoever added you may be someone else.
             (_, Some(owner)) if kind == ChatKind::Group && members.contains(owner) => owner.clone(),
             _ => from.identity.clone(),
         };
         s.store.set_chat_creator(&info.id, &creator)?;
-        if kind == ChatKind::Group && !from_me {
+        if kind == ChatKind::Group && !from_me && can.manage {
             s.store.set_chat_grants(&info.id, &clean_grants(&info.grants, &members))?;
         }
         s.store.set_chat_left(&info.id, None)?;
@@ -1024,13 +1091,22 @@ impl Core {
             s.store.set_invite_declined(&info.id, None)?;
         }
 
-        // Pick the group to send through (see the module docs).
-        let take = match s.store.active_group(&info.id)? {
-            None => true,
-            Some(current) => creator <= current.creator,
-        };
+        // Pick the group to send through (see the module docs). Never one
+        // with people the chat doesn't have. In a group you're already in,
+        // only its owner or your own device moves you to another group, or
+        // someone allowed to add people when you'd left; anyone else's is
+        // read alongside.
+        let from_owner = from_me || from.identity == creator;
+        let group_creator = if existing_group && !from_owner { from.identity.clone() } else { creator.clone() };
+        let fits = in_group.iter().all(|(i, _)| members.contains(i));
+        let take = fits
+            && match s.store.active_group(&info.id)? {
+                None => true,
+                Some(_) if existing_group && !from_owner => was_left && can.add_people,
+                Some(current) => group_creator <= current.creator,
+            };
         s.store.put_group(
-            &GroupRow { group_id: group_id.clone(), chat_id: info.id.clone(), creator: creator.clone(), active: false },
+            &GroupRow { group_id: group_id.clone(), chat_id: info.id.clone(), creator: group_creator, active: false },
             now,
         )?;
         if take {
@@ -1414,4 +1490,270 @@ fn clean_grants(grants: &[dm::Grant], members: &[String]) -> Vec<dm::Grant> {
         }
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::tests::core;
+    use selfchat_proto::identity::DeviceKey;
+
+    pub(crate) struct Dev {
+        pub core: Core,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Dev {
+        pub fn new(name: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let (core, _) = core(dir.path());
+            core.create_account(name, "#c8f542").unwrap();
+            Self { core, _dir: dir }
+        }
+
+        /// Another device on `of`'s account.
+        pub fn sibling(of: &Dev, name: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let (core, _) = core(dir.path());
+            let words = of.core.with(|s| Ok(s.words.phrase().to_string())).unwrap();
+            core.restore_account(&words, name, "#c8f542", None).unwrap();
+            Self { core, _dir: dir }
+        }
+
+        pub fn id(&self) -> String {
+            self.core.with(|s| Ok(s.me())).unwrap()
+        }
+
+        pub fn device(&self) -> String {
+            self.core.with(|s| Ok(s.my_device())).unwrap()
+        }
+
+        pub fn cert(&self) -> DeviceCert {
+            self.core.with(|s| Ok(s.cert.clone())).unwrap()
+        }
+    }
+
+    /// Delivers everything the devices have for each other, directly, the
+    /// way the network layer does, until nothing is left.
+    pub(crate) fn pump(devs: &[&Dev]) {
+        let find = |device: &str| devs.iter().find(|d| d.device() == device).copied();
+        for _ in 0..8 {
+            for a in devs {
+                for plan in a.core.add_plans().unwrap() {
+                    let mut kps = Vec::new();
+                    for device in &plan.devices {
+                        let Some(b) = find(device) else { continue };
+                        let first = a.core.first_contact_for_device(device);
+                        if let Response::KeyPackage { key_package } =
+                            b.core.handle_request(&a.device(), Request::KeyPackage { from: a.cert(), first })
+                        {
+                            kps.push(dm::decode_bytes(&key_package).unwrap());
+                        }
+                    }
+                    if !kps.is_empty() {
+                        a.core.apply_key_packages(&plan.chat_id, &kps).unwrap();
+                    }
+                }
+                while let Some(row) = a.core.outbox_due(i64::MAX).unwrap().into_iter().find(|r| find(&r.device).is_some()) {
+                    let b = find(&row.device).unwrap();
+                    let req: Request = serde_json::from_str(&row.request).unwrap();
+                    let outcome = match b.core.handle_request(&a.device(), req) {
+                        Response::Error { message, .. } => Delivery::Rejected(message),
+                        _ => Delivery::Delivered,
+                    };
+                    a.core.outbox_result(&row, outcome).unwrap();
+                }
+            }
+        }
+    }
+
+    pub(crate) fn befriend(a: &Dev, b: &Dev) {
+        a.core.add_friend(&b.core.friend_link().unwrap().full).unwrap();
+        pump(&[a, b]);
+        b.core.approve_request(&a.id()).unwrap();
+        pump(&[a, b]);
+    }
+
+    /// A Welcome `by` builds for a group of its own with `with` in it,
+    /// claiming to be the chat `info`.
+    fn own_group_welcome(by: &Dev, with: &[&Dev], info: ChatInfo) -> Request {
+        let kps: Vec<Vec<u8>> = with
+            .iter()
+            .map(|d| {
+                d.core
+                    .with(|s| {
+                        let k = s.mls.key_package()?;
+                        s.save_mls()?;
+                        Ok(k)
+                    })
+                    .unwrap()
+            })
+            .collect();
+        let welcome = by
+            .core
+            .with(|s| {
+                let gid: [u8; 16] = rand::random();
+                s.mls.create_group(&gid)?;
+                let kps = kps.iter().map(|k| s.mls.validate_key_package(k).map(|v| v.0)).collect::<Result<Vec<_>>>()?;
+                let (_, welcome) = s.mls.add_members(&gid, &kps)?;
+                s.save_mls()?;
+                Ok(welcome)
+            })
+            .unwrap();
+        Request::Welcome { from: by.cert(), welcome: dm::encode_bytes(&welcome), chat: info, first: None }
+    }
+
+    fn claim(mut req: Request, cert: DeviceCert) -> Request {
+        if let Request::Welcome { from, .. } = &mut req {
+            *from = cert;
+        }
+        req
+    }
+
+    #[test]
+    fn a_member_without_rights_cant_change_a_group_with_a_welcome() {
+        let (alice, bob, carol, dave) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Carol"), Dev::new("Dave"));
+        befriend(&alice, &bob);
+        befriend(&alice, &carol);
+        let chat = alice.core.create_group_chat("Team", &[bob.id(), carol.id()]).unwrap();
+        pump(&[&alice, &bob, &carol]);
+        let before = carol.core.with(|s| s.store.active_group(&chat.id)).unwrap().expect("Carol is in the group");
+        assert_eq!(carol.core.with(|s| s.store.chat_creator(&chat.id)).unwrap(), Some(alice.id()));
+
+        // Bob, with no rights, builds his own group with Carol and Dave in
+        // it, names it the team's, and gives himself everything.
+        let mut info = bob.core.with(|s| bob.core.chat_info(s, &chat.id)).unwrap();
+        info.title = Some("Taken over".into());
+        info.owner = Some(bob.id());
+        info.grants = vec![dm::Grant { identity: bob.id(), add_people: true, remove_people: true, edit_group: true }];
+        info.members.push(MemberInfo { identity: dave.id(), name: "Dave".into(), color: "#ffffff".into() });
+        let req = own_group_welcome(&bob, &[&carol, &dave], info);
+        carol.core.handle_request(&bob.device(), req);
+
+        let after = carol.core.chats().unwrap().into_iter().find(|c| c.id == chat.id).unwrap();
+        assert_eq!(after.title, "Team");
+        carol
+            .core
+            .with(|s| {
+                assert_eq!(s.store.chat_creator(&chat.id)?, Some(alice.id()));
+                assert!(s.store.chat_grants(&chat.id)?.is_empty(), "Bob gave himself no rights");
+                assert!(!s.store.chat_members(&chat.id)?.contains(&dave.id()), "nobody Bob brought is added");
+                assert_eq!(
+                    s.store.active_group(&chat.id)?.unwrap().group_id,
+                    before.group_id,
+                    "Carol still sends through Alice's group"
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_welcome_for_a_group_its_sender_isnt_in_is_refused() {
+        let (alice, bob, mallory) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Mallory"));
+        befriend(&alice, &bob);
+        // Mallory's group, with Bob in it, passed off by Alice as hers.
+        let info = ChatInfo {
+            id: hex::encode(rand::random::<[u8; 16]>()),
+            kind: dm::ChatKind::Group,
+            title: Some("Hi".into()),
+            members: vec![],
+            owner: Some(alice.id()),
+            grants: vec![],
+        };
+        let req = claim(own_group_welcome(&mallory, &[&bob], info.clone()), alice.cert());
+        assert!(matches!(bob.core.handle_request(&alice.device(), req), Response::Error { .. }));
+        assert!(bob.core.chats().unwrap().iter().all(|c| c.id != info.id));
+    }
+
+    #[test]
+    fn a_welcome_cant_turn_a_direct_chat_into_a_group() {
+        let (alice, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        befriend(&alice, &bob);
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        let info = ChatInfo { id: dm_id.clone(), kind: dm::ChatKind::Group, title: None, members: vec![], owner: None, grants: vec![] };
+        let req = own_group_welcome(&alice, &[&bob], info);
+        assert!(matches!(bob.core.handle_request(&alice.device(), req), Response::Error { .. }));
+        assert_eq!(bob.core.with(|s| s.store.chat_kind(&dm_id)).unwrap().as_deref(), Some("direct"));
+    }
+
+    #[test]
+    fn forged_mail_from_a_friend_or_your_own_device_is_refused() {
+        let (alice, bob, mallory) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Mallory"));
+        befriend(&alice, &bob);
+        let bob_laptop = Dev::sibling(&bob, "Bob");
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        let active = bob.core.with(|s| s.store.active_group(&dm_id)).unwrap().unwrap();
+        let info = ChatInfo {
+            id: dm_id.clone(),
+            kind: dm::ChatKind::Direct,
+            title: None,
+            members: vec![MemberInfo { identity: alice.id(), name: "Alice".into(), color: "#000000".into() }],
+            owner: None,
+            grants: vec![],
+        };
+        let mallory_key = mallory.core.with(|s| Ok(DeviceKey::from_bytes(&s.device.to_bytes()))).unwrap();
+
+        for claimed in [alice.cert(), bob_laptop.cert()] {
+            let req = claim(own_group_welcome(&mallory, &[&bob], info.clone()), claimed);
+            // Signed by Mallory, not by the device the certificate names.
+            let forged = crate::mail::sign(&mallory_key, &bob.id(), &req).unwrap();
+            assert!(bob.core.handle_mail(&forged).is_none());
+            // Not signed at all.
+            assert!(matches!(bob.core.handle_mail(&serde_json::to_vec(&req).unwrap()), Some(Response::Error { .. })));
+        }
+        bob.core
+            .with(|s| {
+                assert_eq!(s.store.active_group(&dm_id)?.unwrap().group_id, active.group_id, "the chat keeps its group");
+                assert!(s.store.my_devices()?.is_empty(), "no device was added from forged mail");
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn mail_signed_by_its_device_still_arrives() {
+        let (alice, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        befriend(&alice, &bob);
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        alice.core.send_message(&dm_id, "through a mailbox").unwrap();
+        let row = alice.core.outbox_due(i64::MAX).unwrap().into_iter().find(|r| r.device == bob.device()).unwrap();
+        let req: Request = serde_json::from_str(&row.request).unwrap();
+        let mail = alice.core.mail_for(&bob.device(), &req).unwrap();
+        assert!(matches!(bob.core.handle_mail(&mail), Some(Response::Ok)));
+        assert!(bob.core.messages(&dm_id, None, 10).unwrap().iter().any(|m| m.body == "through a mailbox"));
+    }
+
+    #[test]
+    fn a_removed_device_doesnt_come_back() {
+        let laptop = Dev::new("Alice");
+        let phone = Dev::sibling(&laptop, "Alice");
+        let tablet = Dev::sibling(&laptop, "Alice");
+        for d in [&phone, &tablet] {
+            laptop.core.finish_link("Device", &d.cert(), &[]).unwrap();
+        }
+        tablet.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
+        tablet.core.finish_link("Laptop", &laptop.cert(), &[]).unwrap();
+
+        laptop.core.remove_device(&phone.device()).unwrap();
+        // The tablet hears through your own notes.
+        pump(&[&laptop, &tablet]);
+        for d in [&laptop, &tablet] {
+            assert!(d.core.devices().unwrap().iter().all(|x| x.id != phone.device()));
+            // The phone gets in touch, directly and through a mailbox.
+            assert!(matches!(
+                d.core.handle_request(&phone.device(), Request::Ping { from: phone.cert() }),
+                Response::Error { .. }
+            ));
+            let note = phone.core.with(|s| Core::seal_own(s, &crate::own::OwnNote::Left)).unwrap();
+            let req = Request::Own { from: phone.cert(), sealed: note };
+            let mail = crate::mail::sign(&phone.core.with(|s| Ok(DeviceKey::from_bytes(&s.device.to_bytes()))).unwrap(), &d.id(), &req).unwrap();
+            assert!(matches!(d.core.handle_mail(&mail), Some(Response::Error { .. })));
+            assert!(d.core.devices().unwrap().iter().all(|x| x.id != phone.device()), "still removed");
+        }
+
+        // Linking it again brings it back.
+        laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
+        assert!(matches!(laptop.core.handle_request(&phone.device(), Request::Ping { from: phone.cert() }), Response::Ok));
+    }
 }

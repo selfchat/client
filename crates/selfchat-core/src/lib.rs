@@ -30,6 +30,7 @@ mod recovery;
 mod keys;
 pub use recovery::{FriendRecovery, HelpCheck, RecoveryFriend};
 mod tidy;
+mod mail;
 mod mailboxes;
 mod mailbox_sync;
 pub use mailboxes::{HeldFor, MailboxOfferInfo};
