@@ -329,11 +329,11 @@ async removeFromGroup(chatId: string, identity: string) : Promise<Result<ChatSum
 }
 },
 /**
- * Which service your own GIF key is for, if you set one up on this device.
+ * Which services you have your own GIF key for on this device.
  */
-async gifKeyService() : Promise<Result<GifKeyService | null, CommandError>> {
+async gifKeyServices() : Promise<Result<GifKeyService[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("gif_key_service") };
+    return { status: "ok", data: await TAURI_INVOKE("gif_key_services") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -352,11 +352,53 @@ async setGifKey(service: GifKeyService, key: string) : Promise<Result<null, Comm
 }
 },
 /**
- * Forgets your GIF key on this device.
+ * Forgets one service's GIF key on this device.
  */
-async removeGifKey() : Promise<Result<null, CommandError>> {
+async removeGifKey(service: GifKeyService) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_gif_key") };
+    return { status: "ok", data: await TAURI_INVOKE("remove_gif_key", { service }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Your favourite GIFs, newest first.
+ */
+async gifFavorites() : Promise<Result<GifInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_favorites") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stars a GIF from the picker: `data` is the whole GIF as a data URL, as
+ * `gif_data` gave it.
+ */
+async addGifFavorite(gif: GifInfo, data: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_gif_favorite", { gif, data }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removeGifFavorite(id: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_gif_favorite", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A favourite GIF as a data URL, to show or send.
+ */
+async gifFavoriteData(id: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_favorite_data", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

@@ -18,6 +18,7 @@ import type {
   MailboxDetails,
   MailboxSetupState,
   Mailbox,
+  GifInfo,
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
@@ -651,8 +652,9 @@ function dropMockChat(chatId: string) {
   persist();
 }
 
-/** The sample app's GIF key service; the key itself isn't kept. */
-let mockGifKey: "klipy" | "giphy" | null = null;
+/** The sample app's GIF key services (the keys themselves aren't kept) and favourite GIFs. */
+const mockGifKeys = new Set<"klipy" | "giphy">();
+let mockFavorites: { gif: GifInfo; data: string }[] = [];
 
 export const mockApi: CoreApi = {
   kind: "preview",
@@ -1042,13 +1044,25 @@ export const mockApi: CoreApi = {
   },
   // GIFs come through a mailbox server that has them (`?demo=servers`) unless you chose to search
   // directly, and directly when your choice allows it.
-  gifKeyService: async () => mockGifKey,
+  gifKeyServices: async () => [...mockGifKeys],
   async setGifKey(service, key) {
     if (!key.trim()) throw new Error("That doesn't look like a GIF key.");
-    mockGifKey = service;
+    mockGifKeys.add(service);
   },
-  async removeGifKey() {
-    mockGifKey = null;
+  async removeGifKey(service) {
+    mockGifKeys.delete(service);
+  },
+  gifFavorites: async () => mockFavorites.map((f) => f.gif),
+  async addGifFavorite(gif, data) {
+    if (!mockFavorites.some((f) => f.gif.id === gif.id)) mockFavorites.unshift({ gif, data });
+  },
+  async removeGifFavorite(id) {
+    mockFavorites = mockFavorites.filter((f) => f.gif.id !== id);
+  },
+  async gifFavoriteData(id) {
+    const f = mockFavorites.find((x) => x.gif.id === id);
+    if (!f) throw new Error("That GIF isn't a favourite any more.");
+    return f.data;
   },
   gifStatus: async () => ({
     route:
