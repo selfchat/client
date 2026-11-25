@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detailRows } from "./call-details.ts";
+import { connectionLine, detailGroups, detailRows, pathRows, statsText } from "./call-details.ts";
 
 const STATS = {
   direct: true,
@@ -53,4 +53,62 @@ test("a relayed call says so, and a microphone that's off says Off", () => {
 
 test("before the path is known it says Connecting", () => {
   assert.equal(rows({ ...STATS, direct: null, remote: null })["Connection"], "Connecting…");
+});
+
+test("a group call shows each connection: how it's routed, and its numbers", () => {
+  const c = { identity: "b", direct: true, rttMs: 18, sendKbps: 38.04, receiveKbps: 40.26, lossPercent: 0.34 };
+  assert.deepEqual(connectionLine(c as never), { route: "Direct · 18 ms", numbers: "38.0 up · 40.3 down kbps · 0.3% lost" });
+  assert.equal(connectionLine({ ...c, direct: false, rttMs: null } as never).route, "Through a relay");
+  assert.equal(connectionLine({ ...c, direct: null, rttMs: null } as never).route, "Connecting…");
+});
+
+const PATH = {
+  direct: true,
+  relay: null,
+  remote: "203.0.113.9:4000",
+  ipVersion: "v4" as const,
+  localNetwork: "local" as const,
+  remoteNetwork: "internet" as const,
+};
+
+test("the path names the relay, or the networks and the address", () => {
+  assert.deepEqual(pathRows(PATH), [
+    ["Your network", "Local network"],
+    ["Their network", "Internet"],
+    ["Internet protocol", "IPv4"],
+    ["Address", "203.0.113.9:4000"],
+  ]);
+  const relayed = { ...PATH, direct: false, relay: "relay.example", ipVersion: null, localNetwork: null, remoteNetwork: null };
+  assert.deepEqual(pathRows(relayed), [["Relay", "relay.example"]]);
+  assert.deepEqual(pathRows({ ...PATH, direct: null }), []);
+  const groups = detailGroups({ ...STATS, ...PATH, connections: [] } as never);
+  assert.ok(groups[0]!.rows.some(([label, value]) => label === "Their network" && value === "Internet"));
+});
+
+test("copied call details have the numbers, and nobody's name or address", () => {
+  const connection = {
+    ...PATH,
+    identity: "id-of-bob",
+    rttMs: 18,
+    jitterMs: 2,
+    lossPercent: 0.3,
+    audioLost: 1,
+    audioLate: 0,
+    sendKbps: 40,
+    receiveKbps: 41,
+    networkLost: 0,
+    bufferMs: 40,
+    speakerDb: -30,
+    quality: "good" as const,
+  };
+  const stats = { ...STATS, ...PATH, quality: "good", bitrateKbps: 64, connections: [connection] };
+  const one = statsText(stats as never, { group: false });
+  assert.match(one, /^selfchat call details\nCall: direct call\nQuality: Good\nRoute: Direct\nYour network: Local network/);
+  assert.match(one, /Round trip: 34 ms/);
+  assert.match(one, /Encryption: end-to-end/);
+  const relayed = { ...connection, direct: false, relay: "relay.example", remote: "relay.example" };
+  const group = statsText({ ...stats, remote: null, connections: [connection, relayed] } as never, { group: true });
+  assert.match(group, /group call, 3 people/);
+  assert.match(group, /Person 2: Good\n  Route: Through a relay\n  Relay: relay\.example/);
+  for (const text of [one, group]) assert.doesNotMatch(text, /203\.0\.113|id-of-bob/);
 });

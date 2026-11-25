@@ -1,18 +1,19 @@
 /**
  * The GIF button in the chat bar: search GIFs (or browse trending ones) and
- * send one as a file. Searches go through your mailbox server, so the GIF
- * service never learns who's searching. The button only shows when one of
- * your mailbox servers offers GIFs, and can be turned off in Settings.
+ * send one as a file. Searches go the way you chose in Settings › Files:
+ * through a mailbox server (so the GIF service never learns who's
+ * searching), directly, or a mailbox server first and then directly. The
+ * button can be turned off in Settings.
  */
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Button, Spinner, cn, popDown, popUp } from "@selfchat/ui";
+import { Spinner, cn, popDown, popUp } from "@selfchat/ui";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
-import { api, errorMessage, type GifInfo, type GifStatus } from "../core/api";
+import { api, errorMessage, type GifInfo, type GifSearch, type GifStatus } from "../core/api";
 import { usePickerPanel } from "./emoji-button";
 import { useAppState, useUpdateSettings } from "../core/queries";
 
@@ -64,11 +65,37 @@ export function gifRouteText(status: GifStatus | undefined): string {
     case "friend":
       return `Searched through ${status.friend ?? "a friend"}'s mailbox server.`;
     case "direct":
-      return "Searched directly. KLIPY sees your address.";
+      return "Searched directly. The GIF service sees your address.";
     default:
       return "GIFs aren't set up yet.";
   }
 }
+
+/** What searching directly means, shown next to the choices that can do it. */
+export const GIF_HEADS_UP =
+  "Searching directly, the GIF service sees your internet address and what you search for, never your name, friends or chats.";
+
+/** The three ways to search GIFs, for Settings › Files and the picker's setup step. */
+export const GIF_SEARCH_CHOICES: { value: GifSearch; label: string; detail: string; direct: boolean }[] = [
+  {
+    value: "mailbox",
+    label: "Through a mailbox server",
+    detail: "Yours, or a friend's that shares GIF search. The GIF service never sees your address.",
+    direct: false,
+  },
+  {
+    value: "mailboxFirst",
+    label: "Mailbox server first, then directly",
+    detail: "Private when a mailbox server can search for you, direct when none can.",
+    direct: true,
+  },
+  {
+    value: "direct",
+    label: "Directly from this device",
+    detail: "Fastest, and works without any mailbox server.",
+    direct: true,
+  },
+];
 
 export function GifButton({
   onPick,
@@ -136,12 +163,14 @@ export function GifButton({
   );
 }
 
-/** Height of the setup guide, for placing it. */
-const NEEDS_H = 420;
+/** Most height the setup step takes, for placing it; it scrolls past that. */
+const NEEDS_H = 460;
 
 /**
- * Turning GIFs on, for people who haven't: two plain choices, the quick
- * one and the private one, with what each means.
+ * Turning GIFs on, for people who haven't: the same three ways to search
+ * as in Settings › Files, with what each means. Picking one saves it.
+ * Picking a mailbox server (there's none that can search yet) goes on to
+ * setting one up.
  */
 function GifSetup({ onClose, directAvailable }: { onClose: () => void; directAvailable: boolean }) {
   const navigate = useNavigate();
@@ -149,56 +178,45 @@ function GifSetup({ onClose, directAvailable }: { onClose: () => void; directAva
   const update = useUpdateSettings();
   const settings = useAppState().data?.settings;
   const [busy, setBusy] = useState(false);
+  const choose = async (value: GifSearch) => {
+    setBusy(true);
+    try {
+      if (settings) await update.mutateAsync({ ...settings, gifsSearch: value });
+      await qc.invalidateQueries({ queryKey: ["gifStatus"] });
+      if (value === "mailbox") {
+        onClose();
+        void navigate({ to: "/settings", hash: "node" });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <div className="flex flex-col gap-3 px-4 py-4">
-      <div>
+    <div className="flex flex-col gap-2 overflow-y-auto px-4 py-4" style={{ maxHeight: NEEDS_H }}>
+      <div className="mb-1">
         <p className="font-medium">Turn on GIFs</p>
         <p className="mt-0.5 text-[13px] text-muted">Pick how selfchat finds GIFs. You can change it later in Settings › Files.</p>
       </div>
-      {directAvailable && (
-        <div className="rounded-xl border border-line bg-surface-2 px-3.5 py-3">
-          <p className="text-[13.5px] font-medium">Search directly</p>
-          <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">
-            Works straight away. The GIF service, KLIPY, sees your internet address and what you search for. It never sees
-            your name, your friends or your chats.
-          </p>
-          <Button
-            size="sm"
-            variant="primary"
-            className="mt-2.5"
+      {GIF_SEARCH_CHOICES.filter((c) => directAvailable || !c.direct).map((c) => (
+        <Fragment key={c.value}>
+          {/* The heads-up sits right above the choices it's about. */}
+          {c.value === "mailboxFirst" && (
+            <p className="mt-1 rounded-lg bg-surface-2 px-3 py-2 text-[12.5px] leading-relaxed text-muted">{GIF_HEADS_UP}</p>
+          )}
+          <button
+            type="button"
             disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                if (settings) await update.mutateAsync({ ...settings, gifsDirect: true });
-                await qc.invalidateQueries({ queryKey: ["gifStatus"] });
-              } finally {
-                setBusy(false);
-              }
-            }}
+            onClick={() => void choose(c.value)}
+            className="rounded-xl border border-line px-3.5 py-2.5 text-left hover:border-line-strong hover:bg-hover disabled:opacity-50"
           >
-            Turn on GIFs
-          </Button>
-        </div>
-      )}
-      <div className="rounded-xl border border-line px-3.5 py-3">
-        <p className="text-[13.5px] font-medium">Through a mailbox server</p>
-        <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">
-          More private. If you or a friend has a mailbox server with GIFs on, searches go through it and the GIF service
-          never sees you. It turns on by itself.
-        </p>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="mt-2 -ml-2"
-          onClick={() => {
-            onClose();
-            void navigate({ to: "/settings", hash: "node" });
-          }}
-        >
-          Set up a mailbox server
-        </Button>
-      </div>
+            <span className="block text-[13.5px] font-medium">{c.label}</span>
+            <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{c.detail}</span>
+            {c.value === "mailbox" && (
+              <span className="mt-1 block text-[12.5px] font-medium text-volt-text">Set up a mailbox server</span>
+            )}
+          </button>
+        </Fragment>
+      ))}
     </div>
   );
 }
@@ -214,7 +232,8 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
     return () => clearTimeout(t);
   }, [text]);
   const results = useInfiniteQuery({
-    queryKey: ["gifs", query],
+    // A GIF can only be fetched the way it was found, so each route has its own results.
+    queryKey: ["gifs", route, query],
     queryFn: ({ pageParam }) => api.gifSearch(query, pageParam),
     initialPageParam: 1,
     getNextPageParam: (last) => last.next ?? undefined,

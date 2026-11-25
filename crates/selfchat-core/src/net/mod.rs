@@ -37,6 +37,7 @@ use tokio::task::JoinHandle;
 mod call;
 mod friend_code;
 mod add_device;
+mod backups;
 mod restore;
 mod setup;
 mod gifs;
@@ -109,7 +110,16 @@ pub struct NetConfig {
     pub link_board: Option<DeviceCodeBoard>,
     /// How long a call rings before giving up (shorter in tests).
     pub ring_for: Duration,
+    /// A call connection that has sent nothing for this long is lost.
+    pub silent_for: Duration,
+    /// How long to try getting a lost call connection back.
+    pub reconnect_for: Duration,
 }
+
+/// No audio from the other side for this long: the connection is lost.
+const CALL_SILENT_FOR: Duration = Duration::from_secs(8);
+/// How long a call tries to get a lost connection back before giving up.
+const CALL_RECONNECT_FOR: Duration = Duration::from_secs(20);
 
 impl Default for NetConfig {
     /// The real app: relays, DHT and mDNS.
@@ -122,6 +132,8 @@ impl Default for NetConfig {
             localhost_only: false,
             link_board: None,
             ring_for: Duration::from_secs(dm::RING_SECS),
+            silent_for: CALL_SILENT_FOR,
+            reconnect_for: CALL_RECONNECT_FOR,
         }
     }
 }
@@ -137,6 +149,8 @@ impl NetConfig {
             localhost_only: true,
             link_board: None,
             ring_for: Duration::from_secs(dm::RING_SECS),
+            silent_for: CALL_SILENT_FOR,
+            reconnect_for: CALL_RECONNECT_FOR,
         }
     }
 }
@@ -183,8 +197,17 @@ pub struct Net {
     audio: call::CallAudio,
     /// How long a call rings before giving up.
     ring_for: Duration,
+    /// When a call connection counts as lost, and how long to get it back.
+    silent_for: Duration,
+    reconnect_for: Duration,
+    /// The microphone test running outside a call, if any.
+    mic_test: Mutex<Option<crate::audio::MicTest>>,
     /// When messages held for unknown groups were last dropped.
     held_swept: Mutex<Option<std::time::Instant>>,
+    /// When each person last started calls to you, to limit ringing.
+    rings: Mutex<HashMap<String, Vec<i64>>>,
+    /// Relays your own mailbox servers run, already added to this device's.
+    own_relays: Mutex<HashSet<String>>,
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -280,7 +303,12 @@ impl Net {
             call: Mutex::new(None),
             audio: call::CallAudio::default(),
             ring_for: cfg.ring_for,
+            silent_for: cfg.silent_for,
+            reconnect_for: cfg.reconnect_for,
+            mic_test: Mutex::new(None),
             held_swept: Mutex::new(None),
+            rings: Mutex::new(HashMap::new()),
+            own_relays: Mutex::new(HashSet::new()),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -458,6 +486,31 @@ impl Net {
         result
     }
 
+    /// Adds the relays your mailbox servers run (they say "relay" among
+    /// what they can do) to this device's, next to iroh's public ones. This
+    /// device then connects through whichever answers fastest, and friends
+    /// reach you through it too.
+    fn use_mailbox_relays(self: &Arc<Self>) {
+        let urls: Vec<iroh::RelayUrl> = self
+            .core
+            .mailboxes()
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|m| m.features)
+            .filter_map(|f| f.strip_prefix("relay=").and_then(|u| u.parse().ok()))
+            .filter(|u: &iroh::RelayUrl| u.scheme() == "https")
+            .filter(|u| !self.own_relays.lock().expect("relays lock").contains(&u.to_string()))
+            .collect();
+        for url in urls {
+            self.own_relays.lock().expect("relays lock").insert(url.to_string());
+            let n = self.clone();
+            tokio::spawn(async move {
+                tracing::info!(relay = %url, "using a relay your mailbox server runs");
+                n.endpoint.insert_relay(url.clone(), std::sync::Arc::new(url.into())).await;
+            });
+        }
+    }
+
     /// Saves where a device was just reached: its relay and the direct
     /// addresses the connection used, so after a restart the app connects
     /// at once instead of waiting for a lookup.
@@ -612,8 +665,20 @@ impl Net {
     async fn mail_loop(net: Weak<Net>) {
         loop {
             let Some(n) = net.upgrade() else { return };
-            for (node_id, _) in n.core.mailbox_addresses().unwrap_or_default() {
-                n.collect_from(&node_id).await;
+            // All at once: a server that's slow to answer doesn't hold up
+            // the others (your home server on the same network).
+            let collecting: Vec<_> = n
+                .core
+                .mailbox_addresses()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(node_id, _)| {
+                    let n = n.clone();
+                    tokio::spawn(async move { n.collect_from(&node_id).await })
+                })
+                .collect();
+            for c in collecting {
+                let _ = c.await;
             }
             drop(n);
             tokio::time::sleep(MAIL_EVERY).await;
@@ -626,8 +691,19 @@ impl Net {
     /// up to date.
     async fn mailbox_loop(net: Weak<Net>) {
         let mut last_sync: Option<std::time::Instant> = None;
+        let mut last_info: Option<std::time::Instant> = None;
         loop {
             let Some(n) = net.upgrade() else { return };
+            // What each of your mailbox servers can do (a relay of its own,
+            // GIF search): on start, then hourly.
+            if last_info.is_none_or(|t| t.elapsed() >= Duration::from_secs(60 * 60)) {
+                last_info = Some(std::time::Instant::now());
+                for (id, _) in n.core.mailbox_addresses().unwrap_or_default() {
+                    if let Ok(NodeResponse::Info { features, .. }) = n.node_call(&id, &NodeRequest::Info).await {
+                        let _ = n.core.set_mailbox_features(&id, &features);
+                    }
+                }
+            }
             if n.core.take_republish() {
                 n.republish().await;
             }
@@ -642,6 +718,8 @@ impl Net {
                 }
             }
             n.send_commands(None).await;
+            // Friends of friends: fresh vouches for friends who need one.
+            n.core.send_vouches();
             for id in n.core.take_mailbox_checks() {
                 n.check_mailbox(&id).await;
             }
@@ -667,7 +745,7 @@ impl Net {
         match self.node_call(id, &NodeRequest::Status { cert }).await {
             Ok(NodeResponse::Status { status }) => {
                 self.core.mailbox_seen(id);
-                let _ = self.core.set_mailbox_info(id, status.name.as_deref(), None);
+                let _ = self.core.mailbox_reported_name(id, status.name.as_deref());
                 self.restock(id).await;
             }
             other => tracing::warn!(%id, ?other, "a mailbox from another of your devices didn't answer this one yet"),
@@ -1063,6 +1141,7 @@ impl Net {
     fn tick(self: &Arc<Self>) {
         // Messages nobody got in time show as not sent, with a way to resend.
         self.core.expire_unsent();
+        self.use_mailbox_relays();
         // Messages held for groups that never arrived: on start, then hourly.
         {
             let mut last = self.held_swept.lock().expect("held lock");
@@ -1491,6 +1570,11 @@ impl Net {
         let Some(item) = dht.get_mutable_most_recent(&id.0, None).await.map_err(net_err)? else {
             return Ok(None);
         };
+        // An older record than one already seen (replayed from the network)
+        // never replaces what a newer one said.
+        if !self.core.record_is_newest(identity, item.seq())? {
+            return Ok(None);
+        }
         let packet = SignedPacket::from_parts_unchecked(
             item.key(),
             item.signature(),

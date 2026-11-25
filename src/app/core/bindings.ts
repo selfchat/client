@@ -591,9 +591,9 @@ async appLock() : Promise<Result<AppLock, CommandError>> {
 /**
  * Sets a PIN and turns the app lock on, or turns it off (`None`).
  */
-async setAppLockPin(pin: string | null) : Promise<Result<AppLock, CommandError>> {
+async setAppLockPin(pin: string | null, current: string | null) : Promise<Result<AppLock, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_pin", { pin }) };
+    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_pin", { pin, current }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1218,20 +1218,180 @@ async setFileCleanup(olderThanDays: number, minBytes: number) : Promise<Result<F
     else return { status: "error", error: e  as any };
 }
 },
-async backUpNow() : Promise<Result<null, CommandError>> {
+/**
+ * Your backup storage, and how each is doing.
+ */
+async backupStorages() : Promise<Result<BackupStorage[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("back_up_now") };
+    return { status: "ok", data: await TAURI_INVOKE("backup_storages") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * When your last backup reached your mailbox (ms since the epoch).
+ * "Back up now", for one storage or (null) all of them.
  */
-async lastMailboxBackup() : Promise<Result<number | null, CommandError>> {
+async backUpNow(storage: string | null) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("last_mailbox_backup") };
+    return { status: "ok", data: await TAURI_INVOKE("back_up_now", { storage }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * "Test connection".
+ */
+async testBackupStorage(location: S3Location, keys: S3Keys) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("test_backup_storage", { location, keys }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds S3-compatible storage, once the connection works.
+ */
+async addBackupStorage(location: S3Location, keys: S3Keys, schedule: BackupSchedule, keep: number) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_backup_storage", { location, keys, schedule, keep }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * When to back up to a storage, and (for storage you added) how many backups to keep.
+ */
+async setBackupSchedule(id: string, schedule: BackupSchedule, keep: number | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_backup_schedule", { id, schedule, keep }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Keys for a storage on this device, once they work.
+ */
+async setBackupKeys(id: string, keys: S3Keys) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_backup_keys", { id, keys }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Takes storage off your devices; the backups in it stay.
+ */
+async removeBackupStorage(id: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_backup_storage", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Starts signing in to Google Drive or OneDrive with your own app, and gives
+ * the page to open. Without a client, the one typed on this device before;
+ * `storage` is the storage to sign in to, or null to add or restore.
+ */
+async startBackupSignIn(kind: BackupStorageKind, client: SignInClient | null, storage: string | null) : Promise<Result<BackupSignIn, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_backup_sign_in", { kind, client, storage }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Waits for you to sign in in the browser.
+ */
+async finishBackupSignIn(signIn: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("finish_backup_sign_in", { signIn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops waiting for a sign-in, or forgets one that wasn't used.
+ */
+async cancelBackupSignIn(signIn: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_backup_sign_in", { signIn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds the storage a sign-in was for.
+ */
+async addSignedInStorage(signIn: string, schedule: BackupSchedule, keep: number) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_signed_in_storage", { signIn, schedule, keep }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * "Disconnect": takes the sign-in off this device; the backups stay.
+ */
+async disconnectBackupStorage(id: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("disconnect_backup_storage", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a new device: the backups for these words in storage, newest first.
+ */
+async findStorageBackups(words: string, location: S3Location, keys: S3Keys) : Promise<Result<FoundBackup[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("find_storage_backups", { words, location, keys }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a new device: the backups for these words in the storage signed in to,
+ * newest first.
+ */
+async findSignedInBackups(words: string, signIn: string) : Promise<Result<FoundBackup[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("find_signed_in_backups", { words, signIn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a new device: restores from one of them, and sets the storage up here.
+ */
+async restoreFromStorage(words: string, location: S3Location, keys: S3Keys, backup: string) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_from_storage", { words, location, keys, backup }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a new device: restores from one of them, and sets the storage up here.
+ */
+async restoreFromSignedIn(words: string, signIn: string, backup: string) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_from_signed_in", { words, signIn, backup }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1260,12 +1420,24 @@ async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
 }
 },
 /**
- * Calls the friend in a direct chat: rings all their devices. Fails when
- * none of them rang (that leaves a missed call in the chat).
+ * Calls a chat: the friend in a direct chat, or everyone in a group. Rings
+ * all their devices. Fails when none of them rang (that leaves a missed
+ * call in the chat).
  */
 async startCall(chatId: string) : Promise<Result<CallInfo, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("start_call", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Joins the group call going on in a group. Fails when it's over or full.
+ */
+async joinCall(chatId: string) : Promise<Result<CallInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("join_call", { chatId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1391,6 +1563,96 @@ async callStats() : Promise<CallStats | null> {
  */
 async callLevels() : Promise<CallLevels | null> {
     return await TAURI_INVOKE("call_levels");
+},
+/**
+ * Holds your push to talk key, or lets it go.
+ */
+async setTalking(held: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_talking", { held }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How you talk on calls on this computer: voice activity or push to talk,
+ * the sensitivity, and what's done to your microphone's sound.
+ */
+async voiceSettings() : Promise<Result<VoiceSettings, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Changes how you talk. A call that's on follows at once.
+ */
+async setVoiceSettings(settings: VoiceSettings) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_voice_settings", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The people you play louder or quieter in group calls, by identity, in
+ * percent. Anyone not listed plays at 100.
+ */
+async personVolumes() : Promise<Result<Partial<{ [key in string]: number }>, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("person_volumes") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets how loud one person plays in group calls, in percent (up to 200).
+ */
+async setPersonVolume(identity: string, percent: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_person_volume", { identity, percent }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Starts testing the microphone, playing you back with `hear`. Not during a
+ * call.
+ */
+async startMicTest(hear: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_mic_test", { hear }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Plays your voice back during a microphone test, or stops.
+ */
+async setMicTestHear(hear: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mic_test_hear", { hear }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The microphone test's level; nothing when no test is running. A test
+ * nobody asks about stops by itself.
+ */
+async micTestLevels() : Promise<MicTestLevels | null> {
+    return await TAURI_INVOKE("mic_test_levels");
+},
+async stopMicTest() : Promise<void> {
+    await TAURI_INVOKE("stop_mic_test");
 }
 }
 
@@ -1446,6 +1708,84 @@ progress: number;
  * A small preview: a blurred placeholder, or a video's first frame.
  */
 thumb: string | null }
+/**
+ * When to back up to one backup storage. Times of day are this computer's.
+ */
+export type BackupSchedule = 
+/**
+ * Every `hours` hours.
+ */
+{ every: "hours"; hours: number } | 
+/**
+ * Every day at `minute` (minutes after midnight).
+ */
+{ every: "day"; minute: number } | 
+/**
+ * Every week on `weekday` (0 Monday to 6 Sunday) at `minute`.
+ */
+{ every: "week"; weekday: number; minute: number } | 
+/**
+ * "Keep in sync": soon after something changes, at most once every
+ * `minutes`.
+ */
+{ every: "sync"; minutes: number } | 
+/**
+ * "Only when I ask": Back up now only.
+ */
+{ every: "manual" }
+/**
+ * A sign-in waiting for you in the browser.
+ */
+export type BackupSignIn = { 
+/**
+ * What to finish, cancel or use it by.
+ */
+id: string; 
+/**
+ * The sign-in page to open.
+ */
+url: string }
+/**
+ * A storage as Settings › Backups shows it.
+ */
+export type BackupStorage = { 
+/**
+ * For a mailbox, the mailbox's id.
+ */
+id: string; kind: BackupStorageKind; 
+/**
+ * Where S3-compatible storage is.
+ */
+s3: S3Location | null; schedule: BackupSchedule; 
+/**
+ * How many backups are kept. None for a mailbox, which decides itself.
+ */
+keep: number | null; lastBackupAt: number | null; 
+/**
+ * How much its backups take, and how many there are, once known.
+ */
+bytes: number | null; backups: number | null; 
+/**
+ * Why the last try didn't work.
+ */
+error: string | null; running: boolean; 
+/**
+ * This device can't back up there yet: it needs the keys, or for
+ * Google Drive and OneDrive, to be signed in.
+ */
+needsKeys: boolean; 
+/**
+ * How this device is signed in, for Google Drive and OneDrive.
+ */
+signIn: StorageSignIn | null }
+/**
+ * The kinds of backup storage.
+ */
+export type BackupStorageKind = 
+/**
+ * One of your mailbox servers (or a built-in mailbox).
+ */
+"mailbox" | "s3" | "googleDrive" | "oneDrive"
 /**
  * A microphone or speaker the call can use.
  */
@@ -1525,7 +1865,21 @@ problem: string | null;
 /**
  * How well the connection is doing, once known.
  */
-quality: CallQuality | null }
+quality: CallQuality | null; 
+/**
+ * The connection to everyone was lost and the call is trying to get it
+ * back. It ends as dropped if that doesn't work.
+ */
+reconnecting: boolean; 
+/**
+ * A call in a group. Then `chat_id` is the group, `friend_name` its
+ * name and `friend_id` whoever rang (you, for a call you made).
+ */
+group: boolean; 
+/**
+ * Everyone else in the call right now, once it's on.
+ */
+people: CallPerson[] }
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */
@@ -1535,14 +1889,24 @@ export type CallLevels = {
  */
 me: boolean; 
 /**
- * The friend is talking.
+ * The friend is talking (in a group call, anyone else is).
  */
 them: boolean; 
+/**
+ * Who else is talking, by identity. For the green ring on each voice
+ * tile of a group call.
+ */
+talking: string[]; 
 /**
  * How loud your microphone is right now, in dB (about -90 for
  * silence, 0 for as loud as it goes), whether or not it's muted.
  */
-microphoneDb: number }
+microphoneDb: number; 
+/**
+ * With voice activity, how loud you need to be for your voice to be
+ * sent, in dB. Moves by itself when the sensitivity is automatic.
+ */
+thresholdDb: number }
 /**
  * How a call went, kept with its message in the chat.
  */
@@ -1560,6 +1924,26 @@ export type CallOutcome =
  */
 "answered"
 /**
+ * Someone else in a call, as far as this device can tell.
+ */
+export type CallPerson = { identity: string; 
+/**
+ * Their microphone is off.
+ */
+muted: boolean; 
+/**
+ * They turned their sound off.
+ */
+deafened: boolean; 
+/**
+ * How well the connection to them is doing, once known.
+ */
+quality: CallQuality | null; 
+/**
+ * The connection to them was lost and is being got back.
+ */
+reconnecting: boolean }
+/**
  * How well a call's connection is doing, from its latency, jitter and
  * packet loss. The voice's bitrate follows it.
  */
@@ -1571,7 +1955,11 @@ export type CallRecord = { outcome: CallOutcome;
 /**
  * How long they talked, in milliseconds.
  */
-durationMs: number }
+durationMs: number; 
+/**
+ * A call in a group ("Group call, 12:03").
+ */
+group?: boolean }
 /**
  * Where a call is.
  */
@@ -1599,7 +1987,12 @@ direct: boolean | null;
 /**
  * The other device's address (direct), or the relay's name.
  */
-remote: string | null; rttMs: number | null; 
+remote: string | null; 
+/**
+ * For a call with one connection: the relay, address kind and networks
+ * of its path, as in [`ConnectionStats`].
+ */
+relay: string | null; ipVersion: IpVersion | null; localNetwork: NetworkKind | null; remoteNetwork: NetworkKind | null; rttMs: number | null; 
 /**
  * Largest packet the path carries, in bytes.
  */
@@ -1654,9 +2047,32 @@ codec: string;
  */
 bitrateKbps: number; 
 /**
- * How well the connection is doing.
+ * How well the connection is doing. In a group call, the weakest
+ * connection's.
  */
-quality: CallQuality | null }
+quality: CallQuality | null; 
+/**
+ * Each connection to another device in the call: one in a direct call,
+ * up to four in a group call. The numbers above are for the call as a
+ * whole (for one connection, that connection's).
+ */
+connections: ConnectionStats[] }
+/**
+ * Why a call ended when it wasn't a plain hang-up or ringing out.
+ */
+export type CallTrouble = 
+/**
+ * The person you called declined.
+ */
+"declined" | 
+/**
+ * Their devices are all on another call.
+ */
+"busy" | 
+/**
+ * The connection was lost during the call.
+ */
+"dropped"
 export type ChatKind = "direct" | "group"
 /**
  * How messages reach the others in a chat right now.
@@ -1716,7 +2132,11 @@ closed: boolean;
  * Muted until then (ms): no notification or chime, except when you're
  * @-mentioned. [`MUTED_FOREVER`] until you unmute it.
  */
-mutedUntil: number | null }
+mutedUntil: number | null; 
+/**
+ * Groups: a call is going on, and who's in it.
+ */
+groupCall: GroupCallInfo | null }
 /**
  * One line on the connection check screen.
  */
@@ -1734,6 +2154,35 @@ export type CheckState = "ok" | "warning" | "problem" |
  * What the UI gets when a command fails: a plain-words message it can show.
  */
 export type CommandError = { message: string }
+/**
+ * The numbers behind one connection of a call, for Call details.
+ */
+export type ConnectionStats = { 
+/**
+ * Whose device it is.
+ */
+identity: string; direct: boolean | null; remote: string | null; rttMs: number | null; mtu: number | null; congestionWindowKb: number | null; networkLost: number; sendKbps: number; receiveKbps: number; audioReceived: number; audioLost: number; audioLate: number; lossPercent: number; jitterMs: number; bufferMs: number; concealed: number; 
+/**
+ * How loud this person is, over the last second, in dB. `None` before
+ * any audio arrives.
+ */
+speakerDb: number | null; quality: CallQuality | null; 
+/**
+ * The relay the connection goes through, by name, when it's relayed.
+ */
+relay: string | null; 
+/**
+ * Which kind of address the connection uses, when it's direct.
+ */
+ipVersion: IpVersion | null; 
+/**
+ * What kind of network this device's end is on, when it's direct.
+ */
+localNetwork: NetworkKind | null; 
+/**
+ * What kind of network their end is on, when it's direct.
+ */
+remoteNetwork: NetworkKind | null }
 export type Contact = { identityId: string; name: string; color: string; 
 /**
  * Their profile picture, a `data:image/...` URL.
@@ -1775,7 +2224,12 @@ ignored: boolean;
  * When they replaced their recovery words (ms), if they did: their
  * identity key and safety code changed then.
  */
-keyChangedAt: number | null }
+keyChangedAt: number | null; 
+/**
+ * Friends of yours who vouched for them, when they sent you a friend
+ * request: who you both know.
+ */
+friendsInCommon: string[] }
 /**
  * Pushed to the UI when something changes, so it can refresh.
  */
@@ -1793,9 +2247,13 @@ export type CoreEvent =
  */
 { kind: "network" } | 
 /**
+ * Backup storage, or how backing up to it is going, changed.
+ */
+{ kind: "backups" } | 
+/**
  * A new message from someone else, for a notification.
  */
-{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean; muted: boolean } | 
+{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean; muted: boolean; missedCall: boolean } | 
 /**
  * Your profile changed on another of your devices.
  */
@@ -1816,6 +2274,11 @@ export type CoreEvent =
  * The call on this device started, changed or ended.
  */
 { kind: "call" } | 
+/**
+ * A call ended in a way worth a sound of its own. Comes just before the
+ * `Call` event that says it ended.
+ */
+{ kind: "callTrouble"; callId: string; trouble: CallTrouble } | 
 /**
  * Friend recovery changed: who holds a share of yours, or whose you hold.
  */
@@ -1881,6 +2344,18 @@ minBytes: number;
  * When it last ran (ms), and what it freed.
  */
 lastRun: number; lastFreed: number }
+/**
+ * A backup there.
+ */
+export type FoundBackup = { 
+/**
+ * What to ask for when restoring it.
+ */
+name: string; 
+/**
+ * When it was made (ms since the epoch).
+ */
+at: number; size: number }
 /**
  * Whose friend code it is: their name, to check, and their link, to add.
  */
@@ -1956,6 +2431,23 @@ title: string; width: number; height: number }
  */
 export type GifPage = { gifs: GifInfo[]; next: number | null }
 /**
+ * How GIFs are searched (Settings › Files).
+ */
+export type GifSearch = 
+/**
+ * Through a mailbox server (yours, or a friend's that shares GIF
+ * search), so the GIF service never sees you. Never directly.
+ */
+"mailbox" | 
+/**
+ * Through a mailbox server when one can, directly when none can.
+ */
+"mailboxFirst" | 
+/**
+ * Directly from this device, even when a mailbox server could.
+ */
+"direct"
+/**
  * How GIF search works right now, for the GIF button and Settings.
  */
 export type GifStatus = { 
@@ -1972,6 +2464,23 @@ friend: string | null;
  * This build can search directly (it has a GIF key).
  */
 directAvailable: boolean }
+/**
+ * A group call going on in a group, from the group's own messages: who's
+ * in it, so anyone in the group can join.
+ */
+export type GroupCallInfo = { call: string; 
+/**
+ * When the call started (ms since the epoch), for the timer.
+ */
+startedAt: number; 
+/**
+ * Identities of the people in it.
+ */
+people: string[]; 
+/**
+ * It has the most people it can: joining says "This call is full".
+ */
+full: boolean }
 /**
  * What one member of a group may do besides talking.
  */
@@ -2062,6 +2571,22 @@ deleteOldest: boolean;
  * should try them (mailbox ids). None: all of them.
  */
 mailboxes: string[] | null }
+/**
+ * When your voice is sent on a call.
+ */
+export type InputMode = 
+/**
+ * While you're talking: louder than the sensitivity.
+ */
+"voiceActivity" | 
+/**
+ * While you hold your push to talk key.
+ */
+"pushToTalk"
+/**
+ * The kind of internet address a connection uses.
+ */
+export type IpVersion = "v4" | "v6"
 /**
  * What a link points to, before the picture is shrunk.
  */
@@ -2208,6 +2733,23 @@ paired: string | null;
  * Why the last try failed.
  */
 error: string | null }
+/**
+ * How pictures and files from someone show.
+ */
+export type MediaRule = 
+/**
+ * Pictures show, and files download as usual.
+ */
+"show" | 
+/**
+ * Pictures are blurred until you click them; files wait until you
+ * download them.
+ */
+"blur" | 
+/**
+ * Nothing downloads until you choose to.
+ */
+"dontDownload"
 export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus; 
 /**
  * The message this one replies to.
@@ -2232,7 +2774,12 @@ deleted: boolean;
 /**
  * A call that ended: show it as a call, with `body` as its summary.
  */
-call: CallRecord | null }
+call: CallRecord | null; 
+/**
+ * How its pictures and files show, by your privacy settings for who
+ * sent it.
+ */
+media: MediaRule }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's mailbox server.
@@ -2243,6 +2790,58 @@ export type MessageStatus =
  * it comes online.
  */
 "stored" | "delivered" | "read" | "failed"
+/**
+ * Direct messages from people who aren't your friends.
+ */
+export type MessagesFrom = 
+/**
+ * Their messages don't reach you; a request shows only their name.
+ */
+"off" | 
+/**
+ * Their messages wait in Requests, quietly.
+ */
+"request" | 
+/**
+ * People from a shared group can write to you straight away.
+ */
+"anyone"
+/**
+ * A microphone test's level, for the meter.
+ */
+export type MicTestLevels = { 
+/**
+ * How loud your microphone is, in dB, after processing.
+ */
+microphoneDb: number; 
+/**
+ * With voice activity, how loud you need to be to be heard.
+ */
+thresholdDb: number; 
+/**
+ * Your voice would be sent right now.
+ */
+sending: boolean }
+/**
+ * What kind of network an address belongs to.
+ */
+export type NetworkKind = 
+/**
+ * The same computer.
+ */
+"thisDevice" | 
+/**
+ * A home or office network.
+ */
+"local" | 
+/**
+ * An address shared by a carrier, or given by a private network.
+ */
+"shared" | 
+/**
+ * The open internet.
+ */
+"internet"
 export type NetworkStatus = { 
 /**
  * The network layer is running.
@@ -2276,6 +2875,26 @@ tailscale?: boolean;
  */
 networkId?: string }
 export type NewAccount = { profile: Profile; words: string[] }
+/**
+ * How strongly background noise is taken out of your microphone.
+ */
+export type NoiseStrength = "low" | "moderate" | "high" | "veryHigh"
+/**
+ * Who sees when you're online.
+ */
+export type OnlineTo = 
+/**
+ * Friends and people in your groups.
+ */
+"everyone" | 
+/**
+ * Friends only.
+ */
+"friends" | 
+/**
+ * Nobody: you show as offline, and Away doesn't apply.
+ */
+"nobody"
 /**
  * A file to send: a path on this device, or bytes (pasted pictures).
  */
@@ -2339,7 +2958,52 @@ requestPreviews: boolean;
  * "Slow down bots": a stranger's first request must carry a proof of
  * work for you. Off until most apps send one.
  */
-requireFirstContactWork: boolean }
+requireFirstContactWork: boolean; 
+/**
+ * Who can send you a friend request, as switches. Unset (settings from
+ * before 0.6): read from [`Self::friend_requests`].
+ */
+requests?: RequestSwitches | null; 
+/**
+ * Direct messages from people who aren't your friends. Unset: read
+ * from [`Self::messages_from_anyone`].
+ */
+messages?: MessagesFrom | null; 
+/**
+ * Who sees your picture, About me and status. Unset: read from
+ * [`Self::profile_to_groups`].
+ */
+profileTo?: ProfileTo | null; 
+/**
+ * Pictures and files your friends send.
+ */
+mediaFromFriends: MediaRule; 
+/**
+ * Pictures and files from people who aren't your friends.
+ */
+mediaFromOthers: MediaRule; 
+/**
+ * Who sees when you're online.
+ */
+onlineTo: OnlineTo; 
+/**
+ * Show when you're typing. Off, you don't see when others are typing
+ * either.
+ */
+showTyping: boolean }
+/**
+ * What selfchat does to your microphone's sound before sending it. With
+ * everything off, the sound goes as the microphone gives it.
+ */
+export type Processing = { noiseSuppression: boolean; noiseStrength: NoiseStrength; 
+/**
+ * Takes what your speaker plays out of your microphone.
+ */
+echoCancellation: boolean; 
+/**
+ * Brings a quiet voice up to a normal level.
+ */
+automaticGain: boolean }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.
@@ -2358,6 +3022,23 @@ status?: CustomStatus | null;
  * picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
  */
 banner?: string | null }
+/**
+ * Who sees your picture, About me and status. Everyone else sees your
+ * name and colour.
+ */
+export type ProfileTo = 
+/**
+ * Friends and everyone in your groups.
+ */
+"groups" | 
+/**
+ * Friends, and groups of up to [`SMALL_GROUP`] people.
+ */
+"smallGroups" | 
+/**
+ * Friends only.
+ */
+"friends"
 /**
  * One emoji's reactions on a message.
  */
@@ -2388,6 +3069,25 @@ authorId: string | null;
  */
 snippet: string }
 /**
+ * Who can send you a friend request. Any that's on lets them; with all
+ * off, your link and code stop working for new people, and you can still
+ * add others yourself.
+ */
+export type RequestSwitches = { 
+/**
+ * Anyone with your link or code.
+ */
+link: boolean; 
+/**
+ * Someone who shares a friend with you: their request says who you
+ * both know.
+ */
+friendsOfFriends: boolean; 
+/**
+ * People in your groups.
+ */
+groups: boolean }
+/**
  * Who can send you a friend request.
  */
 export type RequestsFrom = 
@@ -2403,6 +3103,30 @@ export type RequestsFrom =
  * Nobody: only you can add friends.
  */
 "nobody"
+/**
+ * The keys to a bucket. Kept in the OS key store only.
+ */
+export type S3Keys = { accessKey: string; secretKey: string }
+/**
+ * Where in S3-compatible storage backups go. Never holds keys.
+ */
+export type S3Location = { provider: S3Provider; 
+/**
+ * Like `https://s3.us-west-004.backblazeb2.com`.
+ */
+endpoint: string; 
+/**
+ * Empty for the provider's usual one.
+ */
+region: string; bucket: string; 
+/**
+ * A folder in the bucket, or empty for the top.
+ */
+folder: string }
+/**
+ * Who runs the storage, for the endpoint the app fills in.
+ */
+export type S3Provider = "backblazeB2" | "amazonS3" | "cloudflareR2" | "wasabi" | "custom"
 /**
  * Options for sending a message.
  */
@@ -2463,12 +3187,14 @@ ringVolume: number;
  */
 ringOnDnd: boolean; 
 /**
- * Search GIFs directly when no mailbox server offers them (the GIF
- * service then sees this device's address). On this device.
+ * How GIFs are searched: through a mailbox server, directly, or a
+ * mailbox server first. Directly, the GIF service sees this device's
+ * address. On this device.
  */
-gifsDirect: boolean; 
+gifsSearch: GifSearch; 
 /**
- * Back up to your mailbox servers every day.
+ * Whether a mailbox you haven't chosen a backup schedule for is backed
+ * up to every day. Set before there was a schedule per backup storage.
  */
 autoBackup: boolean; 
 /**
@@ -2499,6 +3225,16 @@ hold: HoldSettings;
  */
 privacy: PrivacySettings }
 /**
+ * Your own app's client ID, and for Google its client secret (Google
+ * doesn't treat a desktop app's as secret, but it stays in the key store
+ * all the same).
+ */
+export type SignInClient = { clientId: string; 
+/**
+ * Empty for Microsoft, which has none.
+ */
+clientSecret: string }
+/**
  * A file ready to preview and send.
  */
 export type StagedFile = { token: string; path: string; name: string; size: number }
@@ -2511,6 +3247,19 @@ export type StorageInfo = { sentBytes: number; receivedBytes: number;
  * Biggest first.
  */
 chats: StorageChat[] }
+/**
+ * How this device stands with storage you sign in to.
+ */
+export type StorageSignIn = { signedIn: boolean; 
+/**
+ * The account ended the sign-in: "Sign in again".
+ */
+ended: boolean; 
+/**
+ * The client ID typed on this device, if one was. The secret stays in
+ * the key store.
+ */
+clientId: string | null }
 export type Theme = "graphite" | "paper" | "system"
 /**
  * The status you choose in the status menu.
@@ -2524,6 +3273,19 @@ export type UserStatus = "online" | "away" |
  * You look offline but still get messages.
  */
 "invisible"
+/**
+ * How you talk on calls, on this device.
+ */
+export type VoiceSettings = { inputMode: InputMode; 
+/**
+ * Voice activity works out how loud you need to be by itself.
+ */
+automaticSensitivity: boolean; 
+/**
+ * How loud you need to be when it isn't automatic, in dB below full
+ * scale (-90 to 0).
+ */
+sensitivityDb: number; processing: Processing }
 
 /** tauri-specta globals **/
 

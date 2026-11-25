@@ -1,6 +1,6 @@
 //! Notes between your own devices: closing a chat, clearing its history,
-//! deleting messages for yourself, muting, your mailboxes and "Hold
-//! messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
+//! deleting messages for yourself, muting, your mailboxes, backup storage
+//! and "Hold messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
 //! (derived from your recovery words) and sent as `Request::Own`, through
 //! the outbox like everything else, so a device that's off gets it later.
 
@@ -12,6 +12,9 @@ use crate::{crypto, now_ms, Core, CoreEvent, Error, HoldSettings, Result, Sessio
 
 const LABEL_OWN: &str = "selfchat/own-notes/v1";
 const AAD: &[u8] = b"selfchat/own-note/v1";
+/// How long a read note is remembered, so a copy can't be replayed.
+/// Mail on a mailbox is deleted well before this.
+const SEEN_FOR_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
 /// What one of your devices tells the others.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -59,6 +62,11 @@ pub(crate) enum OwnNote {
     /// the new ones, and the change both keys signed ([`crate::keys`]).
     /// Sealed with the old words' key, like every note before it.
     KeyChanged { words: String, change: selfchat_proto::key_change::KeyChange },
+    /// Backup storage added or changed (a record of `backup_storage`).
+    /// Never its keys.
+    BackupStorage { storage: serde_json::Value },
+    /// Backup storage removed at `at` (ms).
+    BackupStorageRemoved { id: String, at: i64 },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -95,6 +103,13 @@ impl Core {
         // Sealed with your words, or (from a device still catching up) with
         // the ones you replaced.
         let bytes = dm::decode_bytes(sealed)?;
+        // Each note is sealed with a fresh nonce, so the same bytes twice
+        // is a copy sent again: ignored.
+        let hash = blake3::hash(&bytes).to_hex().to_string();
+        let now = now_ms();
+        if !s.store.note_seen(&hash, now, now - SEEN_FOR_MS)? {
+            return Ok(vec![]);
+        }
         let plain = match crypto::open(&s.words.derive(LABEL_OWN), &bytes, AAD) {
             Ok(p) => p,
             Err(e) => match Self::retired_words(s) {
@@ -183,6 +198,14 @@ impl Core {
                     s.store.mark_device_removed(&device, at)?;
                     events.push(CoreEvent::Devices);
                 }
+            }
+            OwnNote::BackupStorage { storage } => {
+                self.apply_backup_storage(s, &storage)?;
+                events.push(CoreEvent::Backups);
+            }
+            OwnNote::BackupStorageRemoved { id, at } => {
+                self.apply_backup_storage_removed(s, &id, at)?;
+                events.push(CoreEvent::Backups);
             }
             OwnNote::Unknown => {}
         }

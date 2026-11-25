@@ -1,13 +1,15 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileArchive, HardDrive, Server, Smartphone, Users } from "lucide-react";
-import { Button, Field, Input, Textarea, cn } from "@selfchat/ui";
+import { ArrowLeft, Cloud, FileArchive, HardDrive, Server, Smartphone, Users } from "lucide-react";
+import { Button, Field, Input, Textarea, cn, collapse } from "@selfchat/ui";
 import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
 import { WindowFrame } from "../components/window-frame";
 import { AskFriendsDialog } from "../components/friend-recovery";
 import { DocsLink } from "../components/docs-link";
+import { RestoreFromStorage, type PickedBackup } from "../components/restore-storage";
 
 export const Route = createFileRoute("/restore")({
   beforeLoad: async ({ context }) => {
@@ -17,7 +19,7 @@ export const Route = createFileRoute("/restore")({
   component: Restore,
 });
 
-type Source = "file" | "mailbox" | "none";
+type Source = "file" | "mailbox" | "storage" | "none";
 
 function Restore() {
   const [words, setWords] = useState("");
@@ -27,18 +29,24 @@ function Restore() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [picked, setPicked] = useState<PickedBackup | null>(null);
   const navigate = useNavigate();
   const qc = useQueryClient();
 
   const count = words.trim() ? words.trim().split(/\s+/).length : 0;
-  const ready = count === 24 && (source === "file" ? !!file : source === "mailbox" ? true : !!name.trim());
+  // A backup found with other words than these isn't picked.
+  const chosen = { file: !!file, mailbox: true, storage: picked?.words === words, none: !!name.trim() }[source];
+  const ready = count === 24 && chosen;
 
   const restore = async () => {
     setBusy(true);
     setError(null);
     try {
       if (source === "mailbox") await api.restoreFromMailbox(words);
-      else await api.restoreAccount(words, name, randomAvatarColor(), source === "file" ? file : null);
+      else if (source === "storage" && picked) {
+        if (picked.from === "s3") await api.restoreFromStorage(words, picked.location, picked.keys, picked.backup);
+        else await api.restoreFromSignedIn(words, picked.signIn, picked.backup);
+      } else await api.restoreAccount(words, name, randomAvatarColor(), source === "file" ? file : null);
       await qc.invalidateQueries({ queryKey: qk.state });
       await navigate({ to: "/direct" });
     } catch (e) {
@@ -117,6 +125,13 @@ function Restore() {
               selected={source === "mailbox"}
               onSelect={() => setSource("mailbox")}
             />
+            <SourceOption
+              icon={<Cloud />}
+              title="My backup storage"
+              detail="Google Drive, OneDrive or an S3-compatible bucket you added."
+              selected={source === "storage"}
+              onSelect={() => setSource("storage")}
+            />
             <SourceOption icon={<Server />} title="My community server" detail="Coming with communities" disabled />
             <SourceOption
               title="Just my account"
@@ -125,6 +140,14 @@ function Restore() {
               onSelect={() => setSource("none")}
             />
           </fieldset>
+
+          <AnimatePresence initial={false}>
+            {source === "storage" && (
+              <motion.div key="storage" {...collapse} className="overflow-hidden">
+                <RestoreFromStorage words={words} ready={count === 24} picked={picked} onPick={setPicked} />
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {source === "none" && (
             <Field label="Username">

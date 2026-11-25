@@ -4,14 +4,17 @@
 //! rate and channels they like; `selfchat_core::audio` turns that into the
 //! 48 kHz mono a call uses. The streams live on their own thread, because
 //! on some systems they can't move between threads. Picking another device
-//! during a call, or a device going away, rebuilds them on that thread
-//! without the call noticing. Dropping the guard stops them.
+//! during a call, a device going away, the one you picked being plugged back
+//! in, or the system's own changing rebuilds them on that thread without the
+//! call noticing. Dropping the guard stops them.
 //!
-//! What you picked is kept in a small file next to the app's data: it's
-//! about this computer's devices, so it isn't synced anywhere.
+//! What you picked, how you talk and how loud you play each person are kept
+//! in a small file next to the app's data: they're about this computer and
+//! its devices, so they aren't synced anywhere.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,12 +22,15 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream};
 use selfchat_core::audio::{AudioDevice, AudioPorts, MicChunker, Speaker, SpeakerFeed};
+use selfchat_core::VoiceSettings;
 use serde::{Deserialize, Serialize};
 
 /// How long to wait for the devices to start.
 const OPEN_WITHIN: Duration = Duration::from_secs(5);
 /// After a device fails, wait this long before trying again.
 const RETRY_AFTER: Duration = Duration::from_millis(500);
+/// How often to look for a device plugged in, or a new system default.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
 /// How often to log that a device skipped some audio, at most.
 const GLITCH_LOG_EVERY: Duration = Duration::from_secs(30);
 
@@ -83,11 +89,22 @@ struct Choice {
     speaker: Option<String>,
     microphone_volume: u16,
     speaker_volume: u16,
+    /// How you talk, and what's done to your microphone's sound.
+    voice: VoiceSettings,
+    /// How loud to play each person you changed, by identity, in percent.
+    person_volumes: BTreeMap<String, u16>,
 }
 
 impl Default for Choice {
     fn default() -> Self {
-        Self { microphone: None, speaker: None, microphone_volume: 100, speaker_volume: 100 }
+        Self {
+            microphone: None,
+            speaker: None,
+            microphone_volume: 100,
+            speaker_volume: 100,
+            voice: VoiceSettings::default(),
+            person_volumes: BTreeMap::new(),
+        }
     }
 }
 
@@ -218,6 +235,41 @@ impl SystemAudio {
         self.save(&saved);
     }
 
+    /// How you talk on calls.
+    pub fn voice_settings(&self) -> VoiceSettings {
+        self.choice().voice
+    }
+
+    /// Changes how you talk, and saves it. A call that's on follows at once.
+    pub fn set_voice_settings(&self, mut voice: VoiceSettings) {
+        voice.sensitivity_db = voice.sensitivity_db.clamp(-90, 0);
+        let saved = {
+            let mut choice = self.choice.lock().unwrap_or_else(|p| p.into_inner());
+            choice.voice = voice;
+            choice.clone()
+        };
+        self.save(&saved);
+    }
+
+    /// The people you play louder or quieter, by identity, in percent.
+    pub fn person_volumes(&self) -> BTreeMap<String, u16> {
+        self.choice().person_volumes
+    }
+
+    /// Sets how loud one person plays in group calls, in percent (100 as
+    /// they come, up to `MAX_VOLUME`), and saves it.
+    pub fn set_person_volume(&self, identity: String, percent: u16) {
+        let saved = {
+            let mut choice = self.choice.lock().unwrap_or_else(|p| p.into_inner());
+            match percent.min(MAX_VOLUME) {
+                100 => choice.person_volumes.remove(&identity),
+                v => choice.person_volumes.insert(identity, v),
+            };
+            choice.clone()
+        };
+        self.save(&saved);
+    }
+
     fn save(&self, choice: &Choice) {
         if let Ok(json) = serde_json::to_vec_pretty(choice) {
             if let Err(e) = std::fs::write(&self.path, json) {
@@ -245,6 +297,60 @@ impl AudioDevice for SystemAudio {
         *self.live.lock().unwrap_or_else(|p| p.into_inner()) = Some(control_tx.clone());
         Ok(AudioPorts { mic, speaker, guard: Box::new(Guard(control_tx)) })
     }
+
+    // Asked for every 20 ms of a call: read in place, without a copy of
+    // everything else.
+    fn voice(&self) -> VoiceSettings {
+        self.choice.lock().unwrap_or_else(|p| p.into_inner()).voice
+    }
+
+    fn volume_of(&self, identity: &str) -> f32 {
+        let choice = self.choice.lock().unwrap_or_else(|p| p.into_inner());
+        choice.person_volumes.get(identity).map_or(1.0, |v| f32::from(*v) / 100.0)
+    }
+}
+
+/// What the system had when the streams started, to notice what changed.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Seen {
+    /// The device you picked is there.
+    picked: bool,
+    /// The system's own device, by id.
+    system: Option<String>,
+}
+
+/// Whether the streams should start again: the device you picked has been
+/// plugged back in, or the system's own changed while it's the one in use.
+/// A picked device going away stops its stream, which restarts them anyway.
+fn moved(picked: bool, before: &Seen, now: &Seen) -> bool {
+    if picked && !before.picked && now.picked {
+        return true;
+    }
+    (!picked || !before.picked) && now.system.is_some() && now.system != before.system
+}
+
+/// Looks at the microphone and speaker there are. A picked device already
+/// seen isn't searched for again: listing devices is slow on some systems.
+fn look(choice: &Choice, before: Option<&(Seen, Seen)>) -> (Seen, Seen) {
+    let host = cpal::default_host();
+    let id = |d: Option<cpal::Device>| d.and_then(|d| d.id().ok()).map(|i| i.to_string());
+    let had = |was: Option<&Seen>| was.is_some_and(|s| s.picked);
+    (
+        Seen {
+            picked: choice
+                .microphone
+                .as_deref()
+                .is_some_and(|m| had(before.map(|b| &b.0)) || find(host.input_devices(), m).is_some()),
+            system: id(host.default_input_device()),
+        },
+        Seen {
+            picked: choice
+                .speaker
+                .as_deref()
+                .is_some_and(|s| had(before.map(|b| &b.1)) || find(host.output_devices(), s).is_some()),
+            system: id(host.default_output_device()),
+        },
+    )
 }
 
 /// The audio thread: keeps streams on the chosen devices until told to stop.
@@ -280,9 +386,22 @@ fn run(
         } else if let Err(e) = &streams {
             tracing::warn!(error = %e, "couldn't switch the call's audio");
         }
-        // Wait for the next change. A burst of rebuilds (say a device
-        // erroring over and over) collapses into one.
-        let next = control.recv();
+        // Wait for the next change, looking now and then for a device
+        // plugged in. A burst of rebuilds (say a device erroring over and
+        // over) collapses into one.
+        let seen = look(&picked, None);
+        let next = loop {
+            match control.recv_timeout(WATCH_EVERY) {
+                Ok(c) => break Ok(c),
+                Err(RecvTimeoutError::Disconnected) => break Err(()),
+                Err(RecvTimeoutError::Timeout) => {
+                    let now = look(&picked, Some(&seen));
+                    if moved(picked.microphone.is_some(), &seen.0, &now.0) || moved(picked.speaker.is_some(), &seen.1, &now.1) {
+                        break Ok(Control::Rebuild);
+                    }
+                }
+            }
+        };
         drop(streams);
         match next {
             Ok(Control::Rebuild) => {
@@ -460,6 +579,38 @@ mod tests {
         std::fs::write(&path, br#"{"microphone":"mic-1"}"#).unwrap();
         let old = SystemAudio::new(path).choice();
         assert_eq!((old.microphone.as_deref(), old.microphone_volume, old.speaker_volume), (Some("mic-1"), 100, 100));
+    }
+
+    #[test]
+    fn how_you_talk_and_peoples_volumes_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("call-devices.json");
+        let audio = SystemAudio::new(path.clone());
+        assert_eq!(audio.voice(), VoiceSettings::default());
+        let mut voice = VoiceSettings { automatic_sensitivity: false, sensitivity_db: -128, ..Default::default() };
+        voice.processing.noise_suppression = false;
+        audio.set_voice_settings(voice);
+        audio.set_person_volume("bob".into(), 40);
+        audio.set_person_volume("carol".into(), 999);
+        let again = SystemAudio::new(path.clone());
+        assert_eq!(again.voice(), VoiceSettings { sensitivity_db: -90, ..voice });
+        assert_eq!((again.volume_of("bob"), again.volume_of("carol"), again.volume_of("dave")), (0.4, 2.0, 1.0));
+        again.set_person_volume("bob".into(), 100);
+        assert_eq!(SystemAudio::new(path).person_volumes().into_keys().collect::<Vec<_>>(), vec!["carol".to_string()]);
+    }
+
+    #[test]
+    fn devices_plugged_in_restart_the_streams() {
+        let seen = |picked, system: &str| Seen { picked, system: Some(system.into()) };
+        // Following the system: its default changing moves the call.
+        assert!(moved(false, &seen(false, "a"), &seen(false, "b")));
+        assert!(!moved(false, &seen(false, "a"), &seen(false, "a")));
+        assert!(!moved(false, &seen(false, "a"), &Seen::default()), "nothing to move to");
+        // A picked device in use stays, whatever the system does.
+        assert!(!moved(true, &seen(true, "a"), &seen(true, "b")));
+        // Missing, it follows the system; back, it takes over again.
+        assert!(moved(true, &seen(false, "a"), &seen(false, "b")));
+        assert!(moved(true, &seen(false, "a"), &seen(true, "a")));
     }
 
     #[test]

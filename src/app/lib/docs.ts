@@ -23,6 +23,7 @@ export const SETTINGS_DOCS: Record<string, string> = {
   lock: "privacy-and-safety/app-lock",
   blocked: "privacy-and-safety/blocking-and-ignoring",
   sounds: "sounds-and-notifications",
+  voice: "calls#voice-and-video-settings",
   media: "files",
   node: "mailboxes",
   backups: "mailboxes/backups",

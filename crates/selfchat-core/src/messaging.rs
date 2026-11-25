@@ -24,6 +24,9 @@ use crate::{
 /// Meta key: the server setup token waiting to be used.
 const SETUP_TOKEN: &str = "setup_token";
 
+/// Most people a group update or invite may name.
+const MAX_GROUP_MEMBERS: usize = 256;
+
 /// Held messages that never become readable are dropped after a week.
 const HOLD_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Longest wait between delivery attempts to an offline device.
@@ -149,8 +152,11 @@ impl Core {
     /// what they already had stays as it was.
     pub(crate) fn profile_for(&self, s: &Session, chat_id: &str, p: &crate::Profile) -> Result<AppMessage> {
         let msg = Self::profile_message(p);
-        if s.store.settings()?.privacy.profile_to_groups {
-            return Ok(msg);
+        match s.store.settings()?.privacy.profile_now() {
+            crate::ProfileTo::Groups => return Ok(msg),
+            // Small groups get it too; bigger ones only from friends.
+            crate::ProfileTo::SmallGroups if s.store.chat_members(chat_id)?.len() <= crate::SMALL_GROUP => return Ok(msg),
+            _ => {}
         }
         let me = s.me();
         let mut strangers = false;
@@ -331,7 +337,10 @@ impl Core {
     /// share a group with you and "Your profile" includes groups.
     pub fn contact_devices(&self) -> Result<Vec<String>> {
         self.with(|s| {
-            let groups_too = s.store.settings()?.privacy.profile_to_groups;
+            let privacy = s.store.settings()?.privacy;
+            // People in your groups hear your status only when they may see
+            // your profile, and "Show when I'm online" isn't friends only.
+            let groups_too = privacy.profile_now() != crate::ProfileTo::Friends && privacy.online_to == crate::OnlineTo::Everyone;
             Ok(s.store
                 .contacts()?
                 .into_iter()
@@ -349,7 +358,7 @@ impl Core {
     /// Friends' devices in a chat, for typing signals.
     pub fn typing_targets(&self, chat_id: &str) -> Result<Vec<String>> {
         self.with(|s| {
-            if Self::invite_open_or_declined(s, chat_id)? {
+            if Self::invite_open_or_declined(s, chat_id)? || !s.store.settings()?.privacy.show_typing {
                 return Ok(Vec::new());
             }
             let me = s.me();
@@ -496,6 +505,24 @@ impl Core {
     /// What a mailbox said about itself: its name (None: it has none).
     pub fn set_mailbox_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
         self.with(|s| s.store.set_node_info(id, name, features))
+    }
+
+    /// The name a mailbox server just reported. The name this device
+    /// remembers stays when the server says nothing: an older server has no
+    /// names, and a rename that hasn't reached the server yet is still
+    /// queued, so neither may turn a named server back into an unnamed one.
+    pub fn mailbox_reported_name(&self, id: &str, name: Option<&str>) -> Result<()> {
+        self.with(|s| {
+            let Some(node) = s.store.nodes()?.into_iter().find(|n| n.id == id) else { return Ok(()) };
+            let renaming = s.store.queued_commands()?.iter().any(|(_, n, c)| {
+                n == id && matches!(c, selfchat_proto::mailbox::OwnerCommand::SetName { .. })
+            });
+            let knows_names = node.features.iter().any(|f| f == "name");
+            if renaming || (name.is_none() && !knows_names) {
+                return Ok(());
+            }
+            s.store.set_node_info(id, name, None)
+        })
     }
 
     /// What a mailbox can do, keeping the name this device remembers.
@@ -880,7 +907,9 @@ impl Core {
                 Request::Mls { group, message, .. } => self.handle_mls(s, &from.identity, &group, &message),
                 Request::Blob { id, offset, .. } => Ok((self.blob_chunk(s, &from.identity, &id, offset)?, vec![])),
                 Request::Typing { chat, typing, .. } => {
+                    // "Show when I'm typing" off: you don't see others typing either.
                     if from.identity != s.me()
+                        && s.store.settings()?.privacy.show_typing
                         && s.store.chat_members(&chat)?.contains(&from.identity)
                         && !self.is_quiet(s, &chat)?
                     {
@@ -962,7 +991,7 @@ impl Core {
         // whether someone who isn't your friend may invite you to a group.
         if !from_me && !inviter_is_friend && !s.store.chat_exists(&info.id)? {
             let allowed = match kind {
-                ChatKind::Direct => Self::may_request(s, &from.identity)?,
+                ChatKind::Direct => Self::may_request(s, &from.identity, first)?,
                 ChatKind::Group => s.store.settings()?.privacy.invites_from_anyone,
             };
             if !allowed || !Self::first_contact_allowed(s, &from.identity, first)? {
@@ -977,6 +1006,10 @@ impl Core {
             return Ok((Response::Ok, vec![]));
         }
         let invite = invite && (!existed || s.store.chat_invite(&info.id)?.is_some());
+        let mut info = info;
+        info.members.truncate(MAX_GROUP_MEMBERS);
+        info.grants.truncate(MAX_GROUP_MEMBERS);
+        info.title = info.title.map(|t| t.chars().take(MAX_TITLE_CHARS).collect());
         let gid = s.mls.join(&dm::decode_bytes(welcome)?)?;
         let group_id = hex::encode(&gid);
         // Who's in the encrypted group (identity, device), as they're known now.
@@ -1271,8 +1304,10 @@ impl Core {
                 if id.len() > 64 {
                     return Ok(());
                 }
-                // Only a few messages from someone you haven't accepted.
-                if self.over_request_limit(s, chat_id, &sender.identity)? {
+                // Only a few messages from someone you haven't accepted, and
+                // none with "Direct messages from people who aren't your
+                // friends: off".
+                if self.over_request_limit(s, chat_id, &sender.identity)? || self.messages_off_from(s, chat_id, &sender.identity)? {
                     return Ok(());
                 }
                 let (reply_to, mentions, attachments) =
@@ -1300,6 +1335,10 @@ impl Core {
                 if s.store.insert_incoming(&row)? {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                     events.push(CoreEvent::Chats);
+                    // Deleted before it got here: it shows as deleted, quietly.
+                    if self.apply_early_delete(s, &row.id)? {
+                        return Ok(());
+                    }
                     if sender.identity != me {
                         let author = s.store.contact(&sender.identity)?.map(|c| c.name).unwrap_or_else(|| "Someone".into());
                         let chat_title = s
@@ -1328,7 +1367,7 @@ impl Core {
                             && !self.is_quiet(s, chat_id)?
                         {
                             let muted = s.store.chat_muted_until(chat_id)?.is_some_and(|t| t > now_ms());
-                            events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me, muted });
+                            events.push(CoreEvent::Incoming { chat_id: chat_id.to_owned(), chat_title, author, body, mentions_me, muted, missed_call: false });
                         }
                         self.wake();
                     }
@@ -1367,6 +1406,7 @@ impl Core {
                 }
             }
             m @ AppMessage::Call { .. } => self.handle_call_record(s, chat_id, sender, m, events)?,
+            m @ AppMessage::GroupCall { .. } => self.handle_group_call(s, chat_id, sender, m, events)?,
             AppMessage::KeyChange { change } => {
                 // From the old key itself, and signed by both.
                 if Self::current_id(s, &change.old) == sender.identity && self.apply_key_change(s, &change)? {
@@ -1374,14 +1414,17 @@ impl Core {
                     events.push(CoreEvent::Recovery);
                 }
             }
+            AppMessage::Vouch { at, sig } => {
+                if self.handle_vouch(s, chat_id, &sender.identity, at, &sig)? {
+                    events.push(CoreEvent::Chats);
+                }
+            }
             m @ (AppMessage::RecoveryShare { .. } | AppMessage::RecoveryDrop { .. }) => {
                 if self.handle_recovery_message(s, chat_id, &sender.identity, m)? {
                     events.push(CoreEvent::Recovery);
                 }
             }
-            // Friends of friends (protocol 0.19) isn't in this app yet: a
-            // vouch is kept by apps that show who you both know.
-            AppMessage::Unknown | AppMessage::Vouch { .. } => {}
+            AppMessage::Unknown => {}
             AppMessage::Read { up_to } => {
                 if sender.identity == me {
                     // Read on another of your devices: read here too.
@@ -1443,9 +1486,14 @@ impl Core {
                 }
             }
             AppMessage::Chat { info } => {
-                if info.id != chat_id || info.kind != dm::ChatKind::Group {
+                // Only for groups: a direct chat never takes a group update.
+                if info.id != chat_id || info.kind != dm::ChatKind::Group || s.store.chat_kind(chat_id)?.as_deref() != Some("group") {
                     return Ok(());
                 }
+                let mut info = info;
+                info.members.truncate(MAX_GROUP_MEMBERS);
+                info.grants.truncate(MAX_GROUP_MEMBERS);
+                info.title = info.title.map(|t| t.chars().take(MAX_TITLE_CHARS).collect());
                 // Only what the sender was allowed to change.
                 let can = crate::groups::rights(s, chat_id, &sender.identity)?;
                 let owner = s.store.chat_creator(chat_id)?;
@@ -1455,8 +1503,12 @@ impl Core {
                     s.store.set_chat_title(chat_id, info.title.as_deref())?;
                 }
                 if can.manage {
+                    // A group from before owners gets one only as every device
+                    // would agree: its first member (lowest id) becomes owner,
+                    // and only if that's who the update names.
                     if owner.is_none() {
-                        if let Some(o) = info.owner.as_ref().filter(|o| current.contains(o)) {
+                        let first = current.iter().min();
+                        if let Some(o) = info.owner.as_ref().filter(|o| current.contains(o) && Some(*o) == first) {
                             s.store.set_chat_creator(chat_id, o)?;
                         }
                     }
@@ -1798,6 +1850,119 @@ pub(crate) mod tests {
         alice.core.share_mailbox_gifs("home-server", true).unwrap();
         let m = alice.core.mailboxes().unwrap().into_iter().find(|m| m.id == "home-server").unwrap();
         assert_eq!(m.name.as_deref(), Some("Home"), "never Unnamed mailbox for a server you named");
+    }
+
+    #[test]
+    fn a_deleted_message_stays_deleted() {
+        let (alice, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        befriend(&alice, &bob);
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        let m = alice.core.send_message(&dm_id, "oops").unwrap();
+        pump(&[&alice, &bob]);
+        let (alice_id, bob_id) = (alice.id(), bob.id());
+        bob.core.with(|s| bob.core.apply_delete(s, &dm_id, &alice_id, &m.id)).unwrap();
+        bob.core
+            .with(|s| {
+                assert!(!Core::apply_edit(s, &dm_id, &alice_id, &m.id, "back again", vec![], now_ms() + 1)?);
+                assert!(!bob.core.apply_react(s, &dm_id, &bob_id, &m.id, "👍", true)?);
+                Ok(())
+            })
+            .unwrap();
+        let msg = bob.core.messages(&dm_id, None, 10).unwrap().into_iter().find(|x| x.id == m.id).unwrap();
+        assert!(msg.deleted && msg.body.is_empty());
+    }
+
+    #[test]
+    fn a_delete_that_arrives_first_is_applied_when_the_message_does() {
+        let (alice, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        befriend(&alice, &bob);
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        let m = alice.core.send_message(&dm_id, "never mind").unwrap();
+        // The delete gets to Bob before the message does.
+        bob.core.with(|s| bob.core.apply_delete(s, &dm_id, &alice.id(), &m.id)).unwrap();
+        pump(&[&alice, &bob]);
+        let msg = bob.core.messages(&dm_id, None, 10).unwrap().into_iter().find(|x| x.id == m.id).unwrap();
+        assert!(msg.deleted, "the message arrives already deleted");
+    }
+
+    #[test]
+    fn group_updates_are_limited_and_only_for_groups() {
+        let (alice, bob, carol) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Carol"));
+        befriend(&alice, &bob);
+        befriend(&alice, &carol);
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        let chat = alice.core.create_group_chat("Team", &[bob.id(), carol.id()]).unwrap();
+        pump(&[&alice, &bob, &carol]);
+        let mut events = Vec::new();
+        let sender = alice.cert();
+        bob.core
+            .with(|s| {
+                // A group update in a direct chat: ignored.
+                let mut info = alice.core.with(|a| alice.core.chat_info(a, &chat.id)).unwrap();
+                info.id = dm_id.clone();
+                let msg = serde_json::to_vec(&AppMessage::Chat { info })?;
+                bob.core.handle_app(s, &dm_id, &sender, &msg, &mut events)?;
+                assert_eq!(s.store.chat_kind(&dm_id)?.as_deref(), Some("direct"));
+                // A name longer than the limit is cut.
+                let mut info = alice.core.with(|a| alice.core.chat_info(a, &chat.id)).unwrap();
+                info.title = Some("x".repeat(500));
+                let msg = serde_json::to_vec(&AppMessage::Chat { info })?;
+                bob.core.handle_app(s, &chat.id, &sender, &msg, &mut events)?;
+                let title = s.store.chats()?.into_iter().find(|c| c.id == chat.id).and_then(|c| c.title).unwrap();
+                assert_eq!(title.chars().count(), MAX_TITLE_CHARS);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn nobody_claims_a_group_without_an_owner_alone() {
+        let (alice, bob, carol) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Carol"));
+        befriend(&alice, &bob);
+        befriend(&alice, &carol);
+        let chat = alice.core.create_group_chat("Old group", &[bob.id(), carol.id()]).unwrap();
+        pump(&[&alice, &bob, &carol]);
+        // A group from before owners, on Carol's device.
+        carol.core.with(|s| s.store.clear_chat_creator(&chat.id)).unwrap();
+        let members = carol.core.with(|s| s.store.chat_members(&chat.id)).unwrap();
+        let first = members.iter().min().unwrap().clone();
+        let mut events = Vec::new();
+        for (who, cert) in [(alice.id(), alice.cert()), (bob.id(), bob.cert())] {
+            let mut info = alice.core.with(|a| alice.core.chat_info(a, &chat.id)).unwrap();
+            info.owner = Some(who.clone());
+            let msg = serde_json::to_vec(&AppMessage::Chat { info }).unwrap();
+            carol.core.with(|s| carol.core.handle_app(s, &chat.id, &cert, &msg, &mut events)).unwrap();
+            let owner = carol.core.with(|s| s.store.chat_creator(&chat.id)).unwrap();
+            if who == first {
+                assert_eq!(owner, Some(who), "the first member may become owner");
+            } else {
+                assert_ne!(owner, Some(who), "anyone else can't claim it");
+            }
+        }
+    }
+
+    #[test]
+    fn a_named_mailbox_server_keeps_its_name_until_the_server_says_otherwise() {
+        let alice = Dev::new("Alice");
+        alice.core.with(|s| s.store.add_node("home-server", None, now_ms())).unwrap();
+        alice.core.rename_mailbox("home-server", Some("Home server")).unwrap();
+        let name = || alice.core.mailboxes().unwrap().into_iter().find(|m| m.id == "home-server").unwrap().name;
+        // The rename hasn't reached the server: its old answer doesn't undo it.
+        alice.core.mailbox_reported_name("home-server", None).unwrap();
+        alice.core.mailbox_reported_name("home-server", Some("Old name")).unwrap();
+        assert_eq!(name().as_deref(), Some("Home server"));
+        // Delivered: the server's answer counts again.
+        let (seq, _, _) = alice.core.with(|s| s.store.queued_commands()).unwrap().remove(0);
+        alice.core.command_done(seq).unwrap();
+        // A server without names says nothing: the name stays.
+        alice.core.mailbox_reported_name("home-server", None).unwrap();
+        assert_eq!(name().as_deref(), Some("Home server"));
+        // One with names, where the name was cleared elsewhere: cleared here.
+        alice.core.set_mailbox_features("home-server", &["name".to_owned()]).unwrap();
+        alice.core.mailbox_reported_name("home-server", None).unwrap();
+        assert_eq!(name(), None);
+        alice.core.mailbox_reported_name("home-server", Some("Attic server")).unwrap();
+        assert_eq!(name().as_deref(), Some("Attic server"));
     }
 
     #[test]

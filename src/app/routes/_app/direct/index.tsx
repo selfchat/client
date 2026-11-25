@@ -10,6 +10,7 @@ import { PresenceLabel } from "../../../components/presence-label";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
 import { MailboxOffersBanner } from "../../../components/mailbox-friends";
 import { useProfileTrigger } from "../../../components/profile-card";
+import { namesList } from "../../../components/friend-recovery";
 
 export const Route = createFileRoute("/_app/direct/")({
   component: Friends,
@@ -95,6 +96,9 @@ function Requests({ requests, invites }: { requests: ChatSummary[]; invites: Cha
   const navigate = useNavigate();
   const previews = useAppState().data?.settings.privacy.requestPreviews ?? true;
   const actions = usePeopleActions();
+  // Friends of friends: who of your friends know the person asking.
+  const friends = useContacts().data ?? [];
+  const known = (ids: string[]) => ids.map((id) => friends.find((f) => f.identityId === id)?.name).filter(Boolean) as string[];
   const count = requests.length + invites.length;
   const title = invites.length === 0 ? "Friend requests" : requests.length === 0 ? "Group invites" : "Requests";
   return (
@@ -157,6 +161,11 @@ function Requests({ requests, invites }: { requests: ChatSummary[]; invites: Cha
                         <span className="block truncate text-[12.5px] text-muted">
                           {(previews && chat.lastMessage?.body) || "Wants to be friends"}
                         </span>
+                        {known(c.friendsInCommon).length > 0 && (
+                          <span className="flex items-center gap-1 truncate text-[12px] text-faint">
+                            <Users className="size-3 shrink-0" /> You both know {namesList(known(c.friendsInCommon))}
+                          </span>
+                        )}
                       </span>
                     </button>
                     <RequestButtons

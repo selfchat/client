@@ -1,13 +1,15 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { MessageCircle, Plus, Search } from "lucide-react";
-import { Kbd, LogoMark, CommunityTab } from "@selfchat/ui";
+import { LayoutGrid, MessageCircle, Search } from "lucide-react";
+import { Kbd, LivePill, LogoMark, CommunityTab } from "@selfchat/ui";
 import { api } from "../core/api";
-import { useChats } from "../core/queries";
+import { useCall, useChats } from "../core/queries";
+import { findChannel, firstTextChannel, hasUnread, useCommunities } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WindowControls } from "./window-frame";
 import { UpdatePill } from "./update-pill";
+import { LiveCallPill } from "./call";
 
-/** Communities are tabs here. Direct messages is always the first tab. */
+/** The two places: Direct messages, and Communities (each community is in the column beside its channels). */
 export function Titlebar() {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -20,6 +22,21 @@ export function Titlebar() {
     const last = !path.startsWith("/direct") && chats.find((c) => c.id === lastChatId && !c.closed);
     void (last ? navigate({ to: "/direct/$chatId", params: { chatId: last.id } }) : navigate({ to: "/direct" }));
   };
+  const communities = useCommunities((s) => s.communities);
+  const lastCommunity = useCommunities((s) => s.lastCommunity);
+  const lastChannel = useCommunities((s) => s.lastChannel);
+  const communityUnread = communities.some(hasUnread);
+  // Back to the community and channel you had open, or the first one.
+  const openCommunities = () => {
+    const c = communities.find((x) => x.id === lastCommunity) ?? communities[0];
+    const channel = c && (lastChannel[c.id] ?? firstTextChannel(c));
+    void (c && channel
+      ? navigate({ to: "/communities/$communityId/$channelId", params: { communityId: c.id, channelId: channel } })
+      : navigate({ to: "/communities" }));
+  };
+  // In a voice channel: a pill from anywhere to get back to it.
+  const call = useCall().data;
+  const live = call ? findChannel(call.chatId) : null;
   const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
 
   return (
@@ -35,20 +52,24 @@ export function Titlebar() {
           unread={unread}
           onClick={openDirect}
         />
-        <button
-          type="button"
-          aria-label="Create or join a community"
-          data-tooltip="Create or join a community"
-          data-tooltip-side="bottom"
-          onClick={() => open("createCommunity")}
-          className="flex size-8 items-center justify-center rounded-[10px] text-faint hover:bg-hover hover:text-fg"
-        >
-          <Plus className="size-4" />
-        </button>
+        <CommunityTab
+          label="Communities"
+          icon={<LayoutGrid className="size-4" />}
+          active={path.startsWith("/communities")}
+          unread={communityUnread}
+          onClick={openCommunities}
+        />
       </nav>
 
       <div data-tauri-drag-region className="flex-1 self-stretch" />
 
+      <LiveCallPill />
+      {live && !(path.startsWith("/communities") && path.endsWith(live.channel.id)) && (
+        <LivePill
+          label={`${live.channel.name} · ${live.community.name}`}
+          onClick={() => void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: live.community.id, channelId: live.channel.id } })}
+        />
+      )}
       <UpdatePill />
 
       {api.kind === "preview" && (

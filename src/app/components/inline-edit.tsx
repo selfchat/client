@@ -18,6 +18,7 @@ export function InlineEdit({
   disabledHint,
   className,
   error,
+  compact = false,
 }: {
   value: string;
   /** What it is, for screen readers and the tooltip: "username", "mailbox name". */
@@ -33,6 +34,8 @@ export function InlineEdit({
   /** Text size and weight of the heading and the box. */
   className?: string;
   error?: ReactNode;
+  /** A name inside a list row: body text and a small box, not a heading. */
+  compact?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
@@ -61,12 +64,15 @@ export function InlineEdit({
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
             onFocus={(e) => e.target.select()}
-            className={cn("-my-1 h-9 max-w-[320px] font-display text-lg font-semibold", className)}
+            className={cn(
+              compact ? "h-8 max-w-[260px] text-[13.5px]" : "-my-1 h-9 max-w-[320px] font-display text-lg font-semibold",
+              className,
+            )}
           />
-          <Button size="icon" variant="primary" type="submit" aria-label={`Save ${label}`} disabled={!draft.trim() && !allowEmpty}>
+          <Button size={compact ? "icon-sm" : "icon"} variant="primary" type="submit" aria-label={`Save ${label}`} disabled={!draft.trim() && !allowEmpty}>
             <Check />
           </Button>
-          <Button size="icon" variant="ghost" type="button" aria-label="Cancel" onClick={() => setEditing(false)}>
+          <Button size={compact ? "icon-sm" : "icon"} variant="ghost" type="button" aria-label="Cancel" onClick={() => setEditing(false)}>
             <X />
           </Button>
         </div>
@@ -86,10 +92,10 @@ export function InlineEdit({
       aria-label={value ? `${label}: ${value}. Change it` : `Add a ${label}`}
       data-tooltip={disabled ? disabledHint : `Change the ${label}`}
     >
-      <span className={cn("truncate font-display font-semibold tracking-tight", !value && "text-muted", className)}>
+      <span className={cn("truncate", compact ? "font-medium" : "font-display font-semibold tracking-tight", !value && "text-muted", className)}>
         {value || placeholder}
       </span>
-      {!disabled && <Pencil className="size-4 shrink-0 text-faint group-hover:text-fg" />}
+      {!disabled && <Pencil className={cn("shrink-0 text-faint group-hover:text-fg", compact ? "size-3.5" : "size-4")} />}
     </button>
   );
 }

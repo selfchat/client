@@ -8,10 +8,12 @@
 //! - the SQLCipher store for contacts, chats, messages and MLS state
 //! - MLS (OpenMLS) for 1:1 and group chats, every device a member ([`mls`])
 //! - delivery over iroh, found through the Mainline DHT and mDNS ([`net`])
-//! - encrypted backup files locked with the recovery words
+//! - encrypted backups locked with the recovery words, kept in files, on
+//!   mailbox servers and in storage you add (`backup_storage`)
 
 pub mod audio;
 pub mod backup;
+mod backup_storage;
 mod calls;
 mod cleanup;
 pub mod crypto;
@@ -28,7 +30,12 @@ mod messaging;
 mod people;
 mod recovery;
 mod keys;
+mod vouches;
 pub use recovery::{FriendRecovery, HelpCheck, RecoveryFriend};
+pub use backup_storage::{
+    find_storage_backups, BackupSchedule, BackupSignIn, BackupStorage, BackupStorageKind, FoundBackup, S3Keys, S3Location,
+    S3Provider, SignInClient, StorageSignIn, DEFAULT_KEEP,
+};
 mod tidy;
 mod mail;
 mod mailboxes;
@@ -140,11 +147,13 @@ pub struct Core {
     idle: Mutex<bool>,
     /// (chat, friend) → until when they count as typing.
     typing: Mutex<std::collections::HashMap<(String, String), i64>>,
+    /// Group calls going on, by chat: the newest word on each.
+    group_calls: Mutex<std::collections::HashMap<String, calls::GroupCallState>>,
     /// Friends whose status is known: they told us, or their devices have
     /// been tried. Everyone else shows as Checking.
     checked: Mutex<std::collections::HashSet<String>>,
-    /// "Back up now" was clicked.
-    backup_now: std::sync::atomic::AtomicBool,
+    /// Backups going on and asked for, and backup storage keys already read.
+    backups: Mutex<backup_storage::Live>,
     /// The identity record changed and should be published again.
     republish: std::sync::atomic::AtomicBool,
     /// Mailboxes another device of yours added, to check they accept this one.
@@ -223,8 +232,9 @@ impl Core {
             presence: Mutex::new(std::collections::HashMap::new()),
             idle: Mutex::new(false),
             typing: Mutex::new(std::collections::HashMap::new()),
+            group_calls: Mutex::new(std::collections::HashMap::new()),
             checked: Mutex::new(std::collections::HashSet::new()),
-            backup_now: std::sync::atomic::AtomicBool::new(false),
+            backups: Mutex::default(),
             republish: std::sync::atomic::AtomicBool::new(false),
             mailbox_checks: Mutex::new(Vec::new()),
             resync_offers: std::sync::atomic::AtomicBool::new(false),
@@ -603,7 +613,8 @@ impl Core {
         Ok(profile)
     }
 
-    pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
+    pub fn update_settings(&self, mut settings: Settings) -> Result<Settings> {
+        settings.privacy = settings.privacy.normalized();
         self.with(|s| {
             let before = s.store.settings()?;
             s.store.put_settings(&settings)?;
@@ -662,6 +673,20 @@ impl Core {
 
     /// Saves where a device was just reached, for connecting again quickly
     /// after the app starts.
+    /// Whether a friend's identity record with this sequence number is at
+    /// least as new as any seen before; remembers it if so.
+    pub(crate) fn record_is_newest(&self, identity: &str, seq: i64) -> Result<bool> {
+        self.with(|s| {
+            let key = format!("record_seq:{identity}");
+            let seen: i64 = s.store.meta(&key)?.and_then(|v| v.parse().ok()).unwrap_or(i64::MIN);
+            if seq < seen {
+                return Ok(false);
+            }
+            s.store.set_meta(&key, &seq.to_string())?;
+            Ok(true)
+        })
+    }
+
     pub(crate) fn remember_device_addr(&self, device: &str, relay: Option<&str>, ips: &[String]) -> Result<()> {
         self.with(|s| s.store.put_device_addr(device, relay, ips, now_ms()).map(|_| ()))
     }
@@ -786,6 +811,10 @@ impl Core {
 
     /// Names of the friends typing in a chat right now.
     pub fn typing_in(&self, chat_id: &str) -> Result<Vec<String>> {
+        // "Show when I'm typing" off: you don't see others typing either.
+        if !self.with(|s| Ok(s.store.settings()?.privacy.show_typing))? {
+            return Ok(Vec::new());
+        }
         let now = now_ms();
         let ids: Vec<String> = self
             .typing
@@ -838,6 +867,11 @@ impl Core {
             _ => settings.status,
         };
         let idle = *self.idle.lock().unwrap_or_else(|p| p.into_inner());
+        // "Show when I'm online: nobody": you show as offline, and Away
+        // doesn't apply.
+        if settings.privacy.online_to == crate::OnlineTo::Nobody {
+            return Presence::Offline;
+        }
         match status {
             UserStatus::Online if idle => Presence::Away,
             UserStatus::Online => Presence::Online,
@@ -886,6 +920,7 @@ impl Core {
                     let mut c = self.with_presence(to_contact(&me, c));
                     c.banner = s.store.banner(&c.identity_id)?;
                     c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
+                    c.friends_in_common = s.store.in_common(&c.identity_id)?;
                     Ok(c)
                 })
                 .collect()
@@ -944,6 +979,7 @@ impl Core {
             invited_by: if kind == ChatKind::Group { s.store.chat_invite(&chat.id)? } else { None },
             closed: s.store.chat_closed(&chat.id)?,
             muted_until: s.store.chat_muted_until(&chat.id)?.filter(|t| *t > now_ms()),
+            group_call: if kind == ChatKind::Group { self.group_call_info(&chat.id) } else { None },
         })
     }
 
@@ -1125,30 +1161,15 @@ impl Core {
         self.with(|s| backup::write(path, &s.words, &backup::BackupData::collect(&s.store)?))
     }
 
-    /// A backup to keep on your mailbox servers, locked with your recovery
-    /// words like a backup file.
-    pub fn mailbox_backup(&self) -> Result<Vec<u8>> {
+    /// A backup for a mailbox server or backup storage, locked with your
+    /// recovery words like a backup file.
+    pub fn sealed_backup(&self) -> Result<Vec<u8>> {
         self.with(|s| backup::seal(&s.words, &backup::BackupData::collect(&s.store)?))
     }
 
-    /// When your last backup reached one of your nodes.
+    /// When your last backup reached one of your mailboxes from this device.
     pub fn last_mailbox_backup(&self) -> Result<Option<i64>> {
         self.with(|s| Ok(s.store.meta("last_mailbox_backup")?.and_then(|v| v.parse().ok())))
-    }
-
-    pub(crate) fn set_last_mailbox_backup(&self, at: i64) {
-        let _ = self.with(|s| s.store.set_meta("last_mailbox_backup", &at.to_string()));
-        self.emit(CoreEvent::Network);
-    }
-
-    /// Asks for a backup to your nodes now.
-    pub fn back_up_now(&self) {
-        self.backup_now.store(true, std::sync::atomic::Ordering::SeqCst);
-        self.wake();
-    }
-
-    pub(crate) fn take_backup_request(&self) -> bool {
-        self.backup_now.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -1182,6 +1203,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         banner: None,
         added_at: c.added_at,
         key_changed_at: None,
+        friends_in_common: Vec::new(),
     }
 }
 
@@ -1207,6 +1229,16 @@ mod tests {
         }
         fn delete(&self) -> Result<()> {
             self.0.delete()
+        }
+        fn entry(&self, name: &str) -> Box<dyn SecretStore> {
+            self.0.entry(name)
+        }
+    }
+
+    impl Shared {
+        /// The names of the key store entries in use.
+        pub(crate) fn names(&self) -> Vec<String> {
+            self.0.names()
         }
     }
 

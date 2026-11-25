@@ -9,8 +9,8 @@ use iroh::address_lookup::MemoryLookup;
 use selfchat_core::net::{Net, NetConfig};
 use selfchat_core::secrets::MemorySecrets;
 use selfchat_core::{Core, MessageStatus};
-use selfchat_node::iroh_api::{id_string, IrohConfig, NodeEndpoint};
-use selfchat_node::{Node, NodeConfig};
+use selfchat_mailbox::iroh_api::{id_string, IrohConfig, NodeEndpoint};
+use selfchat_mailbox::{Node, NodeConfig};
 use selfchat_proto::pairing::PairingLink;
 
 async fn eventually(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
@@ -39,7 +39,7 @@ async fn messages_wait_on_the_mailbox_server() {
     // Bob's mailbox server.
     let node_dir = tempfile::tempdir().unwrap();
     let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
-    let cfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
+    let cfg = IrohConfig { relays: false, own_relay: None, dht: false, mdns: false, localhost_only: true };
     let endpoint = NodeEndpoint::start(node.clone(), cfg).await.unwrap();
     lookup.set_endpoint_info(endpoint.addr());
     let node_id = id_string(&endpoint.id());
@@ -143,7 +143,7 @@ async fn backup_on_the_mailbox_restores_a_new_device() {
     let lookup = MemoryLookup::new();
     let node_dir = tempfile::tempdir().unwrap();
     let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
-    let cfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
+    let cfg = IrohConfig { relays: false, own_relay: None, dht: false, mdns: false, localhost_only: true };
     let endpoint = NodeEndpoint::start(node.clone(), cfg).await.unwrap();
     lookup.set_endpoint_info(endpoint.addr());
     let node_id = id_string(&endpoint.id());
@@ -197,7 +197,7 @@ async fn a_server_started_with_a_setup_token_pairs_and_shows_its_details() {
     // Her server, started with the token, finds her laptop on localhost.
     let node_dir = tempfile::tempdir().unwrap();
     let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
-    let cfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
+    let cfg = IrohConfig { relays: false, own_relay: None, dht: false, mdns: false, localhost_only: true };
     let mut endpoint = NodeEndpoint::start(node.clone(), cfg).await.unwrap();
     let laptop = MemoryLookup::new();
     laptop.add_endpoint_info(net.addr());
@@ -240,7 +240,7 @@ async fn mailbox_servers_follow_you_to_your_other_devices() {
     let start_server = || async {
         let dir = tempfile::tempdir().unwrap();
         let node = Node::open(NodeConfig::new(dir.path())).await.unwrap();
-        let ncfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
+        let ncfg = IrohConfig { relays: false, own_relay: None, dht: false, mdns: false, localhost_only: true };
         let ep = NodeEndpoint::start(node.clone(), ncfg).await.unwrap();
         lookup.set_endpoint_info(ep.addr());
         let id = id_string(&ep.id());
@@ -288,4 +288,48 @@ async fn mailbox_servers_follow_you_to_your_other_devices() {
     assert_eq!(laptop.identity_record().unwrap().nodes, vec![attic]);
     home_ep.shutdown().await;
     attic_ep.shutdown().await;
+}
+
+/// Your mailbox server is reached from where it was last seen, with no
+/// lookup answering, and a moved server is still found through the lookup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mailbox_server_is_reached_from_where_it_was_last_seen() {
+    use selfchat_proto::node::{NodeRequest, NodeResponse};
+
+    let node_dir = tempfile::tempdir().unwrap();
+    let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
+    let cfg = IrohConfig { relays: false, own_relay: None, dht: false, mdns: false, localhost_only: true };
+    let endpoint = NodeEndpoint::start(node.clone(), cfg.clone()).await.unwrap();
+    let node_id = id_string(&endpoint.id());
+
+    let (bob, _t) = device("Bob");
+    let lookup = MemoryLookup::new();
+    lookup.set_endpoint_info(endpoint.addr());
+    let net = Net::start(bob.clone(), NetConfig::local(lookup)).await.unwrap();
+    let link = PairingLink { v: 1, code: node.new_pairing_code().await.unwrap(), node: Some(node_id.clone()), relay: None, url: None };
+    net.pair_mailbox_server(&link.encode()).await.unwrap();
+    bob.rename_mailbox(&node_id, Some("Home server")).unwrap();
+    net.shutdown().await;
+
+    // The app opens again and no lookup knows the server: the remembered
+    // address is enough.
+    let net = Net::start(bob.clone(), NetConfig::local(MemoryLookup::new())).await.unwrap();
+    let answer = net.node_call(&node_id, &NodeRequest::Info).await;
+    assert!(matches!(answer, Ok(NodeResponse::Info { .. })), "reached from the remembered address: {answer:?}");
+    let name = |bob: &Core| bob.mailboxes().unwrap().into_iter().find(|m| m.id == node_id).unwrap().name;
+    assert_eq!(name(&bob).as_deref(), Some("Home server"), "named straight away");
+    net.shutdown().await;
+
+    // The server moved (same key, new port): the old address fails and the
+    // lookup still finds it.
+    endpoint.shutdown().await;
+    let moved = NodeEndpoint::start(node.clone(), cfg).await.unwrap();
+    assert_eq!(id_string(&moved.id()), node_id);
+    let lookup = MemoryLookup::new();
+    lookup.set_endpoint_info(moved.addr());
+    let net = Net::start(bob.clone(), NetConfig::local(lookup)).await.unwrap();
+    let answer = net.node_call(&node_id, &NodeRequest::Info).await;
+    assert!(matches!(answer, Ok(NodeResponse::Info { .. })), "found through the lookup: {answer:?}");
+    net.shutdown().await;
+    moved.shutdown().await;
 }

@@ -702,7 +702,7 @@ async fn friend_requests_are_quiet_and_short() {
 /// invite you to a group without being your friend.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn privacy_settings_decide_who_reaches_you() {
-    use selfchat_core::RequestsFrom;
+    use selfchat_core::{MessagesFrom, RequestSwitches};
     let lookup = MemoryLookup::new();
     let mut alice = Device::new("Alice");
     let mut bob = Device::new("Bob");
@@ -716,7 +716,7 @@ async fn privacy_settings_decide_who_reaches_you() {
         d.core.update_settings(s).unwrap();
     };
     // Nobody: Bob's link doesn't let Alice reach him.
-    set(&bob, &|p| p.friend_requests = RequestsFrom::Nobody);
+    set(&bob, &|p| p.requests = Some(RequestSwitches { link: false, friends_of_friends: false, groups: false }));
     let dm = alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
     let m = alice.core.send_message(&dm, "hi Bob").unwrap();
     let _ = m;
@@ -725,7 +725,7 @@ async fn privacy_settings_decide_who_reaches_you() {
 
     // People in my groups: a stranger with Carol's link can't, someone
     // from a group can.
-    set(&carol, &|p| p.friend_requests = RequestsFrom::GroupMembers);
+    set(&carol, &|p| p.requests = Some(RequestSwitches { link: false, friends_of_friends: false, groups: true }));
     let dm = alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap().id;
     let m = alice.core.send_message(&dm, "hi Carol").unwrap();
     let _ = m;
@@ -734,11 +734,11 @@ async fn privacy_settings_decide_who_reaches_you() {
 
     // Messages from anyone: Bob writes straight into Carol's chats once
     // they've met in a group, as a chat and not a request.
-    set(&bob, &|p| p.friend_requests = RequestsFrom::Everyone);
+    set(&bob, &|p| p.requests = Some(RequestSwitches { link: true, friends_of_friends: true, groups: true }));
     // Alice already added both; they add her back now that they can.
     bob.core.add_friend(&alice.core.friend_link().unwrap().full).unwrap();
     carol.core.add_friend(&alice.core.friend_link().unwrap().full).unwrap();
-    set(&carol, &|p| p.messages_from_anyone = true);
+    set(&carol, &|p| p.messages = Some(MessagesFrom::Anyone));
     let carol_id = carol.core.state().unwrap().profile.unwrap().identity_id;
     let bob_id = bob.core.state().unwrap().profile.unwrap().identity_id;
     let trip = alice.core.create_group_chat("Trip", &[bob_id.clone(), carol_id.clone()]).unwrap().id;
@@ -786,7 +786,7 @@ async fn ignore_and_what_strangers_see() {
         d.core.update_settings(s).unwrap();
     };
     // Bob keeps his profile for friends; Carol hides pictures of strangers.
-    set(&bob, &|p| p.profile_to_groups = false);
+    set(&bob, &|p| p.profile_to = Some(selfchat_core::ProfileTo::Friends));
     bob.core.set_about("Only for friends").unwrap();
     let trip = alice.core.create_group_chat("Trip", &[bob_id.clone(), carol_id.clone()]).unwrap().id;
     alice.core.send_message(&trip, "hi both").unwrap();

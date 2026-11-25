@@ -5,9 +5,14 @@
 //!   the app plugs in the computer's own and tests plug in a fake one. A
 //!   device hands over 10 ms frames of 48 kHz mono audio ([`FRAME_10MS`]
 //!   samples) and plays whatever is pushed to its [`Speaker`].
-//! - [`EchoCanceller`] takes your friend's voice out of your microphone, so
-//!   they don't hear themselves when you're not wearing headphones. It also
-//!   evens out levels and takes the edge off background noise.
+//! - [`VoiceProcessor`] cleans up your microphone, as you chose: it takes
+//!   your friend's voice out of it, so they don't hear themselves when you're
+//!   not wearing headphones, evens out levels and takes the edge off
+//!   background noise.
+//! - [`VoiceGate`] decides when your voice is sent: while you're talking, or
+//!   while you hold your push to talk key.
+//! - [`MicTest`] runs the microphone on its own, for a level meter and for
+//!   hearing yourself.
 //! - [`VoiceEncoder`] and [`VoiceDecoder`] turn 20 ms of audio into an Opus
 //!   packet of about 60 to 100 bytes and back; a lost packet is filled in by
 //!   Opus itself.
@@ -17,9 +22,13 @@
 //!   and channels a device has to the 48 kHz mono the call uses.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use selfchat_proto::call::{FRAME_MS, FRAME_SAMPLES, MAX_PAYLOAD, SAMPLE_RATE};
+
+use crate::{InputMode, MicTestLevels, NoiseStrength, Processing, VoiceSettings};
 
 /// Samples in 10 ms: what devices hand over and the echo canceller takes.
 pub const FRAME_10MS: usize = FRAME_SAMPLES / 2;
@@ -33,6 +42,17 @@ pub trait AudioDevice: Send + Sync + 'static {
     /// Starts both. Fails with a sentence to show, like "No microphone was
     /// found."
     fn open(&self) -> Result<AudioPorts, String>;
+
+    /// How you talk and what's done to your microphone's sound. Asked for
+    /// every 20 ms, so a change applies to a call that's on.
+    fn voice(&self) -> VoiceSettings {
+        VoiceSettings::default()
+    }
+
+    /// How loud to play one person, by identity, as a gain: 1 as they come.
+    fn volume_of(&self, _identity: &str) -> f32 {
+        1.0
+    }
 }
 
 /// An open [`AudioDevice`].
@@ -88,35 +108,75 @@ impl AudioDevice for NullAudio {
 }
 
 /// Echo cancellation, noise suppression and level control, for 10 ms
-/// frames of 48 kHz mono.
-pub struct EchoCanceller {
-    apm: sonora::AudioProcessing,
+/// frames of 48 kHz mono, each on or off ([`Processing`]).
+pub struct VoiceProcessor {
+    processing: Processing,
+    /// Nothing while everything is off: the sound goes through untouched.
+    apm: Option<sonora::AudioProcessing>,
 }
 
-impl Default for EchoCanceller {
+impl Default for VoiceProcessor {
     fn default() -> Self {
-        use sonora::config::{AdaptiveDigital, EchoCanceller as Aec, GainController2, HighPassFilter, NoiseSuppression};
-        let config = sonora::Config {
-            echo_canceller: Some(Aec::default()),
-            noise_suppression: Some(NoiseSuppression::default()),
-            // Adaptive gain brings a quiet voice up to a normal level; its
-            // default is off, which only limits peaks.
-            gain_controller2: Some(GainController2 { adaptive_digital: Some(AdaptiveDigital::default()), ..Default::default() }),
-            high_pass_filter: Some(HighPassFilter::default()),
-            ..Default::default()
-        };
-        let stream = sonora::StreamConfig::new(SAMPLE_RATE, 1);
-        let apm = sonora::AudioProcessing::builder().config(config).capture_config(stream).render_config(stream).build();
-        Self { apm }
+        Self::new(Processing::default())
     }
 }
 
-impl EchoCanceller {
+/// The processing settings in the audio library's words, or `None` when
+/// everything is off.
+fn apm_config(p: Processing) -> Option<sonora::Config> {
+    use sonora::config::{
+        AdaptiveDigital, EchoCanceller, GainController2, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel,
+    };
+    if !(p.noise_suppression || p.echo_cancellation || p.automatic_gain) {
+        return None;
+    }
+    let level = match p.noise_strength {
+        NoiseStrength::Low => NoiseSuppressionLevel::Low,
+        NoiseStrength::Moderate => NoiseSuppressionLevel::Moderate,
+        NoiseStrength::High => NoiseSuppressionLevel::High,
+        NoiseStrength::VeryHigh => NoiseSuppressionLevel::VeryHigh,
+    };
+    Some(sonora::Config {
+        echo_canceller: p.echo_cancellation.then(EchoCanceller::default),
+        noise_suppression: p.noise_suppression.then(|| NoiseSuppression { level, ..Default::default() }),
+        // Adaptive gain brings a quiet voice up to a normal level; its
+        // default is off, which only limits peaks.
+        gain_controller2: p
+            .automatic_gain
+            .then(|| GainController2 { adaptive_digital: Some(AdaptiveDigital::default()), ..Default::default() }),
+        high_pass_filter: Some(HighPassFilter::default()),
+        ..Default::default()
+    })
+}
+
+fn new_apm(config: sonora::Config) -> sonora::AudioProcessing {
+    let stream = sonora::StreamConfig::new(SAMPLE_RATE, 1);
+    sonora::AudioProcessing::builder().config(config).capture_config(stream).render_config(stream).build()
+}
+
+impl VoiceProcessor {
+    pub fn new(processing: Processing) -> Self {
+        Self { processing, apm: apm_config(processing).map(new_apm) }
+    }
+
+    /// Changes what's done, keeping what it has learnt about the room.
+    pub fn set(&mut self, processing: Processing) {
+        if processing == self.processing {
+            return;
+        }
+        self.processing = processing;
+        match (apm_config(processing), self.apm.as_mut()) {
+            (Some(config), Some(apm)) => apm.apply_config(config),
+            (config, _) => self.apm = config.map(new_apm),
+        }
+    }
+
     /// 10 ms from the microphone, cleaned up in place.
     pub fn capture(&mut self, frame: &mut [f32]) {
         debug_assert_eq!(frame.len(), FRAME_10MS);
+        let Some(apm) = self.apm.as_mut() else { return };
         let src = frame.to_vec();
-        if self.apm.process_capture_f32(&[&src], &mut [frame]).is_err() {
+        if apm.process_capture_f32(&[&src], &mut [frame]).is_err() {
             frame.copy_from_slice(&src);
         }
     }
@@ -124,9 +184,196 @@ impl EchoCanceller {
     /// 10 ms about to be played, so it can be recognised in the microphone.
     pub fn render(&mut self, frame: &[f32]) {
         debug_assert_eq!(frame.len(), FRAME_10MS);
+        let Some(apm) = self.apm.as_mut() else { return };
         let mut out = vec![0.0; frame.len()];
-        let _ = self.apm.process_render_f32(&[frame], &mut [&mut out]);
+        let _ = apm.process_render_f32(&[frame], &mut [&mut out]);
     }
+}
+
+/// Decides, 20 ms at a time, whether your voice is sent.
+///
+/// With voice activity it's sent while it's louder than the sensitivity, and
+/// a moment longer so word endings aren't cut. When the sensitivity is
+/// automatic, it sits a little above the room's background noise. With push
+/// to talk it's sent while the key is held, and a moment after.
+#[derive(Debug)]
+pub struct VoiceGate {
+    /// The background noise, in dB: follows quiet sound down quickly and
+    /// creeps back up slowly.
+    floor_db: f32,
+    /// Frames still to send after the voice stopped, or the key was let go.
+    hang: u32,
+    release: u32,
+}
+
+impl Default for VoiceGate {
+    fn default() -> Self {
+        Self { floor_db: -60.0, hang: 0, release: 0 }
+    }
+}
+
+impl VoiceGate {
+    /// Voice activity stays open this many frames after the last loud one.
+    pub const HANG: u32 = 15;
+    /// Push to talk stays open this many frames after the key is let go.
+    pub const RELEASE: u32 = 12;
+    /// How far above the background noise the automatic sensitivity sits.
+    const ABOVE_FLOOR_DB: f32 = 10.0;
+    /// The quietest and loudest the automatic sensitivity gets.
+    const QUIETEST_DB: f32 = -60.0;
+    const LOUDEST_DB: f32 = -35.0;
+
+    /// How loud you need to be, in dB.
+    pub fn threshold_db(&self, settings: &VoiceSettings) -> f32 {
+        if settings.automatic_sensitivity {
+            (self.floor_db + Self::ABOVE_FLOOR_DB).clamp(Self::QUIETEST_DB, Self::LOUDEST_DB)
+        } else {
+            f32::from(settings.sensitivity_db)
+        }
+    }
+
+    /// Takes one 20 ms frame's loudness and whether the push to talk key is
+    /// held; says whether to send the frame.
+    pub fn open(&mut self, settings: &VoiceSettings, level_db: f32, held: bool) -> bool {
+        // Down quickly to a quieter background, up by 1 dB a second.
+        if level_db < self.floor_db {
+            self.floor_db += (level_db - self.floor_db) * 0.2;
+        } else {
+            self.floor_db = (self.floor_db + 0.02).min(level_db);
+        }
+        match settings.input_mode {
+            InputMode::PushToTalk => {
+                self.hang = 0;
+                if held {
+                    self.release = Self::RELEASE;
+                    true
+                } else if self.release > 0 {
+                    self.release -= 1;
+                    true
+                } else {
+                    false
+                }
+            }
+            InputMode::VoiceActivity => {
+                self.release = 0;
+                if level_db >= self.threshold_db(settings) {
+                    self.hang = Self::HANG;
+                    true
+                } else if self.hang > 0 {
+                    self.hang -= 1;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
+/// A microphone test nobody has looked at for this long stops by itself, so
+/// the microphone is never left on.
+const MIC_TEST_UNSEEN: Duration = Duration::from_secs(5);
+
+struct MicTestShared {
+    level: AtomicU32,
+    threshold: AtomicU32,
+    sending: AtomicBool,
+    hear: AtomicBool,
+    /// The microphone stopped, or nobody was watching.
+    over: AtomicBool,
+    seen: Mutex<Instant>,
+}
+
+/// The microphone on its own, outside a call: processed and gated as on a
+/// call, with its level, and played back to you if you want. Dropping it
+/// stops the microphone.
+pub struct MicTest {
+    shared: Arc<MicTestShared>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for MicTest {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl MicTest {
+    /// Opens the device and starts. `hear` plays your voice back to you.
+    pub fn start(device: Arc<dyn AudioDevice>, hear: bool) -> Result<Self, String> {
+        let ports = device.open()?;
+        let shared = Arc::new(MicTestShared {
+            level: AtomicU32::new((-90.0f32).to_bits()),
+            threshold: AtomicU32::new((-90.0f32).to_bits()),
+            sending: AtomicBool::new(false),
+            hear: AtomicBool::new(hear),
+            over: AtomicBool::new(false),
+            seen: Mutex::new(Instant::now()),
+        });
+        let task = tokio::spawn(run_mic_test(device, ports, shared.clone()));
+        Ok(Self { shared, task })
+    }
+
+    /// Plays your voice back to you, or stops.
+    pub fn set_hear(&self, hear: bool) {
+        self.shared.hear.store(hear, Ordering::Relaxed);
+    }
+
+    /// The level now; `None` once the test has stopped. Asking keeps it going.
+    pub fn levels(&self) -> Option<MicTestLevels> {
+        if self.shared.over.load(Ordering::Relaxed) {
+            return None;
+        }
+        *self.shared.seen.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
+        Some(MicTestLevels {
+            microphone_db: f32::from_bits(self.shared.level.load(Ordering::Relaxed)),
+            threshold_db: f32::from_bits(self.shared.threshold.load(Ordering::Relaxed)),
+            sending: self.shared.sending.load(Ordering::Relaxed),
+        })
+    }
+}
+
+async fn run_mic_test(device: Arc<dyn AudioDevice>, ports: AudioPorts, shared: Arc<MicTestShared>) {
+    let AudioPorts { mut mic, speaker, guard } = ports;
+    let mut processor = VoiceProcessor::new(device.voice().processing);
+    let mut gate = VoiceGate::default();
+    let mut pending: Vec<f32> = Vec::with_capacity(FRAME_SAMPLES);
+    let mut held = -90.0f32;
+    loop {
+        if shared.seen.lock().unwrap_or_else(|p| p.into_inner()).elapsed() > MIC_TEST_UNSEEN {
+            break;
+        }
+        let mut frame = match tokio::time::timeout(Duration::from_secs(1), mic.recv()).await {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break,
+            Err(_) => continue,
+        };
+        if frame.len() != FRAME_10MS {
+            continue;
+        }
+        let voice = device.voice();
+        // Nothing is given to the echo canceller as played: it would take
+        // your own voice, played back to you, out of the microphone.
+        processor.set(voice.processing);
+        processor.capture(&mut frame);
+        pending.extend_from_slice(&frame);
+        if pending.len() < FRAME_SAMPLES {
+            continue;
+        }
+        let level = level_db(rms(&pending));
+        // There's no key to hold while testing: push to talk lets everything by.
+        let sending = gate.open(&voice, level, true);
+        held = level.max(held - 2.0);
+        shared.level.store(held.to_bits(), Ordering::Relaxed);
+        shared.threshold.store(gate.threshold_db(&voice).to_bits(), Ordering::Relaxed);
+        shared.sending.store(sending, Ordering::Relaxed);
+        if sending && shared.hear.load(Ordering::Relaxed) {
+            speaker.push(&pending);
+        }
+        pending.clear();
+    }
+    shared.over.store(true, Ordering::Relaxed);
+    drop(guard);
 }
 
 /// The voice's bitrate when a call starts, in bits a second, before the
@@ -684,7 +931,7 @@ mod tests {
 
     #[test]
     fn a_quiet_voice_comes_out_louder() {
-        let mut aec = EchoCanceller::default();
+        let mut aec = VoiceProcessor::default();
         // A soft voice-like sound, well below a normal speaking level: a
         // gliding tone that comes and goes like syllables.
         let quiet: Vec<f32> = (0..FRAME_10MS * 300)
@@ -709,12 +956,77 @@ mod tests {
 
     #[test]
     fn echo_canceller_takes_frames() {
-        let mut aec = EchoCanceller::default();
+        let mut aec = VoiceProcessor::default();
         let far = tone(FRAME_10MS, 0);
         let mut near = far.clone();
         aec.render(&far);
         aec.capture(&mut near);
         assert_eq!(near.len(), FRAME_10MS);
+    }
+
+    #[test]
+    fn with_everything_off_the_sound_goes_through_untouched() {
+        let off = Processing { noise_suppression: false, echo_cancellation: false, automatic_gain: false, ..Default::default() };
+        let mut p = VoiceProcessor::new(off);
+        let mut frame = tone(FRAME_10MS, 0);
+        p.render(&frame);
+        p.capture(&mut frame);
+        assert_eq!(frame, tone(FRAME_10MS, 0));
+        // Turning one on, and everything off again, while it runs.
+        p.set(Processing { automatic_gain: true, ..off });
+        p.capture(&mut frame);
+        p.set(off);
+        let mut again = tone(FRAME_10MS, 7);
+        p.capture(&mut again);
+        assert_eq!(again, tone(FRAME_10MS, 7));
+    }
+
+    #[test]
+    fn voice_activity_sends_speech_and_a_moment_after() {
+        let settings = VoiceSettings { automatic_sensitivity: false, sensitivity_db: -45, ..Default::default() };
+        let mut gate = VoiceGate::default();
+        assert!(!gate.open(&settings, -70.0, false), "background noise isn't sent");
+        assert!(gate.open(&settings, -20.0, false), "a voice is, at once");
+        for _ in 0..VoiceGate::HANG {
+            assert!(gate.open(&settings, -70.0, false), "word endings aren't cut");
+        }
+        assert!(!gate.open(&settings, -70.0, false));
+        assert!(!gate.open(&settings, -70.0, true), "the key does nothing here");
+    }
+
+    #[test]
+    fn automatic_sensitivity_sits_above_the_background_noise() {
+        let settings = VoiceSettings::default();
+        let mut gate = VoiceGate::default();
+        for _ in 0..500 {
+            gate.open(&settings, -52.0, false);
+        }
+        let threshold = gate.threshold_db(&settings);
+        assert!((threshold + 42.0).abs() < 1.0, "{threshold}");
+        assert!(!gate.open(&settings, -50.0, false), "the noise stays out");
+        assert!(gate.open(&settings, -25.0, false), "a voice gets in");
+        // Silence takes it down, but never so far that a breath gets in.
+        for _ in 0..500 {
+            gate.open(&settings, -90.0, false);
+        }
+        assert_eq!(gate.threshold_db(&settings), -60.0);
+        // A loud steady sound can't push it past where voices are.
+        for _ in 0..5000 {
+            gate.open(&settings, -10.0, false);
+        }
+        assert_eq!(gate.threshold_db(&settings), -35.0);
+    }
+
+    #[test]
+    fn push_to_talk_sends_while_held_and_a_moment_after() {
+        let settings = VoiceSettings { input_mode: InputMode::PushToTalk, ..Default::default() };
+        let mut gate = VoiceGate::default();
+        assert!(!gate.open(&settings, -10.0, false), "loud, but the key is up");
+        assert!(gate.open(&settings, -90.0, true), "held, even in silence");
+        for _ in 0..VoiceGate::RELEASE {
+            assert!(gate.open(&settings, -10.0, false));
+        }
+        assert!(!gate.open(&settings, -10.0, false));
     }
 
     #[test]

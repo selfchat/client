@@ -124,8 +124,11 @@ export function useMessageNotifications(currentChatId: string | null) {
       if (e.kind !== "incoming") return;
       const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === e.chatId;
       // Checks Do not disturb, muted chats and your sound settings itself.
-      if (reading) return void playSound("reading", { muted: e.muted, mention: e.mentionsMe });
-      void playSound(messageSound(e.mentionsMe), { muted: e.muted, mention: e.mentionsMe });
+      if (e.missedCall) {
+        // A missed call has its own sound, and none from a muted chat.
+        if (!e.muted) void playSound("missedCall");
+      } else if (reading) return void playSound("reading", { muted: e.muted, mention: e.mentionsMe });
+      else void playSound(messageSound(e.mentionsMe), { muted: e.muted, mention: e.mentionsMe });
       if (e.muted && !e.mentionsMe) return;
       if (document.hasFocus()) return;
       void (async () => {

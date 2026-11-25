@@ -24,7 +24,11 @@ use super::{device_of, endpoint_id, net_err, read_frame, Net, NetConfig};
 use crate::{crypto, devices::this_device_name, Core, Error, Result};
 
 /// Wrong codes allowed before the listener stops.
-const MAX_BAD_PROOFS: u32 = 5;
+/// Wrong codes from one device before it's refused, and from everyone
+/// together before the code stops working. Counted per device, so one
+/// person nearby can't stop a link with a few wrong tries.
+const MAX_BAD_PROOFS: u32 = 3;
+const MAX_BAD_PROOFS_IN_ALL: u32 = 100;
 const LINK_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to keep looking for a code's device on the DHT.
 const FIND_FOR: Duration = Duration::from_secs(45);
@@ -59,7 +63,8 @@ struct Shared {
     device: DeviceKey,
     /// The existing device that proved it has the code.
     proven: Mutex<Option<String>>,
-    bad: Mutex<u32>,
+    /// Wrong codes so far, from each device and in all.
+    bad: Mutex<(std::collections::HashMap<String, u32>, u32)>,
     state: watch::Sender<DeviceCodeState>,
 }
 
@@ -94,7 +99,7 @@ impl DeviceCodeListener {
             code: code.clone(),
             device,
             proven: Mutex::new(None),
-            bad: Mutex::new(0),
+            bad: Mutex::new(Default::default()),
             state: tx,
         });
         let mut tasks = vec![tokio::spawn(accept(endpoint.clone(), shared.clone()))];
@@ -202,17 +207,24 @@ fn answer(shared: &Shared, remote: &str, req: LinkRequest) -> LinkResponse {
     let me = shared.device.public().encode();
     match req {
         LinkRequest::Hello { from, proof } => {
-            let ok = from.verify() && from.device == remote && proof == link::hello_proof(&shared.code, &me, remote);
+            {
+                let bad = shared.bad.lock().expect("bad lock");
+                if bad.1 >= MAX_BAD_PROOFS_IN_ALL || bad.0.get(remote).is_some_and(|n| *n >= MAX_BAD_PROOFS) {
+                    return LinkResponse::Error { message: "This code has stopped working.".into() };
+                }
+            }
+            // Compared in constant time, so timing doesn't hint at the code.
+            let want = link::hello_proof(&shared.code, &me, remote);
+            let same = proof.len() == want.len() && proof.bytes().zip(want.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0;
+            let ok = from.verify() && from.device == remote && same;
             if !ok {
                 let mut bad = shared.bad.lock().expect("bad lock");
-                *bad += 1;
-                if *bad >= MAX_BAD_PROOFS {
+                *bad.0.entry(remote.to_owned()).or_default() += 1;
+                bad.1 += 1;
+                if bad.1 >= MAX_BAD_PROOFS_IN_ALL {
                     let _ = shared.state.send(DeviceCodeState::Failed("Too many wrong codes. Start again.".into()));
                 }
                 return LinkResponse::Error { message: "That code doesn't match.".into() };
-            }
-            if *shared.bad.lock().expect("bad lock") >= MAX_BAD_PROOFS {
-                return LinkResponse::Error { message: "This code has stopped working.".into() };
             }
             *shared.proven.lock().expect("proven lock") = Some(remote.to_owned());
             let _ = shared.state.send(DeviceCodeState::Receiving);

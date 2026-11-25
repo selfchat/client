@@ -4,8 +4,9 @@ use std::sync::Arc;
 use selfchat_core::net::{DeviceCodeListener, DeviceCodeState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
-    AppState, ChatSummary, CheckItem, Contact, Core, DeviceInfo, FriendLinks, Message, NetworkStatus, NewAccount,
-    EmbedInfo, GroupGrant, Mailbox, PinnedMessage, Profile, SendOptions, Settings, UserStatus,
+    AppState, BackupSchedule, BackupSignIn, BackupStorage, BackupStorageKind, ChatSummary, CheckItem, Contact, Core,
+    DeviceInfo, EmbedInfo, FoundBackup, FriendLinks, GroupGrant, Mailbox, Message, NetworkStatus, NewAccount,
+    PinnedMessage, Profile, S3Keys, S3Location, SendOptions, Settings, SignInClient, UserStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -517,8 +518,8 @@ pub async fn app_lock(core: CoreState<'_>) -> R<selfchat_core::AppLock> {
 /// Sets a PIN and turns the app lock on, or turns it off (`None`).
 #[tauri::command]
 #[specta::specta]
-pub async fn set_app_lock_pin(core: CoreState<'_>, pin: Option<String>) -> R<selfchat_core::AppLock> {
-    Ok(core.set_app_lock_pin(pin.as_deref())?)
+pub async fn set_app_lock_pin(core: CoreState<'_>, pin: Option<String>, current: Option<String>) -> R<selfchat_core::AppLock> {
+    Ok(core.set_app_lock_pin(pin.as_deref(), current.as_deref())?)
 }
 
 /// When the app lock comes on, and whether to offer the computer's own unlock.
@@ -824,33 +825,46 @@ pub async fn remove_from_this_device(app: AppHandle) -> R<()> {
 
 /// The GIF service key this build carries for searching directly, if any.
 /// Set at build time (`SELFCHAT_KLIPY_KEY`); never in the repository.
-fn direct_gifs() -> Option<&'static selfchat_node::gifs::Gifs> {
-    static GIFS: std::sync::OnceLock<Option<selfchat_node::gifs::Gifs>> = std::sync::OnceLock::new();
+fn direct_gifs() -> Option<&'static selfchat_mailbox::gifs::Gifs> {
+    static GIFS: std::sync::OnceLock<Option<selfchat_mailbox::gifs::Gifs>> = std::sync::OnceLock::new();
     GIFS.get_or_init(|| {
         option_env!("SELFCHAT_KLIPY_KEY")
             .filter(|k| !k.trim().is_empty())
-            .map(|k| selfchat_node::gifs::Gifs::new(selfchat_node::GifService { klipy_key: k.trim().to_owned() }))
+            .map(|k| selfchat_mailbox::gifs::Gifs::new(selfchat_mailbox::GifService { klipy_key: k.trim().to_owned() }))
     })
     .as_ref()
 }
 
-/// Where GIF searches go now: a mailbox server (yours, then a friend's),
-/// or directly when you chose that and this build can.
+/// Where GIF searches go now, as you chose in Settings › Files: a mailbox
+/// server (yours, then a friend's), directly when this build can, or a
+/// mailbox server first and then directly.
 enum GifWay {
     Server(Arc<selfchat_core::net::Net>, selfchat_core::net::GifRoute),
-    Direct(&'static selfchat_node::gifs::Gifs),
+    Direct(&'static selfchat_mailbox::gifs::Gifs),
 }
 
 async fn gif_way(app: &AppHandle) -> Option<GifWay> {
-    let net = app.state::<NetState>().0.lock().await.clone();
-    if let Some(net) = net {
-        if let Some(route) = net.gif_route().await {
-            return Some(GifWay::Server(net, route));
+    use selfchat_core::GifStep;
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let choice = core.state().map(|s| s.settings.gifs_search).unwrap_or_default();
+    for step in choice.steps() {
+        match step {
+            GifStep::Server => {
+                let net = app.state::<NetState>().0.lock().await.clone();
+                if let Some(net) = net {
+                    if let Some(route) = net.gif_route().await {
+                        return Some(GifWay::Server(net, route));
+                    }
+                }
+            }
+            GifStep::Direct => {
+                if let Some(gifs) = direct_gifs() {
+                    return Some(GifWay::Direct(gifs));
+                }
+            }
         }
     }
-    let core = app.state::<Arc<Core>>().inner().clone();
-    let direct_on = core.state().map(|s| s.settings.gifs_direct).unwrap_or(false);
-    direct_gifs().filter(|_| direct_on).map(GifWay::Direct)
+    None
 }
 
 fn no_gifs() -> CommandError {
@@ -919,20 +933,152 @@ pub async fn share_mailbox_gifs(core: CoreState<'_>, id: String, on: bool) -> R<
     Ok(core.share_mailbox_gifs(&id, on)?)
 }
 
-// Backups on your mailbox ---------------------------------------------------------------
+// Backups: your mailboxes, and storage you add ------------------------------------------
 
+/// Your backup storage, and how each is doing.
 #[tauri::command]
 #[specta::specta]
-pub async fn back_up_now(core: CoreState<'_>) -> R<()> {
-    core.back_up_now();
+pub async fn backup_storages(core: CoreState<'_>) -> R<Vec<BackupStorage>> {
+    Ok(core.backup_storages()?)
+}
+
+/// "Back up now", for one storage or (null) all of them.
+#[tauri::command]
+#[specta::specta]
+pub async fn back_up_now(core: CoreState<'_>, storage: Option<String>) -> R<()> {
+    match storage {
+        Some(id) => core.back_up_to(&id)?,
+        None => core.back_up_now(),
+    }
     Ok(())
 }
 
-/// When your last backup reached your mailbox (ms since the epoch).
+/// "Test connection".
 #[tauri::command]
 #[specta::specta]
-pub async fn last_mailbox_backup(core: CoreState<'_>) -> R<Option<i64>> {
-    Ok(core.last_mailbox_backup()?)
+pub async fn test_backup_storage(core: CoreState<'_>, location: S3Location, keys: S3Keys) -> R<()> {
+    Ok(core.test_backup_storage(location, keys).await?)
+}
+
+/// Adds S3-compatible storage, once the connection works.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_backup_storage(
+    core: CoreState<'_>,
+    location: S3Location,
+    keys: S3Keys,
+    schedule: BackupSchedule,
+    keep: u32,
+) -> R<String> {
+    core.test_backup_storage(location.clone(), keys.clone()).await?;
+    Ok(core.add_backup_storage(location, keys, schedule, keep)?)
+}
+
+/// When to back up to a storage, and (for storage you added) how many backups to keep.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_backup_schedule(core: CoreState<'_>, id: String, schedule: BackupSchedule, keep: Option<u32>) -> R<()> {
+    Ok(core.set_backup_schedule(&id, schedule, keep)?)
+}
+
+/// Keys for a storage on this device, once they work.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_backup_keys(core: CoreState<'_>, id: String, keys: S3Keys) -> R<()> {
+    let location = core.backup_location(&id)?;
+    core.test_backup_storage(location, keys.clone()).await?;
+    Ok(core.set_backup_keys(&id, keys)?)
+}
+
+/// Takes storage off your devices; the backups in it stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_backup_storage(core: CoreState<'_>, id: String) -> R<()> {
+    Ok(core.remove_backup_storage(&id)?)
+}
+
+/// Starts signing in to Google Drive or OneDrive with your own app, and gives
+/// the page to open. Without a client, the one typed on this device before;
+/// `storage` is the storage to sign in to, or null to add or restore.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_backup_sign_in(
+    core: CoreState<'_>,
+    kind: BackupStorageKind,
+    client: Option<SignInClient>,
+    storage: Option<String>,
+) -> R<BackupSignIn> {
+    Ok(core.start_backup_sign_in(kind, client, storage).await?)
+}
+
+/// Waits for you to sign in in the browser.
+#[tauri::command]
+#[specta::specta]
+pub async fn finish_backup_sign_in(core: CoreState<'_>, sign_in: String) -> R<()> {
+    Ok(core.finish_backup_sign_in(&sign_in).await?)
+}
+
+/// Stops waiting for a sign-in, or forgets one that wasn't used.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_backup_sign_in(core: CoreState<'_>, sign_in: String) -> R<()> {
+    core.cancel_backup_sign_in(&sign_in);
+    Ok(())
+}
+
+/// Adds the storage a sign-in was for.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_signed_in_storage(core: CoreState<'_>, sign_in: String, schedule: BackupSchedule, keep: u32) -> R<String> {
+    Ok(core.add_signed_in_storage(&sign_in, schedule, keep)?)
+}
+
+/// "Disconnect": takes the sign-in off this device; the backups stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn disconnect_backup_storage(core: CoreState<'_>, id: String) -> R<()> {
+    Ok(core.disconnect_backup_storage(&id)?)
+}
+
+/// On a new device: the backups for these words in the storage signed in to,
+/// newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn find_signed_in_backups(core: CoreState<'_>, words: String, sign_in: String) -> R<Vec<FoundBackup>> {
+    Ok(core.find_signed_in_backups(&words, &sign_in).await?)
+}
+
+/// On a new device: restores from one of them, and sets the storage up here.
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_from_signed_in(app: AppHandle, words: String, sign_in: String, backup: String) -> R<Profile> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let profile = core.restore_from_signed_in(&words, &sign_in, &backup).await?;
+    ensure_network(&app).await;
+    Ok(profile)
+}
+
+/// On a new device: the backups for these words in storage, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn find_storage_backups(words: String, location: S3Location, keys: S3Keys) -> R<Vec<FoundBackup>> {
+    Ok(selfchat_core::find_storage_backups(&words, location, keys).await?)
+}
+
+/// On a new device: restores from one of them, and sets the storage up here.
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_from_storage(
+    app: AppHandle,
+    words: String,
+    location: S3Location,
+    keys: S3Keys,
+    backup: String,
+) -> R<Profile> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let profile = core.restore_from_storage(&words, location, keys, &backup).await?;
+    ensure_network(&app).await;
+    Ok(profile)
 }
 
 /// Restores with only the recovery words, from the backup on your mailbox.
@@ -1118,12 +1264,20 @@ async fn call_net(app: &AppHandle) -> R<Arc<selfchat_core::net::Net>> {
     app.state::<NetState>().0.lock().await.clone().ok_or_else(not_started)
 }
 
-/// Calls the friend in a direct chat: rings all their devices. Fails when
-/// none of them rang (that leaves a missed call in the chat).
+/// Calls a chat: the friend in a direct chat, or everyone in a group. Rings
+/// all their devices. Fails when none of them rang (that leaves a missed
+/// call in the chat).
 #[tauri::command]
 #[specta::specta]
 pub async fn start_call(app: AppHandle, chat_id: String) -> R<selfchat_core::CallInfo> {
     Ok(call_net(&app).await?.start_call(&chat_id).await?)
+}
+
+/// Joins the group call going on in a group. Fails when it's over or full.
+#[tauri::command]
+#[specta::specta]
+pub async fn join_call(app: AppHandle, chat_id: String) -> R<selfchat_core::CallInfo> {
+    Ok(call_net(&app).await?.join_call(&chat_id).await?)
 }
 
 /// Answers the call ringing this device.
@@ -1163,6 +1317,86 @@ pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
 pub async fn set_deafened(app: AppHandle, on: bool) -> R<()> {
     call_net(&app).await?.set_deafened(on);
     Ok(())
+}
+
+/// Holds your push to talk key, or lets it go.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_talking(app: AppHandle, held: bool) -> R<()> {
+    if let Some(n) = app.state::<NetState>().0.lock().await.as_ref() {
+        n.set_talking(held);
+    }
+    Ok(())
+}
+
+/// How you talk on calls on this computer: voice activity or push to talk,
+/// the sensitivity, and what's done to your microphone's sound.
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_settings(app: AppHandle) -> R<selfchat_core::VoiceSettings> {
+    Ok(app.state::<Arc<crate::audio::SystemAudio>>().voice_settings())
+}
+
+/// Changes how you talk. A call that's on follows at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_voice_settings(app: AppHandle, settings: selfchat_core::VoiceSettings) -> R<()> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.set_voice_settings(settings))
+        .await
+        .map_err(|_| CommandError { message: "Couldn't change that.".into() })
+}
+
+/// The people you play louder or quieter in group calls, by identity, in
+/// percent. Anyone not listed plays at 100.
+#[tauri::command]
+#[specta::specta]
+pub async fn person_volumes(app: AppHandle) -> R<std::collections::BTreeMap<String, u16>> {
+    Ok(app.state::<Arc<crate::audio::SystemAudio>>().person_volumes())
+}
+
+/// Sets how loud one person plays in group calls, in percent (up to 200).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_person_volume(app: AppHandle, identity: String, percent: u16) -> R<()> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.set_person_volume(identity, percent))
+        .await
+        .map_err(|_| CommandError { message: "Couldn't change the volume.".into() })
+}
+
+/// Starts testing the microphone, playing you back with `hear`. Not during a
+/// call.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_mic_test(app: AppHandle, hear: bool) -> R<()> {
+    Ok(call_net(&app).await?.start_mic_test(hear)?)
+}
+
+/// Plays your voice back during a microphone test, or stops.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_mic_test_hear(app: AppHandle, hear: bool) -> R<()> {
+    if let Some(n) = app.state::<NetState>().0.lock().await.as_ref() {
+        n.set_mic_test_hear(hear);
+    }
+    Ok(())
+}
+
+/// The microphone test's level; nothing when no test is running. A test
+/// nobody asks about stops by itself.
+#[tauri::command]
+#[specta::specta]
+pub async fn mic_test_levels(app: AppHandle) -> Option<selfchat_core::MicTestLevels> {
+    app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.mic_test_levels())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_mic_test(app: AppHandle) {
+    if let Some(n) = app.state::<NetState>().0.lock().await.as_ref() {
+        n.stop_mic_test();
+    }
 }
 
 /// How messages reach the others in a chat right now: directly or through

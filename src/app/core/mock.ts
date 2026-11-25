@@ -4,6 +4,7 @@
  * nothing here is encrypted: it is for designing screens, not for chatting.
  */
 import type {
+  CallInfo,
   CoreEvent,
   MailboxOfferInfo,
   AppState,
@@ -20,6 +21,8 @@ import type {
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
+import { backupMocks, demoBackups } from "./mock-backups";
+import { personId, sampleChannelMessages, voiceChannelLabel } from "./mock-communities";
 
 const KEY = "selfchat-preview-v1";
 
@@ -27,11 +30,30 @@ const KEY = "selfchat-preview-v1";
 let mockCall: import("./bindings").CallInfo | null = null;
 let mockCallSent = 0;
 let mockMicBeforeDeaf = true;
+/** Push to talk held, in the preview. */
+let mockTalking = false;
+let mockVoice: import("./bindings").VoiceSettings = {
+  inputMode: "voiceActivity",
+  automaticSensitivity: true,
+  sensitivityDb: -45,
+  processing: { noiseSuppression: true, noiseStrength: "moderate", echoCancellation: true, automaticGain: true },
+};
+const mockVolumes: Record<string, number> = {};
+let mockMicTest: { hear: boolean } | null = null;
+/**
+ * `?demo=call-reconnect`, `call-dropped` and `call-unstable`: what happens
+ * to the connection a few seconds into a call.
+ */
+let mockScenario: string | null = null;
+/** Group calls going on in the preview, by chat: when they started and who's in them (you too, once you've joined). */
+const mockGroupCalls = new Map<string, { call: string; startedAt: number; people: string[] }>();
 /** The preview's pretend microphones and speakers. */
 let mockDevices: import("./bindings").CallDevices = {
   microphones: [
     { id: "mic-headset", name: "Headset microphone" },
     { id: "mic-webcam", name: "Webcam microphone" },
+    // Another app's output, to show the processing hint.
+    { id: "mic-virtual", name: "Virtual microphone (noise suppression)" },
   ],
   speakers: [
     { id: "spk-headset", name: "Headset" },
@@ -46,6 +68,47 @@ let mockDevices: import("./bindings").CallDevices = {
 };
 function emitMock(e: CoreEvent) {
   for (const l of listeners) l(e);
+}
+
+/** Changes the preview's call, if it's still the same one, and says so. */
+function changeMockCall(id: string, change: (call: import("./bindings").CallInfo) => import("./bindings").CallInfo) {
+  if (mockCall?.id !== id) return;
+  mockCall = change(mockCall);
+  emitMock({ kind: "call" });
+}
+
+/** What the chosen scenario does to a call once it's talking. */
+function playMockScenario(id: string) {
+  const everyone = (patch: Partial<import("./bindings").CallPerson>, first = false) => (call: import("./bindings").CallInfo) => ({
+    ...call,
+    people: call.people.map((p, i) => (!first || i === 0 ? { ...p, ...patch } : p)),
+  });
+  if (mockScenario === "call-unstable") {
+    setTimeout(() => changeMockCall(id, (c) => ({ ...everyone({ quality: "poor" }, c.group)(c), quality: "poor" })), 8000);
+    setTimeout(() => changeMockCall(id, (c) => ({ ...everyone({ quality: "excellent" })(c), quality: "excellent" })), 20000);
+  }
+  if (mockScenario === "call-reconnect" || mockScenario === "call-dropped") {
+    // A direct call loses its connection; in a group, one person does.
+    const lose = (reconnecting: boolean) =>
+      changeMockCall(id, (c) => ({
+        ...everyone({ reconnecting, quality: reconnecting ? null : "good" }, c.group)(c),
+        reconnecting: !c.group && reconnecting,
+        quality: !c.group && reconnecting ? null : "good",
+      }));
+    setTimeout(() => lose(true), 8000);
+    setTimeout(() => {
+      if (mockScenario === "call-reconnect") return lose(false);
+      if (mockCall?.id !== id) return;
+      emitMock({ kind: "callTrouble", callId: id, trouble: "dropped" });
+      mockCall = null;
+      emitMock({ kind: "call" });
+    }, 14000);
+  }
+}
+
+/** A sample person in the preview's call. */
+function mockPerson(identity: string, muted = false): import("./bindings").CallPerson {
+  return { identity, muted, deafened: false, quality: "good", reconnecting: false };
 }
 const LINK_PREFIX = "selfchat://add/";
 
@@ -91,7 +154,7 @@ const defaultSettings: Settings = {
   ringtone: "chime",
   ringVolume: 100,
   ringOnDnd: false,
-  gifsDirect: false,
+  gifsSearch: "mailbox",
   hold: { on: false, everyone: true, chosen: [], perPersonMb: 1024, totalMb: 10240, keepDays: 30, deleteOldest: false, mailboxes: null },
   privacy: {
     friendRequests: "everyone",
@@ -101,6 +164,13 @@ const defaultSettings: Settings = {
     picturesFromAnyone: true,
     requestPreviews: true,
     requireFirstContactWork: false,
+    requests: { link: true, friendsOfFriends: true, groups: true },
+    messages: "request",
+    profileTo: "smallGroups",
+    mediaFromFriends: "show",
+    mediaFromOthers: "blur",
+    onlineTo: "everyone",
+    showTyping: true,
   },
   soundMessages: true,
   soundSent: false,
@@ -231,7 +301,13 @@ function summary(chatId: string): ChatSummary {
     invitedBy: chat.invitedBy ?? null,
     closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
     mutedUntil: chat.mutedUntil !== undefined && chat.mutedUntil > Date.now() ? chat.mutedUntil : null,
+    groupCall: groupCallOf(chat.id),
   };
+}
+
+function groupCallOf(chatId: string) {
+  const going = mockGroupCalls.get(chatId);
+  return going ? { call: going.call, startedAt: going.startedAt, people: going.people, full: going.people.length >= 5 } : null;
 }
 
 function addContact(name: string, color: string, identityId: string = rid()): string {
@@ -248,6 +324,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     friend: true,
     blocked: false,
     ignored: false,
+    friendsInCommon: [],
     keyChangedAt: null,
     banner: null,
   };
@@ -286,6 +363,7 @@ function seed() {
       pinned: false,
       deleted: false,
       call: null,
+      media: "show",
       sentAt: t + i * 1000 * 60 * 3,
       status: "read",
     }),
@@ -310,6 +388,7 @@ function demoMessage(chatId: string, authorId: string, body: string, sentAt: num
     pinned: false,
     deleted: false,
     call: null,
+    media: "show",
     sentAt,
     status: "read",
     ...extra,
@@ -321,7 +400,7 @@ function demoMessage(chatId: string, authorId: string, body: string, sentAt: num
  * scroll back through with unread messages at the end, a muted friend, a
  * group, a deleted message, and a friend offering to hold your messages.
  */
-function demo(): Db {
+function demo(scenario: string | null = null): Db {
   db = { profile: null, settings: { ...defaultSettings, builtinMailbox: true, hold: { ...defaultSettings.hold, on: true } }, words: [], contacts: [], chats: [], messages: [] };
   db.profile = { identityId: rid(), name: "Alice", color: "#c8f542", recoverySaved: true, createdAt: Date.now() - 90 * 864e5 };
   db.words = Array.from({ length: 24 }, (_, i) => WORDS[i * 7]!);
@@ -329,7 +408,7 @@ function demo(): Db {
   const minute = 60 * 1000;
 
   // Bob: weeks of history, the last few unread.
-  const bobChat = addContact("Bob", "#42d6f5");
+  const bobChat = addContact("Bob", "#42d6f5", personId("Bob"));
   db.contacts = db.contacts.map((c) =>
     c.name === "Bob"
       ? { ...c, about: "Climbing, coffee and bad puns. Usually up a hill.", status: { text: "Packing for the campsite", emoji: "🏕️", until: null } }
@@ -363,7 +442,7 @@ function demo(): Db {
   db.messages.push(demoMessage(bobChat, bob, "Carol is coming too", now - 10 * minute));
 
   // Carol: muted for a week.
-  const carolChat = addContact("Carol", "#f5a742");
+  const carolChat = addContact("Carol", "#f5a742", personId("Carol"));
   const carol = db.contacts[1]!.identityId;
   db.chats.find((c) => c.id === carolChat)!.mutedUntil = now + 7 * 864e5;
   db.messages.push(demoMessage(carolChat, carol, "Here's the packing list", now - 3 * 3600 * 1000, {
@@ -372,13 +451,12 @@ function demo(): Db {
   db.messages.push(demoMessage(carolChat, carol, "Did you get it?", now - 2 * 3600 * 1000));
 
   // Dave: a friend who offered to hold your messages.
-  const daveChat = addContact("Dave", "#b07cf5");
+  const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
   const dave = db.contacts[2]!.identityId;
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
-  demoNodes = [
-    { id: "YnVpbHQtaW4tbWFpbGJveC1kZW1vLWlkLTEyMzQ1Njc4", name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now - 30 * 864e5, lastSeen: now - 10_000, online: true },
-    { id: "bEpJMmxMYTJGYnlVaG9tZS1zZXJ2ZXItZGVtby1pZA", name: "Home server", builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: now - 9 * 864e5, lastSeen: now - 20_000, online: true },
-  ];
+  demoNodes = demoMailboxes(scenario, now);
+  demoBackups(scenario, now);
+  if (scenario === "none") db.settings = { ...db.settings, builtinMailbox: false, hold: { ...db.settings.hold, on: false } };
   demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
 
   // Erin, met in the trip group, wrote first: a friend request. Frank,
@@ -399,6 +477,7 @@ function demo(): Db {
       friend: false,
       blocked: false,
     ignored: false,
+    friendsInCommon: [],
     keyChangedAt: null,
     banner: null,
     });
@@ -414,24 +493,67 @@ function demo(): Db {
   db.messages.push(demoMessage(groupId, me(), "Made a group for the trip", now - 5 * 864e5));
   db.messages.push(demoMessage(groupId, bob, "Who's driving?", now - 4 * 864e5));
   db.messages.push(demoMessage(groupId, carol, "I can drive", now - 4 * 864e5 + 5 * minute, { mentions: [] }));
+  mockGroupCalls.clear();
+  // `?demo=group-call`: a call is going in that group, ready to join.
+  if (scenario === "group-call") mockGroupCalls.set(groupId, { call: "demo-call", startedAt: now - 7 * minute, people: [bob, carol] });
+  // `?demo=group-call-full`: a group whose call has the most people, so joining says it's full.
+  if (scenario === "group-call-full") {
+    const gid = "group-full-demo";
+    db.chats.push({ id: gid, members: [bob, carol, dave, erin, frank], readUpTo: now, createdAt: now - 3 * 864e5, title: "Game night", group: true });
+    db.messages.push(demoMessage(gid, bob, "Everyone's on the call", now - 20 * minute));
+    mockGroupCalls.set(gid, { call: "demo-full", startedAt: now - 15 * minute, people: [bob, carol, dave, erin, frank] });
+  }
+
+  // The sample communities (Communities tab) have a few channels with a history.
+  db.messages.push(...sampleChannelMessages(demoMessage, me(), now));
 
   persist();
   return db;
 }
 
-/** Your mailboxes: the demo has the built-in one and a home server. */
+/**
+ * Your mailboxes. `?demo` has the built-in one and a home server;
+ * `?demo=servers` adds a server reached directly, one that's offline, and
+ * the built-in mailbox of another device; `?demo=none` has none at all.
+ */
 let demoNodes: Mailbox[] = [];
+
+const BUILTIN_ID = "YnVpbHQtaW4tbWFpbGJveC1kZW1vLWlkLTEyMzQ1Njc4";
+const HOME_ID = "bEpJMmxMYTJGYnlVaG9tZS1zZXJ2ZXItZGVtby1pZA";
+const ATTIC_ID = "QXR0aWMtc2VydmVyLWRlbW8taWQtZGlyZWN0LTEyMzQ1";
+const OFFICE_ID = "T2ZmaWNlLXNlcnZlci1kZW1vLWlkLW9mZmxpbmUtMTIz";
+const DESKTOP_ID = "QWxpY2VzLWRlc2t0b3AtYnVpbHQtaW4tZGVtby1pZC0x";
+
+function demoMailboxes(scenario: string | null, now: number): Mailbox[] {
+  const day = 864e5;
+  const builtin: Mailbox = { id: BUILTIN_ID, name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now - 30 * day, lastSeen: now - 10_000, online: true };
+  const home: Mailbox = { id: HOME_ID, name: "Home server", builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: now - 9 * day, lastSeen: now - 20_000, online: true };
+  if (scenario === "none") return [];
+  if (scenario !== "servers") return [builtin, home];
+  return [
+    builtin,
+    home,
+    { id: ATTIC_ID, name: "Attic server", builtin: false, builtinOn: null, features: ["name", "setup", "gifs"], addedAt: now - 20 * day, lastSeen: now - 5_000, online: true },
+    { id: OFFICE_ID, name: "Office NAS", builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: now - 40 * day, lastSeen: now - 2 * day, online: false },
+    { id: DESKTOP_ID, name: null, builtin: false, builtinOn: "Alice's desktop", features: [], addedAt: now - 12 * day, lastSeen: now - 3 * 3600 * 1000, online: false },
+  ];
+}
 /** A pretend server setup: pairs a few seconds after it starts. */
 let mockSetup: { token: string; expires: number; startedAt: number } | null = null;
 let mockPaired: string | null = null;
 
 function mockNodeDetails(n: Mailbox): MailboxDetails {
   const now = Date.now();
+  if (!n.online) return { node: n, version: null, startedAt: null, connection: null, holds: null, error: "It didn't answer in time." };
   return {
     node: n,
     version: "0.13.0",
     startedAt: now - (n.builtin ? 2 : 9 * 24) * 3600 * 1000,
-    connection: n.builtin ? { direct: true, rttMs: 1, via: "127.0.0.1:52140" } : { direct: false, rttMs: 48, via: "euw1-1.relay.iroh.network" },
+    connection: n.builtin
+      ? { direct: true, rttMs: 1, via: "127.0.0.1:52140" }
+      : n.id === ATTIC_ID
+        ? { direct: true, rttMs: 9, via: "192.168.1.40:11204" }
+        : { direct: false, rttMs: 48, via: "euw1-1.relay.iroh.network" },
     holds: {
       devices: [
         { id: "demo-this", name: "Alice's laptop", thisDevice: true, lastSeen: now - 20_000, waiting: 0 },
@@ -476,6 +598,51 @@ const previewFiles = new Map<string, string>();
 
 /** Settings › Storage › Clean up automatically, in the preview. */
 const cleanup = { olderThanDays: 0, minBytes: 0, lastRun: 0, lastFreed: 0 };
+
+/**
+ * A group call in the preview: it rings, the first person answers after a
+ * moment, the next a little later, and so on. The second one has muted.
+ */
+function startMockGroupCall(chatId: string) {
+  const chat = db.chats.find((c) => c.id === chatId)!;
+  const me = db.profile!.identityId;
+  const id = rid();
+  mockCall = {
+    id,
+    chatId,
+    friendId: me,
+    friendName: summary(chatId).title,
+    outgoing: true,
+    state: "ringing",
+    answeredAt: null,
+    microphone: true,
+    deafened: false,
+    direct: null,
+    rttMs: null,
+    problem: null,
+    quality: null,
+    reconnecting: false,
+    group: true,
+    people: [],
+  };
+  mockCallSent = 0;
+  mockTalking = false;
+  mockMicTest = null;
+  emitMock({ kind: "call" });
+  chat.members.slice(0, 4).forEach((identity, i) => {
+    setTimeout(() => {
+      if (mockCall?.id !== id) return;
+      const startedAt = mockCall.answeredAt ?? Date.now();
+      const people = [...mockCall.people, mockPerson(identity, i === 1)];
+      if (i === 0) playMockScenario(id);
+      mockCall = { ...mockCall, state: "active", answeredAt: startedAt, direct: true, rttMs: 18, quality: "good", people };
+      mockGroupCalls.set(chatId, { call: id, startedAt, people: [me, ...people.map((p) => p.identity)] });
+      emitMock({ kind: "call" });
+      emitMock({ kind: "chats" });
+    }, 2000 + i * 2500);
+  });
+  return mockCall;
+}
 
 export const mockApi: CoreApi = {
   kind: "preview",
@@ -567,7 +734,11 @@ export const mockApi: CoreApi = {
 
   async listMessages(chatId, before, limit) {
     const all = db.messages.filter((m) => m.chatId === chatId && (before === null || m.sentAt < before));
-    return delay(all.slice(-limit));
+    // Pictures and files follow your privacy settings for who sent them.
+    const p = db.settings.privacy;
+    const media = (m: Message) =>
+      m.mine ? "show" : db.contacts.find((c) => c.identityId === m.authorId)?.friend ? p.mediaFromFriends : p.mediaFromOthers;
+    return delay(all.slice(-limit).map((m) => ({ ...m, media: media(m) })));
   },
 
   async sendMessage(chatId, body, options) {
@@ -601,6 +772,7 @@ export const mockApi: CoreApi = {
       pinned: false,
       deleted: false,
       call: null,
+      media: "show",
     };
     db.messages.push(msg);
     persist();
@@ -773,8 +945,11 @@ export const mockApi: CoreApi = {
   downloadAttachment: async () => {},
   pickFiles: async () => [],
   stageFiles: async () => [],
-  backUpNow: async () => {},
-  lastMailboxBackup: async () => null,
+  ...backupMocks({
+    mailboxes: () => demoNodes,
+    emit: emitMock,
+    restore: (words) => mockApi.restoreAccount(words, "Alice", "#c8f542", null),
+  }),
   async restoreFromMailbox() {
     throw new CoreError("Restoring from a mailbox needs the desktop app.");
   },
@@ -846,8 +1021,18 @@ export const mockApi: CoreApi = {
     }
     location.assign("/");
   },
-  // The preview has no mailbox server: GIFs work once you choose to search directly.
-  gifStatus: async () => ({ route: db.settings.gifsDirect ? "direct" : "none", friend: null, directAvailable: true }),
+  // GIFs come through a mailbox server that has them (`?demo=servers`) unless you chose to search
+  // directly, and directly when your choice allows it.
+  gifStatus: async () => ({
+    route:
+      db.settings.gifsSearch !== "direct" && demoNodes.some((n) => n.online && n.features.includes("gifs"))
+        ? "own"
+        : db.settings.gifsSearch === "mailbox"
+          ? "none"
+          : "direct",
+    friend: null,
+    directAvailable: true,
+  }),
   shareMailboxGifs: async () => {},
   async gifSearch(query, page) {
     await new Promise((r) => setTimeout(r, 250));
@@ -966,8 +1151,9 @@ export const mockApi: CoreApi = {
   async appLock() {
     return mockLock;
   },
-  async setAppLockPin(pin) {
+  async setAppLockPin(pin, current) {
     if (pin !== null && !/^\d{4,12}$/.test(pin)) throw new CoreError("Use 4 to 12 digits.");
+    if (mockPin !== null && current !== mockPin) throw new CoreError("That isn't your current PIN.");
     mockPin = pin;
     mockLock = { ...mockLock, on: pin !== null };
     return mockLock;
@@ -997,10 +1183,39 @@ export const mockApi: CoreApi = {
   },
   typingIn: async () => [],
   async startCall(chatId) {
+    // Joining a sample voice channel: you're in at once, there's no one to ring.
+    const channel = voiceChannelLabel(chatId);
+    if (channel) {
+      const call: CallInfo = {
+        group: false,
+        people: [],
+        id: rid(),
+        chatId,
+        friendId: chatId,
+        friendName: channel,
+        outgoing: true,
+        state: "active",
+        answeredAt: Date.now(),
+        microphone: true,
+        deafened: false,
+        direct: true,
+        rttMs: 24,
+        problem: null,
+        quality: "good",
+        reconnecting: false,
+      };
+      mockCall = call;
+      mockCallSent = 0;
+      emitMock({ kind: "call" });
+      return call;
+    }
     const chat = db.chats.find((c) => c.id === chatId);
+    if (chat?.group) return startMockGroupCall(chat.id);
     const friend = db.contacts.find((c) => chat?.members.includes(c.identityId));
     if (!friend) throw new CoreError("Calls are for direct chats.");
     mockCall = {
+      group: false,
+      people: [],
       id: rid(),
       chatId,
       friendId: friend.identityId,
@@ -1014,21 +1229,75 @@ export const mockApi: CoreApi = {
       rttMs: null,
       problem: null,
       quality: null,
+      reconnecting: false,
     };
     mockCallSent = 0;
+    mockTalking = false;
+    mockMicTest = null;
+    const id = mockCall.id;
     emitMock({ kind: "call" });
     // They answer after a moment.
     setTimeout(() => {
-      if (!mockCall) return;
-      mockCall = { ...mockCall, state: "active", answeredAt: Date.now(), direct: true, rttMs: 18, quality: "good" };
-      emitMock({ kind: "call" });
+      changeMockCall(id, (c) => ({
+        ...c,
+        state: "active",
+        answeredAt: Date.now(),
+        direct: true,
+        rttMs: 18,
+        quality: "good",
+        people: [mockPerson(c.friendId)],
+      }));
+      playMockScenario(id);
     }, 2000);
+    return mockCall;
+  },
+  async joinCall(chatId) {
+    const going = mockGroupCalls.get(chatId);
+    const me = db.profile!.identityId;
+    if (!going) throw new CoreError("This call has ended.");
+    if (going.people.length >= 5 && !going.people.includes(me)) throw new CoreError("This call is full.");
+    if (mockCall) throw new CoreError("You're already in a call.");
+    const chat = db.chats.find((c) => c.id === chatId)!;
+    mockCall = {
+      id: going.call,
+      chatId,
+      friendId: "",
+      friendName: summary(chatId).title,
+      outgoing: false,
+      state: "active",
+      answeredAt: going.startedAt,
+      microphone: true,
+      deafened: false,
+      direct: true,
+      rttMs: 22,
+      problem: null,
+      quality: "good",
+      reconnecting: false,
+      group: true,
+      people: going.people.filter((p) => p !== me && chat.members.includes(p)).map((identity) => mockPerson(identity)),
+    };
+    mockCallSent = 0;
+    mockTalking = false;
+    mockMicTest = null;
+    playMockScenario(mockCall.id);
+    mockGroupCalls.set(chatId, { ...going, people: [...new Set([...going.people, me])] });
+    emitMock({ kind: "call" });
+    emitMock({ kind: "chats" });
     return mockCall;
   },
   answerCall: async () => {},
   declineCall: async () => {},
   async hangUp() {
+    const left = mockCall;
     mockCall = null;
+    // A group call goes on for the others.
+    if (left?.group && left.state === "active") {
+      const me = db.profile!.identityId;
+      const rest = left.people.map((p) => p.identity).filter((p) => p !== me);
+      if (rest.length > 0) mockGroupCalls.set(left.chatId, { call: left.id, startedAt: left.answeredAt ?? Date.now(), people: rest });
+      else mockGroupCalls.delete(left.chatId);
+      emitMock({ kind: "chats" });
+    }
     emitMock({ kind: "call" });
   },
   async setMicrophone(on) {
@@ -1052,7 +1321,47 @@ export const mockApi: CoreApi = {
     const words = Math.sin(t * 7) > -0.3;
     const talking = turn && words;
     const db = talking ? -28 + Math.sin(t * 13) * 8 + (mockDevices.microphoneVolume - 100) / 10 : -70 + Math.random() * 6;
-    return { me: mockCall.microphone && talking, them: !turn && words, microphoneDb: db };
+    const thresholdDb = mockVoice.automaticSensitivity ? -55 : mockVoice.sensitivityDb;
+    // With push to talk, your voice goes while the key is held.
+    const sending = mockVoice.inputMode === "pushToTalk" ? mockTalking : db >= thresholdDb;
+    const mine = mockCall.microphone && sending && (mockVoice.inputMode === "pushToTalk" || talking);
+    // In a group, the others take turns.
+    const others = mockCall.people.map((p) => p.identity);
+    const who = others.length ? others[Math.floor(t / 3) % others.length]! : null;
+    const theirs = mockCall.group ? (!turn && words && who ? [who] : []) : [];
+    return { me: mine, them: mockCall.group ? theirs.length > 0 : !turn && words, talking: theirs, microphoneDb: db, thresholdDb };
+  },
+  async setTalking(held) {
+    mockTalking = held;
+  },
+  voiceSettings: async () => structuredClone(mockVoice),
+  async setVoiceSettings(settings) {
+    mockVoice = structuredClone(settings);
+  },
+  personVolumes: async () => ({ ...mockVolumes }),
+  async setPersonVolume(identity, percent) {
+    const v = Math.max(0, Math.min(200, Math.round(percent)));
+    if (v === 100) delete mockVolumes[identity];
+    else mockVolumes[identity] = v;
+  },
+  async startMicTest(hear) {
+    if (mockCall) throw new CoreError("You can test your microphone after the call.");
+    mockMicTest = { hear };
+  },
+  async setMicTestHear(hear) {
+    if (mockMicTest) mockMicTest = { hear };
+  },
+  // The preview's microphone: someone saying a few words, over and over.
+  async micTestLevels() {
+    if (!mockMicTest) return null;
+    const t = Date.now() / 1000;
+    const talking = Math.floor(t / 3) % 2 === 0 && Math.sin(t * 7) > -0.3;
+    const microphoneDb = talking ? -28 + Math.sin(t * 13) * 8 + (mockDevices.microphoneVolume - 100) / 10 : -68 + Math.random() * 5;
+    const thresholdDb = mockVoice.automaticSensitivity ? -55 : mockVoice.sensitivityDb;
+    return { microphoneDb, thresholdDb, sending: mockVoice.inputMode === "pushToTalk" || microphoneDb >= thresholdDb };
+  },
+  async stopMicTest() {
+    mockMicTest = null;
   },
   callDevices: async () => ({ ...mockDevices }),
   async callStats() {
@@ -1070,6 +1379,10 @@ export const mockApi: CoreApi = {
     return {
       direct: true,
       remote: "192.168.1.24:51820",
+      relay: null,
+      ipVersion: "v4" as const,
+      localNetwork: "local" as const,
+      remoteNetwork: "local" as const,
       rttMs: rtt,
       mtu: 1452,
       congestionWindowKb: 120,
@@ -1090,6 +1403,30 @@ export const mockApi: CoreApi = {
       codec: `Opus ${bitrate} kbps, 48 kHz mono, 20 ms`,
       bitrateKbps: bitrate,
       quality,
+      connections: (mockCall.group ? mockCall.people.map((p) => p.identity) : [mockCall.friendId]).map((identity, i) => ({
+        identity,
+        direct: i % 3 !== 2,
+        remote: i % 3 === 2 ? "relay.example" : "192.168.1.24:51820",
+        relay: i % 3 === 2 ? "relay.example" : null,
+        ipVersion: i % 3 === 2 ? null : ("v4" as const),
+        localNetwork: i % 3 === 2 ? null : ("local" as const),
+        remoteNetwork: i % 3 === 2 ? null : i % 3 === 1 ? ("internet" as const) : ("local" as const),
+        rttMs: rtt + i * 7,
+        mtu: 1452,
+        congestionWindowKb: 120,
+        networkLost: 0,
+        sendKbps: bitrate + 6 + Math.random() * 3,
+        receiveKbps: bitrate + 4 + Math.random() * 3,
+        audioReceived: mockCallSent - 1,
+        audioLost: 0,
+        audioLate: 1,
+        lossPercent: 0.1,
+        jitterMs: 2 + Math.random() * 2,
+        bufferMs: 40,
+        concealed: 1,
+        speakerDb: -30 - Math.random() * 6,
+        quality: i % 3 === 2 ? ("fair" as const) : quality,
+      })),
     };
   },
   async setCallDevice(kind, id) {
@@ -1102,6 +1439,12 @@ export const mockApi: CoreApi = {
   },
   async setMailbox(on) {
     db.settings = { ...db.settings, builtinMailbox: on };
+    const now = Date.now();
+    demoNodes = on
+      ? demoNodes.some((n) => n.builtin)
+        ? demoNodes
+        : [{ id: BUILTIN_ID, name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now, lastSeen: now, online: true }, ...demoNodes]
+      : demoNodes.filter((n) => !n.builtin);
     persist();
     return delay(db.settings);
   },
@@ -1212,8 +1555,10 @@ export function resetPreview() {
 // starts over each time), or run `pnpm demo` for the desktop window (which
 // keeps what you do until you start over).
 if (typeof location !== "undefined") {
-  if (new URLSearchParams(location.search).has("demo")) {
-    db = demo();
+  const params = new URLSearchParams(location.search);
+  if (params.has("demo")) {
+    mockScenario = params.get("demo");
+    db = demo(mockScenario);
     history.replaceState(null, "", location.pathname + location.hash);
   } else if (import.meta.env.VITE_SELFCHAT_DEMO === "1" && !db.profile) {
     db = demo();

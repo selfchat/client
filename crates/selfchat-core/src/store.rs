@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 28;
+const SCHEMA_VERSION: i64 = 31;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -344,6 +344,34 @@ const MIGRATION_28: &str = r#"
 ALTER TABLE inbox_pending ADD COLUMN sender TEXT;
 "#;
 
+/// Deletes for everyone that arrived before their message, applied when
+/// it does.
+const MIGRATION_29: &str = r#"
+CREATE TABLE early_deletes (
+    message_id  TEXT PRIMARY KEY,
+    chat_id     TEXT NOT NULL,
+    by          TEXT NOT NULL,
+    at          INTEGER NOT NULL
+);
+"#;
+
+/// Notes from your own devices already read (a hash of each sealed note),
+/// so one copied and sent again later is ignored.
+const MIGRATION_30: &str = r#"
+CREATE TABLE seen_notes (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
+"#;
+
+/// Friends of friends: vouches your friends gave you (to show who you both
+/// know when you send a request), and who vouched for people who sent you
+/// one.
+const MIGRATION_31: &str = r#"
+CREATE TABLE vouches (by TEXT PRIMARY KEY, at INTEGER NOT NULL, sig TEXT NOT NULL);
+CREATE TABLE in_common (identity TEXT NOT NULL, friend TEXT NOT NULL, PRIMARY KEY (identity, friend));
+"#;
+
+/// Most early deletes kept; the oldest go first.
+const MAX_EARLY_DELETES: i64 = 1_000;
+
 /// Messages held for groups you don't have yet: at most this many, and
 /// bytes, from one sender, and in all.
 const HELD_PER_SENDER: i64 = 200;
@@ -523,6 +551,7 @@ impl MessageRow {
             pinned: false,
             deleted: self.deleted,
             call: self.call,
+            media: crate::MediaRule::Show,
         }
     }
 }
@@ -639,6 +668,15 @@ impl Store {
         if version < 28 {
             self.conn.execute_batch(MIGRATION_28)?;
         }
+        if version < 29 {
+            self.conn.execute_batch(MIGRATION_29)?;
+        }
+        if version < 30 {
+            self.conn.execute_batch(MIGRATION_30)?;
+        }
+        if version < 31 {
+            self.conn.execute_batch(MIGRATION_31)?;
+        }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
@@ -717,16 +755,18 @@ impl Store {
             .query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0))
             .optional()?;
         Ok(match json {
-            Some(j) => serde_json::from_str(&j)?,
+            Some(j) => serde_json::from_str::<Settings>(&j)?.migrated(),
             None => Settings::default(),
         })
     }
 
     pub fn put_settings(&self, s: &Settings) -> Result<()> {
+        // Settings from a backup or another device may still be in an old form.
+        let s = s.clone().migrated();
         self.conn.execute(
             "INSERT INTO settings (id, json) VALUES (1, ?1)
              ON CONFLICT(id) DO UPDATE SET json = ?1",
-            params![serde_json::to_string(s)?],
+            params![serde_json::to_string(&s)?],
         )?;
         Ok(())
     }
@@ -1114,6 +1154,44 @@ impl Store {
         Ok(())
     }
 
+    // Friends of friends ------------------------------------------------------
+
+    /// Keeps a friend's vouch for you, replacing an older one.
+    pub fn put_vouch(&self, by: &str, at: i64, sig: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO vouches (by, at, sig) VALUES (?1, ?2, ?3) ON CONFLICT(by) DO UPDATE SET at = ?2, sig = ?3 WHERE ?2 > at",
+            params![by, at, sig],
+        )?;
+        Ok(())
+    }
+
+    /// Your vouches: (by, at, signature), newest first.
+    pub fn vouches(&self) -> Result<Vec<(String, i64, String)>> {
+        let mut stmt = self.conn.prepare("SELECT by, at, sig FROM vouches ORDER BY at DESC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn drop_vouch(&self, by: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM vouches WHERE by = ?1", [by])?;
+        Ok(())
+    }
+
+    /// Who of your friends vouched for `identity`, from their request.
+    pub fn set_in_common(&self, identity: &str, friends: &[String]) -> Result<()> {
+        self.conn.execute("DELETE FROM in_common WHERE identity = ?1", [identity])?;
+        for f in friends {
+            self.conn.execute("INSERT OR IGNORE INTO in_common (identity, friend) VALUES (?1, ?2)", params![identity, f])?;
+        }
+        Ok(())
+    }
+
+    pub fn in_common(&self, identity: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT friend FROM in_common WHERE identity = ?1")?;
+        let rows = stmt.query_map([identity], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
     // Replaced recovery words ------------------------------------------------
 
     /// Notes that `identity` moved to `moved_to`: nothing more is taken from it.
@@ -1146,6 +1224,9 @@ impl Store {
                 ("declined", "identity"),
                 ("ignored", "identity"),
                 ("banners", "identity"),
+                ("vouches", "by"),
+                ("in_common", "identity"),
+                ("in_common", "friend"),
             ] {
                 c.execute(&format!("UPDATE OR IGNORE {table} SET {col} = ?2 WHERE {col} = ?1"), params![old, new])?;
                 c.execute(&format!("DELETE FROM {table} WHERE {col} = ?1"), params![old])?;
@@ -1218,6 +1299,48 @@ impl Store {
     }
 
     // Reactions ---------------------------------------------------------------
+
+    /// Different reactions on a message, and how many of them are `identity`'s.
+    pub fn reaction_counts(&self, message_id: &str, identity: &str) -> Result<(usize, usize)> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(DISTINCT emoji), COUNT(CASE WHEN identity = ?2 THEN 1 END) FROM reactions WHERE message_id = ?1",
+            params![message_id, identity],
+            |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
+        )?)
+    }
+
+    /// Records a note as read. False if it was read before. Notes older
+    /// than `forget_before` are forgotten.
+    pub fn note_seen(&self, hash: &str, now: i64, forget_before: i64) -> Result<bool> {
+        self.conn.execute("DELETE FROM seen_notes WHERE at < ?1", [forget_before])?;
+        Ok(self.conn.execute("INSERT OR IGNORE INTO seen_notes (hash, at) VALUES (?1, ?2)", params![hash, now])? == 1)
+    }
+
+    /// Keeps a delete for a message that hasn't arrived yet.
+    pub fn keep_early_delete(&self, message_id: &str, chat_id: &str, by: &str, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO early_deletes (message_id, chat_id, by, at) VALUES (?1, ?2, ?3, ?4)",
+            params![message_id, chat_id, by, now],
+        )?;
+        self.conn.execute(
+            "DELETE FROM early_deletes WHERE message_id NOT IN
+               (SELECT message_id FROM early_deletes ORDER BY at DESC LIMIT ?1)",
+            [MAX_EARLY_DELETES],
+        )?;
+        Ok(())
+    }
+
+    /// The early delete for a message, if any: (chat, who deleted it).
+    pub fn take_early_delete(&self, message_id: &str) -> Result<Option<(String, String)>> {
+        let found: Option<(String, String)> = self
+            .conn
+            .query_row("SELECT chat_id, by FROM early_deletes WHERE message_id = ?1", [message_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        if found.is_some() {
+            self.conn.execute("DELETE FROM early_deletes WHERE message_id = ?1", [message_id])?;
+        }
+        Ok(found)
+    }
 
     pub fn set_reaction(&self, message_id: &str, identity: &str, emoji: &str, on: bool, now: i64) -> Result<()> {
         if on {
@@ -1672,6 +1795,12 @@ impl Store {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
+    /// How many rows have changed since the database was opened: when it
+    /// hasn't moved, nothing has.
+    pub fn total_changes(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT total_changes()", [], |r| r.get(0))?)
+    }
+
     /// Runs `f` inside one transaction.
     pub fn transaction<T>(&self, f: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         self.conn.execute_batch("BEGIN")?;
@@ -1981,6 +2110,13 @@ impl Store {
     pub fn set_chat_title(&self, chat_id: &str, title: Option<&str>) -> Result<()> {
         self.conn
             .execute("UPDATE chats SET title = ?2 WHERE id = ?1", params![chat_id, title])?;
+        Ok(())
+    }
+
+    /// A group from before owners, for tests.
+    #[cfg(test)]
+    pub fn clear_chat_creator(&self, chat_id: &str) -> Result<()> {
+        self.conn.execute("UPDATE chats SET creator = NULL WHERE id = ?1", [chat_id])?;
         Ok(())
     }
 
@@ -2484,6 +2620,65 @@ mod tests {
         // Plaintext must not appear in the file.
         let raw = std::fs::read(&path).unwrap();
         assert!(!raw.windows(15).any(|w| w == b"SQLite format 3"));
+    }
+
+    /// Settings as an older version saved them, with the "Search GIFs
+    /// directly" switch.
+    fn save_old_settings(s: &Store, gifs_direct: bool) {
+        s.conn
+            .execute(
+                "INSERT INTO settings (id, json) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET json = ?1",
+                params![format!(r#"{{"theme":"paper","gifsDirect":{gifs_direct}}}"#)],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn the_gif_switch_carries_over_to_the_gif_search_choice() {
+        use crate::types::{GifSearch, Theme};
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        save_old_settings(&s, true);
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::MailboxFirst, "on: mailbox server first, then directly");
+        save_old_settings(&s, false);
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::Mailbox, "off: through a mailbox server");
+        // Everything else still reads.
+        assert_eq!(s.settings().unwrap().theme, Theme::Paper);
+    }
+
+    #[test]
+    fn the_gif_search_choice_is_kept_and_the_old_switch_is_dropped() {
+        use crate::types::GifSearch;
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        // Nothing saved yet: through a mailbox server.
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::Mailbox);
+        let mut settings = Settings::default();
+        settings.gifs_search = GifSearch::Direct;
+        s.put_settings(&settings).unwrap();
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::Direct);
+        let json: String = s.conn.query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert!(json.contains(r#""gifsSearch":"direct""#), "{json}");
+        assert!(!json.contains("gifsDirect"), "{json}");
+        // An old copy (a backup, another device) written over it is brought up to date.
+        let old: Settings = serde_json::from_str(r#"{"gifsDirect":true}"#).unwrap();
+        s.put_settings(&old).unwrap();
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::MailboxFirst);
+    }
+
+    #[test]
+    fn where_a_device_was_reached_is_remembered() {
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        let hour = 60 * 60 * 1000;
+        let ips = vec!["192.168.1.20:4433".to_owned()];
+        assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &ips, 1_000).unwrap());
+        // The same again soon after: nothing written.
+        assert!(!s.put_device_addr("home-server", Some("https://relay.example/"), &ips, 2_000).unwrap());
+        // It moved: saved at once. Unchanged for an hour: refreshed.
+        assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &["10.0.0.5:4433".to_owned()], 3_000).unwrap());
+        assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &["10.0.0.5:4433".to_owned()], 3_000 + hour).unwrap());
+        let known = s.device_addrs(0).unwrap();
+        assert_eq!(known, vec![("home-server".to_owned(), Some("https://relay.example/".to_owned()), vec!["10.0.0.5:4433".to_owned()])]);
+        // Old addresses aren't handed out.
+        assert!(s.device_addrs(4_000 + hour).unwrap().is_empty());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { playSound } from "./sounds";
 import { api, type AppState, type ChatSummary, type GroupGrant, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
 
@@ -196,6 +196,7 @@ export function useSendMessage(chatId: string) {
         pinned: false,
         deleted: false,
         call: null,
+        media: "show",
       };
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => [...(old ?? []), temp]);
       return { tempId: temp.id };
@@ -313,6 +314,8 @@ export function useCoreEvents() {
         } else if (e.kind === "recovery") {
           void qc.invalidateQueries({ queryKey: ["friend-recovery"] });
           void qc.invalidateQueries({ queryKey: ["held-shares"] });
+        } else if (e.kind === "backups") {
+          void qc.invalidateQueries({ queryKey: ["backup-storages"] });
         } else if (e.kind === "network") {
           void qc.invalidateQueries({ queryKey: ["network"] });
           void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
@@ -347,6 +350,33 @@ export const useRenameGroup = () =>
 
 export function useMailboxes() {
   return useQuery({ queryKey: ["mailbox-servers"], queryFn: () => api.listMailboxes(), refetchInterval: 30_000 });
+}
+
+/** One mailbox: how it's reached and what it holds. Asked of the mailbox itself, so only while it's online. */
+export function useMailboxDetails(id: string, enabled = true) {
+  return useQuery({ queryKey: ["mailbox-details", id], queryFn: () => api.mailboxDetails(id), refetchInterval: 15_000, enabled });
+}
+
+/** How each of your mailboxes is reached, for the overview. Offline ones aren't asked. */
+export function useMailboxesConnections(nodes: { id: string; online: boolean }[]) {
+  return useQueries({
+    queries: nodes.map((n) => ({
+      queryKey: ["mailbox-details", n.id],
+      queryFn: () => api.mailboxDetails(n.id),
+      refetchInterval: 30_000,
+      staleTime: 10_000,
+      enabled: n.online,
+    })),
+  });
+}
+
+/** Names one of your mailboxes (empty clears it); every device of yours sees it. */
+export function useRenameMailbox(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (next: string) => api.renameMailbox(id, next || null),
+    onSuccess: (nodes) => qc.setQueryData(["mailbox-servers"], nodes),
+  });
 }
 
 export function usePairMailboxServer() {

@@ -50,6 +50,8 @@ impl Core {
                 return Err(Error::Protocol("You can't block yourself.".into()));
             }
             s.store.set_blocked(identity, true, now_ms())?;
+            // Their vouch no longer says anything about you.
+            s.store.drop_vouch(identity)?;
             s.store.set_contact_hidden(identity, true)
         })?;
         self.emit(CoreEvent::Chats);
@@ -92,7 +94,7 @@ impl Core {
             return Ok(false);
         }
         let wrote = s.store.has_message_from(chat_id, &them)?;
-        if wrote && s.store.settings()?.privacy.messages_from_anyone {
+        if wrote && s.store.settings()?.privacy.messages_now() == crate::MessagesFrom::Anyone {
             return Ok(false);
         }
         Ok(wrote || s.store.chat_creator(chat_id)?.as_deref() == Some(them.as_str()))
@@ -189,6 +191,7 @@ impl Core {
         c.ignored = s.store.is_ignored(&c.identity_id)?;
         c.banner = s.store.banner(&c.identity_id)?;
         c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
+        c.friends_in_common = s.store.in_common(&c.identity_id)?;
         if !c.friend && !s.store.settings()?.privacy.pictures_from_anyone {
             c.avatar = None;
             // A banner picture is a picture too; colours and gradients stay.
