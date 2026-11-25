@@ -2990,7 +2990,13 @@ onlineTo: OnlineTo;
  * Show when you're typing. Off, you don't see when others are typing
  * either.
  */
-showTyping: boolean }
+showTyping: boolean; 
+/**
+ * Show IP addresses as dots on screen (Call details, the connection
+ * check), so a screenshot or screen share doesn't give them away. On
+ * by default, and for settings from before it existed.
+ */
+hideAddresses: boolean }
 /**
  * What selfchat does to your microphone's sound before sending it. With
  * everything off, the sound goes as the microphone gives it.

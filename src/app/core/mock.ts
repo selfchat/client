@@ -171,6 +171,7 @@ const defaultSettings: Settings = {
     mediaFromOthers: "blur",
     onlineTo: "everyone",
     showTyping: true,
+    hideAddresses: true,
   },
   soundMessages: true,
   soundSent: false,

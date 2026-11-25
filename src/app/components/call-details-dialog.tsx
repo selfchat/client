@@ -10,6 +10,8 @@ import { Button, Dialog, cn, collapse, fade } from "@selfchat/ui";
 import type { CallInfo, ConnectionStats, Contact } from "../core/api";
 import { useCallHistory, useLatestCallStats } from "../lib/call-history";
 import { QUALITY_TEXT, connectionLine, connectionRows, detailGroups, statsText } from "../lib/call-details";
+import { statsShown } from "../lib/addresses";
+import { useAppState } from "../core/queries";
 import { SignalBars } from "./audio-controls";
 import { LineChart } from "./line-chart";
 
@@ -28,7 +30,9 @@ export function CallDetailsDialog({
   find: (identity: string) => CallContact;
 }) {
   const samples = useCallHistory((s) => s.samples);
-  const s = useLatestCallStats();
+  const latest = useLatestCallStats();
+  const hideIps = useAppState().data?.settings.privacy.hideAddresses ?? true;
+  const s = latest && statsShown(latest, hideIps);
   const times = samples.map((x) => x.at);
   const description = call.group ? `Your call in ${call.friendName}, updated every second.` : `Your call with ${call.friendName}, updated every second.`;
   const name = (identity: string) => find(identity)?.name ?? "Someone";

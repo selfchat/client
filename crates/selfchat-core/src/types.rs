@@ -948,6 +948,10 @@ pub struct PrivacySettings {
     /// Show when you're typing. Off, you don't see when others are typing
     /// either.
     pub show_typing: bool,
+    /// Show IP addresses as dots on screen (Call details, the connection
+    /// check), so a screenshot or screen share doesn't give them away. On
+    /// by default, and for settings from before it existed.
+    pub hide_addresses: bool,
 }
 
 impl Default for PrivacySettings {
@@ -967,6 +971,7 @@ impl Default for PrivacySettings {
             media_from_others: MediaRule::Blur,
             online_to: OnlineTo::Everyone,
             show_typing: true,
+            hide_addresses: true,
         }
     }
 }
@@ -1503,5 +1508,19 @@ mod gif_search_tests {
         // A choice already made is left alone.
         let chosen: Settings = serde_json::from_str(r#"{"gifsSearch":"direct"}"#).unwrap();
         assert_eq!(chosen.migrated().gifs_search, GifSearch::Direct);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_are_hidden_by_default_and_for_older_settings() {
+        assert!(PrivacySettings::default().hide_addresses);
+        // Settings saved before the switch existed.
+        let old: PrivacySettings = serde_json::from_str(r#"{"showTyping":false}"#).unwrap();
+        assert!(old.hide_addresses);
+        assert!(!old.show_typing);
     }
 }
