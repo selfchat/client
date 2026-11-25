@@ -1260,12 +1260,24 @@ async typingIn(chatId: string) : Promise<Result<string[], CommandError>> {
 }
 },
 /**
- * Calls the friend in a direct chat: rings all their devices. Fails when
- * none of them rang (that leaves a missed call in the chat).
+ * Calls a chat: the friend in a direct chat, or everyone in a group. Rings
+ * all their devices. Fails when none of them rang (that leaves a missed
+ * call in the chat).
  */
 async startCall(chatId: string) : Promise<Result<CallInfo, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("start_call", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Joins the group call going on in a group. Fails when it's over or full.
+ */
+async joinCall(chatId: string) : Promise<Result<CallInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("join_call", { chatId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1525,7 +1537,16 @@ problem: string | null;
 /**
  * How well the connection is doing, once known.
  */
-quality: CallQuality | null }
+quality: CallQuality | null; 
+/**
+ * A call in a group. Then `chat_id` is the group, `friend_name` its
+ * name and `friend_id` whoever rang (you, for a call you made).
+ */
+group: boolean; 
+/**
+ * Everyone else in the call right now, once it's on.
+ */
+people: CallPerson[] }
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */
@@ -1535,9 +1556,14 @@ export type CallLevels = {
  */
 me: boolean; 
 /**
- * The friend is talking.
+ * The friend is talking (in a group call, anyone else is).
  */
 them: boolean; 
+/**
+ * Who else is talking, by identity. For the green ring on each voice
+ * tile of a group call.
+ */
+talking: string[]; 
 /**
  * How loud your microphone is right now, in dB (about -90 for
  * silence, 0 for as loud as it goes), whether or not it's muted.
@@ -1560,6 +1586,18 @@ export type CallOutcome =
  */
 "answered"
 /**
+ * Someone else in a call, as far as this device can tell.
+ */
+export type CallPerson = { identity: string; 
+/**
+ * Their microphone is off.
+ */
+muted: boolean; 
+/**
+ * They turned their sound off.
+ */
+deafened: boolean }
+/**
  * How well a call's connection is doing, from its latency, jitter and
  * packet loss. The voice's bitrate follows it.
  */
@@ -1571,7 +1609,11 @@ export type CallRecord = { outcome: CallOutcome;
 /**
  * How long they talked, in milliseconds.
  */
-durationMs: number }
+durationMs: number; 
+/**
+ * A call in a group ("Group call, 12:03").
+ */
+group?: boolean }
 /**
  * Where a call is.
  */
@@ -1654,9 +1696,16 @@ codec: string;
  */
 bitrateKbps: number; 
 /**
- * How well the connection is doing.
+ * How well the connection is doing. In a group call, the weakest
+ * connection's.
  */
-quality: CallQuality | null }
+quality: CallQuality | null; 
+/**
+ * Each connection to another device in the call: one in a direct call,
+ * up to four in a group call. The numbers above are for the call as a
+ * whole (for one connection, that connection's).
+ */
+connections: ConnectionStats[] }
 /**
  * Why a call ended when it wasn't a plain hang-up or ringing out.
  */
@@ -1732,7 +1781,11 @@ closed: boolean;
  * Muted until then (ms): no notification or chime, except when you're
  * @-mentioned. [`MUTED_FOREVER`] until you unmute it.
  */
-mutedUntil: number | null }
+mutedUntil: number | null; 
+/**
+ * Groups: a call is going on, and who's in it.
+ */
+groupCall: GroupCallInfo | null }
 /**
  * One line on the connection check screen.
  */
@@ -1750,6 +1803,19 @@ export type CheckState = "ok" | "warning" | "problem" |
  * What the UI gets when a command fails: a plain-words message it can show.
  */
 export type CommandError = { message: string }
+/**
+ * The numbers behind one connection of a call, for Call details.
+ */
+export type ConnectionStats = { 
+/**
+ * Whose device it is.
+ */
+identity: string; direct: boolean | null; remote: string | null; rttMs: number | null; mtu: number | null; congestionWindowKb: number | null; networkLost: number; sendKbps: number; receiveKbps: number; audioReceived: number; audioLost: number; audioLate: number; lossPercent: number; jitterMs: number; bufferMs: number; concealed: number; 
+/**
+ * How loud this person is, over the last second, in dB. `None` before
+ * any audio arrives.
+ */
+speakerDb: number | null; quality: CallQuality | null }
 export type Contact = { identityId: string; name: string; color: string; 
 /**
  * Their profile picture, a `data:image/...` URL.
@@ -2015,6 +2081,23 @@ friend: string | null;
  * This build can search directly (it has a GIF key).
  */
 directAvailable: boolean }
+/**
+ * A group call going on in a group, from the group's own messages: who's
+ * in it, so anyone in the group can join.
+ */
+export type GroupCallInfo = { call: string; 
+/**
+ * When the call started (ms since the epoch), for the timer.
+ */
+startedAt: number; 
+/**
+ * Identities of the people in it.
+ */
+people: string[]; 
+/**
+ * It has the most people it can: joining says "This call is full".
+ */
+full: boolean }
 /**
  * What one member of a group may do besides talking.
  */

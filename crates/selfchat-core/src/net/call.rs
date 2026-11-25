@@ -1098,7 +1098,7 @@ impl Net {
         let peer = Arc::new(Peer::new(cert, conn.clone(), opener, decoder));
         let group_started = self.slot(|s| s.as_ref().filter(|s| s.info.id == id).map(|s| s.info.chat_id.clone())).and_then(|c| self.core.group_call_in(&c)).map(|g| g.started_at);
         let outcome = self.slot(|s| {
-            let Some(s) = s.as_mut().filter(|s| s.info.id == id) else { return None };
+            let s = s.as_mut().filter(|s| s.info.id == id)?;
             let first = s.session.is_none();
             let session = match &s.session {
                 Some(x) => x.clone(),

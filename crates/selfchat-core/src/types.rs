@@ -158,7 +158,6 @@ pub struct ChatSummary {
     /// @-mentioned. [`MUTED_FOREVER`] until you unmute it.
     pub muted_until: Option<i64>,
     /// Groups: a call is going on, and who's in it.
-    #[serde(default)]
     pub group_call: Option<GroupCallInfo>,
 }
 
@@ -331,7 +330,6 @@ pub struct CallStats {
     /// Each connection to another device in the call: one in a direct call,
     /// up to four in a group call. The numbers above are for the call as a
     /// whole (for one connection, that connection's).
-    #[serde(default)]
     pub connections: Vec<ConnectionStats>,
 }
 
@@ -386,7 +384,6 @@ pub struct CallLevels {
     pub them: bool,
     /// Who else is talking, by identity. For the green ring on each voice
     /// tile of a group call.
-    #[serde(default)]
     pub talking: Vec<String>,
     /// How loud your microphone is right now, in dB (about -90 for
     /// silence, 0 for as loud as it goes), whether or not it's muted.
@@ -450,10 +447,8 @@ pub struct CallInfo {
     pub quality: Option<CallQuality>,
     /// A call in a group. Then `chat_id` is the group, `friend_name` its
     /// name and `friend_id` whoever rang (you, for a call you made).
-    #[serde(default)]
     pub group: bool,
     /// Everyone else in the call right now, once it's on.
-    #[serde(default)]
     pub people: Vec<CallPerson>,
 }
 
