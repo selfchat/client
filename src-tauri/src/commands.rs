@@ -4,9 +4,9 @@ use std::sync::Arc;
 use selfchat_core::net::{DeviceCodeListener, DeviceCodeState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
-    AppState, BackupSchedule, BackupStorage, ChatSummary, CheckItem, Contact, Core, DeviceInfo, EmbedInfo, FoundBackup,
-    FriendLinks, GroupGrant, Mailbox, Message, NetworkStatus, NewAccount, PinnedMessage, Profile, S3Keys, S3Location,
-    SendOptions, Settings, UserStatus,
+    AppState, BackupSchedule, BackupSignIn, BackupStorage, BackupStorageKind, ChatSummary, CheckItem, Contact, Core,
+    DeviceInfo, EmbedInfo, FoundBackup, FriendLinks, GroupGrant, Mailbox, Message, NetworkStatus, NewAccount,
+    PinnedMessage, Profile, S3Keys, S3Location, SendOptions, Settings, SignInClient, UserStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -995,6 +995,67 @@ pub async fn set_backup_keys(core: CoreState<'_>, id: String, keys: S3Keys) -> R
 #[specta::specta]
 pub async fn remove_backup_storage(core: CoreState<'_>, id: String) -> R<()> {
     Ok(core.remove_backup_storage(&id)?)
+}
+
+/// Starts signing in to Google Drive or OneDrive with your own app, and gives
+/// the page to open. Without a client, the one typed on this device before;
+/// `storage` is the storage to sign in to, or null to add or restore.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_backup_sign_in(
+    core: CoreState<'_>,
+    kind: BackupStorageKind,
+    client: Option<SignInClient>,
+    storage: Option<String>,
+) -> R<BackupSignIn> {
+    Ok(core.start_backup_sign_in(kind, client, storage).await?)
+}
+
+/// Waits for you to sign in in the browser.
+#[tauri::command]
+#[specta::specta]
+pub async fn finish_backup_sign_in(core: CoreState<'_>, sign_in: String) -> R<()> {
+    Ok(core.finish_backup_sign_in(&sign_in).await?)
+}
+
+/// Stops waiting for a sign-in, or forgets one that wasn't used.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_backup_sign_in(core: CoreState<'_>, sign_in: String) -> R<()> {
+    core.cancel_backup_sign_in(&sign_in);
+    Ok(())
+}
+
+/// Adds the storage a sign-in was for.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_signed_in_storage(core: CoreState<'_>, sign_in: String, schedule: BackupSchedule, keep: u32) -> R<String> {
+    Ok(core.add_signed_in_storage(&sign_in, schedule, keep)?)
+}
+
+/// "Disconnect": takes the sign-in off this device; the backups stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn disconnect_backup_storage(core: CoreState<'_>, id: String) -> R<()> {
+    Ok(core.disconnect_backup_storage(&id)?)
+}
+
+/// On a new device: the backups for these words in the storage signed in to,
+/// newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn find_signed_in_backups(core: CoreState<'_>, words: String, sign_in: String) -> R<Vec<FoundBackup>> {
+    Ok(core.find_signed_in_backups(&words, &sign_in).await?)
+}
+
+/// On a new device: restores from one of them, and sets the storage up here.
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_from_signed_in(app: AppHandle, words: String, sign_in: String, backup: String) -> R<Profile> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let profile = core.restore_from_signed_in(&words, &sign_in, &backup).await?;
+    ensure_network(&app).await;
+    Ok(profile)
 }
 
 /// On a new device: the backups for these words in storage, newest first.

@@ -47,10 +47,13 @@ import type {
   HelpCheck,
   HelpStatus,
   BackupSchedule,
+  BackupSignIn,
   BackupStorage,
+  BackupStorageKind,
   FoundBackup,
   S3Keys,
   S3Location,
+  SignInClient,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -128,11 +131,14 @@ export type {
   HelpCheck,
   HelpStatus,
   BackupSchedule,
+  BackupSignIn,
   BackupStorage,
   BackupStorageKind,
   FoundBackup,
   S3Keys,
   S3Location,
+  SignInClient,
+  StorageSignIn,
   S3Provider,
 } from "./bindings";
 
@@ -194,10 +200,29 @@ export interface CoreApi {
   setBackupKeys(id: string, keys: S3Keys): Promise<void>;
   /** Takes storage off your devices; the backups in it stay. */
   removeBackupStorage(id: string): Promise<void>;
+  /**
+   * Starts signing in to Google Drive or OneDrive with your own app, for
+   * `storage`, or (null) to add or restore. Open the page, then finish. The
+   * client and the sign-in stay in this device's key store.
+   */
+  startBackupSignIn(kind: BackupStorageKind, client: SignInClient, storage: string | null): Promise<BackupSignIn>;
+  /** Opens a sign-in page in the browser. */
+  openSignInPage(url: string): Promise<void>;
+  /** Waits for you to sign in in the browser. */
+  finishBackupSignIn(signIn: string): Promise<void>;
+  /** Stops waiting for a sign-in, or forgets one that wasn't used. */
+  cancelBackupSignIn(signIn: string): Promise<void>;
+  /** Adds the storage a sign-in was for. */
+  addSignedInStorage(signIn: string, schedule: BackupSchedule, keep: number): Promise<string>;
+  /** Takes the sign-in off this device; the backups stay. */
+  disconnectBackupStorage(id: string): Promise<void>;
   /** On a new device: the backups for these words in storage, newest first. */
   findStorageBackups(words: string, location: S3Location, keys: S3Keys): Promise<FoundBackup[]>;
   /** On a new device: restores from one of them and sets the storage up here. */
   restoreFromStorage(words: string, location: S3Location, keys: S3Keys, backup: string): Promise<Profile>;
+  /** The same two, for storage you signed in to. */
+  findSignedInBackups(words: string, signIn: string): Promise<FoundBackup[]>;
+  restoreFromSignedIn(words: string, signIn: string, backup: string): Promise<Profile>;
   /** Restores with only the recovery words, from your mailbox. */
   restoreFromMailbox(words: string): Promise<Profile>;
   /** Makes new recovery words and moves your account to them. Returns the new words, to save. */

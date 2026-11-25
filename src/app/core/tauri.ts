@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands, type CommandError, type CoreEvent, type Result } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
@@ -78,6 +79,20 @@ export const tauriApi: CoreApi = {
   removeBackupStorage: async (id) => {
     await un(commands.removeBackupStorage(id));
   },
+  startBackupSignIn: (kind, client, storage) => un(commands.startBackupSignIn(kind, client, storage)),
+  openSignInPage: (url) => openUrl(url),
+  finishBackupSignIn: async (signIn) => {
+    await un(commands.finishBackupSignIn(signIn));
+  },
+  cancelBackupSignIn: async (signIn) => {
+    await un(commands.cancelBackupSignIn(signIn));
+  },
+  addSignedInStorage: (signIn, schedule, keep) => un(commands.addSignedInStorage(signIn, schedule, keep)),
+  disconnectBackupStorage: async (id) => {
+    await un(commands.disconnectBackupStorage(id));
+  },
+  findSignedInBackups: (words, signIn) => un(commands.findSignedInBackups(words, signIn)),
+  restoreFromSignedIn: (words, signIn, backup) => un(commands.restoreFromSignedIn(words, signIn, backup)),
   findStorageBackups: (words, location, keys) => un(commands.findStorageBackups(words, location, keys)),
   restoreFromStorage: (words, location, keys, backup) => un(commands.restoreFromStorage(words, location, keys, backup)),
   restoreFromMailbox: (words) => un(commands.restoreFromMailbox(words)),

@@ -175,7 +175,7 @@ const groups: { label: string; pages: Page[] }[] = [
           { id: "friends", label: "Hold messages for friends" },
         ],
       },
-      { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore storage s3 bucket backblaze schedule sync keys", body: () => <BackupsSection /> },
+      { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore storage s3 bucket backblaze google drive onedrive microsoft sign in disconnect schedule sync keys", body: () => <BackupsSection /> },
       { id: "connection", label: "Connection check", icon: Activity, keywords: "network internet relay working problem", body: () => <ConnectionSection /> },
     ],
   },

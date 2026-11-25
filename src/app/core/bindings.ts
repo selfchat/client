@@ -1296,6 +1296,63 @@ async removeBackupStorage(id: string) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Starts signing in to Google Drive or OneDrive with your own app, and gives
+ * the page to open. Without a client, the one typed on this device before;
+ * `storage` is the storage to sign in to, or null to add or restore.
+ */
+async startBackupSignIn(kind: BackupStorageKind, client: SignInClient | null, storage: string | null) : Promise<Result<BackupSignIn, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_backup_sign_in", { kind, client, storage }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Waits for you to sign in in the browser.
+ */
+async finishBackupSignIn(signIn: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("finish_backup_sign_in", { signIn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops waiting for a sign-in, or forgets one that wasn't used.
+ */
+async cancelBackupSignIn(signIn: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_backup_sign_in", { signIn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds the storage a sign-in was for.
+ */
+async addSignedInStorage(signIn: string, schedule: BackupSchedule, keep: number) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_signed_in_storage", { signIn, schedule, keep }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * "Disconnect": takes the sign-in off this device; the backups stay.
+ */
+async disconnectBackupStorage(id: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("disconnect_backup_storage", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * On a new device: the backups for these words in storage, newest first.
  */
 async findStorageBackups(words: string, location: S3Location, keys: S3Keys) : Promise<Result<FoundBackup[], CommandError>> {
@@ -1307,11 +1364,34 @@ async findStorageBackups(words: string, location: S3Location, keys: S3Keys) : Pr
 }
 },
 /**
+ * On a new device: the backups for these words in the storage signed in to,
+ * newest first.
+ */
+async findSignedInBackups(words: string, signIn: string) : Promise<Result<FoundBackup[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("find_signed_in_backups", { words, signIn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * On a new device: restores from one of them, and sets the storage up here.
  */
 async restoreFromStorage(words: string, location: S3Location, keys: S3Keys, backup: string) : Promise<Result<Profile, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("restore_from_storage", { words, location, keys, backup }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a new device: restores from one of them, and sets the storage up here.
+ */
+async restoreFromSignedIn(words: string, signIn: string, backup: string) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_from_signed_in", { words, signIn, backup }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1654,6 +1734,18 @@ export type BackupSchedule =
  */
 { every: "manual" }
 /**
+ * A sign-in waiting for you in the browser.
+ */
+export type BackupSignIn = { 
+/**
+ * What to finish, cancel or use it by.
+ */
+id: string; 
+/**
+ * The sign-in page to open.
+ */
+url: string }
+/**
  * A storage as Settings › Backups shows it.
  */
 export type BackupStorage = { 
@@ -1678,9 +1770,14 @@ bytes: number | null; backups: number | null;
  */
 error: string | null; running: boolean; 
 /**
- * Added on another device: this one needs its keys to back up there.
+ * This device can't back up there yet: it needs the keys, or for
+ * Google Drive and OneDrive, to be signed in.
  */
-needsKeys: boolean }
+needsKeys: boolean; 
+/**
+ * How this device is signed in, for Google Drive and OneDrive.
+ */
+signIn: StorageSignIn | null }
 /**
  * The kinds of backup storage.
  */
@@ -1688,7 +1785,7 @@ export type BackupStorageKind =
 /**
  * One of your mailbox servers (or a built-in mailbox).
  */
-"mailbox" | "s3"
+"mailbox" | "s3" | "googleDrive" | "oneDrive"
 /**
  * A microphone or speaker the call can use.
  */
@@ -3128,6 +3225,16 @@ hold: HoldSettings;
  */
 privacy: PrivacySettings }
 /**
+ * Your own app's client ID, and for Google its client secret (Google
+ * doesn't treat a desktop app's as secret, but it stays in the key store
+ * all the same).
+ */
+export type SignInClient = { clientId: string; 
+/**
+ * Empty for Microsoft, which has none.
+ */
+clientSecret: string }
+/**
  * A file ready to preview and send.
  */
 export type StagedFile = { token: string; path: string; name: string; size: number }
@@ -3140,6 +3247,19 @@ export type StorageInfo = { sentBytes: number; receivedBytes: number;
  * Biggest first.
  */
 chats: StorageChat[] }
+/**
+ * How this device stands with storage you sign in to.
+ */
+export type StorageSignIn = { signedIn: boolean; 
+/**
+ * The account ended the sign-in: "Sign in again".
+ */
+ended: boolean; 
+/**
+ * The client ID typed on this device, if one was. The secret stays in
+ * the key store.
+ */
+clientId: string | null }
 export type Theme = "graphite" | "paper" | "system"
 /**
  * The status you choose in the status menu.

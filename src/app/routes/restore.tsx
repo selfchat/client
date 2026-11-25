@@ -43,8 +43,10 @@ function Restore() {
     setError(null);
     try {
       if (source === "mailbox") await api.restoreFromMailbox(words);
-      else if (source === "storage" && picked) await api.restoreFromStorage(words, picked.location, picked.keys, picked.backup);
-      else await api.restoreAccount(words, name, randomAvatarColor(), source === "file" ? file : null);
+      else if (source === "storage" && picked) {
+        if (picked.from === "s3") await api.restoreFromStorage(words, picked.location, picked.keys, picked.backup);
+        else await api.restoreFromSignedIn(words, picked.signIn, picked.backup);
+      } else await api.restoreAccount(words, name, randomAvatarColor(), source === "file" ? file : null);
       await qc.invalidateQueries({ queryKey: qk.state });
       await navigate({ to: "/direct" });
     } catch (e) {
@@ -126,7 +128,7 @@ function Restore() {
             <SourceOption
               icon={<Cloud />}
               title="My backup storage"
-              detail="Storage you added, like an S3-compatible bucket."
+              detail="Google Drive, OneDrive or an S3-compatible bucket you added."
               selected={source === "storage"}
               onSelect={() => setSource("storage")}
             />

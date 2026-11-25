@@ -1,17 +1,25 @@
 /**
- * Backup storage choices: provider endpoints and "When to back up". Run with
- * `pnpm test:ui` (node --test).
+ * Backup storage choices: provider endpoints, signing in to Google Drive and
+ * OneDrive, and "When to back up". Run with `pnpm test:ui` (node --test).
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ADD_CHOICES,
+  EMPTY_CLIENT,
   EMPTY_FORM,
   formLocation,
   formReady,
+  isSignInKind,
   keepOptions,
+  noBackupText,
   provider,
   scheduleFor,
   scheduleSummary,
+  setUpLabel,
+  setUpNote,
+  SIGN_IN_STORAGE,
+  signInReady,
   storageTitle,
   timeMinute,
   timeText,
@@ -53,6 +61,56 @@ test("titles name the provider or the server", () => {
     storageTitle({ ...at, provider: "custom", endpoint: "http://nas.local:9000/s3", folder: "selfchat" }),
     "nas.local:9000 · chats/selfchat",
   );
+});
+
+test("you can add Google Drive, OneDrive and S3-compatible storage", () => {
+  assert.deepEqual(
+    ADD_CHOICES.map((c) => [c.value, isSignInKind(c.value)]),
+    [
+      ["googleDrive", true],
+      ["oneDrive", true],
+      ["s3", false],
+    ],
+  );
+  for (const s of Object.values(SIGN_IN_STORAGE)) {
+    assert.ok(s.steps.length >= 3);
+    assert.match(s.guide, /^mailboxes\/backups#/);
+  }
+  assert.match(SIGN_IN_STORAGE.googleDrive.steps.join(" "), /Publish app/);
+  assert.match(SIGN_IN_STORAGE.oneDrive.steps.join(" "), /http:\/\/localhost/);
+});
+
+test("signing in needs a client ID, and Google its secret unless this device has it", () => {
+  const id = "123-example.apps.googleusercontent.com";
+  assert.equal(signInReady("googleDrive", EMPTY_CLIENT, null), false);
+  assert.equal(signInReady("googleDrive", { clientId: id, clientSecret: "" }, null), false);
+  assert.equal(signInReady("googleDrive", { clientId: id, clientSecret: "s" }, null), true);
+  assert.equal(signInReady("googleDrive", { clientId: ` ${id} `, clientSecret: "" }, id), true);
+  assert.equal(signInReady("googleDrive", { clientId: "other", clientSecret: "" }, id), false);
+  assert.equal(signInReady("oneDrive", { clientId: "an-id", clientSecret: "" }, null), true);
+});
+
+test("a row says what this device needs before it backs up there", () => {
+  const ready = { kind: "googleDrive" as const, needsKeys: false, signIn: { signedIn: true, ended: false, clientId: "a" } };
+  assert.deepEqual([setUpLabel(ready), setUpNote(ready), noBackupText(ready)], [null, null, "Not backed up yet."]);
+
+  const s3 = { kind: "s3" as const, needsKeys: true, signIn: null };
+  assert.equal(setUpLabel(s3), "Enter keys");
+  assert.equal(noBackupText(s3), "Added on another device.");
+
+  const elsewhere = { ...ready, needsKeys: true, signIn: { signedIn: false, ended: false, clientId: null } };
+  assert.equal(setUpLabel(elsewhere), "Sign in");
+  assert.match(setUpNote(elsewhere)!, /client ID, secret and sign-in/);
+  assert.doesNotMatch(setUpNote({ ...elsewhere, kind: "oneDrive" })!, /secret/);
+  assert.equal(noBackupText(elsewhere), "Added on another device.");
+
+  const disconnected = { ...elsewhere, signIn: { signedIn: false, ended: false, clientId: "a" } };
+  assert.match(setUpNote(disconnected)!, /isn't signed in/);
+  assert.equal(noBackupText(disconnected), "Not signed in on this device.");
+
+  // The row's error says why; no second note.
+  const ended = { ...elsewhere, signIn: { signedIn: false, ended: true, clientId: "a" } };
+  assert.deepEqual([setUpLabel(ended), setUpNote(ended)], ["Sign in again", null]);
 });
 
 test("every choice makes a schedule that reads back as that choice", () => {
