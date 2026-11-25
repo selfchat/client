@@ -46,6 +46,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      # A self-hosted runner may not have these; GitHub's machines do.
+      - name: Tools
+        run: |
+          set -euo pipefail
+          missing=""
+          command -v jq >/dev/null || missing="$missing jq"
+          command -v gh >/dev/null || missing="$missing gh"
+          if [ -n "$missing" ]; then
+            sudo -E apt-get update && sudo -E apt-get install -y $missing
+          fi
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
