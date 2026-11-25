@@ -298,7 +298,7 @@ async fn a_mailbox_server_is_reached_from_where_it_was_last_seen() {
 
     let node_dir = tempfile::tempdir().unwrap();
     let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
-    let cfg = IrohConfig { relays: false, dht: false, mdns: false, localhost_only: true };
+    let cfg = IrohConfig { relays: false, own_relay: None, dht: false, mdns: false, localhost_only: true };
     let endpoint = NodeEndpoint::start(node.clone(), cfg.clone()).await.unwrap();
     let node_id = id_string(&endpoint.id());
 
