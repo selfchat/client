@@ -174,6 +174,9 @@ pub struct GroupGrant {
     pub remove_people: bool,
     /// Change the group's name.
     pub edit_group: bool,
+    /// Delete the group for everyone.
+    #[serde(default)]
+    pub delete_group: bool,
 }
 
 /// What you may do in a chat.
@@ -184,6 +187,9 @@ pub struct GroupRights {
     pub add_people: bool,
     pub remove_people: bool,
     pub edit_group: bool,
+    /// Delete the group for everyone.
+    #[serde(default)]
+    pub delete_group: bool,
     /// Change what others may do (the owner).
     pub manage: bool,
 }
@@ -1333,6 +1339,15 @@ pub struct GifStatus {
     pub friend: Option<String>,
     /// This build can search directly (it has a GIF key).
     pub direct_available: bool,
+}
+
+/// Which GIF service your own GIF key is for.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum GifKeyService {
+    Klipy,
+    Giphy,
 }
 
 /// A GIF found by GIF search. Sizes in pixels.

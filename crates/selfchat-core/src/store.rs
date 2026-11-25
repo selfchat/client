@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 31;
+const SCHEMA_VERSION: i64 = 32;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -369,8 +369,20 @@ CREATE TABLE vouches (by TEXT PRIMARY KEY, at INTEGER NOT NULL, sig TEXT NOT NUL
 CREATE TABLE in_common (identity TEXT NOT NULL, friend TEXT NOT NULL, PRIMARY KEY (identity, friend));
 "#;
 
+/// Favourite GIFs, kept whole so they can be sent again later.
+const MIGRATION_32: &str = r#"
+CREATE TABLE gif_favorites (
+    id         TEXT PRIMARY KEY,
+    title      TEXT NOT NULL,
+    width      INTEGER NOT NULL,
+    height     INTEGER NOT NULL,
+    data       BLOB NOT NULL,
+    added_at   INTEGER NOT NULL
+);
+"#;
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32];
 
 /// Whether a step failed because what it adds is already there.
 fn already_applied(e: &rusqlite::Error) -> bool {
@@ -703,6 +715,32 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    // Favourite GIFs --------------------------------------------------------
+
+    pub fn gif_favorites(&self) -> Result<Vec<crate::GifInfo>> {
+        let mut stmt = self.conn.prepare("SELECT id, title, width, height FROM gif_favorites ORDER BY added_at DESC, rowid DESC")?;
+        let rows = stmt.query_map([], |r| Ok(crate::GifInfo { id: r.get(0)?, title: r.get(1)?, width: r.get(2)?, height: r.get(3)? }))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Adds a favourite, or keeps the one already there.
+    pub fn add_gif_favorite(&self, gif: &crate::GifInfo, data: &[u8], now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO gif_favorites (id, title, width, height, data, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![gif.id, gif.title, gif.width, gif.height, data, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_gif_favorite(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM gif_favorites WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn gif_favorite_data(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.conn.query_row("SELECT data FROM gif_favorites WHERE id = ?1", [id], |r| r.get(0)).optional()?)
     }
 
     // Profile ---------------------------------------------------------------
@@ -2117,6 +2155,14 @@ impl Store {
                 Self::group_from_row,
             )
             .optional()?)
+    }
+
+    /// Stops every group of a chat sending; returns their ids.
+    pub fn deactivate_groups(&self, chat_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT group_id FROM groups WHERE chat_id = ?1")?;
+        let ids = stmt.query_map([chat_id], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        self.conn.execute("UPDATE groups SET active = 0 WHERE chat_id = ?1", [chat_id])?;
+        Ok(ids)
     }
 
     /// Makes `group_id` the one group this chat sends through.

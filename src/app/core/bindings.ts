@@ -328,6 +328,106 @@ async removeFromGroup(chatId: string, identity: string) : Promise<Result<ChatSum
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Which services you have your own GIF key for on this device.
+ */
+async gifKeyServices() : Promise<Result<GifKeyService[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_key_services") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Checks a GIF key with the service, keeps it in this device's key store,
+ * and gives it to the built-in mailbox.
+ */
+async setGifKey(service: GifKeyService, key: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_gif_key", { service, key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Forgets one service's GIF key on this device.
+ */
+async removeGifKey(service: GifKeyService) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_gif_key", { service }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Your favourite GIFs, newest first.
+ */
+async gifFavorites() : Promise<Result<GifInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_favorites") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stars a GIF from the picker: `data` is the whole GIF as a data URL, as
+ * `gif_data` gave it.
+ */
+async addGifFavorite(gif: GifInfo, data: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_gif_favorite", { gif, data }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removeGifFavorite(id: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_gif_favorite", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A favourite GIF as a data URL, to show or send.
+ */
+async gifFavoriteData(id: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_favorite_data", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteGroup(chatId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_group", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async leaveGroup(chatId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("leave_group", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async forgetGroup(chatId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("forget_group", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async renameGroup(chatId: string, title: string) : Promise<Result<ChatSummary, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("rename_group", { chatId, title }) };
@@ -2427,6 +2527,10 @@ export type GifInfo = { id: string;
  */
 title: string; width: number; height: number }
 /**
+ * Which GIF service your own GIF key is for.
+ */
+export type GifKeyService = "klipy" | "giphy"
+/**
  * A page of GIFs from GIF search; ask for page `next` for more.
  */
 export type GifPage = { gifs: GifInfo[]; next: number | null }
@@ -2488,11 +2592,19 @@ export type GroupGrant = { identity: string; addPeople: boolean; removePeople: b
 /**
  * Change the group's name.
  */
-editGroup: boolean }
+editGroup: boolean; 
+/**
+ * Delete the group for everyone.
+ */
+deleteGroup?: boolean }
 /**
  * What you may do in a chat.
  */
 export type GroupRights = { addPeople: boolean; removePeople: boolean; editGroup: boolean; 
+/**
+ * Delete the group for everyone.
+ */
+deleteGroup?: boolean; 
 /**
  * Change what others may do (the owner).
  */

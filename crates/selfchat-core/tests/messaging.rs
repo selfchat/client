@@ -399,11 +399,11 @@ async fn group_owner_and_permissions() {
     assert!(!t.rights.add_people && !t.rights.remove_people && !t.rights.edit_group && !t.rights.manage);
     assert!(bob.core.rename_group(&group, "Mine now").is_err());
     assert!(bob.core.remove_from_group(&group, &carol_id).is_err());
-    assert!(bob.core.set_group_grant(&group, GroupGrant { identity: carol_id.clone(), add_people: true, remove_people: true, edit_group: true }).is_err());
+    assert!(bob.core.set_group_grant(&group, GroupGrant { identity: carol_id.clone(), add_people: true, remove_people: true, edit_group: true, delete_group: false }).is_err());
 
     // The owner lets Bob rename the group; everyone sees it.
     alice.core
-        .set_group_grant(&group, GroupGrant { identity: bob_id.clone(), add_people: false, remove_people: false, edit_group: true })
+        .set_group_grant(&group, GroupGrant { identity: bob_id.clone(), add_people: false, remove_people: false, edit_group: true, delete_group: false })
         .unwrap();
     eventually("Bob may now rename", || chat(&bob).is_some_and(|c| c.rights.edit_group && !c.rights.add_people)).await;
     eventually("Carol knows too", || chat(&carol).is_some_and(|c| c.grants.iter().any(|g| g.identity == bob_id && g.edit_group))).await;
@@ -414,6 +414,54 @@ async fn group_owner_and_permissions() {
     .await;
     // The owner can't be removed.
     assert!(alice.core.remove_from_group(&group, &alice_id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn groups_can_be_left_and_deleted() {
+    use selfchat_core::GroupGrant;
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    let mut carol = Device::new("Carol");
+    let mut dave = Device::new("Dave");
+    for d in [&mut alice, &mut bob, &mut carol, &mut dave] {
+        d.go_online(&lookup).await;
+    }
+    let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
+    let (bob_id, carol_id, dave_id) = (id(&bob), id(&carol), id(&dave));
+    befriend(&alice, &bob).await;
+    befriend(&alice, &carol).await;
+    befriend(&alice, &dave).await;
+    let group = alice.core.create_group_chat("Pals", &[bob_id.clone(), carol_id.clone(), dave_id.clone()]).unwrap().id;
+    alice.core.send_message(&group, "hi all").unwrap();
+    let chat = |d: &Device| d.chat(&group);
+    eventually("everyone is in the group", || [&bob, &carol, &dave].iter().all(|d| chat(d).is_some_and(|c| c.ready))).await;
+
+    // Only the owner, or someone they allow, can delete it; the owner can't leave.
+    assert!(!chat(&bob).unwrap().rights.delete_group);
+    assert!(bob.core.delete_group(&group).is_err());
+    assert!(alice.core.leave_group(&group).is_err());
+    // Someone who's still in it can't just make it disappear.
+    assert!(bob.core.forget_group(&group).is_err());
+
+    // Dave leaves: it's gone from his list, and the others see him go.
+    dave.core.leave_group(&group).unwrap();
+    assert!(chat(&dave).is_none());
+    eventually("the others see Dave left", || {
+        [&alice, &bob, &carol].iter().all(|d| chat(d).is_some_and(|c| c.members.iter().all(|m| m.identity_id != dave_id)))
+    })
+    .await;
+    alice.core.send_message(&group, "Dave's gone").unwrap();
+    eventually("the rest still talk", || chat(&carol).is_some_and(|_| carol.bodies(&group).contains(&"Dave's gone".to_string()))).await;
+
+    // The owner lets Bob delete it, and he does: it's gone for everyone.
+    alice.core.set_group_grant(&group, GroupGrant { identity: bob_id.clone(), delete_group: true, ..Default::default() }).unwrap();
+    eventually("Bob may delete it", || chat(&bob).is_some_and(|c| c.rights.delete_group && !c.rights.add_people)).await;
+    bob.core.delete_group(&group).unwrap();
+    assert!(chat(&bob).is_none());
+    eventually("it's gone for Alice and Carol", || chat(&alice).is_none() && chat(&carol).is_none()).await;
+    assert!(alice.bodies(&group).is_empty(), "its messages are gone too");
+    assert!(alice.core.send_message(&group, "anyone?").is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -1034,7 +1034,7 @@ impl Core {
         let can = if existing_group && !from_me {
             crate::groups::rights(s, &info.id, &from.identity)?
         } else {
-            crate::GroupRights { add_people: true, remove_people: true, edit_group: true, manage: true }
+            crate::GroupRights { add_people: true, remove_people: true, edit_group: true, delete_group: true, manage: true }
         };
         // Back into a group you'd left only from someone who may add people.
         if was_left && !can.add_people {
@@ -1295,7 +1295,7 @@ impl Core {
         if sender.identity != me
             && Self::is_blocked(s, &sender.identity)
             && !matches!(msg, AppMessage::Profile { .. } | AppMessage::Unknown)
-            && !matches!(msg, AppMessage::Chat { .. })
+            && !matches!(msg, AppMessage::Chat { .. } | AppMessage::GroupDeleted { .. } | AppMessage::Left { .. })
         {
             return Ok(());
         }
@@ -1407,6 +1407,12 @@ impl Core {
             }
             m @ AppMessage::Call { .. } => self.handle_call_record(s, chat_id, sender, m, events)?,
             m @ AppMessage::GroupCall { .. } => self.handle_group_call(s, chat_id, sender, m, events)?,
+            m @ (AppMessage::GroupDeleted { .. } | AppMessage::Left { .. }) => {
+                let files = self.handle_group_end(s, chat_id, &sender.identity, &m)?;
+                self.remove_blobs(&files);
+                events.push(CoreEvent::Chats);
+                events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+            }
             AppMessage::KeyChange { change } => {
                 // From the old key itself, and signed by both.
                 if Self::current_id(s, &change.old) == sender.identity && self.apply_key_change(s, &change)? {
@@ -1556,7 +1562,7 @@ fn clean_grants(grants: &[dm::Grant], members: &[String]) -> Vec<dm::Grant> {
     let mut out: Vec<dm::Grant> = Vec::new();
     for g in grants {
         if members.contains(&g.identity)
-            && (g.add_people || g.remove_people || g.edit_group)
+            && (g.add_people || g.remove_people || g.edit_group || g.delete_group)
             && !out.iter().any(|o| o.identity == g.identity)
         {
             out.push(g.clone());
@@ -1698,7 +1704,7 @@ pub(crate) mod tests {
         let mut info = bob.core.with(|s| bob.core.chat_info(s, &chat.id)).unwrap();
         info.title = Some("Taken over".into());
         info.owner = Some(bob.id());
-        info.grants = vec![dm::Grant { identity: bob.id(), add_people: true, remove_people: true, edit_group: true }];
+        info.grants = vec![dm::Grant { identity: bob.id(), add_people: true, remove_people: true, edit_group: true, delete_group: true }];
         info.members.push(MemberInfo { identity: dave.id(), name: "Dave".into(), color: "#ffffff".into() });
         let req = own_group_welcome(&bob, &[&carol, &dave], info);
         carol.core.handle_request(&bob.device(), req);

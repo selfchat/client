@@ -40,7 +40,7 @@ import {
 import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "./recovery";
 import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
-import { ClearHistoryDialog, MuteDialog } from "./chat-actions";
+import { ClearHistoryDialog, EndGroupDialog, MuteDialog } from "./chat-actions";
 import { snippet, useMessageSearch } from "./search";
 import { DocsLink } from "./docs-link";
 
@@ -70,6 +70,7 @@ export function Dialogs() {
       <Launcher open={dialog === "launcher"} onClose={close} />
       <RecoveryDialog open={dialog === "recovery"} onClose={close} />
       <ClearHistoryDialog open={dialog === "clearHistory"} onClose={close} />
+      <EndGroupDialog open={dialog === "endGroup"} onClose={close} />
       <MuteDialog open={dialog === "mute"} onClose={close} />
     </>
   );
