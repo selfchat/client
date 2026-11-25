@@ -19,6 +19,7 @@ import {
   Lock,
   LockKeyhole,
   Laptop,
+  Mic,
   Monitor,
   Moon,
   Palette,
@@ -39,7 +40,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { api, errorMessage, type CheckState, type CustomStatus, type Mailbox, type MailboxDetails, type Settings, type Theme } from "../../core/api";
+import { api, errorMessage, type CheckState, type CustomStatus, type Mailbox, type MailboxDetails, type NoiseStrength, type Settings, type Theme, type VoiceSettings } from "../../core/api";
 import {
   qk,
   useAppState,
@@ -48,6 +49,7 @@ import {
   useConnectionCheck,
   useDevices,
   useAddDevice,
+  useCall,
   useNetworkStatus,
   useMailboxDetails,
   useMailboxes,
@@ -83,7 +85,13 @@ import { SETTINGS_DOCS } from "../../lib/docs";
 import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
-import { CallVolume, useCallAudio } from "../../components/call";
+import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
+import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
+import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
+import { useVoiceSettings } from "../../core/voice";
+import { looksProcessed, micInUse } from "../../lib/mic-hint";
+import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
+import { scheduleSummary } from "../../lib/backup-storage";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -142,6 +150,14 @@ const groups: { label: string; pages: Page[] }[] = [
     label: "Messages",
     pages: [
       { id: "sounds", label: "Sounds", icon: Volume2, keywords: "chime volume notification audio ringtone ringing calls mention mute deafen push to talk", body: () => <SoundsSection /> },
+      {
+        id: "voice",
+        label: "Voice and video",
+        icon: Mic,
+        keywords:
+          "microphone speaker headphones volume calls test hear yourself push to talk voice activity sensitivity noise suppression echo cancellation gain shortcuts keys mute turn off sound",
+        body: () => <VoiceSection />,
+      },
       { id: "media", label: "Files", icon: Paperclip, keywords: "photos pictures images download size gif gifs", body: () => <MediaSection /> },
     ],
   },
@@ -159,7 +175,7 @@ const groups: { label: string; pages: Page[] }[] = [
           { id: "friends", label: "Hold messages for friends" },
         ],
       },
-      { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore", body: () => <BackupsSection /> },
+      { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore storage s3 bucket backblaze google drive onedrive microsoft sign in disconnect schedule sync keys", body: () => <BackupsSection /> },
       { id: "connection", label: "Connection check", icon: Activity, keywords: "network internet relay working problem", body: () => <ConnectionSection /> },
     ],
   },
@@ -942,7 +958,7 @@ function MailboxSection() {
   const connections = useMailboxesConnections(nodes ?? []);
   const mailbox = useSetMailbox();
   const gif = useGifStatus().data;
-  const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
+  const backups = useBackupStorages().data;
   const [adding, setAdding] = useState(false);
   if (!s || !nodes) return null;
 
@@ -950,6 +966,8 @@ function MailboxSection() {
   const hasMailbox = s.builtinMailbox || nodes.length > 0;
   const online = nodes.filter((n) => n.online).length;
   const servers = nodes.filter((n) => !isBuiltIn(n));
+  const lastBackup = Math.max(0, ...(backups ?? []).map((b) => b.lastBackupAt ?? 0));
+  const schedules = [...new Set((backups ?? []).map((b) => scheduleSummary(b.schedule)))];
   // GIF search is set up on a mailbox server: open the one that has it, or the first.
   const gifServer = servers.find((n) => n.online && n.features.includes("gifs")) ?? servers[0];
 
@@ -1040,13 +1058,13 @@ function MailboxSection() {
             icon={<Archive className="size-4" />}
             title="Backups"
             detail={
-              !hasMailbox
-                ? "You need a mailbox first. With one, a new device can get everything back with just your recovery words."
-                : last.data
-                  ? `Last backup ${new Date(last.data).toLocaleString()}.`
+              !backups?.length
+                ? "With a mailbox or other backup storage, a new device can get everything back with your recovery words."
+                : lastBackup
+                  ? `Last backup ${new Date(lastBackup).toLocaleString()}.`
                   : "Not backed up yet."
             }
-            value={hasMailbox ? (s.autoBackup ? "Every day" : "Off") : undefined}
+            value={schedules.length === 0 ? undefined : schedules.length === 1 ? schedules[0] : "On"}
             onClick={() => void navigate({ to: "/settings", hash: "backups", replace: true })}
           />
         </div>
@@ -1985,65 +2003,32 @@ function BlockedSection() {
 
 function BackupsSection() {
   const [note, setNote] = useState<string | null>(null);
-  const [s, set] = useSetting();
-  const nodes = useMailboxes().data ?? [];
-  const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
-  const [asked, setAsked] = useState(false);
   return (
     <Section
       id="backups"
       title="Backups"
       description="A copy of your chats and friends, locked with your recovery words."
     >
-      <div className={card}>
-        <Row
-          title="Back up to your mailbox every day"
-          detail={
-            nodes.length === 0
-              ? "You need a mailbox first (see Mailbox). With one, a new device can get everything back with just your recovery words."
-              : last.data
-                ? `Last backup ${new Date(last.data).toLocaleString()}.`
-                : "Not backed up yet."
-          }
-        >
-          {nodes.length > 0 && (
+      <BackupStorageList />
+      <div>
+        <h4 className={cn(labelClass, "mb-2 px-1")}>Backup file</h4>
+        <div className={card}>
+          <Row title="A copy you keep yourself" detail={note ?? "Save it wherever you like. Only your recovery words open it."}>
             <Button
               size="sm"
-              variant="ghost"
-              disabled={asked}
               onClick={async () => {
-                setAsked(true);
-                await api.backUpNow();
-                setTimeout(() => setAsked(false), 5000);
+                setNote(null);
+                try {
+                  if (await api.exportBackupAs()) setNote("Backup saved.");
+                } catch (e) {
+                  setNote(errorMessage(e));
+                }
               }}
             >
-              {asked ? "Backing up…" : "Back up now"}
+              <Download /> Save a backup file
             </Button>
-          )}
-          {s && (
-            <Switch
-              label="Back up to your mailbox every day"
-              checked={s.autoBackup}
-              disabled={nodes.length === 0}
-              onCheckedChange={(v) => set({ autoBackup: v })}
-            />
-          )}
-        </Row>
-      </div>
-      <div className="flex items-center gap-3">
-        <Button
-          onClick={async () => {
-            setNote(null);
-            try {
-              if (await api.exportBackupAs()) setNote("Backup saved.");
-            } catch (e) {
-              setNote(errorMessage(e));
-            }
-          }}
-        >
-          <Download /> Save a backup file
-        </Button>
-        {note && <span className="text-[13px] text-muted">{note}</span>}
+          </Row>
+        </div>
       </div>
     </Section>
   );
@@ -2220,6 +2205,7 @@ function OwnSoundRow({ volume }: { volume: number }) {
 
 function SoundsSection() {
   const [s, set] = useSetting();
+  const navigate = useNavigate();
   if (!s) return null;
   return (
     <Section id="sounds" title="Sounds" description="Choose which sounds play. Do not disturb turns them all off.">
@@ -2285,7 +2271,13 @@ function SoundsSection() {
       </div>
 
       <h4 className={groupLabel}>Microphone and speaker</h4>
-      <CallSoundRows />
+      <div className={card}>
+        <Row title="Microphone and speaker" detail="Pick them, and test your microphone, under Voice and video.">
+          <Button size="sm" onClick={() => void navigate({ to: "/settings", hash: "voice", replace: true })}>
+            Open
+          </Button>
+        </Row>
+      </div>
     </Section>
   );
 }
@@ -2328,6 +2320,197 @@ function CallSoundRows() {
         <CallVolume bare label="Speaker volume" value={d.speakerVolume} onChange={(v) => setVolume("speaker", v)} className="w-44" />
       </Row>
     </div>
+  );
+}
+
+/** Settings › Voice and video: your devices, a microphone test, how you talk, processing and shortcuts. */
+function VoiceSection() {
+  const { settings: v, change, error } = useVoiceSettings();
+  return (
+    <Section id="voice" title="Voice and video" description="Choose your microphone and speaker, how you talk on calls, and call shortcuts.">
+      <h4 className={groupLabel}>Microphone and speaker</h4>
+      <CallSoundRows />
+      {v && <ProcessedHint voice={v} change={change} />}
+      {v && <TalkRows voice={v} change={change} />}
+      {v && <ProcessingRows voice={v} change={change} />}
+      {error && <p className="px-1 text-[13px] text-danger">{errorMessage(error)}</p>}
+
+      <GroupHeading title="Shortcuts" note="They work during a call, while selfchat is the window you're using." />
+      <div className={card}>
+        <Row title="Mute microphone" detail="Turns your microphone off, and on again.">
+          <ShortcutRecorder name="microphone" label="Mute microphone" />
+        </Row>
+        <Row title="Turn off sound" detail="Silences the call and your microphone, and turns them on again.">
+          <ShortcutRecorder name="sound" label="Turn off sound" />
+        </Row>
+        <Row title="Push to talk" detail="Hold it to talk, when your voice is sent by push to talk.">
+          <ShortcutRecorder name="talk" label="Push to talk" hold />
+        </Row>
+      </div>
+    </Section>
+  );
+}
+
+/** A label over a group of cards, with a note under it. */
+function GroupHeading({ title, note }: { title: string; note: string }) {
+  return (
+    <div>
+      <h4 className={groupLabel}>{title}</h4>
+      <p className="px-1 text-[13px] text-faint">{note}</p>
+    </div>
+  );
+}
+
+type ChangeVoice = (patch: Partial<VoiceSettings>) => void;
+
+/** The hint for a microphone that's another app's processed output. */
+function ProcessedHint({ voice, change }: { voice: VoiceSettings; change: ChangeVoice }) {
+  const d = useCallAudio().devices.data;
+  const show = !!d && processingOn(voice) && looksProcessed(micInUse(d));
+  return (
+    <AnimatePresence initial={false}>
+      {show && (
+        <motion.div key="hint" {...collapse} className="overflow-hidden">
+          <div role="status" className="flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
+            <p className="min-w-0 flex-1 basis-64 text-[13px] text-muted">
+              {micInUse(d)} looks like another app's output. You may want selfchat's processing off, so your sound isn't processed twice.
+            </p>
+            <Button size="sm" onClick={() => change({ processing: processingOff(voice) })}>
+              Turn off processing
+            </Button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** The microphone test, and when your voice is sent. */
+function TalkRows({ voice, change }: { voice: VoiceSettings; change: ChangeVoice }) {
+  const test = useMicTest();
+  const call = useCall().data ?? null;
+  // In a call, its own level; otherwise the test's.
+  const callLevels = useCallLevels(call?.state === "active");
+  const levels = test.inCall ? callLevels : test.levels;
+  const activity = voice.inputMode === "voiceActivity";
+  const threshold = voice.automaticSensitivity ? (levels?.thresholdDb ?? null) : voice.sensitivityDb;
+  return (
+    <>
+      <h4 className={groupLabel}>Microphone test</h4>
+      <div className={card}>
+        <Row
+          title="Test your microphone"
+          detail={
+            test.error ? (
+              <span className="text-danger">{test.error}</span>
+            ) : test.inCall ? (
+              "You're in a call: the meter shows what the call hears."
+            ) : (
+              "Say something and watch the meter."
+            )
+          }
+        >
+          <Button size="sm" disabled={test.inCall} onClick={() => (test.running ? test.stop() : void test.start())}>
+            {test.running ? "Stop test" : "Start test"}
+          </Button>
+        </Row>
+        <div className="border-b border-line py-3.5 last:border-b-0">
+          <LevelMeter db={levels?.microphoneDb ?? null} thresholdDb={activity && levels ? threshold : null} />
+        </div>
+        <Row title="Hear yourself" detail="Plays your microphone back while testing. Use headphones, or you may hear an echo.">
+          <Switch label="Hear yourself" checked={test.hear} disabled={test.inCall} onCheckedChange={test.setHear} />
+        </Row>
+      </div>
+
+      <h4 className={groupLabel}>How you talk</h4>
+      <div className={card}>
+        <Row
+          title="Send your voice"
+          detail={activity ? "While you're talking." : "While you hold your push to talk key, set under Shortcuts below."}
+        >
+          <Select label="Send your voice" value={voice.inputMode} onChange={(inputMode) => change({ inputMode })} options={INPUT_MODES} />
+        </Row>
+        <AnimatePresence initial={false}>
+          {activity && (
+            <motion.div key="sensitivity" {...collapse} className="overflow-hidden border-t border-line">
+              <Row title="Automatic sensitivity" detail="selfchat works out how loud you need to be from the noise around you.">
+                <Switch
+                  label="Automatic sensitivity"
+                  checked={voice.automaticSensitivity}
+                  // Taking over starts where the automatic one was.
+                  onCheckedChange={(automaticSensitivity) =>
+                    change({
+                      automaticSensitivity,
+                      ...(!automaticSensitivity && levels ? { sensitivityDb: Math.round(Math.max(METER_FLOOR_DB, levels.thresholdDb)) } : {}),
+                    })
+                  }
+                />
+              </Row>
+              <AnimatePresence initial={false}>
+                {!voice.automaticSensitivity && (
+                  <motion.div key="manual" {...collapse} className="overflow-hidden border-t border-line">
+                    <Row title="Sensitivity" detail="Anything quieter than this isn't sent. The marker on the meter above shows it.">
+                      <label className="flex w-44 items-center gap-2">
+                        <span className="sr-only">Sensitivity</span>
+                        <input
+                          type="range"
+                          min={METER_FLOOR_DB}
+                          max={-10}
+                          step={1}
+                          value={voice.sensitivityDb}
+                          aria-valuetext={`${voice.sensitivityDb} dB`}
+                          onChange={(e) => change({ sensitivityDb: Number(e.target.value) })}
+                          className="min-w-0 flex-1 accent-[var(--color-volt)]"
+                        />
+                        <span className="w-12 text-right text-[12px] text-muted tabular-nums">{voice.sensitivityDb} dB</span>
+                      </label>
+                    </Row>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </>
+  );
+}
+
+const NOISE_STRENGTHS: { value: NoiseStrength; label: string }[] = [
+  { value: "low", label: "Low" },
+  { value: "moderate", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "veryHigh", label: "Highest" },
+];
+
+/** What selfchat does to your microphone's sound, each its own switch. */
+function ProcessingRows({ voice, change }: { voice: VoiceSettings; change: ChangeVoice }) {
+  const p = voice.processing;
+  const set = (patch: Partial<VoiceSettings["processing"]>) => change({ processing: { ...p, ...patch } });
+  return (
+    <>
+      <GroupHeading title="Sound processing" note="With all three off, your voice is sent as your microphone gives it." />
+      <div className={card}>
+        <Row title="Noise suppression" detail="Takes background noise, like a fan, out of your voice.">
+          <Switch label="Noise suppression" checked={p.noiseSuppression} onCheckedChange={(noiseSuppression) => set({ noiseSuppression })} />
+        </Row>
+        <AnimatePresence initial={false}>
+          {p.noiseSuppression && (
+            <motion.div key="strength" {...collapse} className="overflow-hidden border-b border-line">
+              <Row title="Noise suppression strength" detail="Higher takes out more, and can make your voice sound thinner.">
+                <Select label="Noise suppression strength" value={p.noiseStrength} onChange={(noiseStrength) => set({ noiseStrength })} options={NOISE_STRENGTHS} />
+              </Row>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <Row title="Echo cancellation" detail="Stops others hearing themselves back through your speakers.">
+          <Switch label="Echo cancellation" checked={p.echoCancellation} onCheckedChange={(echoCancellation) => set({ echoCancellation })} />
+        </Row>
+        <Row title="Automatic gain control" detail="Brings a quiet voice up to a normal level.">
+          <Switch label="Automatic gain control" checked={p.automaticGain} onCheckedChange={(automaticGain) => set({ automaticGain })} />
+        </Row>
+      </div>
+    </>
   );
 }
 

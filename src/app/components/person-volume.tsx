@@ -1,0 +1,66 @@
+/**
+ * How loud one person plays in your group calls: a small card opened by
+ * right-clicking them (or clicking, or the keyboard's menu key). The volume
+ * is yours alone, kept on this device.
+ */
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "motion/react";
+import { Button, popDown, useFocusTrap } from "@selfchat/ui";
+import { usePersonVolumes } from "../core/voice";
+import { CallVolume } from "./audio-controls";
+
+export interface VolumeTarget {
+  identity: string;
+  name: string;
+  x: number;
+  y: number;
+}
+
+const WIDTH = 240;
+
+export function PersonVolume({ at, onClose }: { at: VolumeTarget | null; onClose: () => void }) {
+  return createPortal(<AnimatePresence>{at && <VolumeCard key={at.identity} at={at} onClose={onClose} />}</AnimatePresence>, document.body);
+}
+
+function VolumeCard({ at, onClose }: { at: VolumeTarget; onClose: () => void }) {
+  const volumes = usePersonVolumes();
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: at.x, top: at.y });
+  useFocusTrap(box, true);
+  // Kept on screen.
+  useLayoutEffect(() => {
+    const height = box.current?.offsetHeight ?? 0;
+    setPos({ left: Math.max(8, Math.min(at.x, window.innerWidth - WIDTH - 8)), top: Math.max(8, Math.min(at.y, window.innerHeight - height - 8)) });
+  }, [at.x, at.y]);
+  useEffect(() => {
+    box.current?.querySelector("input")?.focus({ preventScroll: true });
+    const outside = (e: Event) => !box.current?.contains(e.target as Node) && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", key);
+    };
+  }, [onClose]);
+  const value = volumes.of(at.identity);
+  return (
+    <motion.div
+      {...popDown}
+      ref={box}
+      role="dialog"
+      aria-label={`${at.name}'s volume`}
+      tabIndex={-1}
+      style={{ ...pos, width: WIDTH, transformOrigin: "top left" }}
+      className="fixed z-50 flex flex-col gap-2 rounded-xl border border-line bg-surface p-3 shadow-pane"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <CallVolume label={`${at.name}'s volume`} value={value} onChange={(v) => volumes.set(at.identity, v)} />
+      <p className="text-[11.5px] text-faint">Only changes what you hear.</p>
+      <Button size="sm" variant="ghost" disabled={value === 100} onClick={() => volumes.set(at.identity, 100)}>
+        Back to 100%
+      </Button>
+    </motion.div>
+  );
+}

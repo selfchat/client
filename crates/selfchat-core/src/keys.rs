@@ -90,6 +90,8 @@ impl Core {
     /// place the old key is named, and this device's place in each group.
     fn switch_session(&self, s: &mut Session, new: RecoveryWords, change: &KeyChange) -> Result<()> {
         let old_id = s.me();
+        // Backups the old words open are deleted once new ones are made.
+        self.remember_old_backup_folder(s)?;
         let raw = self.secrets.get()?.ok_or(Error::NoAccount)?;
         let mut secrets: DeviceSecrets = serde_json::from_str(&raw)?;
         secrets.retired_words = Some(secrets.words.clone());

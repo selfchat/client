@@ -291,6 +291,12 @@ pub struct CallStats {
     pub direct: Option<bool>,
     /// The other device's address (direct), or the relay's name.
     pub remote: Option<String>,
+    /// For a call with one connection: the relay, address kind and networks
+    /// of its path, as in [`ConnectionStats`].
+    pub relay: Option<String>,
+    pub ip_version: Option<IpVersion>,
+    pub local_network: Option<NetworkKind>,
+    pub remote_network: Option<NetworkKind>,
     pub rtt_ms: Option<u32>,
     /// Largest packet the path carries, in bytes.
     pub mtu: Option<u32>,
@@ -359,6 +365,38 @@ pub struct ConnectionStats {
     /// any audio arrives.
     pub speaker_db: Option<f32>,
     pub quality: Option<CallQuality>,
+    /// The relay the connection goes through, by name, when it's relayed.
+    pub relay: Option<String>,
+    /// Which kind of address the connection uses, when it's direct.
+    pub ip_version: Option<IpVersion>,
+    /// What kind of network this device's end is on, when it's direct.
+    pub local_network: Option<NetworkKind>,
+    /// What kind of network their end is on, when it's direct.
+    pub remote_network: Option<NetworkKind>,
+}
+
+/// The kind of internet address a connection uses.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum IpVersion {
+    V4,
+    V6,
+}
+
+/// What kind of network an address belongs to.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum NetworkKind {
+    /// The same computer.
+    ThisDevice,
+    /// A home or office network.
+    Local,
+    /// An address shared by a carrier, or given by a private network.
+    Shared,
+    /// The open internet.
+    Internet,
 }
 
 /// How well a call's connection is doing, from its latency, jitter and
@@ -388,6 +426,86 @@ pub struct CallLevels {
     /// How loud your microphone is right now, in dB (about -90 for
     /// silence, 0 for as loud as it goes), whether or not it's muted.
     pub microphone_db: f32,
+    /// With voice activity, how loud you need to be for your voice to be
+    /// sent, in dB. Moves by itself when the sensitivity is automatic.
+    pub threshold_db: f32,
+}
+
+/// How strongly background noise is taken out of your microphone.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum NoiseStrength {
+    Low,
+    #[default]
+    Moderate,
+    High,
+    VeryHigh,
+}
+
+/// What selfchat does to your microphone's sound before sending it. With
+/// everything off, the sound goes as the microphone gives it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct Processing {
+    pub noise_suppression: bool,
+    pub noise_strength: NoiseStrength,
+    /// Takes what your speaker plays out of your microphone.
+    pub echo_cancellation: bool,
+    /// Brings a quiet voice up to a normal level.
+    pub automatic_gain: bool,
+}
+
+impl Default for Processing {
+    fn default() -> Self {
+        Self { noise_suppression: true, noise_strength: NoiseStrength::default(), echo_cancellation: true, automatic_gain: true }
+    }
+}
+
+/// When your voice is sent on a call.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum InputMode {
+    /// While you're talking: louder than the sensitivity.
+    #[default]
+    VoiceActivity,
+    /// While you hold your push to talk key.
+    PushToTalk,
+}
+
+/// How you talk on calls, on this device.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct VoiceSettings {
+    pub input_mode: InputMode,
+    /// Voice activity works out how loud you need to be by itself.
+    pub automatic_sensitivity: bool,
+    /// How loud you need to be when it isn't automatic, in dB below full
+    /// scale (-90 to 0).
+    pub sensitivity_db: i8,
+    pub processing: Processing,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self { input_mode: InputMode::default(), automatic_sensitivity: true, sensitivity_db: -45, processing: Processing::default() }
+    }
+}
+
+/// A microphone test's level, for the meter.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct MicTestLevels {
+    /// How loud your microphone is, in dB, after processing.
+    pub microphone_db: f32,
+    /// With voice activity, how loud you need to be to be heard.
+    pub threshold_db: f32,
+    /// Your voice would be sent right now.
+    pub sending: bool,
 }
 
 /// Where a call is.
@@ -445,6 +563,9 @@ pub struct CallInfo {
     pub problem: Option<String>,
     /// How well the connection is doing, once known.
     pub quality: Option<CallQuality>,
+    /// The connection to everyone was lost and the call is trying to get it
+    /// back. It ends as dropped if that doesn't work.
+    pub reconnecting: bool,
     /// A call in a group. Then `chat_id` is the group, `friend_name` its
     /// name and `friend_id` whoever rang (you, for a call you made).
     pub group: bool,
@@ -462,6 +583,10 @@ pub struct CallPerson {
     pub muted: bool,
     /// They turned their sound off.
     pub deafened: bool,
+    /// How well the connection to them is doing, once known.
+    pub quality: Option<CallQuality>,
+    /// The connection to them was lost and is being got back.
+    pub reconnecting: bool,
 }
 
 /// A group call going on in a group, from the group's own messages: who's
@@ -707,7 +832,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(skip))]
     gifs_direct: Option<bool>,
-    /// Back up to your mailbox servers every day.
+    /// Whether a mailbox you haven't chosen a backup schedule for is backed
+    /// up to every day. Set before there was a schedule per backup storage.
     pub auto_backup: bool,
     /// Closing the window keeps selfchat running in the tray, so messages
     /// and your mailbox keep working.
@@ -1116,6 +1242,8 @@ pub enum CoreEvent {
     Messages { chat_id: String },
     /// Network status changed.
     Network,
+    /// Backup storage, or how backing up to it is going, changed.
+    Backups,
     /// A new message from someone else, for a notification.
     #[serde(rename_all = "camelCase")]
     Incoming {

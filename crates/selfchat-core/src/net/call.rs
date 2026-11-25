@@ -20,29 +20,35 @@
 //!   one to leave leaves a record of the call in the chat; nobody answering
 //!   leaves a missed call.
 //!
+//! - **Reconnecting.** A connection that drops (not hung up) is dialled again
+//!   for a short while, by the device whose id sorts first; the other waits
+//!   for it. The call shows as reconnecting when nobody is left connected, and
+//!   ends as dropped only if nobody comes back.
+//!
 //! One call at a time: a device in a call answers a ring with "busy".
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use iroh::endpoint::{Connection, ConnectionError};
+use iroh::endpoint::{Connection, ConnectionError, LocalTransportAddr};
 use iroh::{EndpointAddr, TransportAddr};
 use selfchat_proto::call::{self, Answer, Answered, AudioPacket, CallDevice, StatusPacket, FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL};
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
 use selfchat_proto::identity::DeviceCert;
 use tokio::sync::Notify;
 
-use super::{device_of, endpoint_id, net_err, read_frame, Net, CONNECT_TIMEOUT};
+use super::{device_of, endpoint_id, is_tailscale, net_err, read_frame, Net, CONNECT_TIMEOUT};
 use crate::audio::{
-    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, EchoCanceller, JitterBuffer, JitterMeter, Next, NullAudio,
-    QualityControl, Speaker, Tuning, VoiceDecoder, VoiceEncoder, FRAME_10MS, VOICE_BITRATE,
+    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, JitterBuffer, JitterMeter, MicTest, Next, NullAudio, QualityControl,
+    Speaker, Tuning, VoiceDecoder, VoiceEncoder, VoiceGate, VoiceProcessor, FRAME_10MS, VOICE_BITRATE,
 };
 use crate::calls::CallTarget;
 use crate::{
     now_ms, CallInfo, CallLevels, CallOutcome, CallPerson, CallQuality, CallState, CallStats, CallTrouble, ConnectionStats, CoreEvent, Error,
-    Result,
+    IpVersion, MicTestLevels, NetworkKind, Result,
 };
 
 /// Calls one person may start to you in a few minutes.
@@ -59,11 +65,20 @@ const LEVEL_FALL_DB: f32 = 2.0;
 struct Levels {
     mic: AtomicU32,
     speaker: AtomicU32,
+    /// With voice activity, how loud you need to be to be sent.
+    threshold: AtomicU32,
+    /// Your voice is being sent: talking, or holding your push to talk key.
+    sending: AtomicBool,
 }
 
 impl Default for Levels {
     fn default() -> Self {
-        Self { mic: AtomicU32::new(quiet()), speaker: AtomicU32::new(quiet()) }
+        Self {
+            mic: AtomicU32::new(quiet()),
+            speaker: AtomicU32::new(quiet()),
+            threshold: AtomicU32::new(quiet()),
+            sending: AtomicBool::new(false),
+        }
     }
 }
 
@@ -105,8 +120,13 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// A ring stops on its own this long after the caller's limit, in case the
 /// caller never says it's over.
 const RING_GRACE: Duration = Duration::from_secs(15);
-/// No audio from the other side for this long: the connection is lost.
-const SILENT_FOR: Duration = Duration::from_secs(15);
+/// A connection that has sent nothing for this long may be replaced by a new
+/// one from the same device: it dialled again because it lost us.
+const STALE_AFTER: Duration = Duration::from_secs(2);
+/// How long one try at getting a dropped connection back may take, and the
+/// pause between tries.
+const REDIAL_TIMEOUT: Duration = Duration::from_secs(5);
+const REDIAL_PAUSE: Duration = Duration::from_millis(500);
 /// No microphone frames for this long: send silence so the call keeps going.
 const MIC_QUIET: Duration = Duration::from_millis(100);
 /// Most microphone audio to hold before dropping the oldest.
@@ -151,7 +171,21 @@ struct Peer {
     status: Mutex<StatusPacket>,
     /// This connection was given up on for a lack of audio.
     lost: AtomicBool,
+    /// How well the connection is doing, once known.
+    quality: Mutex<Option<CallQuality>>,
+    /// Where the device was last reached, to dial it again if it drops.
+    addrs: Mutex<Vec<String>>,
     watch: Mutex<PeerWatch>,
+}
+
+/// A device whose connection dropped, while it's being got back.
+struct Lost {
+    cert: DeviceCert,
+    addrs: Vec<String>,
+    /// What they last said about their microphone and sound.
+    status: StatusPacket,
+    /// Told apart from an earlier drop of the same device.
+    since: Instant,
 }
 
 /// What the watcher keeps for each connection between looks.
@@ -178,6 +212,8 @@ impl Peer {
             level: AtomicU32::new(quiet()),
             status: Mutex::new(StatusPacket::default()),
             lost: AtomicBool::new(false),
+            quality: Mutex::new(None),
+            addrs: Mutex::new(Vec::new()),
             watch: Mutex::new(PeerWatch {
                 last: (Instant::now(), 0, 0),
                 control: QualityControl::default(),
@@ -210,6 +246,9 @@ pub(crate) struct Session {
     id: String,
     group: bool,
     peers: Mutex<Vec<Arc<Peer>>>,
+    /// Dropped connections being got back. Changed only while `peers` is
+    /// locked, so the two always agree.
+    dropped: Mutex<Vec<Lost>>,
     /// Someone joined or left, or told us their state.
     changed: Notify,
     /// You hung up.
@@ -220,11 +259,15 @@ pub(crate) struct Session {
     levels: Arc<Levels>,
     mic: Arc<AtomicBool>,
     deaf: Arc<AtomicBool>,
+    /// Your push to talk key is held.
+    talk: Arc<AtomicBool>,
 }
 
 impl Session {
-    fn new(id: &str, group: bool, mic: Arc<AtomicBool>, deaf: Arc<AtomicBool>) -> Self {
+    fn new(id: &str, group: bool, mic: Arc<AtomicBool>, deaf: Arc<AtomicBool>, talk: Arc<AtomicBool>) -> Self {
         Self {
+            dropped: Mutex::new(Vec::new()),
+            talk,
             id: id.to_owned(),
             group,
             peers: Mutex::new(Vec::new()),
@@ -240,6 +283,33 @@ impl Session {
 
     fn peers(&self) -> Vec<Arc<Peer>> {
         lock(&self.peers).clone()
+    }
+
+    /// The connections, and who is being got back, as they stand together.
+    fn links(&self) -> (Vec<Arc<Peer>>, Vec<(DeviceCert, StatusPacket)>) {
+        let peers = lock(&self.peers);
+        let dropped = lock(&self.dropped).iter().map(|l| (l.cert.clone(), l.status)).collect();
+        (peers.clone(), dropped)
+    }
+
+    /// Whether this device is connected, or was and is being got back.
+    fn has_device(&self, device: &str) -> bool {
+        let (peers, dropped) = self.links();
+        peers.iter().any(|p| p.cert.device == device) || dropped.iter().any(|(c, _)| c.device == device)
+    }
+
+    /// Whether anyone of this identity is connected or being got back.
+    fn has_identity(&self, identity: &str) -> bool {
+        let (peers, dropped) = self.links();
+        peers.iter().any(|p| p.cert.identity == identity) || dropped.iter().any(|(c, _)| c.identity == identity)
+    }
+
+    /// Where to dial a device that dropped, if that drop is still going.
+    fn dropped_target(&self, device: &str, since: Instant) -> Option<Target> {
+        lock(&self.dropped)
+            .iter()
+            .find(|l| l.cert.device == device && l.since == since)
+            .map(|l| Target { cert: l.cert.clone(), addrs: l.addrs.clone() })
     }
 
     fn leave(&self) {
@@ -295,6 +365,8 @@ pub(crate) struct CallSlot {
     deaf: Arc<AtomicBool>,
     /// Whether the microphone was on before you deafened, to put it back.
     mic_before_deaf: bool,
+    /// Your push to talk key is held.
+    talk: Arc<AtomicBool>,
     /// Call details, once the call is on.
     stats: Option<CallStats>,
     /// Group calls: when the call started.
@@ -315,6 +387,7 @@ impl CallSlot {
             mic: Arc::new(AtomicBool::new(true)),
             deaf: Arc::new(AtomicBool::new(false)),
             mic_before_deaf: true,
+            talk: Arc::new(AtomicBool::new(false)),
             stats: None,
             started_at: None,
             admitted: HashSet::new(),
@@ -383,8 +456,56 @@ impl Net {
                     talking.push(p.cert.identity.clone());
                 }
             }
-            Some(CallLevels { me: mic_on && mic > TALKING_DB, them: !talking.is_empty(), talking, microphone_db: mic })
+            let sending = session.levels.sending.load(Ordering::Relaxed);
+            Some(CallLevels {
+                me: mic_on && sending && mic > TALKING_DB,
+                them: !talking.is_empty(),
+                talking,
+                microphone_db: mic,
+                threshold_db: Levels::get(&session.levels.threshold),
+            })
         })
+    }
+
+    /// Holds your push to talk key, or lets it go. Does nothing with voice
+    /// activity, or outside a call.
+    pub fn set_talking(&self, held: bool) {
+        self.slot(|s| {
+            if let Some(s) = s.as_ref() {
+                s.talk.store(held, Ordering::Relaxed);
+            }
+        });
+    }
+
+    /// Starts testing the microphone: its level, and hearing yourself with
+    /// `hear`. Stops by itself when nobody asks for the level, and when a
+    /// call starts.
+    pub fn start_mic_test(&self, hear: bool) -> Result<()> {
+        // A call ringing this device can still be answered or declined.
+        if self.slot(|s| s.as_ref().is_some_and(|s| s.info.outgoing || s.info.state != CallState::Ringing)) {
+            return Err(Error::Protocol("You can test your microphone after the call.".into()));
+        }
+        self.stop_mic_test();
+        let device = self.audio.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let test = MicTest::start(device, hear).map_err(Error::Protocol)?;
+        *lock(&self.mic_test) = Some(test);
+        Ok(())
+    }
+
+    /// Plays your voice back during a microphone test, or stops.
+    pub fn set_mic_test_hear(&self, hear: bool) {
+        if let Some(t) = lock(&self.mic_test).as_ref() {
+            t.set_hear(hear);
+        }
+    }
+
+    /// The microphone test's level; `None` when no test is running.
+    pub fn mic_test_levels(&self) -> Option<MicTestLevels> {
+        lock(&self.mic_test).as_ref().and_then(MicTest::levels)
+    }
+
+    pub fn stop_mic_test(&self) {
+        lock(&self.mic_test).take();
     }
 
     /// Calls a chat: the friend in a direct chat, or everyone in a group.
@@ -428,6 +549,7 @@ impl Net {
             rtt_ms: None,
             problem: None,
             quality: None,
+            reconnecting: false,
             group,
             people: Vec::new(),
         };
@@ -438,6 +560,7 @@ impl Net {
             *s = Some(CallSlot::new(info.clone()));
             Ok(())
         })?;
+        self.stop_mic_test();
         self.call_changed();
 
         let whose: HashMap<String, String> = targets.iter().cloned().collect();
@@ -589,6 +712,7 @@ impl Net {
                     rtt_ms: None,
                     problem: None,
                     quality: None,
+                    reconnecting: false,
                     group,
                     people: Vec::new(),
                 });
@@ -681,6 +805,7 @@ impl Net {
             }
             _ => Err(Error::Protocol("There's no call to answer.".into())),
         })?;
+        self.stop_mic_test();
         self.call_changed();
         let Some(caller) = caller else {
             self.forget_call(&id);
@@ -728,6 +853,7 @@ impl Net {
             rtt_ms: None,
             problem: None,
             quality: None,
+            reconnecting: false,
             group: true,
             people: Vec::new(),
         });
@@ -739,6 +865,7 @@ impl Net {
             *s = Some(slot);
             Ok(())
         })?;
+        self.stop_mic_test();
         self.call_changed();
         self.join_mesh(&id, targets).await?;
         self.current_call().filter(|c| c.id == id).ok_or_else(|| Error::Protocol("The call has ended.".into()))
@@ -1067,6 +1194,12 @@ impl Net {
                 let stop = s.rung.iter().filter(|(d, _)| d != remote).map(|(d, _)| d.clone()).collect();
                 s.rung.clear();
                 Admit::Taken(Answered::Ok, stop)
+            } else if s.info.state == CallState::Active
+                && s.info.friend_id == identity
+                && s.session.as_ref().is_some_and(|x| x.has_device(remote))
+            {
+                // Their device, back after the connection dropped.
+                Admit::Taken(Answered::Ok, Vec::new())
             } else {
                 Admit::Refused
             }
@@ -1096,7 +1229,7 @@ impl Net {
             let session = match &s.session {
                 Some(x) => x.clone(),
                 None => {
-                    let x = Arc::new(Session::new(id, s.info.group, s.mic.clone(), s.deaf.clone()));
+                    let x = Arc::new(Session::new(id, s.info.group, s.mic.clone(), s.deaf.clone(), s.talk.clone()));
                     s.session = Some(x.clone());
                     s.info.state = CallState::Active;
                     let now = now_ms();
@@ -1111,15 +1244,30 @@ impl Net {
             }
             let added = {
                 let mut peers = lock(&session.peers);
-                match peers.iter().position(|p| p.cert.device == peer.cert.device) {
-                    // The other one stays.
-                    Some(i) if peer.opener >= peers[i].opener => None,
+                let added = match peers.iter().position(|p| p.cert.device == peer.cert.device) {
+                    // Group calls: two devices that connected to each other
+                    // at once keep one connection. The other one stays,
+                    // unless it has gone quiet: the new one is that device
+                    // coming back. In a direct call only one side ever
+                    // connects, so a new one always replaces the old.
+                    Some(i)
+                        if session.group
+                            && peer.opener >= peers[i].opener
+                            && peers[i].conn.close_reason().is_none()
+                            && lock(&peers[i].heard).elapsed() < STALE_AFTER =>
+                    {
+                        None
+                    }
                     found => {
                         let old = found.map(|i| peers.remove(i));
                         peers.push(peer.clone());
                         Some(old)
                     }
+                };
+                if added.is_some() {
+                    lock(&session.dropped).retain(|l| l.cert.device != peer.cert.device);
                 }
+                added
             };
             Some((session, first, added))
         });
@@ -1143,26 +1291,79 @@ impl Net {
         true
     }
 
-    /// A connection of the call closed.
+    /// A connection of the call closed. One that was lost, not hung up, is
+    /// got back for a while.
     fn peer_gone(&self, session: &Arc<Session>, peer: &Arc<Peer>, lost: bool) {
+        let retry = lost && !self.reconnect_for.is_zero() && !session.left.load(Ordering::SeqCst);
+        let since = Instant::now();
         let removed = {
             let mut peers = lock(&session.peers);
-            peers.iter().position(|p| Arc::ptr_eq(p, peer)).map(|i| peers.remove(i)).is_some()
+            match peers.iter().position(|p| Arc::ptr_eq(p, peer)) {
+                Some(i) => {
+                    if retry {
+                        let mut addrs = peer.call_device().addrs;
+                        if addrs.is_empty() {
+                            addrs = lock(&peer.addrs).clone();
+                        }
+                        let mut dropped = lock(&session.dropped);
+                        dropped.retain(|l| l.cert.device != peer.cert.device);
+                        dropped.push(Lost { cert: peer.cert.clone(), addrs, status: *lock(&peer.status), since });
+                    }
+                    peers.remove(i);
+                    true
+                }
+                None => false,
+            }
         };
         // Closed because another connection replaced it: nothing changed.
         if !removed {
             return;
         }
         session.last_gone_lost.store(lost, Ordering::SeqCst);
-        let still_there = session.peers().iter().any(|p| p.cert.identity == peer.cert.identity);
-        if !still_there {
-            self.slot(|s| {
-                if let Some(s) = s.as_mut().filter(|s| s.info.id == session.id) {
-                    s.admitted.remove(&peer.cert.identity);
-                }
-            });
+        if retry {
+            tokio::spawn(reconnect(self.weak(), session.clone(), peer.cert.device.clone(), since));
+        } else {
+            self.release_place(session, &peer.cert.identity);
         }
         session.changed.notify_one();
+    }
+
+    /// Someone no longer connected, nor coming back, gives up their place in
+    /// a full group call.
+    fn release_place(&self, session: &Session, identity: &str) {
+        if session.has_identity(identity) {
+            return;
+        }
+        self.slot(|s| {
+            if let Some(s) = s.as_mut().filter(|s| s.info.id == session.id) {
+                s.admitted.remove(identity);
+            }
+        });
+    }
+
+    /// Stops trying to get a dropped device back.
+    fn give_up(&self, session: &Session, device: &str, since: Instant) {
+        let gone = {
+            let _peers = lock(&session.peers);
+            let mut dropped = lock(&session.dropped);
+            dropped.iter().position(|l| l.cert.device == device && l.since == since).map(|i| dropped.remove(i))
+        };
+        let Some(gone) = gone else { return };
+        session.last_gone_lost.store(true, Ordering::SeqCst);
+        self.release_place(session, &gone.cert.identity);
+        session.changed.notify_one();
+    }
+
+    /// Closes every connection of the call as lost, as when the network goes.
+    /// For tests.
+    #[doc(hidden)]
+    pub fn drop_call_connections(&self) {
+        if let Some(session) = self.slot(|s| s.as_ref().and_then(|s| s.session.clone())) {
+            for p in session.peers() {
+                p.lost.store(true, Ordering::Relaxed);
+                p.conn.close(LOST.into(), b"lost");
+            }
+        }
     }
 
     /// Notes whether the call is direct, and its round-trip time.
@@ -1249,6 +1450,7 @@ async fn run_call(net: Weak<Net>, session: Arc<Session>) {
         Ok(e) => e,
         Err(_) => {
             n.set_call_problem(&session.id, "This device can't encode the call's audio.".into());
+            session.leave();
             for p in session.peers() {
                 p.conn.close(LOST.into(), b"no codec");
             }
@@ -1258,20 +1460,20 @@ async fn run_call(net: Weak<Net>, session: Arc<Session>) {
     };
     drop(n);
     let AudioPorts { mic, speaker, guard } = ports;
-    let aec = Arc::new(Mutex::new(EchoCanceller::default()));
+    let aec = Arc::new(Mutex::new(VoiceProcessor::new(device.voice().processing)));
     let meter = Arc::new(Mutex::new(Meter::default()));
     let tuning: Arc<Mutex<Option<Tuning>>> = Arc::new(Mutex::new(None));
 
     // `watch_call` returns when nobody else is left in the call.
     let hung_up = tokio::select! {
         _ = session.hung_up() => true,
-        _ = send_audio(&session, mic, encoder, aec.clone(), meter.clone(), tuning.clone()) => true,
-        _ = play_audio(&session, &speaker, aec, meter.clone()) => true,
+        _ = send_audio(&session, device.as_ref(), mic, encoder, aec.clone(), meter.clone(), tuning.clone()) => true,
+        _ = play_audio(&session, device.as_ref(), &speaker, aec, meter.clone()) => true,
         _ = watch_call(&net, &session, &speaker, meter, tuning) => false,
     };
     // Whoever is still in the call, as you leave: they stay. Others hanging
     // up at the same moment don't count.
-    let peers = session.peers();
+    let (peers, dropped) = session.links();
     let others = if !hung_up {
         Vec::new()
     } else if session.group && !peers.is_empty() {
@@ -1285,10 +1487,15 @@ async fn run_call(net: Weak<Net>, session: Arc<Session>) {
             tokio::time::sleep(LEAVE_SETTLE / 3).await;
         }
         let staying: Vec<Arc<Peer>> = session.peers().into_iter().filter(|p| !lock(&p.status).leaving).collect();
-        identities(&staying)
+        with_dropped(identities(&staying), &dropped)
+    } else if session.group {
+        // Someone whose connection dropped is likely still in it.
+        with_dropped(identities(&peers), &dropped)
     } else {
         identities(&peers)
     };
+    // No more getting anyone back.
+    session.left.store(true, Ordering::SeqCst);
     let lost = !hung_up && session.last_gone_lost.load(Ordering::SeqCst);
     for p in &peers {
         p.conn.close(HANG_UP.into(), b"hang up");
@@ -1296,6 +1503,75 @@ async fn run_call(net: Weak<Net>, session: Arc<Session>) {
     drop(guard);
     if let Some(n) = net.upgrade() {
         n.call_over(&session.id, lost, others);
+    }
+}
+
+/// Identities, with those of dropped devices added, each once.
+fn with_dropped(mut identities: Vec<String>, dropped: &[(DeviceCert, StatusPacket)]) -> Vec<String> {
+    for (c, _) in dropped {
+        if !identities.contains(&c.identity) {
+            identities.push(c.identity.clone());
+        }
+    }
+    identities
+}
+
+/// Gets a dropped connection back. The device whose id sorts first dials
+/// again, over and over; the other waits for it, a little longer. Gives up
+/// after a while, or when told the call is over.
+async fn reconnect(net: Weak<Net>, session: Arc<Session>, device: String, since: Instant) {
+    let Some(n) = net.upgrade() else { return };
+    let Ok(me) = n.core.net_identity().map(|i| i.cert) else { return };
+    let dials = me.device < device;
+    let wait = if dials { n.reconnect_for } else { n.reconnect_for + n.reconnect_for / 4 };
+    let until = since + wait;
+    drop(n);
+    if dials && session.group {
+        // They may not know yet: let the old connection go quiet on their
+        // side first, so they take the new one in its place.
+        tokio::select! {
+            _ = session.hung_up() => return,
+            _ = tokio::time::sleep(STALE_AFTER + REDIAL_PAUSE) => {}
+        }
+    }
+    loop {
+        if session.left.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(target) = session.dropped_target(&device, since) else { return };
+        let Some(n) = net.upgrade() else { return };
+        // The call ended some other way.
+        if !n.slot(|s| s.as_ref().is_some_and(|s| s.info.id == session.id)) {
+            return;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            n.give_up(&session, &device, since);
+            return;
+        }
+        if dials {
+            let timeout = left.min(REDIAL_TIMEOUT);
+            // Hanging up while it dials stops it at once.
+            let dialled = tokio::select! {
+                _ = session.hung_up() => return,
+                r = tokio::time::timeout(timeout, n.dial(&session.id, &me, &target, timeout)) => r,
+            };
+            match dialled {
+                Ok(Ok((conn, Answered::Ok | Answered::Joined { .. }))) => {
+                    n.add_peer(&session.id, conn, target.cert, true);
+                    return;
+                }
+                // They're no longer in the call.
+                Ok(Ok((conn, Answered::Gone | Answered::Full))) => {
+                    conn.close(HANG_UP.into(), b"gone");
+                    n.give_up(&session, &device, since);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        drop(n);
+        tokio::time::sleep(REDIAL_PAUSE.min(until.saturating_duration_since(Instant::now()))).await;
     }
 }
 
@@ -1365,9 +1641,10 @@ fn status_packet(mic_on: bool, deaf: bool) -> StatusPacket {
 /// quiet so the other side knows the call is alive.
 async fn send_audio(
     session: &Session,
+    device: &dyn AudioDevice,
     mut mic: tokio::sync::mpsc::Receiver<Vec<f32>>,
     mut encoder: VoiceEncoder,
-    aec: Arc<Mutex<EchoCanceller>>,
+    aec: Arc<Mutex<VoiceProcessor>>,
     meter: Arc<Mutex<Meter>>,
     tuning: Arc<Mutex<Option<Tuning>>>,
 ) {
@@ -1377,8 +1654,12 @@ async fn send_audio(
     let mut last_frame = Instant::now();
     let mut seq: u32 = 0;
     let mut told = (Instant::now() - Duration::from_secs(10), StatusPacket::default());
+    let mut gate = VoiceGate::default();
     loop {
         tick.tick().await;
+        // How you talk, as it's set right now.
+        let voice = device.voice();
+        lock(&aec).set(voice.processing);
         // The connection's quality changed: retune the voice.
         if let Some(t) = lock(&tuning).take() {
             encoder.tune(t);
@@ -1404,8 +1685,13 @@ async fn send_audio(
         for mut frame in frames {
             let on = session.mic.load(Ordering::Relaxed);
             // The level shows even while muted, for the input meter.
-            Levels::hold(&session.levels.mic, level_db(rms(&frame)));
-            if !on {
+            let level = level_db(rms(&frame));
+            Levels::hold(&session.levels.mic, level);
+            // Sent while you talk, or hold your push to talk key.
+            let sending = gate.open(&voice, level, session.talk.load(Ordering::Relaxed));
+            session.levels.sending.store(sending, Ordering::Relaxed);
+            session.levels.threshold.store(gate.threshold_db(&voice).to_bits(), Ordering::Relaxed);
+            if !on || !sending {
                 frame.fill(0.0);
             }
             if let Some(opus) = encoder.encode(&frame) {
@@ -1435,7 +1721,13 @@ async fn send_audio(
 
 /// The jitter buffers to the speakers, every 20 ms: each voice decoded on its
 /// own, then mixed. The echo canceller hears the mix.
-async fn play_audio(session: &Session, speaker: &Speaker, aec: Arc<Mutex<EchoCanceller>>, meter: Arc<Mutex<Meter>>) {
+async fn play_audio(
+    session: &Session,
+    device: &dyn AudioDevice,
+    speaker: &Speaker,
+    aec: Arc<Mutex<VoiceProcessor>>,
+    meter: Arc<Mutex<Meter>>,
+) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -1456,6 +1748,12 @@ async fn play_audio(session: &Session, speaker: &Speaker, aec: Arc<Mutex<EchoCan
             };
             Levels::hold(&p.level, level_db(rms(&pcm)));
             lock(&p.watch).speaker.add(&pcm);
+            // As loud as you set this person.
+            let mut pcm = pcm;
+            let volume = device.volume_of(&p.cert.identity);
+            if volume != 1.0 {
+                pcm.iter_mut().for_each(|x| *x *= volume);
+            }
             match &mut mix {
                 None => mix = Some(pcm),
                 Some(m) => m.iter_mut().zip(&pcm).for_each(|(a, b)| *a += *b),
@@ -1497,18 +1795,36 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
     let mut waiting: Option<(Vec<String>, Instant)> = None;
     loop {
         let Some(n) = net.upgrade() else { return };
-        let peers = session.peers();
+        let (peers, dropped) = session.links();
 
         // Connections that went quiet are given up on.
         for p in &peers {
-            if lock(&p.heard).elapsed() > SILENT_FOR {
+            if lock(&p.heard).elapsed() > n.silent_for {
                 p.lost.store(true, Ordering::Relaxed);
                 p.conn.close(LOST.into(), b"lost");
             }
         }
 
-        // Nobody else in the call.
-        if peers.is_empty() {
+        // Nobody connected: the call is trying to get them back.
+        let reconnecting = peers.is_empty() && !dropped.is_empty();
+        let reconnect_changed = n.slot(|s| match s.as_mut().filter(|s| s.info.id == id) {
+            Some(s) if s.info.reconnecting != reconnecting => {
+                s.info.reconnecting = reconnecting;
+                if reconnecting {
+                    s.info.quality = None;
+                }
+                true
+            }
+            _ => false,
+        });
+        if reconnect_changed {
+            n.call_changed();
+        }
+
+        // Nobody else in the call, nor coming back.
+        if reconnecting {
+            alone_since = None;
+        } else if peers.is_empty() {
             let waiting_to_join = n.slot(|s| s.as_ref().filter(|s| s.info.id == id).is_some_and(|s| !s.rung.is_empty()));
             if !session.group {
                 return;
@@ -1525,7 +1841,24 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
         for p in &peers {
             if people.iter().all(|x| x.identity != p.cert.identity) {
                 let status = *lock(&p.status);
-                people.push(CallPerson { identity: p.cert.identity.clone(), muted: status.muted, deafened: status.sound_off });
+                people.push(CallPerson {
+                    identity: p.cert.identity.clone(),
+                    muted: status.muted,
+                    deafened: status.sound_off,
+                    quality: *lock(&p.quality),
+                    reconnecting: false,
+                });
+            }
+        }
+        for (cert, status) in &dropped {
+            if people.iter().all(|x| x.identity != cert.identity) {
+                people.push(CallPerson {
+                    identity: cert.identity.clone(),
+                    muted: status.muted,
+                    deafened: status.sound_off,
+                    quality: None,
+                    reconnecting: true,
+                });
             }
         }
         let people_changed = n.slot(|s| match s.as_mut().filter(|s| s.info.id == id) {
@@ -1540,7 +1873,7 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
         }
 
         if session.group && !peers.is_empty() {
-            let mut now_in = identities(&peers);
+            let mut now_in = with_dropped(identities(&peers), &dropped);
             if let Ok(me) = n.core.net_identity() {
                 now_in.push(me.cert.identity);
             }
@@ -1590,6 +1923,7 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
                 w.before = (stats.network_lost, sent_now, missing, expected);
                 let quality = w.control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, out_loss.max(in_loss)));
                 stats.quality = Some(quality);
+                *lock(&p.quality) = Some(quality);
                 worst = Some(worst.map_or(quality, |q| q.min(quality)));
                 relayed |= stats.direct != Some(true);
                 rows.push(stats);
@@ -1660,6 +1994,23 @@ fn connection_stats(p: &Peer, w: &mut PeerWatch) -> ConnectionStats {
         _ => None,
     });
 
+    let route = path.as_ref().map(|path| {
+        let local = match path.local_addr() {
+            LocalTransportAddr::Ip(ip) => *ip,
+            _ => None,
+        };
+        match path.remote_addr() {
+            TransportAddr::Ip(a) => (None, Some(ip_version(a.ip())), local.map(network_kind), Some(network_kind(a.ip()))),
+            TransportAddr::Relay(url) => (url.host_str().map(str::to_owned), None, None, None),
+            _ => (None, None, None, None),
+        }
+    });
+    let (relay, ip_version, local_network, remote_network) = route.unwrap_or_default();
+    let addrs = p.call_device().addrs;
+    if !addrs.is_empty() {
+        *lock(&p.addrs) = addrs;
+    }
+
     let (counts, depth) = {
         let j = lock(&p.jitter);
         (j.counts(), j.depth())
@@ -1686,6 +2037,41 @@ fn connection_stats(p: &Peer, w: &mut PeerWatch) -> ConnectionStats {
         concealed: to_u32(counts.concealed),
         speaker_db: w.speaker.take(),
         quality: None,
+        relay,
+        ip_version,
+        local_network,
+        remote_network,
+    }
+}
+
+/// Which kind of internet address this is (an IPv4 address written as IPv6
+/// counts as IPv4).
+fn ip_version(ip: IpAddr) -> IpVersion {
+    if ip.to_canonical().is_ipv4() {
+        IpVersion::V4
+    } else {
+        IpVersion::V6
+    }
+}
+
+/// What kind of network an address belongs to.
+fn network_kind(ip: IpAddr) -> NetworkKind {
+    let ip = ip.to_canonical();
+    if ip.is_loopback() {
+        return NetworkKind::ThisDevice;
+    }
+    if is_tailscale(&ip) {
+        return NetworkKind::Shared;
+    }
+    let local = match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+        // Unique local (fc00::/7) and link-local (fe80::/10).
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
+    };
+    if local {
+        NetworkKind::Local
+    } else {
+        NetworkKind::Internet
     }
 }
 
@@ -1703,9 +2089,14 @@ fn fold_stats(rows: Vec<ConnectionStats>, meter: &mut Meter, speaker: &Speaker) 
     } else {
         Some(false)
     };
+    let only = if rows.len() == 1 { rows.first() } else { None };
     CallStats {
         direct: if rows.is_empty() { None } else { direct },
-        remote: if rows.len() == 1 { rows[0].remote.clone() } else { None },
+        remote: only.and_then(|r| r.remote.clone()),
+        relay: only.and_then(|r| r.relay.clone()),
+        ip_version: only.and_then(|r| r.ip_version),
+        local_network: only.and_then(|r| r.local_network),
+        remote_network: only.and_then(|r| r.remote_network),
         rtt_ms: rows.iter().filter_map(|r| r.rtt_ms).max(),
         mtu: rows.iter().filter_map(|r| r.mtu).min(),
         congestion_window_kb: rows.iter().filter_map(|r| r.congestion_window_kb).min(),
@@ -1739,6 +2130,22 @@ mod tests {
         assert_eq!(relay_cap(CallQuality::Excellent, true), CallQuality::Good);
         assert_eq!(relay_cap(CallQuality::Excellent, false), CallQuality::Excellent);
         assert_eq!(relay_cap(CallQuality::Fair, true), CallQuality::Fair, "lower stays as it is");
+    }
+
+    #[test]
+    fn addresses_are_told_apart() {
+        let kind = |ip: &str| network_kind(ip.parse().unwrap());
+        assert_eq!(kind("127.0.0.1"), NetworkKind::ThisDevice);
+        assert_eq!(kind("192.168.1.24"), NetworkKind::Local);
+        assert_eq!(kind("10.0.0.8"), NetworkKind::Local);
+        assert_eq!(kind("fe80::1"), NetworkKind::Local);
+        assert_eq!(kind("fd00::1"), NetworkKind::Local);
+        assert_eq!(kind("100.101.102.103"), NetworkKind::Shared);
+        assert_eq!(kind("203.0.113.9"), NetworkKind::Internet);
+        assert_eq!(kind("2001:db8::1"), NetworkKind::Internet);
+        assert_eq!(ip_version("::ffff:192.168.1.24".parse().unwrap()), IpVersion::V4);
+        assert_eq!(kind("::ffff:192.168.1.24"), NetworkKind::Local);
+        assert_eq!(ip_version("2001:db8::1".parse().unwrap()), IpVersion::V6);
     }
 
     #[test]

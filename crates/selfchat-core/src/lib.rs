@@ -8,10 +8,12 @@
 //! - the SQLCipher store for contacts, chats, messages and MLS state
 //! - MLS (OpenMLS) for 1:1 and group chats, every device a member ([`mls`])
 //! - delivery over iroh, found through the Mainline DHT and mDNS ([`net`])
-//! - encrypted backup files locked with the recovery words
+//! - encrypted backups locked with the recovery words, kept in files, on
+//!   mailbox servers and in storage you add (`backup_storage`)
 
 pub mod audio;
 pub mod backup;
+mod backup_storage;
 mod calls;
 mod cleanup;
 pub mod crypto;
@@ -30,6 +32,10 @@ mod recovery;
 mod keys;
 mod vouches;
 pub use recovery::{FriendRecovery, HelpCheck, RecoveryFriend};
+pub use backup_storage::{
+    find_storage_backups, BackupSchedule, BackupSignIn, BackupStorage, BackupStorageKind, FoundBackup, S3Keys, S3Location,
+    S3Provider, SignInClient, StorageSignIn, DEFAULT_KEEP,
+};
 mod tidy;
 mod mail;
 mod mailboxes;
@@ -146,8 +152,8 @@ pub struct Core {
     /// Friends whose status is known: they told us, or their devices have
     /// been tried. Everyone else shows as Checking.
     checked: Mutex<std::collections::HashSet<String>>,
-    /// "Back up now" was clicked.
-    backup_now: std::sync::atomic::AtomicBool,
+    /// Backups going on and asked for, and backup storage keys already read.
+    backups: Mutex<backup_storage::Live>,
     /// The identity record changed and should be published again.
     republish: std::sync::atomic::AtomicBool,
     /// Mailboxes another device of yours added, to check they accept this one.
@@ -228,7 +234,7 @@ impl Core {
             typing: Mutex::new(std::collections::HashMap::new()),
             group_calls: Mutex::new(std::collections::HashMap::new()),
             checked: Mutex::new(std::collections::HashSet::new()),
-            backup_now: std::sync::atomic::AtomicBool::new(false),
+            backups: Mutex::default(),
             republish: std::sync::atomic::AtomicBool::new(false),
             mailbox_checks: Mutex::new(Vec::new()),
             resync_offers: std::sync::atomic::AtomicBool::new(false),
@@ -1155,30 +1161,15 @@ impl Core {
         self.with(|s| backup::write(path, &s.words, &backup::BackupData::collect(&s.store)?))
     }
 
-    /// A backup to keep on your mailbox servers, locked with your recovery
-    /// words like a backup file.
-    pub fn mailbox_backup(&self) -> Result<Vec<u8>> {
+    /// A backup for a mailbox server or backup storage, locked with your
+    /// recovery words like a backup file.
+    pub fn sealed_backup(&self) -> Result<Vec<u8>> {
         self.with(|s| backup::seal(&s.words, &backup::BackupData::collect(&s.store)?))
     }
 
-    /// When your last backup reached one of your nodes.
+    /// When your last backup reached one of your mailboxes from this device.
     pub fn last_mailbox_backup(&self) -> Result<Option<i64>> {
         self.with(|s| Ok(s.store.meta("last_mailbox_backup")?.and_then(|v| v.parse().ok())))
-    }
-
-    pub(crate) fn set_last_mailbox_backup(&self, at: i64) {
-        let _ = self.with(|s| s.store.set_meta("last_mailbox_backup", &at.to_string()));
-        self.emit(CoreEvent::Network);
-    }
-
-    /// Asks for a backup to your nodes now.
-    pub fn back_up_now(&self) {
-        self.backup_now.store(true, std::sync::atomic::Ordering::SeqCst);
-        self.wake();
-    }
-
-    pub(crate) fn take_backup_request(&self) -> bool {
-        self.backup_now.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -1238,6 +1229,16 @@ mod tests {
         }
         fn delete(&self) -> Result<()> {
             self.0.delete()
+        }
+        fn entry(&self, name: &str) -> Box<dyn SecretStore> {
+            self.0.entry(name)
+        }
+    }
+
+    impl Shared {
+        /// The names of the key store entries in use.
+        pub(crate) fn names(&self) -> Vec<String> {
+            self.0.names()
         }
     }
 

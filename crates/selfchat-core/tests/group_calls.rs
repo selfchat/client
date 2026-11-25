@@ -88,7 +88,12 @@ impl Device {
     }
 
     async fn go_online(&mut self, lookup: &MemoryLookup, ring_secs: u64) {
-        let cfg = NetConfig { ring_for: Duration::from_secs(ring_secs), ..NetConfig::local(lookup.clone()) };
+        let cfg = NetConfig {
+            ring_for: Duration::from_secs(ring_secs),
+            silent_for: Duration::from_secs(4),
+            reconnect_for: Duration::from_secs(6),
+            ..NetConfig::local(lookup.clone())
+        };
         let net = Net::start(self.core.clone(), cfg).await.unwrap();
         net.set_audio_device(Arc::new(self.audio.clone()));
         lookup.set_endpoint_info(net.addr());
@@ -263,6 +268,50 @@ async fn group_call_rings_everyone_and_the_last_to_leave_ends_it() {
         assert!(body.starts_with("Group call, "), "{body}");
     }
     assert!(alice.net().join_call(&group).await.is_err(), "there's no call to join now");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn group_call_gets_a_dropped_person_back() {
+    logs();
+    let (mut devices, group) = group_of(&["Alice", "Bob", "Carol"], 30).await;
+    {
+        let (alice, bob, carol) = (by_name(&devices, "Alice"), by_name(&devices, "Bob"), by_name(&devices, "Carol"));
+        alice.net().start_call(&group).await.unwrap();
+        eventually("Bob and Carol ring", || bob.state() == Some(CallState::Ringing) && carol.state() == Some(CallState::Ringing)).await;
+        bob.net().answer_call().await.unwrap();
+        carol.net().answer_call().await.unwrap();
+        eventually("all three are connected", || [alice, bob, carol].iter().all(|d| d.connections() == 2)).await;
+
+        // Bob's network blinks: everyone gets him back, and the call goes on.
+        bob.net().drop_call_connections();
+        eventually("all three are connected again", || {
+            [alice, bob, carol].iter().all(|d| {
+                d.connections() == 2
+                    && d.net().current_call().is_some_and(|c| !c.reconnecting && c.people.len() == 2 && c.people.iter().all(|p| !p.reconnecting))
+            })
+        })
+        .await;
+        eventually("they all hear everyone", || [alice, bob, carol].iter().all(|d| d.audio.loudness(1000) > 0.03)).await;
+    }
+
+    // Bob's device goes away: he shows as reconnecting, then he's gone.
+    let bob_at = devices.iter().position(|d| d.name == "Bob").unwrap();
+    let mut bob = devices.remove(bob_at);
+    let bob_id = bob.id();
+    let gone = bob.net.take().unwrap();
+    gone.drop_call_connections();
+    gone.shutdown().await;
+    let (alice, carol) = (by_name(&devices, "Alice"), by_name(&devices, "Carol"));
+    eventually("Alice sees Bob reconnecting", || {
+        alice.net().current_call().is_some_and(|c| !c.reconnecting && c.people.iter().any(|p| p.identity == bob_id && p.reconnecting))
+    })
+    .await;
+    eventually("then Bob is out of the call", || {
+        [alice, carol].iter().all(|d| d.net().current_call().is_some_and(|c| c.people.len() == 1 && c.people[0].identity != bob_id))
+    })
+    .await;
+    alice.net().hang_up();
+    carol.net().hang_up();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

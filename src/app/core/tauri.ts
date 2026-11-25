@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands, type CommandError, type CoreEvent, type Result } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
@@ -61,10 +62,39 @@ export const tauriApi: CoreApi = {
     await un(commands.downloadAttachment(id));
   },
   stageFiles: (paths) => un(commands.stageFiles(paths)),
-  backUpNow: async () => {
-    await un(commands.backUpNow());
+  backupStorages: () => un(commands.backupStorages()),
+  backUpNow: async (storage) => {
+    await un(commands.backUpNow(storage));
   },
-  lastMailboxBackup: () => un(commands.lastMailboxBackup()),
+  testBackupStorage: async (location, keys) => {
+    await un(commands.testBackupStorage(location, keys));
+  },
+  addBackupStorage: (location, keys, schedule, keep) => un(commands.addBackupStorage(location, keys, schedule, keep)),
+  setBackupSchedule: async (id, schedule, keep) => {
+    await un(commands.setBackupSchedule(id, schedule, keep));
+  },
+  setBackupKeys: async (id, keys) => {
+    await un(commands.setBackupKeys(id, keys));
+  },
+  removeBackupStorage: async (id) => {
+    await un(commands.removeBackupStorage(id));
+  },
+  startBackupSignIn: (kind, client, storage) => un(commands.startBackupSignIn(kind, client, storage)),
+  openSignInPage: (url) => openUrl(url),
+  finishBackupSignIn: async (signIn) => {
+    await un(commands.finishBackupSignIn(signIn));
+  },
+  cancelBackupSignIn: async (signIn) => {
+    await un(commands.cancelBackupSignIn(signIn));
+  },
+  addSignedInStorage: (signIn, schedule, keep) => un(commands.addSignedInStorage(signIn, schedule, keep)),
+  disconnectBackupStorage: async (id) => {
+    await un(commands.disconnectBackupStorage(id));
+  },
+  findSignedInBackups: (words, signIn) => un(commands.findSignedInBackups(words, signIn)),
+  restoreFromSignedIn: (words, signIn, backup) => un(commands.restoreFromSignedIn(words, signIn, backup)),
+  findStorageBackups: (words, location, keys) => un(commands.findStorageBackups(words, location, keys)),
+  restoreFromStorage: (words, location, keys, backup) => un(commands.restoreFromStorage(words, location, keys, backup)),
   restoreFromMailbox: (words) => un(commands.restoreFromMailbox(words)),
   replaceRecoveryWords: () => un(commands.replaceRecoveryWords()),
   friendRecovery: () => un(commands.friendRecovery()),
@@ -256,6 +286,27 @@ export const tauriApi: CoreApi = {
   },
   callStats: () => commands.callStats(),
   callLevels: () => commands.callLevels(),
+  setTalking: async (held) => {
+    await un(commands.setTalking(held));
+  },
+  voiceSettings: () => un(commands.voiceSettings()),
+  setVoiceSettings: async (settings) => {
+    await un(commands.setVoiceSettings(settings));
+  },
+  personVolumes: async () => (await un(commands.personVolumes())) as Record<string, number>,
+  setPersonVolume: async (identity, percent) => {
+    await un(commands.setPersonVolume(identity, percent));
+  },
+  startMicTest: async (hear) => {
+    await un(commands.startMicTest(hear));
+  },
+  setMicTestHear: async (hear) => {
+    await un(commands.setMicTestHear(hear));
+  },
+  micTestLevels: () => commands.micTestLevels(),
+  stopMicTest: async () => {
+    await commands.stopMicTest();
+  },
 
   onEvent(cb) {
     const unlisten = listen<CoreEvent>("core", (e) => cb(e.payload));

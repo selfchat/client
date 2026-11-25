@@ -21,6 +21,7 @@ import type {
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
+import { backupMocks, demoBackups } from "./mock-backups";
 import { personId, sampleChannelMessages, voiceChannelLabel } from "./mock-communities";
 
 const KEY = "selfchat-preview-v1";
@@ -29,6 +30,21 @@ const KEY = "selfchat-preview-v1";
 let mockCall: import("./bindings").CallInfo | null = null;
 let mockCallSent = 0;
 let mockMicBeforeDeaf = true;
+/** Push to talk held, in the preview. */
+let mockTalking = false;
+let mockVoice: import("./bindings").VoiceSettings = {
+  inputMode: "voiceActivity",
+  automaticSensitivity: true,
+  sensitivityDb: -45,
+  processing: { noiseSuppression: true, noiseStrength: "moderate", echoCancellation: true, automaticGain: true },
+};
+const mockVolumes: Record<string, number> = {};
+let mockMicTest: { hear: boolean } | null = null;
+/**
+ * `?demo=call-reconnect`, `call-dropped` and `call-unstable`: what happens
+ * to the connection a few seconds into a call.
+ */
+let mockScenario: string | null = null;
 /** Group calls going on in the preview, by chat: when they started and who's in them (you too, once you've joined). */
 const mockGroupCalls = new Map<string, { call: string; startedAt: number; people: string[] }>();
 /** The preview's pretend microphones and speakers. */
@@ -36,6 +52,8 @@ let mockDevices: import("./bindings").CallDevices = {
   microphones: [
     { id: "mic-headset", name: "Headset microphone" },
     { id: "mic-webcam", name: "Webcam microphone" },
+    // Another app's output, to show the processing hint.
+    { id: "mic-virtual", name: "Virtual microphone (noise suppression)" },
   ],
   speakers: [
     { id: "spk-headset", name: "Headset" },
@@ -50,6 +68,47 @@ let mockDevices: import("./bindings").CallDevices = {
 };
 function emitMock(e: CoreEvent) {
   for (const l of listeners) l(e);
+}
+
+/** Changes the preview's call, if it's still the same one, and says so. */
+function changeMockCall(id: string, change: (call: import("./bindings").CallInfo) => import("./bindings").CallInfo) {
+  if (mockCall?.id !== id) return;
+  mockCall = change(mockCall);
+  emitMock({ kind: "call" });
+}
+
+/** What the chosen scenario does to a call once it's talking. */
+function playMockScenario(id: string) {
+  const everyone = (patch: Partial<import("./bindings").CallPerson>, first = false) => (call: import("./bindings").CallInfo) => ({
+    ...call,
+    people: call.people.map((p, i) => (!first || i === 0 ? { ...p, ...patch } : p)),
+  });
+  if (mockScenario === "call-unstable") {
+    setTimeout(() => changeMockCall(id, (c) => ({ ...everyone({ quality: "poor" }, c.group)(c), quality: "poor" })), 8000);
+    setTimeout(() => changeMockCall(id, (c) => ({ ...everyone({ quality: "excellent" })(c), quality: "excellent" })), 20000);
+  }
+  if (mockScenario === "call-reconnect" || mockScenario === "call-dropped") {
+    // A direct call loses its connection; in a group, one person does.
+    const lose = (reconnecting: boolean) =>
+      changeMockCall(id, (c) => ({
+        ...everyone({ reconnecting, quality: reconnecting ? null : "good" }, c.group)(c),
+        reconnecting: !c.group && reconnecting,
+        quality: !c.group && reconnecting ? null : "good",
+      }));
+    setTimeout(() => lose(true), 8000);
+    setTimeout(() => {
+      if (mockScenario === "call-reconnect") return lose(false);
+      if (mockCall?.id !== id) return;
+      emitMock({ kind: "callTrouble", callId: id, trouble: "dropped" });
+      mockCall = null;
+      emitMock({ kind: "call" });
+    }, 14000);
+  }
+}
+
+/** A sample person in the preview's call. */
+function mockPerson(identity: string, muted = false): import("./bindings").CallPerson {
+  return { identity, muted, deafened: false, quality: "good", reconnecting: false };
 }
 const LINK_PREFIX = "selfchat://add/";
 
@@ -396,6 +455,7 @@ function demo(scenario: string | null = null): Db {
   const dave = db.contacts[2]!.identityId;
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
   demoNodes = demoMailboxes(scenario, now);
+  demoBackups(scenario, now);
   if (scenario === "none") db.settings = { ...db.settings, builtinMailbox: false, hold: { ...db.settings.hold, on: false } };
   demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
 
@@ -561,16 +621,20 @@ function startMockGroupCall(chatId: string) {
     rttMs: null,
     problem: null,
     quality: null,
+    reconnecting: false,
     group: true,
     people: [],
   };
   mockCallSent = 0;
+  mockTalking = false;
+  mockMicTest = null;
   emitMock({ kind: "call" });
   chat.members.slice(0, 4).forEach((identity, i) => {
     setTimeout(() => {
       if (mockCall?.id !== id) return;
       const startedAt = mockCall.answeredAt ?? Date.now();
-      const people = [...mockCall.people, { identity, muted: i === 1, deafened: false }];
+      const people = [...mockCall.people, mockPerson(identity, i === 1)];
+      if (i === 0) playMockScenario(id);
       mockCall = { ...mockCall, state: "active", answeredAt: startedAt, direct: true, rttMs: 18, quality: "good", people };
       mockGroupCalls.set(chatId, { call: id, startedAt, people: [me, ...people.map((p) => p.identity)] });
       emitMock({ kind: "call" });
@@ -881,8 +945,11 @@ export const mockApi: CoreApi = {
   downloadAttachment: async () => {},
   pickFiles: async () => [],
   stageFiles: async () => [],
-  backUpNow: async () => {},
-  lastMailboxBackup: async () => null,
+  ...backupMocks({
+    mailboxes: () => demoNodes,
+    emit: emitMock,
+    restore: (words) => mockApi.restoreAccount(words, "Alice", "#c8f542", null),
+  }),
   async restoreFromMailbox() {
     throw new CoreError("Restoring from a mailbox needs the desktop app.");
   },
@@ -1135,6 +1202,7 @@ export const mockApi: CoreApi = {
         rttMs: 24,
         problem: null,
         quality: "good",
+        reconnecting: false,
       };
       mockCall = call;
       mockCallSent = 0;
@@ -1161,14 +1229,25 @@ export const mockApi: CoreApi = {
       rttMs: null,
       problem: null,
       quality: null,
+      reconnecting: false,
     };
     mockCallSent = 0;
+    mockTalking = false;
+    mockMicTest = null;
+    const id = mockCall.id;
     emitMock({ kind: "call" });
     // They answer after a moment.
     setTimeout(() => {
-      if (!mockCall) return;
-      mockCall = { ...mockCall, state: "active", answeredAt: Date.now(), direct: true, rttMs: 18, quality: "good" };
-      emitMock({ kind: "call" });
+      changeMockCall(id, (c) => ({
+        ...c,
+        state: "active",
+        answeredAt: Date.now(),
+        direct: true,
+        rttMs: 18,
+        quality: "good",
+        people: [mockPerson(c.friendId)],
+      }));
+      playMockScenario(id);
     }, 2000);
     return mockCall;
   },
@@ -1193,10 +1272,14 @@ export const mockApi: CoreApi = {
       rttMs: 22,
       problem: null,
       quality: "good",
+      reconnecting: false,
       group: true,
-      people: going.people.filter((p) => p !== me && chat.members.includes(p)).map((identity) => ({ identity, muted: false, deafened: false })),
+      people: going.people.filter((p) => p !== me && chat.members.includes(p)).map((identity) => mockPerson(identity)),
     };
     mockCallSent = 0;
+    mockTalking = false;
+    mockMicTest = null;
+    playMockScenario(mockCall.id);
     mockGroupCalls.set(chatId, { ...going, people: [...new Set([...going.people, me])] });
     emitMock({ kind: "call" });
     emitMock({ kind: "chats" });
@@ -1238,11 +1321,47 @@ export const mockApi: CoreApi = {
     const words = Math.sin(t * 7) > -0.3;
     const talking = turn && words;
     const db = talking ? -28 + Math.sin(t * 13) * 8 + (mockDevices.microphoneVolume - 100) / 10 : -70 + Math.random() * 6;
+    const thresholdDb = mockVoice.automaticSensitivity ? -55 : mockVoice.sensitivityDb;
+    // With push to talk, your voice goes while the key is held.
+    const sending = mockVoice.inputMode === "pushToTalk" ? mockTalking : db >= thresholdDb;
+    const mine = mockCall.microphone && sending && (mockVoice.inputMode === "pushToTalk" || talking);
     // In a group, the others take turns.
     const others = mockCall.people.map((p) => p.identity);
     const who = others.length ? others[Math.floor(t / 3) % others.length]! : null;
     const theirs = mockCall.group ? (!turn && words && who ? [who] : []) : [];
-    return { me: mockCall.microphone && talking, them: mockCall.group ? theirs.length > 0 : !turn && words, talking: theirs, microphoneDb: db };
+    return { me: mine, them: mockCall.group ? theirs.length > 0 : !turn && words, talking: theirs, microphoneDb: db, thresholdDb };
+  },
+  async setTalking(held) {
+    mockTalking = held;
+  },
+  voiceSettings: async () => structuredClone(mockVoice),
+  async setVoiceSettings(settings) {
+    mockVoice = structuredClone(settings);
+  },
+  personVolumes: async () => ({ ...mockVolumes }),
+  async setPersonVolume(identity, percent) {
+    const v = Math.max(0, Math.min(200, Math.round(percent)));
+    if (v === 100) delete mockVolumes[identity];
+    else mockVolumes[identity] = v;
+  },
+  async startMicTest(hear) {
+    if (mockCall) throw new CoreError("You can test your microphone after the call.");
+    mockMicTest = { hear };
+  },
+  async setMicTestHear(hear) {
+    if (mockMicTest) mockMicTest = { hear };
+  },
+  // The preview's microphone: someone saying a few words, over and over.
+  async micTestLevels() {
+    if (!mockMicTest) return null;
+    const t = Date.now() / 1000;
+    const talking = Math.floor(t / 3) % 2 === 0 && Math.sin(t * 7) > -0.3;
+    const microphoneDb = talking ? -28 + Math.sin(t * 13) * 8 + (mockDevices.microphoneVolume - 100) / 10 : -68 + Math.random() * 5;
+    const thresholdDb = mockVoice.automaticSensitivity ? -55 : mockVoice.sensitivityDb;
+    return { microphoneDb, thresholdDb, sending: mockVoice.inputMode === "pushToTalk" || microphoneDb >= thresholdDb };
+  },
+  async stopMicTest() {
+    mockMicTest = null;
   },
   callDevices: async () => ({ ...mockDevices }),
   async callStats() {
@@ -1260,6 +1379,10 @@ export const mockApi: CoreApi = {
     return {
       direct: true,
       remote: "192.168.1.24:51820",
+      relay: null,
+      ipVersion: "v4" as const,
+      localNetwork: "local" as const,
+      remoteNetwork: "local" as const,
       rttMs: rtt,
       mtu: 1452,
       congestionWindowKb: 120,
@@ -1283,7 +1406,11 @@ export const mockApi: CoreApi = {
       connections: (mockCall.group ? mockCall.people.map((p) => p.identity) : [mockCall.friendId]).map((identity, i) => ({
         identity,
         direct: i % 3 !== 2,
-        remote: "192.168.1.24:51820",
+        remote: i % 3 === 2 ? "relay.example" : "192.168.1.24:51820",
+        relay: i % 3 === 2 ? "relay.example" : null,
+        ipVersion: i % 3 === 2 ? null : ("v4" as const),
+        localNetwork: i % 3 === 2 ? null : ("local" as const),
+        remoteNetwork: i % 3 === 2 ? null : i % 3 === 1 ? ("internet" as const) : ("local" as const),
         rttMs: rtt + i * 7,
         mtu: 1452,
         congestionWindowKb: 120,
@@ -1430,7 +1557,8 @@ export function resetPreview() {
 if (typeof location !== "undefined") {
   const params = new URLSearchParams(location.search);
   if (params.has("demo")) {
-    db = demo(params.get("demo"));
+    mockScenario = params.get("demo");
+    db = demo(mockScenario);
     history.replaceState(null, "", location.pathname + location.hash);
   } else if (import.meta.env.VITE_SELFCHAT_DEMO === "1" && !db.profile) {
     db = demo();
