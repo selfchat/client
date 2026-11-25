@@ -24,8 +24,11 @@ use crate::{Error, Result};
 
 /// How long a new device waits to be reachable before showing its link.
 const ONLINE_WAIT: Duration = Duration::from_secs(10);
-/// Most shares a session takes, so a stranger with the link can't fill it.
-const MAX_SHARES: usize = 40;
+/// Most shares a session keeps at once. Each set keeps at most its own
+/// share count, each sender one share per account, and a set that turns
+/// out not to rebuild the words is dropped, so junk from throwaway
+/// accounts would need this many accounts to get in the way.
+const MAX_SHARES: usize = 500;
 
 /// What a new device asking for help shows.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -45,9 +48,26 @@ pub struct HelpStatus {
 }
 
 struct Collected {
-    /// Shares that arrived, with the device that sent each.
+    /// Shares that arrived, with the account that sent each.
     shares: Vec<(Share, String)>,
+    /// Sets that were tried and don't rebuild the words they claim.
+    failed: Vec<GroupKey>,
     words: Option<RecoveryWords>,
+}
+
+/// Shares that belong together: one account, one split of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GroupKey {
+    account: String,
+    set: String,
+    threshold: u8,
+    count: u8,
+}
+
+impl GroupKey {
+    fn of(s: &Share) -> Self {
+        Self { account: s.account.clone(), set: s.set.clone(), threshold: s.threshold, count: s.count }
+    }
 }
 
 /// A new device waiting for friends' shares.
@@ -86,7 +106,7 @@ impl HelpSession {
         let relay = endpoint.addr().relay_urls().next().map(|u| u.to_string());
         let key = Arc::new(HelpKey::generate());
         let request = HelpRequest { device: device.public(), key: key.public(), relay };
-        let collected = Arc::new(Mutex::new(Collected { shares: Vec::new(), words: None }));
+        let collected = Arc::new(Mutex::new(Collected { shares: Vec::new(), failed: Vec::new(), words: None }));
         let task = tokio::spawn(accept_loop(endpoint.clone(), key.clone(), collected.clone()));
         Ok(Arc::new(Self { endpoint, request, collected, task }))
     }
@@ -119,11 +139,11 @@ impl HelpSession {
     }
 }
 
-/// The largest group of shares from one account and set.
-fn best_group(shares: &[(Share, String)]) -> Option<Vec<Share>> {
+/// Shares grouped by account, set, threshold and count, one per index.
+fn groups(shares: &[(Share, String)]) -> Vec<Vec<Share>> {
     let mut groups: Vec<Vec<Share>> = Vec::new();
     for (s, _) in shares {
-        match groups.iter_mut().find(|g| g[0].account == s.account && g[0].set == s.set) {
+        match groups.iter_mut().find(|g| GroupKey::of(&g[0]) == GroupKey::of(s)) {
             Some(g) => {
                 if !g.iter().any(|x| x.index == s.index) {
                     g.push(s.clone());
@@ -132,7 +152,53 @@ fn best_group(shares: &[(Share, String)]) -> Option<Vec<Share>> {
             None => groups.push(vec![s.clone()]),
         }
     }
-    groups.into_iter().max_by_key(|g| g.len())
+    groups
+}
+
+/// The group closest to rebuilding the words, for what the screen shows.
+fn best_group(shares: &[(Share, String)]) -> Option<Vec<Share>> {
+    groups(shares).into_iter().max_by_key(|g| (g.len() * 100) / g[0].threshold.max(1) as usize)
+}
+
+/// Whether a share could be part of a real split at all.
+fn plausible(s: &Share) -> bool {
+    s.threshold >= recovery::MIN_THRESHOLD
+        && s.threshold <= s.count
+        && s.count <= recovery::MAX_FRIENDS
+        && s.index >= 1
+        && s.index <= s.count
+}
+
+/// Rebuilds the words from any `threshold` of `group`'s shares, so one
+/// bad share among more than enough doesn't spoil the rest.
+fn rebuild(group: &[Share]) -> Option<RecoveryWords> {
+    let t = group.first()?.threshold as usize;
+    if group.len() < t {
+        return None;
+    }
+    // At most 10 shares, so at most 252 ways to pick.
+    let mut pick: Vec<usize> = (0..t).collect();
+    loop {
+        let chosen: Vec<Share> = pick.iter().map(|&i| group[i].clone()).collect();
+        if let Ok(words) = recovery::combine(&chosen) {
+            return Some(words);
+        }
+        // The next combination, in order.
+        let mut i = t;
+        loop {
+            if i == 0 {
+                return None;
+            }
+            i -= 1;
+            if pick[i] != i + group.len() - t {
+                break;
+            }
+        }
+        pick[i] += 1;
+        for j in i + 1..t {
+            pick[j] = pick[j - 1] + 1;
+        }
+    }
 }
 
 async fn accept_loop(endpoint: Endpoint, key: Arc<HelpKey>, collected: Arc<Mutex<Collected>>) {
@@ -174,24 +240,47 @@ fn take(answer: &HelpAnswer, remote: &str, key: &HelpKey, collected: &Mutex<Coll
     }
     let plain = key.open(&dm::decode_bytes(&answer.sealed)?).map_err(|_| Error::Protocol("That share couldn't be opened.".into()))?;
     let share: Share = serde_json::from_slice(&plain).map_err(|_| Error::Protocol("That share couldn't be read.".into()))?;
+    if !plausible(&share) {
+        return Err(Error::Protocol("That share isn't valid.".into()));
+    }
     let mut c = collected.lock().expect("help lock");
     if c.words.is_some() {
         return Ok(());
     }
-    if c.shares.len() >= MAX_SHARES {
-        return Err(Error::Protocol("Enough shares have arrived.".into()));
+    let key = GroupKey::of(&share);
+    if c.failed.contains(&key) {
+        return Ok(());
     }
     // One share per friend's account.
     if c.shares.iter().any(|(s, from)| *from == answer.from.identity && s.account == share.account) {
         return Ok(());
     }
+    // A set never needs more shares than it has.
+    if c.shares.iter().filter(|(s, _)| GroupKey::of(s) == key).count() >= share.count as usize {
+        return Ok(());
+    }
+    if c.shares.len() >= MAX_SHARES {
+        return Err(Error::Protocol("Too many shares have arrived. Start again with a new help link.".into()));
+    }
     c.shares.push((share, answer.from.identity.clone()));
-    if let Some(group) = best_group(&c.shares) {
-        if group.len() >= group[0].threshold as usize {
-            if let Ok(words) = recovery::combine(&group) {
-                c.words = Some(words);
-            }
+    // Every set with enough shares is tried: one that rebuilds the words
+    // of the account it names wins. One that can't, with every share it
+    // could ever have, is dropped; one with room left waits for more, in
+    // case a bad share is among them.
+    for group in groups(&c.shares) {
+        if group.len() < group[0].threshold as usize {
+            continue;
         }
+        if let Some(words) = rebuild(&group) {
+            c.words = Some(words);
+            return Ok(());
+        }
+        if group.len() < group[0].count as usize {
+            continue;
+        }
+        let k = GroupKey::of(&group[0]);
+        c.shares.retain(|(s, _)| GroupKey::of(s) != k);
+        c.failed.push(k);
     }
     Ok(())
 }
@@ -224,5 +313,73 @@ impl Net {
         .await;
         conn.close(0u32.into(), b"done");
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selfchat_proto::identity::RecoveryWords;
+
+    fn answer(key: &HelpKey, share: &Share) -> (HelpAnswer, String) {
+        let words = RecoveryWords::generate();
+        let device = DeviceKey::generate();
+        let cert = words.identity().certify(&device, 1);
+        let sealed = recovery::seal_to(&key.public(), &serde_json::to_vec(share).unwrap()).unwrap();
+        let remote = cert.device.clone();
+        (HelpAnswer { from: cert, sealed: dm::encode_bytes(&sealed) }, remote)
+    }
+
+    fn fresh() -> Mutex<Collected> {
+        Mutex::new(Collected { shares: Vec::new(), failed: Vec::new(), words: None })
+    }
+
+    #[test]
+    fn junk_shares_from_throwaway_accounts_dont_stop_real_ones() {
+        let mine = RecoveryWords::generate();
+        let real = recovery::split(&mine, 2, 3).unwrap();
+        let key = HelpKey::generate();
+        let collected = fresh();
+        // 40 junk shares from 40 throwaway accounts: splits of other words
+        // that claim to be this account, and bigger sets than the real one.
+        for i in 0..40u8 {
+            let other = RecoveryWords::generate();
+            let mut junk = recovery::split(&other, 3, 5).unwrap().remove((i % 5) as usize);
+            junk.account = real[0].account.clone();
+            junk.set = format!("junk-{}", i / 5);
+            let (a, remote) = answer(&key, &junk);
+            let _ = take(&a, &remote, &key, &collected);
+        }
+        assert!(collected.lock().unwrap().words.is_none());
+        for share in &real[..2] {
+            let (a, remote) = answer(&key, share);
+            take(&a, &remote, &key, &collected).unwrap();
+        }
+        let words = collected.lock().unwrap().words.as_ref().map(|w| w.phrase().to_string());
+        assert_eq!(words, Some(mine.phrase().to_string()));
+    }
+
+    #[test]
+    fn impossible_shares_are_refused_and_one_bad_share_doesnt_spoil_a_set() {
+        let mine = RecoveryWords::generate();
+        let real = recovery::split(&mine, 2, 3).unwrap();
+        let key = HelpKey::generate();
+        let collected = fresh();
+        for bad in [
+            Share { index: 0, ..real[0].clone() },
+            Share { threshold: 1, ..real[0].clone() },
+            Share { index: 9, ..real[0].clone() },
+        ] {
+            let (a, remote) = answer(&key, &bad);
+            assert!(take(&a, &remote, &key, &collected).is_err());
+        }
+        // A changed share in the real set, then two good ones.
+        let mut spoiled = real[2].clone();
+        spoiled.data = real[0].data.clone();
+        for share in [&spoiled, &real[0], &real[1]] {
+            let (a, remote) = answer(&key, share);
+            take(&a, &remote, &key, &collected).unwrap();
+        }
+        assert!(collected.lock().unwrap().words.is_some());
     }
 }

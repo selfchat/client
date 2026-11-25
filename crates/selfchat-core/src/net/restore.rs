@@ -20,6 +20,8 @@ use crate::{now_ms, Error, Result};
 /// How often to back up to your nodes, when automatic backups are on.
 const BACKUP_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 const NODE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The biggest backup a restore downloads; a mailbox saying more is refused.
+const MAX_BACKUP_BYTES: u64 = 1024 * 1024 * 1024;
 
 impl Net {
     /// Backs up to your mailbox servers once a day, and when asked.
@@ -148,7 +150,13 @@ async fn fetch_from(endpoint: &Endpoint, node_id: &str, cert: &selfchat_proto::i
             .map_err(|_| Error::Network("Your mailbox stopped answering.".into()))??;
         match dm::decode_frame_body::<NodeResponse>(&body)? {
             NodeResponse::Part { data, total, .. } => {
+                if total > MAX_BACKUP_BYTES {
+                    return Err(Error::Protocol("That backup is too big to restore.".into()));
+                }
                 let bytes = dm::decode_bytes(&data)?;
+                if out.len() as u64 + bytes.len() as u64 > total {
+                    return Err(Error::Protocol("Your mailbox sent more than the backup holds.".into()));
+                }
                 if bytes.is_empty() && (out.len() as u64) < total {
                     return Err(Error::Network("The backup didn't download completely. Try again.".into()));
                 }
