@@ -551,7 +551,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           tools={(insert) => (
             <>
               {gifs.shown && !chat.request && <GifButton onPick={sendGif} ready={gifs.ready} status={gifs.status} />}
-              <EmojiButton onPick={insert} />
+              <EmojiButton onPick={insert} className="size-9" />
             </>
           )}
           leading={
@@ -563,7 +563,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                 const paths = await api.pickFiles();
                 if (paths.length) addFiles(await fromPaths(paths));
               }}
-              className="flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
+              className="flex size-9 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
             >
               <Paperclip className="size-4" />
             </button>

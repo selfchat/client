@@ -92,6 +92,7 @@ import { useVoiceSettings } from "../../core/voice";
 import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
+import { isMobileDevice } from "../../lib/platform";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -182,7 +183,10 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: "This device",
     pages: [
-      { id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> },
+      // Starting with the computer and the tray: there's neither on an iPad.
+      ...(isMobileDevice
+        ? []
+        : [{ id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> } satisfies Page]),
       { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free clean up delete old automatic", body: () => <StorageSection /> },
       { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
@@ -2964,6 +2968,16 @@ function AboutSection() {
               : phase === "error"
                 ? `The update didn't finish: ${error}`
                 : `selfchat checks when it opens and every 30 minutes, and downloads updates in the background.${checked}`;
+  if (isMobileDevice) {
+    // No self-updates here: a new version is installed the way this one was.
+    return (
+      <Section id="about" title="About and updates" description="On this device, selfchat doesn't update itself yet.">
+        <div className={card}>
+          <Row title={`selfchat ${version ?? ""}`} detail="Install a new version the same way you installed this one." />
+        </div>
+      </Section>
+    );
+  }
   return (
     <Section
       id="about"

@@ -274,7 +274,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
         people={mentionable}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}
-        tools={(insert) => <EmojiButton onPick={insert} />}
+        tools={(insert) => <EmojiButton onPick={insert} className="size-9" />}
         above={
           <AnimatePresence initial={false}>
             {replyTo && (

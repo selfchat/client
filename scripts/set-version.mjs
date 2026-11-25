@@ -1,12 +1,13 @@
 // Sets the app's version everywhere it's written down:
-// tauri.conf.json, the package.json files, Cargo.toml and Cargo.lock.
+// tauri.conf.json, the package.json files, Cargo.toml, Cargo.lock and the
+// iPad project (src-tauri/gen/apple).
 //
 //   node scripts/set-version.mjs 0.2.0
 //
 // Cargo.lock is edited directly (only this workspace's own crates), so it
 // works without fetching dependencies. Used by the release workflow and by
 // `pnpm release`.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const CRATES = ["selfchat-app", "selfchat-core"];
@@ -30,6 +31,21 @@ export function setVersion(version) {
     }
     return s;
   });
+  // The iPad project: its spec and the Info.plist made from it.
+  const yml = "src-tauri/gen/apple/project.yml";
+  if (existsSync(yml)) {
+    edit(yml, (s) =>
+      s
+        .replace(/(CFBundleShortVersionString: )\S+/, `$1${version}`)
+        .replace(/(CFBundleVersion: ")[^"]+(")/, `$1${version}$2`),
+    );
+  }
+  const plist = "src-tauri/gen/apple/selfchat-app_iOS/Info.plist";
+  if (existsSync(plist)) {
+    edit(plist, (s) =>
+      s.replace(/(<key>CFBundle(?:ShortVersionString|Version)<\/key>\s*<string>)[^<]+(<\/string>)/g, `$1${version}$2`),
+    );
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) setVersion(process.argv[2]);

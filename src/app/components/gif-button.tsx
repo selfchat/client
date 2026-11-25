@@ -145,7 +145,7 @@ export function GifButton({
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "flex h-8 min-w-8 items-center justify-center rounded-lg px-1 text-faint hover:bg-hover hover:text-fg",
+          "flex h-9 min-w-9 items-center justify-center rounded-lg px-1 text-faint hover:bg-hover hover:text-fg",
           !ready && "opacity-45 hover:opacity-80",
           open && "bg-hover text-fg opacity-100",
         )}
