@@ -304,7 +304,8 @@ interface AppCommunitiesCommunityIdRouteChildren {
 
 const AppCommunitiesCommunityIdRouteChildren: AppCommunitiesCommunityIdRouteChildren =
   {
-    AppCommunitiesCommunityIdChannelIdRoute: AppCommunitiesCommunityIdChannelIdRoute,
+    AppCommunitiesCommunityIdChannelIdRoute:
+      AppCommunitiesCommunityIdChannelIdRoute,
     AppCommunitiesCommunityIdIndexRoute: AppCommunitiesCommunityIdIndexRoute,
   }
 

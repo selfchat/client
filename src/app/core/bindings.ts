@@ -328,6 +328,40 @@ async removeFromGroup(chatId: string, identity: string) : Promise<Result<ChatSum
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Which service your own GIF key is for, if you set one up on this device.
+ */
+async gifKeyService() : Promise<Result<GifKeyService | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_key_service") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Checks a GIF key with the service, keeps it in this device's key store,
+ * and gives it to the built-in mailbox.
+ */
+async setGifKey(service: GifKeyService, key: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_gif_key", { service, key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Forgets your GIF key on this device.
+ */
+async removeGifKey() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_gif_key") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async deleteGroup(chatId: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_group", { chatId }) };
@@ -2450,6 +2484,10 @@ export type GifInfo = { id: string;
  * What it shows, for screen readers and the file name.
  */
 title: string; width: number; height: number }
+/**
+ * Which GIF service your own GIF key is for.
+ */
+export type GifKeyService = "klipy" | "giphy"
 /**
  * A page of GIFs from GIF search; ask for page `next` for more.
  */

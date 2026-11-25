@@ -315,7 +315,7 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
       </div>
       <div className="flex shrink-0 items-center justify-between border-t border-line px-3 py-1.5 text-[11px] text-faint">
         <span className={cn(error && "text-danger")}>{error ?? route}</span>
-        <span>Powered by KLIPY</span>
+        <span>Powered by {gifs.some((g) => g.id.startsWith("giphy-")) ? "GIPHY" : "KLIPY"}</span>
       </div>
     </>
   );

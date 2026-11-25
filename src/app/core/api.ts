@@ -40,6 +40,7 @@ import type {
   StorageInfo,
   FileCleanup,
   GifPage,
+  GifKeyService,
   GifStatus,
   UserStatus,
   FriendRecovery,
@@ -263,6 +264,11 @@ export interface CoreApi {
   removeFromThisDevice(): Promise<void>;
   /** How GIF search works right now: your mailbox server, a friend's, directly, or not yet. */
   gifStatus(): Promise<GifStatus>;
+  /** Which service your own GIF key is for, if this device has one. */
+  gifKeyService(): Promise<GifKeyService | null>;
+  /** Checks a GIF key with its service and keeps it on this device. */
+  setGifKey(service: GifKeyService, key: string): Promise<void>;
+  removeGifKey(): Promise<void>;
   /** Lets the friends one of your mailboxes holds mail for search GIFs through it, or stops it. */
   shareMailboxGifs(id: string, on: boolean): Promise<void>;
   /** GIFs matching the words, or trending ones when empty; `page` from the last answer's `next`. */

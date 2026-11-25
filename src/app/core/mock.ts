@@ -651,6 +651,9 @@ function dropMockChat(chatId: string) {
   persist();
 }
 
+/** The sample app's GIF key service; the key itself isn't kept. */
+let mockGifKey: "klipy" | "giphy" | null = null;
+
 export const mockApi: CoreApi = {
   kind: "preview",
 
@@ -1039,6 +1042,14 @@ export const mockApi: CoreApi = {
   },
   // GIFs come through a mailbox server that has them (`?demo=servers`) unless you chose to search
   // directly, and directly when your choice allows it.
+  gifKeyService: async () => mockGifKey,
+  async setGifKey(service, key) {
+    if (!key.trim()) throw new Error("That doesn't look like a GIF key.");
+    mockGifKey = service;
+  },
+  async removeGifKey() {
+    mockGifKey = null;
+  },
   gifStatus: async () => ({
     route:
       db.settings.gifsSearch !== "direct" && demoNodes.some((n) => n.online && n.features.includes("gifs"))

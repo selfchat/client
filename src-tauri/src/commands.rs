@@ -841,16 +841,36 @@ pub async fn remove_from_this_device(app: AppHandle) -> R<()> {
 
 // GIFs ----------------------------------------------------------------------------------
 
-/// The GIF service key this build carries for searching directly, if any.
-/// Set at build time (`SELFCHAT_KLIPY_KEY`); never in the repository.
-fn direct_gifs() -> Option<&'static selfchat_mailbox::gifs::Gifs> {
-    static GIFS: std::sync::OnceLock<Option<selfchat_mailbox::gifs::Gifs>> = std::sync::OnceLock::new();
-    GIFS.get_or_init(|| {
-        option_env!("SELFCHAT_KLIPY_KEY")
-            .filter(|k| !k.trim().is_empty())
-            .map(|k| selfchat_mailbox::gifs::Gifs::new(selfchat_mailbox::GifService { klipy_key: k.trim().to_owned() }))
-    })
-    .as_ref()
+/// The GIF service to search with from this device: your own GIF key
+/// (Settings › Files), or else the key this build carries, if any (set at
+/// build time as `SELFCHAT_KLIPY_KEY`; never in the repository).
+pub(crate) fn gif_service(core: &Core) -> Option<selfchat_mailbox::GifService> {
+    use selfchat_core::GifKeyService;
+    if let Ok(Some((service, key))) = core.gif_key() {
+        return Some(match service {
+            GifKeyService::Klipy => selfchat_mailbox::GifService::klipy(key.as_str()),
+            GifKeyService::Giphy => selfchat_mailbox::GifService::giphy(key.as_str()),
+        });
+    }
+    option_env!("SELFCHAT_KLIPY_KEY").map(str::trim).filter(|k| !k.is_empty()).map(selfchat_mailbox::GifService::klipy)
+}
+
+/// GIF search from this device, made again when the key changes (it
+/// remembers what it found, so it's kept between searches).
+fn direct_gifs(core: &Core) -> Option<Arc<selfchat_mailbox::gifs::Gifs>> {
+    type Held = (selfchat_mailbox::GifProvider, String, Arc<selfchat_mailbox::gifs::Gifs>);
+    static GIFS: std::sync::Mutex<Option<Held>> = std::sync::Mutex::new(None);
+    let service = gif_service(core)?;
+    let mut held = GIFS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((provider, key, g)) = held.as_ref() {
+        if *provider == service.provider && *key == service.key {
+            return Some(g.clone());
+        }
+    }
+    let (provider, key) = (service.provider, service.key.clone());
+    let gifs = Arc::new(selfchat_mailbox::gifs::Gifs::new(service));
+    *held = Some((provider, key, gifs.clone()));
+    Some(gifs)
 }
 
 /// Where GIF searches go now, as you chose in Settings › Files: a mailbox
@@ -858,7 +878,7 @@ fn direct_gifs() -> Option<&'static selfchat_mailbox::gifs::Gifs> {
 /// mailbox server first and then directly.
 enum GifWay {
     Server(Arc<selfchat_core::net::Net>, selfchat_core::net::GifRoute),
-    Direct(&'static selfchat_mailbox::gifs::Gifs),
+    Direct(Arc<selfchat_mailbox::gifs::Gifs>),
 }
 
 async fn gif_way(app: &AppHandle) -> Option<GifWay> {
@@ -876,7 +896,7 @@ async fn gif_way(app: &AppHandle) -> Option<GifWay> {
                 }
             }
             GifStep::Direct => {
-                if let Some(gifs) = direct_gifs() {
+                if let Some(gifs) = direct_gifs(&core) {
                     return Some(GifWay::Direct(gifs));
                 }
             }
@@ -900,7 +920,46 @@ pub async fn gif_status(app: AppHandle) -> R<selfchat_core::GifStatus> {
         Some(GifWay::Direct(_)) => ("direct", None),
         None => ("none", None),
     };
-    Ok(selfchat_core::GifStatus { route: route.into(), friend, direct_available: direct_gifs().is_some() })
+    let core = app.state::<Arc<Core>>().inner().clone();
+    Ok(selfchat_core::GifStatus { route: route.into(), friend, direct_available: gif_service(&core).is_some() })
+}
+
+/// Which service your own GIF key is for, if you set one up on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_key_service(core: CoreState<'_>) -> R<Option<selfchat_core::GifKeyService>> {
+    Ok(core.gif_key_service()?)
+}
+
+/// Checks a GIF key with the service, keeps it in this device's key store,
+/// and gives it to the built-in mailbox.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_gif_key(app: AppHandle, service: selfchat_core::GifKeyService, key: String) -> R<()> {
+    use selfchat_core::GifKeyService;
+    let key = key.trim().to_owned();
+    let (name, test) = match service {
+        GifKeyService::Klipy => ("KLIPY", selfchat_mailbox::GifService::klipy(key.clone())),
+        GifKeyService::Giphy => ("GIPHY", selfchat_mailbox::GifService::giphy(key.clone())),
+    };
+    let found = selfchat_mailbox::gifs::Gifs::new(test).search("", 1).await;
+    if found.is_err() {
+        return Err(CommandError { message: format!("{name} didn't accept that key. Check you copied all of it.") });
+    }
+    let core = app.state::<Arc<Core>>().inner().clone();
+    core.set_gif_key(service, &key)?;
+    crate::mailbox::restart(&app).await;
+    Ok(())
+}
+
+/// Forgets your GIF key on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_gif_key(app: AppHandle) -> R<()> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    core.remove_gif_key()?;
+    crate::mailbox::restart(&app).await;
+    Ok(())
 }
 
 /// GIFs matching `query`, or trending ones when it's empty.

@@ -1341,6 +1341,15 @@ pub struct GifStatus {
     pub direct_available: bool,
 }
 
+/// Which GIF service your own GIF key is for.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum GifKeyService {
+    Klipy,
+    Giphy,
+}
+
 /// A GIF found by GIF search. Sizes in pixels.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
