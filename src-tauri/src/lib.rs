@@ -180,6 +180,15 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_call_volume,
             call_stats,
             call_levels,
+            set_talking,
+            voice_settings,
+            set_voice_settings,
+            person_volumes,
+            set_person_volume,
+            start_mic_test,
+            set_mic_test_hear,
+            mic_test_levels,
+            stop_mic_test,
         ])
         .typ::<CoreEvent>()
 }

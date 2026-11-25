@@ -1258,6 +1258,86 @@ pub async fn set_deafened(app: AppHandle, on: bool) -> R<()> {
     Ok(())
 }
 
+/// Holds your push to talk key, or lets it go.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_talking(app: AppHandle, held: bool) -> R<()> {
+    if let Some(n) = app.state::<NetState>().0.lock().await.as_ref() {
+        n.set_talking(held);
+    }
+    Ok(())
+}
+
+/// How you talk on calls on this computer: voice activity or push to talk,
+/// the sensitivity, and what's done to your microphone's sound.
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_settings(app: AppHandle) -> R<selfchat_core::VoiceSettings> {
+    Ok(app.state::<Arc<crate::audio::SystemAudio>>().voice_settings())
+}
+
+/// Changes how you talk. A call that's on follows at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_voice_settings(app: AppHandle, settings: selfchat_core::VoiceSettings) -> R<()> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.set_voice_settings(settings))
+        .await
+        .map_err(|_| CommandError { message: "Couldn't change that.".into() })
+}
+
+/// The people you play louder or quieter in group calls, by identity, in
+/// percent. Anyone not listed plays at 100.
+#[tauri::command]
+#[specta::specta]
+pub async fn person_volumes(app: AppHandle) -> R<std::collections::BTreeMap<String, u16>> {
+    Ok(app.state::<Arc<crate::audio::SystemAudio>>().person_volumes())
+}
+
+/// Sets how loud one person plays in group calls, in percent (up to 200).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_person_volume(app: AppHandle, identity: String, percent: u16) -> R<()> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.set_person_volume(identity, percent))
+        .await
+        .map_err(|_| CommandError { message: "Couldn't change the volume.".into() })
+}
+
+/// Starts testing the microphone, playing you back with `hear`. Not during a
+/// call.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_mic_test(app: AppHandle, hear: bool) -> R<()> {
+    Ok(call_net(&app).await?.start_mic_test(hear)?)
+}
+
+/// Plays your voice back during a microphone test, or stops.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_mic_test_hear(app: AppHandle, hear: bool) -> R<()> {
+    if let Some(n) = app.state::<NetState>().0.lock().await.as_ref() {
+        n.set_mic_test_hear(hear);
+    }
+    Ok(())
+}
+
+/// The microphone test's level; nothing when no test is running. A test
+/// nobody asks about stops by itself.
+#[tauri::command]
+#[specta::specta]
+pub async fn mic_test_levels(app: AppHandle) -> Option<selfchat_core::MicTestLevels> {
+    app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.mic_test_levels())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_mic_test(app: AppHandle) {
+    if let Some(n) = app.state::<NetState>().0.lock().await.as_ref() {
+        n.stop_mic_test();
+    }
+}
+
 /// How messages reach the others in a chat right now: directly or through
 /// a relay. Nothing when no connection to them is open.
 #[tauri::command]
