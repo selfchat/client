@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detailRows } from "./call-details.ts";
+import { connectionLine, detailRows } from "./call-details.ts";
 
 const STATS = {
   direct: true,
@@ -53,4 +53,11 @@ test("a relayed call says so, and a microphone that's off says Off", () => {
 
 test("before the path is known it says Connecting", () => {
   assert.equal(rows({ ...STATS, direct: null, remote: null })["Connection"], "Connecting…");
+});
+
+test("a group call shows each connection: how it's routed, and its numbers", () => {
+  const c = { identity: "b", direct: true, rttMs: 18, sendKbps: 38.04, receiveKbps: 40.26, lossPercent: 0.34 };
+  assert.deepEqual(connectionLine(c as never), { route: "Direct · 18 ms", numbers: "38.0 up · 40.3 down kbps · 0.3% lost" });
+  assert.equal(connectionLine({ ...c, direct: false, rttMs: null } as never).route, "Through a relay");
+  assert.equal(connectionLine({ ...c, direct: null, rttMs: null } as never).route, "Connecting…");
 });

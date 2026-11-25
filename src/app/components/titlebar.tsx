@@ -6,6 +6,7 @@ import { useChats } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { WindowControls } from "./window-frame";
 import { UpdatePill } from "./update-pill";
+import { LiveCallPill } from "./call";
 
 /** Communities are tabs here. Direct messages is always the first tab. */
 export function Titlebar() {
@@ -49,6 +50,7 @@ export function Titlebar() {
 
       <div data-tauri-drag-region className="flex-1 self-stretch" />
 
+      <LiveCallPill />
       <UpdatePill />
 
       {api.kind === "preview" && (

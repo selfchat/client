@@ -27,6 +27,8 @@ const KEY = "selfchat-preview-v1";
 let mockCall: import("./bindings").CallInfo | null = null;
 let mockCallSent = 0;
 let mockMicBeforeDeaf = true;
+/** Group calls going on in the preview, by chat: when they started and who's in them (you too, once you've joined). */
+const mockGroupCalls = new Map<string, { call: string; startedAt: number; people: string[] }>();
 /** The preview's pretend microphones and speakers. */
 let mockDevices: import("./bindings").CallDevices = {
   microphones: [
@@ -238,7 +240,13 @@ function summary(chatId: string): ChatSummary {
     invitedBy: chat.invitedBy ?? null,
     closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
     mutedUntil: chat.mutedUntil !== undefined && chat.mutedUntil > Date.now() ? chat.mutedUntil : null,
+    groupCall: groupCallOf(chat.id),
   };
+}
+
+function groupCallOf(chatId: string) {
+  const going = mockGroupCalls.get(chatId);
+  return going ? { call: going.call, startedAt: going.startedAt, people: going.people, full: going.people.length >= 5 } : null;
 }
 
 function addContact(name: string, color: string, identityId: string = rid()): string {
@@ -423,6 +431,16 @@ function demo(scenario: string | null = null): Db {
   db.messages.push(demoMessage(groupId, me(), "Made a group for the trip", now - 5 * 864e5));
   db.messages.push(demoMessage(groupId, bob, "Who's driving?", now - 4 * 864e5));
   db.messages.push(demoMessage(groupId, carol, "I can drive", now - 4 * 864e5 + 5 * minute, { mentions: [] }));
+  mockGroupCalls.clear();
+  // `?demo=group-call`: a call is going in that group, ready to join.
+  if (scenario === "group-call") mockGroupCalls.set(groupId, { call: "demo-call", startedAt: now - 7 * minute, people: [bob, carol] });
+  // `?demo=group-call-full`: a group whose call has the most people, so joining says it's full.
+  if (scenario === "group-call-full") {
+    const gid = "group-full-demo";
+    db.chats.push({ id: gid, members: [bob, carol, dave, erin, frank], readUpTo: now, createdAt: now - 3 * 864e5, title: "Game night", group: true });
+    db.messages.push(demoMessage(gid, bob, "Everyone's on the call", now - 20 * minute));
+    mockGroupCalls.set(gid, { call: "demo-full", startedAt: now - 15 * minute, people: [bob, carol, dave, erin, frank] });
+  }
 
   persist();
   return db;
@@ -515,6 +533,47 @@ const previewFiles = new Map<string, string>();
 
 /** Settings › Storage › Clean up automatically, in the preview. */
 const cleanup = { olderThanDays: 0, minBytes: 0, lastRun: 0, lastFreed: 0 };
+
+/**
+ * A group call in the preview: it rings, the first person answers after a
+ * moment, the next a little later, and so on. The second one has muted.
+ */
+function startMockGroupCall(chatId: string) {
+  const chat = db.chats.find((c) => c.id === chatId)!;
+  const me = db.profile!.identityId;
+  const id = rid();
+  mockCall = {
+    id,
+    chatId,
+    friendId: me,
+    friendName: summary(chatId).title,
+    outgoing: true,
+    state: "ringing",
+    answeredAt: null,
+    microphone: true,
+    deafened: false,
+    direct: null,
+    rttMs: null,
+    problem: null,
+    quality: null,
+    group: true,
+    people: [],
+  };
+  mockCallSent = 0;
+  emitMock({ kind: "call" });
+  chat.members.slice(0, 4).forEach((identity, i) => {
+    setTimeout(() => {
+      if (mockCall?.id !== id) return;
+      const startedAt = mockCall.answeredAt ?? Date.now();
+      const people = [...mockCall.people, { identity, muted: i === 1, deafened: false }];
+      mockCall = { ...mockCall, state: "active", answeredAt: startedAt, direct: true, rttMs: 18, quality: "good", people };
+      mockGroupCalls.set(chatId, { call: id, startedAt, people: [me, ...people.map((p) => p.identity)] });
+      emitMock({ kind: "call" });
+      emitMock({ kind: "chats" });
+    }, 2000 + i * 2500);
+  });
+  return mockCall;
+}
 
 export const mockApi: CoreApi = {
   kind: "preview",
@@ -1053,9 +1112,12 @@ export const mockApi: CoreApi = {
   typingIn: async () => [],
   async startCall(chatId) {
     const chat = db.chats.find((c) => c.id === chatId);
+    if (chat?.group) return startMockGroupCall(chat.id);
     const friend = db.contacts.find((c) => chat?.members.includes(c.identityId));
     if (!friend) throw new CoreError("Calls are for direct chats.");
     mockCall = {
+      group: false,
+      people: [],
       id: rid(),
       chatId,
       friendId: friend.identityId,
@@ -1080,10 +1142,49 @@ export const mockApi: CoreApi = {
     }, 2000);
     return mockCall;
   },
+  async joinCall(chatId) {
+    const going = mockGroupCalls.get(chatId);
+    const me = db.profile!.identityId;
+    if (!going) throw new CoreError("This call has ended.");
+    if (going.people.length >= 5 && !going.people.includes(me)) throw new CoreError("This call is full.");
+    if (mockCall) throw new CoreError("You're already in a call.");
+    const chat = db.chats.find((c) => c.id === chatId)!;
+    mockCall = {
+      id: going.call,
+      chatId,
+      friendId: "",
+      friendName: summary(chatId).title,
+      outgoing: false,
+      state: "active",
+      answeredAt: going.startedAt,
+      microphone: true,
+      deafened: false,
+      direct: true,
+      rttMs: 22,
+      problem: null,
+      quality: "good",
+      group: true,
+      people: going.people.filter((p) => p !== me && chat.members.includes(p)).map((identity) => ({ identity, muted: false, deafened: false })),
+    };
+    mockCallSent = 0;
+    mockGroupCalls.set(chatId, { ...going, people: [...new Set([...going.people, me])] });
+    emitMock({ kind: "call" });
+    emitMock({ kind: "chats" });
+    return mockCall;
+  },
   answerCall: async () => {},
   declineCall: async () => {},
   async hangUp() {
+    const left = mockCall;
     mockCall = null;
+    // A group call goes on for the others.
+    if (left?.group && left.state === "active") {
+      const me = db.profile!.identityId;
+      const rest = left.people.map((p) => p.identity).filter((p) => p !== me);
+      if (rest.length > 0) mockGroupCalls.set(left.chatId, { call: left.id, startedAt: left.answeredAt ?? Date.now(), people: rest });
+      else mockGroupCalls.delete(left.chatId);
+      emitMock({ kind: "chats" });
+    }
     emitMock({ kind: "call" });
   },
   async setMicrophone(on) {
@@ -1107,7 +1208,11 @@ export const mockApi: CoreApi = {
     const words = Math.sin(t * 7) > -0.3;
     const talking = turn && words;
     const db = talking ? -28 + Math.sin(t * 13) * 8 + (mockDevices.microphoneVolume - 100) / 10 : -70 + Math.random() * 6;
-    return { me: mockCall.microphone && talking, them: !turn && words, microphoneDb: db };
+    // In a group, the others take turns.
+    const others = mockCall.people.map((p) => p.identity);
+    const who = others.length ? others[Math.floor(t / 3) % others.length]! : null;
+    const theirs = mockCall.group ? (!turn && words && who ? [who] : []) : [];
+    return { me: mockCall.microphone && talking, them: mockCall.group ? theirs.length > 0 : !turn && words, talking: theirs, microphoneDb: db };
   },
   callDevices: async () => ({ ...mockDevices }),
   async callStats() {
@@ -1145,6 +1250,26 @@ export const mockApi: CoreApi = {
       codec: `Opus ${bitrate} kbps, 48 kHz mono, 20 ms`,
       bitrateKbps: bitrate,
       quality,
+      connections: (mockCall.group ? mockCall.people.map((p) => p.identity) : [mockCall.friendId]).map((identity, i) => ({
+        identity,
+        direct: i % 3 !== 2,
+        remote: "192.168.1.24:51820",
+        rttMs: rtt + i * 7,
+        mtu: 1452,
+        congestionWindowKb: 120,
+        networkLost: 0,
+        sendKbps: bitrate + 6 + Math.random() * 3,
+        receiveKbps: bitrate + 4 + Math.random() * 3,
+        audioReceived: mockCallSent - 1,
+        audioLost: 0,
+        audioLate: 1,
+        lossPercent: 0.1,
+        jitterMs: 2 + Math.random() * 2,
+        bufferMs: 40,
+        concealed: 1,
+        speakerDb: -30 - Math.random() * 6,
+        quality: i % 3 === 2 ? ("fair" as const) : quality,
+      })),
     };
   },
   async setCallDevice(kind, id) {

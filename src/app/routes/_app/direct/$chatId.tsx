@@ -42,7 +42,7 @@ import { ChatAvatar } from "../direct";
 import { useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
-import { CallRow, startCall } from "../../../components/call";
+import { CallRow, JoinCall, startCall } from "../../../components/call";
 
 /** How messages reach the others in a chat, for its header. */
 type MessageRoute = "direct" | "relay" | "mailbox";
@@ -137,7 +137,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const group = chat.kind === "group";
   const path = useChatPath(chat.id).data ?? null;
   const inCall = !!useCall().data;
-  const canCall = !group && chat.ready && !chat.left;
+  const canCall = chat.ready && !chat.left;
   const name = group ? chat.title : (chat.members[0]?.name ?? chat.title);
   // The reply and files waiting to go belong to the chat's draft, so they
   // stay when you switch chats.
@@ -416,19 +416,18 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             </AnimatePresence>
           </p>
         </div>
-        {!group && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Voice call"
-            data-tooltip={inCall ? "You're already in a call" : "Voice call"}
-            data-tooltip-side="bottom"
-            disabled={!canCall || inCall}
-            onClick={() => void startCall(chat.id)}
-          >
-            <Phone />
-          </Button>
-        )}
+        {group && <JoinCall chat={chat} people />}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Voice call"
+          data-tooltip={inCall ? "You're already in a call" : group ? (chat.groupCall ? "A call is going. Join it." : "Call everyone") : "Voice call"}
+          data-tooltip-side="bottom"
+          disabled={!canCall || inCall || !!chat.groupCall}
+          onClick={() => void startCall(chat.id)}
+        >
+          <Phone />
+        </Button>
         <Button variant="ghost" size="icon-sm" aria-label="Video call" data-tooltip="Video calls arrive in a later update" data-tooltip-side="bottom" disabled>
           <Video />
         </Button>

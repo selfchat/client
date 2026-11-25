@@ -47,6 +47,7 @@ export function RoomRow({
   active,
   unread = 0,
   trailing,
+  action,
   onClick,
   onContextMenu,
 }: {
@@ -59,10 +60,12 @@ export function RoomRow({
   active?: boolean;
   unread?: number;
   trailing?: ReactNode;
+  /** A button of its own beside the row (a row is itself a button, so it can't hold one), like Join. */
+  action?: ReactNode;
   onClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
-  return (
+  const row = (
     <button
       type="button"
       onClick={onClick}
@@ -71,6 +74,7 @@ export function RoomRow({
       className={cn(
         "group flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors",
         active ? "bg-surface-2" : "hover:bg-hover",
+        action && "pr-[4.5rem]",
       )}
     >
       {leading ? (
@@ -98,6 +102,13 @@ export function RoomRow({
         </span>
       )}
     </button>
+  );
+  if (!action) return row;
+  return (
+    <div className="relative">
+      {row}
+      <div className="absolute top-1/2 right-2 -translate-y-1/2">{action}</div>
+    </div>
   );
 }
 

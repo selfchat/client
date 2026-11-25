@@ -2,7 +2,7 @@
  * What Call details shows: the numbers behind a call, in plain labels.
  * Kept apart from the component so `pnpm test:ui` can check it.
  */
-import type { CallQuality, CallStats } from "../core/bindings";
+import type { CallQuality, CallStats, ConnectionStats } from "../core/bindings";
 
 const db = (v: number | null) => (v == null ? "Off" : `${v.toFixed(1)} dB`);
 
@@ -27,6 +27,15 @@ export function detailRows(s: CallStats): [string, string][] {
     ["Network loss", `${s.networkLost} packets`],
     ["Codec", s.codec],
   ];
+}
+
+/** One connection of a group call, in two short pieces: how it's routed, and its numbers. */
+export function connectionLine(c: ConnectionStats): { route: string; numbers: string } {
+  const path = c.direct == null ? "Connecting…" : c.direct ? "Direct" : "Through a relay";
+  return {
+    route: c.rttMs == null ? path : `${path} · ${c.rttMs} ms`,
+    numbers: `${c.sendKbps.toFixed(1)} up · ${c.receiveKbps.toFixed(1)} down kbps · ${c.lossPercent.toFixed(1)}% lost`,
+  };
 }
 
 /** What each quality is called on screen. */
