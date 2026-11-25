@@ -72,11 +72,16 @@ pub struct AudioPorts {
 #[derive(Default)]
 pub struct Speaker {
     buf: Mutex<VecDeque<f32>>,
+    /// Whether any audio has come yet.
+    started: std::sync::atomic::AtomicBool,
+    /// Pulls since then that ran short and played silence instead.
+    starved: std::sync::atomic::AtomicU64,
 }
 
 impl Speaker {
     pub fn push(&self, samples: &[f32]) {
         let mut buf = self.buf.lock().unwrap_or_else(|p| p.into_inner());
+        self.started.store(true, std::sync::atomic::Ordering::Relaxed);
         buf.extend(samples.iter().copied());
         let over = buf.len().saturating_sub(SPEAKER_MAX);
         buf.drain(..over);
@@ -85,9 +90,19 @@ impl Speaker {
     /// Fills `out`, with silence once there's nothing left.
     pub fn pull(&self, out: &mut [f32]) {
         let mut buf = self.buf.lock().unwrap_or_else(|p| p.into_inner());
+        if buf.len() < out.len() && self.started.load(std::sync::atomic::Ordering::Relaxed) {
+            self.starved.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         for s in out.iter_mut() {
             *s = buf.pop_front().unwrap_or(0.0);
         }
+    }
+
+    /// Times the speakers ran out once audio had started and played a gap of
+    /// silence. In a call audio never stops (silence is sent too), so a
+    /// voice that keeps doing this sounds robotic.
+    pub fn starved(&self) -> u64 {
+        self.starved.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Samples waiting to be played.

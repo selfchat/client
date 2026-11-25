@@ -17,6 +17,8 @@ use selfchat_core::{CallOutcome, CallState, CallTrouble, Core, CoreEvent, InputM
 #[derive(Clone, Default)]
 struct FakeAudio {
     heard: Arc<Mutex<Vec<f32>>>,
+    /// The speakers of the call that's open.
+    speaker: Arc<Mutex<Option<Arc<Speaker>>>>,
     /// How this device talks.
     voice: Arc<Mutex<VoiceSettings>>,
     /// How loud it plays everyone; as they come while unset.
@@ -35,6 +37,7 @@ impl AudioDevice for FakeAudio {
     fn open(&self) -> Result<AudioPorts, String> {
         let (tx, mic) = tokio::sync::mpsc::channel(64);
         let speaker = Arc::new(Speaker::default());
+        *self.speaker.lock().unwrap() = Some(speaker.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let (heard, out, done) = (self.heard.clone(), speaker.clone(), stop.clone());
         std::thread::spawn(move || {
@@ -75,6 +78,11 @@ impl AudioDevice for FakeAudio {
 }
 
 impl FakeAudio {
+    /// Times the speakers ran dry so far.
+    fn starved(&self) -> u64 {
+        self.speaker.lock().unwrap().as_ref().map_or(0, |s| s.starved())
+    }
+
     /// Loudness of the last `ms` the speakers played.
     fn loudness(&self, ms: usize) -> f32 {
         let heard = self.heard.lock().unwrap();
@@ -206,6 +214,13 @@ async fn call_answer_talk_and_hang_up() {
     // They hear each other.
     eventually("Bob hears Alice", || bob.audio.loudness(1000) > 0.05).await;
     eventually("Alice hears Bob", || alice.audio.loudness(1000) > 0.05).await;
+
+    // The voice plays without gaps: once it flows, the speakers never run
+    // dry, however late the timers fire (a voice full of gaps sounds robotic).
+    let before = (alice.audio.starved(), bob.audio.starved());
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let gaps = (alice.audio.starved() - before.0, bob.audio.starved() - before.1);
+    assert!(gaps.0 <= 2 && gaps.1 <= 2, "the speakers ran dry {gaps:?} times in 2 s");
 
     // Call details add up on both sides.
     eventually("Call details fill in", || {
