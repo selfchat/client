@@ -1,0 +1,170 @@
+/**
+ * How you talk on calls: the voice settings kept by the core, how loud you
+ * play each person, and the call shortcuts, which are this computer's keys.
+ */
+import { useEffect, useRef } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { create } from "zustand";
+import { api, type CallInfo, type VoiceSettings } from "./api";
+import { playSound } from "./sounds";
+import {
+  defaultShortcuts,
+  holds,
+  matches,
+  platformOf,
+  releases,
+  shortcutLabel,
+  typesText,
+  withShortcut,
+  type CallShortcuts,
+  type Shortcut,
+  type ShortcutName,
+} from "../lib/shortcuts";
+
+export const PLATFORM = platformOf(typeof navigator === "undefined" ? "" : navigator.userAgent);
+
+const VOICE_KEY = ["voice-settings"] as const;
+const VOLUMES_KEY = ["person-volumes"] as const;
+
+/** How you talk on calls, and a way to change part of it. */
+export function useVoiceSettings() {
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: VOICE_KEY, queryFn: () => api.voiceSettings(), staleTime: Infinity });
+  const save = useMutation({
+    mutationFn: (next: VoiceSettings) => api.setVoiceSettings(next),
+    // The core has the truth: read it again if saving went wrong.
+    onError: () => void qc.invalidateQueries({ queryKey: VOICE_KEY }),
+  });
+  const change = (patch: Partial<VoiceSettings>) => {
+    const now = qc.getQueryData<VoiceSettings>(VOICE_KEY);
+    if (!now) return;
+    const next = { ...now, ...patch };
+    qc.setQueryData(VOICE_KEY, next);
+    save.mutate(next);
+  };
+  return { settings: query.data, change, error: save.error ?? query.error };
+}
+
+/** How loud you play each person in group calls, in percent. */
+export function usePersonVolumes() {
+  const qc = useQueryClient();
+  const volumes = useQuery({ queryKey: VOLUMES_KEY, queryFn: () => api.personVolumes(), staleTime: Infinity }).data ?? {};
+  const set = (identity: string, percent: number) => {
+    qc.setQueryData<Record<string, number>>(VOLUMES_KEY, (v) => ({ ...v, [identity]: percent }));
+    void api.setPersonVolume(identity, percent).catch(() => void qc.invalidateQueries({ queryKey: VOLUMES_KEY }));
+  };
+  return { of: (identity: string) => volumes[identity] ?? 100, set };
+}
+
+// Shortcuts ---------------------------------------------------------------
+
+const KEYS = "selfchat.callShortcuts";
+
+function savedShortcuts(): CallShortcuts {
+  const start = defaultShortcuts(PLATFORM);
+  try {
+    const raw = localStorage.getItem(KEYS);
+    return raw ? { ...start, ...(JSON.parse(raw) as Partial<CallShortcuts>) } : start;
+  } catch {
+    return start;
+  }
+}
+
+export const useCallShortcuts = create<{
+  keys: CallShortcuts;
+  /** A shortcut is being chosen: the keys pressed now don't act on the call. */
+  capturing: boolean;
+  set: (name: ShortcutName, s: Shortcut | null) => void;
+  setCapturing: (on: boolean) => void;
+}>((set) => ({
+  keys: savedShortcuts(),
+  capturing: false,
+  set: (name, s) =>
+    set((state) => {
+      const keys = withShortcut(state.keys, name, s);
+      try {
+        localStorage.setItem(KEYS, JSON.stringify(keys));
+      } catch {
+        // Not remembered; it still works until selfchat closes.
+      }
+      return { keys };
+    }),
+  setCapturing: (capturing) => set({ capturing }),
+}));
+
+/** A shortcut's name on this computer ("Ctrl+Shift+M"), or null when it has none. */
+export function useShortcutLabel(name: ShortcutName): string | null {
+  const s = useCallShortcuts((x) => x.keys[name]);
+  return s ? shortcutLabel(s, PLATFORM) : null;
+}
+
+/** Presses and releases of the push to talk key reach the core in order. */
+let talking = Promise.resolve();
+function talk(held: boolean) {
+  talking = talking.then(() => api.setTalking(held)).catch(() => {});
+}
+
+function inTextBox(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["range", "checkbox", "radio", "button"].includes((el as HTMLInputElement).type));
+}
+
+/**
+ * The call's keyboard shortcuts, while selfchat is the window in front: the
+ * microphone and sound switches, and holding your key to talk. Mount once.
+ */
+export function useCallKeys(call: CallInfo | null) {
+  const keys = useCallShortcuts((s) => s.keys);
+  const pushToTalk = useVoiceSettings().settings?.inputMode === "pushToTalk";
+  const now = useRef(call);
+  now.current = call;
+  // Not while a call only rings this device.
+  const on = !!call && !(call.state === "ringing" && !call.outgoing);
+  const id = call?.id;
+
+  useEffect(() => {
+    if (!on) return;
+    let held = false;
+    const release = () => {
+      if (!held) return;
+      held = false;
+      talk(false);
+      if (now.current?.microphone) void playSound("pttOff");
+    };
+    const down = (e: KeyboardEvent) => {
+      const c = now.current;
+      if (!c || e.isComposing || useCallShortcuts.getState().capturing) return;
+      if (keys.microphone && matches(keys.microphone, e)) {
+        e.preventDefault();
+        if (!e.repeat) void api.setMicrophone(!c.microphone).catch(() => {});
+      } else if (keys.sound && matches(keys.sound, e)) {
+        e.preventDefault();
+        if (!e.repeat) void api.setDeafened(!c.deafened).catch(() => {});
+      } else if (pushToTalk && keys.talk && holds(keys.talk, e)) {
+        // A key that types is left to the text box you're typing in.
+        if (typesText(keys.talk) && inTextBox(e.target)) return;
+        e.preventDefault();
+        if (held || e.repeat) return;
+        held = true;
+        talk(true);
+        if (c.microphone) void playSound("pttOn");
+      }
+    };
+    const up = (e: KeyboardEvent) => {
+      if (!held || !keys.talk || !releases(keys.talk, e)) return;
+      e.preventDefault();
+      release();
+    };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    // The key's release never arrives once another window has the keyboard.
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", release);
+      release();
+    };
+  }, [on, id, keys, pushToTalk]);
+}

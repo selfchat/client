@@ -37,6 +37,7 @@ use tokio::task::JoinHandle;
 mod call;
 mod friend_code;
 mod add_device;
+mod backups;
 mod restore;
 mod setup;
 mod gifs;
@@ -109,7 +110,16 @@ pub struct NetConfig {
     pub link_board: Option<DeviceCodeBoard>,
     /// How long a call rings before giving up (shorter in tests).
     pub ring_for: Duration,
+    /// A call connection that has sent nothing for this long is lost.
+    pub silent_for: Duration,
+    /// How long to try getting a lost call connection back.
+    pub reconnect_for: Duration,
 }
+
+/// No audio from the other side for this long: the connection is lost.
+const CALL_SILENT_FOR: Duration = Duration::from_secs(8);
+/// How long a call tries to get a lost connection back before giving up.
+const CALL_RECONNECT_FOR: Duration = Duration::from_secs(20);
 
 impl Default for NetConfig {
     /// The real app: relays, DHT and mDNS.
@@ -122,6 +132,8 @@ impl Default for NetConfig {
             localhost_only: false,
             link_board: None,
             ring_for: Duration::from_secs(dm::RING_SECS),
+            silent_for: CALL_SILENT_FOR,
+            reconnect_for: CALL_RECONNECT_FOR,
         }
     }
 }
@@ -137,6 +149,8 @@ impl NetConfig {
             localhost_only: true,
             link_board: None,
             ring_for: Duration::from_secs(dm::RING_SECS),
+            silent_for: CALL_SILENT_FOR,
+            reconnect_for: CALL_RECONNECT_FOR,
         }
     }
 }
@@ -183,6 +197,11 @@ pub struct Net {
     audio: call::CallAudio,
     /// How long a call rings before giving up.
     ring_for: Duration,
+    /// When a call connection counts as lost, and how long to get it back.
+    silent_for: Duration,
+    reconnect_for: Duration,
+    /// The microphone test running outside a call, if any.
+    mic_test: Mutex<Option<crate::audio::MicTest>>,
     /// When messages held for unknown groups were last dropped.
     held_swept: Mutex<Option<std::time::Instant>>,
     /// When each person last started calls to you, to limit ringing.
@@ -284,6 +303,9 @@ impl Net {
             call: Mutex::new(None),
             audio: call::CallAudio::default(),
             ring_for: cfg.ring_for,
+            silent_for: cfg.silent_for,
+            reconnect_for: cfg.reconnect_for,
+            mic_test: Mutex::new(None),
             held_swept: Mutex::new(None),
             rings: Mutex::new(HashMap::new()),
             own_relays: Mutex::new(HashSet::new()),
@@ -643,8 +665,20 @@ impl Net {
     async fn mail_loop(net: Weak<Net>) {
         loop {
             let Some(n) = net.upgrade() else { return };
-            for (node_id, _) in n.core.mailbox_addresses().unwrap_or_default() {
-                n.collect_from(&node_id).await;
+            // All at once: a server that's slow to answer doesn't hold up
+            // the others (your home server on the same network).
+            let collecting: Vec<_> = n
+                .core
+                .mailbox_addresses()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(node_id, _)| {
+                    let n = n.clone();
+                    tokio::spawn(async move { n.collect_from(&node_id).await })
+                })
+                .collect();
+            for c in collecting {
+                let _ = c.await;
             }
             drop(n);
             tokio::time::sleep(MAIL_EVERY).await;
@@ -684,6 +718,8 @@ impl Net {
                 }
             }
             n.send_commands(None).await;
+            // Friends of friends: fresh vouches for friends who need one.
+            n.core.send_vouches();
             for id in n.core.take_mailbox_checks() {
                 n.check_mailbox(&id).await;
             }
@@ -709,7 +745,7 @@ impl Net {
         match self.node_call(id, &NodeRequest::Status { cert }).await {
             Ok(NodeResponse::Status { status }) => {
                 self.core.mailbox_seen(id);
-                let _ = self.core.set_mailbox_info(id, status.name.as_deref(), None);
+                let _ = self.core.mailbox_reported_name(id, status.name.as_deref());
                 self.restock(id).await;
             }
             other => tracing::warn!(%id, ?other, "a mailbox from another of your devices didn't answer this one yet"),

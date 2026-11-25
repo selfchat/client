@@ -82,8 +82,7 @@ impl Core {
     /// you have one, and a proof of work for them.
     pub(crate) fn first_contact_for(s: &Session, identity: &str) -> Result<FirstContact> {
         let invite = s.store.meta(&meta_invite_key(identity))?;
-        // Vouches from friends (protocol 0.19) come with friends of friends.
-        Ok(FirstContact { invite, work: Some(Self::work_for(&s.me(), identity)), vouches: Vec::new() })
+        Ok(FirstContact { invite, work: Some(Self::work_for(&s.me(), identity)), vouches: Self::vouches_for(s, identity)? })
     }
 
     /// What a key package request to `device` carries, if it belongs to
@@ -115,8 +114,15 @@ impl Core {
         if from == me || s.store.contact(from)?.is_some() {
             return Ok(true);
         }
+        // A friend of a friend doesn't need your link; with "Anyone with
+        // your link or code" off, nobody else gets in.
+        let sw = s.store.settings()?.privacy.requests_now();
+        let vouched = sw.friends_of_friends && !Self::vouched_by(s, from, first)?.is_empty();
+        if !sw.link && !vouched {
+            return Ok(false);
+        }
         let counter = Self::invite_counter(s)?;
-        if counter > 0 {
+        if counter > 0 && !vouched {
             let ok = first
                 .and_then(|f| f.invite.as_deref())
                 .is_some_and(|t| first_contact::invite_matches(&Self::invite_secret(s), counter, t));

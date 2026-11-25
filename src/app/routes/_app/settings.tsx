@@ -19,6 +19,7 @@ import {
   Lock,
   LockKeyhole,
   Laptop,
+  Mic,
   Monitor,
   Moon,
   Palette,
@@ -39,7 +40,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { api, errorMessage, type CheckState, type CustomStatus, type Settings, type Theme } from "../../core/api";
+import { api, errorMessage, type CheckState, type CustomStatus, type Mailbox, type MailboxDetails, type NoiseStrength, type Settings, type Theme, type VoiceSettings } from "../../core/api";
 import {
   qk,
   useAppState,
@@ -48,12 +49,16 @@ import {
   useConnectionCheck,
   useDevices,
   useAddDevice,
+  useCall,
   useNetworkStatus,
+  useMailboxDetails,
   useMailboxes,
+  useMailboxesConnections,
   useRemoveDevice,
   useRemoveMailbox,
   useSetAvatar,
   useSetMailbox,
+  useRenameMailbox,
   useRecoveryWords,
   useUpdateProfile,
   useUpdateSettings,
@@ -80,7 +85,13 @@ import { SETTINGS_DOCS } from "../../lib/docs";
 import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
-import { CallVolume, useCallAudio } from "../../components/call";
+import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
+import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
+import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
+import { useVoiceSettings } from "../../core/voice";
+import { looksProcessed, micInUse } from "../../lib/mic-hint";
+import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
+import { scheduleSummary } from "../../lib/backup-storage";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -96,7 +107,18 @@ type Page = {
   body: (sub?: string) => ReactNode;
   /** Sub-pages shown under it in the sidebar. */
   useSubpages?: () => { id: string; label: string; dot?: DotState }[];
+  /** Sub-pages search finds directly, with their own words. */
+  subpages?: { id: string; label: string; keywords: string }[];
 };
+
+/** Privacy's sub-pages, in sidebar order (`/settings#privacy/requests`). */
+const PRIVACY_PAGES = [
+  { id: "requests", label: "Friend requests", keywords: "friend requests link code friends of friends groups invites bots preview" },
+  { id: "messages", label: "Direct messages", keywords: "messages strangers dm write requests off" },
+  { id: "profile", label: "Who sees your profile", keywords: "profile picture about status colour banner small groups" },
+  { id: "pictures", label: "Pictures and files", keywords: "pictures photos images files blur download strangers media" },
+  { id: "online", label: "Online and typing", keywords: "online status last seen offline typing invisible" },
+] as const;
 
 /** Settings pages, in groups. Links elsewhere open one with `/settings#id`. */
 const groups: { label: string; pages: Page[] }[] = [
@@ -116,7 +138,9 @@ const groups: { label: string; pages: Page[] }[] = [
         label: "Privacy",
         icon: Lock,
         keywords: "friend requests messages invites groups strangers spam who can",
-        body: () => <PrivacySection />,
+        body: (sub) => <PrivacySection sub={sub} />,
+        useSubpages: () => PRIVACY_PAGES.map((p) => ({ id: p.id, label: p.label })),
+        subpages: PRIVACY_PAGES.map((p) => ({ ...p })),
       },
       { id: "lock", label: "App lock", icon: LockKeyhole, keywords: "pin password windows hello touch id fingerprint lock protect", body: () => <AppLockSection /> },
       { id: "blocked", label: "Blocked and ignored", icon: Ban, keywords: "block unblock ignore spam", body: () => <BlockedSection /> },
@@ -126,6 +150,14 @@ const groups: { label: string; pages: Page[] }[] = [
     label: "Messages",
     pages: [
       { id: "sounds", label: "Sounds", icon: Volume2, keywords: "chime volume notification audio ringtone ringing calls mention mute deafen push to talk", body: () => <SoundsSection /> },
+      {
+        id: "voice",
+        label: "Voice and video",
+        icon: Mic,
+        keywords:
+          "microphone speaker headphones volume calls test hear yourself push to talk voice activity sensitivity noise suppression echo cancellation gain shortcuts keys mute turn off sound",
+        body: () => <VoiceSection />,
+      },
       { id: "media", label: "Files", icon: Paperclip, keywords: "photos pictures images download size gif gifs", body: () => <MediaSection /> },
     ],
   },
@@ -137,11 +169,13 @@ const groups: { label: string; pages: Page[] }[] = [
         label: "Mailbox",
         icon: Inbox,
         keywords: "mailbox server offline docker raspberry pi always on pair setup",
-        body: (sub) => (sub ? <MailboxDetailsSection id={sub} /> : <MailboxSection />),
-        useSubpages: () =>
-          (useMailboxes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
+        body: (sub) => (sub === "friends" ? <MailboxFriendsSection /> : sub ? <MailboxDetailsSection id={sub} /> : <MailboxSection />),
+        useSubpages: () => [
+          ...(useMailboxes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
+          { id: "friends", label: "Hold messages for friends" },
+        ],
       },
-      { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore", body: () => <BackupsSection /> },
+      { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore storage s3 bucket backblaze google drive onedrive microsoft sign in disconnect schedule sync keys", body: () => <BackupsSection /> },
       { id: "connection", label: "Connection check", icon: Activity, keywords: "network internet relay working problem", body: () => <ConnectionSection /> },
     ],
   },
@@ -169,7 +203,16 @@ function SettingsScreen() {
   const found = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return null;
-    return pages.filter((p) => `${p.label} ${p.keywords}`.toLowerCase().includes(q));
+    const hits: Page[] = pages.filter((p) => `${p.label} ${p.keywords}`.toLowerCase().includes(q));
+    // A sub-page matches on its own ("typing" opens Privacy › Online and typing).
+    for (const p of pages) {
+      for (const s of p.subpages ?? []) {
+        if (`${s.label} ${s.keywords}`.toLowerCase().includes(q)) {
+          hits.push({ ...p, id: `${p.id}/${s.id}`, label: `${p.label} › ${s.label}`, keywords: s.keywords, useSubpages: undefined });
+        }
+      }
+    }
+    return hits;
   }, [query]);
 
   const pick = (id: string) => {
@@ -303,7 +346,11 @@ function SubNav({ page, sub, onPick }: { page: Page; sub?: string; onPick: (id: 
             {sub === i.id && (
               <motion.span layoutId="settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[9px] bg-surface-2" />
             )}
-            {i.dot && <StatusDot state={i.dot} />}
+            {i.dot ? (
+              <StatusDot state={i.dot} />
+            ) : (
+              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", sub === i.id ? "bg-volt" : "bg-transparent")} />
+            )}
             <span className="min-w-0 flex-1 truncate">{i.label}</span>
           </a>
         ))}
@@ -343,8 +390,22 @@ function ProfileCard({ active, onClick }: { active: boolean; onClick: () => void
   );
 }
 
-function Section({ id, title, description, children }: { id: string; title: string; description?: ReactNode; children: ReactNode }) {
+function Section({
+  id,
+  title,
+  description,
+  crumb,
+  children,
+}: {
+  id: string;
+  title: string;
+  description?: ReactNode;
+  /** The page this sub-page sits under, shown above the title ("Privacy ›"). */
+  crumb?: { label: string; to: string };
+  children: ReactNode;
+}) {
   const Icon = pages.find((p) => p.id === id)?.icon;
+  const navigate = useNavigate();
   return (
     <section id={id}>
       <header className="mb-7 flex items-start gap-4">
@@ -354,6 +415,18 @@ function Section({ id, title, description, children }: { id: string; title: stri
           </span>
         )}
         <div className="min-w-0">
+          {crumb && (
+            <a
+              href={`#${crumb.to}`}
+              onClick={(e) => {
+                e.preventDefault();
+                void navigate({ to: "/settings", hash: crumb.to, replace: true });
+              }}
+              className="mb-1 inline-flex items-center gap-1 text-[12.5px] text-muted hover:text-fg"
+            >
+              {crumb.label} <ChevronRight className="size-3" />
+            </a>
+          )}
           <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">{title}</h3>
           {description && <p className="mt-1.5 max-w-[56ch] leading-relaxed text-muted">{description}</p>}
           {SETTINGS_DOCS[id] && <DocsLink path={SETTINGS_DOCS[id]} className="mt-2" />}
@@ -370,9 +443,9 @@ const card = "rounded-2xl border border-line bg-surface px-4";
 /** A label over a group of cards in one section. */
 const groupLabel = "mt-6 mb-2 px-1 text-[12px] font-medium uppercase tracking-wide text-muted first:mt-0";
 
-function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode; children?: ReactNode }) {
+function Row({ title, detail, children, className }: { title: ReactNode; detail?: ReactNode; children?: ReactNode; className?: string }) {
   return (
-    <div className="flex items-center gap-4 border-b border-line py-3.5 last:border-b-0">
+    <div className={cn("flex items-center gap-4 border-b border-line py-3.5 last:border-b-0", className)}>
       <div className="min-w-0 flex-1">
         <div className="font-medium">{title}</div>
         {detail && <div className="mt-0.5 text-[13px] leading-relaxed text-faint">{detail}</div>}
@@ -876,82 +949,127 @@ function TailscaleNote() {
   );
 }
 
+/** Settings › Mailbox: your mailboxes at a glance, then the common tasks. */
 function MailboxSection() {
   const [s] = useSetting();
-  const nodes = useMailboxes().data ?? [];
-  const mailbox = useSetMailbox();
   const navigate = useNavigate();
+  const list = useMailboxes();
+  const nodes = list.data;
+  const connections = useMailboxesConnections(nodes ?? []);
+  const mailbox = useSetMailbox();
+  const gif = useGifStatus().data;
+  const backups = useBackupStorages().data;
   const [adding, setAdding] = useState(false);
-  if (!s) return null;
-  return (
-    <Section
-      id="node"
-      title="Mailbox"
-      description="Holds your messages while your devices are off, so nothing gets missed."
-    >
-      <div className={card}>
-        <Row
-          title="Built-in mailbox"
-          detail="Hold messages on this computer while it's on. It can't read them."
-        >
-          <Switch label="Built-in mailbox" checked={s.builtinMailbox} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
-        </Row>
-      </div>
-      {mailbox.error && <p className="text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
+  if (!s || !nodes) return null;
 
-      {nodes.length > 0 && (
-        <div>
-          <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Mailboxes in use</h4>
+  const open = (sub?: string) => void navigate({ to: "/settings", hash: sub ? `node/${sub}` : "node", replace: true });
+  const hasMailbox = s.builtinMailbox || nodes.length > 0;
+  const online = nodes.filter((n) => n.online).length;
+  const servers = nodes.filter((n) => !isBuiltIn(n));
+  const lastBackup = Math.max(0, ...(backups ?? []).map((b) => b.lastBackupAt ?? 0));
+  const schedules = [...new Set((backups ?? []).map((b) => scheduleSummary(b.schedule)))];
+  // GIF search is set up on a mailbox server: open the one that has it, or the first.
+  const gifServer = servers.find((n) => n.online && n.features.includes("gifs")) ?? servers[0];
+
+  return (
+    <Section id="node" title="Mailbox" description="Holds your messages while your devices are off, so nothing gets missed.">
+      <div>
+        <div className="mb-2 flex min-h-7 items-center gap-3 px-1">
+          <h4 className={labelClass}>Your mailboxes</h4>
+          {nodes.length > 0 && (
+            <span className="text-[12.5px] text-faint">
+              {online} of {nodes.length} online
+            </span>
+          )}
+          <AnimatePresence initial={false}>
+            {nodes.length > 0 && !adding && (
+              <motion.div key="add" {...fade} className="ml-auto">
+                <Button size="sm" onClick={() => setAdding(true)}>
+                  <Server /> Add a mailbox server
+                </Button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <AnimatePresence initial={false}>
+          {adding && (
+            <motion.div key="panel" {...collapse} className="overflow-hidden">
+              <div className="pb-3">
+                <AddServer onClose={() => setAdding(false)} />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {nodes.length > 0 ? (
           <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-            {nodes.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => void navigate({ to: "/settings", hash: `node/${n.id}`, replace: true })}
-                className="flex w-full items-center gap-3 border-b border-line px-4 py-3.5 text-left last:border-b-0 hover:bg-hover"
-              >
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
-                  {isBuiltIn(n) ? <Monitor className="size-4" /> : <Server className="size-4" />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2 font-medium">
-                    <StatusDot state={n.online ? "ok" : "warning"} />
-                    <span className={cn("truncate", !n.builtin && !n.name && "font-mono text-[13px]")}>{mailboxName(n)}</span>
-                  </span>
-                  <span className="block pl-[18px] text-[13px] text-faint">
-                    {n.builtinOn && n.name
-                      ? `The built-in mailbox on ${n.builtinOn}.`
-                      : n.online
-                      ? n.builtin
-                        ? "The built-in mailbox, while this computer is on."
-                        : "Online, and holding your messages while you're away."
-                      : n.lastSeen
-                        ? `Last reached ${new Date(n.lastSeen).toLocaleString()}.`
-                        : "Not connected yet."}
-                  </span>
-                </span>
-                <ChevronRight className="size-4 text-faint" />
-              </button>
+            {nodes.map((n, i) => (
+              <MailboxListRow key={n.id} n={n} connection={connections[i]?.data} checking={!!connections[i]?.isLoading} onOpen={() => open(n.id)} />
             ))}
           </div>
-        </div>
-      )}
-
-      <AnimatePresence mode="wait" initial={false}>
-        {adding ? (
-          <motion.div key="add" {...fade}>
-            <AddServer onClose={() => setAdding(false)} />
-          </motion.div>
         ) : (
-          <motion.div key="button" {...fade} className="self-start">
-            <Button onClick={() => setAdding(true)}>
-              <Server /> Add a mailbox server
-            </Button>
-          </motion.div>
+          !adding && (
+            <div className="flex flex-col items-center rounded-2xl border border-line bg-surface px-6 py-9 text-center">
+              <span className="flex size-11 items-center justify-center rounded-[14px] border border-line text-muted">
+                <Inbox className="size-5" />
+              </span>
+              <div className="mt-3 font-medium">No mailbox yet</div>
+              <p className="mt-1 max-w-[44ch] text-[13px] leading-relaxed text-muted">
+                Add a mailbox server, or turn on the built-in mailbox below, so messages wait for you while your devices are off.
+              </p>
+              <Button variant="primary" className="mt-4" onClick={() => setAdding(true)}>
+                <Server /> Add a mailbox server
+              </Button>
+            </div>
+          )
         )}
-      </AnimatePresence>
+      </div>
 
-      <HoldForFriends hasMailbox={s.builtinMailbox || nodes.length > 0} />
+      <div>
+        <h4 className={cn(labelClass, "mb-2 px-1")}>Common tasks</h4>
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <Row
+            className="px-4"
+            title={<TaskTitle icon={<Monitor className="size-4" />}>Built-in mailbox</TaskTitle>}
+            detail="Hold messages on this computer while it's on. It can't read them."
+          >
+            <Switch label="Built-in mailbox" checked={s.builtinMailbox} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
+          </Row>
+          <LinkRow
+            icon={<Users className="size-4" />}
+            title="Hold messages for my friends"
+            detail={
+              hasMailbox
+                ? "Friends without a mailbox of their own can leave messages with you while they're offline."
+                : "Turn on the built-in mailbox or add a mailbox server first."
+            }
+            value={s.hold.on ? "On" : "Off"}
+            onClick={() => open("friends")}
+          />
+          <LinkRow
+            icon={<Smile className="size-4" />}
+            title="GIF search"
+            detail={gifRouteText(gif)}
+            value={gif ? (gif.route === "none" ? "Off" : "On") : undefined}
+            onClick={() => (gifServer ? open(gifServer.id) : void navigate({ to: "/settings", hash: "media", replace: true }))}
+          />
+          <LinkRow
+            icon={<Archive className="size-4" />}
+            title="Backups"
+            detail={
+              !backups?.length
+                ? "With a mailbox or other backup storage, a new device can get everything back with your recovery words."
+                : lastBackup
+                  ? `Last backup ${new Date(lastBackup).toLocaleString()}.`
+                  : "Not backed up yet."
+            }
+            value={schedules.length === 0 ? undefined : schedules.length === 1 ? schedules[0] : "On"}
+            onClick={() => void navigate({ to: "/settings", hash: "backups", replace: true })}
+          />
+        </div>
+        {mailbox.error && <p className="mt-2 px-1 text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
+      </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Explainer
@@ -962,17 +1080,143 @@ function MailboxSection() {
         <Explainer
           icon={<Users className="size-4" />}
           title="Community servers"
-          body="Servers people run for communities, with rooms for a group of people. Your direct chats and groups never go through them."
+          body="Servers people run for communities, with channels for a group of people. Your direct chats and groups never go through them."
         />
       </div>
     </Section>
   );
 }
 
+/** A small icon in front of a row's title. */
+function TaskTitle({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <span className="flex items-center gap-2.5">
+      <span className="text-muted">{icon}</span> {children}
+    </span>
+  );
+}
+
+/** A row that opens another page: its title, one line, how it's set now, and a chevron. */
+function LinkRow({ icon, title, detail, value, onClick }: { icon: ReactNode; title: string; detail: ReactNode; value?: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex w-full items-center gap-4 border-b border-line px-4 py-3.5 text-left last:border-b-0 hover:bg-hover">
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">
+          <TaskTitle icon={icon}>{title}</TaskTitle>
+        </div>
+        <div className="mt-0.5 pl-[26px] text-[13px] leading-relaxed text-faint">{detail}</div>
+      </div>
+      {value && <span className="text-[13px] text-muted">{value}</span>}
+      <ChevronRight className="size-4 shrink-0 text-faint" />
+    </button>
+  );
+}
+
+/** One of your mailboxes in the overview: its name, whether it's online, how it's connected. Opens its page. */
+function MailboxListRow({
+  n,
+  connection,
+  checking,
+  onOpen,
+}: {
+  n: Mailbox;
+  connection: MailboxDetails | undefined;
+  checking: boolean;
+  onOpen: () => void;
+}) {
+  const how = !n.online ? null : connection?.connection ? (connection.connection.direct ? "Direct" : "Through a relay") : checking ? "Checking…" : null;
+  const kind = isBuiltIn(n) ? "Built-in mailbox" : "Mailbox server";
+  const canName = !isBuiltIn(n) && n.features.includes("name");
+  return (
+    // The whole row opens the page with the mouse; the name is the button for the keyboard.
+    <div onClick={onOpen} className="flex cursor-pointer items-center gap-3 border-b border-line px-4 py-3.5 last:border-b-0 hover:bg-hover">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
+        {isBuiltIn(n) ? <Monitor className="size-4" /> : <Server className="size-4" />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 font-medium">
+          <StatusDot state={n.online ? "ok" : "warning"} />
+          {canName ? (
+            <span onClick={(e) => e.stopPropagation()} className="min-w-0">
+              <MailboxNameEditor id={n.id} name={n.name} canName compact placeholder={mailboxName(n)} />
+            </span>
+          ) : (
+            <button type="button" onClick={(e) => (e.stopPropagation(), onOpen())} className={cn("truncate text-left", !n.builtin && !n.name && !n.builtinOn && "font-mono text-[13px]")}>
+              {mailboxName(n)}
+            </button>
+          )}
+        </div>
+        <div className="mt-0.5 truncate pl-[18px] text-[13px] text-faint">
+          {kind} · {n.online ? "Online" : `Offline${n.lastSeen ? `, last reached ${new Date(n.lastSeen).toLocaleString()}` : ", not reached yet"}`}
+        </div>
+      </div>
+      {how && <span className="shrink-0 text-[13px] text-muted">{how}</span>}
+      <ChevronRight className="size-4 shrink-0 text-faint" />
+    </div>
+  );
+}
+
+/** The top of a mailbox page: a way back, an icon, the title and one sentence. */
+function MailboxPageHeader({
+  icon,
+  title,
+  description,
+  onBack,
+  trail,
+  action,
+}: {
+  icon: ReactNode;
+  title: ReactNode;
+  description?: ReactNode;
+  onBack: () => void;
+  trail: string;
+  action?: ReactNode;
+}) {
+  return (
+    <>
+      <button type="button" onClick={onBack} className="mb-3 flex items-center gap-1 text-[12.5px] text-faint hover:text-fg">
+        Mailbox <ChevronRight className="size-3" /> <span className="text-muted">{trail}</span>
+      </button>
+      <header className="mb-7 flex items-start gap-4">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">{icon}</span>
+        <div className="min-w-0 flex-1">
+          {title}
+          {description && <div className="mt-1.5 max-w-[56ch] leading-relaxed text-muted">{description}</div>}
+          <DocsLink path={SETTINGS_DOCS.node!} className="mt-2" />
+        </div>
+        {action}
+      </header>
+    </>
+  );
+}
+
+const pageTitle = "font-display text-[22px] leading-tight font-semibold tracking-tight";
+const labelClass = "text-[12px] font-medium uppercase tracking-wide text-muted";
+
+/** Settings › Mailbox › Hold messages for my friends. */
+function MailboxFriendsSection() {
+  const [s] = useSetting();
+  const nodes = useMailboxes().data ?? [];
+  const navigate = useNavigate();
+  if (!s) return null;
+  return (
+    <section id="node/friends">
+      <MailboxPageHeader
+        icon={<Users className="size-5" />}
+        title={<h3 className={pageTitle}>Hold messages for my friends</h3>}
+        description="Let friends leave messages on your mailboxes while their devices are off. You choose who, and how much."
+        trail="Hold messages for my friends"
+        onBack={() => void navigate({ to: "/settings", hash: "node", replace: true })}
+      />
+      <HoldForFriends hasMailbox={s.builtinMailbox || nodes.length > 0} />
+    </section>
+  );
+}
+
 /**
- * GIFs on one of your mailbox servers: whether it can search them, how to
- * turn that on (in plain steps), and sharing it with the friends it holds
- * mail for.
+ * GIF search on one of your mailbox servers: whether it can search GIFs,
+ * how to turn that on (in plain steps), and sharing it with the friends it
+ * holds mail for.
  */
 function MailboxGifs({ id, features }: { id: string; features: string[] }) {
   const qc = useQueryClient();
@@ -982,7 +1226,7 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <div>
-      <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">GIFs</h4>
+      <h4 className={cn(labelClass, "mb-2 px-1")}>GIF search</h4>
       <div className={card}>
         <Row
           title="GIF search"
@@ -1044,13 +1288,14 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
   );
 }
 
-/** Settings › Mailbox › one mailbox: how it's reached, its health, what it holds. */
+/** Settings › Mailbox › one mailbox: its status, settings, what it holds and which of your devices use it. */
 function MailboxDetailsSection({ id }: { id: string }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const node = (useMailboxes().data ?? []).find((n) => n.id === id);
-  const details = useQuery({ queryKey: ["mailbox-details", id], queryFn: () => api.mailboxDetails(id), refetchInterval: 15_000, enabled: !!node });
+  const details = useMailboxDetails(id, !!node?.online);
   const remove = useRemoveMailbox();
+  const mailbox = useSetMailbox();
   const [forgotten, setForgotten] = useState<string[]>([]);
   const back = () => void navigate({ to: "/settings", hash: "node", replace: true });
 
@@ -1064,44 +1309,60 @@ function MailboxDetailsSection({ id }: { id: string }) {
   const d = details.data;
   const h = d?.holds;
   const canName = node.features.includes("name");
+  const ownServer = !node.builtin && !node.builtinOn;
+  const status = node.builtin
+    ? "The built-in mailbox, running inside selfchat on this computer."
+    : node.builtinOn
+      ? `The built-in mailbox on ${node.builtinOn}. It works while that computer is on.`
+      : "A mailbox server, on all the time.";
   return (
     <section id={`node/${id}`}>
-      <button type="button" onClick={back} className="mb-3 text-[12.5px] text-faint hover:text-fg">
-        Mailbox <span className="text-muted">›</span> <span className="text-muted">{mailboxName(node)}</span>
-      </button>
-      <header className="mb-7 flex items-start gap-4">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">
-          {node.builtin ? <Monitor className="size-5" /> : <Server className="size-5" />}
-        </span>
-        <div className="min-w-0 flex-1">
-          {node.builtin ? (
-            <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">This device</h3>
+      <MailboxPageHeader
+        icon={node.builtin ? <Monitor className="size-5" /> : <Server className="size-5" />}
+        title={
+          node.builtin ? (
+            <h3 className={pageTitle}>This device</h3>
+          ) : isBuiltIn(node) ? (
+            <h3 className={pageTitle}>{mailboxName(node)}</h3>
           ) : (
             <MailboxNameEditor id={id} name={node.name} canName={canName} />
-          )}
-          <p className="mt-1.5 flex items-center gap-2 text-muted">
-            <StatusDot state={node.online ? "ok" : "warning"} />
-            {node.builtin
-              ? "The built-in mailbox, running inside selfchat on this computer."
-              : node.builtinOn
-                ? `The built-in mailbox on ${node.builtinOn}. ${node.online ? "Online" : "Offline: it works while that computer is on"}.`
-                : node.online
-                  ? "Online"
-                  : "Offline"}
-          </p>
-        </div>
-        <Button size="sm" variant="ghost" disabled={details.isFetching} onClick={() => void details.refetch()} aria-label="Check again">
-          <RefreshCw className={cn(details.isFetching && "animate-spin")} />
-        </Button>
-      </header>
+          )
+        }
+        description={
+          <>
+            <span className="flex items-center gap-2">
+              <StatusDot state={node.online ? "ok" : "warning"} />
+              <span className="font-medium text-fg">{node.online ? "Online" : "Offline"}</span>
+              {d?.connection && <span>· {d.connection.direct ? "Direct" : "Through a relay"}</span>}
+            </span>
+            <span className="mt-1 block">{status}</span>
+          </>
+        }
+        trail={mailboxName(node)}
+        onBack={back}
+        action={
+          node.online && (
+            <Button size="icon-sm" variant="ghost" disabled={details.isFetching} onClick={() => void details.refetch()} aria-label="Check again" data-tooltip="Check again">
+              <RefreshCw className={cn(details.isFetching && "animate-spin")} />
+            </Button>
+          )
+        }
+      />
 
       <div className="flex flex-col gap-6">
-        {d?.error && (
+        {!node.online && (
+          <div className="rounded-2xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13px]">
+            {node.builtinOn
+              ? `It's offline because ${node.builtinOn} is off or can't be reached. It works again when that computer is on.`
+              : "It's offline. Check that the server is on and connected to the internet. Your devices keep trying."}
+          </div>
+        )}
+        {d?.error && node.online && (
           <div className="rounded-2xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13px]">Couldn't reach it just now: {d.error}</div>
         )}
 
         <div>
-          <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Connection</h4>
+          <h4 className={cn(labelClass, "mb-2 px-1")}>Status</h4>
           <div className={card}>
             <Row
               title={d?.connection ? (d.connection.direct ? "Direct" : "Through a relay") : "Not connected right now"}
@@ -1115,23 +1376,38 @@ function MailboxDetailsSection({ id }: { id: string }) {
             >
               {d?.connection?.rttMs != null && <span className="text-[13px] text-muted tabular-nums">{d.connection.rttMs} ms</span>}
             </Row>
-          </div>
-        </div>
-
-        {!node.builtin && !node.builtinOn && <MailboxGifs id={id} features={node.features} />}
-
-        <div>
-          <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Health</h4>
-          <div className={card}>
             <Row title="Last reached" detail={node.lastSeen ? new Date(node.lastSeen).toLocaleString() : "Never"} />
-            <Row title="Running since" detail={d?.startedAt ? new Date(d.startedAt).toLocaleString() : d ? "Its version doesn't say" : "…"} />
-            <Row title="Version" detail={d?.version ? `selfchat-server ${d.version}` : "…"} />
+            {node.online && (
+              <>
+                <Row title="Running since" detail={d?.startedAt ? new Date(d.startedAt).toLocaleString() : d ? "Its version doesn't say" : "…"} />
+                <Row title="Version" detail={d?.version ? `selfchat-server ${d.version}` : "…"} />
+              </>
+            )}
           </div>
         </div>
+
+        {node.builtin && (
+          <div>
+            <h4 className={cn(labelClass, "mb-2 px-1")}>Settings</h4>
+            <div className={card}>
+              <Row title="Built-in mailbox" detail="Hold messages on this computer while it's on. It can't read them.">
+                <Switch
+                  label="Built-in mailbox"
+                  checked
+                  disabled={mailbox.isPending}
+                  onCheckedChange={(v) => !v && mailbox.mutate(false, { onSuccess: back })}
+                />
+              </Row>
+            </div>
+            {mailbox.error && <p className="mt-2 px-1 text-[12.5px] text-danger">{errorMessage(mailbox.error)}</p>}
+          </div>
+        )}
+
+        {ownServer && <MailboxGifs id={id} features={node.features} />}
 
         {h && (
           <div>
-            <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">What it holds</h4>
+            <h4 className={cn(labelClass, "mb-2 px-1")}>What it holds</h4>
             <div className={card}>
               <Row title="Messages waiting" detail={`${h.mailWaiting} ${h.mailWaiting === 1 ? "message" : "messages"}`}>
                 <span className="text-[13px] text-muted">{formatSize(h.mailBytes)}</span>
@@ -1151,7 +1427,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
 
         {h && h.devices.length > 0 && (
           <div>
-            <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Your devices on it</h4>
+            <h4 className={cn(labelClass, "mb-2 px-1")}>Your devices on it</h4>
             <div className={card}>
               {h.devices.map((dev) => (
                 <Row
@@ -1196,7 +1472,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
           </div>
         )}
 
-        {!node.builtin && !node.builtinOn && (
+        {ownServer && (
           <div className={card}>
             <Row title="Remove this mailbox" detail="All your devices stop using it. What it holds stays on the server.">
               <Button
@@ -1221,21 +1497,30 @@ function MailboxDetailsSection({ id }: { id: string }) {
 }
 
 /** A mailbox's name, with a pencil to change it. Every device of yours sees it. */
-function MailboxNameEditor({ id, name, canName }: { id: string; name: string | null; canName: boolean }) {
-  const qc = useQueryClient();
-  const rename = useMutation({
-    mutationFn: (next: string) => api.renameMailbox(id, next || null),
-    onSuccess: (mailboxes) => qc.setQueryData(["mailboxes"], mailboxes),
-  });
+function MailboxNameEditor({
+  id,
+  name,
+  canName,
+  compact,
+  placeholder = "Unnamed mailbox",
+}: {
+  id: string;
+  name: string | null;
+  canName: boolean;
+  compact?: boolean;
+  placeholder?: string;
+}) {
+  const rename = useRenameMailbox(id);
   return (
     <InlineEdit
       value={name ?? ""}
       label="mailbox name"
-      placeholder="Unnamed mailbox"
+      placeholder={placeholder}
       allowEmpty
       disabled={!canName}
       disabledHint="Update selfchat-server to name it"
-      className="text-[22px] leading-tight"
+      className={compact ? undefined : "text-[22px] leading-tight"}
+      compact={compact}
       error={rename.error ? errorMessage(rename.error) : undefined}
       onSave={(next) => rename.mutateAsync(next)}
     />
@@ -1472,68 +1757,195 @@ function TurnOffLock({ open, onClose, onDone }: { open: boolean; onClose: () => 
   );
 }
 
-function PrivacySection() {
+function PrivacySection({ sub }: { sub?: string }) {
   const [s, set] = useSetting();
+  const navigate = useNavigate();
   if (!s) return null;
-  const privacy = (patch: Partial<Settings["privacy"]>) => set({ privacy: { ...s.privacy, ...patch } });
+  const p = s.privacy;
+  const privacy = (patch: Partial<Settings["privacy"]>) => set({ privacy: { ...p, ...patch } });
+  const requests = p.requests ?? { link: true, friendsOfFriends: true, groups: true };
+  const messages = p.messages ?? (p.messagesFromAnyone ? "anyone" : "request");
+  const profile = p.profileTo ?? (p.profileToGroups ? "groups" : "friends");
+  const crumb = { label: "Privacy", to: "privacy" };
+  const page = PRIVACY_PAGES.find((x) => x.id === sub);
+  const media = [
+    { value: "show", label: "Show" },
+    { value: "blur", label: "Blur until clicked" },
+    { value: "dontDownload", label: "Don't download" },
+  ] as const;
+
+  if (page?.id === "requests") {
+    const off = !requests.link && !requests.friendsOfFriends && !requests.groups;
+    const setReq = (patch: Partial<typeof requests>) => privacy({ requests: { ...requests, ...patch } });
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose who can send you a friend request. Any one that's on lets them.">
+        <div className={card}>
+          <Row title="Anyone with your link or code">
+            <Switch label="Anyone with your link or code" checked={requests.link} onCheckedChange={(v) => setReq({ link: v })} />
+          </Row>
+          <Row title="Friends of friends" detail="Someone who shares a friend with you. Their request says who you both know.">
+            <Switch label="Friends of friends" checked={requests.friendsOfFriends} onCheckedChange={(v) => setReq({ friendsOfFriends: v })} />
+          </Row>
+          <Row title="People in your groups">
+            <Switch label="People in your groups" checked={requests.groups} onCheckedChange={(v) => setReq({ groups: v })} />
+          </Row>
+        </div>
+        <AnimatePresence initial={false}>
+          {off && (
+            <motion.p {...collapse} className="overflow-hidden text-[13px] text-muted">
+              With all three off, your link and code stop working for new people. You can still add others yourself.
+            </motion.p>
+          )}
+        </AnimatePresence>
+        <div className={card}>
+          <Row title="Request previews" detail="Show the note a request comes with. Off, you see only the name until you open it.">
+            <Switch label="Request previews" checked={p.requestPreviews} onCheckedChange={(v) => privacy({ requestPreviews: v })} />
+          </Row>
+          <Row title="Group invites from anyone" detail="People who aren't your friends can invite you to groups. You still choose to join.">
+            <Switch label="Group invites from anyone" checked={p.invitesFromAnyone} onCheckedChange={(v) => privacy({ invitesFromAnyone: v })} />
+          </Row>
+          <Row
+            title="Slow down bots"
+            detail="Friend requests must come from an up-to-date selfchat, which costs a bot real work. Turn on once your friends have updated."
+          >
+            <Switch label="Slow down bots" checked={p.requireFirstContactWork} onCheckedChange={(v) => privacy({ requireFirstContactWork: v })} />
+          </Row>
+        </div>
+      </Section>
+    );
+  }
+
+  if (page?.id === "messages") {
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose what happens when someone who isn't your friend writes to you.">
+        <div className={card}>
+          <Row
+            title="Messages from people who aren't your friends"
+            detail={
+              messages === "anyone"
+                ? "People from a shared group can write to you straight away."
+                : messages === "request"
+                  ? "Their messages wait quietly in Requests until you accept."
+                  : "Their messages don't reach you. A request shows only their name."
+            }
+          >
+            <Select
+              label="Messages from people who aren't your friends"
+              value={messages}
+              onChange={(v) => privacy({ messages: v })}
+              options={[
+                { value: "anyone", label: "On" },
+                { value: "request", label: "As a request" },
+                { value: "off", label: "Off" },
+              ]}
+            />
+          </Row>
+        </div>
+      </Section>
+    );
+  }
+
+  if (page?.id === "profile") {
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Who sees your picture, About me and status. Everyone else sees your name and colour.">
+        <div className={card}>
+          <Row title="Your profile" detail="Small groups have up to 200 people.">
+            <Select
+              label="Who sees your profile"
+              value={profile}
+              onChange={(v) => privacy({ profileTo: v })}
+              options={[
+                { value: "groups", label: "Friends and your groups" },
+                { value: "smallGroups", label: "Friends and small groups" },
+                { value: "friends", label: "Friends only" },
+              ]}
+            />
+          </Row>
+        </div>
+      </Section>
+    );
+  }
+
+  if (page?.id === "pictures") {
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose how pictures and files show, by who sent them.">
+        <div className={card}>
+          <Row title="From friends">
+            <Select label="Pictures and files from friends" value={p.mediaFromFriends} onChange={(v) => privacy({ mediaFromFriends: v })} options={media} />
+          </Row>
+          <Row title="From people who aren't your friends" detail="In groups and requests.">
+            <Select
+              label="Pictures and files from people who aren't your friends"
+              value={p.mediaFromOthers}
+              onChange={(v) => privacy({ mediaFromOthers: v })}
+              options={media}
+            />
+          </Row>
+          <Row title="Profile pictures from anyone" detail="Show the pictures of people who aren't your friends. Off, you see their initials.">
+            <Switch label="Profile pictures from anyone" checked={p.picturesFromAnyone} onCheckedChange={(v) => privacy({ picturesFromAnyone: v })} />
+          </Row>
+        </div>
+        <p className="text-[13px] text-muted">
+          Nothing gets scanned: your chats are end-to-end encrypted, so this is about who sent something, not what it shows.
+        </p>
+      </Section>
+    );
+  }
+
+  if (page?.id === "online") {
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose who sees when you're online and when you're typing.">
+        <div className={card}>
+          <Row
+            title="Show when I'm online"
+            detail={p.onlineTo === "nobody" ? "You show as offline to everyone, and Away doesn't apply." : undefined}
+          >
+            <Select
+              label="Show when I'm online"
+              value={p.onlineTo}
+              onChange={(v) => privacy({ onlineTo: v })}
+              options={[
+                { value: "everyone", label: "Everyone" },
+                { value: "friends", label: "Friends only" },
+                { value: "nobody", label: "Nobody" },
+              ]}
+            />
+          </Row>
+          <Row title="Show when I'm typing" detail="Off, you don't see when others are typing either.">
+            <Switch label="Show when I'm typing" checked={p.showTyping} onCheckedChange={(v) => privacy({ showTyping: v })} />
+          </Row>
+        </div>
+      </Section>
+    );
+  }
+
+  // The overview: each page and what it's set to.
+  const summary: Record<string, string> = {
+    requests: [requests.link && "anyone with your link", requests.friendsOfFriends && "friends of friends", requests.groups && "your groups"]
+      .filter(Boolean)
+      .join(", ") || "Nobody",
+    messages: messages === "anyone" ? "People from your groups can write" : messages === "request" ? "As a request" : "Off",
+    profile: profile === "groups" ? "Friends and your groups" : profile === "smallGroups" ? "Friends and small groups" : "Friends only",
+    pictures: `From others: ${media.find((m) => m.value === p.mediaFromOthers)?.label.toLowerCase()}`,
+    online: `Online: ${p.onlineTo === "everyone" ? "everyone" : p.onlineTo === "friends" ? "friends only" : "nobody"} · Typing: ${p.showTyping ? "shown" : "hidden"}`,
+  };
   return (
-    <Section id="privacy" title="Privacy" description="Choose who can reach you if they aren't your friend. Applies on all your devices.">
+    <Section id="privacy" title="Privacy" description="Choose who can reach you and what they see. Applies on all your devices.">
       <div className={card}>
-        <Row title="Friend requests" detail="Who can add you with your link or code, or from a group.">
-          <Select
-            label="Who can send you friend requests"
-            value={s.privacy.friendRequests}
-            onChange={(v) => privacy({ friendRequests: v })}
-            options={[
-              { value: "everyone", label: "Everyone" },
-              { value: "groupMembers", label: "People in your groups" },
-              { value: "nobody", label: "Nobody" },
-            ]}
-          />
-        </Row>
-        <Row title="Messages from anyone" detail="People who aren't your friends can write to you without sending a request first.">
-          <Switch
-            label="Messages from anyone"
-            checked={s.privacy.messagesFromAnyone}
-            onCheckedChange={(v) => privacy({ messagesFromAnyone: v })}
-          />
-        </Row>
-        <Row title="Group invites from anyone" detail="People who aren't your friends can invite you to groups. You still choose to join.">
-          <Switch
-            label="Group invites from anyone"
-            checked={s.privacy.invitesFromAnyone}
-            onCheckedChange={(v) => privacy({ invitesFromAnyone: v })}
-          />
-        </Row>
-      </div>
-      <div className={card}>
-        <Row title="Your profile" detail="Who sees your picture, About me and status. Everyone else sees your name.">
-          <Select
-            label="Who sees your profile"
-            value={s.privacy.profileToGroups ? "groups" : "friends"}
-            onChange={(v) => privacy({ profileToGroups: v === "groups" })}
-            options={[
-              { value: "groups", label: "Friends and your groups" },
-              { value: "friends", label: "Friends only" },
-            ]}
-          />
-        </Row>
-        <Row title="Pictures from anyone" detail="Show the pictures of people who aren't your friends. Off, you see their initials.">
-          <Switch label="Pictures from anyone" checked={s.privacy.picturesFromAnyone} onCheckedChange={(v) => privacy({ picturesFromAnyone: v })} />
-        </Row>
-        <Row
-          title="Slow down bots"
-          detail="Friend requests must come from an up-to-date selfchat, which costs a bot real work. Turn on once your friends have updated."
-        >
-          <Switch
-            label="Slow down bots"
-            checked={s.privacy.requireFirstContactWork}
-            onCheckedChange={(v) => privacy({ requireFirstContactWork: v })}
-          />
-        </Row>
-        <Row title="Request previews" detail="Show the first message of a friend request in the list. Off, only their name.">
-          <Switch label="Request previews" checked={s.privacy.requestPreviews} onCheckedChange={(v) => privacy({ requestPreviews: v })} />
-        </Row>
+        {PRIVACY_PAGES.map((x) => (
+          <button
+            key={x.id}
+            type="button"
+            onClick={() => void navigate({ to: "/settings", hash: `privacy/${x.id}`, replace: true })}
+            className="flex w-full items-center gap-4 border-b border-line py-3.5 text-left last:border-b-0 hover:text-fg"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{x.label}</span>
+              <span className="mt-0.5 block text-[13px] text-faint first-letter:uppercase">{summary[x.id]}</span>
+            </span>
+            <ChevronRight className="size-4 text-faint" />
+          </button>
+        ))}
       </div>
     </Section>
   );
@@ -1591,65 +2003,32 @@ function BlockedSection() {
 
 function BackupsSection() {
   const [note, setNote] = useState<string | null>(null);
-  const [s, set] = useSetting();
-  const nodes = useMailboxes().data ?? [];
-  const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
-  const [asked, setAsked] = useState(false);
   return (
     <Section
       id="backups"
       title="Backups"
       description="A copy of your chats and friends, locked with your recovery words."
     >
-      <div className={card}>
-        <Row
-          title="Back up to your mailbox every day"
-          detail={
-            nodes.length === 0
-              ? "You need a mailbox first (see Mailbox). With one, a new device can get everything back with just your recovery words."
-              : last.data
-                ? `Last backup ${new Date(last.data).toLocaleString()}.`
-                : "Not backed up yet."
-          }
-        >
-          {nodes.length > 0 && (
+      <BackupStorageList />
+      <div>
+        <h4 className={cn(labelClass, "mb-2 px-1")}>Backup file</h4>
+        <div className={card}>
+          <Row title="A copy you keep yourself" detail={note ?? "Save it wherever you like. Only your recovery words open it."}>
             <Button
               size="sm"
-              variant="ghost"
-              disabled={asked}
               onClick={async () => {
-                setAsked(true);
-                await api.backUpNow();
-                setTimeout(() => setAsked(false), 5000);
+                setNote(null);
+                try {
+                  if (await api.exportBackupAs()) setNote("Backup saved.");
+                } catch (e) {
+                  setNote(errorMessage(e));
+                }
               }}
             >
-              {asked ? "Backing up…" : "Back up now"}
+              <Download /> Save a backup file
             </Button>
-          )}
-          {s && (
-            <Switch
-              label="Back up to your mailbox every day"
-              checked={s.autoBackup}
-              disabled={nodes.length === 0}
-              onCheckedChange={(v) => set({ autoBackup: v })}
-            />
-          )}
-        </Row>
-      </div>
-      <div className="flex items-center gap-3">
-        <Button
-          onClick={async () => {
-            setNote(null);
-            try {
-              if (await api.exportBackupAs()) setNote("Backup saved.");
-            } catch (e) {
-              setNote(errorMessage(e));
-            }
-          }}
-        >
-          <Download /> Save a backup file
-        </Button>
-        {note && <span className="text-[13px] text-muted">{note}</span>}
+          </Row>
+        </div>
       </div>
     </Section>
   );
@@ -1826,6 +2205,7 @@ function OwnSoundRow({ volume }: { volume: number }) {
 
 function SoundsSection() {
   const [s, set] = useSetting();
+  const navigate = useNavigate();
   if (!s) return null;
   return (
     <Section id="sounds" title="Sounds" description="Choose which sounds play. Do not disturb turns them all off.">
@@ -1883,7 +2263,7 @@ function SoundsSection() {
         <SoundRow s={s} set={set} names={["noAnswer", "declined"]} title="No answer or declined" />
         <SoundRow s={s} set={set} names={["dropped", "reconnected"]} title="Connection lost and back" />
         <SoundRow s={s} set={set} names={["missedCall"]} title="Missed call" />
-        <SoundRow s={s} set={set} names={["youJoin", "youLeave"]} title="You join or leave" detail="In group calls and voice rooms." />
+        <SoundRow s={s} set={set} names={["youJoin", "youLeave"]} title="You join or leave" detail="In group calls and voice channels." />
         <SoundRow s={s} set={set} names={["join", "leave"]} title="Others join or leave" />
         <SoundRow s={s} set={set} names={["mute", "unmute"]} title="Mute and unmute" />
         <SoundRow s={s} set={set} names={["deafen", "undeafen"]} title="Sound off and on" />
@@ -1891,7 +2271,13 @@ function SoundsSection() {
       </div>
 
       <h4 className={groupLabel}>Microphone and speaker</h4>
-      <CallSoundRows />
+      <div className={card}>
+        <Row title="Microphone and speaker" detail="Pick them, and test your microphone, under Voice and video.">
+          <Button size="sm" onClick={() => void navigate({ to: "/settings", hash: "voice", replace: true })}>
+            Open
+          </Button>
+        </Row>
+      </div>
     </Section>
   );
 }
@@ -1934,6 +2320,197 @@ function CallSoundRows() {
         <CallVolume bare label="Speaker volume" value={d.speakerVolume} onChange={(v) => setVolume("speaker", v)} className="w-44" />
       </Row>
     </div>
+  );
+}
+
+/** Settings › Voice and video: your devices, a microphone test, how you talk, processing and shortcuts. */
+function VoiceSection() {
+  const { settings: v, change, error } = useVoiceSettings();
+  return (
+    <Section id="voice" title="Voice and video" description="Choose your microphone and speaker, how you talk on calls, and call shortcuts.">
+      <h4 className={groupLabel}>Microphone and speaker</h4>
+      <CallSoundRows />
+      {v && <ProcessedHint voice={v} change={change} />}
+      {v && <TalkRows voice={v} change={change} />}
+      {v && <ProcessingRows voice={v} change={change} />}
+      {error && <p className="px-1 text-[13px] text-danger">{errorMessage(error)}</p>}
+
+      <GroupHeading title="Shortcuts" note="They work during a call, while selfchat is the window you're using." />
+      <div className={card}>
+        <Row title="Mute microphone" detail="Turns your microphone off, and on again.">
+          <ShortcutRecorder name="microphone" label="Mute microphone" />
+        </Row>
+        <Row title="Turn off sound" detail="Silences the call and your microphone, and turns them on again.">
+          <ShortcutRecorder name="sound" label="Turn off sound" />
+        </Row>
+        <Row title="Push to talk" detail="Hold it to talk, when your voice is sent by push to talk.">
+          <ShortcutRecorder name="talk" label="Push to talk" hold />
+        </Row>
+      </div>
+    </Section>
+  );
+}
+
+/** A label over a group of cards, with a note under it. */
+function GroupHeading({ title, note }: { title: string; note: string }) {
+  return (
+    <div>
+      <h4 className={groupLabel}>{title}</h4>
+      <p className="px-1 text-[13px] text-faint">{note}</p>
+    </div>
+  );
+}
+
+type ChangeVoice = (patch: Partial<VoiceSettings>) => void;
+
+/** The hint for a microphone that's another app's processed output. */
+function ProcessedHint({ voice, change }: { voice: VoiceSettings; change: ChangeVoice }) {
+  const d = useCallAudio().devices.data;
+  const show = !!d && processingOn(voice) && looksProcessed(micInUse(d));
+  return (
+    <AnimatePresence initial={false}>
+      {show && (
+        <motion.div key="hint" {...collapse} className="overflow-hidden">
+          <div role="status" className="flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
+            <p className="min-w-0 flex-1 basis-64 text-[13px] text-muted">
+              {micInUse(d)} looks like another app's output. You may want selfchat's processing off, so your sound isn't processed twice.
+            </p>
+            <Button size="sm" onClick={() => change({ processing: processingOff(voice) })}>
+              Turn off processing
+            </Button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** The microphone test, and when your voice is sent. */
+function TalkRows({ voice, change }: { voice: VoiceSettings; change: ChangeVoice }) {
+  const test = useMicTest();
+  const call = useCall().data ?? null;
+  // In a call, its own level; otherwise the test's.
+  const callLevels = useCallLevels(call?.state === "active");
+  const levels = test.inCall ? callLevels : test.levels;
+  const activity = voice.inputMode === "voiceActivity";
+  const threshold = voice.automaticSensitivity ? (levels?.thresholdDb ?? null) : voice.sensitivityDb;
+  return (
+    <>
+      <h4 className={groupLabel}>Microphone test</h4>
+      <div className={card}>
+        <Row
+          title="Test your microphone"
+          detail={
+            test.error ? (
+              <span className="text-danger">{test.error}</span>
+            ) : test.inCall ? (
+              "You're in a call: the meter shows what the call hears."
+            ) : (
+              "Say something and watch the meter."
+            )
+          }
+        >
+          <Button size="sm" disabled={test.inCall} onClick={() => (test.running ? test.stop() : void test.start())}>
+            {test.running ? "Stop test" : "Start test"}
+          </Button>
+        </Row>
+        <div className="border-b border-line py-3.5 last:border-b-0">
+          <LevelMeter db={levels?.microphoneDb ?? null} thresholdDb={activity && levels ? threshold : null} />
+        </div>
+        <Row title="Hear yourself" detail="Plays your microphone back while testing. Use headphones, or you may hear an echo.">
+          <Switch label="Hear yourself" checked={test.hear} disabled={test.inCall} onCheckedChange={test.setHear} />
+        </Row>
+      </div>
+
+      <h4 className={groupLabel}>How you talk</h4>
+      <div className={card}>
+        <Row
+          title="Send your voice"
+          detail={activity ? "While you're talking." : "While you hold your push to talk key, set under Shortcuts below."}
+        >
+          <Select label="Send your voice" value={voice.inputMode} onChange={(inputMode) => change({ inputMode })} options={INPUT_MODES} />
+        </Row>
+        <AnimatePresence initial={false}>
+          {activity && (
+            <motion.div key="sensitivity" {...collapse} className="overflow-hidden border-t border-line">
+              <Row title="Automatic sensitivity" detail="selfchat works out how loud you need to be from the noise around you.">
+                <Switch
+                  label="Automatic sensitivity"
+                  checked={voice.automaticSensitivity}
+                  // Taking over starts where the automatic one was.
+                  onCheckedChange={(automaticSensitivity) =>
+                    change({
+                      automaticSensitivity,
+                      ...(!automaticSensitivity && levels ? { sensitivityDb: Math.round(Math.max(METER_FLOOR_DB, levels.thresholdDb)) } : {}),
+                    })
+                  }
+                />
+              </Row>
+              <AnimatePresence initial={false}>
+                {!voice.automaticSensitivity && (
+                  <motion.div key="manual" {...collapse} className="overflow-hidden border-t border-line">
+                    <Row title="Sensitivity" detail="Anything quieter than this isn't sent. The marker on the meter above shows it.">
+                      <label className="flex w-44 items-center gap-2">
+                        <span className="sr-only">Sensitivity</span>
+                        <input
+                          type="range"
+                          min={METER_FLOOR_DB}
+                          max={-10}
+                          step={1}
+                          value={voice.sensitivityDb}
+                          aria-valuetext={`${voice.sensitivityDb} dB`}
+                          onChange={(e) => change({ sensitivityDb: Number(e.target.value) })}
+                          className="min-w-0 flex-1 accent-[var(--color-volt)]"
+                        />
+                        <span className="w-12 text-right text-[12px] text-muted tabular-nums">{voice.sensitivityDb} dB</span>
+                      </label>
+                    </Row>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </>
+  );
+}
+
+const NOISE_STRENGTHS: { value: NoiseStrength; label: string }[] = [
+  { value: "low", label: "Low" },
+  { value: "moderate", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "veryHigh", label: "Highest" },
+];
+
+/** What selfchat does to your microphone's sound, each its own switch. */
+function ProcessingRows({ voice, change }: { voice: VoiceSettings; change: ChangeVoice }) {
+  const p = voice.processing;
+  const set = (patch: Partial<VoiceSettings["processing"]>) => change({ processing: { ...p, ...patch } });
+  return (
+    <>
+      <GroupHeading title="Sound processing" note="With all three off, your voice is sent as your microphone gives it." />
+      <div className={card}>
+        <Row title="Noise suppression" detail="Takes background noise, like a fan, out of your voice.">
+          <Switch label="Noise suppression" checked={p.noiseSuppression} onCheckedChange={(noiseSuppression) => set({ noiseSuppression })} />
+        </Row>
+        <AnimatePresence initial={false}>
+          {p.noiseSuppression && (
+            <motion.div key="strength" {...collapse} className="overflow-hidden border-b border-line">
+              <Row title="Noise suppression strength" detail="Higher takes out more, and can make your voice sound thinner.">
+                <Select label="Noise suppression strength" value={p.noiseStrength} onChange={(noiseStrength) => set({ noiseStrength })} options={NOISE_STRENGTHS} />
+              </Row>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <Row title="Echo cancellation" detail="Stops others hearing themselves back through your speakers.">
+          <Switch label="Echo cancellation" checked={p.echoCancellation} onCheckedChange={(echoCancellation) => set({ echoCancellation })} />
+        </Row>
+        <Row title="Automatic gain control" detail="Brings a quiet voice up to a normal level.">
+          <Switch label="Automatic gain control" checked={p.automaticGain} onCheckedChange={(automaticGain) => set({ automaticGain })} />
+        </Row>
+      </div>
+    </>
   );
 }
 

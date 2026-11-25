@@ -3,11 +3,11 @@
  * friend, remove them, block or unblock them. Also a right-click menu to
  * offer it from any row.
  */
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, EyeOff, Eye, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "lucide-react";
+import { Ban, ChevronRight, EyeOff, Eye, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown } from "@selfchat/ui";
 import { api, errorMessage, type Contact } from "../core/api";
@@ -18,6 +18,10 @@ export interface MenuItem {
   icon: ReactNode;
   run: () => void;
   danger?: boolean;
+  /** Shown but can't be chosen (Move up on the first channel). */
+  disabled?: boolean;
+  /** Opens a second list beside this one (Move to category), and `run` is not used. */
+  items?: MenuItem[];
 }
 
 /** Friend, unfriend, block and unblock, with the lists kept fresh. */
@@ -107,7 +111,7 @@ export function personItems(
 /** A right-click menu: `open(e, items)` from `onContextMenu`, and render `menu`. */
 export function useContextMenu() {
   const [at, setAt] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  const open = (e: MouseEvent, items: MenuItem[]) => {
+  const open = (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">, items: MenuItem[]) => {
     e.preventDefault();
     if (items.length) setAt({ x: e.clientX, y: e.clientY, items });
   };
@@ -121,21 +125,30 @@ export function useContextMenu() {
 function FloatingMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
+  // What had the keyboard before the menu opened, to hand it back.
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
+  // The keyboard starts on the first choice.
+  useEffect(() => choices(box.current)[0]?.focus({ preventScroll: true }), []);
+  /** Close from inside the menu: focus returns to what opened it. */
+  const dismiss = () => {
+    before?.focus({ preventScroll: true });
+    onClose();
+  };
   useEffect(() => {
     // Keep it on screen.
     const r = box.current?.getBoundingClientRect();
     if (r) setPos({ left: Math.min(x, window.innerWidth - r.width - 8), top: Math.min(y, window.innerHeight - r.height - 8) });
-    const close = (e: Event) => !box.current?.contains(e.target as Node) && onClose();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("pointerdown", close);
+    const outside = (e: Event) => !box.current?.contains(e.target as Node) && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
+    document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", key);
     window.addEventListener("blur", onClose);
-    window.addEventListener("wheel", onClose, { passive: true });
+    window.addEventListener("wheel", outside, { passive: true });
     return () => {
-      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", key);
       window.removeEventListener("blur", onClose);
-      window.removeEventListener("wheel", onClose);
+      window.removeEventListener("wheel", outside);
     };
   }, [x, y, onClose]);
   return (
@@ -146,24 +159,117 @@ function FloatingMenu({ x, y, items, onClose }: { x: number; y: number; items: M
       style={{ ...pos, transformOrigin: "top left" }}
       className="fixed z-50 w-48 rounded-xl border border-line bg-surface p-1 shadow-pane"
       onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        if (e.key === "Tab") return dismiss();
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        const list = choices((e.target as HTMLElement).closest('[role="menu"]'));
+        const at = list.indexOf(e.target as HTMLElement);
+        list[(at + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length]?.focus();
+      }}
     >
-      {items.map((it) => (
-        <button
-          key={it.label}
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onClose();
-            it.run();
-          }}
-          className={cn(
-            "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover [&_svg]:size-4",
-            it.danger ? "text-danger [&_svg]:text-danger" : "[&_svg]:text-faint",
-          )}
-        >
-          {it.icon} {it.label}
-        </button>
-      ))}
+      <MenuItems items={items} onClose={dismiss} flip={pos.left + 2 * 192 + 16 > window.innerWidth} />
     </motion.div>
+  );
+}
+
+/** The choices of one menu (not of a list opened beside it) that can be picked. */
+function choices(menu: Element | null): HTMLElement[] {
+  if (!menu) return [];
+  return [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')].filter((el) => el.closest('[role="menu"]') === menu);
+}
+
+/** The rows of a menu; a row with `items` opens them beside it. */
+function MenuItems({ items, onClose, flip }: { items: MenuItem[]; onClose: () => void; flip: boolean }) {
+  const [openAt, setOpenAt] = useState<number | null>(null);
+  return (
+    <>
+      {items.map((it, i) => {
+        const sub = it.items;
+        const open = !!sub && openAt === i;
+        return (
+          <div key={`${i} ${it.label}`} className="relative" onMouseEnter={() => setOpenAt(sub ? i : null)}>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={it.disabled}
+              aria-haspopup={sub ? "menu" : undefined}
+              aria-expanded={sub ? open : undefined}
+              onClick={(e) => {
+                if (sub) {
+                  setOpenAt(i);
+                  // Opened with the keyboard: go into it.
+                  if (e.detail === 0) enter(e.currentTarget);
+                  return;
+                }
+                onClose();
+                it.run();
+              }}
+              onKeyDown={(e) => {
+                if (!sub || e.key !== "ArrowRight") return;
+                setOpenAt(i);
+                enter(e.currentTarget);
+              }}
+              className={cn(
+                "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover focus-visible:bg-hover disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4",
+                open && "bg-hover",
+                it.danger ? "text-danger [&_svg]:text-danger" : "[&_svg]:text-faint",
+              )}
+            >
+              {it.icon} <span className="min-w-0 flex-1 truncate">{it.label}</span>
+              {sub && <ChevronRight />}
+            </button>
+            <AnimatePresence>
+              {open && (
+                <SideMenu label={it.label} flip={flip} onBack={() => setOpenAt(null)}>
+                  <MenuItems items={sub} onClose={onClose} flip={flip} />
+                </SideMenu>
+              )}
+            </AnimatePresence>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** Focus the first choice of the list beside `row`, once it's there. */
+function enter(row: HTMLElement) {
+  requestAnimationFrame(() => choices(row.parentElement?.querySelector('[role="menu"]') ?? null)[0]?.focus({ preventScroll: true }));
+}
+
+/** A list opened beside a menu row, nudged to stay inside the window. */
+function SideMenu({ label, flip, onBack, children }: { label: string; flip: boolean; onBack: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [nudge, setNudge] = useState({ x: 0, y: 0 });
+  useLayoutEffect(() => {
+    const el = box.current;
+    const row = el?.parentElement?.getBoundingClientRect();
+    if (!el || !row) return;
+    // Measured from the row and the list's own size, which its opening animation doesn't change.
+    const left = flip ? row.left - 4 - el.offsetWidth : row.right + 4;
+    setNudge({
+      x: Math.max(8, Math.min(left, window.innerWidth - el.offsetWidth - 8)) - left,
+      y: Math.min(0, window.innerHeight - 8 - row.top - el.offsetHeight),
+    });
+  }, [flip]);
+  return (
+    <div className={cn("absolute z-10", flip ? "right-full mr-1" : "left-full ml-1")} style={{ top: nudge.y, translate: `${nudge.x}px 0` }} ref={box}>
+      <motion.div
+        {...popDown}
+        role="menu"
+        aria-label={label}
+        style={{ transformOrigin: flip ? "top right" : "top left" }}
+        className="max-h-72 w-48 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft") return;
+          e.stopPropagation();
+          box.current?.parentElement?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+          onBack();
+        }}
+      >
+        {children}
+      </motion.div>
+    </div>
   );
 }

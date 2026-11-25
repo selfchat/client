@@ -7,7 +7,7 @@ use std::time::Duration;
 use iroh::address_lookup::MemoryLookup;
 use selfchat_core::net::{DeviceCodeBoard, DeviceCodeListener, DeviceCodeState, Net, NetConfig};
 use selfchat_core::secrets::MemorySecrets;
-use selfchat_core::Core;
+use selfchat_core::{Core, MediaRule, MessagesFrom, OnlineTo, ProfileTo};
 
 struct Device {
     core: Arc<Core>,
@@ -127,6 +127,30 @@ async fn link_a_device_and_stay_in_sync() {
     // Renamed on the phone: renamed on the laptop.
     phone.core.update_profile("Alice G", "#42d6f5").unwrap();
     eventually("the laptop follows", || laptop.core.state().unwrap().profile.unwrap().name == "Alice G").await;
+
+    // Privacy settings follow you too, from either device.
+    let mut settings = phone.core.state().unwrap().settings;
+    settings.privacy.online_to = OnlineTo::Friends;
+    settings.privacy.show_typing = false;
+    settings.privacy.media_from_others = MediaRule::DontDownload;
+    settings.privacy.profile_to = Some(ProfileTo::Friends);
+    phone.core.update_settings(settings).unwrap();
+    eventually("the laptop gets the new privacy settings", || {
+        let p = laptop.core.state().unwrap().settings.privacy;
+        p.online_to == OnlineTo::Friends
+            && !p.show_typing
+            && p.media_from_others == MediaRule::DontDownload
+            && p.profile_now() == ProfileTo::Friends
+            && !p.profile_to_groups
+    })
+    .await;
+    let mut settings = laptop.core.state().unwrap().settings;
+    settings.privacy.messages = Some(MessagesFrom::Off);
+    laptop.core.update_settings(settings).unwrap();
+    eventually("the phone gets the laptop's change", || {
+        phone.core.state().unwrap().settings.privacy.messages_now() == MessagesFrom::Off
+    })
+    .await;
 }
 
 /// Linking over the internet: the code is found on the Mainline DHT and the

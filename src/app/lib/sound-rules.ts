@@ -25,7 +25,7 @@ export const SOUND_KINDS = {
   dropped: "calls",
   reconnected: "calls",
   missedCall: "calls",
-  // Group calls and voice rooms
+  // Group calls and voice channels
   youJoin: "calls",
   youLeave: "calls",
   join: "calls",
@@ -49,6 +49,9 @@ export const RINGING: readonly SoundName[] = ["ringChime", "ringBells", "ringPul
 
 /** The same sound won't play again within this long. */
 export const MIN_GAP_MS = 1200;
+
+/** Push to talk ticks answer your own key, so each press has its own. */
+const SHORT_GAP_MS: Partial<Record<SoundName, number>> = { pttOn: 60, pttOff: 60 };
 
 export interface SoundSettings {
   status: string;
@@ -91,13 +94,70 @@ export function shouldPlay(name: SoundName, ctx: PlayContext): boolean {
   // A muted chat is quiet, except when you're mentioned.
   if (ctx.muted && SOUND_KINDS[name] === "messages" && !ctx.mention) return false;
   // A burst makes one sound.
-  if (ctx.now - (ctx.lastPlayed?.[name] ?? -Infinity) < MIN_GAP_MS) return false;
+  if (ctx.now - (ctx.lastPlayed?.[name] ?? -Infinity) < (SHORT_GAP_MS[name] ?? MIN_GAP_MS)) return false;
   return true;
 }
 
 /** The sound for a new message: a mention's, or the usual one. */
 export function messageSound(mention: boolean): SoundName {
   return mention ? "mention" : "message";
+}
+
+/** With more people than this in a call, others coming and going are quiet. */
+export const CROWD = 10;
+
+/** A call as it stood, as far as its sounds care. */
+export interface CallMoment {
+  id: string;
+  state: string;
+  outgoing: boolean;
+  microphone: boolean;
+  deafened?: boolean;
+  reconnecting: boolean;
+  /** Everyone else in it. */
+  people: readonly { identity: string }[];
+}
+
+export interface CallSoundContext {
+  /** Why the call that ended did, if it was in a way of its own. */
+  trouble?: CallTrouble;
+  /** A group call or a voice channel: people come and go, you join and leave. */
+  room: (call: CallMoment) => boolean;
+  /** Who's in the call has had a moment to arrive, so changes are news. */
+  settled: boolean;
+}
+
+/**
+ * The sounds for what just changed about the call on this device: `was` is
+ * how it stood, `now` how it stands. Ringing is a loop of its own.
+ */
+export function callSounds(was: CallMoment | null, now: CallMoment | null, ctx: CallSoundContext): SoundName[] {
+  if (was && now && was.id === now.id) {
+    if (was.state !== "active") {
+      if (now.state !== "active") return [];
+      return [ctx.room(now) ? "youJoin" : "callConnected"];
+    }
+    const out: SoundName[] = [];
+    if (was.reconnecting && !now.reconnecting) out.push("reconnected");
+    if (!!was.deafened !== !!now.deafened) out.push(now.deafened ? "deafen" : "undeafen");
+    else if (!now.deafened && was.microphone !== now.microphone) out.push(now.microphone ? "unmute" : "mute");
+    if (ctx.room(now) && ctx.settled && !was.reconnecting && !now.reconnecting && now.people.length + 1 <= CROWD) {
+      const before = new Set(was.people.map((p) => p.identity));
+      const after = new Set(now.people.map((p) => p.identity));
+      if ([...after].some((id) => !before.has(id))) out.push("join");
+      if ([...before].some((id) => !after.has(id))) out.push("leave");
+    }
+    return out;
+  }
+  const out: SoundName[] = [];
+  // A call ended (or another took its place).
+  if (was) {
+    const end = callEndSound(was, ctx.trouble);
+    if (end) out.push(end === "callEnded" && ctx.room(was) ? "youLeave" : end);
+  }
+  // One you're in at once: a voice channel.
+  if (now && now.state === "active" && ctx.room(now)) out.push("youJoin");
+  return out;
 }
 
 /** Why a call ended when it wasn't a plain hang-up or ringing out (the core's `CallTrouble`). */

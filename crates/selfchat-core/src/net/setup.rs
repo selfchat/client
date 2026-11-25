@@ -132,9 +132,7 @@ impl Net {
             match self.node_call(id, &NodeRequest::Status { cert }).await {
                 Ok(NodeResponse::Status { status }) => {
                     details.started_at = status.started_at;
-                    if self.find_mailbox(id)?.features.iter().any(|f| f == "name") {
-                        let _ = self.core.set_mailbox_info(id, status.name.as_deref(), None);
-                    }
+                    let _ = self.core.mailbox_reported_name(id, status.name.as_deref());
                     let mine = self.core.devices().unwrap_or_default();
                     let devices = status
                         .devices

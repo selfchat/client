@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Ban, Copy, CornerUpLeft, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, popDown, reactionPop, spring } from "@selfchat/ui";
@@ -11,6 +11,8 @@ import { useProfileTrigger } from "./profile-card";
 import { EmojiButton } from "./emoji-button";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
+import { usePeopleActions } from "./people";
+import type { Contact } from "../core/api";
 
 export interface Person {
   name: string;
@@ -146,6 +148,9 @@ export function ChatMessage({
   const resend = useResend(m.chatId);
   const mentionsMe = !m.mine && m.mentions.includes(me);
   const profile = useProfileTrigger(m.authorId);
+  const actions = usePeopleActions();
+  // Ignore and Block from a message: the actions only need who it is.
+  const them = { identityId: m.authorId, name: author.name } as Contact;
   const [shown, setShown] = useState(false);
   // Reactions already there when the message showed stay still; new ones pop in.
   const before = useRef(new Map(m.reactions.map((r) => [r.emoji, r.count])));
@@ -394,6 +399,11 @@ export function ChatMessage({
                   m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
                   { label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true },
                   (m.mine || moderator) && { label: "Delete for everyone", icon: <Trash2 />, run: () => remove(true), danger: true },
+                  !m.mine &&
+                    (author.ignored
+                      ? { label: `Stop ignoring ${author.name}`, icon: <Eye />, run: () => void actions.ignore(them, false) }
+                      : { label: `Ignore ${author.name}`, icon: <EyeOff />, run: () => void actions.ignore(them, true) }),
+                  !m.mine && { label: `Block ${author.name}`, icon: <Ban />, run: () => void actions.block(them), danger: true },
                 ]}
               />
             )}

@@ -1,8 +1,9 @@
 # CI on a self-hosted runner
 
-The Linux jobs in `ci.yml` (What changed, Rust tests, UI typecheck and
-build) and `security.yml` (Dependency audit, Secret scan, Code scan) run on
-the machine the `CI_RUNNER` repository variable names:
+While the repository is private, the Linux jobs in `ci.yml` (What
+changed, Rust tests, UI typecheck and build) and `security.yml`
+(Dependency audit, Secret scan, Code scan) run on the machine the
+`CI_RUNNER` repository variable names:
 
 ```sh
 gh variable set CI_RUNNER -R selfchat/client --body '["self-hosted","ARM64"]'
@@ -14,18 +15,21 @@ Delete the variable to move them back to GitHub's runners, with no commit:
 gh variable delete CI_RUNNER -R selfchat/client
 ```
 
-Pull requests from forks always run on GitHub's runners, never on this
-machine.
+**Once the repository is public, these jobs always run on GitHub's
+runners**, whatever `CI_RUNNER` says: they're free for public
+repositories, and pull request code then never runs on our machine. Pull
+requests from forks always run on GitHub's runners too.
 
-These stay on GitHub's runners, so they never share a machine or user
-with pull request code:
+Always on GitHub's runners:
+- the Windows UI tests, nightly or not;
+- everything in selfchat/client-releases. It's public, so a self-hosted
+  runner there would run strangers' pull request code, and GitHub's
+  runners are free for it anyway.
+
+On the machine `RELEASE_RUNNER` names (see Releases below):
 - releases (`release-on-merge.yml`), which hold the deploy key for
   selfchat/client-releases and a token that writes tags and packages;
-- the Windows UI tests, nightly or not;
-- removing stale branches, which can push;
-- everything in selfchat/client-releases. It's public, so a self-hosted runner
-  there would run strangers' pull request code, and GitHub's runners are
-  free for it anyway.
+- removing stale branches, which can push.
 
 ## The machine
 
@@ -68,19 +72,24 @@ Workflows that run pull request code get `permissions: contents: read`. No job w
 `~/.npmrc` or `~/.cargo/config.toml`: on a self-hosted machine those stay
 for the next job, and the next repository's.
 
-Don't attach this runner to a public repository.
+Once the repository is public, this machine runs only releases and
+stale-branch cleanup, never pull request code.
 
 ## Releases
 
 Releases run on GitHub's runners unless the `RELEASE_RUNNER` variable
-names another runner (a JSON label or list, like `CI_RUNNER`):
+names another runner (a JSON label or list, like `CI_RUNNER`). Today it
+names our machine, in both repositories, because GitHub's runners aren't
+paid for while the repositories are private:
 
 ```sh
 gh variable set RELEASE_RUNNER -R selfchat/client --body '["self-hosted","release"]'
 ```
 
-That runner must never run pull request jobs: a separate machine (for
-example a second cloud instance), registered with its own `release`
-label, whose user nothing else uses. Never point `RELEASE_RUNNER` at the
-machine `CI_RUNNER` names: pull request code that runs there could reach
-the release keys.
+While the repositories are private, pull request checks share that
+machine. That's accepted because only collaborators can open pull
+requests. Once a repository is public, its pull request checks move to
+GitHub's runners on their own, so pull request code that could leave
+something behind for a release never runs there. To separate them sooner,
+register a second machine (a second free cloud instance works) with its
+own `release` label and point `RELEASE_RUNNER` at it.

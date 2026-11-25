@@ -1,57 +1,89 @@
-//! Voice calls between two devices: ringing, answering, the audio itself
-//! and hanging up. See `selfchat_proto::call` for the protocol.
+//! Voice calls between devices: ringing, answering, the audio itself and
+//! hanging up. See `selfchat_proto::call` for the protocol.
 //!
-//! - **Ringing.** The caller sends `Ring` to every device of the friend at
-//!   once. Each that answers `Ok` rings until the caller sends `CallEnd`, or
-//!   for a while on its own if that never comes.
+//! - **Ringing.** The caller sends `Ring` to every device of the friend (or,
+//!   in a group, of every member) at once. Each that answers `Ok` rings
+//!   until the caller sends `CallEnd`, or for a while on its own if that
+//!   never comes.
 //! - **Answering.** The device that answers connects to the caller's device
-//!   with the call protocol and says which call. The first one gets it; the
-//!   caller tells the friend's other devices to stop ringing.
-//! - **Audio.** 20 ms Opus packets as datagrams on that connection, which
+//!   with the call protocol and says which call. In a direct call the first
+//!   one gets it. In a group call each person's first device gets it, and
+//!   is told who else is in the call, so it connects to them too.
+//! - **Audio.** 20 ms Opus packets as datagrams on each connection, which
 //!   iroh keeps direct when it can and sends through a relay when it can't.
-//! - **The end.** Either side closes the connection. The caller then leaves
-//!   a record of the call in the chat; nobody answering leaves a missed
-//!   call.
+//!   A call has one connection to every other device in it (one, in a direct
+//!   call). Your voice is encoded once and sent on all of them; each
+//!   incoming voice has its own jitter buffer and decoder, and they're
+//!   mixed into your speaker.
+//! - **The end.** Hanging up closes all of your connections: in a direct
+//!   call that ends it, in a group call it goes on for the others. The last
+//!   one to leave leaves a record of the call in the chat; nobody answering
+//!   leaves a missed call.
+//!
+//! - **Reconnecting.** A connection that drops (not hung up) is dialled again
+//!   for a short while, by the device whose id sorts first; the other waits
+//!   for it. The call shows as reconnecting when nobody is left connected, and
+//!   ends as dropped only if nobody comes back.
 //!
 //! One call at a time: a device in a call answers a ring with "busy".
 
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use iroh::endpoint::{Connection, ConnectionError};
-use iroh::TransportAddr;
-use selfchat_proto::call::{self, Answer, Answered, AudioPacket, FRAME_SAMPLES, HANG_UP, LOST};
+use iroh::endpoint::{Connection, ConnectionError, LocalTransportAddr};
+use iroh::{EndpointAddr, TransportAddr};
+use selfchat_proto::call::{self, Answer, Answered, AudioPacket, CallDevice, StatusPacket, FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL};
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
 use selfchat_proto::identity::DeviceCert;
+use tokio::sync::Notify;
 
-use super::{device_of, endpoint_id, net_err, read_frame, Net, CONNECT_TIMEOUT};
+use super::{device_of, endpoint_id, is_tailscale, net_err, read_frame, Net, CONNECT_TIMEOUT};
 use crate::audio::{
-    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, EchoCanceller, JitterBuffer, JitterMeter, Next, NullAudio,
-    QualityControl, Speaker, Tuning, VoiceDecoder, VoiceEncoder, FRAME_10MS, VOICE_BITRATE,
+    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, JitterBuffer, JitterMeter, MicTest, Next, NullAudio, QualityControl,
+    Speaker, Tuning, VoiceDecoder, VoiceEncoder, VoiceGate, VoiceProcessor, FRAME_10MS, VOICE_BITRATE,
 };
-use crate::{now_ms, CallInfo, CallLevels, CallOutcome, CallQuality, CallState, CallStats, CallTrouble, CoreEvent, Error, Result};
+use crate::calls::CallTarget;
+use crate::{
+    now_ms, CallInfo, CallLevels, CallOutcome, CallPerson, CallQuality, CallState, CallStats, CallTrouble, ConnectionStats, CoreEvent, Error,
+    IpVersion, MicTestLevels, NetworkKind, Result,
+};
 
-/// Louder than this (dB below full scale) counts as talking.
 /// Calls one person may start to you in a few minutes.
 const MAX_RINGS_PER_WINDOW: usize = 5;
 const RING_WINDOW_MS: i64 = 5 * 60 * 1000;
 
+/// Louder than this (dB below full scale) counts as talking.
 const TALKING_DB: f32 = -45.0;
 /// How fast a held level falls back, in dB a 20 ms frame: about a quarter
 /// second from talking to quiet, so the ring doesn't flicker between words.
 const LEVEL_FALL_DB: f32 = 2.0;
 
-/// The loudness of each side right now, held a moment.
+/// The loudness of this device's microphone and of what it plays, held a moment.
 struct Levels {
     mic: AtomicU32,
     speaker: AtomicU32,
+    /// With voice activity, how loud you need to be to be sent.
+    threshold: AtomicU32,
+    /// Your voice is being sent: talking, or holding your push to talk key.
+    sending: AtomicBool,
 }
 
 impl Default for Levels {
     fn default() -> Self {
-        Self { mic: AtomicU32::new((-90.0f32).to_bits()), speaker: AtomicU32::new((-90.0f32).to_bits()) }
+        Self {
+            mic: AtomicU32::new(quiet()),
+            speaker: AtomicU32::new(quiet()),
+            threshold: AtomicU32::new(quiet()),
+            sending: AtomicBool::new(false),
+        }
     }
+}
+
+fn quiet() -> u32 {
+    (-90.0f32).to_bits()
 }
 
 impl Levels {
@@ -81,42 +113,285 @@ fn connection_lost(reason: Option<ConnectionError>) -> bool {
 
 /// How long to try reaching each of a friend's devices to ring it.
 const RING_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long to try reaching a device already in a group call, and how long
+/// to wait for its reply once connected.
+const JOIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// A ring stops on its own this long after the caller's limit, in case the
 /// caller never says it's over.
 const RING_GRACE: Duration = Duration::from_secs(15);
-/// No audio from the other side for this long: the call is lost.
-const SILENT_FOR: Duration = Duration::from_secs(15);
+/// A connection that has sent nothing for this long may be replaced by a new
+/// one from the same device: it dialled again because it lost us.
+const STALE_AFTER: Duration = Duration::from_secs(2);
+/// How long one try at getting a dropped connection back may take, and the
+/// pause between tries.
+const REDIAL_TIMEOUT: Duration = Duration::from_secs(5);
+const REDIAL_PAUSE: Duration = Duration::from_millis(500);
 /// No microphone frames for this long: send silence so the call keeps going.
 const MIC_QUIET: Duration = Duration::from_millis(100);
 /// Most microphone audio to hold before dropping the oldest.
 const MIC_MAX: usize = FRAME_SAMPLES * 5;
 /// Speakers already holding this much: skip a packet to catch up.
 const SPEAKER_AHEAD: usize = FRAME_SAMPLES * 6;
-/// How often to look at the connection's path.
+/// How often to look at the connections' paths.
 const PATH_EVERY: Duration = Duration::from_secs(1);
+/// Alone in a group call (everyone else left) for this long: the call is over
+/// for you. Long enough for two devices that connected to each other at once
+/// to settle on one connection.
+const ALONE_GRACE: Duration = Duration::from_secs(3);
+/// Who's in the call must stay the same this long before the group is told,
+/// so people joining at once make one message.
+const PEOPLE_SETTLE: Duration = Duration::from_millis(500);
+/// People in a group call tell the group again this often, so the call
+/// doesn't look over (the group treats a call nobody has mentioned for an
+/// hour as over).
+const PEOPLE_REFRESH: Duration = Duration::from_secs(20 * 60);
+/// The most addresses taken from a device in a group call's list of devices.
+const MAX_ADDRS: usize = 8;
+
+/// How long a device hanging up a group call waits to hear who else is.
+const LEAVE_SETTLE: Duration = Duration::from_millis(300);
+
+/// One other device in the call: its connection, and the voice from it.
+struct Peer {
+    cert: DeviceCert,
+    conn: Connection,
+    /// The device that opened this connection.
+    opener: String,
+    jitter: Mutex<JitterBuffer>,
+    decoder: Mutex<VoiceDecoder>,
+    /// When audio last arrived.
+    heard: Mutex<Instant>,
+    arrivals: Mutex<JitterMeter>,
+    /// How loud they are, held a moment.
+    level: AtomicU32,
+    /// What they last told us about their microphone and sound.
+    /// Their microphone and sound, and whether they're hanging up
+    /// ([`StatusPacket`]).
+    status: Mutex<StatusPacket>,
+    /// This connection was given up on for a lack of audio.
+    lost: AtomicBool,
+    /// How well the connection is doing, once known.
+    quality: Mutex<Option<CallQuality>>,
+    /// Where the device was last reached, to dial it again if it drops.
+    addrs: Mutex<Vec<String>>,
+    watch: Mutex<PeerWatch>,
+}
+
+/// A device whose connection dropped, while it's being got back.
+struct Lost {
+    cert: DeviceCert,
+    addrs: Vec<String>,
+    /// What they last said about their microphone and sound.
+    status: StatusPacket,
+    /// Told apart from an earlier drop of the same device.
+    since: Instant,
+}
+
+/// What the watcher keeps for each connection between looks.
+struct PeerWatch {
+    /// When last looked at, and the bytes sent and received then.
+    last: (Instant, u64, u64),
+    control: QualityControl,
+    /// (network packets lost, audio sent, audio missing, audio expected) so
+    /// far, to measure the last second's loss against.
+    before: (u32, u32, u32, u32),
+    speaker: Level,
+}
+
+impl Peer {
+    fn new(cert: DeviceCert, conn: Connection, opener: String, decoder: VoiceDecoder) -> Self {
+        Self {
+            cert,
+            conn,
+            opener,
+            jitter: Mutex::new(JitterBuffer::default()),
+            decoder: Mutex::new(decoder),
+            heard: Mutex::new(Instant::now()),
+            arrivals: Mutex::new(JitterMeter::default()),
+            level: AtomicU32::new(quiet()),
+            status: Mutex::new(StatusPacket::default()),
+            lost: AtomicBool::new(false),
+            quality: Mutex::new(None),
+            addrs: Mutex::new(Vec::new()),
+            watch: Mutex::new(PeerWatch {
+                last: (Instant::now(), 0, 0),
+                control: QualityControl::default(),
+                before: (0, 0, 0, 0),
+                speaker: Level::default(),
+            }),
+        }
+    }
+
+    /// Where this device was reached, for telling a new device how to connect.
+    fn call_device(&self) -> CallDevice {
+        let mut addrs: Vec<String> = Vec::new();
+        for p in self.conn.paths().iter() {
+            let a = match p.remote_addr() {
+                TransportAddr::Ip(a) => a.to_string(),
+                TransportAddr::Relay(url) => url.to_string(),
+                _ => continue,
+            };
+            if !addrs.contains(&a) {
+                addrs.push(a);
+            }
+        }
+        addrs.truncate(MAX_ADDRS);
+        CallDevice { cert: self.cert.clone(), addrs }
+    }
+}
+
+/// The connections of the call on this device, and what it needs to run.
+pub(crate) struct Session {
+    id: String,
+    group: bool,
+    peers: Mutex<Vec<Arc<Peer>>>,
+    /// Dropped connections being got back. Changed only while `peers` is
+    /// locked, so the two always agree.
+    dropped: Mutex<Vec<Lost>>,
+    /// Someone joined or left, or told us their state.
+    changed: Notify,
+    /// You hung up.
+    left: AtomicBool,
+    left_notify: Notify,
+    /// Whether the last connection to go was lost, not hung up.
+    last_gone_lost: AtomicBool,
+    levels: Arc<Levels>,
+    mic: Arc<AtomicBool>,
+    deaf: Arc<AtomicBool>,
+    /// Your push to talk key is held.
+    talk: Arc<AtomicBool>,
+}
+
+impl Session {
+    fn new(id: &str, group: bool, mic: Arc<AtomicBool>, deaf: Arc<AtomicBool>, talk: Arc<AtomicBool>) -> Self {
+        Self {
+            dropped: Mutex::new(Vec::new()),
+            talk,
+            id: id.to_owned(),
+            group,
+            peers: Mutex::new(Vec::new()),
+            changed: Notify::new(),
+            left: AtomicBool::new(false),
+            left_notify: Notify::new(),
+            last_gone_lost: AtomicBool::new(false),
+            levels: Arc::new(Levels::default()),
+            mic,
+            deaf,
+        }
+    }
+
+    fn peers(&self) -> Vec<Arc<Peer>> {
+        lock(&self.peers).clone()
+    }
+
+    /// The connections, and who is being got back, as they stand together.
+    fn links(&self) -> (Vec<Arc<Peer>>, Vec<(DeviceCert, StatusPacket)>) {
+        let peers = lock(&self.peers);
+        let dropped = lock(&self.dropped).iter().map(|l| (l.cert.clone(), l.status)).collect();
+        (peers.clone(), dropped)
+    }
+
+    /// Whether this device is connected, or was and is being got back.
+    fn has_device(&self, device: &str) -> bool {
+        let (peers, dropped) = self.links();
+        peers.iter().any(|p| p.cert.device == device) || dropped.iter().any(|(c, _)| c.device == device)
+    }
+
+    /// Whether anyone of this identity is connected or being got back.
+    fn has_identity(&self, identity: &str) -> bool {
+        let (peers, dropped) = self.links();
+        peers.iter().any(|p| p.cert.identity == identity) || dropped.iter().any(|(c, _)| c.identity == identity)
+    }
+
+    /// Where to dial a device that dropped, if that drop is still going.
+    fn dropped_target(&self, device: &str, since: Instant) -> Option<Target> {
+        lock(&self.dropped)
+            .iter()
+            .find(|l| l.cert.device == device && l.since == since)
+            .map(|l| Target { cert: l.cert.clone(), addrs: l.addrs.clone() })
+    }
+
+    fn leave(&self) {
+        self.left.store(true, Ordering::SeqCst);
+        self.left_notify.notify_waiters();
+    }
+
+    async fn hung_up(&self) {
+        loop {
+            let notified = self.left_notify.notified();
+            if self.left.load(Ordering::SeqCst) {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+/// The identities of the people on a set of connections, each once.
+fn identities(peers: &[Arc<Peer>]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in peers {
+        if !out.contains(&p.cert.identity) {
+            out.push(p.cert.identity.clone());
+        }
+    }
+    out
+}
+
+/// A device dialled for a call, and how it went.
+type Dialed = (Target, Result<(Connection, Answered)>);
+
+/// A device to connect to for a call.
+#[derive(Clone)]
+struct Target {
+    cert: DeviceCert,
+    addrs: Vec<String>,
+}
 
 /// The call on this device.
 pub(crate) struct CallSlot {
     info: CallInfo,
-    /// Your call: the friend's devices that are ringing.
-    rung: Vec<String>,
-    /// Their device: the one ringing you, or the one on the call.
+    /// Your call: the devices that are ringing, and whose they are.
+    rung: Vec<(String, String)>,
+    /// Their device: the one ringing you.
     device: Option<String>,
-    conn: Option<Connection>,
+    /// The certificate of the device ringing you, to connect back to it.
+    caller: Option<DeviceCert>,
+    /// The call's connections and audio, once the first is up.
+    session: Option<Arc<Session>>,
     mic: Arc<AtomicBool>,
     /// You hear nothing from the call.
     deaf: Arc<AtomicBool>,
     /// Whether the microphone was on before you deafened, to put it back.
     mic_before_deaf: bool,
+    /// Your push to talk key is held.
+    talk: Arc<AtomicBool>,
     /// Call details, once the call is on.
     stats: Option<CallStats>,
-    /// Who's talking, once the audio runs.
-    levels: Option<Arc<Levels>>,
+    /// Group calls: when the call started.
+    started_at: Option<i64>,
+    /// Group calls: the people this device has taken into the call, you
+    /// not counted. Decides whether the call is full.
+    admitted: HashSet<String>,
 }
 
 impl CallSlot {
     fn new(info: CallInfo) -> Self {
-        Self { info, rung: Vec::new(), device: None, conn: None, mic: Arc::new(AtomicBool::new(true)), deaf: Arc::new(AtomicBool::new(false)), mic_before_deaf: true, stats: None, levels: None }
+        Self {
+            info,
+            rung: Vec::new(),
+            device: None,
+            caller: None,
+            session: None,
+            mic: Arc::new(AtomicBool::new(true)),
+            deaf: Arc::new(AtomicBool::new(false)),
+            mic_before_deaf: true,
+            talk: Arc::new(AtomicBool::new(false)),
+            stats: None,
+            started_at: None,
+            admitted: HashSet::new(),
+        }
     }
 
     fn is(&self, id: &str, outgoing: bool, state: CallState) -> bool {
@@ -131,6 +406,16 @@ impl Default for CallAudio {
     fn default() -> Self {
         Self(Mutex::new(Arc::new(NullAudio)))
     }
+}
+
+/// How a device answering a call was taken (or not).
+enum Admit {
+    /// Not part of this call, or not allowed.
+    Refused,
+    /// A group call that already has the most people.
+    Full,
+    /// Taken: the reply to send, and the devices to tell to stop ringing.
+    Taken(Answered, Vec<String>),
 }
 
 impl Net {
@@ -162,25 +447,98 @@ impl Net {
     pub fn call_levels(&self) -> Option<CallLevels> {
         self.slot(|s| {
             let s = s.as_ref()?;
-            let l = s.levels.as_ref()?;
+            let session = s.session.as_ref()?;
             let mic_on = s.mic.load(Ordering::Relaxed);
-            let mic = Levels::get(&l.mic);
-            Some(CallLevels { me: mic_on && mic > TALKING_DB, them: Levels::get(&l.speaker) > TALKING_DB, microphone_db: mic })
+            let mic = Levels::get(&session.levels.mic);
+            let mut talking: Vec<String> = Vec::new();
+            for p in session.peers() {
+                if Levels::get(&p.level) > TALKING_DB && !talking.contains(&p.cert.identity) {
+                    talking.push(p.cert.identity.clone());
+                }
+            }
+            let sending = session.levels.sending.load(Ordering::Relaxed);
+            Some(CallLevels {
+                me: mic_on && sending && mic > TALKING_DB,
+                them: !talking.is_empty(),
+                talking,
+                microphone_db: mic,
+                threshold_db: Levels::get(&session.levels.threshold),
+            })
         })
     }
 
-    /// Calls the friend in a direct chat: rings all their devices. Returns
-    /// once each has rung or couldn't be reached; fails if none rang, which
-    /// leaves a missed call in the chat.
+    /// Holds your push to talk key, or lets it go. Does nothing with voice
+    /// activity, or outside a call.
+    pub fn set_talking(&self, held: bool) {
+        self.slot(|s| {
+            if let Some(s) = s.as_ref() {
+                s.talk.store(held, Ordering::Relaxed);
+            }
+        });
+    }
+
+    /// Starts testing the microphone: its level, and hearing yourself with
+    /// `hear`. Stops by itself when nobody asks for the level, and when a
+    /// call starts.
+    pub fn start_mic_test(&self, hear: bool) -> Result<()> {
+        // A call ringing this device can still be answered or declined.
+        if self.slot(|s| s.as_ref().is_some_and(|s| s.info.outgoing || s.info.state != CallState::Ringing)) {
+            return Err(Error::Protocol("You can test your microphone after the call.".into()));
+        }
+        self.stop_mic_test();
+        let device = self.audio.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let test = MicTest::start(device, hear).map_err(Error::Protocol)?;
+        *lock(&self.mic_test) = Some(test);
+        Ok(())
+    }
+
+    /// Plays your voice back during a microphone test, or stops.
+    pub fn set_mic_test_hear(&self, hear: bool) {
+        if let Some(t) = lock(&self.mic_test).as_ref() {
+            t.set_hear(hear);
+        }
+    }
+
+    /// The microphone test's level; `None` when no test is running.
+    pub fn mic_test_levels(&self) -> Option<MicTestLevels> {
+        lock(&self.mic_test).as_ref().and_then(MicTest::levels)
+    }
+
+    pub fn stop_mic_test(&self) {
+        lock(&self.mic_test).take();
+    }
+
+    /// Calls a chat: the friend in a direct chat, or everyone in a group.
+    /// Rings all their devices. Returns once each has rung or couldn't be
+    /// reached; fails if none rang, which leaves a missed call in the chat.
     pub async fn start_call(&self, chat_id: &str) -> Result<CallInfo> {
-        let (friend, name) = self.core.call_friend(chat_id)?;
-        let devices = self.core.typing_targets(chat_id)?;
         let cert = self.core.net_identity()?.cert;
+        match self.core.call_target(chat_id)? {
+            CallTarget::Friend(friend, name) => {
+                let targets = self.core.typing_targets(chat_id)?.into_iter().map(|d| (d, friend.clone())).collect();
+                self.ring(chat_id, cert, friend, name, false, targets).await
+            }
+            CallTarget::Group(title) => {
+                let targets = self.core.group_call_devices(chat_id)?.into_iter().map(|c| (c.device, c.identity)).collect();
+                self.ring(chat_id, cert.clone(), cert.identity, title, true, targets).await
+            }
+        }
+    }
+
+    async fn ring(
+        &self,
+        chat_id: &str,
+        cert: DeviceCert,
+        friend_id: String,
+        name: String,
+        group: bool,
+        targets: Vec<(String, String)>,
+    ) -> Result<CallInfo> {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let info = CallInfo {
             id: id.clone(),
             chat_id: chat_id.to_owned(),
-            friend_id: friend,
+            friend_id,
             friend_name: name.clone(),
             outgoing: true,
             state: CallState::Ringing,
@@ -191,6 +549,9 @@ impl Net {
             rtt_ms: None,
             problem: None,
             quality: None,
+            reconnecting: false,
+            group,
+            people: Vec::new(),
         };
         self.slot(|s| {
             if s.is_some() {
@@ -199,11 +560,13 @@ impl Net {
             *s = Some(CallSlot::new(info.clone()));
             Ok(())
         })?;
+        self.stop_mic_test();
         self.call_changed();
 
+        let whose: HashMap<String, String> = targets.iter().cloned().collect();
         let req = Request::Ring { from: cert, chat: chat_id.to_owned(), call: id.clone() };
         let mut rings = tokio::task::JoinSet::new();
-        for d in devices {
+        for (d, _) in targets {
             let weak = self.weak();
             let req = req.clone();
             rings.spawn(async move {
@@ -226,9 +589,11 @@ impl Net {
             if let Ok((d, true, _)) = done {
                 // Rang after the call moved on (answered elsewhere, or you
                 // hung up): tell it straight away rather than let it ring.
+                // In a group call that's answered, the others still ring.
+                let identity = whose.get(&d).cloned().unwrap_or_default();
                 let late = self.slot(|s| match s.as_mut() {
-                    Some(s) if s.is(&id, true, CallState::Ringing) => {
-                        s.rung.push(d.clone());
+                    Some(s) if s.info.id == id && s.info.outgoing && (s.info.state == CallState::Ringing || s.info.group) => {
+                        s.rung.push((d.clone(), identity));
                         None
                     }
                     Some(s) if s.info.id == id => Some(CallEndReason::Answered),
@@ -245,7 +610,11 @@ impl Net {
             // Every device that answered at all was on another call: a busy tone.
             let trouble = (busy_devices > 0).then_some(CallTrouble::Busy);
             self.end_ringing(&id, CallOutcome::Missed, None, trouble);
-            return Err(Error::Protocol(format!("{name} can't take a call right now.")));
+            return Err(Error::Protocol(if group {
+                format!("Nobody in {name} can take a call right now.")
+            } else {
+                format!("{name} can't take a call right now.")
+            }));
         }
         let weak = self.weak();
         let ring_for = self.ring_for;
@@ -253,10 +622,26 @@ impl Net {
         tokio::spawn(async move {
             tokio::time::sleep(ring_for).await;
             if let Some(n) = weak.upgrade() {
-                n.end_ringing(&call_id, CallOutcome::Missed, None, None);
+                n.ring_timeout(&call_id);
             }
         });
         Ok(self.current_call().filter(|c| c.id == id).unwrap_or(info))
+    }
+
+    /// Your call has rung for as long as it will. Unanswered, it ends as a
+    /// missed call. A group call someone joined carries on, and stops ringing
+    /// the rest.
+    fn ring_timeout(&self, id: &str) {
+        let still = self.slot(|s| match s.as_mut() {
+            Some(s) if s.info.id == id && s.info.outgoing && s.info.group && s.info.state != CallState::Ringing => {
+                Some(std::mem::take(&mut s.rung).into_iter().map(|(d, _)| d).collect::<Vec<_>>())
+            }
+            _ => None,
+        });
+        match still {
+            Some(devices) => self.send_call_end(id, devices, CallEndReason::Cancelled),
+            None => self.end_ringing(id, CallOutcome::Missed, None, None),
+        }
     }
 
     /// Your call stops ringing without being answered: tells the devices
@@ -269,9 +654,10 @@ impl Net {
             self.core.emit(CoreEvent::CallTrouble { call_id: id.to_owned(), trouble });
         }
         self.call_changed();
-        let others: Vec<String> = slot.rung.into_iter().filter(|d| Some(d.as_str()) != except).collect();
+        let others: Vec<String> = slot.rung.into_iter().map(|(d, _)| d).filter(|d| Some(d.as_str()) != except).collect();
         self.send_call_end(id, others, CallEndReason::Cancelled);
-        if let Err(e) = self.core.record_call(&slot.info.chat_id, outcome, 0) {
+        let group_call = slot.info.group.then_some(id);
+        if let Err(e) = self.core.record_call(&slot.info.chat_id, outcome, 0, group_call) {
             tracing::warn!(error = %e, "couldn't save the call in its chat");
         }
     }
@@ -308,6 +694,7 @@ impl Net {
             }
             at.push(now);
         }
+        let group = self.core.is_group_chat(chat);
         let busy = self.slot(|s| match s {
             Some(s) => s.info.id != id,
             None => {
@@ -325,8 +712,12 @@ impl Net {
                     rtt_ms: None,
                     problem: None,
                     quality: None,
+                    reconnecting: false,
+                    group,
+                    people: Vec::new(),
                 });
                 slot.device = Some(remote.to_owned());
+                slot.caller = Some(from.clone());
                 *s = Some(slot);
                 false
             }
@@ -366,69 +757,266 @@ impl Net {
         if stopped {
             self.call_changed();
         }
-        let declined = reason == CallEndReason::Declined
-            && self.slot(|s| s.as_ref().is_some_and(|s| s.is(id, true, CallState::Ringing) && s.info.friend_id == from.identity));
-        if declined {
-            self.end_ringing(id, CallOutcome::Declined, Some(remote), Some(CallTrouble::Declined));
+        if reason == CallEndReason::Declined {
+            self.handle_decline(remote, from, id);
         }
         Response::Ok
     }
 
+    /// One of the devices you rang declined. A friend declining ends your
+    /// call. In a group, that person stops ringing; the call is declined
+    /// once nobody is left ringing and nobody has answered.
+    fn handle_decline(&self, remote: &str, from: &DeviceCert, id: &str) {
+        let group = self.slot(|s| match s.as_mut() {
+            Some(s) if s.info.id == id && s.info.outgoing && s.info.group => {
+                if !s.rung.iter().any(|(d, i)| d == remote && *i == from.identity) {
+                    return Some(None);
+                }
+                let others: Vec<String> = s.rung.iter().filter(|(d, i)| *i == from.identity && d != remote).map(|(d, _)| d.clone()).collect();
+                s.rung.retain(|(_, i)| *i != from.identity);
+                Some(Some((others, s.rung.is_empty() && s.info.state == CallState::Ringing)))
+            }
+            _ => None,
+        });
+        match group {
+            Some(Some((others, all_declined))) => {
+                self.send_call_end(id, others, CallEndReason::Cancelled);
+                if all_declined {
+                    self.end_ringing(id, CallOutcome::Declined, Some(remote), Some(CallTrouble::Declined));
+                }
+            }
+            Some(None) => {}
+            None => {
+                let declined =
+                    self.slot(|s| s.as_ref().is_some_and(|s| s.is(id, true, CallState::Ringing) && s.info.friend_id == from.identity));
+                if declined {
+                    self.end_ringing(id, CallOutcome::Declined, Some(remote), Some(CallTrouble::Declined));
+                }
+            }
+        }
+    }
+
     /// Answers the call ringing this device.
     pub async fn answer_call(&self) -> Result<()> {
-        let (id, device, mic) = self.slot(|s| match s.as_mut() {
+        let (id, caller) = self.slot(|s| match s.as_mut() {
             Some(s) if !s.info.outgoing && s.info.state == CallState::Ringing => {
                 s.info.state = CallState::Connecting;
-                Ok((s.info.id.clone(), s.device.clone().unwrap_or_default(), s.mic.clone()))
+                Ok((s.info.id.clone(), s.caller.clone()))
             }
             _ => Err(Error::Protocol("There's no call to answer.".into())),
         })?;
+        self.stop_mic_test();
         self.call_changed();
+        let Some(caller) = caller else {
+            self.forget_call(&id);
+            return Err(Error::Protocol("Couldn't reach their device to answer.".into()));
+        };
+        self.join_mesh(&id, vec![Target { cert: caller, addrs: Vec::new() }]).await
+    }
+
+    /// Joins the group call going on in a group: connects to the devices of
+    /// the people in it. Anyone in the group can, whether or not they were
+    /// rung.
+    pub async fn join_call(&self, chat_id: &str) -> Result<CallInfo> {
+        let CallTarget::Group(title) = self.core.call_target(chat_id)? else {
+            return Err(Error::Protocol("Only a group has a call to join.".into()));
+        };
         let cert = self.core.net_identity()?.cert;
-        let reached = async {
-            let eid = endpoint_id(&device)?;
-            let conn = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(eid, call::ALPN))
-                .await
-                .map_err(|_| Error::Protocol("Their device didn't answer.".into()))?
-                .map_err(net_err)?;
+        let Some(going) = self.core.group_call_in(chat_id) else {
+            return Err(Error::Protocol("This call has ended.".into()));
+        };
+        if going.people.len() >= MAX_GROUP_CALL && !going.people.contains(&cert.identity) {
+            return Err(Error::Protocol("This call is full.".into()));
+        }
+        let targets: Vec<Target> = self
+            .core
+            .group_call_devices(chat_id)?
+            .into_iter()
+            .filter(|c| going.people.contains(&c.identity))
+            .map(|cert| Target { cert, addrs: Vec::new() })
+            .collect();
+        if targets.is_empty() {
+            return Err(Error::Protocol("Couldn't reach anyone in the call.".into()));
+        }
+        let id = going.call.clone();
+        let mut slot = CallSlot::new(CallInfo {
+            id: id.clone(),
+            chat_id: chat_id.to_owned(),
+            friend_id: String::new(),
+            friend_name: title,
+            outgoing: false,
+            state: CallState::Connecting,
+            answered_at: None,
+            microphone: true,
+            deafened: false,
+            direct: None,
+            rtt_ms: None,
+            problem: None,
+            quality: None,
+            reconnecting: false,
+            group: true,
+            people: Vec::new(),
+        });
+        slot.started_at = Some(going.started_at);
+        self.slot(|s| {
+            if s.is_some() {
+                return Err(Error::Protocol("You're already in a call.".into()));
+            }
+            *s = Some(slot);
+            Ok(())
+        })?;
+        self.stop_mic_test();
+        self.call_changed();
+        self.join_mesh(&id, targets).await?;
+        self.current_call().filter(|c| c.id == id).ok_or_else(|| Error::Protocol("The call has ended.".into()))
+    }
+
+    /// Connects this device to the call: to `first`, and to everyone they say
+    /// is in it. Returns once the first connection is up, or none could be.
+    async fn join_mesh(&self, id: &str, first: Vec<Target>) -> Result<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<()>>();
+        let weak = self.weak();
+        let call = id.to_owned();
+        tokio::spawn(async move {
+            if let Some(n) = weak.upgrade() {
+                n.mesh_worker(&call, first, tx).await;
+            }
+        });
+        // Hanging up while it connects forgets the call: stop waiting then.
+        let gone = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if !self.slot(|s| s.as_ref().is_some_and(|s| s.info.id == id)) {
+                    return;
+                }
+            }
+        };
+        let result = tokio::select! {
+            r = rx => r.unwrap_or_else(|_| Err(Error::Protocol("Couldn't reach their device to answer.".into()))),
+            _ = gone => Ok(()),
+        };
+        if result.is_err() {
+            self.forget_call(id);
+        }
+        result
+    }
+
+    /// Does the connecting for [`Self::join_mesh`]: dials each device, takes
+    /// each connection into the call and dials the devices each one lists.
+    async fn mesh_worker(&self, id: &str, first: Vec<Target>, tx: tokio::sync::oneshot::Sender<Result<()>>) {
+        let Ok(me) = self.core.net_identity().map(|i| i.cert) else {
+            let _ = tx.send(Err(Error::Protocol("Couldn't reach their device to answer.".into())));
+            return;
+        };
+        let chat = self.slot(|s| s.as_ref().filter(|s| s.info.id == id).map(|s| (s.info.chat_id.clone(), s.info.group)));
+        let mut tx = Some(tx);
+        let mut tried: HashSet<String> = HashSet::from([me.device.clone()]);
+        let mut dials: tokio::task::JoinSet<Dialed> = tokio::task::JoinSet::new();
+        let spawn = |dials: &mut tokio::task::JoinSet<Dialed>, t: Target, timeout: Duration| {
+            let (weak, me, call) = (self.weak(), me.clone(), id.to_owned());
+            dials.spawn(async move {
+                let result = match weak.upgrade() {
+                    Some(n) => n.dial(&call, &me, &t, timeout).await,
+                    None => Err(Error::Protocol("Stopped.".into())),
+                };
+                (t, result)
+            });
+        };
+        for t in first {
+            tried.insert(t.cert.device.clone());
+            spawn(&mut dials, t, CONNECT_TIMEOUT);
+        }
+        let (mut full, mut gone, mut joined) = (false, false, false);
+        while let Some(done) = dials.join_next().await {
+            let Ok((target, result)) = done else { continue };
+            let (conn, listed) = match result {
+                Ok((conn, Answered::Ok)) => (conn, Vec::new()),
+                Ok((conn, Answered::Joined { devices })) => (conn, devices),
+                Ok((conn, Answered::Full)) => {
+                    conn.close(HANG_UP.into(), b"full");
+                    full = true;
+                    continue;
+                }
+                Ok((conn, Answered::Gone)) => {
+                    conn.close(HANG_UP.into(), b"gone");
+                    gone = true;
+                    continue;
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "couldn't connect to a device in the call");
+                    continue;
+                }
+            };
+            if !self.add_peer(id, conn, target.cert.clone(), true) {
+                continue;
+            }
+            joined = true;
+            if let Some((chat, true)) = &chat {
+                for d in listed {
+                    // Only members of the group, and no one twice.
+                    if d.cert.verify() && self.core.group_member_may_join(&d.cert.device, &d.cert, chat) && tried.insert(d.cert.device.clone()) {
+                        spawn(&mut dials, Target { cert: d.cert, addrs: d.addrs }, JOIN_CONNECT_TIMEOUT);
+                    }
+                }
+            }
+            if let Some(tx) = tx.take() {
+                let _ = tx.send(Ok(()));
+            }
+        }
+        if let Some(tx) = tx.take() {
+            let _ = tx.send(Err(Error::Protocol(
+                if joined {
+                    "Couldn't reach their device to answer."
+                } else if full {
+                    "This call is full."
+                } else if gone {
+                    "The call has already ended."
+                } else {
+                    "Couldn't reach their device to answer."
+                }
+                .into(),
+            )));
+        }
+    }
+
+    /// Connects to a device with the call protocol and says you're answering
+    /// this call. Returns the connection and the device's reply.
+    async fn dial(&self, id: &str, me: &DeviceCert, target: &Target, timeout: Duration) -> Result<(Connection, Answered)> {
+        self.learn_call_addrs(target);
+        let eid = endpoint_id(&target.cert.device)?;
+        let conn = tokio::time::timeout(timeout, self.endpoint.connect(eid, call::ALPN))
+            .await
+            .map_err(|_| Error::Protocol("Their device didn't answer.".into()))?
+            .map_err(net_err)?;
+        let reply = async {
             let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
-            send.write_all(&dm::encode_frame(&Answer { from: cert, call: id.clone() })?).await.map_err(net_err)?;
+            send.write_all(&dm::encode_frame(&Answer { from: me.clone(), call: id.to_owned() })?).await.map_err(net_err)?;
             let _ = send.finish();
             let reply: Answered = dm::decode_frame_body(&read_frame(&mut recv).await?)?;
-            Ok::<_, Error>((conn, reply))
+            Ok::<_, Error>(reply)
+        };
+        let reply = tokio::time::timeout(REPLY_TIMEOUT, reply)
+            .await
+            .map_err(|_| Error::Protocol("Their device didn't answer.".into()))??;
+        Ok((conn, reply))
+    }
+
+    /// Tells the network where a device in a group call was reached, so
+    /// connecting to it doesn't wait for a lookup.
+    fn learn_call_addrs(&self, t: &Target) {
+        if t.addrs.is_empty() {
+            return;
         }
-        .await;
-        match reached {
-            Ok((conn, Answered::Ok)) => {
-                let live = self.slot(|s| match s.as_mut() {
-                    Some(s) if s.is(&id, false, CallState::Connecting) => {
-                        s.info.state = CallState::Active;
-                        s.info.answered_at = Some(now_ms());
-                        s.conn = Some(conn.clone());
-                        true
-                    }
-                    _ => false,
-                });
-                if !live {
-                    // You hung up while it was connecting.
-                    conn.close(HANG_UP.into(), b"hang up");
-                    return Ok(());
-                }
-                self.call_changed();
-                tokio::spawn(run_call(self.weak(), conn, id, mic));
-                Ok(())
-            }
-            Ok((conn, Answered::Gone)) => {
-                conn.close(HANG_UP.into(), b"gone");
-                self.forget_call(&id);
-                Err(Error::Protocol("The call has already ended.".into()))
-            }
-            Err(e) => {
-                tracing::debug!(error = %e, "couldn't answer the call");
-                self.forget_call(&id);
-                Err(Error::Protocol("Couldn't reach their device to answer.".into()))
+        let Ok(id) = endpoint_id(&t.cert.device) else { return };
+        let mut addr = EndpointAddr::new(id);
+        for a in t.addrs.iter().take(MAX_ADDRS) {
+            if let Ok(ip) = a.parse::<std::net::SocketAddr>() {
+                addr = addr.with_ip_addr(ip);
+            } else if let Ok(url) = a.parse::<iroh::RelayUrl>() {
+                addr = addr.with_relay_url(url);
             }
         }
+        self.hints.add_endpoint_info(addr);
     }
 
     fn forget_call(&self, id: &str) {
@@ -445,19 +1033,19 @@ impl Net {
         self.send_call_end(&slot.info.id, slot.device.into_iter().collect(), CallEndReason::Declined);
     }
 
-    /// Hangs up: ends the call, stops your call ringing, or declines one
-    /// ringing you.
+    /// Hangs up: leaves the call, stops your call ringing, or declines one
+    /// ringing you. A group call goes on for the others.
     pub fn hang_up(&self) {
-        let Some((id, outgoing, state, conn)) =
-            self.slot(|s| s.as_ref().map(|s| (s.info.id.clone(), s.info.outgoing, s.info.state, s.conn.clone())))
+        let Some((id, outgoing, state, session)) =
+            self.slot(|s| s.as_ref().map(|s| (s.info.id.clone(), s.info.outgoing, s.info.state, s.session.clone())))
         else {
             return;
         };
-        match (outgoing, state, conn) {
+        match (outgoing, state, session) {
             (true, CallState::Ringing, _) => self.end_ringing(&id, CallOutcome::Missed, None, None),
             (false, CallState::Ringing, _) => self.decline_call(),
             // The call's task notices, tidies up and leaves the record.
-            (_, _, Some(conn)) => conn.close(HANG_UP.into(), b"hang up"),
+            (_, _, Some(session)) => session.leave(),
             (_, _, None) => self.forget_call(&id),
         }
     }
@@ -506,7 +1094,8 @@ impl Net {
         }
     }
 
-    /// A device answering your call, on the call protocol.
+    /// A device answering your call, or joining the group call you're in,
+    /// on the call protocol.
     pub(super) async fn serve_call(&self, conn: Connection) {
         let remote = device_of(&conn.remote_id());
         let answer = async {
@@ -518,47 +1107,267 @@ impl Net {
             conn.close(HANG_UP.into(), b"no answer");
             return;
         };
-        let real = answer.from.verify() && answer.from.device == remote;
-        // Only a device that was rung answers, and only while its person is
-        // still someone you'd take a call from (not blocked since).
-        let chat = self.slot(|s| s.as_ref().map(|s| s.info.chat_id.clone()));
-        let allowed = real && chat.is_some_and(|c| self.core.check_caller(&remote, &answer.from, &c).is_ok());
-        let taken = self.slot(|s| match s.as_mut() {
-            Some(s)
-                if allowed
-                    && s.is(&answer.call, true, CallState::Ringing)
-                    && s.info.friend_id == answer.from.identity
-                    && s.rung.contains(&remote) =>
-            {
-                s.info.state = CallState::Active;
-                s.info.answered_at = Some(now_ms());
-                s.device = Some(remote.clone());
-                s.conn = Some(conn.clone());
-                Some((s.rung.iter().filter(|d| **d != remote).cloned().collect::<Vec<_>>(), s.mic.clone()))
-            }
-            _ => None,
-        });
-        let reply = if taken.is_some() { Answered::Ok } else { Answered::Gone };
+        let admit = self.admit(&remote, &answer).await;
+        let reply = match &admit {
+            Admit::Taken(reply, _) => reply.clone(),
+            Admit::Full => Answered::Full,
+            Admit::Refused => Answered::Gone,
+        };
         if let Ok(frame) = dm::encode_frame(&reply) {
             let _ = send.write_all(&frame).await;
             let _ = send.finish();
         }
-        let Some((others, mic)) = taken else {
+        let Admit::Taken(_, stop) = admit else {
             // Let the reply arrive; they close the connection when it does.
             let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
             return;
         };
+        if !self.add_peer(&answer.call, conn.clone(), answer.from.clone(), false) {
+            conn.close(HANG_UP.into(), b"gone");
+            return;
+        }
         self.call_changed();
-        self.send_call_end(&answer.call, others, CallEndReason::Answered);
-        run_call(self.weak(), conn, answer.call, mic).await;
+        self.send_call_end(&answer.call, stop, CallEndReason::Answered);
+    }
+
+    /// Decides whether a device that connected may take part in the call.
+    async fn admit(&self, remote: &str, answer: &Answer) -> Admit {
+        if !(answer.from.verify() && answer.from.device == remote) {
+            return Admit::Refused;
+        }
+        // A device that's still connecting its own join isn't in the call
+        // yet: give it a moment, so people joining at once find each other.
+        for _ in 0..100 {
+            let connecting = self.slot(|s| s.as_ref().is_some_and(|s| s.info.id == answer.call && s.info.group && s.info.state == CallState::Connecting));
+            if !connecting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let Some((chat, group)) = self.slot(|s| s.as_ref().filter(|s| s.info.id == answer.call).map(|s| (s.info.chat_id.clone(), s.info.group))) else {
+            return Admit::Refused;
+        };
+        // Only someone you'd take a call from, and still: not blocked since.
+        let allowed = if group {
+            self.core.group_member_may_join(remote, &answer.from, &chat)
+        } else {
+            self.core.check_caller(remote, &answer.from, &chat).is_ok()
+        };
+        if !allowed {
+            return Admit::Refused;
+        }
+        let identity = answer.from.identity.clone();
+        self.slot(|s| {
+            let Some(s) = s.as_mut().filter(|s| s.info.id == answer.call) else { return Admit::Refused };
+            if group {
+                // In the call (or yours, and this is the first to answer).
+                match (s.info.outgoing, s.info.state) {
+                    (true, CallState::Ringing) => {
+                        let now = now_ms();
+                        s.info.state = CallState::Active;
+                        s.info.answered_at = Some(now);
+                        s.started_at = Some(now);
+                    }
+                    (_, CallState::Active) => {}
+                    _ => return Admit::Refused,
+                }
+                if !s.admitted.contains(&identity) {
+                    if s.admitted.len() + 1 >= MAX_GROUP_CALL {
+                        return Admit::Full;
+                    }
+                    s.admitted.insert(identity.clone());
+                }
+                // Each person's first device to answer takes the call: their
+                // other devices stop ringing.
+                let stop: Vec<String> = s.rung.iter().filter(|(d, i)| *i == identity && d != remote).map(|(d, _)| d.clone()).collect();
+                s.rung.retain(|(_, i)| *i != identity);
+                let devices = s
+                    .session
+                    .as_ref()
+                    .map(|session| session.peers().iter().filter(|p| p.cert.device != remote).map(|p| p.call_device()).collect())
+                    .unwrap_or_default();
+                Admit::Taken(Answered::Joined { devices }, stop)
+            } else if s.is(&answer.call, true, CallState::Ringing) && s.info.friend_id == identity && s.rung.iter().any(|(d, _)| d == remote) {
+                s.info.state = CallState::Active;
+                s.info.answered_at = Some(now_ms());
+                s.device = Some(remote.to_owned());
+                let stop = s.rung.iter().filter(|(d, _)| d != remote).map(|(d, _)| d.clone()).collect();
+                s.rung.clear();
+                Admit::Taken(Answered::Ok, stop)
+            } else if s.info.state == CallState::Active
+                && s.info.friend_id == identity
+                && s.session.as_ref().is_some_and(|x| x.has_device(remote))
+            {
+                // Their device, back after the connection dropped.
+                Admit::Taken(Answered::Ok, Vec::new())
+            } else {
+                Admit::Refused
+            }
+        })
+    }
+
+    /// Takes a connection into the call. The first one starts the call's
+    /// audio. Two devices that connect to each other at once keep the
+    /// connection the device whose id sorts first opened. False if the call
+    /// is gone (the connection is closed then).
+    fn add_peer(&self, id: &str, conn: Connection, cert: DeviceCert, opened_by_me: bool) -> bool {
+        let Ok(me) = self.core.net_identity().map(|i| i.cert.device) else { return false };
+        let decoder = match VoiceDecoder::new() {
+            Ok(d) => d,
+            Err(_) => {
+                self.set_call_problem(id, "This device can't decode the call's audio.".into());
+                conn.close(LOST.into(), b"no codec");
+                return false;
+            }
+        };
+        let opener = if opened_by_me { me } else { cert.device.clone() };
+        let peer = Arc::new(Peer::new(cert, conn.clone(), opener, decoder));
+        let group_started = self.slot(|s| s.as_ref().filter(|s| s.info.id == id).map(|s| s.info.chat_id.clone())).and_then(|c| self.core.group_call_in(&c)).map(|g| g.started_at);
+        let outcome = self.slot(|s| {
+            let s = s.as_mut().filter(|s| s.info.id == id)?;
+            let first = s.session.is_none();
+            let session = match &s.session {
+                Some(x) => x.clone(),
+                None => {
+                    let x = Arc::new(Session::new(id, s.info.group, s.mic.clone(), s.deaf.clone(), s.talk.clone()));
+                    s.session = Some(x.clone());
+                    s.info.state = CallState::Active;
+                    let now = now_ms();
+                    let started = if s.info.group { s.started_at.or(group_started).unwrap_or(now) } else { now };
+                    s.started_at.get_or_insert(started);
+                    s.info.answered_at.get_or_insert(started);
+                    x
+                }
+            };
+            if s.info.group {
+                s.admitted.insert(peer.cert.identity.clone());
+            }
+            let added = {
+                let mut peers = lock(&session.peers);
+                let added = match peers.iter().position(|p| p.cert.device == peer.cert.device) {
+                    // Group calls: two devices that connected to each other
+                    // at once keep one connection. The other one stays,
+                    // unless it has gone quiet: the new one is that device
+                    // coming back. In a direct call only one side ever
+                    // connects, so a new one always replaces the old.
+                    Some(i)
+                        if session.group
+                            && peer.opener >= peers[i].opener
+                            && peers[i].conn.close_reason().is_none()
+                            && lock(&peers[i].heard).elapsed() < STALE_AFTER =>
+                    {
+                        None
+                    }
+                    found => {
+                        let old = found.map(|i| peers.remove(i));
+                        peers.push(peer.clone());
+                        Some(old)
+                    }
+                };
+                if added.is_some() {
+                    lock(&session.dropped).retain(|l| l.cert.device != peer.cert.device);
+                }
+                added
+            };
+            Some((session, first, added))
+        });
+        let Some((session, first, added)) = outcome else {
+            conn.close(HANG_UP.into(), b"gone");
+            return false;
+        };
+        let Some(old) = added else {
+            conn.close(HANG_UP.into(), b"duplicate");
+            return true;
+        };
+        if let Some(old) = old {
+            old.conn.close(HANG_UP.into(), b"duplicate");
+        }
+        tokio::spawn(run_peer(self.weak(), session.clone(), peer));
+        if first {
+            tokio::spawn(run_call(self.weak(), session.clone()));
+        }
+        session.changed.notify_one();
+        self.call_changed();
+        true
+    }
+
+    /// A connection of the call closed. One that was lost, not hung up, is
+    /// got back for a while.
+    fn peer_gone(&self, session: &Arc<Session>, peer: &Arc<Peer>, lost: bool) {
+        let retry = lost && !self.reconnect_for.is_zero() && !session.left.load(Ordering::SeqCst);
+        let since = Instant::now();
+        let removed = {
+            let mut peers = lock(&session.peers);
+            match peers.iter().position(|p| Arc::ptr_eq(p, peer)) {
+                Some(i) => {
+                    if retry {
+                        let mut addrs = peer.call_device().addrs;
+                        if addrs.is_empty() {
+                            addrs = lock(&peer.addrs).clone();
+                        }
+                        let mut dropped = lock(&session.dropped);
+                        dropped.retain(|l| l.cert.device != peer.cert.device);
+                        dropped.push(Lost { cert: peer.cert.clone(), addrs, status: *lock(&peer.status), since });
+                    }
+                    peers.remove(i);
+                    true
+                }
+                None => false,
+            }
+        };
+        // Closed because another connection replaced it: nothing changed.
+        if !removed {
+            return;
+        }
+        session.last_gone_lost.store(lost, Ordering::SeqCst);
+        if retry {
+            tokio::spawn(reconnect(self.weak(), session.clone(), peer.cert.device.clone(), since));
+        } else {
+            self.release_place(session, &peer.cert.identity);
+        }
+        session.changed.notify_one();
+    }
+
+    /// Someone no longer connected, nor coming back, gives up their place in
+    /// a full group call.
+    fn release_place(&self, session: &Session, identity: &str) {
+        if session.has_identity(identity) {
+            return;
+        }
+        self.slot(|s| {
+            if let Some(s) = s.as_mut().filter(|s| s.info.id == session.id) {
+                s.admitted.remove(identity);
+            }
+        });
+    }
+
+    /// Stops trying to get a dropped device back.
+    fn give_up(&self, session: &Session, device: &str, since: Instant) {
+        let gone = {
+            let _peers = lock(&session.peers);
+            let mut dropped = lock(&session.dropped);
+            dropped.iter().position(|l| l.cert.device == device && l.since == since).map(|i| dropped.remove(i))
+        };
+        let Some(gone) = gone else { return };
+        session.last_gone_lost.store(true, Ordering::SeqCst);
+        self.release_place(session, &gone.cert.identity);
+        session.changed.notify_one();
+    }
+
+    /// Closes every connection of the call as lost, as when the network goes.
+    /// For tests.
+    #[doc(hidden)]
+    pub fn drop_call_connections(&self) {
+        if let Some(session) = self.slot(|s| s.as_ref().and_then(|s| s.session.clone())) {
+            for p in session.peers() {
+                p.lost.store(true, Ordering::Relaxed);
+                p.conn.close(LOST.into(), b"lost");
+            }
+        }
     }
 
     /// Notes whether the call is direct, and its round-trip time.
-    fn update_path(&self, id: &str, conn: &Connection) {
-        let paths = conn.paths();
-        let Some(path) = paths.iter().find(|p| p.is_selected()) else { return };
-        let direct = Some(path.is_ip());
-        let rtt = u32::try_from(path.rtt().as_millis()).ok();
+    fn update_path(&self, id: &str, direct: Option<bool>, rtt: Option<u32>) {
         let changed = self.slot(|s| match s.as_mut() {
             Some(s) if s.info.id == id => {
                 // Round-trip times wobble; only tell the screen about real changes.
@@ -589,79 +1398,203 @@ impl Net {
         self.call_changed();
     }
 
-    /// The call is over: forget it, and as the caller, leave it in the chat.
-    /// `lost` when the connection dropped rather than someone hanging up.
-    fn call_over(&self, id: &str, lost: bool) {
+    /// The call is over for this device. A direct call: forget it, and as the
+    /// caller, leave it in the chat. A group call goes on for the others;
+    /// whoever leaves last says it's over and leaves the record. `others`
+    /// are the people still in it. `lost` when the connection dropped rather
+    /// than someone hanging up.
+    fn call_over(&self, id: &str, lost: bool, others: Vec<String>) {
         let Some(slot) = self.slot(|s| s.take_if(|s| s.info.id == id)) else { return };
-        if lost {
+        if lost && others.is_empty() {
             self.core.emit(CoreEvent::CallTrouble { call_id: id.to_owned(), trouble: CallTrouble::Dropped });
         }
         self.call_changed();
-        if slot.info.outgoing {
-            let talked = slot.info.answered_at.map(|t| (now_ms() - t).max(0) as u64).unwrap_or(0);
-            if let Err(e) = self.core.record_call(&slot.info.chat_id, CallOutcome::Answered, talked) {
+        // Anyone still ringing in a call that's now over for you.
+        if !slot.rung.is_empty() {
+            self.send_call_end(id, slot.rung.iter().map(|(d, _)| d.clone()).collect(), CallEndReason::Cancelled);
+        }
+        let now = now_ms();
+        if slot.info.group {
+            let started = slot.started_at.or(slot.info.answered_at).unwrap_or(now);
+            let last = others.is_empty();
+            if let Err(e) = self.core.send_group_call(&slot.info.chat_id, id, started, others) {
+                tracing::warn!(error = %e, "couldn't tell the group about its call");
+            }
+            if last {
+                let talked = (now - started).max(0) as u64;
+                if let Err(e) = self.core.record_call(&slot.info.chat_id, CallOutcome::Answered, talked, Some(id)) {
+                    tracing::warn!(error = %e, "couldn't save the call in its chat");
+                }
+            }
+        } else if slot.info.outgoing {
+            let talked = slot.info.answered_at.map(|t| (now - t).max(0) as u64).unwrap_or(0);
+            if let Err(e) = self.core.record_call(&slot.info.chat_id, CallOutcome::Answered, talked, None) {
                 tracing::warn!(error = %e, "couldn't save the call in its chat");
             }
         }
     }
 }
 
-/// Runs a call's audio until the connection closes.
-async fn run_call(net: Weak<Net>, conn: Connection, id: String, mic_on: Arc<AtomicBool>) {
+/// Runs a call's audio until you leave it, or until nobody else is in it.
+async fn run_call(net: Weak<Net>, session: Arc<Session>) {
     let Some(n) = net.upgrade() else { return };
     let device = n.audio.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let ports = match device.open() {
         Ok(p) => p,
         Err(problem) => {
-            n.set_call_problem(&id, problem);
+            n.set_call_problem(&session.id, problem);
             NullAudio.open().expect("silence always opens")
         }
     };
-    let (encoder, decoder) = match (VoiceEncoder::new(), VoiceDecoder::new()) {
-        (Ok(e), Ok(d)) => (e, d),
-        _ => {
-            n.set_call_problem(&id, "This device can't encode the call's audio.".into());
-            conn.close(LOST.into(), b"no codec");
-            n.call_over(&id, false);
+    let encoder = match VoiceEncoder::new() {
+        Ok(e) => e,
+        Err(_) => {
+            n.set_call_problem(&session.id, "This device can't encode the call's audio.".into());
+            session.leave();
+            for p in session.peers() {
+                p.conn.close(LOST.into(), b"no codec");
+            }
+            n.call_over(&session.id, false, Vec::new());
             return;
         }
     };
     drop(n);
     let AudioPorts { mic, speaker, guard } = ports;
-    let aec = Arc::new(Mutex::new(EchoCanceller::default()));
-    let jitter = Arc::new(Mutex::new(JitterBuffer::default()));
-    let heard = Arc::new(Mutex::new(Instant::now()));
+    let aec = Arc::new(Mutex::new(VoiceProcessor::new(device.voice().processing)));
     let meter = Arc::new(Mutex::new(Meter::default()));
-    let levels = Arc::new(Levels::default());
     let tuning: Arc<Mutex<Option<Tuning>>> = Arc::new(Mutex::new(None));
-    let deaf = net
-        .upgrade()
-        .and_then(|n| {
-            n.slot(|s| {
-                s.as_mut().filter(|s| s.info.id == id).map(|s| {
-                    s.levels = Some(levels.clone());
-                    s.deaf.clone()
-                })
-            })
-        })
-        .unwrap_or_default();
-    let watched = Watched { jitter: jitter.clone(), heard: heard.clone(), meter: meter.clone(), speaker: speaker.clone(), tuning: tuning.clone() };
 
-    // `watch_call` only returns after closing a call that went silent.
-    let silent = tokio::select! {
-        _ = conn.closed() => false,
-        _ = send_audio(&conn, mic, encoder, aec.clone(), mic_on, meter.clone(), levels.clone(), tuning) => false,
-        _ = receive_audio(&conn, jitter.clone(), heard, meter.clone()) => false,
-        _ = play_audio(&speaker, decoder, aec, jitter, meter, levels, deaf) => false,
-        _ = watch_call(&net, &conn, &id, watched) => true,
+    // `watch_call` returns when nobody else is left in the call.
+    let hung_up = tokio::select! {
+        _ = session.hung_up() => true,
+        _ = send_audio(&session, device.as_ref(), mic, encoder, aec.clone(), meter.clone(), tuning.clone()) => true,
+        _ = play_audio(&session, device.as_ref(), &speaker, aec, meter.clone()) => true,
+        _ = watch_call(&net, &session, &speaker, meter, tuning) => false,
     };
-    // Read before closing it here. Whichever task noticed first, the
-    // connection says why.
-    let lost = silent || connection_lost(conn.close_reason());
-    conn.close(HANG_UP.into(), b"hang up");
+    // Whoever is still in the call, as you leave: they stay. Others hanging
+    // up at the same moment don't count.
+    let (peers, dropped) = session.links();
+    let others = if !hung_up {
+        Vec::new()
+    } else if session.group && !peers.is_empty() {
+        // "I'm hanging up", so people who hang up at the same moment each
+        // see whether they're the last.
+        let bye = StatusPacket { leaving: true, ..status_packet(false, false) }.encode();
+        for _ in 0..3 {
+            for p in &peers {
+                let _ = p.conn.send_datagram(bye.to_vec().into());
+            }
+            tokio::time::sleep(LEAVE_SETTLE / 3).await;
+        }
+        let staying: Vec<Arc<Peer>> = session.peers().into_iter().filter(|p| !lock(&p.status).leaving).collect();
+        with_dropped(identities(&staying), &dropped)
+    } else if session.group {
+        // Someone whose connection dropped is likely still in it.
+        with_dropped(identities(&peers), &dropped)
+    } else {
+        identities(&peers)
+    };
+    // No more getting anyone back.
+    session.left.store(true, Ordering::SeqCst);
+    let lost = !hung_up && session.last_gone_lost.load(Ordering::SeqCst);
+    for p in &peers {
+        p.conn.close(HANG_UP.into(), b"hang up");
+    }
     drop(guard);
     if let Some(n) = net.upgrade() {
-        n.call_over(&id, lost);
+        n.call_over(&session.id, lost, others);
+    }
+}
+
+/// Identities, with those of dropped devices added, each once.
+fn with_dropped(mut identities: Vec<String>, dropped: &[(DeviceCert, StatusPacket)]) -> Vec<String> {
+    for (c, _) in dropped {
+        if !identities.contains(&c.identity) {
+            identities.push(c.identity.clone());
+        }
+    }
+    identities
+}
+
+/// Gets a dropped connection back. The device whose id sorts first dials
+/// again, over and over; the other waits for it, a little longer. Gives up
+/// after a while, or when told the call is over.
+async fn reconnect(net: Weak<Net>, session: Arc<Session>, device: String, since: Instant) {
+    let Some(n) = net.upgrade() else { return };
+    let Ok(me) = n.core.net_identity().map(|i| i.cert) else { return };
+    let dials = me.device < device;
+    let wait = if dials { n.reconnect_for } else { n.reconnect_for + n.reconnect_for / 4 };
+    let until = since + wait;
+    drop(n);
+    if dials && session.group {
+        // They may not know yet: let the old connection go quiet on their
+        // side first, so they take the new one in its place.
+        tokio::select! {
+            _ = session.hung_up() => return,
+            _ = tokio::time::sleep(STALE_AFTER + REDIAL_PAUSE) => {}
+        }
+    }
+    loop {
+        if session.left.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(target) = session.dropped_target(&device, since) else { return };
+        let Some(n) = net.upgrade() else { return };
+        // The call ended some other way.
+        if !n.slot(|s| s.as_ref().is_some_and(|s| s.info.id == session.id)) {
+            return;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            n.give_up(&session, &device, since);
+            return;
+        }
+        if dials {
+            let timeout = left.min(REDIAL_TIMEOUT);
+            // Hanging up while it dials stops it at once.
+            let dialled = tokio::select! {
+                _ = session.hung_up() => return,
+                r = tokio::time::timeout(timeout, n.dial(&session.id, &me, &target, timeout)) => r,
+            };
+            match dialled {
+                Ok(Ok((conn, Answered::Ok | Answered::Joined { .. }))) => {
+                    n.add_peer(&session.id, conn, target.cert, true);
+                    return;
+                }
+                // They're no longer in the call.
+                Ok(Ok((conn, Answered::Gone | Answered::Full))) => {
+                    conn.close(HANG_UP.into(), b"gone");
+                    n.give_up(&session, &device, since);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        drop(n);
+        tokio::time::sleep(REDIAL_PAUSE.min(until.saturating_duration_since(Instant::now()))).await;
+    }
+}
+
+/// One connection of the call: datagrams into its jitter buffer, until it
+/// closes.
+async fn run_peer(net: Weak<Net>, session: Arc<Session>, peer: Arc<Peer>) {
+    while let Ok(datagram) = peer.conn.read_datagram().await {
+        if let Some(p) = AudioPacket::decode(&datagram) {
+            let now = Instant::now();
+            lock(&peer.jitter).push(p.seq, p.opus.to_vec());
+            lock(&peer.arrivals).observe(p.seq, now);
+            *lock(&peer.heard) = now;
+        } else if let Some(status) = StatusPacket::decode(&datagram) {
+            // Their microphone and sound, for the badge on their picture.
+            if std::mem::replace(&mut *lock(&peer.status), status) != status {
+                session.changed.notify_one();
+            }
+        }
+    }
+    let lost = peer.lost.load(Ordering::Relaxed) || connection_lost(peer.conn.close_reason());
+    peer.conn.close(HANG_UP.into(), b"hang up");
+    if let Some(n) = net.upgrade() {
+        n.peer_gone(&session, &peer, lost);
     }
 }
 
@@ -671,7 +1604,6 @@ struct Meter {
     sent: u64,
     microphone: Level,
     speaker: Level,
-    arrivals: JitterMeter,
 }
 
 /// Loudness over a stretch of audio.
@@ -695,31 +1627,25 @@ impl Level {
     }
 }
 
-/// What the watcher reads from the audio tasks.
-struct Watched {
-    jitter: Arc<Mutex<JitterBuffer>>,
-    heard: Arc<Mutex<Instant>>,
-    meter: Arc<Mutex<Meter>>,
-    speaker: Arc<Speaker>,
-    /// The voice's settings for the connection now, for the sender to pick up.
-    tuning: Arc<Mutex<Option<Tuning>>>,
-}
-
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Microphone to datagrams, every 20 ms. Sends silence while the microphone
-/// is off, and while it's quiet so the other side knows the call is alive.
-#[allow(clippy::too_many_arguments)] // each is one part of the call's audio
+/// What the microphone and sound switches say, as a status datagram.
+fn status_packet(mic_on: bool, deaf: bool) -> StatusPacket {
+    StatusPacket { muted: !mic_on, sound_off: deaf, leaving: false }
+}
+
+/// Microphone to datagrams, every 20 ms: encoded once, sent on every
+/// connection. Sends silence while the microphone is off, and while it's
+/// quiet so the other side knows the call is alive.
 async fn send_audio(
-    conn: &Connection,
+    session: &Session,
+    device: &dyn AudioDevice,
     mut mic: tokio::sync::mpsc::Receiver<Vec<f32>>,
     mut encoder: VoiceEncoder,
-    aec: Arc<Mutex<EchoCanceller>>,
-    mic_on: Arc<AtomicBool>,
+    aec: Arc<Mutex<VoiceProcessor>>,
     meter: Arc<Mutex<Meter>>,
-    levels: Arc<Levels>,
     tuning: Arc<Mutex<Option<Tuning>>>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
@@ -727,8 +1653,13 @@ async fn send_audio(
     let mut pending: Vec<f32> = Vec::with_capacity(MIC_MAX);
     let mut last_frame = Instant::now();
     let mut seq: u32 = 0;
+    let mut told = (Instant::now() - Duration::from_secs(10), StatusPacket::default());
+    let mut gate = VoiceGate::default();
     loop {
         tick.tick().await;
+        // How you talk, as it's set right now.
+        let voice = device.voice();
+        lock(&aec).set(voice.processing);
         // The connection's quality changed: retune the voice.
         if let Some(t) = lock(&tuning).take() {
             encoder.tune(t);
@@ -750,15 +1681,24 @@ async fn send_audio(
         if frames.is_empty() && last_frame.elapsed() > MIC_QUIET {
             frames.push(vec![0.0; FRAME_SAMPLES]);
         }
+        let peers = session.peers();
         for mut frame in frames {
-            let on = mic_on.load(Ordering::Relaxed);
+            let on = session.mic.load(Ordering::Relaxed);
             // The level shows even while muted, for the input meter.
-            Levels::hold(&levels.mic, level_db(rms(&frame)));
-            if !on {
+            let level = level_db(rms(&frame));
+            Levels::hold(&session.levels.mic, level);
+            // Sent while you talk, or hold your push to talk key.
+            let sending = gate.open(&voice, level, session.talk.load(Ordering::Relaxed));
+            session.levels.sending.store(sending, Ordering::Relaxed);
+            session.levels.threshold.store(gate.threshold_db(&voice).to_bits(), Ordering::Relaxed);
+            if !on || !sending {
                 frame.fill(0.0);
             }
             if let Some(opus) = encoder.encode(&frame) {
-                let _ = conn.send_datagram(AudioPacket { seq, opus: &opus }.encode().into());
+                let packet = AudioPacket { seq, opus: &opus }.encode();
+                for p in &peers {
+                    let _ = p.conn.send_datagram(packet.clone().into());
+                }
                 seq = seq.wrapping_add(1);
                 let mut m = lock(&meter);
                 m.sent += 1;
@@ -767,30 +1707,26 @@ async fn send_audio(
                 }
             }
         }
-    }
-}
-
-/// Datagrams into the jitter buffer.
-async fn receive_audio(conn: &Connection, jitter: Arc<Mutex<JitterBuffer>>, heard: Arc<Mutex<Instant>>, meter: Arc<Mutex<Meter>>) {
-    while let Ok(datagram) = conn.read_datagram().await {
-        if let Some(p) = AudioPacket::decode(&datagram) {
-            let now = Instant::now();
-            lock(&jitter).push(p.seq, p.opus.to_vec());
-            lock(&meter).arrivals.observe(p.seq, now);
-            *lock(&heard) = now;
+        // Tell the others how your microphone and sound are, when they change
+        // and now and then for anyone who just joined.
+        let status = status_packet(session.mic.load(Ordering::Relaxed), session.deaf.load(Ordering::Relaxed));
+        if status != told.1 || told.0.elapsed() > Duration::from_secs(2) {
+            told = (Instant::now(), status);
+            for p in &peers {
+                let _ = p.conn.send_datagram(status.encode().to_vec().into());
+            }
         }
     }
 }
 
-/// The jitter buffer to the speakers, every 20 ms.
+/// The jitter buffers to the speakers, every 20 ms: each voice decoded on its
+/// own, then mixed. The echo canceller hears the mix.
 async fn play_audio(
-    speaker: &crate::audio::Speaker,
-    mut decoder: VoiceDecoder,
-    aec: Arc<Mutex<EchoCanceller>>,
-    jitter: Arc<Mutex<JitterBuffer>>,
+    session: &Session,
+    device: &dyn AudioDevice,
+    speaker: &Speaker,
+    aec: Arc<Mutex<VoiceProcessor>>,
     meter: Arc<Mutex<Meter>>,
-    levels: Arc<Levels>,
-    deaf: Arc<AtomicBool>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -799,16 +1735,37 @@ async fn play_audio(
         if speaker.buffered() > SPEAKER_AHEAD {
             continue;
         }
-        let next = lock(&jitter).pop();
-        let mut pcm = match next {
-            Next::Packet(p) => decoder.decode(Some(&p)),
-            Next::Lost => decoder.decode(None),
-            Next::Wait => continue,
-        };
+        let mut mix: Option<Vec<f32>> = None;
+        for p in session.peers() {
+            let next = lock(&p.jitter).pop();
+            let pcm = match next {
+                Next::Packet(packet) => lock(&p.decoder).decode(Some(&packet)),
+                Next::Lost => lock(&p.decoder).decode(None),
+                Next::Wait => {
+                    Levels::hold(&p.level, -90.0);
+                    continue;
+                }
+            };
+            Levels::hold(&p.level, level_db(rms(&pcm)));
+            lock(&p.watch).speaker.add(&pcm);
+            // As loud as you set this person.
+            let mut pcm = pcm;
+            let volume = device.volume_of(&p.cert.identity);
+            if volume != 1.0 {
+                pcm.iter_mut().for_each(|x| *x *= volume);
+            }
+            match &mut mix {
+                None => mix = Some(pcm),
+                Some(m) => m.iter_mut().zip(&pcm).for_each(|(a, b)| *a += *b),
+            }
+        }
+        let Some(mut pcm) = mix else { continue };
+        // Several people talking at once can add up past full scale.
+        pcm.iter_mut().for_each(|x| *x = x.clamp(-1.0, 1.0));
         // Who's talking still shows while you're deafened.
-        Levels::hold(&levels.speaker, level_db(rms(&pcm)));
-        // Deafened: keep decoding so the voice picks up cleanly, play silence.
-        if deaf.load(Ordering::Relaxed) {
+        Levels::hold(&session.levels.speaker, level_db(rms(&pcm)));
+        // Deafened: keep decoding so the voices pick up cleanly, play silence.
+        if session.deaf.load(Ordering::Relaxed) {
             pcm.fill(0.0);
         }
         {
@@ -822,45 +1779,175 @@ async fn play_audio(
     }
 }
 
-/// Keeps the path and Call details up to date, and ends a call that went
-/// silent.
-async fn watch_call(net: &Weak<Net>, conn: &Connection, id: &str, w: Watched) {
-    let mut last = (Instant::now(), 0u64, 0u64);
-    let mut control = QualityControl::default();
+/// Keeps Call details, the path and who's in the call up to date, closes
+/// connections that went silent, and tells the group who's in a group call.
+/// Returns when nobody else is left in the call (after a moment, in a group
+/// call, unless someone is still ringing).
+async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speaker>, meter: Arc<Mutex<Meter>>, tuning: Arc<Mutex<Option<Tuning>>>) {
+    let id = session.id.as_str();
     let mut tuned = tuning_for(CallQuality::Good);
     tuned.bitrate = VOICE_BITRATE;
-    // What the last second's loss is measured against: (network packets
-    // lost, audio sent, audio missing, audio expected) so far.
-    let mut before = (0u32, 0u32, 0u32, 0u32);
+    let mut last_stats = Instant::now() - PATH_EVERY;
+    let mut audio_sent_before = 0u32;
+    let mut alone_since: Option<Instant> = None;
+    // Who the group was last told is in the call, and a change not yet told.
+    let mut told: Option<(Vec<String>, Instant)> = None;
+    let mut waiting: Option<(Vec<String>, Instant)> = None;
     loop {
-        if let Some(n) = net.upgrade() {
-            n.update_path(id, conn);
-            let mut stats = call_stats(conn, &w, &mut last);
-            // How well the connection did this second, both ways: our audio
-            // getting through (the network's losses), and theirs reaching us.
-            let missing = stats.audio_lost + stats.audio_late;
-            let expected = missing + stats.audio_received;
-            let pct = |part: u32, whole: u32| if whole == 0 { 0.0 } else { part as f32 * 100.0 / whole as f32 };
-            let out_loss = pct(stats.network_lost.saturating_sub(before.0), stats.audio_sent.saturating_sub(before.1));
-            let in_loss = pct(missing.saturating_sub(before.2), expected.saturating_sub(before.3));
-            before = (stats.network_lost, stats.audio_sent, missing, expected);
-            let quality = control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, out_loss.max(in_loss)));
-            // Through a relay the voice stays at Good's bitrate at most:
-            // relays limit how fast each device may send.
-            let relayed = !conn.paths().iter().find(|p| p.is_selected()).is_some_and(|p| p.is_ip());
-            let want = tuning_for(relay_cap(quality, relayed));
-            if want != tuned {
-                tuned = want;
-                *lock(&w.tuning) = Some(want);
+        let Some(n) = net.upgrade() else { return };
+        let (peers, dropped) = session.links();
+
+        // Connections that went quiet are given up on.
+        for p in &peers {
+            if lock(&p.heard).elapsed() > n.silent_for {
+                p.lost.store(true, Ordering::Relaxed);
+                p.conn.close(LOST.into(), b"lost");
             }
-            stats.quality = Some(quality);
-            stats.bitrate_kbps = tuned.bitrate / 1000;
+        }
+
+        // Nobody connected: the call is trying to get them back.
+        let reconnecting = peers.is_empty() && !dropped.is_empty();
+        let reconnect_changed = n.slot(|s| match s.as_mut().filter(|s| s.info.id == id) {
+            Some(s) if s.info.reconnecting != reconnecting => {
+                s.info.reconnecting = reconnecting;
+                if reconnecting {
+                    s.info.quality = None;
+                }
+                true
+            }
+            _ => false,
+        });
+        if reconnect_changed {
+            n.call_changed();
+        }
+
+        // Nobody else in the call, nor coming back.
+        if reconnecting {
+            alone_since = None;
+        } else if peers.is_empty() {
+            let waiting_to_join = n.slot(|s| s.as_ref().filter(|s| s.info.id == id).is_some_and(|s| !s.rung.is_empty()));
+            if !session.group {
+                return;
+            }
+            if !waiting_to_join && alone_since.get_or_insert_with(Instant::now).elapsed() >= ALONE_GRACE {
+                return;
+            }
+        } else {
+            alone_since = None;
+        }
+
+        // Who's in the call, and how they've set their microphone and sound.
+        let mut people: Vec<CallPerson> = Vec::new();
+        for p in &peers {
+            if people.iter().all(|x| x.identity != p.cert.identity) {
+                let status = *lock(&p.status);
+                people.push(CallPerson {
+                    identity: p.cert.identity.clone(),
+                    muted: status.muted,
+                    deafened: status.sound_off,
+                    quality: *lock(&p.quality),
+                    reconnecting: false,
+                });
+            }
+        }
+        for (cert, status) in &dropped {
+            if people.iter().all(|x| x.identity != cert.identity) {
+                people.push(CallPerson {
+                    identity: cert.identity.clone(),
+                    muted: status.muted,
+                    deafened: status.sound_off,
+                    quality: None,
+                    reconnecting: true,
+                });
+            }
+        }
+        let people_changed = n.slot(|s| match s.as_mut().filter(|s| s.info.id == id) {
+            Some(s) if s.info.people != people => {
+                s.info.people = people;
+                true
+            }
+            _ => false,
+        });
+        if people_changed {
+            n.call_changed();
+        }
+
+        if session.group && !peers.is_empty() {
+            let mut now_in = with_dropped(identities(&peers), &dropped);
+            if let Ok(me) = n.core.net_identity() {
+                now_in.push(me.cert.identity);
+            }
+            now_in.sort();
+            if told.as_ref().map(|t| &t.0) != Some(&now_in) || told.as_ref().is_some_and(|t| t.1.elapsed() > PEOPLE_REFRESH) {
+                match &waiting {
+                    Some((w, since)) if *w == now_in => {
+                        if since.elapsed() >= PEOPLE_SETTLE {
+                            let (chat, started) = n
+                                .slot(|s| s.as_ref().filter(|s| s.info.id == id).map(|s| (s.info.chat_id.clone(), s.started_at.unwrap_or_else(now_ms))))
+                                .unzip();
+                            if let (Some(chat), Some(started)) = (chat, started) {
+                                if let Err(e) = n.core.send_group_call(&chat, id, started, now_in.clone()) {
+                                    tracing::warn!(error = %e, "couldn't tell the group about its call");
+                                }
+                            }
+                            told = Some((now_in, Instant::now()));
+                            waiting = None;
+                        }
+                    }
+                    _ => waiting = Some((now_in, Instant::now())),
+                }
+            } else {
+                waiting = None;
+            }
+        }
+
+        // Once a second: Call details, the path, and the voice's tuning.
+        if last_stats.elapsed() >= PATH_EVERY && !peers.is_empty() {
+            last_stats = Instant::now();
+            let sent_now = lock(&meter).sent.min(u64::from(u32::MAX)) as u32;
+            let sent_delta = sent_now.saturating_sub(audio_sent_before);
+            audio_sent_before = sent_now;
+            let mut rows: Vec<ConnectionStats> = Vec::new();
+            let mut relayed = false;
+            let mut worst: Option<CallQuality> = None;
+            for p in &peers {
+                let mut w = lock(&p.watch);
+                let mut stats = connection_stats(p, &mut w);
+                // How well the connection did this second, both ways: our audio
+                // getting through (the network's losses), and theirs reaching us.
+                let missing = stats.audio_lost + stats.audio_late;
+                let expected = missing + stats.audio_received;
+                let pct = |part: u32, whole: u32| if whole == 0 { 0.0 } else { part as f32 * 100.0 / whole as f32 };
+                let out_loss = pct(stats.network_lost.saturating_sub(w.before.0), sent_delta);
+                let in_loss = pct(missing.saturating_sub(w.before.2), expected.saturating_sub(w.before.3));
+                w.before = (stats.network_lost, sent_now, missing, expected);
+                let quality = w.control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, out_loss.max(in_loss)));
+                stats.quality = Some(quality);
+                *lock(&p.quality) = Some(quality);
+                worst = Some(worst.map_or(quality, |q| q.min(quality)));
+                relayed |= stats.direct != Some(true);
+                rows.push(stats);
+            }
+            // Through a relay the voice stays at Good's bitrate at most:
+            // relays limit how fast each device may send. The weakest
+            // connection sets the quality for all of them.
+            if let Some(quality) = worst {
+                let want = tuning_for(relay_cap(quality, relayed));
+                if want != tuned {
+                    tuned = want;
+                    *lock(&tuning) = Some(want);
+                }
+            }
+            let mut stats = fold_stats(rows, &mut lock(&meter), speaker);
             stats.codec = format!("Opus {} kbps, {} kHz mono, {} ms", tuned.bitrate / 1000, call::SAMPLE_RATE / 1000, call::FRAME_MS);
+            stats.bitrate_kbps = tuned.bitrate / 1000;
+            stats.quality = worst;
+            n.update_path(id, stats.direct, stats.rtt_ms);
             let changed = n.slot(|s| match s.as_mut().filter(|s| s.info.id == id) {
                 Some(s) => {
+                    let changed = s.info.quality != worst;
+                    s.info.quality = worst;
                     s.stats = Some(stats);
-                    let changed = s.info.quality != Some(quality);
-                    s.info.quality = Some(quality);
                     changed
                 }
                 None => false,
@@ -869,10 +1956,11 @@ async fn watch_call(net: &Weak<Net>, conn: &Connection, id: &str, w: Watched) {
                 n.call_changed();
             }
         }
-        tokio::time::sleep(PATH_EVERY).await;
-        if lock(&w.heard).elapsed() > SILENT_FOR {
-            conn.close(LOST.into(), b"lost");
-            return;
+        drop(n);
+        let wait = if waiting.is_some() || alone_since.is_some() { Duration::from_millis(250) } else { PATH_EVERY };
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = session.changed.notified() => {}
         }
     }
 }
@@ -887,18 +1975,17 @@ fn relay_cap(quality: CallQuality, relayed: bool) -> CallQuality {
     }
 }
 
-/// Works out Call details. `last` is when they were last worked out and the
-/// bytes sent and received then, for the rates.
-fn call_stats(conn: &Connection, w: &Watched, last: &mut (Instant, u64, u64)) -> CallStats {
+/// Works out Call details for one connection.
+fn connection_stats(p: &Peer, w: &mut PeerWatch) -> ConnectionStats {
     let now = Instant::now();
-    let totals = conn.stats();
+    let totals = p.conn.stats();
     let (sent_bytes, received_bytes) = (totals.udp_tx.bytes, totals.udp_rx.bytes);
-    let secs = now.duration_since(last.0).as_secs_f32().max(0.001);
+    let secs = now.duration_since(w.last.0).as_secs_f32().max(0.001);
     let kbps = |now: u64, then: u64| (now.saturating_sub(then) as f32 * 8.0 / 1000.0 / secs * 10.0).round() / 10.0;
-    let (send_kbps, receive_kbps) = (kbps(sent_bytes, last.1), kbps(received_bytes, last.2));
-    *last = (now, sent_bytes, received_bytes);
+    let (send_kbps, receive_kbps) = (kbps(sent_bytes, w.last.1), kbps(received_bytes, w.last.2));
+    w.last = (now, sent_bytes, received_bytes);
 
-    let paths = conn.paths();
+    let paths = p.conn.paths();
     let path = paths.iter().find(|p| p.is_selected());
     let path_stats = path.as_ref().map(|p| p.stats());
     let remote = path.as_ref().and_then(|p| match p.remote_addr() {
@@ -907,18 +1994,32 @@ fn call_stats(conn: &Connection, w: &Watched, last: &mut (Instant, u64, u64)) ->
         _ => None,
     });
 
+    let route = path.as_ref().map(|path| {
+        let local = match path.local_addr() {
+            LocalTransportAddr::Ip(ip) => *ip,
+            _ => None,
+        };
+        match path.remote_addr() {
+            TransportAddr::Ip(a) => (None, Some(ip_version(a.ip())), local.map(network_kind), Some(network_kind(a.ip()))),
+            TransportAddr::Relay(url) => (url.host_str().map(str::to_owned), None, None, None),
+            _ => (None, None, None, None),
+        }
+    });
+    let (relay, ip_version, local_network, remote_network) = route.unwrap_or_default();
+    let addrs = p.call_device().addrs;
+    if !addrs.is_empty() {
+        *lock(&p.addrs) = addrs;
+    }
+
     let (counts, depth) = {
-        let j = lock(&w.jitter);
+        let j = lock(&p.jitter);
         (j.counts(), j.depth())
     };
-    let (sent, microphone_db, speaker_db, jitter_ms) = {
-        let mut m = lock(&w.meter);
-        (m.sent, m.microphone.take(), m.speaker.take(), m.arrivals.jitter_ms())
-    };
+    let jitter_ms = lock(&p.arrivals).jitter_ms();
     let expected = counts.received + counts.late + counts.lost;
     let to_u32 = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
-    let frame_ms = call::FRAME_MS;
-    CallStats {
+    ConnectionStats {
+        identity: p.cert.identity.clone(),
         direct: path.as_ref().map(|p| p.is_ip()),
         remote,
         rtt_ms: path.as_ref().and_then(|p| u32::try_from(p.rtt().as_millis()).ok()),
@@ -927,20 +2028,96 @@ fn call_stats(conn: &Connection, w: &Watched, last: &mut (Instant, u64, u64)) ->
         network_lost: to_u32(totals.lost_packets),
         send_kbps,
         receive_kbps,
-        audio_sent: to_u32(sent),
         audio_received: to_u32(counts.received),
         audio_lost: to_u32(counts.lost),
         audio_late: to_u32(counts.late),
         loss_percent: if expected == 0 { 0.0 } else { ((counts.lost + counts.late) as f32 * 1000.0 / expected as f32).round() / 10.0 },
         jitter_ms: (jitter_ms * 10.0).round() / 10.0,
-        buffer_ms: to_u32(depth as u64) * frame_ms,
-        speaker_buffer_ms: to_u32(w.speaker.buffered() as u64 * 1000 / u64::from(call::SAMPLE_RATE)),
+        buffer_ms: to_u32(depth as u64) * call::FRAME_MS,
         concealed: to_u32(counts.concealed),
-        microphone_db,
-        speaker_db,
-        codec: format!("Opus {} kbps, {} kHz mono, {frame_ms} ms", VOICE_BITRATE / 1000, call::SAMPLE_RATE / 1000),
+        speaker_db: w.speaker.take(),
+        quality: None,
+        relay,
+        ip_version,
+        local_network,
+        remote_network,
+    }
+}
+
+/// Which kind of internet address this is (an IPv4 address written as IPv6
+/// counts as IPv4).
+fn ip_version(ip: IpAddr) -> IpVersion {
+    if ip.to_canonical().is_ipv4() {
+        IpVersion::V4
+    } else {
+        IpVersion::V6
+    }
+}
+
+/// What kind of network an address belongs to.
+fn network_kind(ip: IpAddr) -> NetworkKind {
+    let ip = ip.to_canonical();
+    if ip.is_loopback() {
+        return NetworkKind::ThisDevice;
+    }
+    if is_tailscale(&ip) {
+        return NetworkKind::Shared;
+    }
+    let local = match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+        // Unique local (fc00::/7) and link-local (fe80::/10).
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
+    };
+    if local {
+        NetworkKind::Local
+    } else {
+        NetworkKind::Internet
+    }
+}
+
+/// The call's Call details from its connections': for one connection,
+/// that connection's numbers; for several, the totals and the weakest.
+fn fold_stats(rows: Vec<ConnectionStats>, meter: &mut Meter, speaker: &Speaker) -> CallStats {
+    let sum = |f: fn(&ConnectionStats) -> u32| rows.iter().map(f).sum::<u32>();
+    let sumf = |f: fn(&ConnectionStats) -> f32| (rows.iter().map(f).sum::<f32>() * 10.0).round() / 10.0;
+    let (received, lost, late) = (sum(|r| r.audio_received), sum(|r| r.audio_lost), sum(|r| r.audio_late));
+    let expected = received + lost + late;
+    let direct = if rows.iter().any(|r| r.direct.is_none()) {
+        None
+    } else if rows.iter().all(|r| r.direct == Some(true)) {
+        Some(true)
+    } else {
+        Some(false)
+    };
+    let only = if rows.len() == 1 { rows.first() } else { None };
+    CallStats {
+        direct: if rows.is_empty() { None } else { direct },
+        remote: only.and_then(|r| r.remote.clone()),
+        relay: only.and_then(|r| r.relay.clone()),
+        ip_version: only.and_then(|r| r.ip_version),
+        local_network: only.and_then(|r| r.local_network),
+        remote_network: only.and_then(|r| r.remote_network),
+        rtt_ms: rows.iter().filter_map(|r| r.rtt_ms).max(),
+        mtu: rows.iter().filter_map(|r| r.mtu).min(),
+        congestion_window_kb: rows.iter().filter_map(|r| r.congestion_window_kb).min(),
+        network_lost: sum(|r| r.network_lost),
+        send_kbps: sumf(|r| r.send_kbps),
+        receive_kbps: sumf(|r| r.receive_kbps),
+        audio_sent: u32::try_from(meter.sent).unwrap_or(u32::MAX),
+        audio_received: received,
+        audio_lost: lost,
+        audio_late: late,
+        loss_percent: if expected == 0 { 0.0 } else { ((lost + late) as f32 * 1000.0 / expected as f32).round() / 10.0 },
+        jitter_ms: rows.iter().map(|r| r.jitter_ms).fold(0.0, f32::max),
+        buffer_ms: rows.iter().map(|r| r.buffer_ms).max().unwrap_or(0),
+        speaker_buffer_ms: u32::try_from(speaker.buffered() as u64 * 1000 / u64::from(call::SAMPLE_RATE)).unwrap_or(u32::MAX),
+        concealed: sum(|r| r.concealed),
+        microphone_db: meter.microphone.take(),
+        speaker_db: meter.speaker.take(),
+        codec: String::new(),
         bitrate_kbps: VOICE_BITRATE / 1000,
         quality: None,
+        connections: rows,
     }
 }
 
@@ -953,5 +2130,28 @@ mod tests {
         assert_eq!(relay_cap(CallQuality::Excellent, true), CallQuality::Good);
         assert_eq!(relay_cap(CallQuality::Excellent, false), CallQuality::Excellent);
         assert_eq!(relay_cap(CallQuality::Fair, true), CallQuality::Fair, "lower stays as it is");
+    }
+
+    #[test]
+    fn addresses_are_told_apart() {
+        let kind = |ip: &str| network_kind(ip.parse().unwrap());
+        assert_eq!(kind("127.0.0.1"), NetworkKind::ThisDevice);
+        assert_eq!(kind("192.168.1.24"), NetworkKind::Local);
+        assert_eq!(kind("10.0.0.8"), NetworkKind::Local);
+        assert_eq!(kind("fe80::1"), NetworkKind::Local);
+        assert_eq!(kind("fd00::1"), NetworkKind::Local);
+        assert_eq!(kind("100.101.102.103"), NetworkKind::Shared);
+        assert_eq!(kind("203.0.113.9"), NetworkKind::Internet);
+        assert_eq!(kind("2001:db8::1"), NetworkKind::Internet);
+        assert_eq!(ip_version("::ffff:192.168.1.24".parse().unwrap()), IpVersion::V4);
+        assert_eq!(kind("::ffff:192.168.1.24"), NetworkKind::Local);
+        assert_eq!(ip_version("2001:db8::1".parse().unwrap()), IpVersion::V6);
+    }
+
+    #[test]
+    fn the_status_says_what_is_off() {
+        assert_eq!(status_packet(true, false), StatusPacket::default());
+        assert_eq!(status_packet(false, false), StatusPacket { muted: true, ..Default::default() });
+        assert_eq!(status_packet(false, true), StatusPacket { muted: true, sound_off: true, leaving: false });
     }
 }

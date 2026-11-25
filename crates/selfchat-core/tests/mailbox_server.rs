@@ -289,3 +289,47 @@ async fn mailbox_servers_follow_you_to_your_other_devices() {
     home_ep.shutdown().await;
     attic_ep.shutdown().await;
 }
+
+/// Your mailbox server is reached from where it was last seen, with no
+/// lookup answering, and a moved server is still found through the lookup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mailbox_server_is_reached_from_where_it_was_last_seen() {
+    use selfchat_proto::node::{NodeRequest, NodeResponse};
+
+    let node_dir = tempfile::tempdir().unwrap();
+    let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
+    let cfg = IrohConfig { relays: false, own_relay: None, dht: false, mdns: false, localhost_only: true };
+    let endpoint = NodeEndpoint::start(node.clone(), cfg.clone()).await.unwrap();
+    let node_id = id_string(&endpoint.id());
+
+    let (bob, _t) = device("Bob");
+    let lookup = MemoryLookup::new();
+    lookup.set_endpoint_info(endpoint.addr());
+    let net = Net::start(bob.clone(), NetConfig::local(lookup)).await.unwrap();
+    let link = PairingLink { v: 1, code: node.new_pairing_code().await.unwrap(), node: Some(node_id.clone()), relay: None, url: None };
+    net.pair_mailbox_server(&link.encode()).await.unwrap();
+    bob.rename_mailbox(&node_id, Some("Home server")).unwrap();
+    net.shutdown().await;
+
+    // The app opens again and no lookup knows the server: the remembered
+    // address is enough.
+    let net = Net::start(bob.clone(), NetConfig::local(MemoryLookup::new())).await.unwrap();
+    let answer = net.node_call(&node_id, &NodeRequest::Info).await;
+    assert!(matches!(answer, Ok(NodeResponse::Info { .. })), "reached from the remembered address: {answer:?}");
+    let name = |bob: &Core| bob.mailboxes().unwrap().into_iter().find(|m| m.id == node_id).unwrap().name;
+    assert_eq!(name(&bob).as_deref(), Some("Home server"), "named straight away");
+    net.shutdown().await;
+
+    // The server moved (same key, new port): the old address fails and the
+    // lookup still finds it.
+    endpoint.shutdown().await;
+    let moved = NodeEndpoint::start(node.clone(), cfg).await.unwrap();
+    assert_eq!(id_string(&moved.id()), node_id);
+    let lookup = MemoryLookup::new();
+    lookup.set_endpoint_info(moved.addr());
+    let net = Net::start(bob.clone(), NetConfig::local(lookup)).await.unwrap();
+    let answer = net.node_call(&node_id, &NodeRequest::Info).await;
+    assert!(matches!(answer, Ok(NodeResponse::Info { .. })), "found through the lookup: {answer:?}");
+    net.shutdown().await;
+    moved.shutdown().await;
+}

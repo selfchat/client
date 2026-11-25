@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 30;
+const SCHEMA_VERSION: i64 = 31;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -361,6 +361,14 @@ const MIGRATION_30: &str = r#"
 CREATE TABLE seen_notes (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
 "#;
 
+/// Friends of friends: vouches your friends gave you (to show who you both
+/// know when you send a request), and who vouched for people who sent you
+/// one.
+const MIGRATION_31: &str = r#"
+CREATE TABLE vouches (by TEXT PRIMARY KEY, at INTEGER NOT NULL, sig TEXT NOT NULL);
+CREATE TABLE in_common (identity TEXT NOT NULL, friend TEXT NOT NULL, PRIMARY KEY (identity, friend));
+"#;
+
 /// Most early deletes kept; the oldest go first.
 const MAX_EARLY_DELETES: i64 = 1_000;
 
@@ -543,6 +551,7 @@ impl MessageRow {
             pinned: false,
             deleted: self.deleted,
             call: self.call,
+            media: crate::MediaRule::Show,
         }
     }
 }
@@ -664,6 +673,9 @@ impl Store {
         }
         if version < 30 {
             self.conn.execute_batch(MIGRATION_30)?;
+        }
+        if version < 31 {
+            self.conn.execute_batch(MIGRATION_31)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1142,6 +1154,44 @@ impl Store {
         Ok(())
     }
 
+    // Friends of friends ------------------------------------------------------
+
+    /// Keeps a friend's vouch for you, replacing an older one.
+    pub fn put_vouch(&self, by: &str, at: i64, sig: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO vouches (by, at, sig) VALUES (?1, ?2, ?3) ON CONFLICT(by) DO UPDATE SET at = ?2, sig = ?3 WHERE ?2 > at",
+            params![by, at, sig],
+        )?;
+        Ok(())
+    }
+
+    /// Your vouches: (by, at, signature), newest first.
+    pub fn vouches(&self) -> Result<Vec<(String, i64, String)>> {
+        let mut stmt = self.conn.prepare("SELECT by, at, sig FROM vouches ORDER BY at DESC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    pub fn drop_vouch(&self, by: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM vouches WHERE by = ?1", [by])?;
+        Ok(())
+    }
+
+    /// Who of your friends vouched for `identity`, from their request.
+    pub fn set_in_common(&self, identity: &str, friends: &[String]) -> Result<()> {
+        self.conn.execute("DELETE FROM in_common WHERE identity = ?1", [identity])?;
+        for f in friends {
+            self.conn.execute("INSERT OR IGNORE INTO in_common (identity, friend) VALUES (?1, ?2)", params![identity, f])?;
+        }
+        Ok(())
+    }
+
+    pub fn in_common(&self, identity: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT friend FROM in_common WHERE identity = ?1")?;
+        let rows = stmt.query_map([identity], |r| r.get(0))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
     // Replaced recovery words ------------------------------------------------
 
     /// Notes that `identity` moved to `moved_to`: nothing more is taken from it.
@@ -1174,6 +1224,9 @@ impl Store {
                 ("declined", "identity"),
                 ("ignored", "identity"),
                 ("banners", "identity"),
+                ("vouches", "by"),
+                ("in_common", "identity"),
+                ("in_common", "friend"),
             ] {
                 c.execute(&format!("UPDATE OR IGNORE {table} SET {col} = ?2 WHERE {col} = ?1"), params![old, new])?;
                 c.execute(&format!("DELETE FROM {table} WHERE {col} = ?1"), params![old])?;
@@ -1740,6 +1793,12 @@ impl Store {
         )?;
         let rows = stmt.query_map([], message_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// How many rows have changed since the database was opened: when it
+    /// hasn't moved, nothing has.
+    pub fn total_changes(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT total_changes()", [], |r| r.get(0))?)
     }
 
     /// Runs `f` inside one transaction.
@@ -2603,6 +2662,23 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"gifsDirect":true}"#).unwrap();
         s.put_settings(&old).unwrap();
         assert_eq!(s.settings().unwrap().gifs_search, GifSearch::MailboxFirst);
+    }
+
+    #[test]
+    fn where_a_device_was_reached_is_remembered() {
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        let hour = 60 * 60 * 1000;
+        let ips = vec!["192.168.1.20:4433".to_owned()];
+        assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &ips, 1_000).unwrap());
+        // The same again soon after: nothing written.
+        assert!(!s.put_device_addr("home-server", Some("https://relay.example/"), &ips, 2_000).unwrap());
+        // It moved: saved at once. Unchanged for an hour: refreshed.
+        assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &["10.0.0.5:4433".to_owned()], 3_000).unwrap());
+        assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &["10.0.0.5:4433".to_owned()], 3_000 + hour).unwrap());
+        let known = s.device_addrs(0).unwrap();
+        assert_eq!(known, vec![("home-server".to_owned(), Some("https://relay.example/".to_owned()), vec!["10.0.0.5:4433".to_owned()])]);
+        // Old addresses aren't handed out.
+        assert!(s.device_addrs(4_000 + hour).unwrap().is_empty());
     }
 
     #[test]

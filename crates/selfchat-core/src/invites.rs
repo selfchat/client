@@ -43,20 +43,23 @@ impl Core {
             return Ok(());
         }
         let mut settings = s.store.settings()?;
-        settings.privacy = privacy;
+        settings.privacy = privacy.normalized();
         s.store.put_settings(&settings)?;
         s.store.set_meta(PRIVACY_AT, &at.to_string())
     }
 
     /// Whether someone who isn't your friend may start a direct chat with
-    /// you (a friend request), by your privacy settings.
-    pub(crate) fn may_request(s: &Session, identity: &str) -> Result<bool> {
-        Ok(match s.store.settings()?.privacy.friend_requests {
-            crate::RequestsFrom::Everyone => true,
-            // Someone you know of only from a group has a contact row.
-            crate::RequestsFrom::GroupMembers => s.store.contact(identity)?.is_some(),
-            crate::RequestsFrom::Nobody => false,
-        })
+    /// you (a friend request), by your privacy settings: anyone with your
+    /// link, friends of friends (their request carries a friend's vouch),
+    /// or people in your groups. Notes who you both know.
+    pub(crate) fn may_request(s: &Session, identity: &str, first: Option<&selfchat_proto::first_contact::FirstContact>) -> Result<bool> {
+        let sw = s.store.settings()?.privacy.requests_now();
+        let vouched = if sw.friends_of_friends { Self::vouched_by(s, identity, first)? } else { Vec::new() };
+        if !vouched.is_empty() {
+            s.store.set_in_common(identity, &vouched)?;
+        }
+        // Someone you know of only from a group has a contact row.
+        Ok(sw.link || !vouched.is_empty() || (sw.groups && s.store.contact(identity)?.is_some()))
     }
 
     /// Joins a group you were invited to by someone who isn't your friend.
@@ -170,7 +173,7 @@ impl Core {
                 Ok(s.store.chat_invite(chat_id)?.is_some() && s.store.count_messages(chat_id)? >= MAX_INVITE_MESSAGES)
             }
             Some(_) => Ok(s.store.is_contact_hidden(author)?
-                && !s.store.settings()?.privacy.messages_from_anyone
+                && s.store.settings()?.privacy.messages_now() != crate::MessagesFrom::Anyone
                 && !s.store.has_message_from(chat_id, &me)?
                 && s.store.count_messages_from(chat_id, author)? >= MAX_REQUEST_MESSAGES),
             None => Ok(false),

@@ -7,6 +7,8 @@ import type {
   CallLevels,
   CallDeviceKind,
   CallInfo,
+  VoiceSettings,
+  MicTestLevels,
   HeldFor,
   MailboxOfferInfo,
   FoundFriend,
@@ -44,6 +46,14 @@ import type {
   RecoveryFriend,
   HelpCheck,
   HelpStatus,
+  BackupSchedule,
+  BackupSignIn,
+  BackupStorage,
+  BackupStorageKind,
+  FoundBackup,
+  S3Keys,
+  S3Location,
+  SignInClient,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -58,8 +68,16 @@ export type {
   CallDeviceKind,
   CallInfo,
   CallOutcome,
+  CallPerson,
   CallRecord,
   CallState,
+  ConnectionStats,
+  GroupCallInfo,
+  VoiceSettings,
+  Processing,
+  NoiseStrength,
+  InputMode,
+  MicTestLevels,
   CustomStatus,
   HeldFor,
   HoldSettings,
@@ -112,6 +130,16 @@ export type {
   RecoveryFriend,
   HelpCheck,
   HelpStatus,
+  BackupSchedule,
+  BackupSignIn,
+  BackupStorage,
+  BackupStorageKind,
+  FoundBackup,
+  S3Keys,
+  S3Location,
+  SignInClient,
+  StorageSignIn,
+  S3Provider,
 } from "./bindings";
 
 export { CoreError, errorMessage } from "./errors";
@@ -158,10 +186,43 @@ export interface CoreApi {
   downloadAttachment(attachmentId: string): Promise<void>;
   /** Lets the user pick files to send. Paths; empty if cancelled. */
   pickFiles(): Promise<string[]>;
-  /** Backs up to your mailbox now. */
-  backUpNow(): Promise<void>;
-  /** When your last backup reached your mailbox. */
-  lastMailboxBackup(): Promise<number | null>;
+  /** Your backup storage: mailboxes, then storage you added, and how each is doing. */
+  backupStorages(): Promise<BackupStorage[]>;
+  /** "Back up now", for one storage or (null) all of them. */
+  backUpNow(storage: string | null): Promise<void>;
+  /** "Test connection": lists, writes, reads and deletes a small file there. */
+  testBackupStorage(location: S3Location, keys: S3Keys): Promise<void>;
+  /** Adds S3-compatible storage once the connection works; its keys stay on this device. */
+  addBackupStorage(location: S3Location, keys: S3Keys, schedule: BackupSchedule, keep: number): Promise<string>;
+  /** When to back up to a storage, and how many backups to keep (null for a mailbox). */
+  setBackupSchedule(id: string, schedule: BackupSchedule, keep: number | null): Promise<void>;
+  /** Keys for a storage on this device, once they work. */
+  setBackupKeys(id: string, keys: S3Keys): Promise<void>;
+  /** Takes storage off your devices; the backups in it stay. */
+  removeBackupStorage(id: string): Promise<void>;
+  /**
+   * Starts signing in to Google Drive or OneDrive with your own app, for
+   * `storage`, or (null) to add or restore. Open the page, then finish. The
+   * client and the sign-in stay in this device's key store.
+   */
+  startBackupSignIn(kind: BackupStorageKind, client: SignInClient, storage: string | null): Promise<BackupSignIn>;
+  /** Opens a sign-in page in the browser. */
+  openSignInPage(url: string): Promise<void>;
+  /** Waits for you to sign in in the browser. */
+  finishBackupSignIn(signIn: string): Promise<void>;
+  /** Stops waiting for a sign-in, or forgets one that wasn't used. */
+  cancelBackupSignIn(signIn: string): Promise<void>;
+  /** Adds the storage a sign-in was for. */
+  addSignedInStorage(signIn: string, schedule: BackupSchedule, keep: number): Promise<string>;
+  /** Takes the sign-in off this device; the backups stay. */
+  disconnectBackupStorage(id: string): Promise<void>;
+  /** On a new device: the backups for these words in storage, newest first. */
+  findStorageBackups(words: string, location: S3Location, keys: S3Keys): Promise<FoundBackup[]>;
+  /** On a new device: restores from one of them and sets the storage up here. */
+  restoreFromStorage(words: string, location: S3Location, keys: S3Keys, backup: string): Promise<Profile>;
+  /** The same two, for storage you signed in to. */
+  findSignedInBackups(words: string, signIn: string): Promise<FoundBackup[]>;
+  restoreFromSignedIn(words: string, signIn: string, backup: string): Promise<Profile>;
   /** Restores with only the recovery words, from your mailbox. */
   restoreFromMailbox(words: string): Promise<Profile>;
   /** Makes new recovery words and moves your account to them. Returns the new words, to save. */
@@ -338,8 +399,10 @@ export interface CoreApi {
   setTyping(chatId: string, typing: boolean): Promise<void>;
   /** Names of the friends typing in a chat right now. */
   typingIn(chatId: string): Promise<string[]>;
-  /** Calls the friend in a direct chat: rings all their devices. Fails when none rang. */
+  /** Calls a chat: the friend in a direct chat, or everyone in a group. Rings all their devices. Fails when none rang. */
   startCall(chatId: string): Promise<CallInfo>;
+  /** Joins the group call going on in a group (whether or not you were rung). Fails when it's over or full. */
+  joinCall(chatId: string): Promise<CallInfo>;
   /** Answers the call ringing this device. */
   answerCall(): Promise<void>;
   /** Declines the call ringing this device. */
@@ -364,6 +427,23 @@ export interface CoreApi {
   callStats(): Promise<CallStats | null>;
   /** Who's talking in the call right now. */
   callLevels(): Promise<CallLevels | null>;
+  /** Holds your push to talk key, or lets it go. */
+  setTalking(held: boolean): Promise<void>;
+  /** How you talk on calls on this computer, and what's done to your microphone's sound. */
+  voiceSettings(): Promise<VoiceSettings>;
+  /** Changes how you talk. A call that's on follows at once. */
+  setVoiceSettings(settings: VoiceSettings): Promise<void>;
+  /** How loud you play people you changed in group calls, by identity, in percent. */
+  personVolumes(): Promise<Record<string, number>>;
+  /** Sets how loud one person plays in group calls, in percent (up to 200). */
+  setPersonVolume(identity: string, percent: number): Promise<void>;
+  /** Starts testing the microphone, playing you back with `hear`. Not during a call. */
+  startMicTest(hear: boolean): Promise<void>;
+  /** Plays your voice back during a microphone test, or stops. */
+  setMicTestHear(hear: boolean): Promise<void>;
+  /** The microphone test's level; null when none is running. A test nobody asks about stops by itself. */
+  micTestLevels(): Promise<MicTestLevels | null>;
+  stopMicTest(): Promise<void>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
   /** Asks where to save, then writes the words. False if cancelled. */
