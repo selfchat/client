@@ -23,27 +23,27 @@ fn keys() -> S3Keys {
     S3Keys { access_key: ACCESS_KEY.into(), secret_key: SECRET.into() }
 }
 
-struct Device {
-    core: Arc<Core>,
-    secrets: Shared,
+pub(super) struct Device {
+    pub core: Arc<Core>,
+    pub secrets: Shared,
     _dir: tempfile::TempDir,
 }
 
-fn device() -> Device {
+pub(super) fn device() -> Device {
     let dir = tempfile::tempdir().unwrap();
     let (core, secrets) = core(dir.path());
     Device { core: Arc::new(core), secrets, _dir: dir }
 }
 
 /// Alice with one device.
-fn alice() -> Device {
+pub(super) fn alice() -> Device {
     let a = device();
     a.core.create_account("Alice", "#c8f542").unwrap();
     a
 }
 
 /// Alice's laptop and phone, each knowing the other.
-fn two_devices() -> (Device, Device) {
+pub(super) fn two_devices() -> (Device, Device) {
     let (laptop, phone) = (alice(), device());
     let words = laptop.core.recovery_words().unwrap().join(" ");
     phone.core.restore_account(&words, "Alice", "#c8f542", None).unwrap();
@@ -54,7 +54,7 @@ fn two_devices() -> (Device, Device) {
 }
 
 /// The notes about backup storage a device queued for its other devices.
-fn notes(from: &Device) -> Vec<OwnNote> {
+pub(super) fn notes(from: &Device) -> Vec<OwnNote> {
     from.core
         .with(|s| {
             let key = s.words.derive("selfchat/own-notes/v1");
@@ -73,16 +73,16 @@ fn notes(from: &Device) -> Vec<OwnNote> {
         .unwrap()
 }
 
-fn deliver(from: &Device, to: &Device, note: &OwnNote) {
+pub(super) fn deliver(from: &Device, to: &Device, note: &OwnNote) {
     let (cert, sealed) = from.core.with(|s| Ok((s.cert.clone(), Core::seal_own(s, note)?))).unwrap();
     to.core.with(|s| to.core.handle_own(s, &cert, &sealed)).unwrap();
 }
 
-fn rows(d: &Device) -> Vec<BackupStorage> {
+pub(super) fn rows(d: &Device) -> Vec<BackupStorage> {
     d.core.backup_storages().unwrap()
 }
 
-fn row(d: &Device, id: &str) -> BackupStorage {
+pub(super) fn row(d: &Device, id: &str) -> BackupStorage {
     rows(d).into_iter().find(|r| r.id == id).expect("the storage is listed")
 }
 
@@ -280,7 +280,7 @@ async fn backs_up_to_s3_and_restores_a_new_device() {
     assert!(server.names().is_empty(), "the test leaves nothing behind");
     let id = a.core.add_backup_storage(location.clone(), server.keys(), BackupSchedule::Hours { hours: 6 }, 2).unwrap();
 
-    a.core.back_up_to_s3(&id, false).await;
+    a.core.back_up_to_storage(&id, false).await;
     let r = row(&a, &id);
     assert_eq!((r.error, r.backups), (None, Some(1)));
     assert!(r.last_backup_at.is_some() && r.bytes.unwrap() > 100);
@@ -291,11 +291,11 @@ async fn backs_up_to_s3_and_restores_a_new_device() {
     assert!(stored.starts_with(b"SELFCHAT-BACKUP\x01"));
     assert!(!stored.windows(15).any(|w| w == b"kept in storage"), "locked before it leaves");
     // On schedule again, the backup there is recent enough.
-    a.core.back_up_to_s3(&id, false).await;
+    a.core.back_up_to_storage(&id, false).await;
     assert_eq!(server.names().len(), 1);
     // "Back up now" makes more, and only two are kept.
-    a.core.back_up_to_s3(&id, true).await;
-    a.core.back_up_to_s3(&id, true).await;
+    a.core.back_up_to_storage(&id, true).await;
+    a.core.back_up_to_storage(&id, true).await;
     assert_eq!((server.names().len(), row(&a, &id).backups), (2, Some(2)));
 
     // A new device, with the words and the storage's details.
@@ -339,7 +339,7 @@ async fn one_storage_failing_shows_on_its_row_only() {
     let a = alice();
     let works = a.core.add_backup_storage(good.location(""), good.keys(), DAILY, 7).unwrap();
     let fails = a.core.add_backup_storage(bad.location(""), bad.keys(), DAILY, 7).unwrap();
-    tokio::join!(a.core.back_up_to_s3(&works, false), a.core.back_up_to_s3(&fails, false));
+    tokio::join!(a.core.back_up_to_storage(&works, false), a.core.back_up_to_storage(&fails, false));
     assert_eq!(row(&a, &works).error, None);
     assert!(row(&a, &works).last_backup_at.is_some());
     let r = row(&a, &fails);
@@ -352,11 +352,11 @@ async fn new_recovery_words_replace_the_backups_the_old_ones_open() {
     let server = FakeS3::start().await;
     let a = alice();
     let id = a.core.add_backup_storage(server.location(""), server.keys(), DAILY, 7).unwrap();
-    a.core.back_up_to_s3(&id, true).await;
+    a.core.back_up_to_storage(&id, true).await;
     let before = server.names();
     a.core.replace_recovery_words().unwrap();
     assert!(due_ids(&a, now_ms()).contains(&id), "a fresh backup is asked for");
-    a.core.back_up_to_s3(&id, true).await;
+    a.core.back_up_to_storage(&id, true).await;
     let after = server.names();
     assert_eq!(after.len(), 1, "{after:?}");
     assert_ne!(after[0].split('/').next(), before[0].split('/').next(), "in the new words' folder");

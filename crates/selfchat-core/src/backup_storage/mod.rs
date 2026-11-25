@@ -1,6 +1,6 @@
 //! Backup storage: the places your backups go. Your mailbox servers, and
-//! storage you add (S3-compatible for now; each new kind implements
-//! [`backend::Backend`]).
+//! storage you add: S3-compatible, Google Drive and OneDrive (each kind
+//! implements [`backend::Backend`]).
 //!
 //! The same backup goes everywhere, locked with your recovery words before it
 //! leaves this device ([`crate::backup`]).
@@ -12,11 +12,14 @@
 //!   nowhere else, so they're not in the database, a backup, a note or on a
 //!   mailbox. A device that hears of a storage asks for its keys; until then
 //!   another device backs up there.
+//! - Google Drive and OneDrive are signed in to with your own app (see
+//!   [`accounts`]): the client ID, secret and sign-in are keys too. There's
+//!   one of each, with the same id on every device.
 //! - How each storage is doing (last backup, size, what went wrong) is this
 //!   device's own.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -27,24 +30,38 @@ use crate::own::OwnNote;
 use crate::store::Store;
 use crate::{backup, identity::RecoveryWords, now_ms, Core, CoreEvent, Error, Profile, Result, Session};
 
+mod accounts;
 mod backend;
+mod drive;
+#[cfg(test)]
+mod fake_accounts;
 #[cfg(test)]
 mod fake_http;
 #[cfg(test)]
 mod fake_s3;
 mod http;
+mod loopback;
+mod onedrive;
 mod s3;
 mod schedule;
+mod signin;
+#[cfg(test)]
+mod signin_tests;
 #[cfg(test)]
 mod tests;
 
+pub use accounts::{BackupSignIn, StorageSignIn};
 pub use backend::FoundBackup;
 pub(crate) use backend::{Holding, Outcome};
 pub use s3::{S3Keys, S3Location, S3Provider};
 pub use schedule::{BackupSchedule, DEFAULT_KEEP};
+pub use signin::SignInClient;
 
-use backend::{Backend, Run};
+use backend::{Backend, Run, StoredFile};
+use drive::DriveBackend;
+use onedrive::OneDriveBackend;
 use s3::S3Backend;
+use signin::{Account, SignInKeys, SignedIn};
 
 /// Meta keys: the storage you set up (JSON list of [`StorageRecord`]), what
 /// you removed and when, how each is doing on this device, and when the data
@@ -77,6 +94,36 @@ pub enum BackupStorageKind {
     /// One of your mailbox servers (or a built-in mailbox).
     Mailbox,
     S3,
+    GoogleDrive,
+    OneDrive,
+}
+
+/// The ids of storage you sign in to: one of each, the same everywhere.
+const GOOGLE_DRIVE_ID: &str = "google-drive";
+const ONEDRIVE_ID: &str = "onedrive";
+
+fn is_sign_in_id(id: &str) -> bool {
+    id == GOOGLE_DRIVE_ID || id == ONEDRIVE_ID
+}
+
+impl BackupStorageKind {
+    /// Whose account you sign in with, for storage you sign in to.
+    fn account(self) -> Option<Account> {
+        match self {
+            Self::GoogleDrive => Some(Account::Google),
+            Self::OneDrive => Some(Account::Microsoft),
+            Self::Mailbox | Self::S3 => None,
+        }
+    }
+
+    /// The id and target of storage you sign in to.
+    fn signed_in_storage(self) -> Option<(&'static str, StorageTarget)> {
+        match self {
+            Self::GoogleDrive => Some((GOOGLE_DRIVE_ID, StorageTarget::GoogleDrive)),
+            Self::OneDrive => Some((ONEDRIVE_ID, StorageTarget::OneDrive)),
+            Self::Mailbox | Self::S3 => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,6 +132,19 @@ pub(crate) enum StorageTarget {
     /// The record's id is the mailbox's.
     Mailbox,
     S3 { location: S3Location },
+    GoogleDrive,
+    OneDrive,
+}
+
+impl StorageTarget {
+    fn kind(&self) -> BackupStorageKind {
+        match self {
+            Self::Mailbox => BackupStorageKind::Mailbox,
+            Self::S3 { .. } => BackupStorageKind::S3,
+            Self::GoogleDrive => BackupStorageKind::GoogleDrive,
+            Self::OneDrive => BackupStorageKind::OneDrive,
+        }
+    }
 }
 
 /// One storage as your devices share it and backups keep it. A mailbox only
@@ -152,8 +212,11 @@ pub struct BackupStorage {
     /// Why the last try didn't work.
     pub error: Option<String>,
     pub running: bool,
-    /// Added on another device: this one needs its keys to back up there.
+    /// This device can't back up there yet: it needs the keys, or for
+    /// Google Drive and OneDrive, to be signed in.
     pub needs_keys: bool,
+    /// How this device is signed in, for Google Drive and OneDrive.
+    pub sign_in: Option<StorageSignIn>,
 }
 
 /// What this run of the app knows about backing up.
@@ -165,6 +228,16 @@ pub(crate) struct Live {
     asked: HashSet<String>,
     /// Keys read from the key store, so it isn't asked every few seconds.
     keys: HashMap<String, Option<S3Keys>>,
+    /// Sign-ins read from the key store.
+    sign_ins: HashMap<String, Option<SignInKeys>>,
+    /// The sign-in you're in the middle of, if any.
+    signing_in: Option<accounts::Pending>,
+    /// Held while sign-ins are written, so one renewed during a backup can't
+    /// undo a Disconnect.
+    key_writes: Arc<Mutex<()>>,
+    /// Stand-ins for Google and Microsoft.
+    #[cfg(test)]
+    endpoints: Option<Box<(signin::Endpoints, signin::Endpoints)>>,
     /// When changes were last looked for, and the database's change count then.
     watched: Option<(i64, i64)>,
 }
@@ -248,22 +321,39 @@ pub(crate) fn merge_record(store: &Store, value: &Value) -> Result<bool> {
     if removed_records(store)?.iter().any(|(id, at)| *id == record.id && *at >= record.changed_at) {
         return Ok(false);
     }
+    // Storage you sign in to goes by one id, which nothing else takes.
+    let kind = record.target.kind();
+    let right_id = match kind.signed_in_storage() {
+        Some((id, _)) => record.id == id,
+        None => !is_sign_in_id(&record.id),
+    };
+    if !right_id {
+        return Ok(false);
+    }
     let all = records(store)?;
     let old = all.iter().find(|r| r.id == record.id);
     if old.is_some_and(|o| o.changed_at >= record.changed_at) {
         return Ok(false);
     }
+    if old.is_none() && kind != BackupStorageKind::Mailbox && room_for_more(&all).is_err() {
+        return Ok(false);
+    }
     if let StorageTarget::S3 { location } = &record.target {
         let Ok(location) = location.clone().checked() else { return Ok(false) };
-        if old.is_none() && all.iter().filter(|r| r.target != StorageTarget::Mailbox).count() >= MAX_STORAGES {
-            return Ok(false);
-        }
         record.target = StorageTarget::S3 { location };
     }
     record.schedule = record.schedule.normalized();
     record.keep = schedule::clamp_keep(record.keep);
     write_record(store, &record)?;
     Ok(true)
+}
+
+/// Whether another storage can be added.
+fn room_for_more(all: &[StorageRecord]) -> Result<()> {
+    if all.iter().filter(|r| r.target != StorageTarget::Mailbox).count() >= MAX_STORAGES {
+        return Err(Error::Protocol("That's as much backup storage as you can add. Remove one first.".into()));
+    }
+    Ok(())
 }
 
 /// A removal from another device or a backup. True if the storage went.
@@ -362,19 +452,48 @@ impl Core {
     }
 
     pub(crate) fn delete_storage_keys(&self, id: &str) {
-        if let Err(e) = self.secrets.entry(&keys_entry(id)).delete() {
+        let writes = self.live().key_writes.clone();
+        let _held = writes.lock().unwrap_or_else(|p| p.into_inner());
+        let deleted = if is_sign_in_id(id) {
+            signin::delete_keys(self.secrets.as_ref(), &keys_entry(id))
+        } else {
+            self.secrets.entry(&keys_entry(id)).delete()
+        };
+        if let Err(e) = deleted {
             tracing::warn!(error = %e, "couldn't delete a backup storage's keys");
         }
-        self.live().keys.remove(id);
+        let mut live = self.live();
+        live.keys.remove(id);
+        live.sign_ins.remove(id);
     }
 
     /// Forgets every storage's keys, before this device's data is erased.
     pub(crate) fn delete_all_storage_keys(&self) {
+        if let Some(pending) = self.live().signing_in.take() {
+            pending.cancel();
+        }
         let ids: Vec<String> = self.with(|s| Ok(records(&s.store)?.into_iter().map(|r| r.id).collect())).unwrap_or_default();
         for id in ids {
             self.delete_storage_keys(&id);
         }
         *self.live() = Live::default();
+    }
+
+    /// Whether this device can't back up to a storage yet: it has no keys
+    /// for it, or isn't signed in.
+    fn needs_keys(&self, kind: BackupStorageKind, id: &str) -> Result<bool> {
+        Ok(match kind {
+            BackupStorageKind::Mailbox => false,
+            BackupStorageKind::S3 => self.storage_keys(id)?.is_none(),
+            BackupStorageKind::GoogleDrive | BackupStorageKind::OneDrive => {
+                !self.sign_in_keys(id)?.is_some_and(|k| k.signed_in())
+            }
+        })
+    }
+
+    /// What kind of storage `id` is.
+    fn storage_kind(&self, id: &str) -> Result<BackupStorageKind> {
+        self.with(|s| record_of(s, id)?.map(|r| r.target.kind()).ok_or_else(gone))
     }
 
     /// Your backup storage: mailboxes, then storage you added.
@@ -389,10 +508,10 @@ impl Core {
                     let mailbox = r.target == StorageTarget::Mailbox;
                     let state = states.get(&r.id).cloned().unwrap_or_default();
                     BackupStorage {
-                        kind: if mailbox { BackupStorageKind::Mailbox } else { BackupStorageKind::S3 },
+                        kind: r.target.kind(),
                         s3: match r.target {
                             StorageTarget::S3 { location } => Some(location),
-                            StorageTarget::Mailbox => None,
+                            _ => None,
                         },
                         schedule: r.schedule,
                         keep: (!mailbox).then_some(r.keep),
@@ -402,6 +521,7 @@ impl Core {
                         error: state.error,
                         running: false,
                         needs_keys: false,
+                        sign_in: None,
                         id: r.id,
                     }
                 })
@@ -409,7 +529,15 @@ impl Core {
         })?;
         rows.into_iter()
             .map(|mut row| {
-                row.needs_keys = row.kind == BackupStorageKind::S3 && self.storage_keys(&row.id)?.is_none();
+                row.needs_keys = self.needs_keys(row.kind, &row.id)?;
+                if row.kind.account().is_some() {
+                    let keys = self.sign_in_keys(&row.id)?;
+                    row.sign_in = Some(StorageSignIn {
+                        signed_in: !row.needs_keys,
+                        ended: keys.as_ref().is_some_and(|k| k.ended),
+                        client_id: keys.as_ref().map(|k| k.client_id.clone()).filter(|c| !c.is_empty()),
+                    });
+                }
                 let live = self.live();
                 row.running = live.running.contains(&row.id) || live.asked.contains(&row.id);
                 Ok(row)
@@ -437,10 +565,7 @@ impl Core {
             if added.iter().any(|r| matches!(&r.target, StorageTarget::S3 { location: l } if l.same_place(&location))) {
                 return Err(Error::Protocol("You already added that bucket and folder.".into()));
             }
-            if added.len() >= MAX_STORAGES {
-                return Err(Error::Protocol("That's as much backup storage as you can add. Remove one first.".into()));
-            }
-            Ok(())
+            room_for_more(&added)
         })?;
         // The keys first: a storage never shows without them here.
         self.save_storage_keys(&id, &keys)?;
@@ -574,7 +699,10 @@ impl Core {
     pub fn back_up_to(&self, id: &str) -> Result<()> {
         let row = self.backup_storages()?.into_iter().find(|s| s.id == id).ok_or_else(gone)?;
         if row.needs_keys {
-            return Err(Error::Protocol("Enter this storage's keys on this device first.".into()));
+            return Err(Error::Protocol(match row.sign_in {
+                Some(_) => "Sign in on this device first.".into(),
+                None => "Enter this storage's keys on this device first.".into(),
+            }));
         }
         self.live().asked.insert(row.id);
         self.emit(CoreEvent::Backups);
@@ -629,10 +757,7 @@ impl Core {
         };
         let mut due = Vec::new();
         for r in storages {
-            let kind = match r.target {
-                StorageTarget::Mailbox => BackupStorageKind::Mailbox,
-                StorageTarget::S3 { .. } => BackupStorageKind::S3,
-            };
+            let kind = r.target.kind();
             let (running, asked) = {
                 let live = self.live();
                 (live.running.contains(&r.id), live.asked.contains(&r.id))
@@ -650,7 +775,7 @@ impl Core {
                     continue;
                 }
             }
-            if kind == BackupStorageKind::S3 && self.storage_keys(&r.id)?.is_none() {
+            if self.needs_keys(kind, &r.id)? {
                 self.live().asked.remove(&r.id);
                 continue;
             }
@@ -739,24 +864,38 @@ impl Core {
     }
 
     /// Backs up to one storage you added.
-    pub(crate) async fn back_up_to_s3(self: &Arc<Self>, id: &str, asked: bool) {
-        let outcome = self.run_s3(id, asked).await;
+    pub(crate) async fn back_up_to_storage(self: &Arc<Self>, id: &str, asked: bool) {
+        let outcome = self.run_added(id, asked).await;
         if let Err(e) = &outcome {
             tracing::info!(error = %e, "couldn't back up to backup storage");
         }
         self.backup_ended(id, asked, &outcome);
     }
 
-    async fn run_s3(self: &Arc<Self>, id: &str, asked: bool) -> Result<Outcome> {
-        let keys = self.storage_keys(id)?.ok_or_else(|| Error::Protocol("Enter this storage's keys on this device first.".into()))?;
+    /// How to reach a storage you added from this device.
+    fn access(self: &Arc<Self>, record: &StorageRecord) -> Result<Access> {
+        match &record.target {
+            StorageTarget::Mailbox => Err(gone()),
+            StorageTarget::S3 { location } => {
+                let keys = self
+                    .storage_keys(&record.id)?
+                    .ok_or_else(|| Error::Protocol("Enter this storage's keys on this device first.".into()))?;
+                Ok(Access::S3(location.clone(), keys))
+            }
+            StorageTarget::GoogleDrive => Ok(Access::SignedIn(self.signed_in_account(&record.id, Account::Google)?)),
+            StorageTarget::OneDrive => Ok(Access::SignedIn(self.signed_in_account(&record.id, Account::Microsoft)?)),
+        }
+    }
+
+    async fn run_added(self: &Arc<Self>, id: &str, asked: bool) -> Result<Outcome> {
         let changed = self.with(|s| json_meta::<Changes>(&s.store, CHANGES))?.at;
         let (record, folder, device, old) = self.with(|s| {
             let record = record_of(s, id)?.ok_or_else(gone)?;
             let old = states(s)?.get(id).map(|st| st.old_folders.clone()).unwrap_or_default();
             Ok((record, account_folder(&s.words), device_tag(&s.my_device()), old))
         })?;
-        let StorageTarget::S3 { location } = &record.target else { return Err(gone()) };
-        let storage = S3Backend::new(location, &keys, &folder)?;
+        let access = self.access(&record)?;
+        let storage = access.open(&folder)?;
         let plan = Run { device, schedule: record.schedule, keep: record.keep, asked, changed_at: Some(changed), settle: SETTLE };
         let core = self.clone();
         let make = async move {
@@ -767,7 +906,7 @@ impl Core {
         let outcome = backend::run(&storage, &plan, make).await?;
         if matches!(outcome, Outcome::Done { .. }) {
             for old in old.into_iter().filter(|o| *o != folder) {
-                if let Err(e) = empty_folder(&S3Backend::new(location, &keys, &old)?).await {
+                if let Err(e) = empty_folder(&access.open(&old)?).await {
                     tracing::info!(error = %e, "couldn't delete backups the old recovery words open; trying again later");
                     continue;
                 }
@@ -791,15 +930,7 @@ impl Core {
         let parsed = RecoveryWords::parse(words)?;
         let (location, keys) = (location.checked()?, keys.checked()?);
         let storage = S3Backend::new(&location, &keys, &account_folder(&parsed))?;
-        let found = backend::backups(&storage).await?;
-        let bytes = match backend::parse_name(name) {
-            Some(_) => storage.read(name, backend::MAX_BACKUP_BYTES).await?,
-            None => None,
-        };
-        let bytes = bytes.ok_or_else(|| Error::Network("That backup isn't there any more. Look for backups again.".into()))?;
-        // Unlocked here, with the words, and nowhere else.
-        let profile = self.restore_from_backup_bytes(words, &bytes)?;
-        let holding = Holding::of(&found.iter().map(|f| (f.at, f.size)).collect::<Vec<_>>());
+        let (profile, holding) = self.restore_from(words, &storage, name).await?;
         // The account is back whether or not this part works.
         if let Err(e) = self.keep_restored_storage(location, &keys, holding) {
             tracing::warn!(error = %e, "restored, but couldn't set the backup storage up");
@@ -807,6 +938,32 @@ impl Core {
         self.emit(CoreEvent::Profile);
         self.emit(CoreEvent::Chats);
         Ok(profile)
+    }
+
+    /// Restores from the backup called `name` in a storage's folder, and says
+    /// what the storage holds.
+    async fn restore_from<B: Backend>(&self, words: &str, storage: &B, name: &str) -> Result<(Profile, Holding)> {
+        let found = backend::backups(storage).await?;
+        let bytes = match backend::parse_name(name) {
+            Some(_) => storage.read(name, backend::MAX_BACKUP_BYTES).await?,
+            None => None,
+        };
+        let bytes = bytes.ok_or_else(|| Error::Network("That backup isn't there any more. Look for backups again.".into()))?;
+        // Unlocked here, with the words, and nowhere else.
+        let profile = self.restore_from_backup_bytes(words, &bytes)?;
+        Ok((profile, Holding::of(&found.iter().map(|f| (f.at, f.size)).collect::<Vec<_>>())))
+    }
+
+    fn note_holding(&self, id: &str, holding: Holding) -> Result<()> {
+        self.with(|s| {
+            update_state(s, id, |st| {
+                st.last_at = holding.newest;
+                st.bytes = Some(holding.bytes);
+                st.backups = Some(holding.count);
+            })
+        })?;
+        self.emit(CoreEvent::Backups);
+        Ok(())
     }
 
     /// After a restore: the storage it came from, with its keys. The backup
@@ -825,15 +982,7 @@ impl Core {
             }
             None => self.add_backup_storage(location, keys.clone(), BackupSchedule::default(), DEFAULT_KEEP)?,
         };
-        self.with(|s| {
-            update_state(s, &id, |st| {
-                st.last_at = holding.newest;
-                st.bytes = Some(holding.bytes);
-                st.backups = Some(holding.count);
-            })
-        })?;
-        self.emit(CoreEvent::Backups);
-        Ok(())
+        self.note_holding(&id, holding)
     }
 }
 
@@ -841,6 +990,66 @@ fn moved(old: &StorageTarget, new: &StorageTarget) -> bool {
     match (old, new) {
         (StorageTarget::S3 { location: old }, StorageTarget::S3 { location: new }) => !old.same_place(new),
         _ => old != new,
+    }
+}
+
+/// How one device reaches a storage you added.
+enum Access {
+    S3(S3Location, S3Keys),
+    SignedIn(Arc<SignedIn>),
+}
+
+impl Access {
+    /// The folder of one set of recovery words there.
+    fn open(&self, folder: &str) -> Result<AddedStorage> {
+        Ok(match self {
+            Self::S3(location, keys) => AddedStorage::S3(S3Backend::new(location, keys, folder)?),
+            Self::SignedIn(signed) => match signed.account {
+                Account::Google => AddedStorage::Drive(DriveBackend::new(signed.clone(), folder)?),
+                Account::Microsoft => AddedStorage::OneDrive(OneDriveBackend::new(signed.clone(), folder)?),
+            },
+        })
+    }
+}
+
+/// One folder of any storage you added.
+enum AddedStorage {
+    S3(S3Backend),
+    Drive(DriveBackend),
+    OneDrive(OneDriveBackend),
+}
+
+impl Backend for AddedStorage {
+    async fn list(&self) -> Result<Vec<StoredFile>> {
+        match self {
+            Self::S3(s) => s.list().await,
+            Self::Drive(s) => s.list().await,
+            Self::OneDrive(s) => s.list().await,
+        }
+    }
+
+    async fn read(&self, name: &str, max: u64) -> Result<Option<Vec<u8>>> {
+        match self {
+            Self::S3(s) => s.read(name, max).await,
+            Self::Drive(s) => s.read(name, max).await,
+            Self::OneDrive(s) => s.read(name, max).await,
+        }
+    }
+
+    async fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        match self {
+            Self::S3(s) => s.write(name, bytes).await,
+            Self::Drive(s) => s.write(name, bytes).await,
+            Self::OneDrive(s) => s.write(name, bytes).await,
+        }
+    }
+
+    async fn delete(&self, name: &str) -> Result<()> {
+        match self {
+            Self::S3(s) => s.delete(name).await,
+            Self::Drive(s) => s.delete(name).await,
+            Self::OneDrive(s) => s.delete(name).await,
+        }
     }
 }
 

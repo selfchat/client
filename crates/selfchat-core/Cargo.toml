@@ -39,7 +39,9 @@ url = "2"
 # reqwest), and the local time zone for "daily at" schedules.
 rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+# Signing in to Google Drive and OneDrive: PKCE hashes the verifier.
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 tracing = "0.1"
 # End-to-end encryption
 openmls = "0.9"

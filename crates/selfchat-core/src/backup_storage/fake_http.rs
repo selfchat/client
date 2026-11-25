@@ -45,11 +45,15 @@ pub(crate) fn ok(body: impl Into<Vec<u8>>) -> Response {
     Response { status: 200, headers: Vec::new(), body: body.into() }
 }
 
+pub(crate) fn status(status: u16) -> Response {
+    Response { status, ..ok("") }
+}
+
 /// A file, or the part of it asked for.
 pub(crate) fn ranged(bytes: &[u8], range: Option<(usize, usize)>) -> Response {
     match range {
         None => ok(bytes.to_vec()),
-        Some((from, _)) if from >= bytes.len() => Response { status: 416, ..ok("") },
+        Some((from, _)) if from >= bytes.len() => status(416),
         Some((from, to)) => {
             let to = to.min(bytes.len() - 1);
             Response { status: 206, ..ok(bytes[from..=to].to_vec()) }

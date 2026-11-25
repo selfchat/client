@@ -1,8 +1,9 @@
 //! Requests to backup storage: sent again when a connection drops or the
-//! storage is busy, answers read up to a limit, and big files fetched in
-//! ranges.
+//! storage is busy, answers read up to a limit, big files fetched in ranges
+//! and big uploads sent in parts that carry on where they stopped.
 
 use std::future::Future;
+use std::ops::Range;
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, CONTENT_RANGE, RETRY_AFTER};
@@ -164,6 +165,88 @@ pub(super) async fn download<S: Service, F: Future<Output = Result<Answer>> + Se
                 }
             }
             _ => return other(&answer, out.is_empty()).map(|()| None),
+        }
+    }
+}
+
+/// What an answer to a part of an upload, or to asking how far it got, means.
+pub(super) enum Progress {
+    /// All of it is there.
+    Done,
+    /// This much is there.
+    At(usize),
+    /// The storage forgot the upload: start another.
+    Gone,
+    /// Try again in a moment.
+    Again,
+    Refused(Error),
+}
+
+/// How an upload in parts ended, when nothing went wrong.
+#[derive(Debug, PartialEq)]
+pub(super) enum Sent {
+    Done,
+    Gone,
+}
+
+/// Sends `bytes` to an upload the storage started, `chunk` bytes at a time.
+/// After a failure it asks how far the upload got, so only what's missing is
+/// sent again. `part` sends a range, `ask` asks, and `read` understands the
+/// answers.
+pub(super) async fn upload<S: Service>(
+    service: &S,
+    wait: Duration,
+    bytes: &[u8],
+    chunk: usize,
+    part: impl Fn(Range<usize>, Vec<u8>) -> reqwest::RequestBuilder + Send,
+    ask: impl Fn() -> reqwest::RequestBuilder + Send,
+    read: impl Fn(&Answer) -> Progress + Send,
+) -> Result<Sent> {
+    let mut at = 0;
+    // Failures since the upload last got further.
+    let mut failures = 0;
+    let mut asking = false;
+    loop {
+        let request = if asking {
+            ask()
+        } else {
+            let end = (at + chunk).min(bytes.len());
+            part(at..end, bytes[at..end].to_vec())
+        };
+        let (progress, error) = match once(service, request, MAX_ANSWER).await {
+            Ok(answer) => (read(&answer), None),
+            Err(e) => (Progress::Again, Some(e)),
+        };
+        match progress {
+            Progress::Done => return Ok(Sent::Done),
+            Progress::Gone => return Ok(Sent::Gone),
+            Progress::Refused(e) => return Err(e),
+            Progress::At(there) => {
+                if there > bytes.len() {
+                    return Err(service.unreadable());
+                }
+                // All there but not finished: ask again how it stands.
+                let all = there == bytes.len();
+                if there > at && !all {
+                    failures = 0;
+                } else if !asking || all {
+                    failures += 1;
+                    if failures >= TRIES {
+                        return Err(Error::Network("The backup didn't arrive complete. selfchat will try again.".into()));
+                    }
+                    backoff(wait, failures - 1, None).await;
+                }
+                at = there;
+                asking = all;
+            }
+            Progress::Again => {
+                failures += 1;
+                if failures >= TRIES {
+                    return Err(error.unwrap_or_else(|| Error::Network("The backup couldn't be uploaded. selfchat will try again.".into())));
+                }
+                backoff(wait, failures - 1, None).await;
+                asking = true;
+            }
         }
     }
 }

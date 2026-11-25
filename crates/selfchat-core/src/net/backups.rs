@@ -36,7 +36,9 @@ impl Net {
         let (core, net) = (self.core.clone(), self.weak());
         tokio::spawn(async move {
             match due.kind {
-                BackupStorageKind::S3 => core.back_up_to_s3(&due.id, due.asked).await,
+                BackupStorageKind::S3 | BackupStorageKind::GoogleDrive | BackupStorageKind::OneDrive => {
+                    core.back_up_to_storage(&due.id, due.asked).await
+                }
                 BackupStorageKind::Mailbox => {
                     let Some(net) = net.upgrade() else { return };
                     let outcome = net.back_up_to_mailbox(&due.id, due.asked).await;

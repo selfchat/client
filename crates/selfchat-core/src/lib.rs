@@ -33,8 +33,8 @@ mod keys;
 mod vouches;
 pub use recovery::{FriendRecovery, HelpCheck, RecoveryFriend};
 pub use backup_storage::{
-    find_storage_backups, BackupSchedule, BackupStorage, BackupStorageKind, FoundBackup, S3Keys, S3Location, S3Provider,
-    DEFAULT_KEEP,
+    find_storage_backups, BackupSchedule, BackupSignIn, BackupStorage, BackupStorageKind, FoundBackup, S3Keys, S3Location,
+    S3Provider, SignInClient, StorageSignIn, DEFAULT_KEEP,
 };
 mod tidy;
 mod mail;
