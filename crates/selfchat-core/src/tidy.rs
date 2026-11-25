@@ -98,9 +98,21 @@ impl Core {
         Ok(owned && crate::groups::rights(s, chat_id, who)?.edit_group)
     }
 
+    /// A delete that came before its message: applied now it's here.
+    pub(crate) fn apply_early_delete(&self, s: &Session, id: &str) -> Result<bool> {
+        let Some((chat_id, who)) = s.store.take_early_delete(id)? else { return Ok(false) };
+        self.apply_delete(s, &chat_id, &who, id)
+    }
+
     /// Someone deleted a message for everyone. Ignored unless they may.
     pub(crate) fn apply_delete(&self, s: &Session, chat_id: &str, who: &str, id: &str) -> Result<bool> {
-        let Some(row) = s.store.message(id)? else { return Ok(false) };
+        let Some(row) = s.store.message(id)? else {
+            // It hasn't arrived yet: kept, and applied when it does.
+            if id.len() <= 64 {
+                s.store.keep_early_delete(id, chat_id, who, crate::now_ms())?;
+            }
+            return Ok(false);
+        };
         if row.chat_id != chat_id || row.deleted || !Self::may_delete(s, chat_id, &row.author_id, who)? {
             return Ok(false);
         }

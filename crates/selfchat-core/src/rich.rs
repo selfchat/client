@@ -22,6 +22,9 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 const MAX_FILES: usize = 10;
 const MAX_MENTIONS: usize = 50;
 const MAX_EMOJI_CHARS: usize = 16;
+/// Different reactions one message keeps, and one person may add to it.
+const MAX_REACTIONS: usize = 50;
+const MAX_REACTIONS_PER_PERSON: usize = 20;
 /// Most pinned messages in one chat.
 pub const MAX_PINS: usize = 50;
 
@@ -328,7 +331,8 @@ impl Core {
         edited_at: i64,
     ) -> Result<bool> {
         let Some(row) = s.store.message(id)? else { return Ok(false) };
-        if row.chat_id != chat_id || row.author_id != author || row.edited_at.is_some_and(|t| t >= edited_at) {
+        // A deleted message stays deleted: no edit brings its text back.
+        if row.chat_id != chat_id || row.author_id != author || row.deleted || row.edited_at.is_some_and(|t| t >= edited_at) {
             return Ok(false);
         }
         let members = s.store.chat_members(chat_id)?;
@@ -342,8 +346,15 @@ impl Core {
         if emoji.is_empty() || emoji.chars().count() > MAX_EMOJI_CHARS {
             return Ok(false);
         }
-        if s.store.message_chat(id)?.as_deref() != Some(chat_id) {
+        let Some(row) = s.store.message(id)? else { return Ok(false) };
+        if row.chat_id != chat_id || (on && row.deleted) {
             return Ok(false);
+        }
+        if on {
+            let (all, theirs) = s.store.reaction_counts(id, who)?;
+            if all >= MAX_REACTIONS || theirs >= MAX_REACTIONS_PER_PERSON {
+                return Ok(false);
+            }
         }
         s.store.set_reaction(id, who, emoji, on, now_ms())?;
         Ok(true)
@@ -366,7 +377,7 @@ impl Core {
             return Ok(false);
         }
         let Some(row) = s.store.message(id)? else { return Ok(false) };
-        if row.chat_id != chat_id || row.author_id != author {
+        if row.chat_id != chat_id || row.author_id != author || row.deleted {
             return Ok(false);
         }
         s.store.set_embed(id, &embed)?;

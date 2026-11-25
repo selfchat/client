@@ -12,6 +12,9 @@ use crate::{crypto, now_ms, Core, CoreEvent, Error, HoldSettings, Result, Sessio
 
 const LABEL_OWN: &str = "selfchat/own-notes/v1";
 const AAD: &[u8] = b"selfchat/own-note/v1";
+/// How long a read note is remembered, so a copy can't be replayed.
+/// Mail on a mailbox is deleted well before this.
+const SEEN_FOR_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
 /// What one of your devices tells the others.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,6 +98,13 @@ impl Core {
         // Sealed with your words, or (from a device still catching up) with
         // the ones you replaced.
         let bytes = dm::decode_bytes(sealed)?;
+        // Each note is sealed with a fresh nonce, so the same bytes twice
+        // is a copy sent again: ignored.
+        let hash = blake3::hash(&bytes).to_hex().to_string();
+        let now = now_ms();
+        if !s.store.note_seen(&hash, now, now - SEEN_FOR_MS)? {
+            return Ok(vec![]);
+        }
         let plain = match crypto::open(&s.words.derive(LABEL_OWN), &bytes, AAD) {
             Ok(p) => p,
             Err(e) => match Self::retired_words(s) {

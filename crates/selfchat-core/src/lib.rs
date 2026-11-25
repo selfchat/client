@@ -662,6 +662,20 @@ impl Core {
 
     /// Saves where a device was just reached, for connecting again quickly
     /// after the app starts.
+    /// Whether a friend's identity record with this sequence number is at
+    /// least as new as any seen before; remembers it if so.
+    pub(crate) fn record_is_newest(&self, identity: &str, seq: i64) -> Result<bool> {
+        self.with(|s| {
+            let key = format!("record_seq:{identity}");
+            let seen: i64 = s.store.meta(&key)?.and_then(|v| v.parse().ok()).unwrap_or(i64::MIN);
+            if seq < seen {
+                return Ok(false);
+            }
+            s.store.set_meta(&key, &seq.to_string())?;
+            Ok(true)
+        })
+    }
+
     pub(crate) fn remember_device_addr(&self, device: &str, relay: Option<&str>, ips: &[String]) -> Result<()> {
         self.with(|s| s.store.put_device_addr(device, relay, ips, now_ms()).map(|_| ()))
     }

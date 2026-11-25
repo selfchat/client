@@ -5,3 +5,9 @@ src-tauri/gen/
 *.log
 .DS_Store
 .vite/
+
+# Secrets: never commit these.
+.env
+.env.*
+*.pem
+*.key

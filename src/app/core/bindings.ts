@@ -591,9 +591,9 @@ async appLock() : Promise<Result<AppLock, CommandError>> {
 /**
  * Sets a PIN and turns the app lock on, or turns it off (`None`).
  */
-async setAppLockPin(pin: string | null) : Promise<Result<AppLock, CommandError>> {
+async setAppLockPin(pin: string | null, current: string | null) : Promise<Result<AppLock, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_pin", { pin }) };
+    return { status: "ok", data: await TAURI_INVOKE("set_app_lock_pin", { pin, current }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

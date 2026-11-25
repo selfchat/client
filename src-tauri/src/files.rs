@@ -65,12 +65,22 @@ fn safe_mime(mime: &str) -> String {
     }
 }
 
-fn answer(mime: &str, start: u64, end: u64, total: u64, ranged: bool, body: Vec<u8>) -> Response<Vec<u8>> {
-    let b = Response::builder()
+/// The app's own pages, which may read these files from script: the web
+/// view's origin on each system, and the dev server. Nothing else is told
+/// it may (no `*`).
+fn app_origin(request: &Request<Vec<u8>>) -> Option<&str> {
+    let origin = request.headers().get(header::ORIGIN)?.to_str().ok()?;
+    matches!(origin, "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost" | "http://localhost:1420").then_some(origin)
+}
+
+fn answer(origin: Option<&str>, mime: &str, start: u64, end: u64, total: u64, ranged: bool, body: Vec<u8>) -> Response<Vec<u8>> {
+    let mut b = Response::builder()
         .header(header::CONTENT_TYPE, safe_mime(mime))
         .header(header::ACCEPT_RANGES, "bytes")
-        .header("X-Content-Type-Options", "nosniff")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+        .header("X-Content-Type-Options", "nosniff");
+    if let Some(o) = origin {
+        b = b.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, o).header(header::VARY, "Origin");
+    }
     if ranged || end + 1 < total {
         b.status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"))
@@ -86,7 +96,7 @@ pub fn attachment_response(core: &Core, request: &Request<Vec<u8>>) -> Response<
     let (Some(message), Some(file)) = (parts.next(), parts.next()) else { return fail(StatusCode::NOT_FOUND) };
     let Ok((_, mime, total, _)) = core.attachment_range(message, file, 0, 0) else { return fail(StatusCode::NOT_FOUND) };
     if total == 0 {
-        return answer(&mime, 0, 0, 0, false, Vec::new());
+        return answer(app_origin(request), &mime, 0, 0, 0, false, Vec::new());
     }
     let ranged = range_of(request, total);
     let (start, end) = ranged.unwrap_or((0, total - 1));
@@ -96,7 +106,7 @@ pub fn attachment_response(core: &Core, request: &Request<Vec<u8>>) -> Response<
         match core.attachment_range(message, file, start, end) {
             Ok((_, _, _, Some(bytes))) => {
                 let end = start + bytes.len() as u64 - 1;
-                return answer(&mime, start, end, total, ranged.is_some(), bytes);
+                return answer(app_origin(request), &mime, start, end, total, ranged.is_some(), bytes);
             }
             Ok((_, _, _, None)) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(250)),
             Ok(_) => return fail(StatusCode::SERVICE_UNAVAILABLE),
@@ -126,7 +136,7 @@ pub fn localfile_response(staged: &Staged, request: &Request<Vec<u8>>) -> Respon
         _ => "application/octet-stream",
     };
     if total == 0 {
-        return answer(mime, 0, 0, 0, false, Vec::new());
+        return answer(app_origin(request), mime, 0, 0, 0, false, Vec::new());
     }
     let ranged = range_of(request, total);
     let (start, end) = ranged.unwrap_or((0, total - 1));
@@ -135,7 +145,7 @@ pub fn localfile_response(staged: &Staged, request: &Request<Vec<u8>>) -> Respon
     if f.seek(SeekFrom::Start(start)).is_err() || f.read_exact(&mut buf).is_err() {
         return fail(StatusCode::INTERNAL_SERVER_ERROR);
     }
-    answer(mime, start, end, total, ranged.is_some(), buf)
+    answer(app_origin(request), mime, start, end, total, ranged.is_some(), buf)
 }
 
 /// Registers files you picked or dropped so the UI can preview them.

@@ -319,7 +319,8 @@ export interface CoreApi {
   /** The app lock on this device. */
   appLock(): Promise<AppLock>;
   /** Sets a PIN and turns the app lock on, or turns it off (null). */
-  setAppLockPin(pin: string | null): Promise<AppLock>;
+  /** While a PIN is set, `current` must be it. */
+  setAppLockPin(pin: string | null, current?: string): Promise<AppLock>;
   setAppLockOptions(afterMin: number, hello: boolean, onNetworkChange: boolean): Promise<AppLock>;
   checkAppLockPin(pin: string): Promise<boolean>;
   /** What this computer's own unlock is called ("Windows Hello", "Touch ID", ...), or null when it has none the app lock can use. */

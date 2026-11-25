@@ -185,6 +185,10 @@ pub struct Net {
     ring_for: Duration,
     /// When messages held for unknown groups were last dropped.
     held_swept: Mutex<Option<std::time::Instant>>,
+    /// When each person last started calls to you, to limit ringing.
+    rings: Mutex<HashMap<String, Vec<i64>>>,
+    /// Relays your own mailbox servers run, already added to this device's.
+    own_relays: Mutex<HashSet<String>>,
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -281,6 +285,8 @@ impl Net {
             audio: call::CallAudio::default(),
             ring_for: cfg.ring_for,
             held_swept: Mutex::new(None),
+            rings: Mutex::new(HashMap::new()),
+            own_relays: Mutex::new(HashSet::new()),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -458,6 +464,31 @@ impl Net {
         result
     }
 
+    /// Adds the relays your mailbox servers run (they say "relay" among
+    /// what they can do) to this device's, next to iroh's public ones. This
+    /// device then connects through whichever answers fastest, and friends
+    /// reach you through it too.
+    fn use_mailbox_relays(self: &Arc<Self>) {
+        let urls: Vec<iroh::RelayUrl> = self
+            .core
+            .mailboxes()
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|m| m.features)
+            .filter_map(|f| f.strip_prefix("relay=").and_then(|u| u.parse().ok()))
+            .filter(|u: &iroh::RelayUrl| u.scheme() == "https")
+            .filter(|u| !self.own_relays.lock().expect("relays lock").contains(&u.to_string()))
+            .collect();
+        for url in urls {
+            self.own_relays.lock().expect("relays lock").insert(url.to_string());
+            let n = self.clone();
+            tokio::spawn(async move {
+                tracing::info!(relay = %url, "using a relay your mailbox server runs");
+                n.endpoint.insert_relay(url.clone(), std::sync::Arc::new(url.into())).await;
+            });
+        }
+    }
+
     /// Saves where a device was just reached: its relay and the direct
     /// addresses the connection used, so after a restart the app connects
     /// at once instead of waiting for a lookup.
@@ -626,8 +657,19 @@ impl Net {
     /// up to date.
     async fn mailbox_loop(net: Weak<Net>) {
         let mut last_sync: Option<std::time::Instant> = None;
+        let mut last_info: Option<std::time::Instant> = None;
         loop {
             let Some(n) = net.upgrade() else { return };
+            // What each of your mailbox servers can do (a relay of its own,
+            // GIF search): on start, then hourly.
+            if last_info.is_none_or(|t| t.elapsed() >= Duration::from_secs(60 * 60)) {
+                last_info = Some(std::time::Instant::now());
+                for (id, _) in n.core.mailbox_addresses().unwrap_or_default() {
+                    if let Ok(NodeResponse::Info { features, .. }) = n.node_call(&id, &NodeRequest::Info).await {
+                        let _ = n.core.set_mailbox_features(&id, &features);
+                    }
+                }
+            }
             if n.core.take_republish() {
                 n.republish().await;
             }
@@ -1063,6 +1105,7 @@ impl Net {
     fn tick(self: &Arc<Self>) {
         // Messages nobody got in time show as not sent, with a way to resend.
         self.core.expire_unsent();
+        self.use_mailbox_relays();
         // Messages held for groups that never arrived: on start, then hourly.
         {
             let mut last = self.held_swept.lock().expect("held lock");
@@ -1491,6 +1534,11 @@ impl Net {
         let Some(item) = dht.get_mutable_most_recent(&id.0, None).await.map_err(net_err)? else {
             return Ok(None);
         };
+        // An older record than one already seen (replayed from the network)
+        // never replaces what a newer one said.
+        if !self.core.record_is_newest(identity, item.seq())? {
+            return Ok(None);
+        }
         let packet = SignedPacket::from_parts_unchecked(
             item.key(),
             item.signature(),

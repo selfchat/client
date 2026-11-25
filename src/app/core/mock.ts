@@ -966,8 +966,9 @@ export const mockApi: CoreApi = {
   async appLock() {
     return mockLock;
   },
-  async setAppLockPin(pin) {
+  async setAppLockPin(pin, current) {
     if (pin !== null && !/^\d{4,12}$/.test(pin)) throw new CoreError("Use 4 to 12 digits.");
+    if (mockPin !== null && current !== mockPin) throw new CoreError("That isn't your current PIN.");
     mockPin = pin;
     mockLock = { ...mockLock, on: pin !== null };
     return mockLock;

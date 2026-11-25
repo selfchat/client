@@ -12,6 +12,9 @@ export function EmbedCard({ embed: e }: { embed: EmbedInfo }) {
   const [playing, setPlaying] = useState(false);
   const open = () => void openUrl(e.url);
   const youtube = e.video?.startsWith("youtube:") ? e.video.slice("youtube:".length) : null;
+  // The sender's device wrote the site name and title, so the address the
+  // link really opens is shown too.
+  const host = hostOf(e.url);
 
   if (e.isImage && e.image) {
     return (
@@ -23,7 +26,11 @@ export function EmbedCard({ embed: e }: { embed: EmbedInfo }) {
 
   return (
     <div className="mt-1.5 max-w-[min(30rem,100%)] rounded-xl border border-line border-l-4 border-l-volt bg-surface p-3">
-      {e.site && <div className="text-[12px] text-faint">{e.site}</div>}
+      {(e.site || host) && (
+        <div className="text-[12px] text-faint">
+          {e.site && e.site.toLowerCase() !== host ? `${e.site} · ${host}` : host || e.site}
+        </div>
+      )}
       {e.title && (
         <button
           type="button"
@@ -70,4 +77,13 @@ export function EmbedCard({ embed: e }: { embed: EmbedInfo }) {
       )}
     </div>
   );
+}
+
+/** The address a link opens, without "www.". */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
 }

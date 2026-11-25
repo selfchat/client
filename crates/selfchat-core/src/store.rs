@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 28;
+const SCHEMA_VERSION: i64 = 30;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -344,6 +344,26 @@ const MIGRATION_28: &str = r#"
 ALTER TABLE inbox_pending ADD COLUMN sender TEXT;
 "#;
 
+/// Deletes for everyone that arrived before their message, applied when
+/// it does.
+const MIGRATION_29: &str = r#"
+CREATE TABLE early_deletes (
+    message_id  TEXT PRIMARY KEY,
+    chat_id     TEXT NOT NULL,
+    by          TEXT NOT NULL,
+    at          INTEGER NOT NULL
+);
+"#;
+
+/// Notes from your own devices already read (a hash of each sealed note),
+/// so one copied and sent again later is ignored.
+const MIGRATION_30: &str = r#"
+CREATE TABLE seen_notes (hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
+"#;
+
+/// Most early deletes kept; the oldest go first.
+const MAX_EARLY_DELETES: i64 = 1_000;
+
 /// Messages held for groups you don't have yet: at most this many, and
 /// bytes, from one sender, and in all.
 const HELD_PER_SENDER: i64 = 200;
@@ -638,6 +658,12 @@ impl Store {
         }
         if version < 28 {
             self.conn.execute_batch(MIGRATION_28)?;
+        }
+        if version < 29 {
+            self.conn.execute_batch(MIGRATION_29)?;
+        }
+        if version < 30 {
+            self.conn.execute_batch(MIGRATION_30)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1218,6 +1244,48 @@ impl Store {
     }
 
     // Reactions ---------------------------------------------------------------
+
+    /// Different reactions on a message, and how many of them are `identity`'s.
+    pub fn reaction_counts(&self, message_id: &str, identity: &str) -> Result<(usize, usize)> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(DISTINCT emoji), COUNT(CASE WHEN identity = ?2 THEN 1 END) FROM reactions WHERE message_id = ?1",
+            params![message_id, identity],
+            |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
+        )?)
+    }
+
+    /// Records a note as read. False if it was read before. Notes older
+    /// than `forget_before` are forgotten.
+    pub fn note_seen(&self, hash: &str, now: i64, forget_before: i64) -> Result<bool> {
+        self.conn.execute("DELETE FROM seen_notes WHERE at < ?1", [forget_before])?;
+        Ok(self.conn.execute("INSERT OR IGNORE INTO seen_notes (hash, at) VALUES (?1, ?2)", params![hash, now])? == 1)
+    }
+
+    /// Keeps a delete for a message that hasn't arrived yet.
+    pub fn keep_early_delete(&self, message_id: &str, chat_id: &str, by: &str, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO early_deletes (message_id, chat_id, by, at) VALUES (?1, ?2, ?3, ?4)",
+            params![message_id, chat_id, by, now],
+        )?;
+        self.conn.execute(
+            "DELETE FROM early_deletes WHERE message_id NOT IN
+               (SELECT message_id FROM early_deletes ORDER BY at DESC LIMIT ?1)",
+            [MAX_EARLY_DELETES],
+        )?;
+        Ok(())
+    }
+
+    /// The early delete for a message, if any: (chat, who deleted it).
+    pub fn take_early_delete(&self, message_id: &str) -> Result<Option<(String, String)>> {
+        let found: Option<(String, String)> = self
+            .conn
+            .query_row("SELECT chat_id, by FROM early_deletes WHERE message_id = ?1", [message_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        if found.is_some() {
+            self.conn.execute("DELETE FROM early_deletes WHERE message_id = ?1", [message_id])?;
+        }
+        Ok(found)
+    }
 
     pub fn set_reaction(&self, message_id: &str, identity: &str, emoji: &str, on: bool, now: i64) -> Result<()> {
         if on {
@@ -1981,6 +2049,13 @@ impl Store {
     pub fn set_chat_title(&self, chat_id: &str, title: Option<&str>) -> Result<()> {
         self.conn
             .execute("UPDATE chats SET title = ?2 WHERE id = ?1", params![chat_id, title])?;
+        Ok(())
+    }
+
+    /// A group from before owners, for tests.
+    #[cfg(test)]
+    pub fn clear_chat_creator(&self, chat_id: &str) -> Result<()> {
+        self.conn.execute("UPDATE chats SET creator = NULL WHERE id = ?1", [chat_id])?;
         Ok(())
     }
 

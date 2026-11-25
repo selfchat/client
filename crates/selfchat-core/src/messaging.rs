@@ -24,6 +24,9 @@ use crate::{
 /// Meta key: the server setup token waiting to be used.
 const SETUP_TOKEN: &str = "setup_token";
 
+/// Most people a group update or invite may name.
+const MAX_GROUP_MEMBERS: usize = 256;
+
 /// Held messages that never become readable are dropped after a week.
 const HOLD_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Longest wait between delivery attempts to an offline device.
@@ -977,6 +980,10 @@ impl Core {
             return Ok((Response::Ok, vec![]));
         }
         let invite = invite && (!existed || s.store.chat_invite(&info.id)?.is_some());
+        let mut info = info;
+        info.members.truncate(MAX_GROUP_MEMBERS);
+        info.grants.truncate(MAX_GROUP_MEMBERS);
+        info.title = info.title.map(|t| t.chars().take(MAX_TITLE_CHARS).collect());
         let gid = s.mls.join(&dm::decode_bytes(welcome)?)?;
         let group_id = hex::encode(&gid);
         // Who's in the encrypted group (identity, device), as they're known now.
@@ -1300,6 +1307,10 @@ impl Core {
                 if s.store.insert_incoming(&row)? {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                     events.push(CoreEvent::Chats);
+                    // Deleted before it got here: it shows as deleted, quietly.
+                    if self.apply_early_delete(s, &row.id)? {
+                        return Ok(());
+                    }
                     if sender.identity != me {
                         let author = s.store.contact(&sender.identity)?.map(|c| c.name).unwrap_or_else(|| "Someone".into());
                         let chat_title = s
@@ -1443,9 +1454,14 @@ impl Core {
                 }
             }
             AppMessage::Chat { info } => {
-                if info.id != chat_id || info.kind != dm::ChatKind::Group {
+                // Only for groups: a direct chat never takes a group update.
+                if info.id != chat_id || info.kind != dm::ChatKind::Group || s.store.chat_kind(chat_id)?.as_deref() != Some("group") {
                     return Ok(());
                 }
+                let mut info = info;
+                info.members.truncate(MAX_GROUP_MEMBERS);
+                info.grants.truncate(MAX_GROUP_MEMBERS);
+                info.title = info.title.map(|t| t.chars().take(MAX_TITLE_CHARS).collect());
                 // Only what the sender was allowed to change.
                 let can = crate::groups::rights(s, chat_id, &sender.identity)?;
                 let owner = s.store.chat_creator(chat_id)?;
@@ -1455,8 +1471,12 @@ impl Core {
                     s.store.set_chat_title(chat_id, info.title.as_deref())?;
                 }
                 if can.manage {
+                    // A group from before owners gets one only as every device
+                    // would agree: its first member (lowest id) becomes owner,
+                    // and only if that's who the update names.
                     if owner.is_none() {
-                        if let Some(o) = info.owner.as_ref().filter(|o| current.contains(o)) {
+                        let first = current.iter().min();
+                        if let Some(o) = info.owner.as_ref().filter(|o| current.contains(o) && Some(*o) == first) {
                             s.store.set_chat_creator(chat_id, o)?;
                         }
                     }
@@ -1798,6 +1818,95 @@ pub(crate) mod tests {
         alice.core.share_mailbox_gifs("home-server", true).unwrap();
         let m = alice.core.mailboxes().unwrap().into_iter().find(|m| m.id == "home-server").unwrap();
         assert_eq!(m.name.as_deref(), Some("Home"), "never Unnamed mailbox for a server you named");
+    }
+
+    #[test]
+    fn a_deleted_message_stays_deleted() {
+        let (alice, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        befriend(&alice, &bob);
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        let m = alice.core.send_message(&dm_id, "oops").unwrap();
+        pump(&[&alice, &bob]);
+        let (alice_id, bob_id) = (alice.id(), bob.id());
+        bob.core.with(|s| bob.core.apply_delete(s, &dm_id, &alice_id, &m.id)).unwrap();
+        bob.core
+            .with(|s| {
+                assert!(!Core::apply_edit(s, &dm_id, &alice_id, &m.id, "back again", vec![], now_ms() + 1)?);
+                assert!(!bob.core.apply_react(s, &dm_id, &bob_id, &m.id, "👍", true)?);
+                Ok(())
+            })
+            .unwrap();
+        let msg = bob.core.messages(&dm_id, None, 10).unwrap().into_iter().find(|x| x.id == m.id).unwrap();
+        assert!(msg.deleted && msg.body.is_empty());
+    }
+
+    #[test]
+    fn a_delete_that_arrives_first_is_applied_when_the_message_does() {
+        let (alice, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        befriend(&alice, &bob);
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        let m = alice.core.send_message(&dm_id, "never mind").unwrap();
+        // The delete gets to Bob before the message does.
+        bob.core.with(|s| bob.core.apply_delete(s, &dm_id, &alice.id(), &m.id)).unwrap();
+        pump(&[&alice, &bob]);
+        let msg = bob.core.messages(&dm_id, None, 10).unwrap().into_iter().find(|x| x.id == m.id).unwrap();
+        assert!(msg.deleted, "the message arrives already deleted");
+    }
+
+    #[test]
+    fn group_updates_are_limited_and_only_for_groups() {
+        let (alice, bob, carol) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Carol"));
+        befriend(&alice, &bob);
+        befriend(&alice, &carol);
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        let chat = alice.core.create_group_chat("Team", &[bob.id(), carol.id()]).unwrap();
+        pump(&[&alice, &bob, &carol]);
+        let mut events = Vec::new();
+        let sender = alice.cert();
+        bob.core
+            .with(|s| {
+                // A group update in a direct chat: ignored.
+                let mut info = alice.core.with(|a| alice.core.chat_info(a, &chat.id)).unwrap();
+                info.id = dm_id.clone();
+                let msg = serde_json::to_vec(&AppMessage::Chat { info })?;
+                bob.core.handle_app(s, &dm_id, &sender, &msg, &mut events)?;
+                assert_eq!(s.store.chat_kind(&dm_id)?.as_deref(), Some("direct"));
+                // A name longer than the limit is cut.
+                let mut info = alice.core.with(|a| alice.core.chat_info(a, &chat.id)).unwrap();
+                info.title = Some("x".repeat(500));
+                let msg = serde_json::to_vec(&AppMessage::Chat { info })?;
+                bob.core.handle_app(s, &chat.id, &sender, &msg, &mut events)?;
+                let title = s.store.chats()?.into_iter().find(|c| c.id == chat.id).and_then(|c| c.title).unwrap();
+                assert_eq!(title.chars().count(), MAX_TITLE_CHARS);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn nobody_claims_a_group_without_an_owner_alone() {
+        let (alice, bob, carol) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Carol"));
+        befriend(&alice, &bob);
+        befriend(&alice, &carol);
+        let chat = alice.core.create_group_chat("Old group", &[bob.id(), carol.id()]).unwrap();
+        pump(&[&alice, &bob, &carol]);
+        // A group from before owners, on Carol's device.
+        carol.core.with(|s| s.store.clear_chat_creator(&chat.id)).unwrap();
+        let members = carol.core.with(|s| s.store.chat_members(&chat.id)).unwrap();
+        let first = members.iter().min().unwrap().clone();
+        let mut events = Vec::new();
+        for (who, cert) in [(alice.id(), alice.cert()), (bob.id(), bob.cert())] {
+            let mut info = alice.core.with(|a| alice.core.chat_info(a, &chat.id)).unwrap();
+            info.owner = Some(who.clone());
+            let msg = serde_json::to_vec(&AppMessage::Chat { info }).unwrap();
+            carol.core.with(|s| carol.core.handle_app(s, &chat.id, &cert, &msg, &mut events)).unwrap();
+            let owner = carol.core.with(|s| s.store.chat_creator(&chat.id)).unwrap();
+            if who == first {
+                assert_eq!(owner, Some(who), "the first member may become owner");
+            } else {
+                assert_ne!(owner, Some(who), "anyone else can't claim it");
+            }
+        }
     }
 
     #[test]

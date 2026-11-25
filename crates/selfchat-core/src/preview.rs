@@ -68,11 +68,96 @@ pub fn youtube_id(link: &str) -> Option<String> {
         .map(|_| id)
 }
 
+/// Whether an address is on the public internet. Previews never fetch
+/// from your own network (your router, a printer, another computer), or
+/// a page you link to could make your device fetch something local and
+/// send it to the chat as the preview.
+pub(crate) fn public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || o[0] == 0
+                // Shared address space (carrier NAT, and Tailscale).
+                || (o[0] == 100 && (64..128).contains(&o[1]))
+                // Benchmarking and reserved.
+                || (o[0] == 198 && (18..20).contains(&o[1]))
+                || o[0] >= 240)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return public_ip(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique local (fc00::/7) and link-local (fe80::/10).
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                // Documentation (2001:db8::/32).
+                || (s[0] == 0x2001 && s[1] == 0x0db8))
+        }
+    }
+}
+
+/// Whether a link may be fetched: http(s), and if its host is an address,
+/// a public one. Names are checked when they're looked up ([`PublicOnly`]).
+fn fetchable(url: &url::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && match url.host() {
+            Some(url::Host::Ipv4(ip)) => public_ip(ip.into()),
+            Some(url::Host::Ipv6(ip)) => public_ip(ip.into()),
+            Some(url::Host::Domain(d)) => !d.eq_ignore_ascii_case("localhost") && !d.to_ascii_lowercase().ends_with(".localhost"),
+            None => false,
+        }
+}
+
+/// Looks names up, keeping only public addresses.
+struct PublicOnly;
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|a| public_ip(a.ip()))
+                .collect();
+            if addrs.is_empty() {
+                return Err("that address isn't on the public internet".into());
+            }
+            let addrs: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+/// Follows up to 5 redirects, each to a link [`fetchable`] allows.
+fn redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            attempt.error("too many redirects")
+        } else if !fetchable(attempt.url()) {
+            attempt.error("that address isn't on the public internet")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
 fn client() -> Result<reqwest::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(redirects())
+        .dns_resolver(std::sync::Arc::new(PublicOnly))
         // Many sites only fill in their preview tags for link-preview
         // crawlers they recognise; "like Twitterbot" is how preview fetchers
         // usually ask for them.
@@ -84,6 +169,10 @@ fn client() -> Result<reqwest::Client> {
 /// Starts a GET and gives the response with its type (lowercase, no
 /// parameters).
 async fn open(client: &reqwest::Client, url: &str) -> Result<(String, reqwest::Response)> {
+    let parsed = url::Url::parse(url).map_err(|_| Error::Protocol("That isn't a link.".into()))?;
+    if !fetchable(&parsed) {
+        return Err(Error::Network("That address isn't on the public internet.".into()));
+    }
     let resp = client.get(url).send().await.map_err(|e| Error::Network(format!("Couldn't load the page: {e}")))?;
     if !resp.status().is_success() {
         return Err(Error::Network(format!("the site answered {}", resp.status())));
@@ -230,7 +319,8 @@ pub async fn download_video(link: &str, dir: &std::path::Path, max: u64) -> Resu
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10 * 60))
         .connect_timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(redirects())
+        .dns_resolver(std::sync::Arc::new(PublicOnly))
         .user_agent("Mozilla/5.0 (compatible; selfchat link preview; like Twitterbot)")
         .build()
         .map_err(|e| Error::Network(format!("Couldn't load the video: {e}")))?;
@@ -324,6 +414,17 @@ pub async fn link_preview(link: &str) -> Result<LinkPreview> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_only_fetch_from_the_public_internet() {
+        for local in ["http://127.0.0.1/", "http://192.168.1.1/admin", "http://10.0.0.5/", "http://[::1]/", "http://169.254.169.254/latest", "http://100.100.100.100/", "http://localhost:8080/", "file:///etc/passwd", "http://[fd00::1]/"] {
+            assert!(!fetchable(&url::Url::parse(local).unwrap()), "{local}");
+        }
+        for public in ["https://example.com/", "http://93.184.215.14/", "https://[2606:2800:21f:cb07:6820:80da:af6b:8b2c]/"] {
+            assert!(fetchable(&url::Url::parse(public).unwrap()), "{public}");
+        }
+        assert!(!public_ip("::ffff:192.168.0.1".parse().unwrap()), "IPv4 inside IPv6 counts as itself");
+    }
 
     #[test]
     fn finds_links_and_videos() {

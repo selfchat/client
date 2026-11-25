@@ -517,8 +517,8 @@ pub async fn app_lock(core: CoreState<'_>) -> R<selfchat_core::AppLock> {
 /// Sets a PIN and turns the app lock on, or turns it off (`None`).
 #[tauri::command]
 #[specta::specta]
-pub async fn set_app_lock_pin(core: CoreState<'_>, pin: Option<String>) -> R<selfchat_core::AppLock> {
-    Ok(core.set_app_lock_pin(pin.as_deref())?)
+pub async fn set_app_lock_pin(core: CoreState<'_>, pin: Option<String>, current: Option<String>) -> R<selfchat_core::AppLock> {
+    Ok(core.set_app_lock_pin(pin.as_deref(), current.as_deref())?)
 }
 
 /// When the app lock comes on, and whether to offer the computer's own unlock.

@@ -33,6 +33,10 @@ use crate::audio::{
 use crate::{now_ms, CallInfo, CallLevels, CallOutcome, CallQuality, CallState, CallStats, CoreEvent, Error, Result};
 
 /// Louder than this (dB below full scale) counts as talking.
+/// Calls one person may start to you in a few minutes.
+const MAX_RINGS_PER_WINDOW: usize = 5;
+const RING_WINDOW_MS: i64 = 5 * 60 * 1000;
+
 const TALKING_DB: f32 = -45.0;
 /// How fast a held level falls back, in dB a 20 ms frame: about a quarter
 /// second from talking to quiet, so the ring doesn't flicker between words.
@@ -264,6 +268,18 @@ impl Net {
             Ok(n) => n,
             Err(e) => return Response::Error { message: e.to_string(), retry: false },
         };
+        // A friend can't keep you busy by ringing over and over.
+        {
+            let now = now_ms();
+            let mut rings = self.rings.lock().expect("rings lock");
+            rings.retain(|_, at| at.last().is_some_and(|t| now - t < RING_WINDOW_MS));
+            let at = rings.entry(from.identity.clone()).or_default();
+            at.retain(|t| now - t < RING_WINDOW_MS);
+            if !at.is_empty() && at.len() >= MAX_RINGS_PER_WINDOW {
+                return Response::Error { message: "busy".into(), retry: false };
+            }
+            at.push(now);
+        }
         let busy = self.slot(|s| match s {
             Some(s) => s.info.id != id,
             None => {
@@ -475,8 +491,17 @@ impl Net {
             return;
         };
         let real = answer.from.verify() && answer.from.device == remote;
+        // Only a device that was rung answers, and only while its person is
+        // still someone you'd take a call from (not blocked since).
+        let chat = self.slot(|s| s.as_ref().map(|s| s.info.chat_id.clone()));
+        let allowed = real && chat.is_some_and(|c| self.core.check_caller(&remote, &answer.from, &c).is_ok());
         let taken = self.slot(|s| match s.as_mut() {
-            Some(s) if real && s.is(&answer.call, true, CallState::Ringing) && s.info.friend_id == answer.from.identity => {
+            Some(s)
+                if allowed
+                    && s.is(&answer.call, true, CallState::Ringing)
+                    && s.info.friend_id == answer.from.identity
+                    && s.rung.contains(&remote) =>
+            {
                 s.info.state = CallState::Active;
                 s.info.answered_at = Some(now_ms());
                 s.device = Some(remote.clone());

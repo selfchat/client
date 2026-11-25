@@ -1292,6 +1292,7 @@ function AppLockSection() {
   const system = useQuery({ queryKey: ["system-unlock"], queryFn: () => api.systemUnlock() });
   const qc = useQueryClient();
   const [choosing, setChoosing] = useState(false);
+  const [turningOff, setTurningOff] = useState(false);
   const l = lock.data;
   if (!l) return null;
   const refresh = () => void qc.invalidateQueries({ queryKey: ["app-lock"] });
@@ -1304,7 +1305,7 @@ function AppLockSection() {
             checked={l.on}
             onCheckedChange={(on) => {
               if (on) setChoosing(true);
-              else if (confirm("Turn off the app lock on this device?")) void api.setAppLockPin(null).then(refresh);
+              else setTurningOff(true);
             }}
           />
         </Row>
@@ -1353,9 +1354,18 @@ function AppLockSection() {
       </div>
       <ChoosePin
         open={choosing}
+        changing={l.on}
         onClose={() => setChoosing(false)}
         onDone={() => {
           setChoosing(false);
+          refresh();
+        }}
+      />
+      <TurnOffLock
+        open={turningOff}
+        onClose={() => setTurningOff(false)}
+        onDone={() => {
+          setTurningOff(false);
           refresh();
         }}
       />
@@ -1363,44 +1373,100 @@ function AppLockSection() {
   );
 }
 
-/** Choosing a PIN: typed twice, so a slip doesn't lock you out. */
-function ChoosePin({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+const pinDigits = (v: string) => v.replace(/\D/g, "").slice(0, 12);
+
+/** Choosing a PIN: typed twice, so a slip doesn't lock you out. Changing
+ * one asks for the current PIN first. */
+function ChoosePin({ open, changing, onClose, onDone }: { open: boolean; changing: boolean; onClose: () => void; onDone: () => void }) {
+  const [current, setCurrent] = useState("");
   const [pin, setPin] = useState("");
   const [again, setAgain] = useState("");
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (open) {
+      setCurrent("");
       setPin("");
       setAgain("");
       setError(null);
     }
   }, [open]);
-  const digits = (v: string) => v.replace(/\D/g, "").slice(0, 12);
+  const digits = pinDigits;
   return (
-    <Dialog open={open} onClose={onClose} title="Choose a PIN" description="4 to 12 digits. You'll type it when selfchat opens on this device.">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={changing ? "Change your PIN" : "Choose a PIN"}
+      description="4 to 12 digits. You'll type it when selfchat opens on this device."
+    >
       <form
         className="flex flex-col gap-3"
         onSubmit={async (e) => {
           e.preventDefault();
           if (pin !== again) return setError("Those PINs don't match.");
           try {
-            await api.setAppLockPin(pin);
+            await api.setAppLockPin(pin, changing ? current : undefined);
             onDone();
           } catch (err) {
             setError(errorMessage(err));
           }
         }}
       >
-        <Field label="PIN">
+        {changing && (
+          <Field label="Current PIN">
+            <Input type="password" inputMode="numeric" autoComplete="current-password" value={current} onChange={(e) => setCurrent(digits(e.target.value))} />
+          </Field>
+        )}
+        <Field label={changing ? "New PIN" : "PIN"}>
           <Input type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(digits(e.target.value))} />
         </Field>
         <Field label="Type it again">
           <Input type="password" inputMode="numeric" autoComplete="new-password" value={again} onChange={(e) => setAgain(digits(e.target.value))} />
         </Field>
         {error && <p className="text-[13px] text-danger">{error}</p>}
-        <Button variant="primary" type="submit" disabled={pin.length < 4 || again.length < 4}>
-          Turn on app lock
+        <Button variant="primary" type="submit" disabled={pin.length < 4 || again.length < 4 || (changing && current.length < 4)}>
+          {changing ? "Change PIN" : "Turn on app lock"}
         </Button>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Turning the app lock off: only with the current PIN. */
+function TurnOffLock({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+  const [current, setCurrent] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      setCurrent("");
+      setError(null);
+    }
+  }, [open]);
+  return (
+    <Dialog open={open} onClose={onClose} title="Turn off the app lock" description="Type your PIN. Anyone using this computer can then open selfchat.">
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await api.setAppLockPin(null, current);
+            onDone();
+          } catch (err) {
+            setError(errorMessage(err));
+          }
+        }}
+      >
+        <Field label="Current PIN">
+          <Input autoFocus type="password" inputMode="numeric" autoComplete="current-password" value={current} onChange={(e) => setCurrent(pinDigits(e.target.value))} />
+        </Field>
+        {error && <p className="text-[13px] text-danger">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" type="submit" disabled={current.length < 4}>
+            Turn off
+          </Button>
+        </div>
       </form>
     </Dialog>
   );
