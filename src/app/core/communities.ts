@@ -5,6 +5,7 @@
  * desktop app starts with none.
  */
 import { create } from "zustand";
+import { moveCategory, moveChannel, type Place } from "../lib/channel-order";
 import { api, type Contact } from "./api";
 import { sampleCommunities } from "./mock-communities";
 
@@ -92,9 +93,10 @@ interface CommunitiesState {
   setChannelMuted: (communityId: string, channelId: string, on: boolean) => void;
   leave: (id: string) => void;
   fold: (communityId: string, categoryId: string) => void;
-  setLoose: (communityId: string, channels: string[]) => void;
-  setCategoryChannels: (communityId: string, categoryId: string, channels: string[]) => void;
-  setCategories: (communityId: string, ids: string[]) => void;
+  /** Move a channel within its list, to another category or into/out of the loose list (`category: null`). */
+  moveChannel: (communityId: string, channelId: string, to: Place) => void;
+  /** Move a category, with its channels, to a position among the categories. */
+  moveCategory: (communityId: string, categoryId: string, index: number) => void;
   addChannel: (communityId: string, channel: { name: string; kind: "text" | "voice"; categoryId: string | null }) => string;
   request: (identity: string) => void;
 }
@@ -127,11 +129,8 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
       ...c,
       categories: c.categories.map((k) => (k.id === categoryId ? { ...k, folded: !k.folded } : k)),
     })),
-  setLoose: (communityId, channels) => get().update(communityId, (c) => ({ ...c, loose: channels })),
-  setCategoryChannels: (communityId, categoryId, channels) =>
-    get().update(communityId, (c) => ({ ...c, categories: c.categories.map((k) => (k.id === categoryId ? { ...k, channels } : k)) })),
-  setCategories: (communityId, ids) =>
-    get().update(communityId, (c) => ({ ...c, categories: ids.map((id) => c.categories.find((k) => k.id === id)!).filter(Boolean) })),
+  moveChannel: (communityId, channelId, to) => get().update(communityId, (c) => moveChannel(c, channelId, to)),
+  moveCategory: (communityId, categoryId, index) => get().update(communityId, (c) => moveCategory(c, categoryId, index)),
   addChannel: (communityId, { name, kind, categoryId }) => {
     const id = `${communityId}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "channel"}-${Date.now().toString(36)}`;
     get().update(communityId, (c) => ({

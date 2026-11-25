@@ -2,28 +2,130 @@
  * A community's channels: its name and menu at the top, channels outside any
  * category, then categories you can fold, each with its channels and voice
  * channels. People in a voice channel show under it. Members who may manage
- * channels can drag channels and categories and add a channel from a category's +.
+ * channels can drag channels and categories (or move them from their menus)
+ * and add a channel from a category's +.
  */
+import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { AnimatePresence, motion, Reorder, useDragControls } from "motion/react";
-import { Bell, BellOff, CheckCheck, ChevronDown, GripVertical, Hash, LogOut, Plus, Settings, UserPlus, Volume2 } from "lucide-react";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, Hash, LogOut, Plus, Settings, UserPlus, Volume2 } from "lucide-react";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
 import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
+import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
 import { CallDock } from "./call";
 import { MeCard } from "./status-menu";
-import { useContextMenu } from "./people";
+import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
 import { TalkingAvatar, joinVoiceChannel, useVoiceChannel } from "./community-voice";
+import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
+
+/** Where a menu opens: the pointer, or where a finger was held. */
+type MenuAt = { clientX: number; clientY: number; preventDefault: () => void };
+
+/** What the rows need from the pane. */
+interface List {
+  /** The community as it's shown: while dragging, with the dragged item where it would land. */
+  community: Community;
+  manage: boolean;
+  active: string | undefined;
+  dnd: ChannelDnd;
+  /** Changes when the order does, so rows only glide when something moved. */
+  order: string;
+  channelMenu: (at: MenuAt, channelId: string) => void;
+  categoryMenu: (at: MenuAt, categoryId: string) => void;
+}
 
 export function ChannelsPane({ community, activeChannel, className }: { community: Community; activeChannel: string | undefined; className?: string }) {
   const navigate = useNavigate();
   const menu = useContextMenu();
   const show = useCommunityDialog((s) => s.show);
-  const { leave, setCategories, setLoose, readCommunity } = useCommunities.getState();
+  const { leave, readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
   const manage = canManageChannels(community);
+  const scroller = useRef<HTMLDivElement>(null);
+  const dnd = useChannelDrag(community, manage, scroller);
+  const shown = dnd.layout;
+  const order = `${dnd.drag?.id ?? ""}|${shown.loose.join()}|${shown.categories.map((k) => `${k.id}:${k.channels.join()}`).join("|")}`;
+
+  // Moving from a menu keeps the keyboard where it was: on what moved.
+  const refocus = (selector: string, fallback?: string) =>
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const el = scroller.current?.querySelector<HTMLElement>(selector) ?? (fallback ? scroller.current?.querySelector<HTMLElement>(fallback) : null);
+        el?.focus();
+      }),
+    );
+
+  const moveTo = (channelId: string, to: Place) => {
+    moveChannel(community.id, channelId, to);
+    const k = community.categories.find((c) => c.id === to.category);
+    dnd.announce(`Moved ${community.channels[channelId]!.name} to ${k ? k.name : "no category"}, position ${to.index + 1}.`);
+    refocus(`[data-dnd-row="${channelId}"] button`, k ? `[data-dnd-head="${k.id}"] button` : undefined);
+  };
+
+  const channelMenu: List["channelMenu"] = (at, channelId) => {
+    const channel = community.channels[channelId]!;
+    const items: MenuItem[] = [
+      { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channelId) },
+      channel.muted
+        ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channelId, false) }
+        : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channelId, true) },
+    ];
+    const here = placeOf(community, channelId);
+    if (manage && here) {
+      const up = stepOf(community, channelId, -1);
+      const down = stepOf(community, channelId, 1);
+      const targets: { id: string | null; name: string }[] = [{ id: null, name: "No category" }, ...community.categories];
+      items.push(
+        { label: "Move up", icon: <ArrowUp />, disabled: !up, run: () => up && moveTo(channelId, up) },
+        { label: "Move down", icon: <ArrowDown />, disabled: !down, run: () => down && moveTo(channelId, down) },
+        {
+          label: "Move to category",
+          icon: <FolderInput />,
+          run: () => {},
+          items: targets.map((t) => ({
+            label: t.name,
+            icon: <Folder />,
+            disabled: t.id === here.category,
+            // To the end of that list.
+            run: () => moveTo(channelId, { category: t.id, index: listOf(community, t.id)?.length ?? 0 }),
+          })),
+        },
+      );
+    }
+    menu.open(at, items);
+  };
+
+  const categoryMenu: List["categoryMenu"] = (at, categoryId) => {
+    if (!manage) return;
+    const step = (direction: -1 | 1, label: string, icon: React.ReactNode): MenuItem => {
+      const index = categoryStep(community, categoryId, direction);
+      return {
+        label,
+        icon,
+        disabled: index === null,
+        run: () => {
+          if (index === null) return;
+          moveCategory(community.id, categoryId, index);
+          dnd.announce(`Moved ${community.categories.find((k) => k.id === categoryId)!.name} to position ${index + 1}.`);
+          refocus(`[data-dnd-head="${categoryId}"] button`);
+        },
+      };
+    };
+    menu.open(at, [
+      { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, categoryId) },
+      step(-1, "Move up", <ArrowUp />),
+      step(1, "Move down", <ArrowDown />),
+    ]);
+  };
+
+  const list: List = { community: shown, manage, active: activeChannel, dnd, order, channelMenu, categoryMenu };
+  const dragged = dnd.drag;
+  const ghost = dnd.ghost;
+  const ghostChannel = ghost?.kind === "channel" ? community.channels[ghost.id] : undefined;
+  const ghostCategory = ghost?.kind === "category" ? community.categories.find((k) => k.id === ghost.id) : undefined;
 
   return (
     <Pane className={cn("w-[248px] shrink-0", className)}>
@@ -59,83 +161,67 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
         </button>
       </PaneHeader>
 
-      <div className="flex-1 overflow-x-hidden overflow-y-auto p-2">
-        <ChannelList community={community} ids={community.loose} manage={manage} active={activeChannel} onReorder={(ids) => setLoose(community.id, ids)} />
-        <Reorder.Group
-          as="div"
-          axis="y"
-          values={community.categories.map((k) => k.id)}
-          onReorder={(ids) => setCategories(community.id, ids)}
-          className="flex flex-col"
-        >
-          {community.categories.map((k) =>
-            manage ? (
-              <DraggableCategory key={k.id} community={community} category={k} manage active={activeChannel} />
+      {/* `relative` and `layoutScroll`: dragging measures rows against this list, and they glide right when it's scrolled. */}
+      <motion.div ref={scroller} layoutScroll className="relative flex-1 overflow-x-hidden overflow-y-auto p-2">
+        <LayoutGroup key={community.id}>
+          <ChannelList {...list} category={null} ids={shown.loose} />
+          {shown.categories.map((k) =>
+            dragged?.kind === "category" && dragged.id === k.id ? (
+              <DropSlot key="drop-slot" height={dragged.slotHeight} offset={12} />
             ) : (
-              <div key={k.id}>
-                <CategoryBlock community={community} category={k} manage={false} active={activeChannel} />
-              </div>
+              <CategoryBlock key={k.id} {...list} category={k} />
             ),
           )}
-        </Reorder.Group>
+        </LayoutGroup>
         {community.loose.length === 0 && community.categories.length === 0 && <p className="px-3 py-6 text-center text-[13px] text-muted">No channels yet.</p>}
-      </div>
+      </motion.div>
+      <p role="status" aria-live="polite" className="sr-only">
+        {dnd.announcement}
+      </p>
+      <DragGhost dnd={dnd}>
+        {ghostChannel && <ChannelContent community={community} channel={ghostChannel} active={ghostChannel.id === activeChannel} />}
+        {ghostCategory && (
+          <div className="flex items-center gap-1 px-1.5 py-1 text-[11.5px] font-semibold tracking-wide text-muted uppercase">
+            <ChevronDown className={cn("size-3.5", ghostCategory.folded && "-rotate-90")} />
+            <span className="min-w-0 flex-1 truncate">{ghostCategory.name}</span>
+            <span className="rounded-full bg-surface-2 px-1.5 text-[11px] normal-case">
+              {ghostCategory.channels.length} {ghostCategory.channels.length === 1 ? "channel" : "channels"}
+            </span>
+          </div>
+        )}
+      </DragGhost>
       <CallDock />
       <MeCard />
     </Pane>
   );
 }
 
-/** A category you can drag by its grip. */
-function DraggableCategory({ community, category, manage, active }: { community: Community; category: Category; manage: boolean; active: string | undefined }) {
-  const controls = useDragControls();
-  return (
-    <Reorder.Item as="div" value={category.id} dragListener={false} dragControls={controls} transition={spring.smooth} whileDrag={{ scale: 1.02, zIndex: 10 }}>
-      <CategoryBlock community={community} category={category} manage={manage} active={active} onGrip={(e) => controls.start(e)} />
-    </Reorder.Item>
-  );
-}
-
-function CategoryBlock({
-  community,
-  category: k,
-  manage,
-  active,
-  onGrip,
-}: {
-  community: Community;
-  category: Category;
-  manage: boolean;
-  active: string | undefined;
-  onGrip?: (e: React.PointerEvent) => void;
-}) {
+function CategoryBlock({ category: k, ...list }: List & { category: Category }) {
+  const { community, manage, dnd, order, categoryMenu } = list;
   const fold = useCommunities((s) => s.fold);
-  const setCategoryChannels = useCommunities((s) => s.setCategoryChannels);
   const show = useCommunityDialog((s) => s.show);
   const channels = k.channels.map((id) => community.channels[id]!).filter(Boolean);
   const unread = channels.some((r) => !r.muted && r.unread > 0);
   const mentions = channels.reduce((n, r) => n + (r.muted ? 0 : r.mentions), 0);
+  const drag = dnd.drag;
+  // A channel held over a folded category: it will go to the end of it.
+  const into = k.folded && drag?.kind === "channel" && drag.place.category === k.id;
   return (
-    <section className="group/category mt-3" aria-labelledby={`cat-${k.id}`}>
-      <div className="relative flex items-center gap-0.5 px-0.5 py-1">
-        {manage && (
-          <span
-            onPointerDown={onGrip}
-            aria-hidden
-            data-tooltip="Drag to move the category"
-            className="absolute -left-2 flex h-5 w-3 cursor-grab touch-none items-center justify-center text-faint opacity-0 group-hover/category:opacity-100 active:cursor-grabbing"
-          >
-            <GripVertical className="size-3.5" />
-          </span>
-        )}
+    <motion.section layout="position" layoutDependency={order} transition={spring.smooth} data-dnd-category={k.id} className="pt-3" aria-labelledby={`cat-${k.id}`}>
+      <div
+        {...dnd.source("category", k.id, (at) => categoryMenu({ clientX: at.x, clientY: at.y, preventDefault: () => {} }, k.id))}
+        onContextMenu={(e) => categoryMenu(e, k.id)}
+        data-dnd-head={k.id}
+        className={cn("flex items-center gap-0.5 rounded-md px-0.5", manage && "touch-manipulation select-none [-webkit-touch-callout:none]", into && "bg-volt-soft")}
+      >
         <button
           type="button"
           id={`cat-${k.id}`}
           aria-expanded={!k.folded}
           onClick={() => fold(community.id, k.id)}
           className={cn(
-            "flex flex-1 items-center gap-1 rounded-md px-1 text-left text-[11.5px] font-semibold tracking-wide uppercase hover:text-muted",
-            k.folded && unread ? "text-fg" : "text-faint",
+            "flex min-h-6 min-w-0 flex-1 items-center gap-1 rounded-md px-1 text-left text-[11.5px] font-semibold tracking-wide uppercase hover:text-muted pointer-coarse:min-h-8",
+            into ? "text-volt-text" : k.folded && unread ? "text-fg" : "text-faint",
           )}
         >
           <motion.span animate={{ rotate: k.folded ? -90 : 0 }} transition={spring.snappy} className="flex">
@@ -150,6 +236,7 @@ function CategoryBlock({
         {manage && (
           <button
             type="button"
+            data-no-drag
             aria-label={`Add a channel to ${k.name}`}
             data-tooltip={`Add a channel to ${k.name}`}
             onClick={() => show("addChannel", community.id, k.id)}
@@ -159,56 +246,51 @@ function CategoryBlock({
           </button>
         )}
       </div>
+      {into && drag && <DropSlot key="drop-slot" height={drag.slotHeight} />}
       <AnimatePresence initial={false}>
         {!k.folded && (
           <motion.div key="channels" {...collapse} className="overflow-hidden">
-            <ChannelList community={community} ids={k.channels} manage={manage} active={active} onReorder={(ids) => setCategoryChannels(community.id, k.id, ids)} />
+            <ChannelList {...list} category={k.id} ids={k.channels} />
             {k.channels.length === 0 && <p className="px-2 py-1.5 text-[12.5px] text-faint">No channels in this category.</p>}
           </motion.div>
         )}
       </AnimatePresence>
-    </section>
+    </motion.section>
   );
 }
 
-/** Channels in a row; drag to reorder when you may manage channels. */
-function ChannelList({
-  community,
-  ids,
-  manage,
-  active,
-  onReorder,
-}: {
-  community: Community;
-  ids: string[];
-  manage: boolean;
-  active: string | undefined;
-  onReorder: (ids: string[]) => void;
-}) {
-  if (ids.length === 0) return null;
-  return manage ? (
-    <Reorder.Group as="div" axis="y" values={ids} onReorder={onReorder} className="flex flex-col gap-0.5">
-      {ids.map((id) => (
-        <Reorder.Item key={id} as="div" value={id} transition={spring.smooth} whileDrag={{ scale: 1.02, zIndex: 10 }}>
-          <ChannelItem community={community} channel={community.channels[id]!} active={id === active} />
-        </Reorder.Item>
-      ))}
-    </Reorder.Group>
-  ) : (
-    <div className="flex flex-col gap-0.5">
-      {ids.map((id) => (
-        <ChannelItem key={id} community={community} channel={community.channels[id]!} active={id === active} />
-      ))}
+/** One list of channels (a category's, or the loose ones), with the drop slot where a dragged channel would land. */
+function ChannelList({ category, ids, ...list }: List & { category: string | null; ids: string[] }) {
+  const { community, manage, active, dnd, order, channelMenu } = list;
+  const drag = dnd.drag;
+  return (
+    <div data-dnd-list={category ?? ""} className="flex flex-col gap-0.5">
+      {ids.map((id) => {
+        const channel = community.channels[id];
+        if (!channel) return null;
+        if (drag?.kind === "channel" && drag.id === id) return <DropSlot key="drop-slot" height={drag.slotHeight} />;
+        return (
+          <motion.div
+            key={id}
+            layout="position"
+            layoutDependency={order}
+            transition={spring.smooth}
+            {...dnd.source("channel", id, (at) => channelMenu({ clientX: at.x, clientY: at.y, preventDefault: () => {} }, id))}
+            data-dnd-row={id}
+            className={cn(manage && "touch-manipulation select-none [-webkit-touch-callout:none]")}
+          >
+            <ChannelContent community={community} channel={channel} active={id === active} onContextMenu={(e) => channelMenu(e, id)} />
+          </motion.div>
+        );
+      })}
     </div>
   );
 }
 
-function ChannelItem({ community, channel, active }: { community: Community; channel: Channel; active: boolean }) {
+/** A channel's row, with the people in it under a voice channel. */
+function ChannelContent({ community, channel, active, onContextMenu }: { community: Community; channel: Channel; active: boolean; onContextMenu?: (e: React.MouseEvent) => void }) {
   const navigate = useNavigate();
-  const menu = useContextMenu();
   const setChannelsOpen = useUi((s) => s.setChannelsOpen);
-  const setChannelMuted = useCommunities((s) => s.setChannelMuted);
-  const readChannel = useCommunities((s) => s.readChannel);
   const call = useCall().data;
   const voice = channel.kind === "voice";
   const go = () => {
@@ -220,7 +302,6 @@ function ChannelItem({ community, channel, active }: { community: Community; cha
   const unread = !channel.muted && channel.unread > 0;
   return (
     <div>
-      {menu.menu}
       <RoomRow
         title={channel.name}
         icon={voice ? <Volume2 /> : <Hash />}
@@ -229,14 +310,7 @@ function ChannelItem({ community, channel, active }: { community: Community; cha
         faint={channel.muted}
         unread={channel.muted ? 0 : channel.mentions}
         onClick={go}
-        onContextMenu={(e) =>
-          menu.open(e, [
-            { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channel.id) },
-            channel.muted
-              ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channel.id, false) }
-              : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channel.id, true) },
-          ])
-        }
+        onContextMenu={onContextMenu}
       />
       {voice && <VoiceList community={community} channel={channel} />}
     </div>
