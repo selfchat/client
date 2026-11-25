@@ -696,6 +696,8 @@ impl Net {
                 }
             }
             n.send_commands(None).await;
+            // Friends of friends: fresh vouches for friends who need one.
+            n.core.send_vouches();
             for id in n.core.take_mailbox_checks() {
                 n.check_mailbox(&id).await;
             }

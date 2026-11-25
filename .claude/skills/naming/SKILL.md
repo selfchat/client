@@ -53,6 +53,7 @@ request as the code that needs it.
 | **friend** | Someone you added, who accepted. | `Contact` with `friend: true` | contact (on screen), buddy, connection |
 | **friend request** | Asking someone to be your friend, until they accept, decline or block. | `request` | invite, message request, connection request |
 | **block** | Nothing from them reaches you; they can't add or message you. | `blocked` | ban, mute (mute is for chats) |
+| **friends of friends** | Someone who shares a friend with you. Their friend request says **who you both know**. | `vouch`, `friends_of_friends` | mutual friends, connections, network |
 | **ignore** | Quieter than block: their messages fold away and don't notify (#94). | `ignored` | hide, mute |
 | **recovery words** | The 24 words that get your account back. | `RecoveryWords`, `words` | recovery phrase, seed, seed phrase, mnemonic, backup words |
 | **safety code** | The short code two friends compare to check it's really them. | `safety_code` | safety number, fingerprint, verification code |
@@ -88,7 +89,7 @@ request as the code that needs it.
 | **Slow down bots** | The Privacy setting that makes a stranger's first request carry a proof of work. "Proof of work" in docs and code only. | `require_first_contact_work`, `ProofOfWork` | captcha, PoW (on screen), anti-spam |
 | **invite** | Only for groups and communities: asking someone to join one. | `invite` | (never for friends; that's a friend request) |
 | **group invite** | A group someone who isn't your friend added you to, waiting on the Friends page until you **join**, **decline** or **block**. | `invited_by`, `accept_invite`, `decline_invite` | group request, pending group |
-| **Privacy** | The settings page for who can reach you without being your friend: **Friend requests** (Everyone, People in your groups, Nobody), **Messages from anyone**, **Group invites from anyone**. | `PrivacySettings`, `RequestsFrom`, `messages_from_anyone`, `invites_from_anyone` | permissions, DM settings, safety settings |
+| **Privacy** | The settings page for who can reach you and what they see, with five pages: **Friend requests** (switches: anyone with your link or code, friends of friends, people in your groups), **Direct messages** (messages from people who aren't your friends: on, as a request, off), **Who sees your profile**, **Pictures and files** (show, blur until clicked, don't download), **Online and typing**. | `PrivacySettings`, `RequestSwitches`, `MessagesFrom`, `ProfileTo`, `MediaRule`, `OnlineTo`, `invites_from_anyone` | permissions, DM settings, safety settings |
 
 ## Chats
 

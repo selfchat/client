@@ -152,8 +152,11 @@ impl Core {
     /// what they already had stays as it was.
     pub(crate) fn profile_for(&self, s: &Session, chat_id: &str, p: &crate::Profile) -> Result<AppMessage> {
         let msg = Self::profile_message(p);
-        if s.store.settings()?.privacy.profile_to_groups {
-            return Ok(msg);
+        match s.store.settings()?.privacy.profile_now() {
+            crate::ProfileTo::Groups => return Ok(msg),
+            // Small groups get it too; bigger ones only from friends.
+            crate::ProfileTo::SmallGroups if s.store.chat_members(chat_id)?.len() <= crate::SMALL_GROUP => return Ok(msg),
+            _ => {}
         }
         let me = s.me();
         let mut strangers = false;
@@ -334,7 +337,10 @@ impl Core {
     /// share a group with you and "Your profile" includes groups.
     pub fn contact_devices(&self) -> Result<Vec<String>> {
         self.with(|s| {
-            let groups_too = s.store.settings()?.privacy.profile_to_groups;
+            let privacy = s.store.settings()?.privacy;
+            // People in your groups hear your status only when they may see
+            // your profile, and "Show when I'm online" isn't friends only.
+            let groups_too = privacy.profile_now() != crate::ProfileTo::Friends && privacy.online_to == crate::OnlineTo::Everyone;
             Ok(s.store
                 .contacts()?
                 .into_iter()
@@ -352,7 +358,7 @@ impl Core {
     /// Friends' devices in a chat, for typing signals.
     pub fn typing_targets(&self, chat_id: &str) -> Result<Vec<String>> {
         self.with(|s| {
-            if Self::invite_open_or_declined(s, chat_id)? {
+            if Self::invite_open_or_declined(s, chat_id)? || !s.store.settings()?.privacy.show_typing {
                 return Ok(Vec::new());
             }
             let me = s.me();
@@ -901,7 +907,9 @@ impl Core {
                 Request::Mls { group, message, .. } => self.handle_mls(s, &from.identity, &group, &message),
                 Request::Blob { id, offset, .. } => Ok((self.blob_chunk(s, &from.identity, &id, offset)?, vec![])),
                 Request::Typing { chat, typing, .. } => {
+                    // "Show when I'm typing" off: you don't see others typing either.
                     if from.identity != s.me()
+                        && s.store.settings()?.privacy.show_typing
                         && s.store.chat_members(&chat)?.contains(&from.identity)
                         && !self.is_quiet(s, &chat)?
                     {
@@ -983,7 +991,7 @@ impl Core {
         // whether someone who isn't your friend may invite you to a group.
         if !from_me && !inviter_is_friend && !s.store.chat_exists(&info.id)? {
             let allowed = match kind {
-                ChatKind::Direct => Self::may_request(s, &from.identity)?,
+                ChatKind::Direct => Self::may_request(s, &from.identity, first)?,
                 ChatKind::Group => s.store.settings()?.privacy.invites_from_anyone,
             };
             if !allowed || !Self::first_contact_allowed(s, &from.identity, first)? {
@@ -1296,8 +1304,10 @@ impl Core {
                 if id.len() > 64 {
                     return Ok(());
                 }
-                // Only a few messages from someone you haven't accepted.
-                if self.over_request_limit(s, chat_id, &sender.identity)? {
+                // Only a few messages from someone you haven't accepted, and
+                // none with "Direct messages from people who aren't your
+                // friends: off".
+                if self.over_request_limit(s, chat_id, &sender.identity)? || self.messages_off_from(s, chat_id, &sender.identity)? {
                     return Ok(());
                 }
                 let (reply_to, mentions, attachments) =
@@ -1403,14 +1413,17 @@ impl Core {
                     events.push(CoreEvent::Recovery);
                 }
             }
+            AppMessage::Vouch { at, sig } => {
+                if self.handle_vouch(s, chat_id, &sender.identity, at, &sig)? {
+                    events.push(CoreEvent::Chats);
+                }
+            }
             m @ (AppMessage::RecoveryShare { .. } | AppMessage::RecoveryDrop { .. }) => {
                 if self.handle_recovery_message(s, chat_id, &sender.identity, m)? {
                     events.push(CoreEvent::Recovery);
                 }
             }
-            // Friends of friends (protocol 0.19) isn't in this app yet: a
-            // vouch is kept by apps that show who you both know.
-            AppMessage::Unknown | AppMessage::Vouch { .. } => {}
+            AppMessage::Unknown => {}
             AppMessage::Read { up_to } => {
                 if sender.identity == me {
                     // Read on another of your devices: read here too.

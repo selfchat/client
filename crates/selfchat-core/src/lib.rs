@@ -28,6 +28,7 @@ mod messaging;
 mod people;
 mod recovery;
 mod keys;
+mod vouches;
 pub use recovery::{FriendRecovery, HelpCheck, RecoveryFriend};
 mod tidy;
 mod mail;
@@ -603,7 +604,8 @@ impl Core {
         Ok(profile)
     }
 
-    pub fn update_settings(&self, settings: Settings) -> Result<Settings> {
+    pub fn update_settings(&self, mut settings: Settings) -> Result<Settings> {
+        settings.privacy = settings.privacy.normalized();
         self.with(|s| {
             let before = s.store.settings()?;
             s.store.put_settings(&settings)?;
@@ -800,6 +802,10 @@ impl Core {
 
     /// Names of the friends typing in a chat right now.
     pub fn typing_in(&self, chat_id: &str) -> Result<Vec<String>> {
+        // "Show when I'm typing" off: you don't see others typing either.
+        if !self.with(|s| Ok(s.store.settings()?.privacy.show_typing))? {
+            return Ok(Vec::new());
+        }
         let now = now_ms();
         let ids: Vec<String> = self
             .typing
@@ -852,6 +858,11 @@ impl Core {
             _ => settings.status,
         };
         let idle = *self.idle.lock().unwrap_or_else(|p| p.into_inner());
+        // "Show when I'm online: nobody": you show as offline, and Away
+        // doesn't apply.
+        if settings.privacy.online_to == crate::OnlineTo::Nobody {
+            return Presence::Offline;
+        }
         match status {
             UserStatus::Online if idle => Presence::Away,
             UserStatus::Online => Presence::Online,
@@ -900,6 +911,7 @@ impl Core {
                     let mut c = self.with_presence(to_contact(&me, c));
                     c.banner = s.store.banner(&c.identity_id)?;
                     c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
+                    c.friends_in_common = s.store.in_common(&c.identity_id)?;
                     Ok(c)
                 })
                 .collect()
@@ -1196,6 +1208,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         banner: None,
         added_at: c.added_at,
         key_changed_at: None,
+        friends_in_common: Vec::new(),
     }
 }
 

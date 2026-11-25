@@ -101,6 +101,13 @@ const defaultSettings: Settings = {
     picturesFromAnyone: true,
     requestPreviews: true,
     requireFirstContactWork: false,
+    requests: { link: true, friendsOfFriends: true, groups: true },
+    messages: "request",
+    profileTo: "smallGroups",
+    mediaFromFriends: "show",
+    mediaFromOthers: "blur",
+    onlineTo: "everyone",
+    showTyping: true,
   },
   soundMessages: true,
   soundSent: false,
@@ -248,6 +255,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     friend: true,
     blocked: false,
     ignored: false,
+    friendsInCommon: [],
     keyChangedAt: null,
     banner: null,
   };
@@ -286,6 +294,7 @@ function seed() {
       pinned: false,
       deleted: false,
       call: null,
+      media: "show",
       sentAt: t + i * 1000 * 60 * 3,
       status: "read",
     }),
@@ -310,6 +319,7 @@ function demoMessage(chatId: string, authorId: string, body: string, sentAt: num
     pinned: false,
     deleted: false,
     call: null,
+    media: "show",
     sentAt,
     status: "read",
     ...extra,
@@ -397,6 +407,7 @@ function demo(scenario: string | null = null): Db {
       friend: false,
       blocked: false,
     ignored: false,
+    friendsInCommon: [],
     keyChangedAt: null,
     banner: null,
     });
@@ -595,7 +606,11 @@ export const mockApi: CoreApi = {
 
   async listMessages(chatId, before, limit) {
     const all = db.messages.filter((m) => m.chatId === chatId && (before === null || m.sentAt < before));
-    return delay(all.slice(-limit));
+    // Pictures and files follow your privacy settings for who sent them.
+    const p = db.settings.privacy;
+    const media = (m: Message) =>
+      m.mine ? "show" : db.contacts.find((c) => c.identityId === m.authorId)?.friend ? p.mediaFromFriends : p.mediaFromOthers;
+    return delay(all.slice(-limit).map((m) => ({ ...m, media: media(m) })));
   },
 
   async sendMessage(chatId, body, options) {
@@ -629,6 +644,7 @@ export const mockApi: CoreApi = {
       pinned: false,
       deleted: false,
       call: null,
+      media: "show",
     };
     db.messages.push(msg);
     persist();

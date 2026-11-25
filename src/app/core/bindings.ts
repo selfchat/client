@@ -1791,7 +1791,12 @@ ignored: boolean;
  * When they replaced their recovery words (ms), if they did: their
  * identity key and safety code changed then.
  */
-keyChangedAt: number | null }
+keyChangedAt: number | null; 
+/**
+ * Friends of yours who vouched for them, when they sent you a friend
+ * request: who you both know.
+ */
+friendsInCommon: string[] }
 /**
  * Pushed to the UI when something changes, so it can refresh.
  */
@@ -2246,6 +2251,23 @@ paired: string | null;
  * Why the last try failed.
  */
 error: string | null }
+/**
+ * How pictures and files from someone show.
+ */
+export type MediaRule = 
+/**
+ * Pictures show, and files download as usual.
+ */
+"show" | 
+/**
+ * Pictures are blurred until you click them; files wait until you
+ * download them.
+ */
+"blur" | 
+/**
+ * Nothing downloads until you choose to.
+ */
+"dontDownload"
 export type Message = { id: string; chatId: string; authorId: string; mine: boolean; body: string; sentAt: number; status: MessageStatus; 
 /**
  * The message this one replies to.
@@ -2270,7 +2292,12 @@ deleted: boolean;
 /**
  * A call that ended: show it as a call, with `body` as its summary.
  */
-call: CallRecord | null }
+call: CallRecord | null; 
+/**
+ * How its pictures and files show, by your privacy settings for who
+ * sent it.
+ */
+media: MediaRule }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's mailbox server.
@@ -2281,6 +2308,22 @@ export type MessageStatus =
  * it comes online.
  */
 "stored" | "delivered" | "read" | "failed"
+/**
+ * Direct messages from people who aren't your friends.
+ */
+export type MessagesFrom = 
+/**
+ * Their messages don't reach you; a request shows only their name.
+ */
+"off" | 
+/**
+ * Their messages wait in Requests, quietly.
+ */
+"request" | 
+/**
+ * People from a shared group can write to you straight away.
+ */
+"anyone"
 export type NetworkStatus = { 
 /**
  * The network layer is running.
@@ -2314,6 +2357,22 @@ tailscale?: boolean;
  */
 networkId?: string }
 export type NewAccount = { profile: Profile; words: string[] }
+/**
+ * Who sees when you're online.
+ */
+export type OnlineTo = 
+/**
+ * Friends and people in your groups.
+ */
+"everyone" | 
+/**
+ * Friends only.
+ */
+"friends" | 
+/**
+ * Nobody: you show as offline, and Away doesn't apply.
+ */
+"nobody"
 /**
  * A file to send: a path on this device, or bytes (pasted pictures).
  */
@@ -2377,7 +2436,39 @@ requestPreviews: boolean;
  * "Slow down bots": a stranger's first request must carry a proof of
  * work for you. Off until most apps send one.
  */
-requireFirstContactWork: boolean }
+requireFirstContactWork: boolean; 
+/**
+ * Who can send you a friend request, as switches. Unset (settings from
+ * before 0.6): read from [`Self::friend_requests`].
+ */
+requests?: RequestSwitches | null; 
+/**
+ * Direct messages from people who aren't your friends. Unset: read
+ * from [`Self::messages_from_anyone`].
+ */
+messages?: MessagesFrom | null; 
+/**
+ * Who sees your picture, About me and status. Unset: read from
+ * [`Self::profile_to_groups`].
+ */
+profileTo?: ProfileTo | null; 
+/**
+ * Pictures and files your friends send.
+ */
+mediaFromFriends: MediaRule; 
+/**
+ * Pictures and files from people who aren't your friends.
+ */
+mediaFromOthers: MediaRule; 
+/**
+ * Who sees when you're online.
+ */
+onlineTo: OnlineTo; 
+/**
+ * Show when you're typing. Off, you don't see when others are typing
+ * either.
+ */
+showTyping: boolean }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.
@@ -2396,6 +2487,23 @@ status?: CustomStatus | null;
  * picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
  */
 banner?: string | null }
+/**
+ * Who sees your picture, About me and status. Everyone else sees your
+ * name and colour.
+ */
+export type ProfileTo = 
+/**
+ * Friends and everyone in your groups.
+ */
+"groups" | 
+/**
+ * Friends, and groups of up to [`SMALL_GROUP`] people.
+ */
+"smallGroups" | 
+/**
+ * Friends only.
+ */
+"friends"
 /**
  * One emoji's reactions on a message.
  */
@@ -2425,6 +2533,25 @@ authorId: string | null;
  * The start of its text, or a file's name.
  */
 snippet: string }
+/**
+ * Who can send you a friend request. Any that's on lets them; with all
+ * off, your link and code stop working for new people, and you can still
+ * add others yourself.
+ */
+export type RequestSwitches = { 
+/**
+ * Anyone with your link or code.
+ */
+link: boolean; 
+/**
+ * Someone who shares a friend with you: their request says who you
+ * both know.
+ */
+friendsOfFriends: boolean; 
+/**
+ * People in your groups.
+ */
+groups: boolean }
 /**
  * Who can send you a friend request.
  */

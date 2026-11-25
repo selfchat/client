@@ -99,7 +99,18 @@ type Page = {
   body: (sub?: string) => ReactNode;
   /** Sub-pages shown under it in the sidebar. */
   useSubpages?: () => { id: string; label: string; dot?: DotState }[];
+  /** Sub-pages search finds directly, with their own words. */
+  subpages?: { id: string; label: string; keywords: string }[];
 };
+
+/** Privacy's sub-pages, in sidebar order (`/settings#privacy/requests`). */
+const PRIVACY_PAGES = [
+  { id: "requests", label: "Friend requests", keywords: "friend requests link code friends of friends groups invites bots preview" },
+  { id: "messages", label: "Direct messages", keywords: "messages strangers dm write requests off" },
+  { id: "profile", label: "Who sees your profile", keywords: "profile picture about status colour banner small groups" },
+  { id: "pictures", label: "Pictures and files", keywords: "pictures photos images files blur download strangers media" },
+  { id: "online", label: "Online and typing", keywords: "online status last seen offline typing invisible" },
+] as const;
 
 /** Settings pages, in groups. Links elsewhere open one with `/settings#id`. */
 const groups: { label: string; pages: Page[] }[] = [
@@ -119,7 +130,9 @@ const groups: { label: string; pages: Page[] }[] = [
         label: "Privacy",
         icon: Lock,
         keywords: "friend requests messages invites groups strangers spam who can",
-        body: () => <PrivacySection />,
+        body: (sub) => <PrivacySection sub={sub} />,
+        useSubpages: () => PRIVACY_PAGES.map((p) => ({ id: p.id, label: p.label })),
+        subpages: PRIVACY_PAGES.map((p) => ({ ...p })),
       },
       { id: "lock", label: "App lock", icon: LockKeyhole, keywords: "pin password windows hello touch id fingerprint lock protect", body: () => <AppLockSection /> },
       { id: "blocked", label: "Blocked and ignored", icon: Ban, keywords: "block unblock ignore spam", body: () => <BlockedSection /> },
@@ -174,7 +187,16 @@ function SettingsScreen() {
   const found = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return null;
-    return pages.filter((p) => `${p.label} ${p.keywords}`.toLowerCase().includes(q));
+    const hits: Page[] = pages.filter((p) => `${p.label} ${p.keywords}`.toLowerCase().includes(q));
+    // A sub-page matches on its own ("typing" opens Privacy › Online and typing).
+    for (const p of pages) {
+      for (const s of p.subpages ?? []) {
+        if (`${s.label} ${s.keywords}`.toLowerCase().includes(q)) {
+          hits.push({ ...p, id: `${p.id}/${s.id}`, label: `${p.label} › ${s.label}`, keywords: s.keywords, useSubpages: undefined });
+        }
+      }
+    }
+    return hits;
   }, [query]);
 
   const pick = (id: string) => {
@@ -308,7 +330,11 @@ function SubNav({ page, sub, onPick }: { page: Page; sub?: string; onPick: (id: 
             {sub === i.id && (
               <motion.span layoutId="settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[9px] bg-surface-2" />
             )}
-            {i.dot && <StatusDot state={i.dot} />}
+            {i.dot ? (
+              <StatusDot state={i.dot} />
+            ) : (
+              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", sub === i.id ? "bg-volt" : "bg-transparent")} />
+            )}
             <span className="min-w-0 flex-1 truncate">{i.label}</span>
           </a>
         ))}
@@ -348,8 +374,22 @@ function ProfileCard({ active, onClick }: { active: boolean; onClick: () => void
   );
 }
 
-function Section({ id, title, description, children }: { id: string; title: string; description?: ReactNode; children: ReactNode }) {
+function Section({
+  id,
+  title,
+  description,
+  crumb,
+  children,
+}: {
+  id: string;
+  title: string;
+  description?: ReactNode;
+  /** The page this sub-page sits under, shown above the title ("Privacy ›"). */
+  crumb?: { label: string; to: string };
+  children: ReactNode;
+}) {
   const Icon = pages.find((p) => p.id === id)?.icon;
+  const navigate = useNavigate();
   return (
     <section id={id}>
       <header className="mb-7 flex items-start gap-4">
@@ -359,6 +399,18 @@ function Section({ id, title, description, children }: { id: string; title: stri
           </span>
         )}
         <div className="min-w-0">
+          {crumb && (
+            <a
+              href={`#${crumb.to}`}
+              onClick={(e) => {
+                e.preventDefault();
+                void navigate({ to: "/settings", hash: crumb.to, replace: true });
+              }}
+              className="mb-1 inline-flex items-center gap-1 text-[12.5px] text-muted hover:text-fg"
+            >
+              {crumb.label} <ChevronRight className="size-3" />
+            </a>
+          )}
           <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">{title}</h3>
           {description && <p className="mt-1.5 max-w-[56ch] leading-relaxed text-muted">{description}</p>}
           {SETTINGS_DOCS[id] && <DocsLink path={SETTINGS_DOCS[id]} className="mt-2" />}
@@ -1687,68 +1739,195 @@ function TurnOffLock({ open, onClose, onDone }: { open: boolean; onClose: () => 
   );
 }
 
-function PrivacySection() {
+function PrivacySection({ sub }: { sub?: string }) {
   const [s, set] = useSetting();
+  const navigate = useNavigate();
   if (!s) return null;
-  const privacy = (patch: Partial<Settings["privacy"]>) => set({ privacy: { ...s.privacy, ...patch } });
+  const p = s.privacy;
+  const privacy = (patch: Partial<Settings["privacy"]>) => set({ privacy: { ...p, ...patch } });
+  const requests = p.requests ?? { link: true, friendsOfFriends: true, groups: true };
+  const messages = p.messages ?? (p.messagesFromAnyone ? "anyone" : "request");
+  const profile = p.profileTo ?? (p.profileToGroups ? "groups" : "friends");
+  const crumb = { label: "Privacy", to: "privacy" };
+  const page = PRIVACY_PAGES.find((x) => x.id === sub);
+  const media = [
+    { value: "show", label: "Show" },
+    { value: "blur", label: "Blur until clicked" },
+    { value: "dontDownload", label: "Don't download" },
+  ] as const;
+
+  if (page?.id === "requests") {
+    const off = !requests.link && !requests.friendsOfFriends && !requests.groups;
+    const setReq = (patch: Partial<typeof requests>) => privacy({ requests: { ...requests, ...patch } });
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose who can send you a friend request. Any one that's on lets them.">
+        <div className={card}>
+          <Row title="Anyone with your link or code">
+            <Switch label="Anyone with your link or code" checked={requests.link} onCheckedChange={(v) => setReq({ link: v })} />
+          </Row>
+          <Row title="Friends of friends" detail="Someone who shares a friend with you. Their request says who you both know.">
+            <Switch label="Friends of friends" checked={requests.friendsOfFriends} onCheckedChange={(v) => setReq({ friendsOfFriends: v })} />
+          </Row>
+          <Row title="People in your groups">
+            <Switch label="People in your groups" checked={requests.groups} onCheckedChange={(v) => setReq({ groups: v })} />
+          </Row>
+        </div>
+        <AnimatePresence initial={false}>
+          {off && (
+            <motion.p {...collapse} className="overflow-hidden text-[13px] text-muted">
+              With all three off, your link and code stop working for new people. You can still add others yourself.
+            </motion.p>
+          )}
+        </AnimatePresence>
+        <div className={card}>
+          <Row title="Request previews" detail="Show the note a request comes with. Off, you see only the name until you open it.">
+            <Switch label="Request previews" checked={p.requestPreviews} onCheckedChange={(v) => privacy({ requestPreviews: v })} />
+          </Row>
+          <Row title="Group invites from anyone" detail="People who aren't your friends can invite you to groups. You still choose to join.">
+            <Switch label="Group invites from anyone" checked={p.invitesFromAnyone} onCheckedChange={(v) => privacy({ invitesFromAnyone: v })} />
+          </Row>
+          <Row
+            title="Slow down bots"
+            detail="Friend requests must come from an up-to-date selfchat, which costs a bot real work. Turn on once your friends have updated."
+          >
+            <Switch label="Slow down bots" checked={p.requireFirstContactWork} onCheckedChange={(v) => privacy({ requireFirstContactWork: v })} />
+          </Row>
+        </div>
+      </Section>
+    );
+  }
+
+  if (page?.id === "messages") {
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose what happens when someone who isn't your friend writes to you.">
+        <div className={card}>
+          <Row
+            title="Messages from people who aren't your friends"
+            detail={
+              messages === "anyone"
+                ? "People from a shared group can write to you straight away."
+                : messages === "request"
+                  ? "Their messages wait quietly in Requests until you accept."
+                  : "Their messages don't reach you. A request shows only their name."
+            }
+          >
+            <Select
+              label="Messages from people who aren't your friends"
+              value={messages}
+              onChange={(v) => privacy({ messages: v })}
+              options={[
+                { value: "anyone", label: "On" },
+                { value: "request", label: "As a request" },
+                { value: "off", label: "Off" },
+              ]}
+            />
+          </Row>
+        </div>
+      </Section>
+    );
+  }
+
+  if (page?.id === "profile") {
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Who sees your picture, About me and status. Everyone else sees your name and colour.">
+        <div className={card}>
+          <Row title="Your profile" detail="Small groups have up to 200 people.">
+            <Select
+              label="Who sees your profile"
+              value={profile}
+              onChange={(v) => privacy({ profileTo: v })}
+              options={[
+                { value: "groups", label: "Friends and your groups" },
+                { value: "smallGroups", label: "Friends and small groups" },
+                { value: "friends", label: "Friends only" },
+              ]}
+            />
+          </Row>
+        </div>
+      </Section>
+    );
+  }
+
+  if (page?.id === "pictures") {
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose how pictures and files show, by who sent them.">
+        <div className={card}>
+          <Row title="From friends">
+            <Select label="Pictures and files from friends" value={p.mediaFromFriends} onChange={(v) => privacy({ mediaFromFriends: v })} options={media} />
+          </Row>
+          <Row title="From people who aren't your friends" detail="In groups and requests.">
+            <Select
+              label="Pictures and files from people who aren't your friends"
+              value={p.mediaFromOthers}
+              onChange={(v) => privacy({ mediaFromOthers: v })}
+              options={media}
+            />
+          </Row>
+          <Row title="Profile pictures from anyone" detail="Show the pictures of people who aren't your friends. Off, you see their initials.">
+            <Switch label="Profile pictures from anyone" checked={p.picturesFromAnyone} onCheckedChange={(v) => privacy({ picturesFromAnyone: v })} />
+          </Row>
+        </div>
+        <p className="text-[13px] text-muted">
+          Nothing gets scanned: your chats are end-to-end encrypted, so this is about who sent something, not what it shows.
+        </p>
+      </Section>
+    );
+  }
+
+  if (page?.id === "online") {
+    return (
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose who sees when you're online and when you're typing.">
+        <div className={card}>
+          <Row
+            title="Show when I'm online"
+            detail={p.onlineTo === "nobody" ? "You show as offline to everyone, and Away doesn't apply." : undefined}
+          >
+            <Select
+              label="Show when I'm online"
+              value={p.onlineTo}
+              onChange={(v) => privacy({ onlineTo: v })}
+              options={[
+                { value: "everyone", label: "Everyone" },
+                { value: "friends", label: "Friends only" },
+                { value: "nobody", label: "Nobody" },
+              ]}
+            />
+          </Row>
+          <Row title="Show when I'm typing" detail="Off, you don't see when others are typing either.">
+            <Switch label="Show when I'm typing" checked={p.showTyping} onCheckedChange={(v) => privacy({ showTyping: v })} />
+          </Row>
+        </div>
+      </Section>
+    );
+  }
+
+  // The overview: each page and what it's set to.
+  const summary: Record<string, string> = {
+    requests: [requests.link && "anyone with your link", requests.friendsOfFriends && "friends of friends", requests.groups && "your groups"]
+      .filter(Boolean)
+      .join(", ") || "Nobody",
+    messages: messages === "anyone" ? "People from your groups can write" : messages === "request" ? "As a request" : "Off",
+    profile: profile === "groups" ? "Friends and your groups" : profile === "smallGroups" ? "Friends and small groups" : "Friends only",
+    pictures: `From others: ${media.find((m) => m.value === p.mediaFromOthers)?.label.toLowerCase()}`,
+    online: `Online: ${p.onlineTo === "everyone" ? "everyone" : p.onlineTo === "friends" ? "friends only" : "nobody"} · Typing: ${p.showTyping ? "shown" : "hidden"}`,
+  };
   return (
-    <Section id="privacy" title="Privacy" description="Choose who can reach you if they aren't your friend. Applies on all your devices.">
+    <Section id="privacy" title="Privacy" description="Choose who can reach you and what they see. Applies on all your devices.">
       <div className={card}>
-        <Row title="Friend requests" detail="Who can add you with your link or code, or from a group.">
-          <Select
-            label="Who can send you friend requests"
-            value={s.privacy.friendRequests}
-            onChange={(v) => privacy({ friendRequests: v })}
-            options={[
-              { value: "everyone", label: "Everyone" },
-              { value: "groupMembers", label: "People in your groups" },
-              { value: "nobody", label: "Nobody" },
-            ]}
-          />
-        </Row>
-        <Row title="Messages from anyone" detail="People who aren't your friends can write to you without sending a request first.">
-          <Switch
-            label="Messages from anyone"
-            checked={s.privacy.messagesFromAnyone}
-            onCheckedChange={(v) => privacy({ messagesFromAnyone: v })}
-          />
-        </Row>
-        <Row title="Group invites from anyone" detail="People who aren't your friends can invite you to groups. You still choose to join.">
-          <Switch
-            label="Group invites from anyone"
-            checked={s.privacy.invitesFromAnyone}
-            onCheckedChange={(v) => privacy({ invitesFromAnyone: v })}
-          />
-        </Row>
-      </div>
-      <div className={card}>
-        <Row title="Your profile" detail="Who sees your picture, About me and status. Everyone else sees your name.">
-          <Select
-            label="Who sees your profile"
-            value={s.privacy.profileToGroups ? "groups" : "friends"}
-            onChange={(v) => privacy({ profileToGroups: v === "groups" })}
-            options={[
-              { value: "groups", label: "Friends and your groups" },
-              { value: "friends", label: "Friends only" },
-            ]}
-          />
-        </Row>
-        <Row title="Pictures from anyone" detail="Show the pictures of people who aren't your friends. Off, you see their initials.">
-          <Switch label="Pictures from anyone" checked={s.privacy.picturesFromAnyone} onCheckedChange={(v) => privacy({ picturesFromAnyone: v })} />
-        </Row>
-        <Row
-          title="Slow down bots"
-          detail="Friend requests must come from an up-to-date selfchat, which costs a bot real work. Turn on once your friends have updated."
-        >
-          <Switch
-            label="Slow down bots"
-            checked={s.privacy.requireFirstContactWork}
-            onCheckedChange={(v) => privacy({ requireFirstContactWork: v })}
-          />
-        </Row>
-        <Row title="Request previews" detail="Show the first message of a friend request in the list. Off, only their name.">
-          <Switch label="Request previews" checked={s.privacy.requestPreviews} onCheckedChange={(v) => privacy({ requestPreviews: v })} />
-        </Row>
+        {PRIVACY_PAGES.map((x) => (
+          <button
+            key={x.id}
+            type="button"
+            onClick={() => void navigate({ to: "/settings", hash: `privacy/${x.id}`, replace: true })}
+            className="flex w-full items-center gap-4 border-b border-line py-3.5 text-left last:border-b-0 hover:text-fg"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{x.label}</span>
+              <span className="mt-0.5 block text-[13px] text-faint first-letter:uppercase">{summary[x.id]}</span>
+            </span>
+            <ChevronRight className="size-4 text-faint" />
+          </button>
+        ))}
       </div>
     </Section>
   );

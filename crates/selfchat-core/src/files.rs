@@ -334,12 +334,21 @@ impl Core {
                 if q {
                     continue;
                 }
+                // Your privacy settings for who sent it: blurred pictures
+                // still download, other files wait; "don't download" waits
+                // for everything.
+                let rule = Self::media_rule(s, &row.author_id)?;
                 for a in &row.attachments {
                     if self.has_blob(&a.id) || !seen.insert(a.id.clone()) {
                         continue;
                     }
                     let media = a.mime.starts_with("image/") || a.mime.starts_with("video/");
-                    let auto_ok = !cleared.contains(&a.id) && (a.size <= auto || (media && a.size <= AUTO_MEDIA_BYTES));
+                    let allowed = match rule {
+                        crate::MediaRule::Show => true,
+                        crate::MediaRule::Blur => media,
+                        crate::MediaRule::DontDownload => false,
+                    };
+                    let auto_ok = allowed && !cleared.contains(&a.id) && (a.size <= auto || (media && a.size <= AUTO_MEDIA_BYTES));
                     if !(wanted.contains(&a.id) || auto_ok) {
                         continue;
                     }

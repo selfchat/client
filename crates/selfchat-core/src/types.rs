@@ -108,6 +108,9 @@ pub struct Contact {
     /// When they replaced their recovery words (ms), if they did: their
     /// identity key and safety code changed then.
     pub key_changed_at: Option<i64>,
+    /// Friends of yours who vouched for them, when they sent you a friend
+    /// request: who you both know.
+    pub friends_in_common: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -246,6 +249,9 @@ pub struct Message {
     pub deleted: bool,
     /// A call that ended: show it as a call, with `body` as its summary.
     pub call: Option<CallRecord>,
+    /// How its pictures and files show, by your privacy settings for who
+    /// sent it.
+    pub media: MediaRule,
 }
 
 /// How a call went, kept with its message in the chat.
@@ -722,6 +728,27 @@ pub struct PrivacySettings {
     /// "Slow down bots": a stranger's first request must carry a proof of
     /// work for you. Off until most apps send one.
     pub require_first_contact_work: bool,
+    /// Who can send you a friend request, as switches. Unset (settings from
+    /// before 0.6): read from [`Self::friend_requests`].
+    #[serde(default)]
+    pub requests: Option<RequestSwitches>,
+    /// Direct messages from people who aren't your friends. Unset: read
+    /// from [`Self::messages_from_anyone`].
+    #[serde(default)]
+    pub messages: Option<MessagesFrom>,
+    /// Who sees your picture, About me and status. Unset: read from
+    /// [`Self::profile_to_groups`].
+    #[serde(default)]
+    pub profile_to: Option<ProfileTo>,
+    /// Pictures and files your friends send.
+    pub media_from_friends: MediaRule,
+    /// Pictures and files from people who aren't your friends.
+    pub media_from_others: MediaRule,
+    /// Who sees when you're online.
+    pub online_to: OnlineTo,
+    /// Show when you're typing. Off, you don't see when others are typing
+    /// either.
+    pub show_typing: bool,
 }
 
 impl Default for PrivacySettings {
@@ -734,8 +761,128 @@ impl Default for PrivacySettings {
             pictures_from_anyone: true,
             request_previews: true,
             require_first_contact_work: false,
+            requests: Some(RequestSwitches { link: true, friends_of_friends: true, groups: true }),
+            messages: Some(MessagesFrom::Request),
+            profile_to: Some(ProfileTo::SmallGroups),
+            media_from_friends: MediaRule::Show,
+            media_from_others: MediaRule::Blur,
+            online_to: OnlineTo::Everyone,
+            show_typing: true,
         }
     }
+}
+
+impl PrivacySettings {
+    /// Who can send you a friend request now.
+    pub fn requests_now(&self) -> RequestSwitches {
+        self.requests.unwrap_or(match self.friend_requests {
+            RequestsFrom::Everyone => RequestSwitches { link: true, friends_of_friends: true, groups: true },
+            RequestsFrom::GroupMembers => RequestSwitches { link: false, friends_of_friends: false, groups: true },
+            RequestsFrom::Nobody => RequestSwitches { link: false, friends_of_friends: false, groups: false },
+        })
+    }
+
+    pub fn messages_now(&self) -> MessagesFrom {
+        self.messages.unwrap_or(if self.messages_from_anyone { MessagesFrom::Anyone } else { MessagesFrom::Request })
+    }
+
+    pub fn profile_now(&self) -> ProfileTo {
+        self.profile_to.unwrap_or(if self.profile_to_groups { ProfileTo::Groups } else { ProfileTo::Friends })
+    }
+
+    /// Fills the new choices from the old fields, and the old fields from
+    /// the new choices, so devices on older versions keep reading them.
+    pub fn normalized(mut self) -> Self {
+        let r = self.requests_now();
+        let m = self.messages_now();
+        let p = self.profile_now();
+        self.requests = Some(r);
+        self.messages = Some(m);
+        self.profile_to = Some(p);
+        self.friend_requests = if r.link || r.friends_of_friends {
+            RequestsFrom::Everyone
+        } else if r.groups {
+            RequestsFrom::GroupMembers
+        } else {
+            RequestsFrom::Nobody
+        };
+        self.messages_from_anyone = m == MessagesFrom::Anyone;
+        self.profile_to_groups = p != ProfileTo::Friends;
+        self
+    }
+}
+
+/// Who can send you a friend request. Any that's on lets them; with all
+/// off, your link and code stop working for new people, and you can still
+/// add others yourself.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RequestSwitches {
+    /// Anyone with your link or code.
+    pub link: bool,
+    /// Someone who shares a friend with you: their request says who you
+    /// both know.
+    pub friends_of_friends: bool,
+    /// People in your groups.
+    pub groups: bool,
+}
+
+/// Direct messages from people who aren't your friends.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum MessagesFrom {
+    /// Their messages don't reach you; a request shows only their name.
+    Off,
+    /// Their messages wait in Requests, quietly.
+    Request,
+    /// People from a shared group can write to you straight away.
+    Anyone,
+}
+
+/// Who sees your picture, About me and status. Everyone else sees your
+/// name and colour.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ProfileTo {
+    /// Friends and everyone in your groups.
+    Groups,
+    /// Friends, and groups of up to [`SMALL_GROUP`] people.
+    SmallGroups,
+    /// Friends only.
+    Friends,
+}
+
+/// Groups up to this size count as small, for [`ProfileTo::SmallGroups`].
+pub const SMALL_GROUP: usize = 200;
+
+/// How pictures and files from someone show.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum MediaRule {
+    /// Pictures show, and files download as usual.
+    Show,
+    /// Pictures are blurred until you click them; files wait until you
+    /// download them.
+    Blur,
+    /// Nothing downloads until you choose to.
+    DontDownload,
+}
+
+/// Who sees when you're online.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum OnlineTo {
+    /// Friends and people in your groups.
+    Everyone,
+    /// Friends only.
+    Friends,
+    /// Nobody: you show as offline, and Away doesn't apply.
+    Nobody,
 }
 
 /// Who can send you a friend request.
