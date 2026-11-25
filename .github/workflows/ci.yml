@@ -118,9 +118,46 @@ jobs:
           tmp="$RUNNER_TEMP"
           command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
           rm -rf "$tmp/server-ssh"
+      # A real S3-compatible server on this machine (versitygw, keeping its
+      # files in a throwaway volume), for the backup storage test that signs
+      # real requests. A machine without Docker runs the other tests, which
+      # use a stand-in written in Rust.
+      - name: Local S3 server
+        shell: bash
+        env:
+          S3_IMAGE: versity/versitygw@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316 # v1.10.0
+          S3_NAME: selfchat-s3-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if ! docker info >/dev/null 2>&1; then
+            echo "::warning::Docker isn't available here: the test against a real S3 server is skipped."
+            exit 0
+          fi
+          docker run -d --name "$S3_NAME" -p 127.0.0.1::7070 -v "$S3_NAME:/data" \
+            -e ROOT_ACCESS_KEY=selfchat -e ROOT_SECRET_KEY=selfchat-test-secret \
+            "$S3_IMAGE" posix /data
+          address="$(docker port "$S3_NAME" 7070/tcp | head -n1)"
+          for _ in $(seq 1 30); do
+            curl -s -o /dev/null "http://$address/" && break
+            sleep 1
+          done
+          curl -s -o /dev/null "http://$address/" || { docker logs "$S3_NAME"; exit 1; }
+          {
+            echo "SELFCHAT_TEST_S3=http://$address"
+            echo "SELFCHAT_TEST_S3_ACCESS_KEY=selfchat"
+            echo "SELFCHAT_TEST_S3_SECRET_KEY=selfchat-test-secret"
+          } >> "$GITHUB_ENV"
       # Includes two and three devices messaging over real iroh connections
       # on localhost, with MLS end to end.
       - run: cargo test -p selfchat-core --locked --offline
+      - name: Stop the local S3 server
+        if: always()
+        shell: bash
+        env:
+          S3_NAME: selfchat-s3-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          docker rm -f "$S3_NAME" >/dev/null 2>&1 || true
+          docker volume rm -f "$S3_NAME" >/dev/null 2>&1 || true
 
   ui:
     name: UI typecheck and build
