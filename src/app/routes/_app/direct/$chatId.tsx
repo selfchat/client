@@ -13,7 +13,7 @@ import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
 import { api, errorMessage, type ChatPath, type ChatSummary, type Contact, type GifInfo, type Message, type OutgoingFile } from "../../../core/api";
-import { addLinkPreview } from "../../../lib/link-preview";
+import { addLinkPreview, downloadLinkFile, mediaLink } from "../../../lib/link-preview";
 import { formatSize } from "../../../lib/images";
 import { fromBlobs, fromPaths, prepare, type Pending } from "../../../lib/outgoing";
 import {
@@ -204,6 +204,18 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       prepared = await Promise.all(waiting.map((f) => prepare(f, { original, maxPx })));
       waiting.forEach((f) => f.blob && f.preview && URL.revokeObjectURL(f.preview));
       setPreparing(false);
+    }
+    // Only a link to a GIF or a video: send the file itself, so it plays
+    // in the chat, instead of the link. If it can't be fetched, the link goes.
+    const media = prepared.length === 0 ? mediaLink(text) : null;
+    if (media) {
+      setPreparing(true);
+      const file = await downloadLinkFile(media).catch(() => null);
+      setPreparing(false);
+      if (file) {
+        send.mutate({ body: "", options: { replyTo: replying?.id ?? null, mentions: [], files: [file] } });
+        return;
+      }
     }
     send.mutate(
       { body: text, options: { replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: prepared } },

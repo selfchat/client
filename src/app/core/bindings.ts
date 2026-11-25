@@ -2604,7 +2604,13 @@ video: string | null;
  * The link is a video file itself (an .mp4 or the like): the app
  * downloads it with [`download_video`] and sends it as a file.
  */
-isVideoFile?: boolean }
+isVideoFile?: boolean; 
+/**
+ * The link is a GIF itself. A preview picture would lose its
+ * animation, so the app downloads it with [`download_video`] and sends
+ * it as a file, like a GIF you pick yourself.
+ */
+isGif?: boolean }
 /**
  * One of your mailbox servers.
  */
