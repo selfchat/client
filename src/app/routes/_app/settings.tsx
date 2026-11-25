@@ -850,7 +850,7 @@ function DevicesSection() {
           >
             {d.thisDevice ? (
               <Button size="sm" variant="danger" onClick={() => setLeaving(true)}>
-                Remove from this device
+                Sign out
               </Button>
             ) : (
               <Button
