@@ -407,6 +407,7 @@ impl Core {
             about: None,
             status: None,
             banner: None,
+            name_color: None,
         };
         session.store.put_profile(&profile)?;
         session.store.put_settings(&Settings::default())?;
@@ -461,6 +462,7 @@ impl Core {
                     about: None,
                     status: None,
                     banner: None,
+                    name_color: None,
                 })?;
                 session.store.put_settings(&Settings::default())?;
             }
@@ -561,6 +563,24 @@ impl Core {
         let profile = self.with(|s| {
             let mut p = s.profile()?;
             p.banner = banner;
+            s.store.put_profile(&p)?;
+            self.broadcast_profile(s, &p)?;
+            Ok(p)
+        })?;
+        self.wake();
+        Ok(profile)
+    }
+
+    /// Sets your name colour (None goes back to the usual text colour) and
+    /// tells every chat.
+    pub fn set_name_color(&self, color: Option<String>) -> Result<Profile> {
+        let color = color.filter(|c| !c.is_empty());
+        if color.as_deref().is_some_and(|c| !selfchat_proto::dm::name_color(c)) {
+            return Err(Error::Protocol("That colour can't be used.".into()));
+        }
+        let profile = self.with(|s| {
+            let mut p = s.profile()?;
+            p.name_color = color;
             s.store.put_profile(&p)?;
             self.broadcast_profile(s, &p)?;
             Ok(p)
@@ -919,6 +939,7 @@ impl Core {
                 .map(|c| {
                     let mut c = self.with_presence(to_contact(&me, c));
                     c.banner = s.store.banner(&c.identity_id)?;
+                    c.name_color = s.store.name_color(&c.identity_id)?;
                     c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
                     c.friends_in_common = s.store.in_common(&c.identity_id)?;
                     Ok(c)
@@ -1201,6 +1222,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         about: c.about,
         status: c.status.filter(status_live),
         banner: None,
+        name_color: None,
         added_at: c.added_at,
         key_changed_at: None,
         friends_in_common: Vec::new(),

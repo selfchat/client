@@ -25,6 +25,10 @@ pub struct Profile {
     /// picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
     #[serde(default)]
     pub banner: Option<String>,
+    /// Your name colour, `#rrggbb`: friends see your username in it. The
+    /// app makes it readable on each theme.
+    #[serde(default)]
+    pub name_color: Option<String>,
 }
 
 /// A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
@@ -94,6 +98,8 @@ pub struct Contact {
     pub status: Option<crate::CustomStatus>,
     /// Their profile banner, as on [`Profile::banner`].
     pub banner: Option<String>,
+    /// Their name colour, as on [`Profile::name_color`].
+    pub name_color: Option<String>,
     /// Compare with the friend in person to check the keys are real.
     pub safety_code: String,
     /// Their status, as far as this device has heard.
@@ -850,6 +856,9 @@ pub struct Settings {
     /// Who can reach you without being your friend. Follows you to all
     /// your devices.
     pub privacy: PrivacySettings,
+    /// "My messages colour": a `#rrggbb` your own messages are tinted with,
+    /// on this device. None: no tint.
+    pub my_messages_color: Option<String>,
 }
 
 impl Settings {
@@ -1202,6 +1211,7 @@ impl Default for Settings {
             away_after_min: 10,
             hold: HoldSettings::default(),
             privacy: PrivacySettings::default(),
+            my_messages_color: None,
         }
     }
 }

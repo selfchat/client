@@ -579,6 +579,13 @@ pub async fn set_banner(core: CoreState<'_>, banner: Option<String>) -> R<Profil
     Ok(core.set_banner(banner)?)
 }
 
+/// Sets your name colour (`#rrggbb`), or goes back to the usual one (None).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_name_color(core: CoreState<'_>, color: Option<String>) -> R<Profile> {
+    Ok(core.set_name_color(color)?)
+}
+
 /// Sets your "About me" ("" clears it).
 #[tauri::command]
 #[specta::specta]

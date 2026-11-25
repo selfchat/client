@@ -119,6 +119,7 @@ impl Core {
                     c.blocked = true;
                     c.ignored = s.store.is_ignored(&c.identity_id)?;
         c.banner = s.store.banner(&c.identity_id)?;
+        c.name_color = s.store.name_color(&c.identity_id)?;
                     out.push(c);
                 }
             }
@@ -190,6 +191,7 @@ impl Core {
         c.blocked = s.store.is_blocked(&c.identity_id)?;
         c.ignored = s.store.is_ignored(&c.identity_id)?;
         c.banner = s.store.banner(&c.identity_id)?;
+        c.name_color = s.store.name_color(&c.identity_id)?;
         c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
         c.friends_in_common = s.store.in_common(&c.identity_id)?;
         if !c.friend && !s.store.settings()?.privacy.pictures_from_anyone {
