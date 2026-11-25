@@ -92,6 +92,7 @@ import { useVoiceSettings } from "../../core/voice";
 import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
+import { HIDDEN, shownAddress } from "../../lib/addresses";
 import { isMobileDevice } from "../../lib/platform";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -138,7 +139,7 @@ const groups: { label: string; pages: Page[] }[] = [
         id: "privacy",
         label: "Privacy",
         icon: Lock,
-        keywords: "friend requests messages invites groups strangers spam who can",
+        keywords: "friend requests messages invites groups strangers spam who can ip address hide screen share",
         body: (sub) => <PrivacySection sub={sub} />,
         useSubpages: () => PRIVACY_PAGES.map((p) => ({ id: p.id, label: p.label })),
         subpages: PRIVACY_PAGES.map((p) => ({ ...p })),
@@ -1300,6 +1301,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
   const qc = useQueryClient();
   const node = (useMailboxes().data ?? []).find((n) => n.id === id);
   const details = useMailboxDetails(id, !!node?.online);
+  const hideIps = useAppState().data?.settings.privacy.hideAddresses ?? true;
   const remove = useRemoveMailbox();
   const mailbox = useSetMailbox();
   const [forgotten, setForgotten] = useState<string[]>([]);
@@ -1375,8 +1377,8 @@ function MailboxDetailsSection({ id }: { id: string }) {
               detail={
                 d?.connection
                   ? d.connection.direct
-                    ? `Straight from this device${d.connection.via ? `, at ${d.connection.via}` : ""}. The fastest way.`
-                    : `Through ${d.connection.via ?? "a relay"}. The relay can't read anything, but it's slower than a direct connection.`
+                    ? `Straight from this device${d.connection.via ? `, at ${shownAddress(d.connection.via, hideIps)}` : ""}. The fastest way.`
+                    : `Through ${shownAddress(d.connection.via, hideIps) ?? "a relay"}. The relay can't read anything, but it's slower than a direct connection.`
                   : "This device connects when it next collects mail."
               }
             >
@@ -1980,6 +1982,14 @@ function PrivacySection({ sub }: { sub?: string }) {
             <ChevronRight className="size-4 text-faint" />
           </button>
         ))}
+      </div>
+      <div className={card}>
+        <Row
+          title="Hide IP addresses"
+          detail={`Call details and your mailbox pages show ${HIDDEN} instead, so a screenshot or screen share doesn't give them away.`}
+        >
+          <Switch label="Hide IP addresses" checked={p.hideAddresses} onCheckedChange={(v) => privacy({ hideAddresses: v })} />
+        </Row>
       </div>
     </Section>
   );
