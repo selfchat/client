@@ -1247,11 +1247,13 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
             <motion.div key="how" {...collapse} className="overflow-hidden">
               <ol className="list-decimal space-y-1.5 border-t border-line py-3 pl-9 text-[13px] text-muted">
                 <li>
-                  Get a free key from KLIPY at <span className="font-medium text-fg">partner.klipy.com</span>.
+                  Get a free key from KLIPY at <span className="font-medium text-fg">partner.klipy.com</span>, or from GIPHY at{" "}
+                  <span className="font-medium text-fg">developers.giphy.com</span>.
                 </li>
                 <li>
                   On the server, add the line{" "}
-                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_KLIPY_KEY=your-key</code> to{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_KLIPY_KEY=your-key</code> (or{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_GIPHY_KEY=your-key</code>) to{" "}
                   <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">/etc/selfchat/selfchat.env</code> (on a NAS
                   or with Docker, add it to the container's settings), then restart the server.
                 </li>
