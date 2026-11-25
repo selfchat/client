@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -92,6 +92,7 @@ import { useVoiceSettings } from "../../core/voice";
 import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
+import { HIDDEN, shownAddress } from "../../lib/addresses";
 import { isMobileDevice } from "../../lib/platform";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -138,7 +139,7 @@ const groups: { label: string; pages: Page[] }[] = [
         id: "privacy",
         label: "Privacy",
         icon: Lock,
-        keywords: "friend requests messages invites groups strangers spam who can",
+        keywords: "friend requests messages invites groups strangers spam who can ip address hide screen share",
         body: (sub) => <PrivacySection sub={sub} />,
         useSubpages: () => PRIVACY_PAGES.map((p) => ({ id: p.id, label: p.label })),
         subpages: PRIVACY_PAGES.map((p) => ({ ...p })),
@@ -850,7 +851,7 @@ function DevicesSection() {
           >
             {d.thisDevice ? (
               <Button size="sm" variant="danger" onClick={() => setLeaving(true)}>
-                Remove from this device
+                Sign out
               </Button>
             ) : (
               <Button
@@ -1251,11 +1252,13 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
             <motion.div key="how" {...collapse} className="overflow-hidden">
               <ol className="list-decimal space-y-1.5 border-t border-line py-3 pl-9 text-[13px] text-muted">
                 <li>
-                  Get a free key from KLIPY at <span className="font-medium text-fg">partner.klipy.com</span>.
+                  Get a free key from KLIPY at <span className="font-medium text-fg">partner.klipy.com</span>, or from GIPHY at{" "}
+                  <span className="font-medium text-fg">developers.giphy.com</span>.
                 </li>
                 <li>
                   On the server, add the line{" "}
-                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_KLIPY_KEY=your-key</code> to{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_KLIPY_KEY=your-key</code> (or{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_GIPHY_KEY=your-key</code>) to{" "}
                   <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">/etc/selfchat/selfchat.env</code> (on a NAS
                   or with Docker, add it to the container's settings), then restart the server.
                 </li>
@@ -1298,6 +1301,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
   const qc = useQueryClient();
   const node = (useMailboxes().data ?? []).find((n) => n.id === id);
   const details = useMailboxDetails(id, !!node?.online);
+  const hideIps = useAppState().data?.settings.privacy.hideAddresses ?? true;
   const remove = useRemoveMailbox();
   const mailbox = useSetMailbox();
   const [forgotten, setForgotten] = useState<string[]>([]);
@@ -1373,8 +1377,8 @@ function MailboxDetailsSection({ id }: { id: string }) {
               detail={
                 d?.connection
                   ? d.connection.direct
-                    ? `Straight from this device${d.connection.via ? `, at ${d.connection.via}` : ""}. The fastest way.`
-                    : `Through ${d.connection.via ?? "a relay"}. The relay can't read anything, but it's slower than a direct connection.`
+                    ? `Straight from this device${d.connection.via ? `, at ${shownAddress(d.connection.via, hideIps)}` : ""}. The fastest way.`
+                    : `Through ${shownAddress(d.connection.via, hideIps) ?? "a relay"}. The relay can't read anything, but it's slower than a direct connection.`
                   : "This device connects when it next collects mail."
               }
             >
@@ -1544,34 +1548,62 @@ function Explainer({ icon, title, body }: { icon: ReactNode; title: string; body
 
 const dot: Record<CheckState, DotState> = { ok: "ok", warning: "warning", problem: "problem", notYet: "idle" };
 
+const CHECK_GROUPS = [
+  { id: "device", label: "This device" },
+  { id: "friends", label: "Reaching friends" },
+  { id: "mailboxes", label: "Mailboxes" },
+] as const;
+
 function ConnectionSection() {
   const check = useConnectionCheck();
   const navigate = useNavigate();
+  const items = check.data ?? [];
+  const worst = items.some((i) => i.state === "problem") ? "problem" : items.some((i) => i.state === "warning") ? "warning" : "ok";
+  const summary =
+    worst === "problem"
+      ? "Something needs a look. Each line says what's wrong and what to do."
+      : worst === "warning"
+        ? "Working, with a few things worth knowing."
+        : "Everything's working.";
   return (
-    <Section id="connection" title="Connection check" description="See what's working right now.">
-      <div className={card}>
-        {check.data?.map((item) => (
-          <Row
-            key={item.id}
-            title={
-              <span className="flex items-center gap-2.5">
-                <StatusDot state={dot[item.state]} /> {item.label}
-              </span>
-            }
-            detail={<span className="pl-[18px]">{item.detail}</span>}
-          >
-            {item.fix && (
-              <Button size="sm" onClick={() => void navigate({ to: "/settings", hash: "node", replace: true })}>
-                {item.fix}
-              </Button>
-            )}
-            {item.state === "notYet" && item.id !== "tailscale" && <span className="text-[12px] text-faint">Coming soon</span>}
-          </Row>
-        ))}
-      </div>
-      <Button className="mt-3" size="sm" variant="ghost" onClick={() => check.refetch()} disabled={check.isFetching}>
-        <RefreshCw className={cn(check.isFetching && "animate-spin")} /> Check again
-      </Button>
+    <Section id="connection" title="Connection check" description="What's working right now, and why when it isn't.">
+      {check.data && (
+        <div className="flex items-center gap-2.5 rounded-xl border border-line bg-surface px-4 py-3 text-[13.5px]">
+          <StatusDot state={dot[worst]} />
+          <span className="flex-1">{summary}</span>
+          <Button size="sm" variant="ghost" onClick={() => check.refetch()} disabled={check.isFetching}>
+            <RefreshCw className={cn(check.isFetching && "animate-spin")} /> Check again
+          </Button>
+        </div>
+      )}
+      {CHECK_GROUPS.map((g) => {
+        const rows = items.filter((i) => (i.group || "device") === g.id);
+        if (rows.length === 0) return null;
+        return (
+          <div key={g.id}>
+            <h4 className={cn(labelClass, "mb-2 px-1")}>{g.label}</h4>
+            <div className={card}>
+              {rows.map((item) => (
+                <Row
+                  key={item.id}
+                  title={
+                    <span className="flex items-center gap-2.5">
+                      <StatusDot state={dot[item.state]} /> {item.label}
+                    </span>
+                  }
+                  detail={<span className="block pl-[18px]">{item.detail}</span>}
+                >
+                  {item.fix && (
+                    <Button size="sm" onClick={() => void navigate({ to: "/settings", hash: item.fixPage ?? "node", replace: true })}>
+                      {item.fix}
+                    </Button>
+                  )}
+                </Row>
+              ))}
+            </div>
+          </div>
+        );
+      })}
     </Section>
   );
 }
@@ -1950,6 +1982,14 @@ function PrivacySection({ sub }: { sub?: string }) {
             <ChevronRight className="size-4 text-faint" />
           </button>
         ))}
+      </div>
+      <div className={card}>
+        <Row
+          title="Hide IP addresses"
+          detail={`Call details and your mailbox pages show ${HIDDEN} instead, so a screenshot or screen share doesn't give them away.`}
+        >
+          <Switch label="Hide IP addresses" checked={p.hideAddresses} onCheckedChange={(v) => privacy({ hideAddresses: v })} />
+        </Row>
       </div>
     </Section>
   );
@@ -2727,6 +2767,7 @@ function GifButtonRow() {
       <Row title="GIF button" detail={on ? gifRouteText(status) : "Search and send GIFs from the chat bar."}>
         <Switch checked={on} onCheckedChange={set} label="GIF button" />
       </Row>
+      {on && <GifKeyRow />}
       {on && status?.directAvailable && s && (
         <Row
           title="Search GIFs"
@@ -2745,6 +2786,112 @@ function GifButtonRow() {
           />
         </Row>
       )}
+    </>
+  );
+}
+
+const GIF_SERVICES = [
+  { value: "klipy", label: "KLIPY", where: "partner.klipy.com" },
+  { value: "giphy", label: "GIPHY", where: "developers.giphy.com" },
+] as const;
+
+/** Your own KLIPY and GIPHY keys, kept in this device's key store. With both, searches ask both. */
+function GifKeyRow() {
+  const qc = useQueryClient();
+  const have = useQuery({ queryKey: ["gifKeyServices"], queryFn: () => api.gifKeyServices() }).data ?? [];
+  const [adding, setAdding] = useState<"klipy" | "giphy" | null>(null);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const done = () => {
+    void qc.invalidateQueries({ queryKey: ["gifKeyServices"] });
+    void qc.invalidateQueries({ queryKey: ["gifStatus"] });
+    void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
+    void qc.invalidateQueries({ queryKey: ["mailbox-details"] });
+  };
+  const save = async (service: "klipy" | "giphy") => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setGifKey(service, key);
+      setKey("");
+      setAdding(null);
+      done();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {GIF_SERVICES.map((x) => {
+        const on = have.includes(x.value);
+        return (
+          <Fragment key={x.value}>
+            <Row
+              title={`${x.label} key`}
+              detail={
+                on
+                  ? `On this device. GIFs are searched with it through your built-in mailbox, or straight from here${have.length > 1 ? ", together with your other key" : ""}.`
+                  : `Search ${x.label}'s GIFs with your own free key, through this device's built-in mailbox. Add both to search both.`
+              }
+            >
+              {on ? (
+                <Button size="sm" variant="ghost" onClick={() => void api.removeGifKey(x.value).then(done, (e) => setError(errorMessage(e)))}>
+                  Remove
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setKey("");
+                    setError(null);
+                    setAdding((a) => (a === x.value ? null : x.value));
+                  }}
+                >
+                  {adding === x.value ? "Cancel" : "Add key"}
+                </Button>
+              )}
+            </Row>
+            <AnimatePresence initial={false}>
+              {!on && adding === x.value && (
+                <motion.div key={`gif-key-${x.value}`} {...collapse} className="overflow-hidden">
+                  <form
+                    className="flex flex-col gap-2 border-b border-line py-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void save(x.value);
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={`Your ${x.label} API key`}
+                        aria-label={`Your ${x.label} API key`}
+                        value={key}
+                        onChange={(e) => setKey(e.target.value)}
+                        className="h-8 flex-1"
+                      />
+                      <Button size="sm" variant="primary" type="submit" disabled={busy || !key.trim()}>
+                        {busy ? "Checking…" : "Save"}
+                      </Button>
+                    </div>
+                    <p className="text-[12.5px] text-faint">
+                      Get a free key at <span className="font-medium text-fg">{x.where}</span>. It stays in this device's key store and is never synced or
+                      backed up.
+                    </p>
+                  </form>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </Fragment>
+        );
+      })}
+      {error && <p className="px-1 pb-2 text-[12.5px] text-danger">{error}</p>}
     </>
   );
 }

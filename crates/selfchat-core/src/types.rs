@@ -174,6 +174,9 @@ pub struct GroupGrant {
     pub remove_people: bool,
     /// Change the group's name.
     pub edit_group: bool,
+    /// Delete the group for everyone.
+    #[serde(default)]
+    pub delete_group: bool,
 }
 
 /// What you may do in a chat.
@@ -184,6 +187,9 @@ pub struct GroupRights {
     pub add_people: bool,
     pub remove_people: bool,
     pub edit_group: bool,
+    /// Delete the group for everyone.
+    #[serde(default)]
+    pub delete_group: bool,
     /// Change what others may do (the owner).
     pub manage: bool,
 }
@@ -948,6 +954,10 @@ pub struct PrivacySettings {
     /// Show when you're typing. Off, you don't see when others are typing
     /// either.
     pub show_typing: bool,
+    /// Show IP addresses as dots on screen (Call details, the connection
+    /// check), so a screenshot or screen share doesn't give them away. On
+    /// by default, and for settings from before it existed.
+    pub hide_addresses: bool,
 }
 
 impl Default for PrivacySettings {
@@ -967,6 +977,7 @@ impl Default for PrivacySettings {
             media_from_others: MediaRule::Blur,
             online_to: OnlineTo::Everyone,
             show_typing: true,
+            hide_addresses: true,
         }
     }
 }
@@ -1228,6 +1239,13 @@ pub struct CheckItem {
     pub detail: String,
     /// Button text for a one-click fix, if there is one.
     pub fix: Option<String>,
+    /// The settings page the fix opens, such as `"node"` (Mailbox).
+    #[serde(default)]
+    pub fix_page: Option<String>,
+    /// Which part of the check it's in: `"device"`, `"friends"` or
+    /// `"mailboxes"`.
+    #[serde(default)]
+    pub group: String,
 }
 
 /// Pushed to the UI when something changes, so it can refresh.
@@ -1310,6 +1328,24 @@ pub struct NetworkStatus {
     /// addresses themselves.
     #[serde(default)]
     pub network_id: String,
+    /// UDP gets out of this network, so direct connections can work. `None`
+    /// until the first network report.
+    #[serde(default)]
+    pub udp: Option<bool>,
+    /// The router gives each server a different outside address (a
+    /// "symmetric" or carrier-grade NAT), so direct connections often fail
+    /// and calls go through a relay. `None` until known.
+    #[serde(default)]
+    pub strict_nat: Option<bool>,
+    /// Round trip to the home relay, in milliseconds.
+    #[serde(default)]
+    pub relay_ms: Option<u32>,
+    /// The home relay is one your mailbox server runs.
+    #[serde(default)]
+    pub own_relay: bool,
+    /// A captive portal (a hotel or café sign-in page) is in the way.
+    #[serde(default)]
+    pub captive_portal: bool,
 }
 
 /// A page of GIFs from GIF search; ask for page `next` for more.
@@ -1333,6 +1369,15 @@ pub struct GifStatus {
     pub friend: Option<String>,
     /// This build can search directly (it has a GIF key).
     pub direct_available: bool,
+}
+
+/// Which GIF service your own GIF key is for.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum GifKeyService {
+    Klipy,
+    Giphy,
 }
 
 /// A GIF found by GIF search. Sizes in pixels.
@@ -1503,5 +1548,19 @@ mod gif_search_tests {
         // A choice already made is left alone.
         let chosen: Settings = serde_json::from_str(r#"{"gifsSearch":"direct"}"#).unwrap();
         assert_eq!(chosen.migrated().gifs_search, GifSearch::Direct);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_are_hidden_by_default_and_for_older_settings() {
+        assert!(PrivacySettings::default().hide_addresses);
+        // Settings saved before the switch existed.
+        let old: PrivacySettings = serde_json::from_str(r#"{"showTyping":false}"#).unwrap();
+        assert!(old.hide_addresses);
+        assert!(!old.show_typing);
     }
 }

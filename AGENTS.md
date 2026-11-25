@@ -239,6 +239,26 @@ plain words first, technical details folded into an in-depth
 anything not yet released clearly marked as coming. When a planned
 feature (calls, communities) ships, remove its "coming" marks in the docs.
 
+## Database changes (selfchat/client)
+
+Every change to the app's database (a table, column, index or trigger)
+must reach every existing database when people update. Very important:
+a column missing on someone's computer breaks the app for them ("no such
+column").
+
+- Add a new step at the end of `MIGRATIONS` in
+  `crates/selfchat-core/src/store.rs` (`MIGRATION_N`, then bump
+  `SCHEMA_VERSION`). Never edit, reorder or reuse a step that's been
+  released or merged: databases that already took it won't take it again.
+- Steps only add (`CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`). A new
+  column needs a default or must allow NULL, so existing rows still read.
+- Two branches adding a step with the same number: whichever merges
+  second renumbers its step to the next free one.
+- Don't remove the checks: `every_old_version_upgrades_to_the_whole_schema`
+  upgrades a database from every past version and compares it with a new
+  one, and `repair()` adds anything a database is missing on every start.
+- Run `cargo test -p selfchat-core --lib store::tests` after any change.
+
 ## Checks before you push
 
 **Work in batches.** Implement several issues, then run the full checks

@@ -5,7 +5,7 @@ import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText,
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
-import { GifButton, useGifsAvailable } from "../../../components/gif-button";
+import { GifButton, gifFull, useGifsAvailable } from "../../../components/gif-button";
 import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
@@ -13,7 +13,7 @@ import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
 import { api, errorMessage, type ChatPath, type ChatSummary, type Contact, type GifInfo, type Message, type OutgoingFile } from "../../../core/api";
-import { addLinkPreview } from "../../../lib/link-preview";
+import { addLinkPreview, downloadLinkFile, mediaLink } from "../../../lib/link-preview";
 import { formatSize } from "../../../lib/images";
 import { fromBlobs, fromPaths, prepare, type Pending } from "../../../lib/outgoing";
 import {
@@ -38,7 +38,7 @@ import { useUi } from "../../../core/ui-store";
 import { useDraft, useDrafts } from "../../../core/drafts";
 import { dayLabel, longDate } from "../../../lib/format";
 import { ChatAvatar } from "../direct";
-import { useChatItems } from "../../../components/chat-actions";
+import { groupEnd, useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
 import { JoinCall, startCall } from "../../../components/call";
@@ -205,6 +205,18 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       waiting.forEach((f) => f.blob && f.preview && URL.revokeObjectURL(f.preview));
       setPreparing(false);
     }
+    // Only a link to a GIF or a video: send the file itself, so it plays
+    // in the chat, instead of the link. If it can't be fetched, the link goes.
+    const media = prepared.length === 0 ? mediaLink(text) : null;
+    if (media) {
+      setPreparing(true);
+      const file = await downloadLinkFile(media).catch(() => null);
+      setPreparing(false);
+      if (file) {
+        send.mutate({ body: "", options: { replyTo: replying?.id ?? null, mentions: [], files: [file] } });
+        return;
+      }
+    }
     send.mutate(
       { body: text, options: { replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: prepared } },
       {
@@ -216,7 +228,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   // A GIF goes as a file, fetched through your mailbox server first.
   const sendGif = async (g: GifInfo) => {
-    const url = await api.gifData(g.id, false);
+    const url = await gifFull(g);
     const [head, data] = url.split(",", 2);
     const mime = /^data:([^;]+)/.exec(head)?.[1] ?? "image/gif";
     const name = `${g.title.replace(/[\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "GIF"}.${mime === "image/gif" ? "gif" : "webp"}`;
@@ -899,21 +911,47 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
           })}
           {chat.owner && !can.manage && (
             <p className="px-2 pt-2 text-[12px] text-faint">
-              {can.addPeople || can.removePeople || can.editGroup
+              {can.addPeople || can.removePeople || can.editGroup || can.deleteGroup
                 ? `${ownerName === "the owner" ? "The owner" : ownerName[0]!.toUpperCase() + ownerName.slice(1)} lets you ${describe(can)}.`
-                : `Only ${ownerName} and people they allow can add or remove people, rename the group and pin messages.`}
+                : `Only ${ownerName} and people they allow can add or remove people, rename the group, pin messages and delete it.`}
             </p>
           )}
         </section>
         <PinnedSection chatId={chat.id} />
         <FilesSection chatId={chat.id} />
+        <GroupEndSection chat={chat} />
       </div>
     </Pane>
   );
 }
 
-function describe(r: { addPeople: boolean; removePeople: boolean; editGroup: boolean }) {
-  const parts = [r.addPeople && "add people", r.removePeople && "remove people", r.editGroup && "rename the group and pin messages"].filter(Boolean) as string[];
+/** Leave the group, delete it for everyone, or remove it once you're out. */
+function GroupEndSection({ chat }: { chat: ChatSummary }) {
+  const open = useUi((s) => s.open);
+  const end = groupEnd(chat);
+  if (!end) return null;
+  const Icon = end.label === "Leave group" ? LogOut : Trash2;
+  return (
+    <section className="px-3 py-3">
+      <button
+        type="button"
+        onClick={() => open("endGroup", chat.id)}
+        className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13.5px] text-danger hover:bg-danger/10"
+      >
+        <Icon className="size-4" />
+        {end.label}
+      </button>
+    </section>
+  );
+}
+
+function describe(r: { addPeople: boolean; removePeople: boolean; editGroup: boolean; deleteGroup?: boolean }) {
+  const parts = [
+    r.addPeople && "add people",
+    r.removePeople && "remove people",
+    r.editGroup && "rename the group and pin messages",
+    r.deleteGroup && "delete the group",
+  ].filter(Boolean) as string[];
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? "");
 }
 
@@ -941,7 +979,7 @@ function PermissionsButton({ chat, identity, name }: { chat: ChatSummary; identi
   const [open, setOpen] = useState(false);
   const set = useSetGroupGrant();
   const box = useRef<HTMLDivElement>(null);
-  const g = chat.grants.find((x) => x.identity === identity) ?? { identity, addPeople: false, removePeople: false, editGroup: false };
+  const g = chat.grants.find((x) => x.identity === identity) ?? { identity, addPeople: false, removePeople: false, editGroup: false, deleteGroup: false };
   useEffect(() => {
     if (!open) return;
     const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
@@ -953,7 +991,7 @@ function PermissionsButton({ chat, identity, name }: { chat: ChatSummary; identi
       document.removeEventListener("keydown", key);
     };
   }, [open]);
-  const toggle = (k: "addPeople" | "removePeople" | "editGroup", v: boolean) =>
+  const toggle = (k: "addPeople" | "removePeople" | "editGroup" | "deleteGroup", v: boolean) =>
     set.mutate({ chatId: chat.id, grant: { ...g, [k]: v } });
   return (
     <div ref={box} className={cn(!open && "opacity-0 group-hover:opacity-100")}>
@@ -984,12 +1022,13 @@ function PermissionsButton({ chat, identity, name }: { chat: ChatSummary; identi
                 ["addPeople", "Add people", UserPlus],
                 ["removePeople", "Remove people", UserMinus],
                 ["editGroup", "Rename the group and pin messages", Pencil],
+                ["deleteGroup", "Delete the group for everyone", Trash2],
               ] as const
             ).map(([k, label, Icon]) => (
               <label key={k} className="flex items-center gap-2.5 rounded-lg px-1 py-1.5">
                 <Icon className="size-4 text-faint" />
                 <span className="flex-1 text-[13.5px]">{label}</span>
-                <Switch label={label} checked={g[k]} onCheckedChange={(v) => toggle(k, v)} />
+                <Switch label={label} checked={!!g[k]} onCheckedChange={(v) => toggle(k, v)} />
               </label>
             ))}
             {set.error && <p className="mt-1 text-[12px] text-danger">{errorMessage(set.error)}</p>}

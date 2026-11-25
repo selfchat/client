@@ -57,6 +57,15 @@ impl Mailbox {
     }
 }
 
+/// Starts the mailbox again, so it picks up a new GIF key.
+pub async fn restart(app: &AppHandle) {
+    let mailbox = app.state::<Mailbox>();
+    if let Some((_, endpoint)) = mailbox.running.lock().await.take() {
+        endpoint.shutdown().await;
+    }
+    sync(app).await;
+}
+
 /// Starts or stops the mailbox to match the setting.
 pub async fn sync(app: &AppHandle) {
     let core = app.state::<Arc<Core>>().inner().clone();
@@ -94,6 +103,17 @@ async fn start(
 ) -> Result<(String, NodeEndpoint), String> {
     let mut config = NodeConfig::new(dir);
     config.storage_key = Some(key);
+    // Your own GIF keys: GIF search through this mailbox, for you and, if
+    // you share it, friends whose mail it holds.
+    config.gifs = core
+        .gif_keys()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(service, key)| match service {
+            selfchat_core::GifKeyService::Klipy => selfchat_mailbox::GifService::klipy(key.as_str()),
+            selfchat_core::GifKeyService::Giphy => selfchat_mailbox::GifService::giphy(key.as_str()),
+        })
+        .collect();
     let node = Node::open(config).await.map_err(|e| e.to_string())?;
     let cfg = IrohConfig { relays: true, own_relay: None, dht: true, mdns: true, localhost_only: false };
     let endpoint = NodeEndpoint::start(node.clone(), cfg).await.map_err(|e| e.to_string())?;
