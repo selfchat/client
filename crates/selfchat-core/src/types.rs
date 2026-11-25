@@ -707,7 +707,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(skip))]
     gifs_direct: Option<bool>,
-    /// Back up to your mailbox servers every day.
+    /// Whether a mailbox you haven't chosen a backup schedule for is backed
+    /// up to every day. Set before there was a schedule per backup storage.
     pub auto_backup: bool,
     /// Closing the window keeps selfchat running in the tray, so messages
     /// and your mailbox keep working.
@@ -1116,6 +1117,8 @@ pub enum CoreEvent {
     Messages { chat_id: String },
     /// Network status changed.
     Network,
+    /// Backup storage, or how backing up to it is going, changed.
+    Backups,
     /// A new message from someone else, for a notification.
     #[serde(rename_all = "camelCase")]
     Incoming {

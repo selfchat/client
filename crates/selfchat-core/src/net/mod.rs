@@ -37,6 +37,7 @@ use tokio::task::JoinHandle;
 mod call;
 mod friend_code;
 mod add_device;
+mod backups;
 mod restore;
 mod setup;
 mod gifs;

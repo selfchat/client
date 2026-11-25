@@ -35,6 +35,10 @@ uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 url = "2"
+# Backup storage: signing requests to S3-compatible storage (sent with
+# reqwest), and the local time zone for "daily at" schedules.
+rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 tracing = "0.1"
 # End-to-end encryption
