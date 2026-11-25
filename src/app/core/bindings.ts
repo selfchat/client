@@ -328,6 +328,30 @@ async removeFromGroup(chatId: string, identity: string) : Promise<Result<ChatSum
     else return { status: "error", error: e  as any };
 }
 },
+async deleteGroup(chatId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_group", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async leaveGroup(chatId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("leave_group", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async forgetGroup(chatId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("forget_group", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async renameGroup(chatId: string, title: string) : Promise<Result<ChatSummary, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("rename_group", { chatId, title }) };
@@ -2488,11 +2512,19 @@ export type GroupGrant = { identity: string; addPeople: boolean; removePeople: b
 /**
  * Change the group's name.
  */
-editGroup: boolean }
+editGroup: boolean; 
+/**
+ * Delete the group for everyone.
+ */
+deleteGroup?: boolean }
 /**
  * What you may do in a chat.
  */
 export type GroupRights = { addPeople: boolean; removePeople: boolean; editGroup: boolean; 
+/**
+ * Delete the group for everyone.
+ */
+deleteGroup?: boolean; 
 /**
  * Change what others may do (the owner).
  */

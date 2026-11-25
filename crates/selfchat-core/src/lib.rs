@@ -1374,7 +1374,7 @@ mod tests {
         a.react(&m.id, "👍", true).unwrap();
         a.mute_chat(&direct.id, Some(crate::types::MUTED_FOREVER)).unwrap();
         let group = a.create_group_chat("Trip", &[bob.clone(), carol.clone()]).unwrap();
-        a.set_group_grant(&group.id, GroupGrant { identity: bob.clone(), add_people: true, remove_people: false, edit_group: true })
+        a.set_group_grant(&group.id, GroupGrant { identity: bob.clone(), add_people: true, remove_people: false, edit_group: true, delete_group: false })
             .unwrap();
         a.close_chat(&group.id, true).unwrap();
         a.block(carol).unwrap();

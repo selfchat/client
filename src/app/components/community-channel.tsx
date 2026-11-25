@@ -179,7 +179,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
       left: false,
       owner: null,
       grants: [],
-      rights: { addPeople: false, removePeople: false, editGroup: false, manage: false },
+      rights: { addPeople: false, removePeople: false, editGroup: false, deleteGroup: false, manage: false },
       request: false,
       invitedBy: null,
       closed: false,

@@ -2096,6 +2096,14 @@ impl Store {
             .optional()?)
     }
 
+    /// Stops every group of a chat sending; returns their ids.
+    pub fn deactivate_groups(&self, chat_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT group_id FROM groups WHERE chat_id = ?1")?;
+        let ids = stmt.query_map([chat_id], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        self.conn.execute("UPDATE groups SET active = 0 WHERE chat_id = ?1", [chat_id])?;
+        Ok(ids)
+    }
+
     /// Makes `group_id` the one group this chat sends through.
     pub fn set_active_group(&self, chat_id: &str, group_id: &str) -> Result<()> {
         self.conn.execute(

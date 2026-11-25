@@ -296,7 +296,7 @@ function summary(chatId: string): ChatSummary {
     left: false,
     owner: null,
     grants: [],
-    rights: { addPeople: true, removePeople: true, editGroup: true, manage: true },
+    rights: { addPeople: true, removePeople: true, editGroup: true, deleteGroup: true, manage: true },
     request,
     invitedBy: chat.invitedBy ?? null,
     closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
@@ -644,6 +644,13 @@ function startMockGroupCall(chatId: string) {
   return mockCall;
 }
 
+/** A group gone from the sample app's list. */
+function dropMockChat(chatId: string) {
+  const i = db.chats.findIndex((c) => c.id === chatId);
+  if (i >= 0) db.chats.splice(i, 1);
+  persist();
+}
+
 export const mockApi: CoreApi = {
   kind: "preview",
 
@@ -864,6 +871,15 @@ export const mockApi: CoreApi = {
     return delay(summary(chatId));
   },
 
+  async deleteGroup(chatId) {
+    dropMockChat(chatId);
+  },
+  async leaveGroup(chatId) {
+    dropMockChat(chatId);
+  },
+  async forgetGroup(chatId) {
+    dropMockChat(chatId);
+  },
   async removeFromGroup(chatId, identity) {
     const chat = db.chats.find((c) => c.id === chatId);
     if (chat) chat.members = chat.members.filter((m) => m !== identity);

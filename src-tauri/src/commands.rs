@@ -235,6 +235,24 @@ pub async fn remove_from_group(core: CoreState<'_>, chat_id: String, identity: S
 
 #[tauri::command]
 #[specta::specta]
+pub async fn delete_group(core: CoreState<'_>, chat_id: String) -> R<()> {
+    Ok(core.delete_group(&chat_id)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn leave_group(core: CoreState<'_>, chat_id: String) -> R<()> {
+    Ok(core.leave_group(&chat_id)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn forget_group(core: CoreState<'_>, chat_id: String) -> R<()> {
+    Ok(core.forget_group(&chat_id)?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn rename_group(core: CoreState<'_>, chat_id: String, title: String) -> R<ChatSummary> {
     Ok(core.rename_group(&chat_id, &title)?)
 }

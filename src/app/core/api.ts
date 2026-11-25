@@ -340,6 +340,12 @@ export interface CoreApi {
   createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
   addToGroup(chatId: string, identity: string): Promise<ChatSummary>;
   removeFromGroup(chatId: string, identity: string): Promise<ChatSummary>;
+  /** Deletes a group for everyone in it (the owner, or someone they allow). */
+  deleteGroup(chatId: string): Promise<void>;
+  /** Leaves a group on all your devices. */
+  leaveGroup(chatId: string): Promise<void>;
+  /** Removes a group you're no longer in from your list. */
+  forgetGroup(chatId: string): Promise<void>;
   renameGroup(chatId: string, title: string): Promise<ChatSummary>;
   networkStatus(): Promise<NetworkStatus>;
   listMailboxes(): Promise<Mailbox[]>;

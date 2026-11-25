@@ -215,6 +215,15 @@ export const tauriApi: CoreApi = {
   createGroupChat: (title, members) => un(commands.createGroupChat(title, members)),
   addToGroup: (chatId, identity) => un(commands.addToGroup(chatId, identity)),
   removeFromGroup: (chatId, identity) => un(commands.removeFromGroup(chatId, identity)),
+  deleteGroup: async (chatId) => {
+    await un(commands.deleteGroup(chatId));
+  },
+  leaveGroup: async (chatId) => {
+    await un(commands.leaveGroup(chatId));
+  },
+  forgetGroup: async (chatId) => {
+    await un(commands.forgetGroup(chatId));
+  },
   renameGroup: (chatId, title) => un(commands.renameGroup(chatId, title)),
   networkStatus: () => un(commands.networkStatus()),
   listMailboxes: () => un(commands.listMailboxes()),
