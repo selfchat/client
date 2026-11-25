@@ -76,7 +76,7 @@ const SOUNDS: Record<SoundName, Note[]> = {
   // The message chime's shape, a little lower.
   missedCall: [...bell(A4, 0, 0.16, 0.55), ...bell(D5, 0.085, 0.32, 0.55)],
 
-  // Group calls and voice rooms ---------------------------------------------
+  // Group calls and voice channels ---------------------------------------------
   youJoin: [...bell(Cs5, 0, 0.1, 0.45), ...bell(A5, 0.09, 0.2, 0.45)],
   youLeave: [...bell(A5, 0, 0.1, 0.45), ...bell(Cs5, 0.09, 0.2, 0.45)],
   join: [...bell(Cs5, 0, 0.08, 0.25), ...bell(A5, 0.07, 0.14, 0.25)],

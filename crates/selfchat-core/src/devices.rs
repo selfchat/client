@@ -243,9 +243,11 @@ impl Core {
     }
 
     /// Deletes everything selfchat keeps on this device: the database, files
-    /// and the key-store entry. Afterwards there's no account here; your
+    /// and the key-store entries. Afterwards there's no account here; your
     /// other devices and your recovery words still have it.
     pub fn erase_this_device(&self) -> Result<()> {
+        // While the database can still say which there are.
+        self.delete_all_storage_keys();
         // Closing the session closes the database before it's deleted.
         drop(self.lock().take());
         self.secrets.delete()?;

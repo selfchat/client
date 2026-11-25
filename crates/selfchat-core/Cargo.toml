@@ -35,7 +35,13 @@ uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 url = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+# Backup storage: signing requests to S3-compatible storage (sent with
+# reqwest), and the local time zone for "daily at" schedules.
+rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Signing in to Google Drive and OneDrive: PKCE hashes the verifier.
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 tracing = "0.1"
 # End-to-end encryption
 openmls = "0.9"
@@ -72,5 +78,5 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [dev-dependencies]
 tempfile = "3"
 # A real personal node for the offline-delivery tests.
-selfchat-mailbox = { git = "https://github.com/selfchat/server", branch = "group-calls-protocol", default-features = false, features = ["iroh"] }
+selfchat-mailbox = { git = "https://github.com/selfchat/server", tag = "v0.23.0", default-features = false, features = ["iroh"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -1,6 +1,6 @@
 //! Notes between your own devices: closing a chat, clearing its history,
-//! deleting messages for yourself, muting, your mailboxes and "Hold
-//! messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
+//! deleting messages for yourself, muting, your mailboxes, backup storage
+//! and "Hold messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
 //! (derived from your recovery words) and sent as `Request::Own`, through
 //! the outbox like everything else, so a device that's off gets it later.
 
@@ -62,6 +62,11 @@ pub(crate) enum OwnNote {
     /// the new ones, and the change both keys signed ([`crate::keys`]).
     /// Sealed with the old words' key, like every note before it.
     KeyChanged { words: String, change: selfchat_proto::key_change::KeyChange },
+    /// Backup storage added or changed (a record of `backup_storage`).
+    /// Never its keys.
+    BackupStorage { storage: serde_json::Value },
+    /// Backup storage removed at `at` (ms).
+    BackupStorageRemoved { id: String, at: i64 },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -193,6 +198,14 @@ impl Core {
                     s.store.mark_device_removed(&device, at)?;
                     events.push(CoreEvent::Devices);
                 }
+            }
+            OwnNote::BackupStorage { storage } => {
+                self.apply_backup_storage(s, &storage)?;
+                events.push(CoreEvent::Backups);
+            }
+            OwnNote::BackupStorageRemoved { id, at } => {
+                self.apply_backup_storage_removed(s, &id, at)?;
+                events.push(CoreEvent::Backups);
             }
             OwnNote::Unknown => {}
         }

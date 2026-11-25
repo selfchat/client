@@ -66,7 +66,7 @@ export function Dialogs() {
       <AddFriendDialog open={dialog === "addFriend"} onClose={close} />
       <NewGroupDialog open={dialog === "newGroup"} onClose={close} />
       <AddPeopleDialog open={dialog === "addPeople"} onClose={close} />
-      <CreateCommunityDialog open={dialog === "createCommunity"} onClose={close} />
+      <CreateCommunityDialog open={dialog === "createCommunity" || dialog === "joinCommunity"} start={dialog === "joinCommunity" ? "join" : "create"} onClose={close} />
       <Launcher open={dialog === "launcher"} onClose={close} />
       <RecoveryDialog open={dialog === "recovery"} onClose={close} />
       <ClearHistoryDialog open={dialog === "clearHistory"} onClose={close} />
@@ -328,17 +328,17 @@ type CommunityStep = "choose" | "create" | "join";
  * an invite. Communities aren't ready yet, so the last step says so
  * instead of going ahead.
  */
-function CreateCommunityDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [step, setStep] = useState<CommunityStep>("choose");
+function CreateCommunityDialog({ open, start, onClose }: { open: boolean; start: CommunityStep; onClose: () => void }) {
+  const [step, setStep] = useState<CommunityStep>(start);
   const [invite, setInvite] = useState("");
   useEffect(() => {
     if (open) {
-      setStep("choose");
+      setStep(start);
       setInvite("");
     }
-  }, [open]);
+  }, [open, start]);
   const titles: Record<CommunityStep, [string, string]> = {
-    choose: ["Create or join a community", "A place for a group of people, with rooms to talk in, members and roles."],
+    choose: ["Create or join a community", "A place for a group of people, with channels to talk in, members and roles."],
     create: ["Create a community", "A community runs on a computer that stays on. Pick where yours runs."],
     join: ["Join a community", "Paste the invite link someone sent you."],
   };

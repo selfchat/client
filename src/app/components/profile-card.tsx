@@ -4,14 +4,16 @@
  * Their picture and status, username, custom status, About me and the
  * groups you share, with Message (or Add friend) and more.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { Check, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
 import type { Contact, Presence, UserStatus } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
+import { findMember, memberContact, roleOf, useCommunities } from "../core/communities";
+import { ROLE_TEXT } from "./community-members";
 import { useUi } from "../core/ui-store";
 import { statusText } from "./custom-status";
 import { bannerStyle } from "../lib/banner";
@@ -78,8 +80,19 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
 
   const me = state?.profile;
   const isMe = me?.identityId === identity;
+  // Someone from one of your communities, if that's where you know them from.
+  const fromCommunity = isMe ? null : findMember(identity);
+  const requested = useCommunities((s) => s.requested.includes(identity));
+  const requestFriend = useCommunities((s) => s.request);
+  const [note, setNote] = useState(false);
+  // Made once: the card places itself again whenever this changes.
+  const communityMember = fromCommunity?.member;
+  const communityContact = useMemo(() => (communityMember ? memberContact(communityMember) : undefined), [communityMember]);
   const contact: Contact | undefined =
-    contacts.find((c) => c.identityId === identity) ?? chats.flatMap((c) => c.members).find((m) => m.identityId === identity);
+    contacts.find((c) => c.identityId === identity) ??
+    chats.flatMap((c) => c.members).find((m) => m.identityId === identity) ??
+    communityContact;
+  const role = fromCommunity && roleOf(fromCommunity.community, fromCommunity.member);
 
   // Next to what was clicked, flipping to the left near the right edge and
   // kept on screen.
@@ -200,8 +213,23 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
             <p className="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-fg/90">{about}</p>
           </div>
         )}
-        {!isMe && (shared.length > 0 || contact!.friend) && (
+        {!isMe && (shared.length > 0 || contact!.friend || fromCommunity) && (
           <div className="mt-3 flex flex-col gap-1.5 text-[12.5px] text-muted">
+            {fromCommunity && (
+              <span className="flex items-center gap-2">
+                <Users className="size-3.5 shrink-0 text-faint" />
+                <span className="truncate">
+                  {role ? (
+                    <>
+                      <span className={role.color ? ROLE_TEXT[role.color] : undefined}>{role.name.replace(/s$/, "")}</span> in{" "}
+                    </>
+                  ) : (
+                    "Member of "
+                  )}
+                  {fromCommunity.community.name}
+                </span>
+              </span>
+            )}
             {shared.length > 0 && (
               <span className="flex items-center gap-2">
                 <Users className="size-3.5 shrink-0 text-faint" />
@@ -225,7 +253,18 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
             <Button className="w-full" onClick={go(() => void navigate({ to: "/settings", hash: "profile" }))}>
               <Pencil /> Edit profile
             </Button>
-          ) : contact!.blocked ? null : direct ? (
+          ) : contact!.blocked ? null : !direct && !contact!.friend && fromCommunity ? (
+            <div className="flex flex-col gap-2">
+              <Button variant="primary" className="w-full" onClick={() => setNote(true)}>
+                <MessageCircle /> Message
+              </Button>
+              <Button className="w-full" disabled={requested} onClick={() => requestFriend(identity)}>
+                {requested ? <Check /> : <UserPlus />}
+                {requested ? "Friend request sent" : "Send a friend request"}
+              </Button>
+              {note && <p className="text-[12.5px] text-faint">Sample only: this will start a message request to {contact!.name}.</p>}
+            </div>
+          ) : direct ? (
             <Button variant="primary" className="w-full" onClick={go(() => void navigate({ to: "/direct/$chatId", params: { chatId: direct.id } }))}>
               <MessageCircle /> Message
             </Button>
