@@ -381,6 +381,36 @@ fn already_applied(e: &rusqlite::Error) -> bool {
     msg.contains("already exists") || msg.starts_with("duplicate column name")
 }
 
+struct SchemaObject {
+    kind: String,
+    name: String,
+    sql: String,
+}
+
+/// The database's tables, indexes and triggers, in the order they were made.
+fn schema_objects(conn: &Connection) -> rusqlite::Result<Vec<SchemaObject>> {
+    let mut st = conn.prepare(
+        "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid",
+    )?;
+    let rows = st.query_map([], |r| Ok(SchemaObject { kind: r.get(0)?, name: r.get(1)?, sql: r.get(2)? }))?;
+    rows.collect()
+}
+
+struct Column {
+    name: String,
+    kind: String,
+    not_null: bool,
+    default: Option<String>,
+}
+
+fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<Vec<Column>> {
+    let mut st = conn.prepare("SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info(?1)")?;
+    let rows = st.query_map([table], |r| {
+        Ok(Column { name: r.get(0)?, kind: r.get(1)?, not_null: r.get(2)?, default: r.get(3)? })
+    })?;
+    rows.collect()
+}
+
 /// Most early deletes kept; the oldest go first.
 const MAX_EARLY_DELETES: i64 = 1_000;
 
@@ -619,6 +649,59 @@ impl Store {
         }
         // A database from a newer build keeps its version: lowering it
         // would make that build redo steps it already took.
+        self.repair()
+    }
+
+    /// Adds any table, index, trigger or column this build expects but the
+    /// database doesn't have. Version numbers alone can't be trusted: a
+    /// build from another branch may have taken a step with the same number
+    /// that did something else. So this compares the database with a fresh
+    /// one built from [`MIGRATIONS`], and only ever adds; nothing is removed
+    /// or changed. Usually there's nothing to add.
+    fn repair(&self) -> Result<()> {
+        let want = Connection::open_in_memory()?;
+        for sql in MIGRATIONS {
+            want.execute_batch(sql)?;
+        }
+        let want_objects = schema_objects(&want)?;
+        let have: std::collections::HashSet<String> =
+            schema_objects(&self.conn)?.into_iter().map(|o| o.name).collect();
+        // Tables a full-text index makes for itself: they come with it.
+        let virtual_tables: Vec<&str> = want_objects
+            .iter()
+            .filter(|o| o.sql.starts_with("CREATE VIRTUAL TABLE"))
+            .map(|o| o.name.as_str())
+            .collect();
+        let is_shadow = |name: &str| virtual_tables.iter().any(|v| name.starts_with(&format!("{v}_")));
+
+        let tx = self.conn.unchecked_transaction()?;
+        // In the order they were made, so tables come before their indexes.
+        for o in &want_objects {
+            if !have.contains(&o.name) && !is_shadow(&o.name) {
+                tx.execute_batch(&o.sql)?;
+            }
+        }
+        for o in want_objects.iter().filter(|o| o.kind == "table" && !is_shadow(&o.name)) {
+            if o.sql.starts_with("CREATE VIRTUAL TABLE") {
+                continue;
+            }
+            let have_cols: std::collections::HashSet<String> =
+                table_columns(&tx, &o.name)?.into_iter().map(|c| c.name).collect();
+            for c in table_columns(&want, &o.name)? {
+                if have_cols.contains(&c.name) {
+                    continue;
+                }
+                let mut sql = format!("ALTER TABLE \"{}\" ADD COLUMN \"{}\" {}", o.name, c.name, c.kind);
+                if c.not_null {
+                    sql.push_str(" NOT NULL");
+                }
+                if let Some(d) = &c.default {
+                    sql.push_str(&format!(" DEFAULT {d}"));
+                }
+                tx.execute_batch(&sql)?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -2560,6 +2643,44 @@ mod tests {
         // Plaintext must not appear in the file.
         let raw = std::fs::read(&path).unwrap();
         assert!(!raw.windows(15).any(|w| w == b"SQLite format 3"));
+    }
+
+    /// Every table and its columns, to compare two databases.
+    fn shape(conn: &Connection) -> Vec<(String, Vec<String>)> {
+        schema_objects(conn)
+            .unwrap()
+            .into_iter()
+            .map(|o| {
+                let mut cols: Vec<String> = table_columns(conn, &o.name).unwrap().into_iter().map(|c| c.name).collect();
+                cols.sort();
+                (format!("{} {}", o.kind, o.name), cols)
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn adds_what_a_step_from_another_branch_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let key = random_key();
+        {
+            // A build whose step 20 added a different column, then a build
+            // that took steps 21 and on, but never the real step 20.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex::encode(&key))).unwrap();
+            for sql in &MIGRATIONS[..19] {
+                conn.execute_batch(sql).unwrap();
+            }
+            for sql in &MIGRATIONS[20..] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(&format!("DROP TABLE vouches; PRAGMA user_version = {SCHEMA_VERSION};")).unwrap();
+        }
+        let s = Store::open(&path, &key).unwrap();
+        let fresh = Store::open_in_memory(&random_key()).unwrap();
+        assert_eq!(shape(&s.conn), shape(&fresh.conn));
     }
 
     #[test]
