@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MIN_GAP_MS, messageSound, shouldPlay, type SoundSettings } from "./sound-rules.ts";
+import { MIN_GAP_MS, callEndSound, messageSound, shouldPlay, type SoundSettings } from "./sound-rules.ts";
 
 const NOW = 1_800_000_000_000;
 const base: SoundSettings = {
@@ -52,4 +52,24 @@ test("the same sound doesn't play twice within a moment", () => {
 test("a new message plays the message sound, or the mention one", () => {
   assert.equal(messageSound(false), "message");
   assert.equal(messageSound(true), "mention");
+});
+
+test("a missed call is quiet on Do not disturb, like a message", () => {
+  assert.equal(shouldPlay("missedCall", { now: NOW, settings: base }), true);
+  assert.equal(shouldPlay("missedCall", { now: NOW, settings: dnd }), false);
+  assert.equal(shouldPlay("missedCall", { now: NOW, settings: { ...base, soundsOff: ["missedCall"] } }), false);
+});
+
+test("each way a call ends has its own sound", () => {
+  const talking = { state: "active", outgoing: true };
+  const ringing = { state: "ringing", outgoing: true };
+  assert.equal(callEndSound(talking), "callEnded");
+  assert.equal(callEndSound({ ...talking, outgoing: false }), "callEnded");
+  assert.equal(callEndSound(talking, "dropped"), "dropped");
+  assert.equal(callEndSound(ringing), "noAnswer");
+  assert.equal(callEndSound(ringing, "declined"), "declined");
+  assert.equal(callEndSound(ringing, "busy"), "declined");
+  // Ringing you: declining it yourself, or a caller giving up (a missed call), makes no end sound.
+  assert.equal(callEndSound({ state: "ringing", outgoing: false }), null);
+  assert.equal(callEndSound({ state: "connecting", outgoing: false }), null);
 });

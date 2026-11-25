@@ -28,6 +28,7 @@ import { useCallHistory, useCallSampling, useLatestCallStats } from "../lib/call
 import { LineChart } from "./line-chart";
 import { canNotify, isDnd } from "../core/presence";
 import { detailGroups, QUALITY_TEXT } from "../lib/call-details";
+import { callEndSound, type CallTrouble } from "../lib/sound-rules";
 import { playLoop, playSound, startRinging, type LoopHandle } from "../core/sounds";
 
 /** A short note about a call that ended before it showed, like "Bob can't take a call right now." */
@@ -461,13 +462,23 @@ function useNow(on: boolean) {
 
 /**
  * The call's sounds on this device: ringback while your call rings them,
- * then connected, ended or no answer, and a click for muting or turning
- * sound off. `playSound` decides whether each plays (your settings, Do not
- * disturb).
+ * then connected, ended, no answer, declined or busy, or dropped (the
+ * connection was lost; the app doesn't reconnect a call, so there's no
+ * Reconnecting), and a click for muting or turning sound off. `playSound`
+ * decides whether each plays (your settings, Do not disturb).
  */
 function useCallSounds(call: CallInfo | null) {
   const before = useRef<CallInfo | null>(null);
   const ringback = useRef<LoopHandle | null>(null);
+  // Why calls ended in a way of their own (declined, busy, dropped), by call.
+  const trouble = useRef(new Map<string, CallTrouble>());
+  useEffect(
+    () =>
+      api.onEvent((e) => {
+        if (e.kind === "callTrouble") trouble.current.set(e.callId, e.trouble);
+      }),
+    [],
+  );
   const ringingOut = !!call && call.outgoing && call.state === "ringing";
   // Ringback runs while your call rings, and stops the moment that changes.
   useEffect(() => {
@@ -492,8 +503,9 @@ function useCallSounds(call: CallInfo | null) {
     }
     // A call ended (or another took its place).
     if (was && (!call || call.id !== was.id)) {
-      if (was.state === "active") void playSound("callEnded");
-      else if (was.outgoing) void playSound("noAnswer");
+      const sound = callEndSound(was, trouble.current.get(was.id));
+      trouble.current.delete(was.id);
+      if (sound) void playSound(sound);
     }
   }, [call]);
 }

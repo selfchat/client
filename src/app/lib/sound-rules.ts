@@ -84,6 +84,8 @@ export function shouldPlay(name: SoundName, ctx: PlayContext): boolean {
   // that. Sounds of a call you're in still play: you're on it.
   if (isDnd(s, ctx.now)) {
     if (SOUND_KINDS[name] === "messages") return false;
+    // A missed call is a notification: quiet, like a message.
+    if (name === "missedCall") return false;
     if (RINGING.includes(name) && name !== "ringback" && !s.ringOnDnd) return false;
   }
   // A muted chat is quiet, except when you're mentioned.
@@ -96,4 +98,20 @@ export function shouldPlay(name: SoundName, ctx: PlayContext): boolean {
 /** The sound for a new message: a mention's, or the usual one. */
 export function messageSound(mention: boolean): SoundName {
   return mention ? "mention" : "message";
+}
+
+/** Why a call ended when it wasn't a plain hang-up or ringing out (the core's `CallTrouble`). */
+export type CallTrouble = "declined" | "busy" | "dropped";
+
+/**
+ * The sound for a call that has just ended on this device, or null for
+ * none. `was` is how it stood: you only hear Ended for a call that was
+ * talking, and No answer or Declined for a call you were ringing. A
+ * ringing call someone else gave up on is a missed call, which comes with
+ * its own notification instead.
+ */
+export function callEndSound(was: { state: string; outgoing: boolean }, trouble?: CallTrouble): SoundName | null {
+  if (was.state === "active") return trouble === "dropped" ? "dropped" : "callEnded";
+  if (!was.outgoing) return null;
+  return trouble === "declined" || trouble === "busy" ? "declined" : "noAnswer";
 }
