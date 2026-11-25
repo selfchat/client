@@ -49,7 +49,8 @@ openmls_basic_credential = "0.6"
 openmls_memory_storage = "0.6"
 openmls_rust_crypto = "0.6"
 # Peer-to-peer transport: iroh, found through the Mainline DHT and mDNS
-iroh = "1.4"
+# unstable-net-report: the connection check reads iroh's report on this network.
+iroh = { version = "1.4", features = ["unstable-net-report"] }
 iroh-dns = "1.4"
 iroh-mainline-address-lookup = "0.6"
 iroh-mdns-address-lookup = "0.6"

@@ -1544,27 +1544,36 @@ export const mockApi: CoreApi = {
 
   async connectionCheck() {
     const items: CheckItem[] = [
+      { id: "keys", group: "device", label: "Your account is on this device", state: "ok", detail: "Browser preview: nothing here is encrypted.", fix: null, fixPage: null },
+      { id: "internet", group: "device", label: "Internet", state: "ok", detail: "Connected.", fix: null, fixPage: null },
       {
-        id: "keys",
-        label: "Your account is on this device",
-        state: "ok",
-        detail: "Browser preview: nothing here is encrypted.",
+        id: "relay",
+        group: "device",
+        label: "Relay",
+        state: "warning",
+        detail: "euc1-1.relay.n0.iroh.link, 220 ms away. Calls that can't go direct are slow through a relay this far away. Run your own relay on a mailbox server near you.",
         fix: null,
+        fixPage: null,
+      },
+      { id: "find", group: "friends", label: "Friends can find you", state: "ok", detail: "Your address is published, so friends can find you from anywhere.", fix: null, fixPage: null },
+      {
+        id: "direct",
+        group: "friends",
+        label: "Direct connections",
+        state: "warning",
+        detail:
+          "Your router gives each connection a different outside address (a strict or carrier-grade NAT, common on mobile data). Friends behind a similar router reach you through a relay, so calls with them have more delay.",
+        fix: null,
+        fixPage: null,
       },
       {
-        id: "reach",
-        label: "Friends can reach you",
-        state: "notYet",
-        detail: "Direct connections arrive in the next update. Messages wait in your outbox until then.",
-        fix: null,
-      },
-      { id: "calls", label: "Calls work", state: "notYet", detail: "Calls arrive in a later update.", fix: null },
-      {
-        id: "node",
+        id: "mailbox",
+        group: "mailboxes",
         label: "Mailbox",
         state: "warning",
         detail: "Without one, messages wait until you and your friend are both online.",
-        fix: "Turn one on",
+        fix: "Set one up",
+        fixPage: "node",
       },
     ];
     return delay(items, 300);
