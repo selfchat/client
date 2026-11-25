@@ -474,6 +474,14 @@ export function useSetBanner() {
   });
 }
 
+export function useSetNameColor() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (color: string | null) => api.setNameColor(color),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
+  });
+}
+
 export function useSetGroupGrant() {
   const qc = useQueryClient();
   return useMutation({

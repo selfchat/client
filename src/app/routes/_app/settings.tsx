@@ -57,6 +57,7 @@ import {
   useRemoveDevice,
   useRemoveMailbox,
   useSetAvatar,
+  useSetNameColor,
   useSetMailbox,
   useRenameMailbox,
   useRecoveryWords,
@@ -85,6 +86,8 @@ import { SETTINGS_DOCS } from "../../lib/docs";
 import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
+import { ColorChoice } from "../../components/color-choice";
+import { NAME_CLASS, pickVars } from "../../lib/readable-colors";
 import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
 import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
 import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
@@ -126,7 +129,7 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: "You",
     pages: [
-      { id: "profile", label: "Profile", icon: UserRound, keywords: "username name picture photo avatar identity key", body: () => <ProfileSection /> },
+      { id: "profile", label: "Profile", icon: UserRound, keywords: "username name colour color picture photo avatar identity key", body: () => <ProfileSection /> },
       { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase friends help recovery", body: () => <RecoverySection /> },
       { id: "devices", label: "Your devices", icon: Laptop, keywords: "phone laptop computer link add sync", body: () => <DevicesSection /> },
     ],
@@ -188,7 +191,7 @@ const groups: { label: string; pages: Page[] }[] = [
         ? []
         : [{ id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> } satisfies Page]),
       { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free clean up delete old automatic", body: () => <StorageSection /> },
-      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom", body: () => <AppearanceSection /> },
+      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom my messages colour color tint", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
     ],
   },
@@ -524,6 +527,7 @@ function ProfileSection() {
       </div>
 
       <AboutMe about={profile.about ?? null} />
+      <NameColor name={profile.name} color={profile.nameColor ?? null} />
       <ShareProfile />
 
       <div className={card}>
@@ -553,6 +557,24 @@ function ProfileSection() {
         </AnimatePresence>
       </div>
     </Section>
+  );
+}
+
+/** Name colour: friends see your username in it, in groups too. */
+function NameColor({ name, color }: { name: string; color: string | null }) {
+  const set = useSetNameColor();
+  return (
+    <div className={card}>
+      <Row title="Name colour" detail="Friends see your username in this colour, in groups too. It's adjusted to stay readable on each theme.">
+        <span style={pickVars(color, "--name")} className={cn("max-w-40 truncate font-medium", color ? NAME_CLASS : "text-fg")}>
+          {name}
+        </span>
+      </Row>
+      <div className="pb-3.5">
+        <ColorChoice name="name-color" label="Name colour" none="Usual colour" value={color} onChange={(c) => set.mutate(c)} />
+        {set.error && <p className="mt-2 text-[12.5px] text-danger">{errorMessage(set.error)}</p>}
+      </div>
+    </div>
   );
 }
 
@@ -2837,6 +2859,18 @@ function AppearanceSection() {
       </div>
       <div className={card}>
         <TextSizeRow />
+      </div>
+      <div className={card}>
+        <Row title="My messages colour" detail="Tints your own messages in chats. Only on this device." />
+        <div className="pb-3.5">
+          <ColorChoice
+            name="my-messages-color"
+            label="My messages colour"
+            none="No colour"
+            value={s.myMessagesColor}
+            onChange={(c) => set({ myMessagesColor: c })}
+          />
+        </div>
       </div>
     </Section>
   );

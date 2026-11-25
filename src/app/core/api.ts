@@ -391,6 +391,8 @@ export interface CoreApi {
   systemUnlockVerify(): Promise<boolean>;
   /** Sets or removes your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a picture. */
   setBanner(banner: string | null): Promise<Profile>;
+  /** Your name colour, `#rrggbb`, or null for the usual text colour. */
+  setNameColor(color: string | null): Promise<Profile>;
   /** Sets your "About me" ("" clears it). */
   setAbout(about: string): Promise<Profile>;
   /** Sets your custom status, or clears it (null). */

@@ -13,10 +13,13 @@ import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
 import { usePeopleActions } from "./people";
 import type { Contact } from "../core/api";
+import { MINE_CLASS, NAME_CLASS, isHex, pickVars, tintVars } from "../lib/readable-colors";
 
 export interface Person {
   name: string;
   color: string;
+  /** Their name colour, if they picked one. */
+  nameColor?: string | null;
   avatar?: string | null;
   /** You ignored them: their messages fold away. */
   ignored?: boolean;
@@ -119,6 +122,7 @@ export function ChatMessage({
   fresh,
   moderator,
   quiet,
+  mineColor,
 }: {
   m: Message;
   author: Person;
@@ -139,6 +143,8 @@ export function ChatMessage({
   moderator?: boolean;
   /** From someone you haven't accepted: no links, previews or files until you do. */
   quiet?: boolean;
+  /** My messages colour, which tints your own messages. */
+  mineColor?: string | null;
 }) {
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState(false);
@@ -182,17 +188,20 @@ export function ChatMessage({
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
 
+  const tinted = m.mine && isHex(mineColor);
+
   return (
     <motion.div
       {...(fresh ? arrive : {})}
       id={`msg-${m.id}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
+      style={tinted ? tintVars(mineColor) : undefined}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
         continued && !m.replyTo ? "py-0.5" : "mt-2 pt-1.5 pb-0.5",
-        mentionsMe ? "border-l-2 border-warning bg-warning/8 pl-[14px]" : "hover:bg-hover/60",
-        (menu || picker) && "bg-hover/60",
+        mentionsMe ? "border-l-2 border-warning bg-warning/8 pl-[14px]" : tinted ? MINE_CLASS : "hover:bg-hover/60",
+        !tinted && (menu || picker) && "bg-hover/60",
       )}
     >
       {m.replyTo && (
@@ -234,7 +243,11 @@ export function ChatMessage({
       <div className={cn("min-w-0 flex-1", m.replyTo && "pt-4")}>
         {(!continued || m.replyTo) && (
           <div className="flex items-baseline gap-2">
-            <span {...profile} className="cursor-pointer font-medium text-fg hover:underline">
+            <span
+              {...profile}
+              style={pickVars(author.nameColor, "--name")}
+              className={cn("cursor-pointer font-medium hover:underline", isHex(author.nameColor) ? NAME_CLASS : "text-fg")}
+            >
               {author.name}
             </span>
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>

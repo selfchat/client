@@ -254,6 +254,7 @@ export const tauriApi: CoreApi = {
   systemUnlock: () => commands.systemUnlock(),
   systemUnlockVerify: () => commands.systemUnlockVerify(),
   setBanner: (banner) => un(commands.setBanner(banner)),
+  setNameColor: (color) => un(commands.setNameColor(color)),
   setAbout: (about) => un(commands.setAbout(about)),
   setCustomStatus: (status) => un(commands.setCustomStatus(status)),
   setTyping: async (chatId, typing) => {

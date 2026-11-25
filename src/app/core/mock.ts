@@ -172,6 +172,7 @@ const defaultSettings: Settings = {
     onlineTo: "everyone",
     showTyping: true,
   },
+  myMessagesColor: null,
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -327,6 +328,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     friendsInCommon: [],
     keyChangedAt: null,
     banner: null,
+    nameColor: null,
   };
   db.contacts.push(contact);
   const chatId = `dm-${identityId}`;
@@ -453,6 +455,11 @@ function demo(scenario: string | null = null): Db {
   // Dave: a friend who offered to hold your messages.
   const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
   const dave = db.contacts[2]!.identityId;
+  // Bob and Dave picked name colours; Carol didn't.
+  for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "#c9a2ff"]] as const) {
+    const c = db.contacts.find((x) => x.name === name);
+    if (c) c.nameColor = nameColor;
+  }
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
   demoNodes = demoMailboxes(scenario, now);
   demoBackups(scenario, now);
@@ -480,6 +487,7 @@ function demo(scenario: string | null = null): Db {
     friendsInCommon: [],
     keyChangedAt: null,
     banner: null,
+    nameColor: null,
     });
   }
   db.chats.push({ id: `dm-${erin}`, members: [erin], readUpTo: 0, createdAt: now - 3 * 3600 * 1000 });
@@ -1167,6 +1175,12 @@ export const mockApi: CoreApi = {
   systemUnlockVerify: async () => false,
   async setBanner(banner) {
     if (db.profile) db.profile = { ...db.profile, banner };
+    persist();
+    return delay(db.profile!);
+  },
+  async setNameColor(color) {
+    if (color && !/^#[0-9a-f]{6}$/i.test(color)) throw new CoreError("That colour can't be used.");
+    if (db.profile) db.profile = { ...db.profile, nameColor: color };
     persist();
     return delay(db.profile!);
   },
