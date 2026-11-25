@@ -39,7 +39,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { api, errorMessage, type CheckState, type CustomStatus, type Settings, type Theme } from "../../core/api";
+import { api, errorMessage, type CheckState, type CustomStatus, type Mailbox, type MailboxDetails, type Settings, type Theme } from "../../core/api";
 import {
   qk,
   useAppState,
@@ -49,11 +49,14 @@ import {
   useDevices,
   useAddDevice,
   useNetworkStatus,
+  useMailboxDetails,
   useMailboxes,
+  useMailboxesConnections,
   useRemoveDevice,
   useRemoveMailbox,
   useSetAvatar,
   useSetMailbox,
+  useRenameMailbox,
   useRecoveryWords,
   useUpdateProfile,
   useUpdateSettings,
@@ -137,9 +140,11 @@ const groups: { label: string; pages: Page[] }[] = [
         label: "Mailbox",
         icon: Inbox,
         keywords: "mailbox server offline docker raspberry pi always on pair setup",
-        body: (sub) => (sub ? <MailboxDetailsSection id={sub} /> : <MailboxSection />),
-        useSubpages: () =>
-          (useMailboxes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
+        body: (sub) => (sub === "friends" ? <MailboxFriendsSection /> : sub ? <MailboxDetailsSection id={sub} /> : <MailboxSection />),
+        useSubpages: () => [
+          ...(useMailboxes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
+          { id: "friends", label: "Hold messages for friends" },
+        ],
       },
       { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore", body: () => <BackupsSection /> },
       { id: "connection", label: "Connection check", icon: Activity, keywords: "network internet relay working problem", body: () => <ConnectionSection /> },
@@ -370,9 +375,9 @@ const card = "rounded-2xl border border-line bg-surface px-4";
 /** A label over a group of cards in one section. */
 const groupLabel = "mt-6 mb-2 px-1 text-[12px] font-medium uppercase tracking-wide text-muted first:mt-0";
 
-function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode; children?: ReactNode }) {
+function Row({ title, detail, children, className }: { title: ReactNode; detail?: ReactNode; children?: ReactNode; className?: string }) {
   return (
-    <div className="flex items-center gap-4 border-b border-line py-3.5 last:border-b-0">
+    <div className={cn("flex items-center gap-4 border-b border-line py-3.5 last:border-b-0", className)}>
       <div className="min-w-0 flex-1">
         <div className="font-medium">{title}</div>
         {detail && <div className="mt-0.5 text-[13px] leading-relaxed text-faint">{detail}</div>}
@@ -876,82 +881,125 @@ function TailscaleNote() {
   );
 }
 
+/** Settings › Mailbox: your mailboxes at a glance, then the common tasks. */
 function MailboxSection() {
   const [s] = useSetting();
-  const nodes = useMailboxes().data ?? [];
-  const mailbox = useSetMailbox();
   const navigate = useNavigate();
+  const list = useMailboxes();
+  const nodes = list.data;
+  const connections = useMailboxesConnections(nodes ?? []);
+  const mailbox = useSetMailbox();
+  const gif = useGifStatus().data;
+  const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
   const [adding, setAdding] = useState(false);
-  if (!s) return null;
-  return (
-    <Section
-      id="node"
-      title="Mailbox"
-      description="Holds your messages while your devices are off, so nothing gets missed."
-    >
-      <div className={card}>
-        <Row
-          title="Built-in mailbox"
-          detail="Hold messages on this computer while it's on. It can't read them."
-        >
-          <Switch label="Built-in mailbox" checked={s.builtinMailbox} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
-        </Row>
-      </div>
-      {mailbox.error && <p className="text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
+  if (!s || !nodes) return null;
 
-      {nodes.length > 0 && (
-        <div>
-          <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Mailboxes in use</h4>
+  const open = (sub?: string) => void navigate({ to: "/settings", hash: sub ? `node/${sub}` : "node", replace: true });
+  const hasMailbox = s.builtinMailbox || nodes.length > 0;
+  const online = nodes.filter((n) => n.online).length;
+  const servers = nodes.filter((n) => !isBuiltIn(n));
+  // GIF search is set up on a mailbox server: open the one that has it, or the first.
+  const gifServer = servers.find((n) => n.online && n.features.includes("gifs")) ?? servers[0];
+
+  return (
+    <Section id="node" title="Mailbox" description="Holds your messages while your devices are off, so nothing gets missed.">
+      <div>
+        <div className="mb-2 flex min-h-7 items-center gap-3 px-1">
+          <h4 className={labelClass}>Your mailboxes</h4>
+          {nodes.length > 0 && (
+            <span className="text-[12.5px] text-faint">
+              {online} of {nodes.length} online
+            </span>
+          )}
+          <AnimatePresence initial={false}>
+            {nodes.length > 0 && !adding && (
+              <motion.div key="add" {...fade} className="ml-auto">
+                <Button size="sm" onClick={() => setAdding(true)}>
+                  <Server /> Add a mailbox server
+                </Button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <AnimatePresence initial={false}>
+          {adding && (
+            <motion.div key="panel" {...collapse} className="overflow-hidden">
+              <div className="pb-3">
+                <AddServer onClose={() => setAdding(false)} />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {nodes.length > 0 ? (
           <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-            {nodes.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => void navigate({ to: "/settings", hash: `node/${n.id}`, replace: true })}
-                className="flex w-full items-center gap-3 border-b border-line px-4 py-3.5 text-left last:border-b-0 hover:bg-hover"
-              >
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
-                  {isBuiltIn(n) ? <Monitor className="size-4" /> : <Server className="size-4" />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2 font-medium">
-                    <StatusDot state={n.online ? "ok" : "warning"} />
-                    <span className={cn("truncate", !n.builtin && !n.name && "font-mono text-[13px]")}>{mailboxName(n)}</span>
-                  </span>
-                  <span className="block pl-[18px] text-[13px] text-faint">
-                    {n.builtinOn && n.name
-                      ? `The built-in mailbox on ${n.builtinOn}.`
-                      : n.online
-                      ? n.builtin
-                        ? "The built-in mailbox, while this computer is on."
-                        : "Online, and holding your messages while you're away."
-                      : n.lastSeen
-                        ? `Last reached ${new Date(n.lastSeen).toLocaleString()}.`
-                        : "Not connected yet."}
-                  </span>
-                </span>
-                <ChevronRight className="size-4 text-faint" />
-              </button>
+            {nodes.map((n, i) => (
+              <MailboxListRow key={n.id} n={n} connection={connections[i]?.data} checking={!!connections[i]?.isLoading} onOpen={() => open(n.id)} />
             ))}
           </div>
-        </div>
-      )}
-
-      <AnimatePresence mode="wait" initial={false}>
-        {adding ? (
-          <motion.div key="add" {...fade}>
-            <AddServer onClose={() => setAdding(false)} />
-          </motion.div>
         ) : (
-          <motion.div key="button" {...fade} className="self-start">
-            <Button onClick={() => setAdding(true)}>
-              <Server /> Add a mailbox server
-            </Button>
-          </motion.div>
+          !adding && (
+            <div className="flex flex-col items-center rounded-2xl border border-line bg-surface px-6 py-9 text-center">
+              <span className="flex size-11 items-center justify-center rounded-[14px] border border-line text-muted">
+                <Inbox className="size-5" />
+              </span>
+              <div className="mt-3 font-medium">No mailbox yet</div>
+              <p className="mt-1 max-w-[44ch] text-[13px] leading-relaxed text-muted">
+                Add a mailbox server, or turn on the built-in mailbox below, so messages wait for you while your devices are off.
+              </p>
+              <Button variant="primary" className="mt-4" onClick={() => setAdding(true)}>
+                <Server /> Add a mailbox server
+              </Button>
+            </div>
+          )
         )}
-      </AnimatePresence>
+      </div>
 
-      <HoldForFriends hasMailbox={s.builtinMailbox || nodes.length > 0} />
+      <div>
+        <h4 className={cn(labelClass, "mb-2 px-1")}>Common tasks</h4>
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <Row
+            className="px-4"
+            title={<TaskTitle icon={<Monitor className="size-4" />}>Built-in mailbox</TaskTitle>}
+            detail="Hold messages on this computer while it's on. It can't read them."
+          >
+            <Switch label="Built-in mailbox" checked={s.builtinMailbox} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
+          </Row>
+          <LinkRow
+            icon={<Users className="size-4" />}
+            title="Hold messages for my friends"
+            detail={
+              hasMailbox
+                ? "Friends without a mailbox of their own can leave messages with you while they're offline."
+                : "Turn on the built-in mailbox or add a mailbox server first."
+            }
+            value={s.hold.on ? "On" : "Off"}
+            onClick={() => open("friends")}
+          />
+          <LinkRow
+            icon={<Smile className="size-4" />}
+            title="GIF search"
+            detail={gifRouteText(gif)}
+            value={gif ? (gif.route === "none" ? "Off" : "On") : undefined}
+            onClick={() => (gifServer ? open(gifServer.id) : void navigate({ to: "/settings", hash: "media", replace: true }))}
+          />
+          <LinkRow
+            icon={<Archive className="size-4" />}
+            title="Backups"
+            detail={
+              !hasMailbox
+                ? "You need a mailbox first. With one, a new device can get everything back with just your recovery words."
+                : last.data
+                  ? `Last backup ${new Date(last.data).toLocaleString()}.`
+                  : "Not backed up yet."
+            }
+            value={hasMailbox ? (s.autoBackup ? "Every day" : "Off") : undefined}
+            onClick={() => void navigate({ to: "/settings", hash: "backups", replace: true })}
+          />
+        </div>
+        {mailbox.error && <p className="mt-2 px-1 text-[13px] text-danger">{errorMessage(mailbox.error)}</p>}
+      </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Explainer
@@ -969,10 +1017,136 @@ function MailboxSection() {
   );
 }
 
+/** A small icon in front of a row's title. */
+function TaskTitle({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <span className="flex items-center gap-2.5">
+      <span className="text-muted">{icon}</span> {children}
+    </span>
+  );
+}
+
+/** A row that opens another page: its title, one line, how it's set now, and a chevron. */
+function LinkRow({ icon, title, detail, value, onClick }: { icon: ReactNode; title: string; detail: ReactNode; value?: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex w-full items-center gap-4 border-b border-line px-4 py-3.5 text-left last:border-b-0 hover:bg-hover">
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">
+          <TaskTitle icon={icon}>{title}</TaskTitle>
+        </div>
+        <div className="mt-0.5 pl-[26px] text-[13px] leading-relaxed text-faint">{detail}</div>
+      </div>
+      {value && <span className="text-[13px] text-muted">{value}</span>}
+      <ChevronRight className="size-4 shrink-0 text-faint" />
+    </button>
+  );
+}
+
+/** One of your mailboxes in the overview: its name, whether it's online, how it's connected. Opens its page. */
+function MailboxListRow({
+  n,
+  connection,
+  checking,
+  onOpen,
+}: {
+  n: Mailbox;
+  connection: MailboxDetails | undefined;
+  checking: boolean;
+  onOpen: () => void;
+}) {
+  const how = !n.online ? null : connection?.connection ? (connection.connection.direct ? "Direct" : "Through a relay") : checking ? "Checking…" : null;
+  const kind = isBuiltIn(n) ? "Built-in mailbox" : "Mailbox server";
+  const canName = !isBuiltIn(n) && n.features.includes("name");
+  return (
+    // The whole row opens the page with the mouse; the name is the button for the keyboard.
+    <div onClick={onOpen} className="flex cursor-pointer items-center gap-3 border-b border-line px-4 py-3.5 last:border-b-0 hover:bg-hover">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
+        {isBuiltIn(n) ? <Monitor className="size-4" /> : <Server className="size-4" />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 font-medium">
+          <StatusDot state={n.online ? "ok" : "warning"} />
+          {canName ? (
+            <span onClick={(e) => e.stopPropagation()} className="min-w-0">
+              <MailboxNameEditor id={n.id} name={n.name} canName compact placeholder={mailboxName(n)} />
+            </span>
+          ) : (
+            <button type="button" onClick={(e) => (e.stopPropagation(), onOpen())} className={cn("truncate text-left", !n.builtin && !n.name && !n.builtinOn && "font-mono text-[13px]")}>
+              {mailboxName(n)}
+            </button>
+          )}
+        </div>
+        <div className="mt-0.5 truncate pl-[18px] text-[13px] text-faint">
+          {kind} · {n.online ? "Online" : `Offline${n.lastSeen ? `, last reached ${new Date(n.lastSeen).toLocaleString()}` : ", not reached yet"}`}
+        </div>
+      </div>
+      {how && <span className="shrink-0 text-[13px] text-muted">{how}</span>}
+      <ChevronRight className="size-4 shrink-0 text-faint" />
+    </div>
+  );
+}
+
+/** The top of a mailbox page: a way back, an icon, the title and one sentence. */
+function MailboxPageHeader({
+  icon,
+  title,
+  description,
+  onBack,
+  trail,
+  action,
+}: {
+  icon: ReactNode;
+  title: ReactNode;
+  description?: ReactNode;
+  onBack: () => void;
+  trail: string;
+  action?: ReactNode;
+}) {
+  return (
+    <>
+      <button type="button" onClick={onBack} className="mb-3 flex items-center gap-1 text-[12.5px] text-faint hover:text-fg">
+        Mailbox <ChevronRight className="size-3" /> <span className="text-muted">{trail}</span>
+      </button>
+      <header className="mb-7 flex items-start gap-4">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">{icon}</span>
+        <div className="min-w-0 flex-1">
+          {title}
+          {description && <div className="mt-1.5 max-w-[56ch] leading-relaxed text-muted">{description}</div>}
+          <DocsLink path={SETTINGS_DOCS.node!} className="mt-2" />
+        </div>
+        {action}
+      </header>
+    </>
+  );
+}
+
+const pageTitle = "font-display text-[22px] leading-tight font-semibold tracking-tight";
+const labelClass = "text-[12px] font-medium uppercase tracking-wide text-muted";
+
+/** Settings › Mailbox › Hold messages for my friends. */
+function MailboxFriendsSection() {
+  const [s] = useSetting();
+  const nodes = useMailboxes().data ?? [];
+  const navigate = useNavigate();
+  if (!s) return null;
+  return (
+    <section id="node/friends">
+      <MailboxPageHeader
+        icon={<Users className="size-5" />}
+        title={<h3 className={pageTitle}>Hold messages for my friends</h3>}
+        description="Let friends leave messages on your mailboxes while their devices are off. You choose who, and how much."
+        trail="Hold messages for my friends"
+        onBack={() => void navigate({ to: "/settings", hash: "node", replace: true })}
+      />
+      <HoldForFriends hasMailbox={s.builtinMailbox || nodes.length > 0} />
+    </section>
+  );
+}
+
 /**
- * GIFs on one of your mailbox servers: whether it can search them, how to
- * turn that on (in plain steps), and sharing it with the friends it holds
- * mail for.
+ * GIF search on one of your mailbox servers: whether it can search GIFs,
+ * how to turn that on (in plain steps), and sharing it with the friends it
+ * holds mail for.
  */
 function MailboxGifs({ id, features }: { id: string; features: string[] }) {
   const qc = useQueryClient();
@@ -982,7 +1156,7 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <div>
-      <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">GIFs</h4>
+      <h4 className={cn(labelClass, "mb-2 px-1")}>GIF search</h4>
       <div className={card}>
         <Row
           title="GIF search"
@@ -1044,13 +1218,14 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
   );
 }
 
-/** Settings › Mailbox › one mailbox: how it's reached, its health, what it holds. */
+/** Settings › Mailbox › one mailbox: its status, settings, what it holds and which of your devices use it. */
 function MailboxDetailsSection({ id }: { id: string }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const node = (useMailboxes().data ?? []).find((n) => n.id === id);
-  const details = useQuery({ queryKey: ["mailbox-details", id], queryFn: () => api.mailboxDetails(id), refetchInterval: 15_000, enabled: !!node });
+  const details = useMailboxDetails(id, !!node?.online);
   const remove = useRemoveMailbox();
+  const mailbox = useSetMailbox();
   const [forgotten, setForgotten] = useState<string[]>([]);
   const back = () => void navigate({ to: "/settings", hash: "node", replace: true });
 
@@ -1064,44 +1239,60 @@ function MailboxDetailsSection({ id }: { id: string }) {
   const d = details.data;
   const h = d?.holds;
   const canName = node.features.includes("name");
+  const ownServer = !node.builtin && !node.builtinOn;
+  const status = node.builtin
+    ? "The built-in mailbox, running inside selfchat on this computer."
+    : node.builtinOn
+      ? `The built-in mailbox on ${node.builtinOn}. It works while that computer is on.`
+      : "A mailbox server, on all the time.";
   return (
     <section id={`node/${id}`}>
-      <button type="button" onClick={back} className="mb-3 text-[12.5px] text-faint hover:text-fg">
-        Mailbox <span className="text-muted">›</span> <span className="text-muted">{mailboxName(node)}</span>
-      </button>
-      <header className="mb-7 flex items-start gap-4">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">
-          {node.builtin ? <Monitor className="size-5" /> : <Server className="size-5" />}
-        </span>
-        <div className="min-w-0 flex-1">
-          {node.builtin ? (
-            <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">This device</h3>
+      <MailboxPageHeader
+        icon={node.builtin ? <Monitor className="size-5" /> : <Server className="size-5" />}
+        title={
+          node.builtin ? (
+            <h3 className={pageTitle}>This device</h3>
+          ) : isBuiltIn(node) ? (
+            <h3 className={pageTitle}>{mailboxName(node)}</h3>
           ) : (
             <MailboxNameEditor id={id} name={node.name} canName={canName} />
-          )}
-          <p className="mt-1.5 flex items-center gap-2 text-muted">
-            <StatusDot state={node.online ? "ok" : "warning"} />
-            {node.builtin
-              ? "The built-in mailbox, running inside selfchat on this computer."
-              : node.builtinOn
-                ? `The built-in mailbox on ${node.builtinOn}. ${node.online ? "Online" : "Offline: it works while that computer is on"}.`
-                : node.online
-                  ? "Online"
-                  : "Offline"}
-          </p>
-        </div>
-        <Button size="sm" variant="ghost" disabled={details.isFetching} onClick={() => void details.refetch()} aria-label="Check again">
-          <RefreshCw className={cn(details.isFetching && "animate-spin")} />
-        </Button>
-      </header>
+          )
+        }
+        description={
+          <>
+            <span className="flex items-center gap-2">
+              <StatusDot state={node.online ? "ok" : "warning"} />
+              <span className="font-medium text-fg">{node.online ? "Online" : "Offline"}</span>
+              {d?.connection && <span>· {d.connection.direct ? "Direct" : "Through a relay"}</span>}
+            </span>
+            <span className="mt-1 block">{status}</span>
+          </>
+        }
+        trail={mailboxName(node)}
+        onBack={back}
+        action={
+          node.online && (
+            <Button size="icon-sm" variant="ghost" disabled={details.isFetching} onClick={() => void details.refetch()} aria-label="Check again" data-tooltip="Check again">
+              <RefreshCw className={cn(details.isFetching && "animate-spin")} />
+            </Button>
+          )
+        }
+      />
 
       <div className="flex flex-col gap-6">
-        {d?.error && (
+        {!node.online && (
+          <div className="rounded-2xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13px]">
+            {node.builtinOn
+              ? `It's offline because ${node.builtinOn} is off or can't be reached. It works again when that computer is on.`
+              : "It's offline. Check that the server is on and connected to the internet. Your devices keep trying."}
+          </div>
+        )}
+        {d?.error && node.online && (
           <div className="rounded-2xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13px]">Couldn't reach it just now: {d.error}</div>
         )}
 
         <div>
-          <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Connection</h4>
+          <h4 className={cn(labelClass, "mb-2 px-1")}>Status</h4>
           <div className={card}>
             <Row
               title={d?.connection ? (d.connection.direct ? "Direct" : "Through a relay") : "Not connected right now"}
@@ -1115,23 +1306,38 @@ function MailboxDetailsSection({ id }: { id: string }) {
             >
               {d?.connection?.rttMs != null && <span className="text-[13px] text-muted tabular-nums">{d.connection.rttMs} ms</span>}
             </Row>
-          </div>
-        </div>
-
-        {!node.builtin && !node.builtinOn && <MailboxGifs id={id} features={node.features} />}
-
-        <div>
-          <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Health</h4>
-          <div className={card}>
             <Row title="Last reached" detail={node.lastSeen ? new Date(node.lastSeen).toLocaleString() : "Never"} />
-            <Row title="Running since" detail={d?.startedAt ? new Date(d.startedAt).toLocaleString() : d ? "Its version doesn't say" : "…"} />
-            <Row title="Version" detail={d?.version ? `selfchat-server ${d.version}` : "…"} />
+            {node.online && (
+              <>
+                <Row title="Running since" detail={d?.startedAt ? new Date(d.startedAt).toLocaleString() : d ? "Its version doesn't say" : "…"} />
+                <Row title="Version" detail={d?.version ? `selfchat-server ${d.version}` : "…"} />
+              </>
+            )}
           </div>
         </div>
+
+        {node.builtin && (
+          <div>
+            <h4 className={cn(labelClass, "mb-2 px-1")}>Settings</h4>
+            <div className={card}>
+              <Row title="Built-in mailbox" detail="Hold messages on this computer while it's on. It can't read them.">
+                <Switch
+                  label="Built-in mailbox"
+                  checked
+                  disabled={mailbox.isPending}
+                  onCheckedChange={(v) => !v && mailbox.mutate(false, { onSuccess: back })}
+                />
+              </Row>
+            </div>
+            {mailbox.error && <p className="mt-2 px-1 text-[12.5px] text-danger">{errorMessage(mailbox.error)}</p>}
+          </div>
+        )}
+
+        {ownServer && <MailboxGifs id={id} features={node.features} />}
 
         {h && (
           <div>
-            <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">What it holds</h4>
+            <h4 className={cn(labelClass, "mb-2 px-1")}>What it holds</h4>
             <div className={card}>
               <Row title="Messages waiting" detail={`${h.mailWaiting} ${h.mailWaiting === 1 ? "message" : "messages"}`}>
                 <span className="text-[13px] text-muted">{formatSize(h.mailBytes)}</span>
@@ -1151,7 +1357,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
 
         {h && h.devices.length > 0 && (
           <div>
-            <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Your devices on it</h4>
+            <h4 className={cn(labelClass, "mb-2 px-1")}>Your devices on it</h4>
             <div className={card}>
               {h.devices.map((dev) => (
                 <Row
@@ -1196,7 +1402,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
           </div>
         )}
 
-        {!node.builtin && !node.builtinOn && (
+        {ownServer && (
           <div className={card}>
             <Row title="Remove this mailbox" detail="All your devices stop using it. What it holds stays on the server.">
               <Button
@@ -1221,21 +1427,30 @@ function MailboxDetailsSection({ id }: { id: string }) {
 }
 
 /** A mailbox's name, with a pencil to change it. Every device of yours sees it. */
-function MailboxNameEditor({ id, name, canName }: { id: string; name: string | null; canName: boolean }) {
-  const qc = useQueryClient();
-  const rename = useMutation({
-    mutationFn: (next: string) => api.renameMailbox(id, next || null),
-    onSuccess: (mailboxes) => qc.setQueryData(["mailboxes"], mailboxes),
-  });
+function MailboxNameEditor({
+  id,
+  name,
+  canName,
+  compact,
+  placeholder = "Unnamed mailbox",
+}: {
+  id: string;
+  name: string | null;
+  canName: boolean;
+  compact?: boolean;
+  placeholder?: string;
+}) {
+  const rename = useRenameMailbox(id);
   return (
     <InlineEdit
       value={name ?? ""}
       label="mailbox name"
-      placeholder="Unnamed mailbox"
+      placeholder={placeholder}
       allowEmpty
       disabled={!canName}
       disabledHint="Update selfchat-server to name it"
-      className="text-[22px] leading-tight"
+      className={compact ? undefined : "text-[22px] leading-tight"}
+      compact={compact}
       error={rename.error ? errorMessage(rename.error) : undefined}
       onSave={(next) => rename.mutateAsync(next)}
     />

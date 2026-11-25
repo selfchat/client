@@ -35,7 +35,7 @@ function useSetHold() {
 }
 
 
-/** Settings › Mailbox: holding messages for friends. `hasMailbox`: the built-in mailbox is on or a server is paired. */
+/** Settings › Mailbox › Hold messages for my friends. `hasMailbox`: the built-in mailbox is on or a server is paired. */
 export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
   const settings = useAppState().data?.settings;
   const friends = (useContacts().data ?? []).filter((c) => c.friend && !c.blocked);
@@ -48,9 +48,9 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
   const set = (h: Partial<HoldSettings>) => setHold.mutate({ settings, hold: h });
 
   return (
-    <div className="mt-6">
-      <div className="rounded-xl border border-line px-4">
-        <div className="flex items-center gap-4 py-3">
+    <div className="flex flex-col gap-6">
+      <div className="rounded-2xl border border-line bg-surface px-4">
+        <div className="flex items-center gap-4 py-3.5">
           <div className="min-w-0 flex-1">
             <div className="font-medium">Hold messages for my friends</div>
             <div className="mt-0.5 text-[13px] text-faint">
@@ -184,11 +184,11 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
           )}
         </AnimatePresence>
       </div>
-      {setHold.error && <p className="mt-2 text-[13px] text-danger">{errorMessage(setHold.error)}</p>}
+      {setHold.error && <p className="-mt-3 text-[13px] text-danger">{errorMessage(setHold.error)}</p>}
       {hold.on && (held.data?.length ?? 0) > 0 && (
-        <>
-          <h4 className="mt-4 mb-2 text-[13px] font-medium text-muted">Held right now</h4>
-          <div className="rounded-xl border border-line px-4">
+        <div>
+          <h4 className="mb-2 px-1 text-[12px] font-medium tracking-wide text-muted uppercase">Held right now</h4>
+          <div className="rounded-2xl border border-line bg-surface px-4">
             {held.data!.map((h) => (
               <div key={h.identity ?? "me"} className="flex items-center gap-3 border-b border-line py-2.5 text-[13px] last:border-b-0">
                 <Inbox className="size-4 text-faint" />
@@ -210,9 +210,9 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
               </div>
             ))}
           </div>
-        </>
+        </div>
       )}
-      <p className="mt-4 text-[13px] leading-relaxed text-faint">
+      <p className="px-1 text-[13px] leading-relaxed text-faint">
         What a mailbox can see: that something arrived for an inbox, roughly when, and roughly how big (messages are padded
         to a few fixed sizes). It can't read anything, can't tell who sent it, and doesn't know whose inbox is whose: each
         person's inbox has a different name on every mailbox. What it stores is encrypted on its disk too.
