@@ -69,3 +69,18 @@ Workflows that run pull request code get `permissions: contents: read`. No job w
 for the next job, and the next repository's.
 
 Don't attach this runner to a public repository.
+
+## Releases
+
+Releases run on GitHub's runners unless the `RELEASE_RUNNER` variable
+names another runner (a JSON label or list, like `CI_RUNNER`):
+
+```sh
+gh variable set RELEASE_RUNNER -R selfchat/client --body '["self-hosted","release"]'
+```
+
+That runner must never run pull request jobs: a separate machine (for
+example a second cloud instance), registered with its own `release`
+label, whose user nothing else uses. Never point `RELEASE_RUNNER` at the
+machine `CI_RUNNER` names: pull request code that runs there could reach
+the release keys.

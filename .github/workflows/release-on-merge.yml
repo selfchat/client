@@ -32,11 +32,12 @@ concurrency:
 
 jobs:
   release:
-    # Always GitHub's runner: a fresh machine for each release, never the
-    # one pull request checks run on, since this job holds the deploy key
-    # for selfchat/client-releases and a token that writes tags and
-    # packages. See .github/RUNNER.md.
-    runs-on: ubuntu-latest
+    # Never the machine pull request checks run on (CI_RUNNER), since this
+    # job holds the deploy key for selfchat/client-releases and a token that
+    # writes tags and packages. GitHub's runner (a fresh machine each time),
+    # or the release-only runner the RELEASE_RUNNER variable names. See
+    # .github/RUNNER.md.
+    runs-on: ${{ fromJSON(vars.RELEASE_RUNNER || '"ubuntu-latest"') }}
     # The release commit itself (pushed with GITHUB_TOKEN) doesn't start
     # workflows, but skip it anyway if it ever does.
     if: ${{ !startsWith(github.event.head_commit.message, 'Release v') }}
