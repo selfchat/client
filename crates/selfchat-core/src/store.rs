@@ -2729,6 +2729,49 @@ mod tests {
         assert_eq!(shape(&s.conn), shape(&fresh.conn));
     }
 
+    /// A database from every version there has been upgrades to exactly
+    /// what a new one has. A schema change that isn't a new step at the end
+    /// of [`MIGRATIONS`] fails here.
+    #[test]
+    fn every_old_version_upgrades_to_the_whole_schema() {
+        let fresh = Store::open_in_memory(&random_key()).unwrap();
+        let want = shape(&fresh.conn);
+        for version in 0..SCHEMA_VERSION as usize {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("chat.db");
+            let key = random_key();
+            {
+                let conn = Connection::open(&path).unwrap();
+                conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex::encode(&key))).unwrap();
+                for sql in &MIGRATIONS[..version] {
+                    conn.execute_batch(sql).unwrap();
+                }
+                conn.execute_batch(&format!("PRAGMA user_version = {version};")).unwrap();
+            }
+            let s = Store::open(&path, &key).unwrap();
+            assert_eq!(shape(&s.conn), want, "upgrading from version {version}");
+            let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(v, SCHEMA_VERSION, "from version {version}");
+        }
+    }
+
+    /// The database a build from another branch left: marked up to date but
+    /// without the column group invites need ("no such column: invited_by").
+    #[test]
+    fn a_missing_column_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let key = random_key();
+        {
+            let s = Store::open(&path, &key).unwrap();
+            s.conn.execute_batch("ALTER TABLE chats DROP COLUMN invited_by;").unwrap();
+        }
+        let s = Store::open(&path, &key).unwrap();
+        assert!(s.pending_invites().is_ok(), "reading invites works again");
+        let fresh = Store::open_in_memory(&random_key()).unwrap();
+        assert_eq!(shape(&s.conn), shape(&fresh.conn));
+    }
+
     #[test]
     fn opens_a_database_an_older_build_marked_as_older() {
         let dir = tempfile::tempdir().unwrap();
