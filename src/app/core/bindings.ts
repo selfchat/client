@@ -1483,6 +1483,96 @@ async callStats() : Promise<CallStats | null> {
  */
 async callLevels() : Promise<CallLevels | null> {
     return await TAURI_INVOKE("call_levels");
+},
+/**
+ * Holds your push to talk key, or lets it go.
+ */
+async setTalking(held: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_talking", { held }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How you talk on calls on this computer: voice activity or push to talk,
+ * the sensitivity, and what's done to your microphone's sound.
+ */
+async voiceSettings() : Promise<Result<VoiceSettings, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Changes how you talk. A call that's on follows at once.
+ */
+async setVoiceSettings(settings: VoiceSettings) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_voice_settings", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The people you play louder or quieter in group calls, by identity, in
+ * percent. Anyone not listed plays at 100.
+ */
+async personVolumes() : Promise<Result<Partial<{ [key in string]: number }>, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("person_volumes") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets how loud one person plays in group calls, in percent (up to 200).
+ */
+async setPersonVolume(identity: string, percent: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_person_volume", { identity, percent }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Starts testing the microphone, playing you back with `hear`. Not during a
+ * call.
+ */
+async startMicTest(hear: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_mic_test", { hear }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Plays your voice back during a microphone test, or stops.
+ */
+async setMicTestHear(hear: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mic_test_hear", { hear }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The microphone test's level; nothing when no test is running. A test
+ * nobody asks about stops by itself.
+ */
+async micTestLevels() : Promise<MicTestLevels | null> {
+    return await TAURI_INVOKE("mic_test_levels");
+},
+async stopMicTest() : Promise<void> {
+    await TAURI_INVOKE("stop_mic_test");
 }
 }
 
@@ -1680,6 +1770,11 @@ problem: string | null;
  */
 quality: CallQuality | null; 
 /**
+ * The connection to everyone was lost and the call is trying to get it
+ * back. It ends as dropped if that doesn't work.
+ */
+reconnecting: boolean; 
+/**
  * A call in a group. Then `chat_id` is the group, `friend_name` its
  * name and `friend_id` whoever rang (you, for a call you made).
  */
@@ -1709,7 +1804,12 @@ talking: string[];
  * How loud your microphone is right now, in dB (about -90 for
  * silence, 0 for as loud as it goes), whether or not it's muted.
  */
-microphoneDb: number }
+microphoneDb: number; 
+/**
+ * With voice activity, how loud you need to be for your voice to be
+ * sent, in dB. Moves by itself when the sensitivity is automatic.
+ */
+thresholdDb: number }
 /**
  * How a call went, kept with its message in the chat.
  */
@@ -1737,7 +1837,15 @@ muted: boolean;
 /**
  * They turned their sound off.
  */
-deafened: boolean }
+deafened: boolean; 
+/**
+ * How well the connection to them is doing, once known.
+ */
+quality: CallQuality | null; 
+/**
+ * The connection to them was lost and is being got back.
+ */
+reconnecting: boolean }
 /**
  * How well a call's connection is doing, from its latency, jitter and
  * packet loss. The voice's bitrate follows it.
@@ -1782,7 +1890,12 @@ direct: boolean | null;
 /**
  * The other device's address (direct), or the relay's name.
  */
-remote: string | null; rttMs: number | null; 
+remote: string | null; 
+/**
+ * For a call with one connection: the relay, address kind and networks
+ * of its path, as in [`ConnectionStats`].
+ */
+relay: string | null; ipVersion: IpVersion | null; localNetwork: NetworkKind | null; remoteNetwork: NetworkKind | null; rttMs: number | null; 
 /**
  * Largest packet the path carries, in bytes.
  */
@@ -1956,7 +2069,23 @@ identity: string; direct: boolean | null; remote: string | null; rttMs: number |
  * How loud this person is, over the last second, in dB. `None` before
  * any audio arrives.
  */
-speakerDb: number | null; quality: CallQuality | null }
+speakerDb: number | null; quality: CallQuality | null; 
+/**
+ * The relay the connection goes through, by name, when it's relayed.
+ */
+relay: string | null; 
+/**
+ * Which kind of address the connection uses, when it's direct.
+ */
+ipVersion: IpVersion | null; 
+/**
+ * What kind of network this device's end is on, when it's direct.
+ */
+localNetwork: NetworkKind | null; 
+/**
+ * What kind of network their end is on, when it's direct.
+ */
+remoteNetwork: NetworkKind | null }
 export type Contact = { identityId: string; name: string; color: string; 
 /**
  * Their profile picture, a `data:image/...` URL.
@@ -2346,6 +2475,22 @@ deleteOldest: boolean;
  */
 mailboxes: string[] | null }
 /**
+ * When your voice is sent on a call.
+ */
+export type InputMode = 
+/**
+ * While you're talking: louder than the sensitivity.
+ */
+"voiceActivity" | 
+/**
+ * While you hold your push to talk key.
+ */
+"pushToTalk"
+/**
+ * The kind of internet address a connection uses.
+ */
+export type IpVersion = "v4" | "v6"
+/**
  * What a link points to, before the picture is shrunk.
  */
 export type LinkPreview = { url: string; title: string | null; description: string | null; site: string | null; 
@@ -2564,6 +2709,42 @@ export type MessagesFrom =
  * People from a shared group can write to you straight away.
  */
 "anyone"
+/**
+ * A microphone test's level, for the meter.
+ */
+export type MicTestLevels = { 
+/**
+ * How loud your microphone is, in dB, after processing.
+ */
+microphoneDb: number; 
+/**
+ * With voice activity, how loud you need to be to be heard.
+ */
+thresholdDb: number; 
+/**
+ * Your voice would be sent right now.
+ */
+sending: boolean }
+/**
+ * What kind of network an address belongs to.
+ */
+export type NetworkKind = 
+/**
+ * The same computer.
+ */
+"thisDevice" | 
+/**
+ * A home or office network.
+ */
+"local" | 
+/**
+ * An address shared by a carrier, or given by a private network.
+ */
+"shared" | 
+/**
+ * The open internet.
+ */
+"internet"
 export type NetworkStatus = { 
 /**
  * The network layer is running.
@@ -2597,6 +2778,10 @@ tailscale?: boolean;
  */
 networkId?: string }
 export type NewAccount = { profile: Profile; words: string[] }
+/**
+ * How strongly background noise is taken out of your microphone.
+ */
+export type NoiseStrength = "low" | "moderate" | "high" | "veryHigh"
 /**
  * Who sees when you're online.
  */
@@ -2709,6 +2894,19 @@ onlineTo: OnlineTo;
  * either.
  */
 showTyping: boolean }
+/**
+ * What selfchat does to your microphone's sound before sending it. With
+ * everything off, the sound goes as the microphone gives it.
+ */
+export type Processing = { noiseSuppression: boolean; noiseStrength: NoiseStrength; 
+/**
+ * Takes what your speaker plays out of your microphone.
+ */
+echoCancellation: boolean; 
+/**
+ * Brings a quiet voice up to a normal level.
+ */
+automaticGain: boolean }
 export type Profile = { identityId: string; name: string; color: string; recoverySaved: boolean; createdAt: number; 
 /**
  * Your profile picture, a `data:image/...` URL.
@@ -2955,6 +3153,19 @@ export type UserStatus = "online" | "away" |
  * You look offline but still get messages.
  */
 "invisible"
+/**
+ * How you talk on calls, on this device.
+ */
+export type VoiceSettings = { inputMode: InputMode; 
+/**
+ * Voice activity works out how loud you need to be by itself.
+ */
+automaticSensitivity: boolean; 
+/**
+ * How loud you need to be when it isn't automatic, in dB below full
+ * scale (-90 to 0).
+ */
+sensitivityDb: number; processing: Processing }
 
 /** tauri-specta globals **/
 

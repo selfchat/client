@@ -7,6 +7,8 @@ import type {
   CallLevels,
   CallDeviceKind,
   CallInfo,
+  VoiceSettings,
+  MicTestLevels,
   HeldFor,
   MailboxOfferInfo,
   FoundFriend,
@@ -68,6 +70,11 @@ export type {
   CallState,
   ConnectionStats,
   GroupCallInfo,
+  VoiceSettings,
+  Processing,
+  NoiseStrength,
+  InputMode,
+  MicTestLevels,
   CustomStatus,
   HeldFor,
   HoldSettings,
@@ -395,6 +402,23 @@ export interface CoreApi {
   callStats(): Promise<CallStats | null>;
   /** Who's talking in the call right now. */
   callLevels(): Promise<CallLevels | null>;
+  /** Holds your push to talk key, or lets it go. */
+  setTalking(held: boolean): Promise<void>;
+  /** How you talk on calls on this computer, and what's done to your microphone's sound. */
+  voiceSettings(): Promise<VoiceSettings>;
+  /** Changes how you talk. A call that's on follows at once. */
+  setVoiceSettings(settings: VoiceSettings): Promise<void>;
+  /** How loud you play people you changed in group calls, by identity, in percent. */
+  personVolumes(): Promise<Record<string, number>>;
+  /** Sets how loud one person plays in group calls, in percent (up to 200). */
+  setPersonVolume(identity: string, percent: number): Promise<void>;
+  /** Starts testing the microphone, playing you back with `hear`. Not during a call. */
+  startMicTest(hear: boolean): Promise<void>;
+  /** Plays your voice back during a microphone test, or stops. */
+  setMicTestHear(hear: boolean): Promise<void>;
+  /** The microphone test's level; null when none is running. A test nobody asks about stops by itself. */
+  micTestLevels(): Promise<MicTestLevels | null>;
+  stopMicTest(): Promise<void>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
   /** Asks where to save, then writes the words. False if cancelled. */

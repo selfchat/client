@@ -271,6 +271,27 @@ export const tauriApi: CoreApi = {
   },
   callStats: () => commands.callStats(),
   callLevels: () => commands.callLevels(),
+  setTalking: async (held) => {
+    await un(commands.setTalking(held));
+  },
+  voiceSettings: () => un(commands.voiceSettings()),
+  setVoiceSettings: async (settings) => {
+    await un(commands.setVoiceSettings(settings));
+  },
+  personVolumes: async () => (await un(commands.personVolumes())) as Record<string, number>,
+  setPersonVolume: async (identity, percent) => {
+    await un(commands.setPersonVolume(identity, percent));
+  },
+  startMicTest: async (hear) => {
+    await un(commands.startMicTest(hear));
+  },
+  setMicTestHear: async (hear) => {
+    await un(commands.setMicTestHear(hear));
+  },
+  micTestLevels: () => commands.micTestLevels(),
+  stopMicTest: async () => {
+    await commands.stopMicTest();
+  },
 
   onEvent(cb) {
     const unlisten = listen<CoreEvent>("core", (e) => cb(e.payload));

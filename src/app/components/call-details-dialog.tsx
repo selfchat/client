@@ -1,0 +1,196 @@
+/**
+ * Call details: how the connection is doing, the last minute as graphs, the
+ * numbers behind it (for each person in a group call), copying them as text,
+ * and how the call is kept private.
+ */
+import { useEffect, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Check, ChevronRight, Copy, ShieldCheck } from "lucide-react";
+import { Button, Dialog, cn, collapse, fade } from "@selfchat/ui";
+import type { CallInfo, ConnectionStats, Contact } from "../core/api";
+import { useCallHistory, useLatestCallStats } from "../lib/call-history";
+import { QUALITY_TEXT, connectionLine, connectionRows, detailGroups, statsText } from "../lib/call-details";
+import { SignalBars } from "./audio-controls";
+import { LineChart } from "./line-chart";
+
+/** Someone else in the call, as much as is known about them. */
+export type CallContact = Pick<Contact, "name" | "safetyCode"> | undefined;
+
+export function CallDetailsDialog({
+  open,
+  onClose,
+  call,
+  find,
+}: {
+  open: boolean;
+  onClose: () => void;
+  call: CallInfo;
+  find: (identity: string) => CallContact;
+}) {
+  const samples = useCallHistory((s) => s.samples);
+  const s = useLatestCallStats();
+  const times = samples.map((x) => x.at);
+  const description = call.group ? `Your call in ${call.friendName}, updated every second.` : `Your call with ${call.friendName}, updated every second.`;
+  const name = (identity: string) => find(identity)?.name ?? "Someone";
+  const others = call.group ? call.people.map((p) => p.identity) : [call.friendId];
+  return (
+    <Dialog open={open} onClose={onClose} title="Call details" description={description} className="max-w-3xl">
+      {!s ? (
+        <p className="text-[13px] text-muted">Gathering call details…</p>
+      ) : (
+        <div className="flex flex-col gap-5 text-left">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3">
+            <span className="flex items-center gap-2">
+              <SignalBars quality={call.reconnecting ? null : s.quality} />
+              <span className="font-medium">{call.reconnecting ? "Reconnecting…" : s.quality ? QUALITY_TEXT[s.quality] : "Checking"}</span>
+            </span>
+            <span className="text-[13px] text-muted">
+              {s.direct == null ? "Connecting…" : s.direct ? "Direct" : "Through a relay"}
+              {s.rttMs != null && ` · ${s.rttMs} ms`}
+              {` · ${s.bitrateKbps} kbps voice`}
+            </span>
+            <span className="ml-auto text-[12px] text-faint">The voice's quality follows the connection.</span>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <LineChart title="Latency" unit="ms" times={times} series={[{ label: "Round trip", values: samples.map((x) => x.stats.rttMs) }]} />
+            <LineChart
+              title="Data"
+              unit="kbps"
+              times={times}
+              digits={1}
+              series={[
+                { label: "Sending", values: samples.map((x) => x.stats.sendKbps) },
+                { label: "Receiving", values: samples.map((x) => x.stats.receiveKbps) },
+              ]}
+            />
+          </div>
+          {call.group && s.connections.length > 0 && <ConnectionList rows={s.connections} name={name} />}
+          <div className="grid gap-3 sm:grid-cols-3">
+            {detailGroups(s).map((g) => (
+              <section key={g.title} className="rounded-xl border border-line bg-surface px-3.5 py-3">
+                <h4 className="mb-2 text-[12px] font-medium tracking-wide text-muted uppercase">{g.title}</h4>
+                <Numbers rows={g.rows} />
+              </section>
+            ))}
+          </div>
+          <Encryption others={others} find={find} />
+          <CopyText text={() => statsText(s, { group: call.group })} />
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function Numbers({ rows, className }: { rows: [string, string][]; className?: string }) {
+  return (
+    <dl className={cn("flex flex-col gap-1.5 text-[12.5px]", className)}>
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex min-w-0 items-baseline justify-between gap-3">
+          <dt className="shrink-0 text-muted">{label}</dt>
+          <dd className="truncate font-mono text-fg tabular-nums" data-tooltip={value.length > 18 ? value : undefined}>
+            {value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Call details of a group call: one row for each person, opening to all their numbers. */
+function ConnectionList({ rows, name }: { rows: ConnectionStats[]; name: (identity: string) => string }) {
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <section className="rounded-xl border border-line bg-surface px-1.5 py-3">
+      <h4 className="mb-1.5 px-2 text-[12px] font-medium tracking-wide text-muted uppercase">People</h4>
+      <ul className="flex flex-col gap-0.5">
+        {rows.map((c) => {
+          const line = connectionLine(c);
+          const shown = open === c.identity;
+          return (
+            <li key={c.identity}>
+              <button
+                type="button"
+                aria-expanded={shown}
+                onClick={() => setOpen(shown ? null : c.identity)}
+                className="flex w-full flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg px-2 py-1.5 text-left text-[12.5px] hover:bg-hover"
+              >
+                <SignalBars quality={c.quality} />
+                <span className="min-w-0 flex-1 basis-32 truncate font-medium">{name(c.identity)}</span>
+                <span className="text-muted tabular-nums">{line.route}</span>
+                <span className="font-mono text-faint tabular-nums">{line.numbers}</span>
+                <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 text-muted transition-transform", shown && "rotate-90")} />
+                <span className="sr-only">{c.quality ? QUALITY_TEXT[c.quality] : "Checking the connection"}</span>
+              </button>
+              <AnimatePresence initial={false}>
+                {shown && (
+                  <motion.div key="more" {...collapse} className="overflow-hidden">
+                    <Numbers rows={connectionRows(c)} className="grid gap-x-6 px-2 pt-1.5 pb-2.5 sm:grid-cols-2" />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** The call is end-to-end encrypted, and each person's safety code to compare. */
+function Encryption({ others, find }: { others: string[]; find: (identity: string) => CallContact }) {
+  const people = others.map((id) => ({ id, ...find(id) })).filter((p) => p.safetyCode);
+  return (
+    <section className="rounded-xl border border-line bg-surface px-3.5 py-3">
+      <h4 className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium">
+        <ShieldCheck aria-hidden className="size-4 text-success" />
+        End-to-end encrypted
+      </h4>
+      <p className="text-[12.5px] text-muted">
+        Only the devices in this call can hear it. A relay passes it on without being able to listen.
+        {people.length > 0 && " To check it's really them, compare safety codes out loud: you both see the same one."}
+      </p>
+      {people.length > 0 && (
+        <dl className="mt-2 flex flex-col gap-1.5 text-[12.5px]">
+          {people.map((p) => (
+            <div key={p.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <dt className="text-muted">Safety code with {p.name}</dt>
+              <dd className="font-mono text-fg select-text">{p.safetyCode}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+function CopyText({ text }: { text: () => string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const t = setTimeout(() => setState("idle"), 2500);
+    return () => clearTimeout(t);
+  }, [state]);
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button
+        size="sm"
+        onClick={() =>
+          void navigator.clipboard.writeText(text()).then(
+            () => setState("copied"),
+            () => setState("failed"),
+          )
+        }
+      >
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span key={state === "copied" ? "done" : "copy"} {...fade} className="inline-flex">
+            {state === "copied" ? <Check /> : <Copy />}
+          </motion.span>
+        </AnimatePresence>
+        Copy as text
+      </Button>
+      <span role="status" className="text-[12px] text-faint">
+        {state === "copied" ? "Copied." : state === "failed" ? "Couldn't copy." : "For a bug report. Names and addresses are left out."}
+      </span>
+    </div>
+  );
+}
