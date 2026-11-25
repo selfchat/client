@@ -141,6 +141,8 @@ pub struct Core {
     idle: Mutex<bool>,
     /// (chat, friend) → until when they count as typing.
     typing: Mutex<std::collections::HashMap<(String, String), i64>>,
+    /// Group calls going on, by chat: the newest word on each.
+    group_calls: Mutex<std::collections::HashMap<String, calls::GroupCallState>>,
     /// Friends whose status is known: they told us, or their devices have
     /// been tried. Everyone else shows as Checking.
     checked: Mutex<std::collections::HashSet<String>>,
@@ -224,6 +226,7 @@ impl Core {
             presence: Mutex::new(std::collections::HashMap::new()),
             idle: Mutex::new(false),
             typing: Mutex::new(std::collections::HashMap::new()),
+            group_calls: Mutex::new(std::collections::HashMap::new()),
             checked: Mutex::new(std::collections::HashSet::new()),
             backup_now: std::sync::atomic::AtomicBool::new(false),
             republish: std::sync::atomic::AtomicBool::new(false),
@@ -970,6 +973,7 @@ impl Core {
             invited_by: if kind == ChatKind::Group { s.store.chat_invite(&chat.id)? } else { None },
             closed: s.store.chat_closed(&chat.id)?,
             muted_until: s.store.chat_muted_until(&chat.id)?.filter(|t| *t > now_ms()),
+            group_call: if kind == ChatKind::Group { self.group_call_info(&chat.id) } else { None },
         })
     }
 

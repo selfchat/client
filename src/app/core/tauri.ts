@@ -231,6 +231,7 @@ export const tauriApi: CoreApi = {
   },
   typingIn: (chatId) => un(commands.typingIn(chatId)),
   startCall: (chatId) => un(commands.startCall(chatId)),
+  joinCall: (chatId) => un(commands.joinCall(chatId)),
   answerCall: async () => {
     await un(commands.answerCall());
   },

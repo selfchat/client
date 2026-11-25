@@ -160,6 +160,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             restore_from_mailbox,
             typing_in,
             start_call,
+            join_call,
             answer_call,
             decline_call,
             hang_up,

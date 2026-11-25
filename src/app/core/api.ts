@@ -58,8 +58,11 @@ export type {
   CallDeviceKind,
   CallInfo,
   CallOutcome,
+  CallPerson,
   CallRecord,
   CallState,
+  ConnectionStats,
+  GroupCallInfo,
   CustomStatus,
   HeldFor,
   HoldSettings,
@@ -338,8 +341,10 @@ export interface CoreApi {
   setTyping(chatId: string, typing: boolean): Promise<void>;
   /** Names of the friends typing in a chat right now. */
   typingIn(chatId: string): Promise<string[]>;
-  /** Calls the friend in a direct chat: rings all their devices. Fails when none rang. */
+  /** Calls a chat: the friend in a direct chat, or everyone in a group. Rings all their devices. Fails when none rang. */
   startCall(chatId: string): Promise<CallInfo>;
+  /** Joins the group call going on in a group (whether or not you were rung). Fails when it's over or full. */
+  joinCall(chatId: string): Promise<CallInfo>;
   /** Answers the call ringing this device. */
   answerCall(): Promise<void>;
   /** Declines the call ringing this device. */

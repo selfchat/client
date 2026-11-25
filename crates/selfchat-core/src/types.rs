@@ -157,6 +157,9 @@ pub struct ChatSummary {
     /// Muted until then (ms): no notification or chime, except when you're
     /// @-mentioned. [`MUTED_FOREVER`] until you unmute it.
     pub muted_until: Option<i64>,
+    /// Groups: a call is going on, and who's in it.
+    #[serde(default)]
+    pub group_call: Option<GroupCallInfo>,
 }
 
 /// `muted_until` for "until I unmute it" (the year 9999, still exact in JavaScript).
@@ -275,6 +278,9 @@ pub struct CallRecord {
     pub outcome: CallOutcome,
     /// How long they talked, in milliseconds.
     pub duration_ms: u32,
+    /// A call in a group ("Group call, 12:03").
+    #[serde(default)]
+    pub group: bool,
 }
 
 /// The numbers behind a call, for Call details. Worked out once a second.
@@ -319,7 +325,41 @@ pub struct CallStats {
     pub codec: String,
     /// The voice's bitrate now, in kilobits a second. It follows `quality`.
     pub bitrate_kbps: u32,
-    /// How well the connection is doing.
+    /// How well the connection is doing. In a group call, the weakest
+    /// connection's.
+    pub quality: Option<CallQuality>,
+    /// Each connection to another device in the call: one in a direct call,
+    /// up to four in a group call. The numbers above are for the call as a
+    /// whole (for one connection, that connection's).
+    #[serde(default)]
+    pub connections: Vec<ConnectionStats>,
+}
+
+/// The numbers behind one connection of a call, for Call details.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionStats {
+    /// Whose device it is.
+    pub identity: String,
+    pub direct: Option<bool>,
+    pub remote: Option<String>,
+    pub rtt_ms: Option<u32>,
+    pub mtu: Option<u32>,
+    pub congestion_window_kb: Option<u32>,
+    pub network_lost: u32,
+    pub send_kbps: f32,
+    pub receive_kbps: f32,
+    pub audio_received: u32,
+    pub audio_lost: u32,
+    pub audio_late: u32,
+    pub loss_percent: f32,
+    pub jitter_ms: f32,
+    pub buffer_ms: u32,
+    pub concealed: u32,
+    /// How loud this person is, over the last second, in dB. `None` before
+    /// any audio arrives.
+    pub speaker_db: Option<f32>,
     pub quality: Option<CallQuality>,
 }
 
@@ -336,14 +376,18 @@ pub enum CallQuality {
 }
 
 /// Who's talking in a call right now, for the green ring around a picture.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CallLevels {
     /// You're talking (and your microphone is on).
     pub me: bool,
-    /// The friend is talking.
+    /// The friend is talking (in a group call, anyone else is).
     pub them: bool,
+    /// Who else is talking, by identity. For the green ring on each voice
+    /// tile of a group call.
+    #[serde(default)]
+    pub talking: Vec<String>,
     /// How loud your microphone is right now, in dB (about -90 for
     /// silence, 0 for as loud as it goes), whether or not it's muted.
     pub microphone_db: f32,
@@ -404,6 +448,40 @@ pub struct CallInfo {
     pub problem: Option<String>,
     /// How well the connection is doing, once known.
     pub quality: Option<CallQuality>,
+    /// A call in a group. Then `chat_id` is the group, `friend_name` its
+    /// name and `friend_id` whoever rang (you, for a call you made).
+    #[serde(default)]
+    pub group: bool,
+    /// Everyone else in the call right now, once it's on.
+    #[serde(default)]
+    pub people: Vec<CallPerson>,
+}
+
+/// Someone else in a call, as far as this device can tell.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallPerson {
+    pub identity: String,
+    /// Their microphone is off.
+    pub muted: bool,
+    /// They turned their sound off.
+    pub deafened: bool,
+}
+
+/// A group call going on in a group, from the group's own messages: who's
+/// in it, so anyone in the group can join.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GroupCallInfo {
+    pub call: String,
+    /// When the call started (ms since the epoch), for the timer.
+    pub started_at: i64,
+    /// Identities of the people in it.
+    pub people: Vec<String>,
+    /// It has the most people it can: joining says "This call is full".
+    pub full: bool,
 }
 
 /// Your 6-digit friend code, while it works.

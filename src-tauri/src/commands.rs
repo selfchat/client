@@ -1131,12 +1131,20 @@ async fn call_net(app: &AppHandle) -> R<Arc<selfchat_core::net::Net>> {
     app.state::<NetState>().0.lock().await.clone().ok_or_else(not_started)
 }
 
-/// Calls the friend in a direct chat: rings all their devices. Fails when
-/// none of them rang (that leaves a missed call in the chat).
+/// Calls a chat: the friend in a direct chat, or everyone in a group. Rings
+/// all their devices. Fails when none of them rang (that leaves a missed
+/// call in the chat).
 #[tauri::command]
 #[specta::specta]
 pub async fn start_call(app: AppHandle, chat_id: String) -> R<selfchat_core::CallInfo> {
     Ok(call_net(&app).await?.start_call(&chat_id).await?)
+}
+
+/// Joins the group call going on in a group. Fails when it's over or full.
+#[tauri::command]
+#[specta::specta]
+pub async fn join_call(app: AppHandle, chat_id: String) -> R<selfchat_core::CallInfo> {
+    Ok(call_net(&app).await?.join_call(&chat_id).await?)
 }
 
 /// Answers the call ringing this device.
