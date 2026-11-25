@@ -20,6 +20,7 @@ import type {
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
+import { personId, sampleRoomMessages, voiceRoomLabel } from "./mock-communities";
 
 const KEY = "selfchat-preview-v1";
 
@@ -347,7 +348,7 @@ function demo(scenario: string | null = null): Db {
   const minute = 60 * 1000;
 
   // Bob: weeks of history, the last few unread.
-  const bobChat = addContact("Bob", "#42d6f5");
+  const bobChat = addContact("Bob", "#42d6f5", personId("Bob"));
   db.contacts = db.contacts.map((c) =>
     c.name === "Bob"
       ? { ...c, about: "Climbing, coffee and bad puns. Usually up a hill.", status: { text: "Packing for the campsite", emoji: "🏕️", until: null } }
@@ -381,7 +382,7 @@ function demo(scenario: string | null = null): Db {
   db.messages.push(demoMessage(bobChat, bob, "Carol is coming too", now - 10 * minute));
 
   // Carol: muted for a week.
-  const carolChat = addContact("Carol", "#f5a742");
+  const carolChat = addContact("Carol", "#f5a742", personId("Carol"));
   const carol = db.contacts[1]!.identityId;
   db.chats.find((c) => c.id === carolChat)!.mutedUntil = now + 7 * 864e5;
   db.messages.push(demoMessage(carolChat, carol, "Here's the packing list", now - 3 * 3600 * 1000, {
@@ -390,7 +391,7 @@ function demo(scenario: string | null = null): Db {
   db.messages.push(demoMessage(carolChat, carol, "Did you get it?", now - 2 * 3600 * 1000));
 
   // Dave: a friend who offered to hold your messages.
-  const daveChat = addContact("Dave", "#b07cf5");
+  const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
   const dave = db.contacts[2]!.identityId;
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
   demoNodes = demoMailboxes(scenario, now);
@@ -441,6 +442,9 @@ function demo(scenario: string | null = null): Db {
     db.messages.push(demoMessage(gid, bob, "Everyone's on the call", now - 20 * minute));
     mockGroupCalls.set(gid, { call: "demo-full", startedAt: now - 15 * minute, people: [bob, carol, dave, erin, frank] });
   }
+
+  // The sample communities (Communities tab) have a few rooms with a history.
+  db.messages.push(...sampleRoomMessages(demoMessage, me(), now));
 
   persist();
   return db;
@@ -1111,6 +1115,28 @@ export const mockApi: CoreApi = {
   },
   typingIn: async () => [],
   async startCall(chatId) {
+    // Joining a sample voice room: you're in at once, there's no one to ring.
+    const room = voiceRoomLabel(chatId);
+    if (room) {
+      mockCall = {
+        id: rid(),
+        chatId,
+        friendId: chatId,
+        friendName: room,
+        outgoing: true,
+        state: "active",
+        answeredAt: Date.now(),
+        microphone: true,
+        deafened: false,
+        direct: true,
+        rttMs: 24,
+        problem: null,
+        quality: "good",
+      };
+      mockCallSent = 0;
+      emitMock({ kind: "call" });
+      return mockCall;
+    }
     const chat = db.chats.find((c) => c.id === chatId);
     if (chat?.group) return startMockGroupCall(chat.id);
     const friend = db.contacts.find((c) => chat?.members.includes(c.identityId));
