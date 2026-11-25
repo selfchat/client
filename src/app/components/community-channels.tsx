@@ -151,11 +151,11 @@ function CategoryBlock({
           <button
             type="button"
             aria-label={`Add a channel to ${k.name}`}
-            data-tooltip="Add a channel"
+            data-tooltip={`Add a channel to ${k.name}`}
             onClick={() => show("addChannel", community.id, k.id)}
-            className="rounded-md p-0.5 text-faint opacity-0 group-hover/category:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-faint hover:bg-hover hover:text-fg pointer-coarse:size-8"
           >
-            <Plus className="size-3.5" />
+            <Plus className="size-4" />
           </button>
         )}
       </div>
