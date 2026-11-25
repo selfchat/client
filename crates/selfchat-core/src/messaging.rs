@@ -477,7 +477,7 @@ impl Core {
             if on {
                 features.push("gifsForFriends".into());
             }
-            s.store.set_node_info(id, None, Some(&features))?;
+            s.store.set_node_features(id, &features)?;
             s.store.queue_command(id, &selfchat_proto::mailbox::OwnerCommand::ShareGifs { on })
         })?;
         self.emit(CoreEvent::Network);
@@ -493,9 +493,14 @@ impl Core {
         Ok(())
     }
 
-    /// What a mailbox said about itself.
+    /// What a mailbox said about itself: its name (None: it has none).
     pub fn set_mailbox_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
         self.with(|s| s.store.set_node_info(id, name, features))
+    }
+
+    /// What a mailbox can do, keeping the name this device remembers.
+    pub fn set_mailbox_features(&self, id: &str, features: &[String]) -> Result<()> {
+        self.with(|s| s.store.set_node_features(id, features))
     }
 
     /// The server setup waiting for a server to connect, if any (still valid).
@@ -872,7 +877,7 @@ impl Core {
                     Ok((Response::KeyPackage { key_package: dm::encode_bytes(&kp) }, vec![]))
                 }
                 Request::Welcome { welcome, chat, first, .. } => self.handle_welcome(s, &from, &welcome, chat, first.as_ref()),
-                Request::Mls { group, message, .. } => self.handle_mls(s, &group, &message),
+                Request::Mls { group, message, .. } => self.handle_mls(s, &from.identity, &group, &message),
                 Request::Blob { id, offset, .. } => Ok((self.blob_chunk(s, &from.identity, &id, offset)?, vec![])),
                 Request::Typing { chat, typing, .. } => {
                     if from.identity != s.me()
@@ -1126,11 +1131,17 @@ impl Core {
         Ok((Response::Ok, vec![CoreEvent::Chats, CoreEvent::Messages { chat_id: info.id }]))
     }
 
-    fn handle_mls(&self, s: &Session, group_id: &str, message: &str) -> Result<(Response, Vec<CoreEvent>)> {
+    fn handle_mls(&self, s: &Session, sender: &str, group_id: &str, message: &str) -> Result<(Response, Vec<CoreEvent>)> {
         let bytes = dm::decode_bytes(message)?;
         let Some(group) = s.store.group(group_id)? else {
-            // The Welcome may come from someone else and arrive later.
-            s.store.hold_for_later(group_id, &bytes, now_ms())?;
+            // The Welcome may come from someone else and arrive later. Only
+            // kept from yourself and people you know (friends, and people
+            // in chats you're in), up to a limit for each and in all.
+            if (sender == s.me() || s.store.contact(sender)?.is_some())
+                && !s.store.hold_for_later(group_id, sender, &bytes, now_ms())?
+            {
+                tracing::debug!("not holding more messages for an unknown group");
+            }
             return Ok((Response::Ok, vec![]));
         };
         // You declined this group: nothing from it is read.
@@ -1138,12 +1149,13 @@ impl Core {
             return Ok((Response::Ok, vec![]));
         }
         let mut events = Vec::new();
-        self.process_one(s, &group, &bytes, &mut events)?;
+        self.process_one(s, sender, &group, &bytes, &mut events)?;
         Ok((Response::Ok, events))
     }
 
-    /// Processes one MLS message. Returns false if it must wait.
-    fn process_one(&self, s: &Session, group: &GroupRow, bytes: &[u8], events: &mut Vec<CoreEvent>) -> Result<bool> {
+    /// Processes one MLS message from `sender` (as their request said).
+    /// Returns false if it must wait.
+    fn process_one(&self, s: &Session, sender: &str, group: &GroupRow, bytes: &[u8], events: &mut Vec<CoreEvent>) -> Result<bool> {
         let gid = gid_bytes(&group.group_id)?;
         let chat_id = group.chat_id.clone();
         // People who replaced their recovery words may still have places
@@ -1156,7 +1168,7 @@ impl Core {
         s.save_mls()?;
         match processed {
             Processed::Later => {
-                s.store.hold_for_later(&group.group_id, bytes, now_ms())?;
+                s.store.hold_for_later(&group.group_id, sender, bytes, now_ms())?;
                 return Ok(false);
             }
             Processed::Ignored => {}
@@ -1203,6 +1215,12 @@ impl Core {
         Ok(true)
     }
 
+    /// Drops held messages for groups that never arrived. The network calls
+    /// it on start and every so often.
+    pub fn expire_held(&self) -> Result<()> {
+        self.with(|s| s.store.expire_held(now_ms() - HOLD_MS).map(|_| ()))
+    }
+
     /// Tries held messages for a group again, until none make progress.
     fn retry_held(&self, s: &Session, group_id: &str) -> Result<()> {
         let Some(group) = s.store.group(group_id)? else { return Ok(()) };
@@ -1210,10 +1228,13 @@ impl Core {
         let mut events = Vec::new();
         loop {
             let mut progress = false;
-            for (seq, bytes) in s.store.held(group_id)? {
+            for (seq, sender, bytes) in s.store.held(group_id)? {
                 s.store.release_held(seq)?;
-                if self.process_one(s, &group, &bytes, &mut events)? {
-                    progress = true;
+                // One that can't be read is dropped; the rest still go.
+                match self.process_one(s, &sender, &group, &bytes, &mut events) {
+                    Ok(true) => progress = true,
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!(error = %e, "dropped a held message that couldn't be read"),
                 }
             }
             if !progress {
@@ -1722,6 +1743,61 @@ pub(crate) mod tests {
         let mail = alice.core.mail_for(&bob.device(), &req).unwrap();
         assert!(matches!(bob.core.handle_mail(&mail), Some(Response::Ok)));
         assert!(bob.core.messages(&dm_id, None, 10).unwrap().iter().any(|m| m.body == "through a mailbox"));
+    }
+
+    fn mls_for(group: &str, from: &Dev, bytes: &[u8]) -> Request {
+        Request::Mls { from: from.cert(), group: group.into(), message: dm::encode_bytes(bytes) }
+    }
+
+    #[test]
+    fn messages_for_unknown_groups_are_only_held_from_people_you_know_and_up_to_a_limit() {
+        let (alice, bob, mallory) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Mallory"));
+        befriend(&alice, &bob);
+        let held = |group: &str| bob.core.with(|s| s.store.held(group)).unwrap().len();
+
+        // A stranger: nothing is kept.
+        bob.core.handle_request(&mallory.device(), mls_for("aa", &mallory, b"junk"));
+        assert_eq!(held("aa"), 0);
+
+        // A friend: kept, up to the limit for one sender.
+        for _ in 0..250 {
+            bob.core.handle_request(&alice.device(), mls_for("bb", &alice, b"later"));
+        }
+        assert_eq!(held("bb"), 200);
+
+        // Old ones go when the network asks.
+        bob.core.with(|s| s.store.expire_held(now_ms() + 1).map(|_| ())).unwrap();
+        assert_eq!(held("bb"), 0);
+    }
+
+    #[test]
+    fn a_held_message_that_cant_be_read_doesnt_stop_the_rest() {
+        let (alice, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        befriend(&alice, &bob);
+        let dm_id = direct_chat_id(&alice.id(), &bob.id());
+        let group = bob.core.with(|s| s.store.active_group(&dm_id)).unwrap().unwrap();
+        bob.core
+            .with(|s| {
+                s.store.hold_for_later(&group.group_id, &alice.id(), b"not an MLS message", now_ms())?;
+                bob.core.retry_held(s, &group.group_id)
+            })
+            .expect("a bad held message is skipped, not an error");
+        assert!(bob.core.with(|s| s.store.held(&group.group_id)).unwrap().is_empty());
+        // The chat still works.
+        alice.core.send_message(&dm_id, "still here").unwrap();
+        pump(&[&alice, &bob]);
+        assert!(bob.core.messages(&dm_id, None, 10).unwrap().iter().any(|m| m.body == "still here"));
+    }
+
+    #[test]
+    fn learning_a_mailboxs_features_keeps_its_name() {
+        let alice = Dev::new("Alice");
+        alice.core.with(|s| s.store.add_node("home-server", None, now_ms())).unwrap();
+        alice.core.rename_mailbox("home-server", Some("Home")).unwrap();
+        alice.core.set_mailbox_features("home-server", &["gifs".to_owned()]).unwrap();
+        alice.core.share_mailbox_gifs("home-server", true).unwrap();
+        let m = alice.core.mailboxes().unwrap().into_iter().find(|m| m.id == "home-server").unwrap();
+        assert_eq!(m.name.as_deref(), Some("Home"), "never Unnamed mailbox for a server you named");
     }
 
     #[test]

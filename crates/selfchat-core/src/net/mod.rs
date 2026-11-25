@@ -50,6 +50,21 @@ use crate::messaging::Delivery;
 use crate::{now_ms, ChatPath, Core, Error, Result};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Connections open at once, in all.
+const MAX_CONNECTIONS: usize = 256;
+/// Connections open at once from one device you know (yours, or a friend's
+/// or someone's in your chats), and from any other.
+const MAX_CONNECTIONS_KNOWN: usize = 8;
+const MAX_CONNECTIONS_UNKNOWN: usize = 2;
+/// Requests one connection may have going at once.
+const STREAMS_KNOWN: usize = 32;
+const STREAMS_UNKNOWN: usize = 4;
+/// How long a connection or request may take to arrive, and how long a
+/// connection may sit with nothing asked.
+const INCOMING_TIMEOUT: Duration = Duration::from_secs(30);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How often messages held for groups that never arrived are dropped.
+const HELD_SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 /// When a friend has a mailbox server, don't wait long for their device.
 const QUICK_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// Where a device was reached up to this long ago is still worth trying
@@ -168,6 +183,8 @@ pub struct Net {
     audio: call::CallAudio,
     /// How long a call rings before giving up.
     ring_for: Duration,
+    /// When messages held for unknown groups were last dropped.
+    held_swept: Mutex<Option<std::time::Instant>>,
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -263,6 +280,7 @@ impl Net {
             call: Mutex::new(None),
             audio: call::CallAudio::default(),
             ring_for: cfg.ring_for,
+            held_swept: Mutex::new(None),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -386,7 +404,8 @@ impl Net {
             .map_err(|_| Error::Network("Couldn't connect: it took too long.".into()))?
             .map_err(net_err)?;
         self.conns.lock().expect("conns lock").insert(id, conn.clone());
-        tokio::spawn(Self::serve(self.weak(), conn.clone()));
+        // Connections this device opened: to devices it knows.
+        tokio::spawn(Self::serve(self.weak(), conn.clone(), STREAMS_KNOWN));
         Ok(conn)
     }
 
@@ -431,7 +450,10 @@ impl Net {
         if result.is_err() {
             self.conns.lock().expect("conns lock").remove(&id);
         } else {
-            self.remember_addr(device, id);
+            let conn = self.conns.lock().expect("conns lock").get(&id).cloned();
+            if let Some(conn) = conn {
+                self.remember_addr(device, &conn);
+            }
         }
         result
     }
@@ -439,8 +461,9 @@ impl Net {
     /// Saves where a device was just reached: its relay and the direct
     /// addresses the connection used, so after a restart the app connects
     /// at once instead of waiting for a lookup.
-    fn remember_addr(&self, device: &str, id: EndpointId) {
-        let Some(conn) = self.conns.lock().expect("conns lock").get(&id).cloned() else { return };
+    /// Mailbox servers too, so your own server on the same network is
+    /// reached directly at once.
+    fn remember_addr(&self, device: &str, conn: &Connection) {
         let mut relay = None;
         let mut ips: Vec<String> = Vec::new();
         for p in conn.paths().iter() {
@@ -517,6 +540,11 @@ impl Net {
         .and_then(|r| r);
         if result.is_err() {
             self.node_conns.lock().expect("node conns lock").remove(&id);
+        } else {
+            let conn = self.node_conns.lock().expect("node conns lock").get(&id).cloned();
+            if let Some(conn) = conn {
+                self.remember_addr(node_id, &conn);
+            }
         }
         result
     }
@@ -1035,6 +1063,16 @@ impl Net {
     fn tick(self: &Arc<Self>) {
         // Messages nobody got in time show as not sent, with a way to resend.
         self.core.expire_unsent();
+        // Messages held for groups that never arrived: on start, then hourly.
+        {
+            let mut last = self.held_swept.lock().expect("held lock");
+            if last.is_none_or(|t| t.elapsed() >= HELD_SWEEP_EVERY) {
+                *last = Some(std::time::Instant::now());
+                if let Err(e) = self.core.expire_held() {
+                    tracing::debug!(error = %e, "couldn't drop old held messages");
+                }
+            }
+        }
         // Tell friends when your status changes.
         let now = self.core.my_presence();
         let changed = {
@@ -1201,6 +1239,8 @@ impl Net {
     // Incoming ---------------------------------------------------------------
 
     async fn accept_loop(net: Weak<Net>) {
+        let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+        let peers: Arc<std::sync::Mutex<HashMap<String, usize>>> = Arc::default();
         loop {
             let incoming = {
                 let Some(n) = net.upgrade() else { return };
@@ -1211,9 +1251,20 @@ impl Net {
                     None => return,
                 }
             };
+            // Full: refuse rather than queue.
+            let Ok(slot) = slots.clone().try_acquire_owned() else {
+                incoming.refuse();
+                continue;
+            };
             let net = net.clone();
+            let peers = peers.clone();
             tokio::spawn(async move {
-                match incoming.await {
+                let _slot = slot;
+                let incoming = match tokio::time::timeout(INCOMING_TIMEOUT, incoming).await {
+                    Ok(i) => i,
+                    Err(_) => return,
+                };
+                match incoming {
                     // A server being set up, checking in with its token.
                     Ok(conn) if conn.alpn() == selfchat_proto::setup::ALPN => {
                         if let Some(n) = net.upgrade() {
@@ -1227,14 +1278,37 @@ impl Net {
                         }
                     }
                     Ok(conn) => {
-                        if let Some(n) = net.upgrade() {
-                            let remote = device_of(&conn.remote_id());
-                            n.core.device_seen(&remote);
-                            n.unreachable.lock().expect("unreachable lock").remove(&remote);
-                            n.conns.lock().expect("conns lock").insert(conn.remote_id(), conn.clone());
-                            n.wake();
+                        let remote = device_of(&conn.remote_id());
+                        // Devices you know get more room than anyone else.
+                        let known = net
+                            .upgrade()
+                            .is_some_and(|n| n.core.identity_of_device(&remote).ok().flatten().is_some());
+                        let most = if known { MAX_CONNECTIONS_KNOWN } else { MAX_CONNECTIONS_UNKNOWN };
+                        {
+                            let mut p = peers.lock().expect("peers lock");
+                            let count = p.entry(remote.clone()).or_default();
+                            if *count >= most {
+                                conn.close(0u32.into(), b"too many connections");
+                                return;
+                            }
+                            *count += 1;
                         }
-                        Self::serve(net, conn).await;
+                        if known {
+                            if let Some(n) = net.upgrade() {
+                                n.core.device_seen(&remote);
+                                n.unreachable.lock().expect("unreachable lock").remove(&remote);
+                                n.conns.lock().expect("conns lock").insert(conn.remote_id(), conn.clone());
+                                n.wake();
+                            }
+                        }
+                        Self::serve(net, conn, if known { STREAMS_KNOWN } else { STREAMS_UNKNOWN }).await;
+                        let mut p = peers.lock().expect("peers lock");
+                        if let Some(count) = p.get_mut(&remote) {
+                            *count -= 1;
+                            if *count == 0 {
+                                p.remove(&remote);
+                            }
+                        }
                     }
                     Err(e) => tracing::debug!(error = %e, "incoming connection failed"),
                 }
@@ -1244,13 +1318,22 @@ impl Net {
 
     /// Answers requests on a connection, whichever side opened it: both
     /// sides send on a shared connection.
-    async fn serve(net: Weak<Net>, conn: Connection) {
+    /// Answers a connection's requests, at most `streams` at a time.
+    async fn serve(net: Weak<Net>, conn: Connection, streams: usize) {
         let remote = device_of(&conn.remote_id());
-        while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+        let streams = Arc::new(tokio::sync::Semaphore::new(streams));
+        while let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(IDLE_TIMEOUT, conn.accept_bi()).await {
+            // A request waits here while this connection has too many going.
+            let Ok(permit) = streams.clone().acquire_owned().await else { return };
             let Some(n) = net.upgrade() else { return };
             let remote = remote.clone();
             tokio::spawn(async move {
-                let response = match read_frame(&mut recv).await.and_then(|b| Ok(dm::decode_frame_body::<Request>(&b)?)) {
+                let _permit = permit;
+                let request = match tokio::time::timeout(INCOMING_TIMEOUT, read_frame(&mut recv)).await {
+                    Ok(r) => r,
+                    Err(_) => Err(Error::Network("The request took too long.".into())),
+                };
+                let response = match request.and_then(|b| Ok(dm::decode_frame_body::<Request>(&b)?)) {
                     // Ringing needs the network layer, so it stays here.
                     Ok(Request::Ring { from, chat, call }) => n.handle_ring(&remote, &from, &chat, &call),
                     Ok(Request::CallEnd { from, call, reason }) => n.handle_call_end(&remote, &from, &call, reason),

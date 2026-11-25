@@ -60,7 +60,7 @@ impl Net {
         }
         for m in &servers {
             if let Ok(NodeResponse::Info { features, .. }) = self.node_call(&m.id, &NodeRequest::Info).await {
-                let _ = self.core.set_mailbox_info(&m.id, None, Some(&features));
+                let _ = self.core.set_mailbox_features(&m.id, &features);
                 if features.iter().any(|f| f == "gifs") {
                     return Some(m.id.clone());
                 }

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 27;
+const SCHEMA_VERSION: i64 = 28;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -338,6 +338,19 @@ const MIGRATION_27: &str = r#"
 CREATE TABLE devices_removed (device TEXT PRIMARY KEY, at INTEGER NOT NULL);
 "#;
 
+/// Who sent each message held for a group you don't have yet, so one
+/// sender can only hold so much.
+const MIGRATION_28: &str = r#"
+ALTER TABLE inbox_pending ADD COLUMN sender TEXT;
+"#;
+
+/// Messages held for groups you don't have yet: at most this many, and
+/// bytes, from one sender, and in all.
+const HELD_PER_SENDER: i64 = 200;
+const HELD_BYTES_PER_SENDER: i64 = 8 * 1024 * 1024;
+const HELD_IN_ALL: i64 = 2_000;
+const HELD_BYTES_IN_ALL: i64 = 32 * 1024 * 1024;
+
 /// Columns for [`message_from_row`], in order.
 const MSG_COLS: &str = "id, chat_id, author_id, body, sent_at, status, reply_to, mentions, attachments, embed, \
                         forwarded, edited_at, author_device, deleted, call";
@@ -622,6 +635,9 @@ impl Store {
         }
         if version < 27 {
             self.conn.execute_batch(MIGRATION_27)?;
+        }
+        if version < 28 {
+            self.conn.execute_batch(MIGRATION_28)?;
         }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1836,6 +1852,13 @@ impl Store {
 
     /// What a mailbox said about itself: its name, and its features when
     /// known (None keeps the last ones).
+    /// What a mailbox can do, leaving its name as it is.
+    pub fn set_node_features(&self, id: &str, features: &[String]) -> Result<()> {
+        self.conn.execute("UPDATE nodes SET features = ?2 WHERE id = ?1", params![id, serde_json::to_string(features)?])?;
+        Ok(())
+    }
+
+    /// A mailbox's name (None: it has none) and, if given, its features.
     pub fn set_node_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
         self.conn.execute("UPDATE nodes SET name = ?2 WHERE id = ?1", params![id, name])?;
         if let Some(f) = features {
@@ -2302,19 +2325,41 @@ impl Store {
 
     // Inbox pending ----------------------------------------------------------
 
-    pub fn hold_for_later(&self, group_id: &str, message: &[u8], now: i64) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO inbox_pending (group_id, message, received_at) VALUES (?1, ?2, ?3)",
-            params![group_id, message, now],
+    /// Keeps a message for a group you don't have yet, from `sender` (an
+    /// identity). False if that sender, or everyone together, already has
+    /// as much held as allowed: it isn't kept.
+    pub fn hold_for_later(&self, group_id: &str, sender: &str, message: &[u8], now: i64) -> Result<bool> {
+        let (n, bytes): (i64, i64) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(length(message)), 0) FROM inbox_pending WHERE sender = ?1",
+            [sender],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        Ok(())
+        let (all, all_bytes): (i64, i64) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(length(message)), 0) FROM inbox_pending",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let size = message.len() as i64;
+        if n >= HELD_PER_SENDER
+            || bytes + size > HELD_BYTES_PER_SENDER
+            || all >= HELD_IN_ALL
+            || all_bytes + size > HELD_BYTES_IN_ALL
+        {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "INSERT INTO inbox_pending (group_id, message, received_at, sender) VALUES (?1, ?2, ?3, ?4)",
+            params![group_id, message, now, sender],
+        )?;
+        Ok(true)
     }
 
-    pub fn held(&self, group_id: &str) -> Result<Vec<(i64, Vec<u8>)>> {
+    /// Messages held for a group: (seq, sender, message).
+    pub fn held(&self, group_id: &str) -> Result<Vec<(i64, String, Vec<u8>)>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT seq, message FROM inbox_pending WHERE group_id = ?1 ORDER BY seq")?;
-        let rows = stmt.query_map([group_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            .prepare("SELECT seq, COALESCE(sender, ''), message FROM inbox_pending WHERE group_id = ?1 ORDER BY seq")?;
+        let rows = stmt.query_map([group_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
