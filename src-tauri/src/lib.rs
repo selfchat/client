@@ -274,6 +274,19 @@ fn main_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
         .unwrap_or_default();
     #[allow(unused_mut)]
     let mut builder = tauri::WebviewWindowBuilder::from_config(app, &config)?;
+    // On a Mac, keep the system's close, minimise and zoom buttons, drawn
+    // over our own titlebar (44 px tall) and centred in it, instead of the
+    // buttons we draw on Windows and Linux. The y here isn't the buttons'
+    // top: the buttons (14 px) are centred in a strip 14 + y tall, so
+    // y = 30 centres them in our 44 px titlebar.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .decorations(true)
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(tauri::LogicalPosition::new(16.0, 30.0));
+    }
     #[cfg(all(debug_assertions, windows))]
     if let Some(port) = std::env::var("SELFCHAT_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
         // Keep the arguments the web view gets by default, and add the port.

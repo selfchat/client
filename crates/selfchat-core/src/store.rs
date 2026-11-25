@@ -369,6 +369,18 @@ CREATE TABLE vouches (by TEXT PRIMARY KEY, at INTEGER NOT NULL, sig TEXT NOT NUL
 CREATE TABLE in_common (identity TEXT NOT NULL, friend TEXT NOT NULL, PRIMARY KEY (identity, friend));
 "#;
 
+/// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31];
+
+/// Whether a step failed because what it adds is already there.
+fn already_applied(e: &rusqlite::Error) -> bool {
+    let msg = match e {
+        rusqlite::Error::SqliteFailure(_, Some(msg)) | rusqlite::Error::SqlInputError { msg, .. } => msg,
+        _ => return false,
+    };
+    msg.contains("already exists") || msg.starts_with("duplicate column name")
+}
+
 /// Most early deletes kept; the oldest go first.
 const MAX_EARLY_DELETES: i64 = 1_000;
 
@@ -582,103 +594,31 @@ impl Store {
         Ok(store)
     }
 
+    /// Brings the database up to [`SCHEMA_VERSION`], one step at a time.
+    /// Each step runs in its own transaction and records its version as it
+    /// finishes, so a step cut short is redone whole next time.
     fn migrate(&self) -> Result<()> {
         let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version < 1 {
-            self.conn.execute_batch(MIGRATION_1)?;
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
+            let step = i as i64 + 1;
+            let tx = self.conn.unchecked_transaction()?;
+            match tx.execute_batch(sql) {
+                Ok(()) => {}
+                // Builds before this one wrote their own version on every
+                // start, so an older build could mark a newer database as
+                // older. Its tables are all there; skip what already is.
+                Err(e) if already_applied(&e) => {
+                    tx.rollback()?;
+                    self.conn.execute_batch(&format!("PRAGMA user_version = {step};"))?;
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            }
+            tx.execute_batch(&format!("PRAGMA user_version = {step};"))?;
+            tx.commit()?;
         }
-        if version < 2 {
-            self.conn.execute_batch(MIGRATION_2)?;
-        }
-        if version < 3 {
-            self.conn.execute_batch(MIGRATION_3)?;
-        }
-        if version < 4 {
-            self.conn.execute_batch(MIGRATION_4)?;
-        }
-        if version < 5 {
-            self.conn.execute_batch(MIGRATION_5)?;
-        }
-        if version < 6 {
-            self.conn.execute_batch(MIGRATION_6)?;
-        }
-        if version < 7 {
-            self.conn.execute_batch(MIGRATION_7)?;
-        }
-        if version < 8 {
-            self.conn.execute_batch(MIGRATION_8)?;
-        }
-        if version < 9 {
-            self.conn.execute_batch(MIGRATION_9)?;
-        }
-        if version < 10 {
-            self.conn.execute_batch(MIGRATION_10)?;
-        }
-        if version < 11 {
-            self.conn.execute_batch(MIGRATION_11)?;
-        }
-        if version < 12 {
-            self.conn.execute_batch(MIGRATION_12)?;
-        }
-        if version < 13 {
-            self.conn.execute_batch(MIGRATION_13)?;
-        }
-        if version < 14 {
-            self.conn.execute_batch(MIGRATION_14)?;
-        }
-        if version < 15 {
-            self.conn.execute_batch(MIGRATION_15)?;
-        }
-        if version < 16 {
-            self.conn.execute_batch(MIGRATION_16)?;
-        }
-        if version < 17 {
-            self.conn.execute_batch(MIGRATION_17)?;
-        }
-        if version < 18 {
-            self.conn.execute_batch(MIGRATION_18)?;
-        }
-        if version < 19 {
-            self.conn.execute_batch(MIGRATION_19)?;
-        }
-        if version < 20 {
-            self.conn.execute_batch(MIGRATION_20)?;
-        }
-        if version < 21 {
-            self.conn.execute_batch(MIGRATION_21)?;
-        }
-        if version < 22 {
-            self.conn.execute_batch(MIGRATION_22)?;
-        }
-        if version < 23 {
-            self.conn.execute_batch(MIGRATION_23)?;
-        }
-        if version < 24 {
-            self.conn.execute_batch(MIGRATION_24)?;
-        }
-        if version < 25 {
-            self.conn.execute_batch(MIGRATION_25)?;
-        }
-        if version < 26 {
-            self.conn.execute_batch(MIGRATION_26)?;
-        }
-        if version < 27 {
-            self.conn.execute_batch(MIGRATION_27)?;
-        }
-        if version < 28 {
-            self.conn.execute_batch(MIGRATION_28)?;
-        }
-        if version < 29 {
-            self.conn.execute_batch(MIGRATION_29)?;
-        }
-        if version < 30 {
-            self.conn.execute_batch(MIGRATION_30)?;
-        }
-        if version < 31 {
-            self.conn.execute_batch(MIGRATION_31)?;
-        }
-        self.conn
-            .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+        // A database from a newer build keeps its version: lowering it
+        // would make that build redo steps it already took.
         Ok(())
     }
 
@@ -2620,6 +2560,37 @@ mod tests {
         // Plaintext must not appear in the file.
         let raw = std::fs::read(&path).unwrap();
         assert!(!raw.windows(15).any(|w| w == b"SQLite format 3"));
+    }
+
+    #[test]
+    fn opens_a_database_an_older_build_marked_as_older() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let key = random_key();
+        {
+            let s = Store::open(&path, &key).unwrap();
+            s.put_settings(&Settings::default()).unwrap();
+            // What a build at version 20 used to do on start.
+            s.conn.execute_batch("PRAGMA user_version = 20;").unwrap();
+        }
+        let s = Store::open(&path, &key).unwrap();
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, SCHEMA_VERSION);
+        assert!(s.settings().is_ok());
+    }
+
+    #[test]
+    fn a_newer_database_keeps_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let key = random_key();
+        {
+            let s = Store::open(&path, &key).unwrap();
+            s.conn.execute_batch(&format!("PRAGMA user_version = {};", SCHEMA_VERSION + 1)).unwrap();
+        }
+        let s = Store::open(&path, &key).unwrap();
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, SCHEMA_VERSION + 1);
     }
 
     /// Settings as an older version saved them, with the "Search GIFs

@@ -10,3 +10,6 @@ export const isIpad =
 
 /** iPad, iPhone or Android: no windows to minimise, maximise or close. */
 export const isMobileDevice = isIpad || /iPhone|Android/.test(ua);
+
+/** A Mac computer (not an iPad): the system draws the window buttons on the left. */
+export const isMacDesktop = !isIpad && /Macintosh|Mac OS X/.test(ua);

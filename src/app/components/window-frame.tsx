@@ -3,14 +3,17 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, Square, X } from "lucide-react";
 import { cn } from "@selfchat/ui";
-import { isMobileDevice } from "../lib/platform";
+import { isMacDesktop, isMobileDevice } from "../lib/platform";
 
 const inTauri = isTauri();
 
-/** Minimise, maximise and close for the custom titlebar. */
+/** Room for the Mac's own close, minimise and zoom buttons, which sit over the titlebar's left end. */
+export const macButtonsSpace = inTauri && isMacDesktop;
+
+/** Minimise, maximise and close for the custom titlebar (Windows and Linux). */
 export function WindowControls() {
-  // The iPad has no windows to minimise or close.
-  if (!inTauri || isMobileDevice) return null;
+  // The iPad has no windows to minimise or close; a Mac draws its own buttons.
+  if (!inTauri || isMobileDevice || isMacDesktop) return null;
   const win = getCurrentWindow();
   const btn = "flex h-full w-11 items-center justify-center text-muted hover:bg-hover hover:text-fg";
   return (
@@ -39,7 +42,7 @@ export function WindowControls() {
 export function WindowFrame({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-full flex-col bg-ground">
-      <div data-tauri-drag-region className="flex h-11 shrink-0 items-center justify-end px-2">
+      <div data-tauri-drag-region className={cn("flex h-11 shrink-0 items-center justify-end px-2", macButtonsSpace && "pl-20")}>
         <WindowControls />
       </div>
       {children}
