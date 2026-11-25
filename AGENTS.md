@@ -246,6 +246,12 @@ feature (calls, communities) ships, remove its "coming" marks in the docs.
 
 ## Checks before you push
 
+**Work in batches.** Implement several issues, then run the full checks
+below once, push once, and fix what fails. Don't push or wait for CI
+after each issue: every push restarts all the checks, and our runner
+does one job at a time. While coding, running just the test for the
+change you made is fine.
+
 - selfchat/client: `cargo test --workspace`, `cargo clippy --workspace
   --all-targets`, `pnpm typecheck`. After changing Tauri commands or shared
   types, run `pnpm bindings` and commit `src/app/core/bindings.ts`.
