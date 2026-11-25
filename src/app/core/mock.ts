@@ -321,7 +321,7 @@ function demoMessage(chatId: string, authorId: string, body: string, sentAt: num
  * scroll back through with unread messages at the end, a muted friend, a
  * group, a deleted message, and a friend offering to hold your messages.
  */
-function demo(): Db {
+function demo(scenario: string | null = null): Db {
   db = { profile: null, settings: { ...defaultSettings, builtinMailbox: true, hold: { ...defaultSettings.hold, on: true } }, words: [], contacts: [], chats: [], messages: [] };
   db.profile = { identityId: rid(), name: "Alice", color: "#c8f542", recoverySaved: true, createdAt: Date.now() - 90 * 864e5 };
   db.words = Array.from({ length: 24 }, (_, i) => WORDS[i * 7]!);
@@ -375,10 +375,8 @@ function demo(): Db {
   const daveChat = addContact("Dave", "#b07cf5");
   const dave = db.contacts[2]!.identityId;
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
-  demoNodes = [
-    { id: "YnVpbHQtaW4tbWFpbGJveC1kZW1vLWlkLTEyMzQ1Njc4", name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now - 30 * 864e5, lastSeen: now - 10_000, online: true },
-    { id: "bEpJMmxMYTJGYnlVaG9tZS1zZXJ2ZXItZGVtby1pZA", name: "Home server", builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: now - 9 * 864e5, lastSeen: now - 20_000, online: true },
-  ];
+  demoNodes = demoMailboxes(scenario, now);
+  if (scenario === "none") db.settings = { ...db.settings, builtinMailbox: false, hold: { ...db.settings.hold, on: false } };
   demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
 
   // Erin, met in the trip group, wrote first: a friend request. Frank,
@@ -419,19 +417,49 @@ function demo(): Db {
   return db;
 }
 
-/** Your mailboxes: the demo has the built-in one and a home server. */
+/**
+ * Your mailboxes. `?demo` has the built-in one and a home server;
+ * `?demo=servers` adds a server reached directly, one that's offline, and
+ * the built-in mailbox of another device; `?demo=none` has none at all.
+ */
 let demoNodes: Mailbox[] = [];
+
+const BUILTIN_ID = "YnVpbHQtaW4tbWFpbGJveC1kZW1vLWlkLTEyMzQ1Njc4";
+const HOME_ID = "bEpJMmxMYTJGYnlVaG9tZS1zZXJ2ZXItZGVtby1pZA";
+const ATTIC_ID = "QXR0aWMtc2VydmVyLWRlbW8taWQtZGlyZWN0LTEyMzQ1";
+const OFFICE_ID = "T2ZmaWNlLXNlcnZlci1kZW1vLWlkLW9mZmxpbmUtMTIz";
+const DESKTOP_ID = "QWxpY2VzLWRlc2t0b3AtYnVpbHQtaW4tZGVtby1pZC0x";
+
+function demoMailboxes(scenario: string | null, now: number): Mailbox[] {
+  const day = 864e5;
+  const builtin: Mailbox = { id: BUILTIN_ID, name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now - 30 * day, lastSeen: now - 10_000, online: true };
+  const home: Mailbox = { id: HOME_ID, name: "Home server", builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: now - 9 * day, lastSeen: now - 20_000, online: true };
+  if (scenario === "none") return [];
+  if (scenario !== "servers") return [builtin, home];
+  return [
+    builtin,
+    home,
+    { id: ATTIC_ID, name: "Attic server", builtin: false, builtinOn: null, features: ["name", "setup", "gifs"], addedAt: now - 20 * day, lastSeen: now - 5_000, online: true },
+    { id: OFFICE_ID, name: "Office NAS", builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: now - 40 * day, lastSeen: now - 2 * day, online: false },
+    { id: DESKTOP_ID, name: null, builtin: false, builtinOn: "Alice's desktop", features: [], addedAt: now - 12 * day, lastSeen: now - 3 * 3600 * 1000, online: false },
+  ];
+}
 /** A pretend server setup: pairs a few seconds after it starts. */
 let mockSetup: { token: string; expires: number; startedAt: number } | null = null;
 let mockPaired: string | null = null;
 
 function mockNodeDetails(n: Mailbox): MailboxDetails {
   const now = Date.now();
+  if (!n.online) return { node: n, version: null, startedAt: null, connection: null, holds: null, error: "It didn't answer in time." };
   return {
     node: n,
     version: "0.13.0",
     startedAt: now - (n.builtin ? 2 : 9 * 24) * 3600 * 1000,
-    connection: n.builtin ? { direct: true, rttMs: 1, via: "127.0.0.1:52140" } : { direct: false, rttMs: 48, via: "euw1-1.relay.iroh.network" },
+    connection: n.builtin
+      ? { direct: true, rttMs: 1, via: "127.0.0.1:52140" }
+      : n.id === ATTIC_ID
+        ? { direct: true, rttMs: 9, via: "192.168.1.40:11204" }
+        : { direct: false, rttMs: 48, via: "euw1-1.relay.iroh.network" },
     holds: {
       devices: [
         { id: "demo-this", name: "Alice's laptop", thisDevice: true, lastSeen: now - 20_000, waiting: 0 },
@@ -846,8 +874,18 @@ export const mockApi: CoreApi = {
     }
     location.assign("/");
   },
-  // The preview has no mailbox server: GIFs work once you choose a way that can search directly.
-  gifStatus: async () => ({ route: db.settings.gifsSearch === "mailbox" ? "none" : "direct", friend: null, directAvailable: true }),
+  // GIFs come through a mailbox server that has them (`?demo=servers`) unless you chose to search
+  // directly, and directly when your choice allows it.
+  gifStatus: async () => ({
+    route:
+      db.settings.gifsSearch !== "direct" && demoNodes.some((n) => n.online && n.features.includes("gifs"))
+        ? "own"
+        : db.settings.gifsSearch === "mailbox"
+          ? "none"
+          : "direct",
+    friend: null,
+    directAvailable: true,
+  }),
   shareMailboxGifs: async () => {},
   async gifSearch(query, page) {
     await new Promise((r) => setTimeout(r, 250));
@@ -1103,6 +1141,12 @@ export const mockApi: CoreApi = {
   },
   async setMailbox(on) {
     db.settings = { ...db.settings, builtinMailbox: on };
+    const now = Date.now();
+    demoNodes = on
+      ? demoNodes.some((n) => n.builtin)
+        ? demoNodes
+        : [{ id: BUILTIN_ID, name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now, lastSeen: now, online: true }, ...demoNodes]
+      : demoNodes.filter((n) => !n.builtin);
     persist();
     return delay(db.settings);
   },
@@ -1213,8 +1257,9 @@ export function resetPreview() {
 // starts over each time), or run `pnpm demo` for the desktop window (which
 // keeps what you do until you start over).
 if (typeof location !== "undefined") {
-  if (new URLSearchParams(location.search).has("demo")) {
-    db = demo();
+  const params = new URLSearchParams(location.search);
+  if (params.has("demo")) {
+    db = demo(params.get("demo"));
     history.replaceState(null, "", location.pathname + location.hash);
   } else if (import.meta.env.VITE_SELFCHAT_DEMO === "1" && !db.profile) {
     db = demo();
