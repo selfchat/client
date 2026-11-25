@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use iroh::endpoint::Connection;
+use iroh::endpoint::{Connection, ConnectionError};
 use iroh::TransportAddr;
 use selfchat_proto::call::{self, Answer, Answered, AudioPacket, FRAME_SAMPLES, HANG_UP, LOST};
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
@@ -30,7 +30,7 @@ use crate::audio::{
     level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, EchoCanceller, JitterBuffer, JitterMeter, Next, NullAudio,
     QualityControl, Speaker, Tuning, VoiceDecoder, VoiceEncoder, FRAME_10MS, VOICE_BITRATE,
 };
-use crate::{now_ms, CallInfo, CallLevels, CallOutcome, CallQuality, CallState, CallStats, CoreEvent, Error, Result};
+use crate::{now_ms, CallInfo, CallLevels, CallOutcome, CallQuality, CallState, CallStats, CallTrouble, CoreEvent, Error, Result};
 
 /// Louder than this (dB below full scale) counts as talking.
 /// Calls one person may start to you in a few minutes.
@@ -62,6 +62,20 @@ impl Levels {
 
     fn get(cell: &AtomicU32) -> f32 {
         f32::from_bits(cell.load(Ordering::Relaxed))
+    }
+}
+
+/// What a device answers a ring with when it's already on a call.
+const BUSY: &str = "busy";
+
+/// Whether a call's connection closed because it was lost, not because
+/// someone hung up: the other side gave up on it (`LOST`), or it timed out,
+/// was reset or failed.
+fn connection_lost(reason: Option<ConnectionError>) -> bool {
+    match reason {
+        None | Some(ConnectionError::LocallyClosed) => false,
+        Some(ConnectionError::ApplicationClosed(c)) => u64::from(c.error_code) == u64::from(LOST),
+        Some(_) => true,
     }
 }
 
@@ -193,15 +207,23 @@ impl Net {
             let weak = self.weak();
             let req = req.clone();
             rings.spawn(async move {
-                let ok = match weak.upgrade() {
-                    Some(n) => matches!(n.request_within(&d, &req, RING_CONNECT_TIMEOUT).await, Ok(Response::Ok)),
-                    None => false,
+                let (ok, busy) = match weak.upgrade() {
+                    Some(n) => match n.request_within(&d, &req, RING_CONNECT_TIMEOUT).await {
+                        Ok(Response::Ok) => (true, false),
+                        Ok(Response::Error { message, .. }) => (false, message == BUSY),
+                        _ => (false, false),
+                    },
+                    None => (false, false),
                 };
-                (d, ok)
+                (d, ok, busy)
             });
         }
+        let mut busy_devices = 0;
         while let Some(done) = rings.join_next().await {
-            if let Ok((d, true)) = done {
+            if let Ok((_, _, true)) = done {
+                busy_devices += 1;
+            }
+            if let Ok((d, true, _)) = done {
                 // Rang after the call moved on (answered elsewhere, or you
                 // hung up): tell it straight away rather than let it ring.
                 let late = self.slot(|s| match s.as_mut() {
@@ -220,7 +242,9 @@ impl Net {
 
         let nobody = self.slot(|s| s.as_ref().is_some_and(|s| s.is(&id, true, CallState::Ringing) && s.rung.is_empty()));
         if nobody {
-            self.end_ringing(&id, CallOutcome::Missed, None);
+            // Every device that answered at all was on another call: a busy tone.
+            let trouble = (busy_devices > 0).then_some(CallTrouble::Busy);
+            self.end_ringing(&id, CallOutcome::Missed, None, trouble);
             return Err(Error::Protocol(format!("{name} can't take a call right now.")));
         }
         let weak = self.weak();
@@ -229,7 +253,7 @@ impl Net {
         tokio::spawn(async move {
             tokio::time::sleep(ring_for).await;
             if let Some(n) = weak.upgrade() {
-                n.end_ringing(&call_id, CallOutcome::Missed, None);
+                n.end_ringing(&call_id, CallOutcome::Missed, None, None);
             }
         });
         Ok(self.current_call().filter(|c| c.id == id).unwrap_or(info))
@@ -237,9 +261,13 @@ impl Net {
 
     /// Your call stops ringing without being answered: tells the devices
     /// still ringing, and leaves the call in the chat. Does nothing if the
-    /// call isn't ringing any more.
-    fn end_ringing(&self, id: &str, outcome: CallOutcome, except: Option<&str>) {
+    /// call isn't ringing any more. `trouble` is told to the screen first,
+    /// so it can play the right sound when the call goes.
+    fn end_ringing(&self, id: &str, outcome: CallOutcome, except: Option<&str>, trouble: Option<CallTrouble>) {
         let Some(slot) = self.slot(|s| s.take_if(|s| s.is(id, true, CallState::Ringing))) else { return };
+        if let Some(trouble) = trouble {
+            self.core.emit(CoreEvent::CallTrouble { call_id: id.to_owned(), trouble });
+        }
         self.call_changed();
         let others: Vec<String> = slot.rung.into_iter().filter(|d| Some(d.as_str()) != except).collect();
         self.send_call_end(id, others, CallEndReason::Cancelled);
@@ -304,7 +332,7 @@ impl Net {
             }
         });
         if busy {
-            return Response::Error { message: "busy".into(), retry: false };
+            return Response::Error { message: BUSY.into(), retry: false };
         }
         self.call_changed();
         let weak = self.weak();
@@ -341,7 +369,7 @@ impl Net {
         let declined = reason == CallEndReason::Declined
             && self.slot(|s| s.as_ref().is_some_and(|s| s.is(id, true, CallState::Ringing) && s.info.friend_id == from.identity));
         if declined {
-            self.end_ringing(id, CallOutcome::Declined, Some(remote));
+            self.end_ringing(id, CallOutcome::Declined, Some(remote), Some(CallTrouble::Declined));
         }
         Response::Ok
     }
@@ -426,7 +454,7 @@ impl Net {
             return;
         };
         match (outgoing, state, conn) {
-            (true, CallState::Ringing, _) => self.end_ringing(&id, CallOutcome::Missed, None),
+            (true, CallState::Ringing, _) => self.end_ringing(&id, CallOutcome::Missed, None, None),
             (false, CallState::Ringing, _) => self.decline_call(),
             // The call's task notices, tidies up and leaves the record.
             (_, _, Some(conn)) => conn.close(HANG_UP.into(), b"hang up"),
@@ -562,8 +590,12 @@ impl Net {
     }
 
     /// The call is over: forget it, and as the caller, leave it in the chat.
-    fn call_over(&self, id: &str) {
+    /// `lost` when the connection dropped rather than someone hanging up.
+    fn call_over(&self, id: &str, lost: bool) {
         let Some(slot) = self.slot(|s| s.take_if(|s| s.info.id == id)) else { return };
+        if lost {
+            self.core.emit(CoreEvent::CallTrouble { call_id: id.to_owned(), trouble: CallTrouble::Dropped });
+        }
         self.call_changed();
         if slot.info.outgoing {
             let talked = slot.info.answered_at.map(|t| (now_ms() - t).max(0) as u64).unwrap_or(0);
@@ -590,7 +622,7 @@ async fn run_call(net: Weak<Net>, conn: Connection, id: String, mic_on: Arc<Atom
         _ => {
             n.set_call_problem(&id, "This device can't encode the call's audio.".into());
             conn.close(LOST.into(), b"no codec");
-            n.call_over(&id);
+            n.call_over(&id, false);
             return;
         }
     };
@@ -615,17 +647,21 @@ async fn run_call(net: Weak<Net>, conn: Connection, id: String, mic_on: Arc<Atom
         .unwrap_or_default();
     let watched = Watched { jitter: jitter.clone(), heard: heard.clone(), meter: meter.clone(), speaker: speaker.clone(), tuning: tuning.clone() };
 
-    tokio::select! {
-        _ = conn.closed() => {}
-        _ = send_audio(&conn, mic, encoder, aec.clone(), mic_on, meter.clone(), levels.clone(), tuning) => {}
-        _ = receive_audio(&conn, jitter.clone(), heard, meter.clone()) => {}
-        _ = play_audio(&speaker, decoder, aec, jitter, meter, levels, deaf) => {}
-        _ = watch_call(&net, &conn, &id, watched) => {}
-    }
+    // `watch_call` only returns after closing a call that went silent.
+    let silent = tokio::select! {
+        _ = conn.closed() => false,
+        _ = send_audio(&conn, mic, encoder, aec.clone(), mic_on, meter.clone(), levels.clone(), tuning) => false,
+        _ = receive_audio(&conn, jitter.clone(), heard, meter.clone()) => false,
+        _ = play_audio(&speaker, decoder, aec, jitter, meter, levels, deaf) => false,
+        _ = watch_call(&net, &conn, &id, watched) => true,
+    };
+    // Read before closing it here. Whichever task noticed first, the
+    // connection says why.
+    let lost = silent || connection_lost(conn.close_reason());
     conn.close(HANG_UP.into(), b"hang up");
     drop(guard);
     if let Some(n) = net.upgrade() {
-        n.call_over(&id);
+        n.call_over(&id, lost);
     }
 }
 

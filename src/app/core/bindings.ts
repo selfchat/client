@@ -1657,6 +1657,22 @@ bitrateKbps: number;
  * How well the connection is doing.
  */
 quality: CallQuality | null }
+/**
+ * Why a call ended when it wasn't a plain hang-up or ringing out.
+ */
+export type CallTrouble = 
+/**
+ * The person you called declined.
+ */
+"declined" | 
+/**
+ * Their devices are all on another call.
+ */
+"busy" | 
+/**
+ * The connection was lost during the call.
+ */
+"dropped"
 export type ChatKind = "direct" | "group"
 /**
  * How messages reach the others in a chat right now.
@@ -1795,7 +1811,7 @@ export type CoreEvent =
 /**
  * A new message from someone else, for a notification.
  */
-{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean; muted: boolean } | 
+{ kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean; muted: boolean; missedCall: boolean } | 
 /**
  * Your profile changed on another of your devices.
  */
@@ -1816,6 +1832,11 @@ export type CoreEvent =
  * The call on this device started, changed or ended.
  */
 { kind: "call" } | 
+/**
+ * A call ended in a way worth a sound of its own. Comes just before the
+ * `Call` event that says it ended.
+ */
+{ kind: "callTrouble"; callId: string; trouble: CallTrouble } | 
 /**
  * Friend recovery changed: who holds a share of yours, or whose you hold.
  */

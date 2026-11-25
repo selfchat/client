@@ -356,6 +356,19 @@ pub enum CallState {
     Active,
 }
 
+/// Why a call ended when it wasn't a plain hang-up or ringing out.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum CallTrouble {
+    /// The person you called declined.
+    Declined,
+    /// Their devices are all on another call.
+    Busy,
+    /// The connection was lost during the call.
+    Dropped,
+}
+
 /// The call on this device right now.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -828,7 +841,16 @@ pub enum CoreEvent {
     Network,
     /// A new message from someone else, for a notification.
     #[serde(rename_all = "camelCase")]
-    Incoming { chat_id: String, chat_title: String, author: String, body: String, mentions_me: bool, muted: bool },
+    Incoming {
+        chat_id: String,
+        chat_title: String,
+        author: String,
+        body: String,
+        mentions_me: bool,
+        muted: bool,
+        /// It's a call you missed, so the app plays the missed-call sound.
+        missed_call: bool,
+    },
     /// Your profile changed on another of your devices.
     Profile,
     /// One of your messages couldn't be sent.
@@ -841,6 +863,10 @@ pub enum CoreEvent {
     Devices,
     /// The call on this device started, changed or ended.
     Call,
+    /// A call ended in a way worth a sound of its own. Comes just before the
+    /// `Call` event that says it ended.
+    #[serde(rename_all = "camelCase")]
+    CallTrouble { call_id: String, trouble: CallTrouble },
     /// Friend recovery changed: who holds a share of yours, or whose you hold.
     Recovery,
 }

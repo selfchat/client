@@ -170,6 +170,7 @@ impl Core {
                     body,
                     mentions_me: false,
                     muted,
+                    missed_call: true,
                 });
             }
         }

@@ -10,7 +10,7 @@ use iroh::address_lookup::MemoryLookup;
 use selfchat_core::audio::{rms, AudioDevice, AudioPorts, Speaker, FRAME_10MS};
 use selfchat_core::net::{DeviceCodeBoard, DeviceCodeListener, Net, NetConfig};
 use selfchat_core::secrets::MemorySecrets;
-use selfchat_core::{CallOutcome, CallState, Core, MessageStatus};
+use selfchat_core::{CallOutcome, CallState, CallTrouble, Core, CoreEvent, MessageStatus};
 
 /// A microphone that hums a tone that comes and goes, like speech, and
 /// speakers that record what they play. Both run in real time.
@@ -156,6 +156,15 @@ async fn call_answer_talk_and_hang_up() {
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, bob, chat) = friends(&lookup, &board).await;
+    let troubles = Arc::new(Mutex::new(Vec::new()));
+    for device in [&alice, &bob] {
+        let troubles = troubles.clone();
+        device.core.set_event_sink(move |e| {
+            if let CoreEvent::CallTrouble { trouble, .. } = e {
+                troubles.lock().unwrap().push(trouble);
+            }
+        });
+    }
 
     let call = alice.net().start_call(&chat).await.unwrap();
     assert!(call.outgoing);
@@ -212,6 +221,7 @@ async fn call_answer_talk_and_hang_up() {
     tokio::time::sleep(Duration::from_millis(1200)).await;
     alice.net().hang_up();
     eventually("the call ends for both", || alice.state().is_none() && bob.state().is_none()).await;
+    assert!(troubles.lock().unwrap().is_empty(), "hanging up isn't a dropped call");
 
     eventually("both chats show the call", || alice.calls(&chat).len() == 1 && bob.calls(&chat).len() == 1).await;
     let (body, outcome, mine) = alice.calls(&chat).remove(0);
@@ -286,7 +296,16 @@ async fn missed_declined_and_cancelled_calls() {
     assert_eq!(bob.calls(&chat)[0].0, "Missed call");
     eventually("Bob is told he missed it", || notes.lock().unwrap().iter().any(|b| b == "Missed call")).await;
 
-    // Bob declines.
+    // Bob declines: Alice hears a declined call.
+    let troubles = Arc::new(Mutex::new(Vec::new()));
+    {
+        let troubles = troubles.clone();
+        alice.core.set_event_sink(move |e| {
+            if let CoreEvent::CallTrouble { trouble, .. } = e {
+                troubles.lock().unwrap().push(trouble);
+            }
+        });
+    }
     alice.net().start_call(&chat).await.unwrap();
     eventually("Bob's device rings", || bob.state() == Some(CallState::Ringing)).await;
     bob.net().decline_call();
@@ -295,6 +314,7 @@ async fn missed_declined_and_cancelled_calls() {
     eventually("both see it", || alice.calls(&chat).len() == 2 && bob.calls(&chat).len() == 2).await;
     assert_eq!(alice.calls(&chat)[1].0, "Call declined");
     assert_eq!(bob.calls(&chat)[1].0, "Declined call");
+    assert_eq!(*troubles.lock().unwrap(), vec![CallTrouble::Declined]);
 
     // Alice hangs up while it rings: a missed call for Bob.
     alice.net().start_call(&chat).await.unwrap();
@@ -311,9 +331,23 @@ async fn missed_declined_and_cancelled_calls() {
     let carol_chat = carol.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
     carol.core.send_message(&carol_chat, "hey Bob").unwrap();
     eventually("Bob gets Carol's message", || bob.core.messages(&carol_chat, None, 10).unwrap_or_default().len() == 1).await;
+    // Carol has to be Bob's friend for her call to ring him at all.
+    bob.core.approve_request(&carol.core.state().unwrap().profile.unwrap().identity_id).unwrap();
+    bob.core.send_message(&carol_chat, "hello Carol").unwrap();
+    eventually("Carol gets Bob's reply", || carol.core.messages(&carol_chat, None, 10).unwrap_or_default().len() == 2).await;
     alice.net().start_call(&chat).await.unwrap();
     eventually("Bob's device rings", || bob.state() == Some(CallState::Ringing)).await;
+    let busy_tones = Arc::new(Mutex::new(Vec::new()));
+    {
+        let busy_tones = busy_tones.clone();
+        carol.core.set_event_sink(move |e| {
+            if let CoreEvent::CallTrouble { trouble, .. } = e {
+                busy_tones.lock().unwrap().push(trouble);
+            }
+        });
+    }
     let busy = carol.net().start_call(&carol_chat).await.unwrap_err().to_string();
+    assert_eq!(*busy_tones.lock().unwrap(), vec![CallTrouble::Busy]);
     assert!(busy.contains("Bob can't take a call"), "{busy}");
     assert!(carol.net().current_call().is_none());
     assert_eq!(bob.net().current_call().unwrap().friend_name, "Alice", "Alice's call keeps ringing");
