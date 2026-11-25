@@ -50,6 +50,8 @@ request as the code that needs it.
 | **account** | You on selfchat: your identity, friends and chats, on all your devices. | `identity` (the key), `Profile` (your details) | profile (for the whole account), user |
 | **username** | The name friends see for you. Anyone can pick any username; it isn't unique. | `name` on `Profile` and `Contact` (old) → `username` in new code | name (on its own), display name, nickname, handle |
 | **picture** | Your profile picture. | `avatar` | avatar (on screen), photo, icon |
+| **name colour** | The colour friends see your username in, picked in Settings › Profile and sent with your profile. Each app makes it readable on its own theme. | `name_color`, `nameColor` (wire) | username colour, display colour, role colour (that's a community's) |
+| **My messages colour** | A colour for your own messages in chats, on this device only (Settings › Appearance). | `my_messages_color` | bubble colour, chat colour, accent, theme colour |
 | **friend** | Someone you added, who accepted. | `Contact` with `friend: true` | contact (on screen), buddy, connection |
 | **friend request** | Asking someone to be your friend, until they accept, decline or block. | `request` | invite, message request, connection request |
 | **block** | Nothing from them reaches you; they can't add or message you. | `blocked` | ban, mute (mute is for chats) |
