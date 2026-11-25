@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -1247,11 +1247,13 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
             <motion.div key="how" {...collapse} className="overflow-hidden">
               <ol className="list-decimal space-y-1.5 border-t border-line py-3 pl-9 text-[13px] text-muted">
                 <li>
-                  Get a free key from KLIPY at <span className="font-medium text-fg">partner.klipy.com</span>.
+                  Get a free key from KLIPY at <span className="font-medium text-fg">partner.klipy.com</span>, or from GIPHY at{" "}
+                  <span className="font-medium text-fg">developers.giphy.com</span>.
                 </li>
                 <li>
                   On the server, add the line{" "}
-                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_KLIPY_KEY=your-key</code> to{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_KLIPY_KEY=your-key</code> (or{" "}
+                  <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">SELFCHAT_GIPHY_KEY=your-key</code>) to{" "}
                   <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">/etc/selfchat/selfchat.env</code> (on a NAS
                   or with Docker, add it to the container's settings), then restart the server.
                 </li>
@@ -2723,6 +2725,7 @@ function GifButtonRow() {
       <Row title="GIF button" detail={on ? gifRouteText(status) : "Search and send GIFs from the chat bar."}>
         <Switch checked={on} onCheckedChange={set} label="GIF button" />
       </Row>
+      {on && <GifKeyRow />}
       {on && status?.directAvailable && s && (
         <Row
           title="Search GIFs"
@@ -2741,6 +2744,112 @@ function GifButtonRow() {
           />
         </Row>
       )}
+    </>
+  );
+}
+
+const GIF_SERVICES = [
+  { value: "klipy", label: "KLIPY", where: "partner.klipy.com" },
+  { value: "giphy", label: "GIPHY", where: "developers.giphy.com" },
+] as const;
+
+/** Your own KLIPY and GIPHY keys, kept in this device's key store. With both, searches ask both. */
+function GifKeyRow() {
+  const qc = useQueryClient();
+  const have = useQuery({ queryKey: ["gifKeyServices"], queryFn: () => api.gifKeyServices() }).data ?? [];
+  const [adding, setAdding] = useState<"klipy" | "giphy" | null>(null);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const done = () => {
+    void qc.invalidateQueries({ queryKey: ["gifKeyServices"] });
+    void qc.invalidateQueries({ queryKey: ["gifStatus"] });
+    void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
+    void qc.invalidateQueries({ queryKey: ["mailbox-details"] });
+  };
+  const save = async (service: "klipy" | "giphy") => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setGifKey(service, key);
+      setKey("");
+      setAdding(null);
+      done();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {GIF_SERVICES.map((x) => {
+        const on = have.includes(x.value);
+        return (
+          <Fragment key={x.value}>
+            <Row
+              title={`${x.label} key`}
+              detail={
+                on
+                  ? `On this device. GIFs are searched with it through your built-in mailbox, or straight from here${have.length > 1 ? ", together with your other key" : ""}.`
+                  : `Search ${x.label}'s GIFs with your own free key, through this device's built-in mailbox. Add both to search both.`
+              }
+            >
+              {on ? (
+                <Button size="sm" variant="ghost" onClick={() => void api.removeGifKey(x.value).then(done, (e) => setError(errorMessage(e)))}>
+                  Remove
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setKey("");
+                    setError(null);
+                    setAdding((a) => (a === x.value ? null : x.value));
+                  }}
+                >
+                  {adding === x.value ? "Cancel" : "Add key"}
+                </Button>
+              )}
+            </Row>
+            <AnimatePresence initial={false}>
+              {!on && adding === x.value && (
+                <motion.div key={`gif-key-${x.value}`} {...collapse} className="overflow-hidden">
+                  <form
+                    className="flex flex-col gap-2 border-b border-line py-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void save(x.value);
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={`Your ${x.label} API key`}
+                        aria-label={`Your ${x.label} API key`}
+                        value={key}
+                        onChange={(e) => setKey(e.target.value)}
+                        className="h-8 flex-1"
+                      />
+                      <Button size="sm" variant="primary" type="submit" disabled={busy || !key.trim()}>
+                        {busy ? "Checking…" : "Save"}
+                      </Button>
+                    </div>
+                    <p className="text-[12.5px] text-faint">
+                      Get a free key at <span className="font-medium text-fg">{x.where}</span>. It stays in this device's key store and is never synced or
+                      backed up.
+                    </p>
+                  </form>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </Fragment>
+        );
+      })}
+      {error && <p className="px-1 pb-2 text-[12.5px] text-danger">{error}</p>}
     </>
   );
 }

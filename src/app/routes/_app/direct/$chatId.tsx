@@ -5,7 +5,7 @@ import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText,
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
-import { GifButton, useGifsAvailable } from "../../../components/gif-button";
+import { GifButton, gifFull, useGifsAvailable } from "../../../components/gif-button";
 import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
@@ -216,7 +216,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   // A GIF goes as a file, fetched through your mailbox server first.
   const sendGif = async (g: GifInfo) => {
-    const url = await api.gifData(g.id, false);
+    const url = await gifFull(g);
     const [head, data] = url.split(",", 2);
     const mime = /^data:([^;]+)/.exec(head)?.[1] ?? "image/gif";
     const name = `${g.title.replace(/[\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "GIF"}.${mime === "image/gif" ? "gif" : "webp"}`;

@@ -19,6 +19,7 @@ mod cleanup;
 pub mod crypto;
 mod devices;
 mod files;
+mod gif_key;
 mod groups;
 mod invites;
 mod first;

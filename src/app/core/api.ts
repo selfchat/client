@@ -40,6 +40,8 @@ import type {
   StorageInfo,
   FileCleanup,
   GifPage,
+  GifInfo,
+  GifKeyService,
   GifStatus,
   UserStatus,
   FriendRecovery,
@@ -263,6 +265,18 @@ export interface CoreApi {
   removeFromThisDevice(): Promise<void>;
   /** How GIF search works right now: your mailbox server, a friend's, directly, or not yet. */
   gifStatus(): Promise<GifStatus>;
+  /** Which services this device has your own GIF key for. */
+  gifKeyServices(): Promise<GifKeyService[]>;
+  /** Checks a GIF key with its service and keeps it on this device. */
+  setGifKey(service: GifKeyService, key: string): Promise<void>;
+  removeGifKey(service: GifKeyService): Promise<void>;
+  /** Your favourite GIFs, newest first. */
+  gifFavorites(): Promise<GifInfo[]>;
+  /** Stars a GIF: `data` is the whole GIF as a data URL. */
+  addGifFavorite(gif: GifInfo, data: string): Promise<void>;
+  removeGifFavorite(id: string): Promise<void>;
+  /** A favourite GIF as a data URL. */
+  gifFavoriteData(id: string): Promise<string>;
   /** Lets the friends one of your mailboxes holds mail for search GIFs through it, or stops it. */
   shareMailboxGifs(id: string, on: boolean): Promise<void>;
   /** GIFs matching the words, or trending ones when empty; `page` from the last answer's `next`. */

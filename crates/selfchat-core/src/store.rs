@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 31;
+const SCHEMA_VERSION: i64 = 32;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -369,6 +369,18 @@ CREATE TABLE vouches (by TEXT PRIMARY KEY, at INTEGER NOT NULL, sig TEXT NOT NUL
 CREATE TABLE in_common (identity TEXT NOT NULL, friend TEXT NOT NULL, PRIMARY KEY (identity, friend));
 "#;
 
+/// Favourite GIFs, kept whole so they can be sent again later.
+const MIGRATION_32: &str = r#"
+CREATE TABLE gif_favorites (
+    id         TEXT PRIMARY KEY,
+    title      TEXT NOT NULL,
+    width      INTEGER NOT NULL,
+    height     INTEGER NOT NULL,
+    data       BLOB NOT NULL,
+    added_at   INTEGER NOT NULL
+);
+"#;
+
 /// Most early deletes kept; the oldest go first.
 const MAX_EARLY_DELETES: i64 = 1_000;
 
@@ -677,9 +689,38 @@ impl Store {
         if version < 31 {
             self.conn.execute_batch(MIGRATION_31)?;
         }
+        if version < 32 {
+            self.conn.execute_batch(MIGRATION_32)?;
+        }
         self.conn
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
+    }
+
+    // Favourite GIFs --------------------------------------------------------
+
+    pub fn gif_favorites(&self) -> Result<Vec<crate::GifInfo>> {
+        let mut stmt = self.conn.prepare("SELECT id, title, width, height FROM gif_favorites ORDER BY added_at DESC, rowid DESC")?;
+        let rows = stmt.query_map([], |r| Ok(crate::GifInfo { id: r.get(0)?, title: r.get(1)?, width: r.get(2)?, height: r.get(3)? }))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Adds a favourite, or keeps the one already there.
+    pub fn add_gif_favorite(&self, gif: &crate::GifInfo, data: &[u8], now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO gif_favorites (id, title, width, height, data, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![gif.id, gif.title, gif.width, gif.height, data, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_gif_favorite(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM gif_favorites WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn gif_favorite_data(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.conn.query_row("SELECT data FROM gif_favorites WHERE id = ?1", [id], |r| r.get(0)).optional()?)
     }
 
     // Profile ---------------------------------------------------------------

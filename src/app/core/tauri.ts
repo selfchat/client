@@ -116,6 +116,21 @@ export const tauriApi: CoreApi = {
   setFileCleanup: (days, min) => un(commands.setFileCleanup(days, min)),
   removeFromThisDevice: () => un(commands.removeFromThisDevice()).then(() => {}),
   gifStatus: () => un(commands.gifStatus()),
+  gifKeyServices: () => un(commands.gifKeyServices()),
+  setGifKey: async (service, key) => {
+    await un(commands.setGifKey(service, key));
+  },
+  removeGifKey: async (service) => {
+    await un(commands.removeGifKey(service));
+  },
+  gifFavorites: () => un(commands.gifFavorites()),
+  addGifFavorite: async (gif, data) => {
+    await un(commands.addGifFavorite(gif, data));
+  },
+  removeGifFavorite: async (id) => {
+    await un(commands.removeGifFavorite(id));
+  },
+  gifFavoriteData: (id) => un(commands.gifFavoriteData(id)),
   shareMailboxGifs: (id, on) => un(commands.shareMailboxGifs(id, on)).then(() => {}),
   gifSearch: (query, page) => un(commands.gifSearch(query, page)),
   gifData: (id, preview) => un(commands.gifData(id, preview)),
