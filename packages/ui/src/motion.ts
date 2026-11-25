@@ -99,3 +99,16 @@ export const collapse = {
   animate: { height: "auto", opacity: 1, transition: ease },
   exit: { height: 0, opacity: 0, transition: leave },
 };
+
+/**
+ * A panel sliding over the window from one edge (the rooms of a community
+ * or its members in a narrow window), with a `fade` backdrop behind it.
+ */
+export function drawer(from: "left" | "right") {
+  const x = from === "left" ? -32 : 32;
+  return {
+    initial: { opacity: 0, x },
+    animate: { opacity: 1, x: 0, transition: spring.smooth },
+    exit: { opacity: 0, x, transition: leave },
+  };
+}

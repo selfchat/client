@@ -132,6 +132,7 @@ communities have voice rooms instead.
 | **community server** | selfchat-server running communities. | `selfchat-community`, `community_server` | guild, instance, homeserver, hub |
 | **community** | A place for a group of people on a community server: its rooms, members and roles. One server can run several. | `Community` | space, server (for a community), guild, workspace, hub |
 | **room** | A place to talk inside a community. **Voice room** for voice. | `Room` | channel, chat (for a room) |
+| **category** | A heading in a community's room list that groups rooms and voice rooms; it can be folded. | `Category` | section, folder, group |
 | **role**, **member**, **moderator**, **owner** | People and permissions in a community. Moderators can also delete messages in a group. | same words | admin (use owner or moderator), mod |
 
 ## Mailboxes

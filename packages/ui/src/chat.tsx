@@ -46,6 +46,8 @@ export function RoomRow({
   icon,
   active,
   unread = 0,
+  bold,
+  faint,
   trailing,
   action,
   onClick,
@@ -58,7 +60,12 @@ export function RoomRow({
   leading?: ReactNode;
   icon?: ReactNode;
   active?: boolean;
+  /** A count badge: unread messages, or mentions in a community room. */
   unread?: number;
+  /** Bold title without a count (a community room with something new in it). */
+  bold?: boolean;
+  /** A quieter title (a muted room). */
+  faint?: boolean;
   trailing?: ReactNode;
   /** A button of its own beside the row (a row is itself a button, so it can't hold one), like Join. */
   action?: ReactNode;
@@ -88,7 +95,8 @@ export function RoomRow({
         <span
           className={cn(
             "block truncate text-[14px]",
-            active || unread > 0 ? "font-medium text-fg" : "text-muted group-hover:text-fg",
+            active || unread > 0 || bold ? "font-medium text-fg" : faint ? "text-faint group-hover:text-muted" : "text-muted group-hover:text-fg",
+            faint && !active && "opacity-80",
           )}
         >
           {title}
