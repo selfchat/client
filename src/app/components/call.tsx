@@ -118,7 +118,7 @@ export function CallBar() {
 }
 
 /** Who's talking, and your microphone's level, a few times a second while the call is live. */
-function useCallLevels(live: boolean) {
+export function useCallLevels(live: boolean) {
   return useQuery({ queryKey: ["call-levels"], queryFn: () => api.callLevels(), enabled: live, refetchInterval: live ? 150 : false }).data;
 }
 

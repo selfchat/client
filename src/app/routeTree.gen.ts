@@ -14,10 +14,15 @@ import { Route as LinkRouteImport } from './routes/link'
 import { Route as RestoreRouteImport } from './routes/restore'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppCommunitiesRouteImport } from './routes/_app/communities'
 import { Route as AppDirectRouteImport } from './routes/_app/direct'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AppCommunitiesIndexRouteImport } from './routes/_app/communities/index'
+import { Route as AppCommunitiesCommunityIdRouteImport } from './routes/_app/communities/$communityId'
 import { Route as AppDirectIndexRouteImport } from './routes/_app/direct/index'
 import { Route as AppDirectChatIdRouteImport } from './routes/_app/direct/$chatId'
+import { Route as AppCommunitiesCommunityIdIndexRouteImport } from './routes/_app/communities/$communityId/index'
+import { Route as AppCommunitiesCommunityIdRoomIdRouteImport } from './routes/_app/communities/$communityId/$roomId'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -43,6 +48,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppCommunitiesRoute = AppCommunitiesRouteImport.update({
+  id: '/communities',
+  path: '/communities',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppDirectRoute = AppDirectRouteImport.update({
   id: '/direct',
   path: '/direct',
@@ -53,6 +63,17 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
+const AppCommunitiesIndexRoute = AppCommunitiesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppCommunitiesRoute,
+} as any)
+const AppCommunitiesCommunityIdRoute =
+  AppCommunitiesCommunityIdRouteImport.update({
+    id: '/$communityId',
+    path: '/$communityId',
+    getParentRoute: () => AppCommunitiesRoute,
+  } as any)
 const AppDirectIndexRoute = AppDirectIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -63,16 +84,33 @@ const AppDirectChatIdRoute = AppDirectChatIdRouteImport.update({
   path: '/$chatId',
   getParentRoute: () => AppDirectRoute,
 } as any)
+const AppCommunitiesCommunityIdIndexRoute =
+  AppCommunitiesCommunityIdIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppCommunitiesCommunityIdRoute,
+  } as any)
+const AppCommunitiesCommunityIdRoomIdRoute =
+  AppCommunitiesCommunityIdRoomIdRouteImport.update({
+    id: '/$roomId',
+    path: '/$roomId',
+    getParentRoute: () => AppCommunitiesCommunityIdRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/link': typeof LinkRoute
   '/restore': typeof RestoreRoute
   '/welcome': typeof WelcomeRoute
+  '/communities': typeof AppCommunitiesRouteWithChildren
   '/direct': typeof AppDirectRouteWithChildren
   '/settings': typeof AppSettingsRoute
+  '/communities/$communityId': typeof AppCommunitiesCommunityIdRouteWithChildren
   '/direct/$chatId': typeof AppDirectChatIdRoute
+  '/communities/': typeof AppCommunitiesIndexRoute
   '/direct/': typeof AppDirectIndexRoute
+  '/communities/$communityId/$roomId': typeof AppCommunitiesCommunityIdRoomIdRoute
+  '/communities/$communityId/': typeof AppCommunitiesCommunityIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/link': typeof LinkRoute
@@ -81,7 +119,10 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsRoute
   '/': typeof AppIndexRoute
   '/direct/$chatId': typeof AppDirectChatIdRoute
+  '/communities': typeof AppCommunitiesIndexRoute
   '/direct': typeof AppDirectIndexRoute
+  '/communities/$communityId/$roomId': typeof AppCommunitiesCommunityIdRoomIdRoute
+  '/communities/$communityId': typeof AppCommunitiesCommunityIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -89,11 +130,16 @@ export interface FileRoutesById {
   '/link': typeof LinkRoute
   '/restore': typeof RestoreRoute
   '/welcome': typeof WelcomeRoute
+  '/_app/communities': typeof AppCommunitiesRouteWithChildren
   '/_app/direct': typeof AppDirectRouteWithChildren
   '/_app/settings': typeof AppSettingsRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/communities/$communityId': typeof AppCommunitiesCommunityIdRouteWithChildren
   '/_app/direct/$chatId': typeof AppDirectChatIdRoute
+  '/_app/communities/': typeof AppCommunitiesIndexRoute
   '/_app/direct/': typeof AppDirectIndexRoute
+  '/_app/communities/$communityId/$roomId': typeof AppCommunitiesCommunityIdRoomIdRoute
+  '/_app/communities/$communityId/': typeof AppCommunitiesCommunityIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -102,10 +148,15 @@ export interface FileRouteTypes {
     | '/link'
     | '/restore'
     | '/welcome'
+    | '/communities'
     | '/direct'
     | '/settings'
+    | '/communities/$communityId'
     | '/direct/$chatId'
+    | '/communities/'
     | '/direct/'
+    | '/communities/$communityId/$roomId'
+    | '/communities/$communityId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/link'
@@ -114,18 +165,26 @@ export interface FileRouteTypes {
     | '/settings'
     | '/'
     | '/direct/$chatId'
+    | '/communities'
     | '/direct'
+    | '/communities/$communityId/$roomId'
+    | '/communities/$communityId'
   id:
     | '__root__'
     | '/_app'
     | '/link'
     | '/restore'
     | '/welcome'
+    | '/_app/communities'
     | '/_app/direct'
     | '/_app/settings'
     | '/_app/'
+    | '/_app/communities/$communityId'
     | '/_app/direct/$chatId'
+    | '/_app/communities/'
     | '/_app/direct/'
+    | '/_app/communities/$communityId/$roomId'
+    | '/_app/communities/$communityId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -172,6 +231,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/communities': {
+      id: '/_app/communities'
+      path: '/communities'
+      fullPath: '/communities'
+      preLoaderRoute: typeof AppCommunitiesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/direct': {
       id: '/_app/direct'
       path: '/direct'
@@ -185,6 +251,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/_app/communities/': {
+      id: '/_app/communities/'
+      path: '/'
+      fullPath: '/communities/'
+      preLoaderRoute: typeof AppCommunitiesIndexRouteImport
+      parentRoute: typeof AppCommunitiesRoute
+    }
+    '/_app/communities/$communityId': {
+      id: '/_app/communities/$communityId'
+      path: '/$communityId'
+      fullPath: '/communities/$communityId'
+      preLoaderRoute: typeof AppCommunitiesCommunityIdRouteImport
+      parentRoute: typeof AppCommunitiesRoute
     }
     '/_app/direct/': {
       id: '/_app/direct/'
@@ -200,8 +280,52 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDirectChatIdRouteImport
       parentRoute: typeof AppDirectRoute
     }
+    '/_app/communities/$communityId/': {
+      id: '/_app/communities/$communityId/'
+      path: '/'
+      fullPath: '/communities/$communityId/'
+      preLoaderRoute: typeof AppCommunitiesCommunityIdIndexRouteImport
+      parentRoute: typeof AppCommunitiesCommunityIdRoute
+    }
+    '/_app/communities/$communityId/$roomId': {
+      id: '/_app/communities/$communityId/$roomId'
+      path: '/$roomId'
+      fullPath: '/communities/$communityId/$roomId'
+      preLoaderRoute: typeof AppCommunitiesCommunityIdRoomIdRouteImport
+      parentRoute: typeof AppCommunitiesCommunityIdRoute
+    }
   }
 }
+
+interface AppCommunitiesCommunityIdRouteChildren {
+  AppCommunitiesCommunityIdRoomIdRoute: typeof AppCommunitiesCommunityIdRoomIdRoute
+  AppCommunitiesCommunityIdIndexRoute: typeof AppCommunitiesCommunityIdIndexRoute
+}
+
+const AppCommunitiesCommunityIdRouteChildren: AppCommunitiesCommunityIdRouteChildren =
+  {
+    AppCommunitiesCommunityIdRoomIdRoute: AppCommunitiesCommunityIdRoomIdRoute,
+    AppCommunitiesCommunityIdIndexRoute: AppCommunitiesCommunityIdIndexRoute,
+  }
+
+const AppCommunitiesCommunityIdRouteWithChildren =
+  AppCommunitiesCommunityIdRoute._addFileChildren(
+    AppCommunitiesCommunityIdRouteChildren,
+  )
+
+interface AppCommunitiesRouteChildren {
+  AppCommunitiesCommunityIdRoute: typeof AppCommunitiesCommunityIdRouteWithChildren
+  AppCommunitiesIndexRoute: typeof AppCommunitiesIndexRoute
+}
+
+const AppCommunitiesRouteChildren: AppCommunitiesRouteChildren = {
+  AppCommunitiesCommunityIdRoute: AppCommunitiesCommunityIdRouteWithChildren,
+  AppCommunitiesIndexRoute: AppCommunitiesIndexRoute,
+}
+
+const AppCommunitiesRouteWithChildren = AppCommunitiesRoute._addFileChildren(
+  AppCommunitiesRouteChildren,
+)
 
 interface AppDirectRouteChildren {
   AppDirectChatIdRoute: typeof AppDirectChatIdRoute
@@ -218,12 +342,14 @@ const AppDirectRouteWithChildren = AppDirectRoute._addFileChildren(
 )
 
 interface AppRouteChildren {
+  AppCommunitiesRoute: typeof AppCommunitiesRouteWithChildren
   AppDirectRoute: typeof AppDirectRouteWithChildren
   AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppCommunitiesRoute: AppCommunitiesRouteWithChildren,
   AppDirectRoute: AppDirectRouteWithChildren,
   AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
