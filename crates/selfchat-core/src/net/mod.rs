@@ -110,7 +110,16 @@ pub struct NetConfig {
     pub link_board: Option<DeviceCodeBoard>,
     /// How long a call rings before giving up (shorter in tests).
     pub ring_for: Duration,
+    /// A call connection that has sent nothing for this long is lost.
+    pub silent_for: Duration,
+    /// How long to try getting a lost call connection back.
+    pub reconnect_for: Duration,
 }
+
+/// No audio from the other side for this long: the connection is lost.
+const CALL_SILENT_FOR: Duration = Duration::from_secs(8);
+/// How long a call tries to get a lost connection back before giving up.
+const CALL_RECONNECT_FOR: Duration = Duration::from_secs(20);
 
 impl Default for NetConfig {
     /// The real app: relays, DHT and mDNS.
@@ -123,6 +132,8 @@ impl Default for NetConfig {
             localhost_only: false,
             link_board: None,
             ring_for: Duration::from_secs(dm::RING_SECS),
+            silent_for: CALL_SILENT_FOR,
+            reconnect_for: CALL_RECONNECT_FOR,
         }
     }
 }
@@ -138,6 +149,8 @@ impl NetConfig {
             localhost_only: true,
             link_board: None,
             ring_for: Duration::from_secs(dm::RING_SECS),
+            silent_for: CALL_SILENT_FOR,
+            reconnect_for: CALL_RECONNECT_FOR,
         }
     }
 }
@@ -184,6 +197,11 @@ pub struct Net {
     audio: call::CallAudio,
     /// How long a call rings before giving up.
     ring_for: Duration,
+    /// When a call connection counts as lost, and how long to get it back.
+    silent_for: Duration,
+    reconnect_for: Duration,
+    /// The microphone test running outside a call, if any.
+    mic_test: Mutex<Option<crate::audio::MicTest>>,
     /// When messages held for unknown groups were last dropped.
     held_swept: Mutex<Option<std::time::Instant>>,
     /// When each person last started calls to you, to limit ringing.
@@ -285,6 +303,9 @@ impl Net {
             call: Mutex::new(None),
             audio: call::CallAudio::default(),
             ring_for: cfg.ring_for,
+            silent_for: cfg.silent_for,
+            reconnect_for: cfg.reconnect_for,
+            mic_test: Mutex::new(None),
             held_swept: Mutex::new(None),
             rings: Mutex::new(HashMap::new()),
             own_relays: Mutex::new(HashSet::new()),
