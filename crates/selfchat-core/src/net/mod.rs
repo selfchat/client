@@ -643,8 +643,20 @@ impl Net {
     async fn mail_loop(net: Weak<Net>) {
         loop {
             let Some(n) = net.upgrade() else { return };
-            for (node_id, _) in n.core.mailbox_addresses().unwrap_or_default() {
-                n.collect_from(&node_id).await;
+            // All at once: a server that's slow to answer doesn't hold up
+            // the others (your home server on the same network).
+            let collecting: Vec<_> = n
+                .core
+                .mailbox_addresses()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(node_id, _)| {
+                    let n = n.clone();
+                    tokio::spawn(async move { n.collect_from(&node_id).await })
+                })
+                .collect();
+            for c in collecting {
+                let _ = c.await;
             }
             drop(n);
             tokio::time::sleep(MAIL_EVERY).await;
@@ -709,7 +721,7 @@ impl Net {
         match self.node_call(id, &NodeRequest::Status { cert }).await {
             Ok(NodeResponse::Status { status }) => {
                 self.core.mailbox_seen(id);
-                let _ = self.core.set_mailbox_info(id, status.name.as_deref(), None);
+                let _ = self.core.mailbox_reported_name(id, status.name.as_deref());
                 self.restock(id).await;
             }
             other => tracing::warn!(%id, ?other, "a mailbox from another of your devices didn't answer this one yet"),

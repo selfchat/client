@@ -2606,6 +2606,23 @@ mod tests {
     }
 
     #[test]
+    fn where_a_device_was_reached_is_remembered() {
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        let hour = 60 * 60 * 1000;
+        let ips = vec!["192.168.1.20:4433".to_owned()];
+        assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &ips, 1_000).unwrap());
+        // The same again soon after: nothing written.
+        assert!(!s.put_device_addr("home-server", Some("https://relay.example/"), &ips, 2_000).unwrap());
+        // It moved: saved at once. Unchanged for an hour: refreshed.
+        assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &["10.0.0.5:4433".to_owned()], 3_000).unwrap());
+        assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &["10.0.0.5:4433".to_owned()], 3_000 + hour).unwrap());
+        let known = s.device_addrs(0).unwrap();
+        assert_eq!(known, vec![("home-server".to_owned(), Some("https://relay.example/".to_owned()), vec!["10.0.0.5:4433".to_owned()])]);
+        // Old addresses aren't handed out.
+        assert!(s.device_addrs(4_000 + hour).unwrap().is_empty());
+    }
+
+    #[test]
     fn messages_page_oldest_first() {
         let s = Store::open_in_memory(&random_key()).unwrap();
         s.ensure_chat("c", ChatKind::Direct, &["me", "you"], 0).unwrap();

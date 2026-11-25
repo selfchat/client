@@ -501,6 +501,24 @@ impl Core {
         self.with(|s| s.store.set_node_info(id, name, features))
     }
 
+    /// The name a mailbox server just reported. The name this device
+    /// remembers stays when the server says nothing: an older server has no
+    /// names, and a rename that hasn't reached the server yet is still
+    /// queued, so neither may turn a named server back into an unnamed one.
+    pub fn mailbox_reported_name(&self, id: &str, name: Option<&str>) -> Result<()> {
+        self.with(|s| {
+            let Some(node) = s.store.nodes()?.into_iter().find(|n| n.id == id) else { return Ok(()) };
+            let renaming = s.store.queued_commands()?.iter().any(|(_, n, c)| {
+                n == id && matches!(c, selfchat_proto::mailbox::OwnerCommand::SetName { .. })
+            });
+            let knows_names = node.features.iter().any(|f| f == "name");
+            if renaming || (name.is_none() && !knows_names) {
+                return Ok(());
+            }
+            s.store.set_node_info(id, name, None)
+        })
+    }
+
     /// What a mailbox can do, keeping the name this device remembers.
     pub fn set_mailbox_features(&self, id: &str, features: &[String]) -> Result<()> {
         self.with(|s| s.store.set_node_features(id, features))
@@ -1907,6 +1925,30 @@ pub(crate) mod tests {
                 assert_ne!(owner, Some(who), "anyone else can't claim it");
             }
         }
+    }
+
+    #[test]
+    fn a_named_mailbox_server_keeps_its_name_until_the_server_says_otherwise() {
+        let alice = Dev::new("Alice");
+        alice.core.with(|s| s.store.add_node("home-server", None, now_ms())).unwrap();
+        alice.core.rename_mailbox("home-server", Some("Home server")).unwrap();
+        let name = || alice.core.mailboxes().unwrap().into_iter().find(|m| m.id == "home-server").unwrap().name;
+        // The rename hasn't reached the server: its old answer doesn't undo it.
+        alice.core.mailbox_reported_name("home-server", None).unwrap();
+        alice.core.mailbox_reported_name("home-server", Some("Old name")).unwrap();
+        assert_eq!(name().as_deref(), Some("Home server"));
+        // Delivered: the server's answer counts again.
+        let (seq, _, _) = alice.core.with(|s| s.store.queued_commands()).unwrap().remove(0);
+        alice.core.command_done(seq).unwrap();
+        // A server without names says nothing: the name stays.
+        alice.core.mailbox_reported_name("home-server", None).unwrap();
+        assert_eq!(name().as_deref(), Some("Home server"));
+        // One with names, where the name was cleared elsewhere: cleared here.
+        alice.core.set_mailbox_features("home-server", &["name".to_owned()]).unwrap();
+        alice.core.mailbox_reported_name("home-server", None).unwrap();
+        assert_eq!(name(), None);
+        alice.core.mailbox_reported_name("home-server", Some("Attic server")).unwrap();
+        assert_eq!(name().as_deref(), Some("Attic server"));
     }
 
     #[test]
