@@ -155,6 +155,30 @@ impl Core {
         crate::crypto::seal_to(&key, request)
     }
 
+    /// A request as mail for a device that's off: signed by this device for
+    /// the person the device belongs to (see [`crate::mail`]).
+    pub fn mail_for(&self, device: &str, req: &selfchat_proto::dm::Request) -> Result<Vec<u8>> {
+        let identity = self.identity_of_device(device)?.ok_or(Error::UnknownChat)?;
+        self.with(|s| crate::mail::sign(&s.device, &identity, req))
+    }
+
+    /// Reads mail collected from a mailbox and handles it: signed mail
+    /// fully; unsigned mail (from apps before signatures) only when the
+    /// encryption checks its sender itself.
+    pub fn handle_mail(&self, bytes: &[u8]) -> Option<selfchat_proto::dm::Response> {
+        let me = self
+            .with(|s| {
+                let mut me = vec![s.me()];
+                if let Some(old) = Self::retired_words(s) {
+                    me.push(old.identity().id().encode());
+                }
+                Ok(me)
+            })
+            .ok()?;
+        let opened = crate::mail::open(bytes, &me)?;
+        Some(self.handle_relayed(opened.request, opened.signed))
+    }
+
     /// Opens mail collected from an inbox: sealed to you, or (from a
     /// mailbox that held it before sealing) as it was sent.
     pub fn open_deposit(&self, payload: &[u8]) -> Result<Vec<u8>> {
