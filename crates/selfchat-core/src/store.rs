@@ -743,16 +743,18 @@ impl Store {
             .query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0))
             .optional()?;
         Ok(match json {
-            Some(j) => serde_json::from_str(&j)?,
+            Some(j) => serde_json::from_str::<Settings>(&j)?.migrated(),
             None => Settings::default(),
         })
     }
 
     pub fn put_settings(&self, s: &Settings) -> Result<()> {
+        // Settings from a backup or another device may still be in an old form.
+        let s = s.clone().migrated();
         self.conn.execute(
             "INSERT INTO settings (id, json) VALUES (1, ?1)
              ON CONFLICT(id) DO UPDATE SET json = ?1",
-            params![serde_json::to_string(s)?],
+            params![serde_json::to_string(&s)?],
         )?;
         Ok(())
     }
@@ -2559,6 +2561,48 @@ mod tests {
         // Plaintext must not appear in the file.
         let raw = std::fs::read(&path).unwrap();
         assert!(!raw.windows(15).any(|w| w == b"SQLite format 3"));
+    }
+
+    /// Settings as an older version saved them, with the "Search GIFs
+    /// directly" switch.
+    fn save_old_settings(s: &Store, gifs_direct: bool) {
+        s.conn
+            .execute(
+                "INSERT INTO settings (id, json) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET json = ?1",
+                params![format!(r#"{{"theme":"paper","gifsDirect":{gifs_direct}}}"#)],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn the_gif_switch_carries_over_to_the_gif_search_choice() {
+        use crate::types::{GifSearch, Theme};
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        save_old_settings(&s, true);
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::MailboxFirst, "on: mailbox server first, then directly");
+        save_old_settings(&s, false);
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::Mailbox, "off: through a mailbox server");
+        // Everything else still reads.
+        assert_eq!(s.settings().unwrap().theme, Theme::Paper);
+    }
+
+    #[test]
+    fn the_gif_search_choice_is_kept_and_the_old_switch_is_dropped() {
+        use crate::types::GifSearch;
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        // Nothing saved yet: through a mailbox server.
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::Mailbox);
+        let mut settings = Settings::default();
+        settings.gifs_search = GifSearch::Direct;
+        s.put_settings(&settings).unwrap();
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::Direct);
+        let json: String = s.conn.query_row("SELECT json FROM settings WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert!(json.contains(r#""gifsSearch":"direct""#), "{json}");
+        assert!(!json.contains("gifsDirect"), "{json}");
+        // An old copy (a backup, another device) written over it is brought up to date.
+        let old: Settings = serde_json::from_str(r#"{"gifsDirect":true}"#).unwrap();
+        s.put_settings(&old).unwrap();
+        assert_eq!(s.settings().unwrap().gifs_search, GifSearch::MailboxFirst);
     }
 
     #[test]

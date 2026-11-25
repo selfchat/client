@@ -1977,6 +1977,23 @@ title: string; width: number; height: number }
  */
 export type GifPage = { gifs: GifInfo[]; next: number | null }
 /**
+ * How GIFs are searched (Settings › Files).
+ */
+export type GifSearch = 
+/**
+ * Through a mailbox server (yours, or a friend's that shares GIF
+ * search), so the GIF service never sees you. Never directly.
+ */
+"mailbox" | 
+/**
+ * Through a mailbox server when one can, directly when none can.
+ */
+"mailboxFirst" | 
+/**
+ * Directly from this device, even when a mailbox server could.
+ */
+"direct"
+/**
  * How GIF search works right now, for the GIF button and Settings.
  */
 export type GifStatus = { 
@@ -2484,10 +2501,11 @@ ringVolume: number;
  */
 ringOnDnd: boolean; 
 /**
- * Search GIFs directly when no mailbox server offers them (the GIF
- * service then sees this device's address). On this device.
+ * How GIFs are searched: through a mailbox server, directly, or a
+ * mailbox server first. Directly, the GIF service sees this device's
+ * address. On this device.
  */
-gifsDirect: boolean; 
+gifsSearch: GifSearch; 
 /**
  * Back up to your mailbox servers every day.
  */

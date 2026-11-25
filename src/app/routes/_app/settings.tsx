@@ -72,7 +72,7 @@ import { InlineEdit } from "../../components/inline-edit";
 import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
-import { gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
+import { GIF_HEADS_UP, GIF_SEARCH_CHOICES, gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
 import { DocsLink } from "../../components/docs-link";
@@ -2148,10 +2148,20 @@ function GifButtonRow() {
       </Row>
       {on && status?.directAvailable && s && (
         <Row
-          title="Search GIFs directly"
-          detail="When no mailbox server can search for you. The GIF service, KLIPY, then sees your internet address and what you search for, but never your name or chats."
+          title="Search GIFs"
+          detail={
+            <>
+              {GIF_SEARCH_CHOICES.find((c) => c.value === s.gifsSearch)?.detail}
+              {s.gifsSearch !== "mailbox" && ` ${GIF_HEADS_UP}`}
+            </>
+          }
         >
-          <Switch checked={s.gifsDirect} onCheckedChange={(v) => setSetting({ gifsDirect: v })} label="Search GIFs directly" />
+          <Select
+            label="How GIFs are searched"
+            value={s.gifsSearch}
+            onChange={(v) => setSetting({ gifsSearch: v })}
+            options={GIF_SEARCH_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
+          />
         </Row>
       )}
     </>

@@ -103,6 +103,7 @@ export type {
   StorageInfo,
   FileCleanup,
   GifPage,
+  GifSearch,
   GifStatus,
   GifInfo,
   Theme,

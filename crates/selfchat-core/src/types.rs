@@ -618,9 +618,16 @@ pub struct Settings {
     pub ring_volume: u8,
     /// A call still rings on Do not disturb.
     pub ring_on_dnd: bool,
-    /// Search GIFs directly when no mailbox server offers them (the GIF
-    /// service then sees this device's address). On this device.
-    pub gifs_direct: bool,
+    /// How GIFs are searched: through a mailbox server, directly, or a
+    /// mailbox server first. Directly, the GIF service sees this device's
+    /// address. On this device.
+    pub gifs_search: GifSearch,
+    /// Once this was a switch, "Search GIFs directly", used when no mailbox
+    /// server offered GIFs. Read once, by [`Settings::migrated`], and never
+    /// written back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(skip))]
+    gifs_direct: Option<bool>,
     /// Back up to your mailbox servers every day.
     pub auto_backup: bool,
     /// Closing the window keeps selfchat running in the tray, so messages
@@ -638,6 +645,55 @@ pub struct Settings {
     /// Who can reach you without being your friend. Follows you to all
     /// your devices.
     pub privacy: PrivacySettings,
+}
+
+impl Settings {
+    /// Settings saved by an older version, brought up to date. The old
+    /// "Search GIFs directly" switch becomes a GIF search choice: on is
+    /// "Mailbox server first, then directly", off is "Through a mailbox
+    /// server". Called wherever settings are read from or written to disk.
+    pub fn migrated(mut self) -> Self {
+        if let Some(direct) = self.gifs_direct.take() {
+            self.gifs_search = if direct { GifSearch::MailboxFirst } else { GifSearch::Mailbox };
+        }
+        self
+    }
+}
+
+/// How GIFs are searched (Settings › Files).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum GifSearch {
+    /// Through a mailbox server (yours, or a friend's that shares GIF
+    /// search), so the GIF service never sees you. Never directly.
+    #[default]
+    Mailbox,
+    /// Through a mailbox server when one can, directly when none can.
+    MailboxFirst,
+    /// Directly from this device, even when a mailbox server could.
+    Direct,
+}
+
+/// One way of searching GIFs, to try.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GifStep {
+    /// A mailbox server.
+    Server,
+    /// Directly from this device.
+    Direct,
+}
+
+impl GifSearch {
+    /// The ways to try, in order, for this choice. "Directly" never asks a
+    /// mailbox server, and "Through a mailbox server" never goes direct.
+    pub fn steps(self) -> &'static [GifStep] {
+        match self {
+            GifSearch::Mailbox => &[GifStep::Server],
+            GifSearch::MailboxFirst => &[GifStep::Server, GifStep::Direct],
+            GifSearch::Direct => &[GifStep::Direct],
+        }
+    }
 }
 
 /// Who can reach you without being your friend.
@@ -791,7 +847,8 @@ impl Default for Settings {
             ringtone: "chime".into(),
             ring_volume: 100,
             ring_on_dnd: false,
-            gifs_direct: false,
+            gifs_search: GifSearch::default(),
+            gifs_direct: None,
             auto_backup: true,
             close_to_tray: true,
             start_minimized: true,
@@ -1061,4 +1118,42 @@ pub struct DeviceInfo {
     pub added_at: i64,
     pub last_seen: Option<i64>,
     pub online: bool,
+}
+
+#[cfg(test)]
+mod gif_search_tests {
+    use super::*;
+
+    #[test]
+    fn each_choice_tries_exactly_the_ways_it_names() {
+        // "Directly" never asks a mailbox server, even when one could.
+        assert_eq!(GifSearch::Direct.steps(), &[GifStep::Direct]);
+        // "Through a mailbox server" never falls back to direct.
+        assert_eq!(GifSearch::Mailbox.steps(), &[GifStep::Server]);
+        // "Mailbox server first, then directly" tries them in that order.
+        assert_eq!(GifSearch::MailboxFirst.steps(), &[GifStep::Server, GifStep::Direct]);
+    }
+
+    #[test]
+    fn new_installs_search_through_a_mailbox_server() {
+        assert_eq!(Settings::default().gifs_search, GifSearch::Mailbox);
+    }
+
+    #[test]
+    fn the_choice_is_saved_under_plain_names() {
+        for (choice, name) in [(GifSearch::Mailbox, "mailbox"), (GifSearch::MailboxFirst, "mailboxFirst"), (GifSearch::Direct, "direct")] {
+            assert_eq!(serde_json::to_string(&choice).unwrap(), format!("\"{name}\""));
+        }
+    }
+
+    #[test]
+    fn the_old_switch_migrates() {
+        let on: Settings = serde_json::from_str(r#"{"gifsDirect":true}"#).unwrap();
+        assert_eq!(on.migrated().gifs_search, GifSearch::MailboxFirst);
+        let off: Settings = serde_json::from_str(r#"{"gifsDirect":false}"#).unwrap();
+        assert_eq!(off.migrated().gifs_search, GifSearch::Mailbox);
+        // A choice already made is left alone.
+        let chosen: Settings = serde_json::from_str(r#"{"gifsSearch":"direct"}"#).unwrap();
+        assert_eq!(chosen.migrated().gifs_search, GifSearch::Direct);
+    }
 }

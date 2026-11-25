@@ -834,23 +834,36 @@ fn direct_gifs() -> Option<&'static selfchat_node::gifs::Gifs> {
     .as_ref()
 }
 
-/// Where GIF searches go now: a mailbox server (yours, then a friend's),
-/// or directly when you chose that and this build can.
+/// Where GIF searches go now, as you chose in Settings › Files: a mailbox
+/// server (yours, then a friend's), directly when this build can, or a
+/// mailbox server first and then directly.
 enum GifWay {
     Server(Arc<selfchat_core::net::Net>, selfchat_core::net::GifRoute),
     Direct(&'static selfchat_node::gifs::Gifs),
 }
 
 async fn gif_way(app: &AppHandle) -> Option<GifWay> {
-    let net = app.state::<NetState>().0.lock().await.clone();
-    if let Some(net) = net {
-        if let Some(route) = net.gif_route().await {
-            return Some(GifWay::Server(net, route));
+    use selfchat_core::GifStep;
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let choice = core.state().map(|s| s.settings.gifs_search).unwrap_or_default();
+    for step in choice.steps() {
+        match step {
+            GifStep::Server => {
+                let net = app.state::<NetState>().0.lock().await.clone();
+                if let Some(net) = net {
+                    if let Some(route) = net.gif_route().await {
+                        return Some(GifWay::Server(net, route));
+                    }
+                }
+            }
+            GifStep::Direct => {
+                if let Some(gifs) = direct_gifs() {
+                    return Some(GifWay::Direct(gifs));
+                }
+            }
         }
     }
-    let core = app.state::<Arc<Core>>().inner().clone();
-    let direct_on = core.state().map(|s| s.settings.gifs_direct).unwrap_or(false);
-    direct_gifs().filter(|_| direct_on).map(GifWay::Direct)
+    None
 }
 
 fn no_gifs() -> CommandError {
