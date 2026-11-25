@@ -1,5 +1,5 @@
 //! GIF search through a mailbox server, so the GIF service never learns
-//! who's searching (see selfchat-node's `gifs`): one of yours set up with a
+//! who's searching (see selfchat-mailbox's `gifs`): one of yours set up with a
 //! GIF service, or else a friend's that holds mail for you and shares GIF
 //! search. The built-in mailbox never offers it. Searching directly, for
 //! people who choose that, is the app shell's job (it holds the key).

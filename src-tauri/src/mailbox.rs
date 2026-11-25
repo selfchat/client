@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use selfchat_core::secrets::{KeyringSecrets, SecretStore};
 use selfchat_core::Core;
-use selfchat_node::iroh_api::{id_string, IrohConfig, NodeEndpoint};
-use selfchat_node::{Node, NodeConfig, StorageKey};
+use selfchat_mailbox::iroh_api::{id_string, IrohConfig, NodeEndpoint};
+use selfchat_mailbox::{Node, NodeConfig, StorageKey};
 use selfchat_proto::pairing::PairingLink;
 use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex;
@@ -95,7 +95,7 @@ async fn start(
     let mut config = NodeConfig::new(dir);
     config.storage_key = Some(key);
     let node = Node::open(config).await.map_err(|e| e.to_string())?;
-    let cfg = IrohConfig { relays: true, dht: true, mdns: true, localhost_only: false };
+    let cfg = IrohConfig { relays: true, own_relay: None, dht: true, mdns: true, localhost_only: false };
     let endpoint = NodeEndpoint::start(node.clone(), cfg).await.map_err(|e| e.to_string())?;
     let id = id_string(&endpoint.id());
     net.learn_addr(endpoint.addr());

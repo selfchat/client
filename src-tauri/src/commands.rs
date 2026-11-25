@@ -824,12 +824,12 @@ pub async fn remove_from_this_device(app: AppHandle) -> R<()> {
 
 /// The GIF service key this build carries for searching directly, if any.
 /// Set at build time (`SELFCHAT_KLIPY_KEY`); never in the repository.
-fn direct_gifs() -> Option<&'static selfchat_node::gifs::Gifs> {
-    static GIFS: std::sync::OnceLock<Option<selfchat_node::gifs::Gifs>> = std::sync::OnceLock::new();
+fn direct_gifs() -> Option<&'static selfchat_mailbox::gifs::Gifs> {
+    static GIFS: std::sync::OnceLock<Option<selfchat_mailbox::gifs::Gifs>> = std::sync::OnceLock::new();
     GIFS.get_or_init(|| {
         option_env!("SELFCHAT_KLIPY_KEY")
             .filter(|k| !k.trim().is_empty())
-            .map(|k| selfchat_node::gifs::Gifs::new(selfchat_node::GifService { klipy_key: k.trim().to_owned() }))
+            .map(|k| selfchat_mailbox::gifs::Gifs::new(selfchat_mailbox::GifService { klipy_key: k.trim().to_owned() }))
     })
     .as_ref()
 }
@@ -839,7 +839,7 @@ fn direct_gifs() -> Option<&'static selfchat_node::gifs::Gifs> {
 /// mailbox server first and then directly.
 enum GifWay {
     Server(Arc<selfchat_core::net::Net>, selfchat_core::net::GifRoute),
-    Direct(&'static selfchat_node::gifs::Gifs),
+    Direct(&'static selfchat_mailbox::gifs::Gifs),
 }
 
 async fn gif_way(app: &AppHandle) -> Option<GifWay> {
