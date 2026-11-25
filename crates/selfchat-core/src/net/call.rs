@@ -131,8 +131,15 @@ const REDIAL_PAUSE: Duration = Duration::from_millis(500);
 const MIC_QUIET: Duration = Duration::from_millis(100);
 /// Most microphone audio to hold before dropping the oldest.
 const MIC_MAX: usize = FRAME_SAMPLES * 5;
-/// Speakers already holding this much: skip a packet to catch up.
-const SPEAKER_AHEAD: usize = FRAME_SAMPLES * 6;
+/// Audio the speakers are kept topped up to. Playback fills up to this on
+/// every tick rather than adding one packet per tick: timers can fire late
+/// (every 15.6 ms at best on Windows, so a 20 ms tick often lands at 31 ms),
+/// and one packet per late tick starves the speakers, which then play gaps
+/// of silence between bits of voice and sound robotic.
+const SPEAKER_TARGET: usize = FRAME_SAMPLES * 4;
+/// Most packets to play in one tick, so a late tick catches up without a
+/// burst after a long stall.
+const PLAY_PER_TICK: usize = 4;
 /// How often to look at the connections' paths.
 const PATH_EVERY: Duration = Duration::from_secs(1);
 /// Alone in a group call (everyone else left) for this long: the call is over
@@ -1675,7 +1682,9 @@ async fn send_audio(
         let over = pending.len().saturating_sub(MIC_MAX);
         pending.drain(..over);
         let mut frames: Vec<Vec<f32>> = Vec::new();
-        while pending.len() >= FRAME_SAMPLES && frames.len() < 2 {
+        // Everything that's ready: a late tick must not leave audio behind,
+        // or it piles up and the oldest is dropped.
+        while pending.len() >= FRAME_SAMPLES {
             frames.push(pending.drain(..FRAME_SAMPLES).collect());
         }
         if frames.is_empty() && last_frame.elapsed() > MIC_QUIET {
@@ -1719,8 +1728,9 @@ async fn send_audio(
     }
 }
 
-/// The jitter buffers to the speakers, every 20 ms: each voice decoded on its
-/// own, then mixed. The echo canceller hears the mix.
+/// The jitter buffers to the speakers: every 10 ms, the speakers are topped up
+/// to [`SPEAKER_TARGET`], each voice decoded on its own, then mixed. The echo
+/// canceller hears the mix.
 async fn play_audio(
     session: &Session,
     device: &dyn AudioDevice,
@@ -1728,55 +1738,73 @@ async fn play_audio(
     aec: Arc<Mutex<VoiceProcessor>>,
     meter: Arc<Mutex<Meter>>,
 ) {
-    let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
+    let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64 / 2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        if speaker.buffered() > SPEAKER_AHEAD {
-            continue;
-        }
-        let mut mix: Option<Vec<f32>> = None;
-        for p in session.peers() {
-            let next = lock(&p.jitter).pop();
-            let pcm = match next {
-                Next::Packet(packet) => lock(&p.decoder).decode(Some(&packet)),
-                Next::Lost => lock(&p.decoder).decode(None),
-                Next::Wait => {
-                    Levels::hold(&p.level, -90.0);
-                    continue;
-                }
-            };
-            Levels::hold(&p.level, level_db(rms(&pcm)));
-            lock(&p.watch).speaker.add(&pcm);
-            // As loud as you set this person.
-            let mut pcm = pcm;
-            let volume = device.volume_of(&p.cert.identity);
-            if volume != 1.0 {
-                pcm.iter_mut().for_each(|x| *x *= volume);
-            }
-            match &mut mix {
-                None => mix = Some(pcm),
-                Some(m) => m.iter_mut().zip(&pcm).for_each(|(a, b)| *a += *b),
+        for _ in 0..PLAY_PER_TICK {
+            if speaker.buffered() >= SPEAKER_TARGET || !play_one(session, device, speaker, &aec, &meter) {
+                break;
             }
         }
-        let Some(mut pcm) = mix else { continue };
-        // Several people talking at once can add up past full scale.
-        pcm.iter_mut().for_each(|x| *x = x.clamp(-1.0, 1.0));
-        // Who's talking still shows while you're deafened.
-        Levels::hold(&session.levels.speaker, level_db(rms(&pcm)));
-        // Deafened: keep decoding so the voices pick up cleanly, play silence.
-        if session.deaf.load(Ordering::Relaxed) {
-            pcm.fill(0.0);
-        }
-        {
-            let mut aec = lock(&aec);
-            for half in pcm.chunks(FRAME_10MS) {
-                aec.render(half);
-            }
-        }
-        lock(&meter).speaker.add(&pcm);
-        speaker.push(&pcm);
     }
+}
+
+/// Mixes the next 20 ms from everyone and plays it. False when nobody had
+/// anything yet.
+fn play_one(session: &Session, device: &dyn AudioDevice, speaker: &Speaker, aec: &Mutex<VoiceProcessor>, meter: &Mutex<Meter>) -> bool {
+    // Less than one packet left to play: fill in for anyone whose next
+    // packet hasn't come. Otherwise wait for it, so topping up never runs
+    // ahead of the network and turns packets on their way into late ones.
+    let starving = speaker.buffered() < FRAME_SAMPLES;
+    let mut mix: Option<Vec<f32>> = None;
+    for p in session.peers() {
+        let next = {
+            let mut jitter = lock(&p.jitter);
+            if !starving && jitter.depth() == 0 {
+                continue;
+            }
+            jitter.pop()
+        };
+        let pcm = match next {
+            Next::Packet(packet) => lock(&p.decoder).decode(Some(&packet)),
+            Next::Lost => lock(&p.decoder).decode(None),
+            Next::Wait => {
+                Levels::hold(&p.level, -90.0);
+                continue;
+            }
+        };
+        Levels::hold(&p.level, level_db(rms(&pcm)));
+        lock(&p.watch).speaker.add(&pcm);
+        // As loud as you set this person.
+        let mut pcm = pcm;
+        let volume = device.volume_of(&p.cert.identity);
+        if volume != 1.0 {
+            pcm.iter_mut().for_each(|x| *x *= volume);
+        }
+        match &mut mix {
+            None => mix = Some(pcm),
+            Some(m) => m.iter_mut().zip(&pcm).for_each(|(a, b)| *a += *b),
+        }
+    }
+    let Some(mut pcm) = mix else { return false };
+    // Several people talking at once can add up past full scale.
+    pcm.iter_mut().for_each(|x| *x = x.clamp(-1.0, 1.0));
+    // Who's talking still shows while you're deafened.
+    Levels::hold(&session.levels.speaker, level_db(rms(&pcm)));
+    // Deafened: keep decoding so the voices pick up cleanly, play silence.
+    if session.deaf.load(Ordering::Relaxed) {
+        pcm.fill(0.0);
+    }
+    {
+        let mut aec = lock(aec);
+        for half in pcm.chunks(FRAME_10MS) {
+            aec.render(half);
+        }
+    }
+    lock(meter).speaker.add(&pcm);
+    speaker.push(&pcm);
+    true
 }
 
 /// Keeps Call details, the path and who's in the call up to date, closes
