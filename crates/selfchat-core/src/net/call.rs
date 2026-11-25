@@ -23,13 +23,13 @@
 //! One call at a time: a device in a call answers a ring with "busy".
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::{Connection, ConnectionError};
 use iroh::{EndpointAddr, TransportAddr};
-use selfchat_proto::call::{self, Answer, Answered, AudioPacket, CallDevice, FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL};
+use selfchat_proto::call::{self, Answer, Answered, AudioPacket, CallDevice, StatusPacket, FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL};
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
 use selfchat_proto::identity::DeviceCert;
 use tokio::sync::Notify;
@@ -129,15 +129,6 @@ const PEOPLE_REFRESH: Duration = Duration::from_secs(20 * 60);
 /// The most addresses taken from a device in a group call's list of devices.
 const MAX_ADDRS: usize = 8;
 
-/// The kind byte of a datagram telling the other side your microphone and
-/// sound state. Datagrams of a kind a device doesn't know are ignored, so
-/// older apps just don't show it. (The audio is kind 1, in `selfchat_proto`.)
-const STATUS: u8 = 2;
-const STATUS_MUTED: u8 = 1;
-const STATUS_DEAF: u8 = 2;
-/// "I'm hanging up", sent before closing a group call's connections so people
-/// who hang up at the same moment each see they are the last.
-const STATUS_LEAVING: u8 = 4;
 /// How long a device hanging up a group call waits to hear who else is.
 const LEAVE_SETTLE: Duration = Duration::from_millis(300);
 
@@ -155,7 +146,9 @@ struct Peer {
     /// How loud they are, held a moment.
     level: AtomicU32,
     /// What they last told us about their microphone and sound.
-    status: AtomicU8,
+    /// Their microphone and sound, and whether they're hanging up
+    /// ([`StatusPacket`]).
+    status: Mutex<StatusPacket>,
     /// This connection was given up on for a lack of audio.
     lost: AtomicBool,
     watch: Mutex<PeerWatch>,
@@ -183,7 +176,7 @@ impl Peer {
             heard: Mutex::new(Instant::now()),
             arrivals: Mutex::new(JitterMeter::default()),
             level: AtomicU32::new(quiet()),
-            status: AtomicU8::new(0),
+            status: Mutex::new(StatusPacket::default()),
             lost: AtomicBool::new(false),
             watch: Mutex::new(PeerWatch {
                 last: (Instant::now(), 0, 0),
@@ -1282,14 +1275,16 @@ async fn run_call(net: Weak<Net>, session: Arc<Session>) {
     let others = if !hung_up {
         Vec::new()
     } else if session.group && !peers.is_empty() {
-        let bye = status_byte(false, false) | STATUS_LEAVING;
+        // "I'm hanging up", so people who hang up at the same moment each
+        // see whether they're the last.
+        let bye = StatusPacket { leaving: true, ..status_packet(false, false) }.encode();
         for _ in 0..3 {
             for p in &peers {
-                let _ = p.conn.send_datagram(vec![STATUS, bye].into());
+                let _ = p.conn.send_datagram(bye.to_vec().into());
             }
             tokio::time::sleep(LEAVE_SETTLE / 3).await;
         }
-        let staying: Vec<Arc<Peer>> = session.peers().into_iter().filter(|p| p.status.load(Ordering::Relaxed) & STATUS_LEAVING == 0).collect();
+        let staying: Vec<Arc<Peer>> = session.peers().into_iter().filter(|p| !lock(&p.status).leaving).collect();
         identities(&staying)
     } else {
         identities(&peers)
@@ -1313,9 +1308,9 @@ async fn run_peer(net: Weak<Net>, session: Arc<Session>, peer: Arc<Peer>) {
             lock(&peer.jitter).push(p.seq, p.opus.to_vec());
             lock(&peer.arrivals).observe(p.seq, now);
             *lock(&peer.heard) = now;
-        } else if datagram.len() == 2 && datagram[0] == STATUS {
+        } else if let Some(status) = StatusPacket::decode(&datagram) {
             // Their microphone and sound, for the badge on their picture.
-            if peer.status.swap(datagram[1], Ordering::Relaxed) != datagram[1] {
+            if std::mem::replace(&mut *lock(&peer.status), status) != status {
                 session.changed.notify_one();
             }
         }
@@ -1360,9 +1355,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// What the microphone and sound switches say, as the status datagram's byte.
-fn status_byte(mic_on: bool, deaf: bool) -> u8 {
-    (if mic_on { 0 } else { STATUS_MUTED }) | (if deaf { STATUS_DEAF } else { 0 })
+/// What the microphone and sound switches say, as a status datagram.
+fn status_packet(mic_on: bool, deaf: bool) -> StatusPacket {
+    StatusPacket { muted: !mic_on, sound_off: deaf, leaving: false }
 }
 
 /// Microphone to datagrams, every 20 ms: encoded once, sent on every
@@ -1381,7 +1376,7 @@ async fn send_audio(
     let mut pending: Vec<f32> = Vec::with_capacity(MIC_MAX);
     let mut last_frame = Instant::now();
     let mut seq: u32 = 0;
-    let mut told = (Instant::now() - Duration::from_secs(10), 0u8);
+    let mut told = (Instant::now() - Duration::from_secs(10), StatusPacket::default());
     loop {
         tick.tick().await;
         // The connection's quality changed: retune the voice.
@@ -1428,11 +1423,11 @@ async fn send_audio(
         }
         // Tell the others how your microphone and sound are, when they change
         // and now and then for anyone who just joined.
-        let status = status_byte(session.mic.load(Ordering::Relaxed), session.deaf.load(Ordering::Relaxed));
+        let status = status_packet(session.mic.load(Ordering::Relaxed), session.deaf.load(Ordering::Relaxed));
         if status != told.1 || told.0.elapsed() > Duration::from_secs(2) {
             told = (Instant::now(), status);
             for p in &peers {
-                let _ = p.conn.send_datagram(vec![STATUS, status].into());
+                let _ = p.conn.send_datagram(status.encode().to_vec().into());
             }
         }
     }
@@ -1529,8 +1524,8 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
         let mut people: Vec<CallPerson> = Vec::new();
         for p in &peers {
             if people.iter().all(|x| x.identity != p.cert.identity) {
-                let status = p.status.load(Ordering::Relaxed);
-                people.push(CallPerson { identity: p.cert.identity.clone(), muted: status & STATUS_MUTED != 0, deafened: status & STATUS_DEAF != 0 });
+                let status = *lock(&p.status);
+                people.push(CallPerson { identity: p.cert.identity.clone(), muted: status.muted, deafened: status.sound_off });
             }
         }
         let people_changed = n.slot(|s| match s.as_mut().filter(|s| s.info.id == id) {
@@ -1747,9 +1742,9 @@ mod tests {
     }
 
     #[test]
-    fn the_status_byte_says_what_is_off() {
-        assert_eq!(status_byte(true, false), 0);
-        assert_eq!(status_byte(false, false), STATUS_MUTED);
-        assert_eq!(status_byte(false, true), STATUS_MUTED | STATUS_DEAF);
+    fn the_status_says_what_is_off() {
+        assert_eq!(status_packet(true, false), StatusPacket::default());
+        assert_eq!(status_packet(false, false), StatusPacket { muted: true, ..Default::default() });
+        assert_eq!(status_packet(false, true), StatusPacket { muted: true, sound_off: true, leaving: false });
     }
 }
