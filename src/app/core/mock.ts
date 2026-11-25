@@ -21,6 +21,7 @@ import type {
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
+import { backupMocks, demoBackups } from "./mock-backups";
 import { personId, sampleChannelMessages, voiceChannelLabel } from "./mock-communities";
 
 const KEY = "selfchat-preview-v1";
@@ -396,6 +397,7 @@ function demo(scenario: string | null = null): Db {
   const dave = db.contacts[2]!.identityId;
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
   demoNodes = demoMailboxes(scenario, now);
+  demoBackups(scenario, now);
   if (scenario === "none") db.settings = { ...db.settings, builtinMailbox: false, hold: { ...db.settings.hold, on: false } };
   demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
 
@@ -881,8 +883,11 @@ export const mockApi: CoreApi = {
   downloadAttachment: async () => {},
   pickFiles: async () => [],
   stageFiles: async () => [],
-  backUpNow: async () => {},
-  lastMailboxBackup: async () => null,
+  ...backupMocks({
+    mailboxes: () => demoNodes,
+    emit: emitMock,
+    restore: (words) => mockApi.restoreAccount(words, "Alice", "#c8f542", null),
+  }),
   async restoreFromMailbox() {
     throw new CoreError("Restoring from a mailbox needs the desktop app.");
   },

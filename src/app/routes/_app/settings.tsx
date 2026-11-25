@@ -84,6 +84,8 @@ import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, us
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
 import { CallVolume, useCallAudio } from "../../components/call";
+import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
+import { scheduleSummary } from "../../lib/backup-storage";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -159,7 +161,7 @@ const groups: { label: string; pages: Page[] }[] = [
           { id: "friends", label: "Hold messages for friends" },
         ],
       },
-      { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore", body: () => <BackupsSection /> },
+      { id: "backups", label: "Backups", icon: Archive, keywords: "backup export save copy restore storage s3 bucket backblaze schedule sync keys", body: () => <BackupsSection /> },
       { id: "connection", label: "Connection check", icon: Activity, keywords: "network internet relay working problem", body: () => <ConnectionSection /> },
     ],
   },
@@ -942,7 +944,7 @@ function MailboxSection() {
   const connections = useMailboxesConnections(nodes ?? []);
   const mailbox = useSetMailbox();
   const gif = useGifStatus().data;
-  const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
+  const backups = useBackupStorages().data;
   const [adding, setAdding] = useState(false);
   if (!s || !nodes) return null;
 
@@ -950,6 +952,8 @@ function MailboxSection() {
   const hasMailbox = s.builtinMailbox || nodes.length > 0;
   const online = nodes.filter((n) => n.online).length;
   const servers = nodes.filter((n) => !isBuiltIn(n));
+  const lastBackup = Math.max(0, ...(backups ?? []).map((b) => b.lastBackupAt ?? 0));
+  const schedules = [...new Set((backups ?? []).map((b) => scheduleSummary(b.schedule)))];
   // GIF search is set up on a mailbox server: open the one that has it, or the first.
   const gifServer = servers.find((n) => n.online && n.features.includes("gifs")) ?? servers[0];
 
@@ -1040,13 +1044,13 @@ function MailboxSection() {
             icon={<Archive className="size-4" />}
             title="Backups"
             detail={
-              !hasMailbox
-                ? "You need a mailbox first. With one, a new device can get everything back with just your recovery words."
-                : last.data
-                  ? `Last backup ${new Date(last.data).toLocaleString()}.`
+              !backups?.length
+                ? "With a mailbox or other backup storage, a new device can get everything back with your recovery words."
+                : lastBackup
+                  ? `Last backup ${new Date(lastBackup).toLocaleString()}.`
                   : "Not backed up yet."
             }
-            value={hasMailbox ? (s.autoBackup ? "Every day" : "Off") : undefined}
+            value={schedules.length === 0 ? undefined : schedules.length === 1 ? schedules[0] : "On"}
             onClick={() => void navigate({ to: "/settings", hash: "backups", replace: true })}
           />
         </div>
@@ -1985,65 +1989,32 @@ function BlockedSection() {
 
 function BackupsSection() {
   const [note, setNote] = useState<string | null>(null);
-  const [s, set] = useSetting();
-  const nodes = useMailboxes().data ?? [];
-  const last = useQuery({ queryKey: ["last-backup"], queryFn: () => api.lastMailboxBackup(), refetchInterval: 5000 });
-  const [asked, setAsked] = useState(false);
   return (
     <Section
       id="backups"
       title="Backups"
       description="A copy of your chats and friends, locked with your recovery words."
     >
-      <div className={card}>
-        <Row
-          title="Back up to your mailbox every day"
-          detail={
-            nodes.length === 0
-              ? "You need a mailbox first (see Mailbox). With one, a new device can get everything back with just your recovery words."
-              : last.data
-                ? `Last backup ${new Date(last.data).toLocaleString()}.`
-                : "Not backed up yet."
-          }
-        >
-          {nodes.length > 0 && (
+      <BackupStorageList />
+      <div>
+        <h4 className={cn(labelClass, "mb-2 px-1")}>Backup file</h4>
+        <div className={card}>
+          <Row title="A copy you keep yourself" detail={note ?? "Save it wherever you like. Only your recovery words open it."}>
             <Button
               size="sm"
-              variant="ghost"
-              disabled={asked}
               onClick={async () => {
-                setAsked(true);
-                await api.backUpNow();
-                setTimeout(() => setAsked(false), 5000);
+                setNote(null);
+                try {
+                  if (await api.exportBackupAs()) setNote("Backup saved.");
+                } catch (e) {
+                  setNote(errorMessage(e));
+                }
               }}
             >
-              {asked ? "Backing up…" : "Back up now"}
+              <Download /> Save a backup file
             </Button>
-          )}
-          {s && (
-            <Switch
-              label="Back up to your mailbox every day"
-              checked={s.autoBackup}
-              disabled={nodes.length === 0}
-              onCheckedChange={(v) => set({ autoBackup: v })}
-            />
-          )}
-        </Row>
-      </div>
-      <div className="flex items-center gap-3">
-        <Button
-          onClick={async () => {
-            setNote(null);
-            try {
-              if (await api.exportBackupAs()) setNote("Backup saved.");
-            } catch (e) {
-              setNote(errorMessage(e));
-            }
-          }}
-        >
-          <Download /> Save a backup file
-        </Button>
-        {note && <span className="text-[13px] text-muted">{note}</span>}
+          </Row>
+        </div>
       </div>
     </Section>
   );

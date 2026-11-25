@@ -61,10 +61,25 @@ export const tauriApi: CoreApi = {
     await un(commands.downloadAttachment(id));
   },
   stageFiles: (paths) => un(commands.stageFiles(paths)),
-  backUpNow: async () => {
-    await un(commands.backUpNow());
+  backupStorages: () => un(commands.backupStorages()),
+  backUpNow: async (storage) => {
+    await un(commands.backUpNow(storage));
   },
-  lastMailboxBackup: () => un(commands.lastMailboxBackup()),
+  testBackupStorage: async (location, keys) => {
+    await un(commands.testBackupStorage(location, keys));
+  },
+  addBackupStorage: (location, keys, schedule, keep) => un(commands.addBackupStorage(location, keys, schedule, keep)),
+  setBackupSchedule: async (id, schedule, keep) => {
+    await un(commands.setBackupSchedule(id, schedule, keep));
+  },
+  setBackupKeys: async (id, keys) => {
+    await un(commands.setBackupKeys(id, keys));
+  },
+  removeBackupStorage: async (id) => {
+    await un(commands.removeBackupStorage(id));
+  },
+  findStorageBackups: (words, location, keys) => un(commands.findStorageBackups(words, location, keys)),
+  restoreFromStorage: (words, location, keys, backup) => un(commands.restoreFromStorage(words, location, keys, backup)),
   restoreFromMailbox: (words) => un(commands.restoreFromMailbox(words)),
   replaceRecoveryWords: () => un(commands.replaceRecoveryWords()),
   friendRecovery: () => un(commands.friendRecovery()),

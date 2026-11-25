@@ -4,8 +4,9 @@ use std::sync::Arc;
 use selfchat_core::net::{DeviceCodeListener, DeviceCodeState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
-    AppState, ChatSummary, CheckItem, Contact, Core, DeviceInfo, FriendLinks, Message, NetworkStatus, NewAccount,
-    EmbedInfo, GroupGrant, Mailbox, PinnedMessage, Profile, SendOptions, Settings, UserStatus,
+    AppState, BackupSchedule, BackupStorage, ChatSummary, CheckItem, Contact, Core, DeviceInfo, EmbedInfo, FoundBackup,
+    FriendLinks, GroupGrant, Mailbox, Message, NetworkStatus, NewAccount, PinnedMessage, Profile, S3Keys, S3Location,
+    SendOptions, Settings, UserStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -932,20 +933,91 @@ pub async fn share_mailbox_gifs(core: CoreState<'_>, id: String, on: bool) -> R<
     Ok(core.share_mailbox_gifs(&id, on)?)
 }
 
-// Backups on your mailbox ---------------------------------------------------------------
+// Backups: your mailboxes, and storage you add ------------------------------------------
 
+/// Your backup storage, and how each is doing.
 #[tauri::command]
 #[specta::specta]
-pub async fn back_up_now(core: CoreState<'_>) -> R<()> {
-    core.back_up_now();
+pub async fn backup_storages(core: CoreState<'_>) -> R<Vec<BackupStorage>> {
+    Ok(core.backup_storages()?)
+}
+
+/// "Back up now", for one storage or (null) all of them.
+#[tauri::command]
+#[specta::specta]
+pub async fn back_up_now(core: CoreState<'_>, storage: Option<String>) -> R<()> {
+    match storage {
+        Some(id) => core.back_up_to(&id)?,
+        None => core.back_up_now(),
+    }
     Ok(())
 }
 
-/// When your last backup reached your mailbox (ms since the epoch).
+/// "Test connection".
 #[tauri::command]
 #[specta::specta]
-pub async fn last_mailbox_backup(core: CoreState<'_>) -> R<Option<i64>> {
-    Ok(core.last_mailbox_backup()?)
+pub async fn test_backup_storage(core: CoreState<'_>, location: S3Location, keys: S3Keys) -> R<()> {
+    Ok(core.test_backup_storage(location, keys).await?)
+}
+
+/// Adds S3-compatible storage, once the connection works.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_backup_storage(
+    core: CoreState<'_>,
+    location: S3Location,
+    keys: S3Keys,
+    schedule: BackupSchedule,
+    keep: u32,
+) -> R<String> {
+    core.test_backup_storage(location.clone(), keys.clone()).await?;
+    Ok(core.add_backup_storage(location, keys, schedule, keep)?)
+}
+
+/// When to back up to a storage, and (for storage you added) how many backups to keep.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_backup_schedule(core: CoreState<'_>, id: String, schedule: BackupSchedule, keep: Option<u32>) -> R<()> {
+    Ok(core.set_backup_schedule(&id, schedule, keep)?)
+}
+
+/// Keys for a storage on this device, once they work.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_backup_keys(core: CoreState<'_>, id: String, keys: S3Keys) -> R<()> {
+    let location = core.backup_location(&id)?;
+    core.test_backup_storage(location, keys.clone()).await?;
+    Ok(core.set_backup_keys(&id, keys)?)
+}
+
+/// Takes storage off your devices; the backups in it stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_backup_storage(core: CoreState<'_>, id: String) -> R<()> {
+    Ok(core.remove_backup_storage(&id)?)
+}
+
+/// On a new device: the backups for these words in storage, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn find_storage_backups(words: String, location: S3Location, keys: S3Keys) -> R<Vec<FoundBackup>> {
+    Ok(selfchat_core::find_storage_backups(&words, location, keys).await?)
+}
+
+/// On a new device: restores from one of them, and sets the storage up here.
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_from_storage(
+    app: AppHandle,
+    words: String,
+    location: S3Location,
+    keys: S3Keys,
+    backup: String,
+) -> R<Profile> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let profile = core.restore_from_storage(&words, location, keys, &backup).await?;
+    ensure_network(&app).await;
+    Ok(profile)
 }
 
 /// Restores with only the recovery words, from the backup on your mailbox.

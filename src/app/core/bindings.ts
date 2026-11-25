@@ -1218,20 +1218,100 @@ async setFileCleanup(olderThanDays: number, minBytes: number) : Promise<Result<F
     else return { status: "error", error: e  as any };
 }
 },
-async backUpNow() : Promise<Result<null, CommandError>> {
+/**
+ * Your backup storage, and how each is doing.
+ */
+async backupStorages() : Promise<Result<BackupStorage[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("back_up_now") };
+    return { status: "ok", data: await TAURI_INVOKE("backup_storages") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * When your last backup reached your mailbox (ms since the epoch).
+ * "Back up now", for one storage or (null) all of them.
  */
-async lastMailboxBackup() : Promise<Result<number | null, CommandError>> {
+async backUpNow(storage: string | null) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("last_mailbox_backup") };
+    return { status: "ok", data: await TAURI_INVOKE("back_up_now", { storage }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * "Test connection".
+ */
+async testBackupStorage(location: S3Location, keys: S3Keys) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("test_backup_storage", { location, keys }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds S3-compatible storage, once the connection works.
+ */
+async addBackupStorage(location: S3Location, keys: S3Keys, schedule: BackupSchedule, keep: number) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_backup_storage", { location, keys, schedule, keep }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * When to back up to a storage, and (for storage you added) how many backups to keep.
+ */
+async setBackupSchedule(id: string, schedule: BackupSchedule, keep: number | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_backup_schedule", { id, schedule, keep }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Keys for a storage on this device, once they work.
+ */
+async setBackupKeys(id: string, keys: S3Keys) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_backup_keys", { id, keys }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Takes storage off your devices; the backups in it stay.
+ */
+async removeBackupStorage(id: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_backup_storage", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a new device: the backups for these words in storage, newest first.
+ */
+async findStorageBackups(words: string, location: S3Location, keys: S3Keys) : Promise<Result<FoundBackup[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("find_storage_backups", { words, location, keys }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a new device: restores from one of them, and sets the storage up here.
+ */
+async restoreFromStorage(words: string, location: S3Location, keys: S3Keys, backup: string) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_from_storage", { words, location, keys, backup }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1458,6 +1538,67 @@ progress: number;
  * A small preview: a blurred placeholder, or a video's first frame.
  */
 thumb: string | null }
+/**
+ * When to back up to one backup storage. Times of day are this computer's.
+ */
+export type BackupSchedule = 
+/**
+ * Every `hours` hours.
+ */
+{ every: "hours"; hours: number } | 
+/**
+ * Every day at `minute` (minutes after midnight).
+ */
+{ every: "day"; minute: number } | 
+/**
+ * Every week on `weekday` (0 Monday to 6 Sunday) at `minute`.
+ */
+{ every: "week"; weekday: number; minute: number } | 
+/**
+ * "Keep in sync": soon after something changes, at most once every
+ * `minutes`.
+ */
+{ every: "sync"; minutes: number } | 
+/**
+ * "Only when I ask": Back up now only.
+ */
+{ every: "manual" }
+/**
+ * A storage as Settings › Backups shows it.
+ */
+export type BackupStorage = { 
+/**
+ * For a mailbox, the mailbox's id.
+ */
+id: string; kind: BackupStorageKind; 
+/**
+ * Where S3-compatible storage is.
+ */
+s3: S3Location | null; schedule: BackupSchedule; 
+/**
+ * How many backups are kept. None for a mailbox, which decides itself.
+ */
+keep: number | null; lastBackupAt: number | null; 
+/**
+ * How much its backups take, and how many there are, once known.
+ */
+bytes: number | null; backups: number | null; 
+/**
+ * Why the last try didn't work.
+ */
+error: string | null; running: boolean; 
+/**
+ * Added on another device: this one needs its keys to back up there.
+ */
+needsKeys: boolean }
+/**
+ * The kinds of backup storage.
+ */
+export type BackupStorageKind = 
+/**
+ * One of your mailbox servers (or a built-in mailbox).
+ */
+"mailbox" | "s3"
 /**
  * A microphone or speaker the call can use.
  */
@@ -1880,6 +2021,10 @@ export type CoreEvent =
  */
 { kind: "network" } | 
 /**
+ * Backup storage, or how backing up to it is going, changed.
+ */
+{ kind: "backups" } | 
+/**
  * A new message from someone else, for a notification.
  */
 { kind: "incoming"; chatId: string; chatTitle: string; author: string; body: string; mentionsMe: boolean; muted: boolean; missedCall: boolean } | 
@@ -1973,6 +2118,18 @@ minBytes: number;
  * When it last ran (ms), and what it freed.
  */
 lastRun: number; lastFreed: number }
+/**
+ * A backup there.
+ */
+export type FoundBackup = { 
+/**
+ * What to ask for when restoring it.
+ */
+name: string; 
+/**
+ * When it was made (ms since the epoch).
+ */
+at: number; size: number }
 /**
  * Whose friend code it is: their name, to check, and their link, to add.
  */
@@ -2652,6 +2809,30 @@ export type RequestsFrom =
  */
 "nobody"
 /**
+ * The keys to a bucket. Kept in the OS key store only.
+ */
+export type S3Keys = { accessKey: string; secretKey: string }
+/**
+ * Where in S3-compatible storage backups go. Never holds keys.
+ */
+export type S3Location = { provider: S3Provider; 
+/**
+ * Like `https://s3.us-west-004.backblazeb2.com`.
+ */
+endpoint: string; 
+/**
+ * Empty for the provider's usual one.
+ */
+region: string; bucket: string; 
+/**
+ * A folder in the bucket, or empty for the top.
+ */
+folder: string }
+/**
+ * Who runs the storage, for the endpoint the app fills in.
+ */
+export type S3Provider = "backblazeB2" | "amazonS3" | "cloudflareR2" | "wasabi" | "custom"
+/**
  * Options for sending a message.
  */
 export type SendOptions = { replyTo: string | null; mentions: string[]; files: OutgoingFile[] }
@@ -2717,7 +2898,8 @@ ringOnDnd: boolean;
  */
 gifsSearch: GifSearch; 
 /**
- * Back up to your mailbox servers every day.
+ * Whether a mailbox you haven't chosen a backup schedule for is backed
+ * up to every day. Set before there was a schedule per backup storage.
  */
 autoBackup: boolean; 
 /**

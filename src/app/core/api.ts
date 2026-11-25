@@ -44,6 +44,11 @@ import type {
   RecoveryFriend,
   HelpCheck,
   HelpStatus,
+  BackupSchedule,
+  BackupStorage,
+  FoundBackup,
+  S3Keys,
+  S3Location,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -115,6 +120,13 @@ export type {
   RecoveryFriend,
   HelpCheck,
   HelpStatus,
+  BackupSchedule,
+  BackupStorage,
+  BackupStorageKind,
+  FoundBackup,
+  S3Keys,
+  S3Location,
+  S3Provider,
 } from "./bindings";
 
 export { CoreError, errorMessage } from "./errors";
@@ -161,10 +173,24 @@ export interface CoreApi {
   downloadAttachment(attachmentId: string): Promise<void>;
   /** Lets the user pick files to send. Paths; empty if cancelled. */
   pickFiles(): Promise<string[]>;
-  /** Backs up to your mailbox now. */
-  backUpNow(): Promise<void>;
-  /** When your last backup reached your mailbox. */
-  lastMailboxBackup(): Promise<number | null>;
+  /** Your backup storage: mailboxes, then storage you added, and how each is doing. */
+  backupStorages(): Promise<BackupStorage[]>;
+  /** "Back up now", for one storage or (null) all of them. */
+  backUpNow(storage: string | null): Promise<void>;
+  /** "Test connection": lists, writes, reads and deletes a small file there. */
+  testBackupStorage(location: S3Location, keys: S3Keys): Promise<void>;
+  /** Adds S3-compatible storage once the connection works; its keys stay on this device. */
+  addBackupStorage(location: S3Location, keys: S3Keys, schedule: BackupSchedule, keep: number): Promise<string>;
+  /** When to back up to a storage, and how many backups to keep (null for a mailbox). */
+  setBackupSchedule(id: string, schedule: BackupSchedule, keep: number | null): Promise<void>;
+  /** Keys for a storage on this device, once they work. */
+  setBackupKeys(id: string, keys: S3Keys): Promise<void>;
+  /** Takes storage off your devices; the backups in it stay. */
+  removeBackupStorage(id: string): Promise<void>;
+  /** On a new device: the backups for these words in storage, newest first. */
+  findStorageBackups(words: string, location: S3Location, keys: S3Keys): Promise<FoundBackup[]>;
+  /** On a new device: restores from one of them and sets the storage up here. */
+  restoreFromStorage(words: string, location: S3Location, keys: S3Keys, backup: string): Promise<Profile>;
   /** Restores with only the recovery words, from your mailbox. */
   restoreFromMailbox(words: string): Promise<Profile>;
   /** Makes new recovery words and moves your account to them. Returns the new words, to save. */
