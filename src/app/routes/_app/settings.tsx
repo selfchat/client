@@ -1544,34 +1544,62 @@ function Explainer({ icon, title, body }: { icon: ReactNode; title: string; body
 
 const dot: Record<CheckState, DotState> = { ok: "ok", warning: "warning", problem: "problem", notYet: "idle" };
 
+const CHECK_GROUPS = [
+  { id: "device", label: "This device" },
+  { id: "friends", label: "Reaching friends" },
+  { id: "mailboxes", label: "Mailboxes" },
+] as const;
+
 function ConnectionSection() {
   const check = useConnectionCheck();
   const navigate = useNavigate();
+  const items = check.data ?? [];
+  const worst = items.some((i) => i.state === "problem") ? "problem" : items.some((i) => i.state === "warning") ? "warning" : "ok";
+  const summary =
+    worst === "problem"
+      ? "Something needs a look. Each line says what's wrong and what to do."
+      : worst === "warning"
+        ? "Working, with a few things worth knowing."
+        : "Everything's working.";
   return (
-    <Section id="connection" title="Connection check" description="See what's working right now.">
-      <div className={card}>
-        {check.data?.map((item) => (
-          <Row
-            key={item.id}
-            title={
-              <span className="flex items-center gap-2.5">
-                <StatusDot state={dot[item.state]} /> {item.label}
-              </span>
-            }
-            detail={<span className="pl-[18px]">{item.detail}</span>}
-          >
-            {item.fix && (
-              <Button size="sm" onClick={() => void navigate({ to: "/settings", hash: "node", replace: true })}>
-                {item.fix}
-              </Button>
-            )}
-            {item.state === "notYet" && item.id !== "tailscale" && <span className="text-[12px] text-faint">Coming soon</span>}
-          </Row>
-        ))}
-      </div>
-      <Button className="mt-3" size="sm" variant="ghost" onClick={() => check.refetch()} disabled={check.isFetching}>
-        <RefreshCw className={cn(check.isFetching && "animate-spin")} /> Check again
-      </Button>
+    <Section id="connection" title="Connection check" description="What's working right now, and why when it isn't.">
+      {check.data && (
+        <div className="flex items-center gap-2.5 rounded-xl border border-line bg-surface px-4 py-3 text-[13.5px]">
+          <StatusDot state={dot[worst]} />
+          <span className="flex-1">{summary}</span>
+          <Button size="sm" variant="ghost" onClick={() => check.refetch()} disabled={check.isFetching}>
+            <RefreshCw className={cn(check.isFetching && "animate-spin")} /> Check again
+          </Button>
+        </div>
+      )}
+      {CHECK_GROUPS.map((g) => {
+        const rows = items.filter((i) => (i.group || "device") === g.id);
+        if (rows.length === 0) return null;
+        return (
+          <div key={g.id}>
+            <h4 className={cn(labelClass, "mb-2 px-1")}>{g.label}</h4>
+            <div className={card}>
+              {rows.map((item) => (
+                <Row
+                  key={item.id}
+                  title={
+                    <span className="flex items-center gap-2.5">
+                      <StatusDot state={dot[item.state]} /> {item.label}
+                    </span>
+                  }
+                  detail={<span className="block pl-[18px]">{item.detail}</span>}
+                >
+                  {item.fix && (
+                    <Button size="sm" onClick={() => void navigate({ to: "/settings", hash: item.fixPage ?? "node", replace: true })}>
+                      {item.fix}
+                    </Button>
+                  )}
+                </Row>
+              ))}
+            </div>
+          </div>
+        );
+      })}
     </Section>
   );
 }

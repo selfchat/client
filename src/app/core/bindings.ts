@@ -2144,7 +2144,16 @@ export type CheckItem = { id: string; label: string; state: CheckState; detail: 
 /**
  * Button text for a one-click fix, if there is one.
  */
-fix: string | null }
+fix: string | null; 
+/**
+ * The settings page the fix opens, such as `"node"` (Mailbox).
+ */
+fixPage?: string | null; 
+/**
+ * Which part of the check it's in: `"device"`, `"friends"` or
+ * `"mailboxes"`.
+ */
+group?: string }
 export type CheckState = "ok" | "warning" | "problem" | 
 /**
  * Not built yet in this version of the app.
@@ -2873,7 +2882,30 @@ tailscale?: boolean;
  * a VPN, another place), for the app lock. Empty until known. Not the
  * addresses themselves.
  */
-networkId?: string }
+networkId?: string; 
+/**
+ * UDP gets out of this network, so direct connections can work. `None`
+ * until the first network report.
+ */
+udp?: boolean | null; 
+/**
+ * The router gives each server a different outside address (a
+ * "symmetric" or carrier-grade NAT), so direct connections often fail
+ * and calls go through a relay. `None` until known.
+ */
+strictNat?: boolean | null; 
+/**
+ * Round trip to the home relay, in milliseconds.
+ */
+relayMs?: number | null; 
+/**
+ * The home relay is one your mailbox server runs.
+ */
+ownRelay?: boolean; 
+/**
+ * A captive portal (a hotel or café sign-in page) is in the way.
+ */
+captivePortal?: boolean }
 export type NewAccount = { profile: Profile; words: string[] }
 /**
  * How strongly background noise is taken out of your microphone.

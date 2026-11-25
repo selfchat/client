@@ -18,6 +18,7 @@ mod calls;
 mod cleanup;
 pub mod crypto;
 mod devices;
+mod connection_check;
 mod files;
 mod groups;
 mod invites;
@@ -1053,105 +1054,9 @@ impl Core {
     pub fn connection_check(&self) -> Result<Vec<CheckItem>> {
         let net = self.network_status();
         self.with(|s| {
-            let settings = s.store.settings()?;
-            let reach = if !net.started {
-                CheckItem {
-                    id: "reach".into(),
-                    label: "Friends can reach you".into(),
-                    state: CheckState::Problem,
-                    detail: "Networking hasn't started yet.".into(),
-                    fix: None,
-                }
-            } else if net.online {
-                CheckItem {
-                    id: "reach".into(),
-                    label: "Friends can reach you".into(),
-                    state: CheckState::Ok,
-                    detail: match &net.relay {
-                        Some(r) => format!("Connected. Friends reach you directly, or through {r} when they can't."),
-                        None => "Connected.".into(),
-                    },
-                    fix: None,
-                }
-            } else {
-                CheckItem {
-                    id: "reach".into(),
-                    label: "Friends can reach you".into(),
-                    state: CheckState::Problem,
-                    detail: "This device is offline. Messages wait in your outbox and send when you're back.".into(),
-                    fix: None,
-                }
-            };
-            let find = CheckItem {
-                id: "find".into(),
-                label: "Friends can find you".into(),
-                state: if net.published { CheckState::Ok } else { CheckState::Warning },
-                detail: if net.published {
-                    "Your address is published, so friends can find you from anywhere.".into()
-                } else {
-                    "Publishing your address. Friends on your Wi-Fi can already find you.".into()
-                },
-                fix: None,
-            };
-            Ok(vec![
-                CheckItem {
-                    id: "keys".into(),
-                    label: "Your account is on this device".into(),
-                    state: CheckState::Ok,
-                    detail: "Your keys are in this device's secure storage.".into(),
-                    fix: None,
-                },
-                reach,
-                find,
-                CheckItem {
-                    id: "tailscale".into(),
-                    label: "Tailscale".into(),
-                    state: if net.tailscale { CheckState::Ok } else { CheckState::NotYet },
-                    detail: if net.tailscale {
-                        "Found. Your devices on it connect directly, wherever they are.".into()
-                    } else {
-                        "Not in use. Optional: with Tailscale, your devices connect directly from anywhere.".into()
-                    },
-                    fix: None,
-                },
-                CheckItem {
-                    id: "calls".into(),
-                    label: "Calls work".into(),
-                    state: CheckState::NotYet,
-                    detail: "Calls arrive in a later update.".into(),
-                    fix: None,
-                },
-                if let Some(node) = s.store.nodes()?.into_iter().max_by_key(|n| n.last_seen) {
-                    let online = node.last_seen.is_some_and(|t| now_ms() - t < 2 * 60 * 1000);
-                    CheckItem {
-                        id: "node".into(),
-                        label: "Mailbox is online".into(),
-                        state: if online { CheckState::Ok } else { CheckState::Warning },
-                        detail: if online {
-                            "It holds your messages while you're away and collects them for you.".into()
-                        } else {
-                            "Your mailbox hasn't answered recently. Check it's switched on.".into()
-                        },
-                        fix: None,
-                    }
-                } else if settings.builtin_mailbox {
-                    CheckItem {
-                        id: "node".into(),
-                        label: "Mailbox is online".into(),
-                        state: CheckState::Warning,
-                        detail: "The built-in mailbox is starting.".into(),
-                        fix: None,
-                    }
-                } else {
-                    CheckItem {
-                        id: "node".into(),
-                        label: "Mailbox".into(),
-                        state: CheckState::Warning,
-                        detail: "Without one, messages wait until you and your friend are both online.".into(),
-                        fix: Some("Turn one on".into()),
-                    }
-                },
-            ])
+            let mailboxes = s.store.nodes()?;
+            let builtin = s.store.settings()?.builtin_mailbox;
+            Ok(crate::connection_check::check_items(&net, &mailboxes, builtin, now_ms()))
         })
     }
 
