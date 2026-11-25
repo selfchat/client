@@ -25,3 +25,8 @@ pub fn set_unread<R: Runtime>(_app: &AppHandle<R>, _count: u32) {}
 pub fn first_show<R: Runtime>(window: &WebviewWindow<R>) {
     let _ = window.show();
 }
+
+/// The file `show_after_update` writes before a desktop update restarts
+/// the app. iPad and iPhone update through the App Store, so nothing reads
+/// it there; it's here so the command is the same everywhere.
+pub const SHOW_AFTER_UPDATE: &str = "show-after-update";

@@ -22,6 +22,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { commands } from "./bindings";
 import { create } from "zustand";
 import { errorMessage } from "./errors";
+import { isMobileDevice } from "../lib/platform";
 
 const CHECK_EVERY_MS = 30 * 60 * 1000;
 /** An update counts as "at launch" if found this soon after the app opens. */
@@ -126,6 +127,8 @@ export function useAutoUpdates() {
   useEffect(() => {
     if (!isTauri()) return;
     void getVersion().then((version) => useUpdates.setState({ version }));
+    // iPad and phones don't update themselves.
+    if (isMobileDevice) return;
     void useUpdates.getState().check(false, true);
     const every = setInterval(() => void useUpdates.getState().check(), CHECK_EVERY_MS);
     return () => clearInterval(every);

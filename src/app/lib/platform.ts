@@ -4,6 +4,9 @@
  */
 const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
 
+/** An iPad, which says it's a Mac but has a touch screen. */
+export const isIpad =
+  /iPad/.test(ua) || (ua.includes("Macintosh") && typeof navigator !== "undefined" && navigator.maxTouchPoints > 1);
+
 /** iPad, iPhone or Android: no windows to minimise, maximise or close. */
-export const isMobileDevice =
-  /iPad|iPhone|Android/.test(ua) || (ua.includes("Macintosh") && typeof navigator !== "undefined" && navigator.maxTouchPoints > 1);
+export const isMobileDevice = isIpad || /iPhone|Android/.test(ua);

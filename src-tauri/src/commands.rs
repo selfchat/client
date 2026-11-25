@@ -1299,6 +1299,7 @@ pub async fn start_call(app: AppHandle, chat_id: String) -> R<selfchat_core::Cal
 #[tauri::command]
 #[specta::specta]
 pub async fn join_call(app: AppHandle, chat_id: String) -> R<selfchat_core::CallInfo> {
+    crate::audio::ensure_microphone().await.map_err(|message| CommandError { message })?;
     Ok(call_net(&app).await?.join_call(&chat_id).await?)
 }
 
@@ -1393,6 +1394,7 @@ pub async fn set_person_volume(app: AppHandle, identity: String, percent: u16) -
 #[tauri::command]
 #[specta::specta]
 pub async fn start_mic_test(app: AppHandle, hear: bool) -> R<()> {
+    crate::audio::ensure_microphone().await.map_err(|message| CommandError { message })?;
     Ok(call_net(&app).await?.start_mic_test(hear)?)
 }
 
