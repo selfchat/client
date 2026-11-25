@@ -1795,6 +1795,12 @@ impl Store {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
+    /// How many rows have changed since the database was opened: when it
+    /// hasn't moved, nothing has.
+    pub fn total_changes(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT total_changes()", [], |r| r.get(0))?)
+    }
+
     /// Runs `f` inside one transaction.
     pub fn transaction<T>(&self, f: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         self.conn.execute_batch("BEGIN")?;

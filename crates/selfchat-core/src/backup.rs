@@ -50,6 +50,12 @@ pub(crate) struct BackupData {
     /// People who replaced their recovery words: (old key, new key, when).
     #[serde(default)]
     pub retired_keys: Vec<(String, String, i64)>,
+    /// Backup storage you set up, without keys (see `backup_storage`).
+    #[serde(default)]
+    pub backup_storage: Vec<serde_json::Value>,
+    /// Backup storage you removed, and when, so it stays removed.
+    #[serde(default)]
+    pub removed_backup_storage: Vec<(String, i64)>,
 }
 
 /// One of your mailboxes, in a backup or a new device's link.
@@ -93,6 +99,8 @@ impl BackupData {
             friend_recovery: store.meta("friend_recovery")?,
             held_shares: store.held_shares()?,
             retired_keys: store.retired_keys()?,
+            backup_storage: crate::backup_storage::raw_records(store)?,
+            removed_backup_storage: crate::backup_storage::removed_records(store)?,
         })
     }
 
@@ -144,6 +152,12 @@ impl BackupData {
             }
             for (old, new, at) in &self.retired_keys {
                 s.retire_key(old, new, *at)?;
+            }
+            for (id, at) in &self.removed_backup_storage {
+                crate::backup_storage::merge_removed(s, id, *at)?;
+            }
+            for storage in &self.backup_storage {
+                crate::backup_storage::merge_record(s, storage)?;
             }
             Ok(())
         })

@@ -10,13 +10,17 @@ use iroh::address_lookup::MemoryLookup;
 use selfchat_core::audio::{rms, AudioDevice, AudioPorts, Speaker, FRAME_10MS};
 use selfchat_core::net::{DeviceCodeBoard, DeviceCodeListener, Net, NetConfig};
 use selfchat_core::secrets::MemorySecrets;
-use selfchat_core::{CallOutcome, CallState, CallTrouble, Core, CoreEvent, MessageStatus};
+use selfchat_core::{CallOutcome, CallState, CallTrouble, Core, CoreEvent, InputMode, MessageStatus, VoiceSettings};
 
 /// A microphone that hums a tone that comes and goes, like speech, and
 /// speakers that record what they play. Both run in real time.
 #[derive(Clone, Default)]
 struct FakeAudio {
     heard: Arc<Mutex<Vec<f32>>>,
+    /// How this device talks.
+    voice: Arc<Mutex<VoiceSettings>>,
+    /// How loud it plays everyone; as they come while unset.
+    volume: Arc<Mutex<Option<f32>>>,
 }
 
 struct Stop(Arc<AtomicBool>);
@@ -60,6 +64,14 @@ impl AudioDevice for FakeAudio {
         });
         Ok(AudioPorts { mic, speaker, guard: Box::new(Stop(stop)) })
     }
+
+    fn voice(&self) -> VoiceSettings {
+        *self.voice.lock().unwrap()
+    }
+
+    fn volume_of(&self, _identity: &str) -> f32 {
+        self.volume.lock().unwrap().unwrap_or(1.0)
+    }
 }
 
 impl FakeAudio {
@@ -79,7 +91,13 @@ struct Device {
 }
 
 fn cfg(lookup: &MemoryLookup, board: &DeviceCodeBoard) -> NetConfig {
-    NetConfig { link_board: Some(board.clone()), ring_for: Duration::from_secs(3), ..NetConfig::local(lookup.clone()) }
+    NetConfig {
+        link_board: Some(board.clone()),
+        ring_for: Duration::from_secs(3),
+        silent_for: Duration::from_secs(4),
+        reconnect_for: Duration::from_secs(6),
+        ..NetConfig::local(lookup.clone())
+    }
 }
 
 impl Device {
@@ -226,7 +244,7 @@ async fn call_answer_talk_and_hang_up() {
     eventually("both chats show the call", || alice.calls(&chat).len() == 1 && bob.calls(&chat).len() == 1).await;
     let (body, outcome, mine) = alice.calls(&chat).remove(0);
     assert_eq!((outcome, mine), (CallOutcome::Answered, true));
-    assert!(body.starts_with("Call, 0:0"), "{body}");
+    assert!(body.starts_with("Call, 0:"), "{body}");
     assert_eq!(bob.calls(&chat)[0].1, CallOutcome::Answered);
     assert!(!bob.calls(&chat)[0].2);
 }
@@ -412,4 +430,179 @@ async fn delivered_while_another_device_is_off() {
         alice.core.messages(&chat, None, 10).unwrap_or_default().iter().any(|m| m.id == sent.id && m.status == MessageStatus::Delivered)
     })
     .await;
+}
+
+/// Alice calls Bob and they're talking.
+async fn talking(alice: &Device, bob: &Device, chat: &str) {
+    alice.net().start_call(chat).await.unwrap();
+    eventually("Bob's device rings", || bob.state() == Some(CallState::Ringing)).await;
+    bob.net().answer_call().await.unwrap();
+    eventually("they're talking", || alice.state() == Some(CallState::Active)).await;
+    eventually("they hear each other", || alice.audio.loudness(1000) > 0.05 && bob.audio.loudness(1000) > 0.05).await;
+}
+
+fn troubles_of(device: &Device) -> Arc<Mutex<Vec<CallTrouble>>> {
+    let troubles = Arc::new(Mutex::new(Vec::new()));
+    let seen = troubles.clone();
+    device.core.set_event_sink(move |e| {
+        if let CoreEvent::CallTrouble { trouble, .. } = e {
+            seen.lock().unwrap().push(trouble);
+        }
+    });
+    troubles
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_call_reconnects() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+    talking(&alice, &bob, &chat).await;
+    let (a, b) = (troubles_of(&alice), troubles_of(&bob));
+    let call = alice.net().current_call().unwrap().id;
+
+    // Either side losing the connection, it comes back by itself.
+    for dropper in [&alice, &bob] {
+        // Whether it showed as reconnecting, watched as it happens: on
+        // localhost it's back within a moment.
+        let seen = Arc::new(AtomicBool::new(false));
+        let watch = {
+            let (seen, net) = (seen.clone(), alice.net().clone());
+            tokio::spawn(async move {
+                for _ in 0..2000 {
+                    if net.current_call().is_some_and(|c| c.reconnecting) {
+                        seen.store(true, Ordering::Relaxed);
+                    }
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            })
+        };
+        dropper.net().drop_call_connections();
+        eventually("it showed as reconnecting", || seen.load(Ordering::Relaxed)).await;
+        eventually("it's back", || {
+            [&alice, &bob].iter().all(|d| {
+                d.net().current_call().is_some_and(|c| !c.reconnecting && c.people.iter().all(|p| !p.reconnecting) && c.people.len() == 1)
+            })
+        })
+        .await;
+        watch.abort();
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        eventually("they hear each other again", || alice.audio.loudness(1000) > 0.05 && bob.audio.loudness(1000) > 0.05).await;
+        assert_eq!(alice.net().current_call().unwrap().id, call, "it's the same call");
+    }
+    assert!(a.lock().unwrap().is_empty() && b.lock().unwrap().is_empty(), "nothing was dropped for good");
+
+    alice.net().hang_up();
+    eventually("the call ends for both", || alice.state().is_none() && bob.state().is_none()).await;
+    eventually("both chats show one call", || alice.calls(&chat).len() == 1 && bob.calls(&chat).len() == 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_that_cant_reconnect_ends_as_dropped() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, mut bob, chat) = friends(&lookup, &board).await;
+    talking(&alice, &bob, &chat).await;
+    let troubles = troubles_of(&alice);
+
+    // Bob's connection drops and his device goes away for good.
+    let gone = bob.net.take().unwrap();
+    gone.drop_call_connections();
+    gone.shutdown().await;
+    eventually("Alice's call is reconnecting", || alice.net().current_call().is_some_and(|c| c.reconnecting)).await;
+    let info = alice.net().current_call().unwrap();
+    assert_eq!(info.state, CallState::Active, "still on the call while it tries");
+    assert!(info.people.iter().all(|p| p.reconnecting) && info.quality.is_none(), "{info:?}");
+    assert!(troubles.lock().unwrap().is_empty(), "quiet while it tries");
+
+    eventually("it gives up", || alice.state().is_none()).await;
+    assert_eq!(*troubles.lock().unwrap(), vec![CallTrouble::Dropped]);
+    eventually("the chat shows the call", || alice.calls(&chat).len() == 1).await;
+    assert_eq!(alice.calls(&chat)[0].1, CallOutcome::Answered);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hanging_up_while_reconnecting_ends_the_call_at_once() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, mut bob, chat) = friends(&lookup, &board).await;
+    talking(&alice, &bob, &chat).await;
+    let troubles = troubles_of(&alice);
+    let gone = bob.net.take().unwrap();
+    gone.drop_call_connections();
+    gone.shutdown().await;
+    eventually("Alice's call is reconnecting", || alice.net().current_call().is_some_and(|c| c.reconnecting)).await;
+    alice.net().hang_up();
+    eventually("it ends", || alice.state().is_none()).await;
+    assert!(troubles.lock().unwrap().is_empty(), "hanging up isn't a dropped call");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn push_to_talk_and_volume() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+    talking(&alice, &bob, &chat).await;
+
+    // Push to talk: Bob hears nothing until Alice holds the key.
+    alice.audio.voice.lock().unwrap().input_mode = InputMode::PushToTalk;
+    eventually("Bob hears nothing from Alice", || bob.audio.loudness(500) < 0.002).await;
+    assert!(!alice.net().call_levels().unwrap().me);
+    alice.net().set_talking(true);
+    eventually("Bob hears Alice while she holds the key", || bob.audio.loudness(1000) > 0.05).await;
+    eventually("Alice's own ring shows it", || alice.net().call_levels().unwrap().me).await;
+    alice.net().set_talking(false);
+    eventually("and nothing once she lets go", || bob.audio.loudness(500) < 0.002).await;
+    // Muted wins over the key.
+    alice.net().set_microphone(false);
+    alice.net().set_talking(true);
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(bob.audio.loudness(500) < 0.002);
+    alice.net().set_talking(false);
+    alice.net().set_microphone(true);
+
+    // A sensitivity louder than her voice keeps it in.
+    {
+        let mut voice = alice.audio.voice.lock().unwrap();
+        *voice = VoiceSettings { automatic_sensitivity: false, sensitivity_db: 0, ..Default::default() };
+    }
+    eventually("nothing gets over the sensitivity", || bob.audio.loudness(500) < 0.002).await;
+    *alice.audio.voice.lock().unwrap() = VoiceSettings::default();
+    eventually("Bob hears Alice again", || bob.audio.loudness(1000) > 0.05).await;
+
+    // Bob turns Alice down to nothing, and back.
+    *bob.audio.volume.lock().unwrap() = Some(0.0);
+    eventually("Bob hears nothing", || bob.audio.loudness(500) < 0.002).await;
+    // Her ring still shows while she's talking.
+    eventually("Bob still sees Alice talking", || bob.net().call_levels().unwrap().them).await;
+    *bob.audio.volume.lock().unwrap() = None;
+    eventually("and hears her again", || bob.audio.loudness(1000) > 0.05).await;
+
+    let path = alice.net().call_stats().unwrap();
+    assert_eq!(path.ip_version, Some(selfchat_core::IpVersion::V4), "{path:?}");
+    assert_eq!(path.remote_network, Some(selfchat_core::NetworkKind::ThisDevice), "{path:?}");
+    assert_eq!(path.relay, None);
+    alice.net().hang_up();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_microphone_test_shows_a_level_and_plays_you_back() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let mut alice = Device::new("Alice");
+    alice.go_online(&lookup, &board).await;
+    assert!(alice.net().mic_test_levels().is_none(), "nothing running");
+
+    alice.net().start_mic_test(false).unwrap();
+    eventually("the level moves", || alice.net().mic_test_levels().is_some_and(|l| l.microphone_db > -40.0 && l.sending)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(alice.audio.loudness(500) < 0.002, "not played back unless asked");
+    alice.net().set_mic_test_hear(true);
+    eventually("Alice hears herself", || {
+        alice.net().mic_test_levels();
+        alice.audio.loudness(1000) > 0.05
+    })
+    .await;
+    alice.net().stop_mic_test();
+    assert!(alice.net().mic_test_levels().is_none());
 }

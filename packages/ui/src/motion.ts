@@ -99,3 +99,39 @@ export const collapse = {
   animate: { height: "auto", opacity: 1, transition: ease },
   exit: { height: 0, opacity: 0, transition: leave },
 };
+
+/**
+ * A panel sliding over the window from one edge (the channels of a community
+ * or its members in a narrow window), with a `fade` backdrop behind it.
+ */
+export function drawer(from: "left" | "right") {
+  const x = from === "left" ? -32 : 32;
+  return {
+    initial: { opacity: 0, x },
+    animate: { opacity: 1, x: 0, transition: spring.smooth },
+    exit: { opacity: 0, x, transition: leave },
+  };
+}
+
+/**
+ * Something picked up to be dragged (a channel, a category): it grows a
+ * little, steps aside so you can see where it will land, and a shadow fades
+ * in; all of it settles back when it's dropped. Use as `variants` with
+ * `animate="held"` / `"rest"`.
+ */
+export const lift = {
+  item: {
+    rest: { scale: 1, x: 0, transition: spring.smooth },
+    held: { scale: 1.03, x: 18, transition: spring.snappy },
+  },
+  shadow: {
+    rest: { opacity: 0, transition: ease },
+    held: { opacity: 1, transition: ease },
+  },
+};
+
+/** The gap a dragged item will land in, fading in as it opens. */
+export const dropSlot = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: ease },
+};

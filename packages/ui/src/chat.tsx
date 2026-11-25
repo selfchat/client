@@ -37,7 +37,7 @@ export function CommunityTab({
   );
 }
 
-/** A room or DM in the left pane. Rooms get a type icon instead of #. */
+/** A channel or DM in the left pane. Channels get a type icon instead of #. */
 export function RoomRow({
   title,
   subtitle,
@@ -46,7 +46,10 @@ export function RoomRow({
   icon,
   active,
   unread = 0,
+  bold,
+  faint,
   trailing,
+  action,
   onClick,
   onContextMenu,
 }: {
@@ -57,12 +60,19 @@ export function RoomRow({
   leading?: ReactNode;
   icon?: ReactNode;
   active?: boolean;
+  /** A count badge: unread messages, or mentions in a community channel. */
   unread?: number;
+  /** Bold title without a count (a community channel with something new in it). */
+  bold?: boolean;
+  /** A quieter title (a muted channel). */
+  faint?: boolean;
   trailing?: ReactNode;
+  /** A button of its own beside the row (a row is itself a button, so it can't hold one), like Join. */
+  action?: ReactNode;
   onClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
-  return (
+  const row = (
     <button
       type="button"
       onClick={onClick}
@@ -71,6 +81,7 @@ export function RoomRow({
       className={cn(
         "group flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors",
         active ? "bg-surface-2" : "hover:bg-hover",
+        action && "pr-[4.5rem]",
       )}
     >
       {leading ? (
@@ -84,7 +95,8 @@ export function RoomRow({
         <span
           className={cn(
             "block truncate text-[14px]",
-            active || unread > 0 ? "font-medium text-fg" : "text-muted group-hover:text-fg",
+            active || unread > 0 || bold ? "font-medium text-fg" : faint ? "text-faint group-hover:text-muted" : "text-muted group-hover:text-fg",
+            faint && !active && "opacity-80",
           )}
         >
           {title}
@@ -98,6 +110,13 @@ export function RoomRow({
         </span>
       )}
     </button>
+  );
+  if (!action) return row;
+  return (
+    <div className="relative">
+      {row}
+      <div className="absolute top-1/2 right-2 -translate-y-1/2">{action}</div>
+    </div>
   );
 }
 

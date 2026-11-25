@@ -1406,6 +1406,7 @@ impl Core {
                 }
             }
             m @ AppMessage::Call { .. } => self.handle_call_record(s, chat_id, sender, m, events)?,
+            m @ AppMessage::GroupCall { .. } => self.handle_group_call(s, chat_id, sender, m, events)?,
             AppMessage::KeyChange { change } => {
                 // From the old key itself, and signed by both.
                 if Self::current_id(s, &change.old) == sender.identity && self.apply_key_change(s, &change)? {

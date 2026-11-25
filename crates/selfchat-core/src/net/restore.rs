@@ -1,5 +1,5 @@
-//! Backups on your mailbox servers: putting them there, and getting them
-//! back on a new device with only your recovery words.
+//! Getting your backup back from a mailbox server on a new device, with
+//! only your recovery words.
 
 use std::time::Duration;
 
@@ -14,69 +14,12 @@ use selfchat_proto::identity::{DeviceKey, IdentityId, RecoveryWords};
 use selfchat_proto::node::{self, NodeRequest, NodeResponse};
 use selfchat_proto::record::{IdentityRecord, RECORD_NAME};
 
-use super::{endpoint_id, net_err, read_frame, Net, NetConfig};
+use super::{endpoint_id, net_err, read_frame, NetConfig};
 use crate::{now_ms, Error, Result};
 
-/// How often to back up to your nodes, when automatic backups are on.
-const BACKUP_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 const NODE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The biggest backup a restore downloads; a mailbox saying more is refused.
 const MAX_BACKUP_BYTES: u64 = 1024 * 1024 * 1024;
-
-impl Net {
-    /// Backs up to your mailbox servers once a day, and when asked.
-    pub(super) async fn backup_loop(net: std::sync::Weak<Net>) {
-        loop {
-            let Some(n) = net.upgrade() else { return };
-            let asked = n.core.take_backup_request();
-            let auto = n.core.state().map(|s| s.settings.auto_backup).unwrap_or(false);
-            let due = n.core.last_mailbox_backup().ok().flatten().is_none_or(|t| now_ms() - t > BACKUP_EVERY_MS);
-            let nodes = n.core.mailboxes().unwrap_or_default();
-            let mut failed = false;
-            if !nodes.is_empty() && (asked || (auto && due)) {
-                match n.put_backup(&nodes.iter().map(|x| x.id.clone()).collect::<Vec<_>>()).await {
-                    Ok(true) => n.core.set_last_mailbox_backup(now_ms()),
-                    Ok(false) => {
-                        tracing::info!("no mailbox server took the backup; trying again later");
-                        failed = true;
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "couldn't make a backup");
-                        failed = true;
-                    }
-                }
-            }
-            drop(n);
-            // Checking is cheap; a failed backup waits a minute before trying again.
-            tokio::time::sleep(Duration::from_secs(if failed { 60 } else { 3 })).await;
-        }
-    }
-
-    /// Sends a fresh backup to each node. True if at least one has it.
-    async fn put_backup(&self, nodes: &[String]) -> Result<bool> {
-        let core = self.core.clone();
-        let bytes = tokio::task::spawn_blocking(move || core.mailbox_backup()).await.map_err(net_err)??;
-        let cert = self.core.net_identity()?.cert;
-        let total = bytes.len() as u64;
-        let mut any = false;
-        'nodes: for node in nodes {
-            let mut offset = 0usize;
-            while offset < bytes.len() || offset == 0 {
-                let end = (offset + node::PART_BYTES).min(bytes.len());
-                let req = NodeRequest::PutBackup { cert: cert.clone(), offset: offset as u64, data: dm::encode_bytes(&bytes[offset..end]), total };
-                match self.node_call(node, &req).await {
-                    Ok(NodeResponse::Ok) => offset = end,
-                    _ => continue 'nodes,
-                }
-                if end == bytes.len() {
-                    break;
-                }
-            }
-            any = true;
-        }
-        Ok(any)
-    }
-}
 
 /// Finds your backup on your mailbox servers with just your recovery words:
 /// looks up the nodes in your identity record on the DHT (or uses

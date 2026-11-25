@@ -3,16 +3,16 @@
  * the ringtone and notification for a call ringing this device, and the
  * call records in a chat.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, WifiOff } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import { Avatar, Button, Dialog, Spinner, arrive, cn, collapse, fade, pop, popDown, popUp } from "@selfchat/ui";
+import { Avatar, Button, GroupAvatar, Kbd, Spinner, arrive, cn, collapse, fade, pop, popDown, popUp } from "@selfchat/ui";
 import {
   api,
   errorMessage,
@@ -20,15 +20,26 @@ import {
   type CallDeviceKind,
   type CallDevices,
   type CallInfo,
+  type CallPerson,
   type CallQuality,
+  type ChatSummary,
+  type InputMode,
   type Message,
 } from "../core/api";
-import { useAppState, useCall, useContacts } from "../core/queries";
-import { useCallHistory, useCallSampling, useLatestCallStats } from "../lib/call-history";
-import { LineChart } from "./line-chart";
+import { useAppState, useCall, useChats, useContacts, useProfile } from "../core/queries";
+import { useCallSampling } from "../lib/call-history";
 import { canNotify, isDnd } from "../core/presence";
-import { detailGroups, QUALITY_TEXT } from "../lib/call-details";
-import { callEndSound, type CallTrouble } from "../lib/sound-rules";
+import { QUALITY_TEXT } from "../lib/call-details";
+import { peopleInCall, whoText } from "../lib/group-call";
+import { callSounds, type CallTrouble } from "../lib/sound-rules";
+import { NOTICE_AFTER_MS, NOTICE_GONE_AFTER_MS, qualityNotice } from "../lib/call-quality";
+import { looksProcessed, micInUse } from "../lib/mic-hint";
+import { findChannel } from "../core/communities";
+import { useCallKeys, useShortcutLabel, useVoiceSettings } from "../core/voice";
+import { CallVolume, LevelMeter, SignalBars } from "./audio-controls";
+import { CallDetailsDialog } from "./call-details-dialog";
+import { PersonVolume, type VolumeTarget } from "./person-volume";
+import { processingOff, processingOn } from "./voice-settings";
 import { playLoop, playSound, startRinging, type LoopHandle } from "../core/sounds";
 
 /** A short note about a call that ended before it showed, like "Bob can't take a call right now." */
@@ -39,11 +50,21 @@ const useNotice = create<{ text: string | null; set: (text: string | null) => vo
 
 const NOTICE_FOR_MS = 6000;
 
-/** Calls the friend in a direct chat. Problems show in the call bar. */
+/** Calls the friend in a direct chat, or everyone in a group. Problems show in the call bar. */
 export async function startCall(chatId: string) {
   useNotice.getState().set(null);
   try {
     await api.startCall(chatId);
+  } catch (e) {
+    useNotice.getState().set(errorMessage(e));
+  }
+}
+
+/** Joins the call going on in a group. Problems (it's over, or full) show in the call bar. */
+export async function joinCall(chatId: string) {
+  useNotice.getState().set(null);
+  try {
+    await api.joinCall(chatId);
   } catch (e) {
     useNotice.getState().set(errorMessage(e));
   }
@@ -71,8 +92,10 @@ export function CallBar() {
   const call = useCall().data ?? null;
   const notice = useNotice((s) => s.text);
   const clear = useNotice((s) => s.set);
-  useIncomingRing(call);
+  const find = useCallPeople(call?.chatId);
+  useIncomingRing(call, call && !call.outgoing && call.group ? find(call.friendId)?.name : undefined);
   useCallSounds(call);
+  useCallKeys(call);
   useCallSampling(call?.state === "active" ? call.id : null);
 
   useEffect(() => {
@@ -103,7 +126,7 @@ export function CallBar() {
 }
 
 /** Who's talking, and your microphone's level, a few times a second while the call is live. */
-function useCallLevels(live: boolean) {
+export function useCallLevels(live: boolean) {
   return useQuery({ queryKey: ["call-levels"], queryFn: () => api.callLevels(), enabled: live, refetchInterval: live ? 150 : false }).data;
 }
 
@@ -123,7 +146,8 @@ const useCallOpen = create<{ open: boolean; toggle: () => void; close: () => voi
  */
 function CallPanel({ call }: { call: CallInfo }) {
   const navigate = useNavigate();
-  const friend = useContacts().data?.find((c) => c.identityId === call.friendId);
+  const find = useCallPeople(call.chatId);
+  const chat = useChats().data?.find((c) => c.id === call.chatId);
   const me = useAppState().data?.profile;
   const ringingMe = !call.outgoing && call.state === "ringing";
   const live = call.state === "active";
@@ -133,8 +157,31 @@ function CallPanel({ call }: { call: CallInfo }) {
   const close = useCallOpen((s) => s.close);
   // A new call starts with the strip closed.
   useEffect(() => close, [call.id, close]);
-  const friendColor = friend?.color ?? "#6c7168";
-  const friendSrc = friend?.avatar ?? null;
+  // Everyone else on the call. In a group: the people in it so far; while it
+  // rings you, whoever called.
+  const friend: CallPerson[] = call.friendId ? [{ identity: call.friendId, muted: false, deafened: false, quality: null, reconnecting: false }] : [];
+  const others = call.group ? (call.people.length > 0 || call.outgoing ? call.people : friend) : call.people.length > 0 ? call.people : friend;
+  const tiles: Tile[] = others.map((p) => {
+    const person = find(p.identity);
+    return {
+      identity: p.identity,
+      name: person?.name ?? (call.group ? "Someone" : call.friendName),
+      color: person?.color ?? "#6c7168",
+      src: person?.avatar ?? null,
+      speaking: call.group ? !!levels?.talking.includes(p.identity) : !!levels?.them,
+      muted: p.muted,
+      soundOff: p.deafened,
+      quality: p.quality,
+      reconnecting: p.reconnecting || call.reconnecting,
+    };
+  });
+  const [volume, setVolume] = useState<VolumeTarget | null>(null);
+  const closeVolume = useCallback(() => setVolume(null), []);
+  useEffect(() => {
+    if (!open) setVolume(null);
+  }, [open, call.id]);
+  const notice = useQualityNotice(call, (id) => find(id)?.name ?? "Someone");
+  const callerName = !call.outgoing ? find(call.friendId)?.name : undefined;
   return (
     <div className="mx-2 mb-2 rounded-xl border border-volt/30 bg-volt-soft">
       <div className="flex items-center gap-3 px-4 py-2">
@@ -149,15 +196,22 @@ function CallPanel({ call }: { call: CallInfo }) {
         >
           <AnimatePresence initial={false}>
             {!open && (
-              <motion.span key="small" {...fade} className="flex -space-x-1.5">
-                {me && <SpeakingAvatar name={me.name} color={me.color} src={me.avatar ?? null} speaking={!!levels?.me} label="You" />}
-                <SpeakingAvatar name={call.friendName} color={friendColor} src={friendSrc} speaking={!!levels?.them} label={call.friendName} />
+              <motion.span key="small" {...fade} className="flex items-center -space-x-1.5">
+                {me && <SpeakingAvatar name={me.name} color={me.color} src={me.avatar ?? null} speaking={!!levels?.me} label="You" muted={!call.microphone} soundOff={call.deafened} />}
+                {call.group && tiles.length === 0 && chat ? (
+                  <GroupAvatar people={chat.members} size="sm" className="ml-1.5" />
+                ) : (
+                  tiles.slice(0, 4).map((t) => (
+                    <SpeakingAvatar key={t.identity} name={t.name} color={t.color} src={t.src} speaking={t.speaking} label={t.name} muted={t.muted} soundOff={t.soundOff} />
+                  ))
+                )}
+                {tiles.length > 4 && <span className="relative z-10 flex h-7 items-center rounded-[11px] bg-surface-2 px-1.5 text-[11px] text-muted ring-2 ring-[color-mix(in_oklab,var(--color-volt-soft),var(--color-pane))]">+{tiles.length - 4}</span>}
               </motion.span>
             )}
           </AnimatePresence>
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-medium">{call.friendName}</p>
-            <CallLine call={call} />
+            <CallLine call={call} callerName={callerName} />
           </div>
           {!ringingMe && <ChevronDown aria-hidden className={cn("size-4 shrink-0 text-muted transition-transform", open && "rotate-180")} />}
         </button>
@@ -183,10 +237,21 @@ function CallPanel({ call }: { call: CallInfo }) {
         )}
       </div>
       <AnimatePresence initial={false}>
+        {notice && (
+          <motion.div key="quality" {...collapse} className="overflow-hidden">
+            <p role="status" className="flex items-center gap-2 border-t border-warning/25 px-4 py-1.5 text-[12.5px]">
+              <WifiOff aria-hidden className="size-3.5 shrink-0 text-warning" />
+              {notice}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <PersonVolume at={volume} onClose={closeVolume} />
+      <AnimatePresence initial={false}>
         {open && (
           <motion.div key="big" {...collapse} className="overflow-hidden">
             <div className="flex flex-col items-center gap-5 px-4 pt-3 pb-5">
-              <div className="flex items-start justify-center gap-3">
+              <div className="flex flex-wrap items-start justify-center gap-3">
                 {me && (
                   <CallPerson
                     name={me.name}
@@ -198,9 +263,25 @@ function CallPanel({ call }: { call: CallInfo }) {
                     soundOff={call.deafened}
                   />
                 )}
-                <CallPerson name={call.friendName} color={friendColor} src={friendSrc} speaking={!!levels?.them} label={call.friendName} />
+                {tiles.map((t) => (
+                  <CallPerson
+                    key={t.identity}
+                    name={t.name}
+                    color={t.color}
+                    src={t.src}
+                    speaking={t.speaking}
+                    label={t.name}
+                    muted={t.muted}
+                    soundOff={t.soundOff}
+                    reconnecting={t.reconnecting}
+                    // In a group call: how each connection is, and their volume.
+                    quality={call.group && call.state === "active" ? t.quality : undefined}
+                    onVolume={call.group ? (x, y) => setVolume({ identity: t.identity, name: t.name, x, y }) : undefined}
+                  />
+                ))}
               </div>
               <CallControls call={call} big />
+              <TalkHint />
             </div>
           </motion.div>
         )}
@@ -209,8 +290,145 @@ function CallPanel({ call }: { call: CallInfo }) {
   );
 }
 
+/** One other person in the call, as the big view and the strip show them. */
+interface Tile {
+  identity: string;
+  name: string;
+  color: string;
+  src: string | null;
+  speaking: boolean;
+  muted: boolean;
+  soundOff: boolean;
+  quality: CallPerson["quality"];
+  reconnecting: boolean;
+}
+
+/** The unstable connection notice, once it has lasted; it stays a moment after things recover. */
+function useQualityNotice(call: CallInfo, name: (identity: string) => string): string | null {
+  const now = qualityNotice(call, name);
+  const [shown, setShown] = useState<string | null>(null);
+  const showing = useRef(false);
+  showing.current = shown != null;
+  useEffect(() => {
+    // Changing whose side it is doesn't wait.
+    const wait = now == null ? NOTICE_GONE_AFTER_MS : showing.current ? 0 : NOTICE_AFTER_MS;
+    const t = setTimeout(() => setShown(now), wait);
+    return () => clearTimeout(t);
+  }, [now]);
+  // Reconnecting says it better, and a new call starts clean.
+  useEffect(() => setShown(null), [call.id, call.reconnecting]);
+  return call.state === "active" && !call.reconnecting ? shown : null;
+}
+
+/** Finds a person in a call by identity: among the chat's people first, then your friends. */
+function useCallPeople(chatId: string | undefined) {
+  const chat = useChats().data?.find((c) => c.id === chatId);
+  const contacts = useContacts().data;
+  return useCallback(
+    (identity: string) => chat?.members.find((m) => m.identityId === identity) ?? contacts?.find((c) => c.identityId === identity),
+    [chat, contacts],
+  );
+}
+
 /** One person in the big call view: a large picture with the talking ring, and their name. */
 function CallPerson({
+  name,
+  color,
+  src,
+  speaking,
+  label,
+  muted = false,
+  soundOff = false,
+  reconnecting = false,
+  quality,
+  onVolume,
+}: {
+  name: string;
+  color: string;
+  src: string | null;
+  speaking: boolean;
+  label: string;
+  muted?: boolean;
+  soundOff?: boolean;
+  reconnecting?: boolean;
+  /** Their connection, shown as bars, in a group call. */
+  quality?: CallQuality | null;
+  /** Opens their volume, by a click or a right-click. */
+  onVolume?: (x: number, y: number) => void;
+}) {
+  const picture = (
+    <span className="relative inline-flex">
+      <motion.span initial={false} animate={{ opacity: reconnecting ? 0.45 : 1 }} className="inline-flex">
+        <Avatar name={name} color={color} src={src} size="xl" />
+      </motion.span>
+      <AnimatePresence>
+        {speaking && !reconnecting && (
+          <motion.span key="talking" {...fade} aria-hidden className="pointer-events-none absolute -inset-[4px] rounded-[30px] ring-[3px] ring-success" />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {(muted || soundOff) && (
+          <motion.span
+            key="muted"
+            {...pop}
+            aria-hidden
+            className="absolute -right-0.5 -bottom-0.5 flex size-7 items-center justify-center rounded-full bg-danger text-white ring-[3px] ring-[color-mix(in_oklab,var(--color-volt-soft),var(--color-pane))]"
+          >
+            {soundOff ? <HeadphoneOff className="size-3.5" /> : <MicOff className="size-3.5" />}
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </span>
+  );
+  return (
+    <div
+      className="flex w-24 flex-col items-center gap-2"
+      onContextMenu={
+        onVolume &&
+        ((e) => {
+          e.preventDefault();
+          // The keyboard's menu key has no pointer: open under the picture.
+          const r = e.currentTarget.getBoundingClientRect();
+          onVolume(e.clientX || r.left, e.clientY || r.bottom);
+        })
+      }
+    >
+      {onVolume ? (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={`${name}'s volume`}
+          data-tooltip="Volume"
+          className="rounded-[30px]"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            onVolume(r.left, r.bottom + 6);
+          }}
+        >
+          {picture}
+        </button>
+      ) : (
+        picture
+      )}
+      <p className="w-full truncate text-center text-[13px] font-medium">{name}</p>
+      {reconnecting ? (
+        <p className="-mt-1.5 text-[11.5px] text-warning">Reconnecting…</p>
+      ) : (
+        quality !== undefined && (
+          <span className="-mt-1 flex" role="img" aria-label={quality ? `Connection: ${QUALITY_TEXT[quality]}` : "Checking the connection"} data-tooltip={quality ? QUALITY_TEXT[quality] : "Checking the connection"}>
+            <SignalBars quality={quality} />
+          </span>
+        )
+      )}
+      <span className="sr-only">
+        {speaking ? `${label} is talking.` : ""} {soundOff ? `${label} turned off sound.` : muted ? `${label} muted the microphone.` : ""}
+      </span>
+    </div>
+  );
+}
+
+/** A picture with a green ring while its person talks, and a badge when their microphone or sound is off. */
+function SpeakingAvatar({
   name,
   color,
   src,
@@ -228,38 +446,6 @@ function CallPerson({
   soundOff?: boolean;
 }) {
   return (
-    <div className="flex w-24 flex-col items-center gap-2">
-      <span className="relative inline-flex">
-        <Avatar name={name} color={color} src={src} size="xl" />
-        <AnimatePresence>
-          {speaking && (
-            <motion.span key="talking" {...fade} aria-hidden className="pointer-events-none absolute -inset-[4px] rounded-[30px] ring-[3px] ring-success" />
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
-          {(muted || soundOff) && (
-            <motion.span
-              key="muted"
-              {...pop}
-              aria-hidden
-              className="absolute -right-0.5 -bottom-0.5 flex size-7 items-center justify-center rounded-full bg-danger text-white ring-[3px] ring-[color-mix(in_oklab,var(--color-volt-soft),var(--color-pane))]"
-            >
-              {soundOff ? <HeadphoneOff className="size-3.5" /> : <MicOff className="size-3.5" />}
-            </motion.span>
-          )}
-        </AnimatePresence>
-      </span>
-      <p className="w-full truncate text-center text-[13px] font-medium">{name}</p>
-      <span className="sr-only">
-        {speaking ? `${label} is talking.` : ""} {soundOff ? `${label} turned off sound.` : muted ? `${label} muted the microphone.` : ""}
-      </span>
-    </div>
-  );
-}
-
-/** A picture with a green ring while its person talks. */
-function SpeakingAvatar({ name, color, src, speaking, label }: { name: string; color: string; src: string | null; speaking: boolean; label: string }) {
-  return (
     <span className="relative inline-flex rounded-[11px] ring-2 ring-[color-mix(in_oklab,var(--color-volt-soft),var(--color-pane))]">
       <Avatar name={name} color={color} src={src} size="sm" />
       <AnimatePresence>
@@ -272,20 +458,17 @@ function SpeakingAvatar({ name, color, src, speaking, label }: { name: string; c
           />
         )}
       </AnimatePresence>
-      <span className="sr-only">{speaking ? `${label} is talking` : ""}</span>
-    </span>
-  );
-}
-
-/** The connection as bars: four for Excellent down to one for Poor. */
-export function SignalBars({ quality, className }: { quality: CallQuality | null; className?: string }) {
-  const lit = quality ? { excellent: 4, good: 3, fair: 2, poor: 1 }[quality] : 0;
-  const tone = quality === "poor" ? "bg-danger" : quality === "fair" ? "bg-warning" : "bg-success";
-  return (
-    <span aria-hidden className={cn("flex h-3.5 items-end gap-[2px]", className)}>
-      {[0.3, 0.55, 0.8, 1].map((h, i) => (
-        <span key={i} className={cn("w-[3px] rounded-full", i < lit ? tone : "bg-line-strong")} style={{ height: `${h * 100}%` }} />
-      ))}
+      <AnimatePresence>
+        {(muted || soundOff) && (
+          <motion.span key="off" {...pop} aria-hidden className="absolute -right-1 -bottom-1 z-10 flex size-3.5 items-center justify-center rounded-full bg-danger text-white">
+            {soundOff ? <HeadphoneOff className="size-2.5" /> : <MicOff className="size-2.5" />}
+          </motion.span>
+        )}
+      </AnimatePresence>
+      <span className="sr-only">
+        {speaking ? `${label} is talking. ` : ""}
+        {soundOff ? `${label} turned off sound.` : muted ? `${label} muted the microphone.` : ""}
+      </span>
     </span>
   );
 }
@@ -298,6 +481,9 @@ export function SignalBars({ quality, className }: { quality: CallQuality | null
 function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) {
   const size = big ? "icon" : "icon-sm";
   const off = "bg-danger/15 text-danger hover:bg-danger/25";
+  const microphoneKey = useShortcutLabel("microphone");
+  const soundKey = useShortcutLabel("sound");
+  const tip = (text: string, key: string | null) => (key ? `${text} (${key})` : text);
   return (
     <div className={cn("flex shrink-0 items-center", big ? "gap-2" : "gap-0.5")}>
       <span className="flex">
@@ -306,7 +492,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
           size={size}
           aria-pressed={!call.microphone}
           aria-label={call.microphone ? "Mute microphone" : "Unmute microphone"}
-          data-tooltip={call.microphone ? "Mute microphone" : "Unmute microphone"}
+          data-tooltip={tip(call.microphone ? "Mute microphone" : "Unmute microphone", microphoneKey)}
           className={cn("rounded-r-none", !call.microphone && off)}
           onClick={() => void attempt(() => api.setMicrophone(!call.microphone))}
         >
@@ -316,7 +502,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
             </motion.span>
           </AnimatePresence>
         </Button>
-        <AudioMenu kind="microphone" above={!big} big={big} />
+        <AudioMenu call={call} kind="microphone" above={!big} big={big} />
       </span>
       <span className="flex">
         <Button
@@ -324,7 +510,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
           size={size}
           aria-pressed={call.deafened}
           aria-label={call.deafened ? "Turn on sound" : "Turn off sound"}
-          data-tooltip={call.deafened ? "Turn on sound" : "Turn off sound"}
+          data-tooltip={tip(call.deafened ? "Turn on sound" : "Turn off sound", soundKey)}
           className={cn("rounded-r-none", call.deafened && off)}
           onClick={() => void attempt(() => api.setDeafened(!call.deafened))}
         >
@@ -334,7 +520,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
             </motion.span>
           </AnimatePresence>
         </Button>
-        <AudioMenu kind="speaker" above={!big} big={big} />
+        <AudioMenu call={call} kind="speaker" above={!big} big={big} />
       </span>
       <Button
         size={size}
@@ -358,13 +544,14 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
  */
 export function CallDock() {
   const call = useCall().data ?? null;
+  const find = useCallPeople(call?.chatId);
   const [details, setDetails] = useState(false);
   const show = !!call && !(call.state === "ringing" && !call.outgoing);
   return (
     <AnimatePresence initial={false}>
       {show && call && (
         <motion.div key="dock" {...collapse} className="overflow-hidden border-t border-line">
-          <div className="flex items-center gap-2.5 px-3 py-2.5">
+          <div className="flex items-center gap-1.5 px-2.5 py-2.5">
             <button
               type="button"
               onClick={() => setDetails(true)}
@@ -373,17 +560,23 @@ export function CallDock() {
               data-tooltip={signalText(call)}
               className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-hover disabled:hover:bg-transparent"
             >
-              <SignalBars quality={call.quality} />
+              <SignalBars quality={call.reconnecting ? null : call.quality} />
             </button>
             <div className="min-w-0 flex-1">
-              <p className={cn("truncate text-[12.5px] leading-tight font-medium", call.state === "active" ? "text-success" : "text-fg")}>
-                {call.state === "active" ? "In a call" : call.state === "connecting" ? "Connecting…" : "Calling…"}
+              <p
+                className={cn(
+                  "truncate text-[12.5px] leading-tight font-medium",
+                  call.reconnecting ? "text-warning" : call.state === "active" ? "text-success" : "text-fg",
+                )}
+              >
+                {call.reconnecting ? "Reconnecting…" : call.state === "active" ? "In a call" : call.state === "connecting" ? "Connecting…" : "Calling…"}
               </p>
               <DockLine call={call} />
             </div>
             <CallControls call={call} />
           </div>
-          <CallDetailsDialog open={details} onClose={() => setDetails(false)} call={call} />
+          <TalkHint className="-mt-1.5 px-3 pb-2" />
+          <CallDetailsDialog open={details} onClose={() => setDetails(false)} call={call} find={find} />
         </motion.div>
       )}
     </AnimatePresence>
@@ -408,6 +601,7 @@ function DockLine({ call }: { call: CallInfo }) {
 
 /** "Excellent · 18 ms · Direct", for the bars' tooltip. */
 function signalText(call: CallInfo): string {
+  if (call.reconnecting) return "Reconnecting…";
   if (call.state !== "active") return "Connecting…";
   return [
     call.quality ? QUALITY_TEXT[call.quality] : "Checking the connection",
@@ -419,16 +613,29 @@ function signalText(call: CallInfo): string {
 }
 
 /** What the call is doing: ringing, the timer, and how it's connected. */
-function CallLine({ call }: { call: CallInfo }) {
+function CallLine({ call, callerName }: { call: CallInfo; callerName?: string }) {
   const now = useNow(call.state === "active");
   if (call.problem) return <p className="truncate text-[11.5px] text-danger">{call.problem}</p>;
   if (call.state === "ringing") {
-    return <p className="text-[11.5px] text-muted">{call.outgoing ? "Ringing…" : "Calling you"}</p>;
+    return <p className="truncate text-[11.5px] text-muted">{call.outgoing ? "Ringing…" : call.group ? `${callerName ?? "Someone"} is calling` : "Calling you"}</p>;
   }
   if (call.state === "connecting" || call.answeredAt == null) return <p className="text-[11.5px] text-muted">Connecting…</p>;
+  if (call.reconnecting) {
+    return (
+      <p role="status" className="text-[11.5px] text-warning">
+        Reconnecting…
+      </p>
+    );
+  }
   return (
     <p className="flex items-center gap-1 text-[11.5px] text-muted">
       <span className="tabular-nums">{callClock(now - call.answeredAt)}</span>
+      {call.group && (
+        <>
+          <span aria-hidden>·</span>
+          <span>{call.people.length + 1} in the call</span>
+        </>
+      )}
       {call.direct != null && (
         <>
           <span aria-hidden>·</span>
@@ -460,15 +667,20 @@ function useNow(on: boolean) {
   return now;
 }
 
+/** How long after you're in that who else is in a call stops being news. */
+const SETTLE_MS = 3000;
+
 /**
  * The call's sounds on this device: ringback while your call rings them,
- * then connected, ended, no answer, declined or busy, or dropped (the
- * connection was lost; the app doesn't reconnect a call, so there's no
- * Reconnecting), and a click for muting or turning sound off. `playSound`
- * decides whether each plays (your settings, Do not disturb).
+ * then connected or you join, ended or you leave, no answer, declined or
+ * busy, reconnected, dropped, others coming and going in a group call, and
+ * clicks for your microphone and sound. `playSound` decides whether each
+ * plays (your settings, Do not disturb).
  */
 function useCallSounds(call: CallInfo | null) {
   const before = useRef<CallInfo | null>(null);
+  /** When this device got into the call that's on. */
+  const joinedAt = useRef(0);
   const ringback = useRef<LoopHandle | null>(null);
   // Why calls ended in a way of their own (declined, busy, dropped), by call.
   const trouble = useRef(new Map<string, CallTrouble>());
@@ -494,28 +706,28 @@ function useCallSounds(call: CallInfo | null) {
   useEffect(() => {
     const was = before.current;
     before.current = call;
-    if (!was && !call) return;
-    if (was && call && was.id === call.id) {
-      if (was.state !== "active" && call.state === "active") void playSound("callConnected");
-      else if (call.state === "active" && !call.deafened && !was.deafened && was.microphone !== call.microphone) void playSound(call.microphone ? "unmute" : "mute");
-      if (call.state === "active" && was.deafened !== call.deafened) void playSound(call.deafened ? "deafen" : "undeafen");
-      return;
-    }
-    // A call ended (or another took its place).
-    if (was && (!call || call.id !== was.id)) {
-      const sound = callEndSound(was, trouble.current.get(was.id));
-      trouble.current.delete(was.id);
-      if (sound) void playSound(sound);
-    }
+    if (call?.state === "active" && (was?.id !== call.id || was.state !== "active")) joinedAt.current = Date.now();
+    const ended = was && was.id !== call?.id ? was.id : null;
+    const sounds = callSounds(was, call, {
+      trouble: ended ? trouble.current.get(ended) : undefined,
+      room: (c) => {
+        const info = c as CallInfo;
+        return info.group || findChannel(info.chatId)?.channel.kind === "voice";
+      },
+      settled: Date.now() - joinedAt.current > SETTLE_MS,
+    });
+    if (ended) trouble.current.delete(ended);
+    for (const sound of sounds) void playSound(sound);
   }, [call]);
 }
 
 /** Rings while a call rings this device, and says so if the window isn't in front. */
-function useIncomingRing(call: CallInfo | null) {
+function useIncomingRing(call: CallInfo | null, callerName?: string) {
   const ringing = call && !call.outgoing && call.state === "ringing" ? call : null;
   const id = ringing?.id;
   const name = ringing?.friendName;
   const chatId = ringing?.chatId;
+  const group = ringing?.group;
   useEffect(() => {
     if (!id) return;
     const stop = startRinging();
@@ -523,11 +735,14 @@ function useIncomingRing(call: CallInfo | null) {
       void (async () => {
         if (await isDnd()) return;
         void api.requestAttention().catch(() => {});
-        if (await canNotify()) sendNotification({ title: name ?? "Call", body: "Calling you", extra: { chatId } });
+        const body = group ? `${callerName ?? "Someone"} is calling the group` : "Calling you";
+        if (await canNotify()) sendNotification({ title: name ?? "Call", body, extra: { chatId } });
       })();
     }
     return stop;
-  }, [id, name, chatId]);
+    // The caller's name may arrive a moment after the ring; it doesn't ring again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, name, chatId, group]);
 }
 
 /** A call that ended, in its chat. */
@@ -535,7 +750,7 @@ export function CallRow({ m, fresh, canCall }: { m: Message; fresh?: boolean; ca
   const call = m.call;
   if (!call) return null;
   const missed = call.outcome !== "answered";
-  const Icon = missed && !m.mine ? PhoneMissed : m.mine ? PhoneOutgoing : PhoneIncoming;
+  const Icon = call.group && !missed ? Users : missed && !m.mine ? PhoneMissed : m.mine ? PhoneOutgoing : PhoneIncoming;
   return (
     <motion.div {...(fresh ? arrive : {})} className="my-1.5 flex justify-center px-4">
       <div className="flex items-center gap-2 rounded-full border border-line bg-pane px-3 py-1 text-[12px]">
@@ -552,6 +767,9 @@ export function CallRow({ m, fresh, canCall }: { m: Message; fresh?: boolean; ca
   );
 }
 
+/** How often an open list of devices looks for ones plugged in or removed. */
+const DEVICES_EVERY_MS = 2000;
+
 /**
  * The microphones and speakers there are, which ones calls use and how
  * loud, with ways to change them. Changes apply to a call straight away.
@@ -560,7 +778,7 @@ export function CallRow({ m, fresh, canCall }: { m: Message; fresh?: boolean; ca
 export function useCallAudio(enabled = true) {
   const qc = useQueryClient();
   // Listed fresh each time: headphones come and go.
-  const devices = useQuery({ queryKey: ["call-devices"], queryFn: () => api.callDevices(), enabled, staleTime: 0 });
+  const devices = useQuery({ queryKey: ["call-devices"], queryFn: () => api.callDevices(), enabled, staleTime: 0, refetchInterval: enabled ? DEVICES_EVERY_MS : false });
   const choose = useMutation({
     mutationFn: ({ kind, id }: { kind: CallDeviceKind; id: string | null }) => api.setCallDevice(kind, id),
     onSuccess: (d) => qc.setQueryData(["call-devices"], d),
@@ -580,10 +798,11 @@ const AUDIO_TEXT = {
 } as const;
 
 /**
- * The arrow joined to the microphone or sound button: which device the
- * call uses, how loud, your microphone's level, and a way to Settings.
+ * The arrow joined to the microphone or sound button: its switch and
+ * shortcut, which device the call uses, how loud, your microphone's level
+ * and how you talk, and a way to Settings.
  */
-function AudioMenu({ kind, above = false, big = false }: { kind: CallDeviceKind; above?: boolean; big?: boolean }) {
+function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo; kind: CallDeviceKind; above?: boolean; big?: boolean }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -592,6 +811,9 @@ function AudioMenu({ kind, above = false, big = false }: { kind: CallDeviceKind;
   const menuRef = useRef<HTMLDivElement>(null);
   const { devices, choose, setVolume } = useCallAudio(open);
   const levels = useCallLevels(open && kind === "microphone");
+  const voice = useVoiceSettings();
+  const shortcut = useShortcutLabel(kind === "microphone" ? "microphone" : "sound");
+  const talkKey = useShortcutLabel("talk");
   const text = AUDIO_TEXT[kind];
 
   useEffect(() => {
@@ -627,6 +849,10 @@ function AudioMenu({ kind, above = false, big = false }: { kind: CallDeviceKind;
   const system = d ? (kind === "microphone" ? d.systemMicrophone : d.systemSpeaker) : null;
   const chosenName = (chosen != null && list.find((x) => x.id === chosen)?.name) || "Same as the system";
   const volume = d ? (kind === "microphone" ? d.microphoneVolume : d.speakerVolume) : 100;
+  const off = kind === "microphone" ? !call.microphone : !!call.deafened;
+  const switchText = kind === "microphone" ? (off ? "Unmute microphone" : "Mute microphone") : off ? "Turn on sound" : "Turn off sound";
+  const SwitchIcon = kind === "microphone" ? (off ? Mic : MicOff) : off ? Headphones : HeadphoneOff;
+  const processed = kind === "microphone" && !!d && !!voice.settings && processingOn(voice.settings) && looksProcessed(micInUse(d));
 
   return (
     <>
@@ -653,8 +879,19 @@ function AudioMenu({ kind, above = false, big = false }: { kind: CallDeviceKind;
               role="menu"
               aria-label={text.menu}
               style={{ position: "fixed", ...pos, width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
-              className="z-50 rounded-xl border border-line bg-pane p-1.5 shadow-pane"
+              className="z-50 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-line bg-pane p-1.5 shadow-pane"
             >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void attempt(() => (kind === "microphone" ? api.setMicrophone(off) : api.setDeafened(!off)))}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-hover"
+              >
+                <SwitchIcon className="size-4 text-muted" />
+                <span className="min-w-0 flex-1 truncate">{switchText}</span>
+                {shortcut && <Kbd>{shortcut}</Kbd>}
+              </button>
+              <div className="my-1.5 h-px bg-line" />
               {d ? (
                 <>
                   <button
@@ -692,9 +929,21 @@ function AudioMenu({ kind, above = false, big = false }: { kind: CallDeviceKind;
                   {kind === "microphone" && (
                     <div className="px-2.5 pt-1 pb-2">
                       <p className="mb-1.5 text-[13px] font-medium">Microphone level</p>
-                      <LevelMeter db={levels?.microphoneDb ?? null} />
+                      <LevelMeter db={levels?.microphoneDb ?? null} thresholdDb={voice.settings?.inputMode === "voiceActivity" ? (levels?.thresholdDb ?? null) : null} />
                     </div>
                   )}
+                  <AnimatePresence initial={false}>
+                    {processed && voice.settings && (
+                      <motion.div key="hint" {...collapse} className="overflow-hidden">
+                        <div className="mx-1 my-1 rounded-lg border border-line bg-surface px-2.5 py-2">
+                          <p className="text-[12px] text-muted">This microphone looks like another app's output. Turn off selfchat's processing to avoid doing it twice.</p>
+                          <Button size="sm" variant="link" className="text-[12px]" onClick={() => voice.change({ processing: processingOff(voice.settings!) })}>
+                            Turn off processing
+                          </Button>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </>
               ) : devices.error ? (
                 <p className="px-2.5 py-2 text-[12.5px] text-danger">{errorMessage(devices.error)}</p>
@@ -704,18 +953,42 @@ function AudioMenu({ kind, above = false, big = false }: { kind: CallDeviceKind;
                 </div>
               )}
               {choose.error && <p className="px-2.5 pt-1 pb-1.5 text-[12px] text-danger">{errorMessage(choose.error)}</p>}
+              {kind === "microphone" && voice.settings && (
+                <>
+                  <div className="my-1.5 h-px bg-line" />
+                  <div role="group" aria-label="How you talk">
+                    {INPUT_MODES.map((m) => {
+                      const on = voice.settings!.inputMode === m.value;
+                      return (
+                        <button
+                          key={m.value}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={on}
+                          onClick={() => voice.change({ inputMode: m.value })}
+                          className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-hover", on && "font-medium")}
+                        >
+                          <span className="flex size-4 shrink-0 items-center justify-center">{on && <Check className="size-4 text-volt-text" />}</span>
+                          <span className="min-w-0 flex-1 truncate">{m.label}</span>
+                          {m.value === "pushToTalk" && talkKey && <Kbd>{talkKey}</Kbd>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
               <div className="my-1.5 h-px bg-line" />
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
                   setOpen(false);
-                  void navigate({ to: "/settings", hash: "sounds" });
+                  void navigate({ to: "/settings", hash: "voice" });
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-hover"
               >
                 <Settings className="size-4 text-muted" />
-                Sound settings
+                Voice and video settings
               </button>
             </motion.div>
           )}
@@ -726,55 +999,34 @@ function AudioMenu({ kind, above = false, big = false }: { kind: CallDeviceKind;
   );
 }
 
-/** A call volume from 0 to 200%: 100 is as it comes. */
-export function CallVolume({
-  label,
-  value,
-  onChange,
-  bare = false,
-  className,
-}: {
-  label: string;
-  value: number;
-  onChange: (v: number) => void;
-  /** Leave the label to the row it's in (it's still read out). */
-  bare?: boolean;
-  className?: string;
-}) {
-  return (
-    <label className={cn("block", className)}>
-      <span className="mb-1.5 flex items-baseline justify-between">
-        <span className={cn("text-[13px] font-medium", bare && "sr-only")}>{label}</span>
-        <span className="ml-auto text-[12px] text-muted tabular-nums">{value}%</span>
-      </span>
-      <input
-        type="range"
-        min={0}
-        max={200}
-        step={5}
-        value={value}
-        aria-valuetext={`${value}%`}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-[var(--color-volt)]"
-      />
-    </label>
-  );
-}
+export const INPUT_MODES: { value: InputMode; label: string }[] = [
+  { value: "voiceActivity", label: "Voice activity" },
+  { value: "pushToTalk", label: "Push to talk" },
+];
 
-const METER_BARS = 28;
-/** The quietest level the meter shows, in dB. */
-const METER_FLOOR_DB = -60;
-
-/** Your microphone's level as a row of bars, so you can see it hears you. */
-function LevelMeter({ db }: { db: number | null }) {
-  const fraction = db == null ? 0 : Math.min(1, Math.max(0, (db - METER_FLOOR_DB) / -METER_FLOOR_DB));
-  const lit = Math.round(fraction * METER_BARS);
+/** With push to talk: which key to hold, or a way to choose one. */
+function TalkHint({ className }: { className?: string }) {
+  const navigate = useNavigate();
+  const mode = useVoiceSettings().settings?.inputMode;
+  const key = useShortcutLabel("talk");
   return (
-    <div role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} className="flex h-4 items-stretch gap-[3px]">
-      {Array.from({ length: METER_BARS }, (_, i) => (
-        <span key={i} className={cn("flex-1 rounded-full", i < lit ? "bg-success" : "bg-line-strong")} />
-      ))}
-    </div>
+    <AnimatePresence initial={false}>
+      {mode === "pushToTalk" && (
+        <motion.div key="talk" {...collapse} className="overflow-hidden">
+          <p className={cn("flex flex-wrap items-center gap-1 text-[11.5px] text-muted", className)}>
+            {key ? (
+              <>
+                Hold <Kbd>{key}</Kbd> to talk, while selfchat is in front.
+              </>
+            ) : (
+              <Button variant="link" className="text-[11.5px]" onClick={() => void navigate({ to: "/settings", hash: "voice" })}>
+                Choose a push to talk key
+              </Button>
+            )}
+          </p>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -822,61 +1074,83 @@ function DeviceList({
   );
 }
 
-/** Call details: how the connection is doing, the last minute as graphs, and the numbers behind it. */
-function CallDetailsDialog({ open, onClose, call }: { open: boolean; onClose: () => void; call: CallInfo }) {
-  const samples = useCallHistory((s) => s.samples);
-  const s = useLatestCallStats();
-  const times = samples.map((x) => x.at);
+/**
+ * "Join" for the call going on in a group, with who's in it. Shows nothing
+ * when no call is going, or you're in it. In the chat's header (`people`
+ * adds their pictures); the chat list has its own, beside the row.
+ */
+export function JoinCall({ chat, people = false, className }: { chat: ChatSummary; people?: boolean; className?: string }) {
+  const call = useCall().data ?? null;
+  const me = useProfile();
+  if (!chat.groupCall || chat.left || call?.chatId === chat.id) return null;
+  const { names, ids } = peopleInCall(chat, me?.identityId);
+  const busy = !!call;
+  const who = names.length ? `In the call: ${whoText(names)}` : "A call is going";
   return (
-    <Dialog open={open} onClose={onClose} title="Call details" description={`Your call with ${call.friendName}, updated every second.`} className="max-w-3xl">
-      {!s ? (
-        <p className="text-[13px] text-muted">Gathering call details…</p>
-      ) : (
-        <div className="flex flex-col gap-5 text-left">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3">
-            <span className="flex items-center gap-2">
-              <SignalBars quality={s.quality} />
-              <span className="font-medium">{s.quality ? QUALITY_TEXT[s.quality] : "Checking"}</span>
-            </span>
-            <span className="text-[13px] text-muted">
-              {s.direct == null ? "Connecting…" : s.direct ? "Direct" : "Through a relay"}
-              {s.rttMs != null && ` · ${s.rttMs} ms`}
-              {` · ${s.bitrateKbps} kbps voice`}
-            </span>
-            <span className="ml-auto text-[12px] text-faint">The voice's quality follows the connection.</span>
-          </div>
-          <div className="grid gap-5 sm:grid-cols-2">
-            <LineChart title="Latency" unit="ms" times={times} series={[{ label: "Round trip", values: samples.map((x) => x.stats.rttMs) }]} />
-            <LineChart
-              title="Data"
-              unit="kbps"
-              times={times}
-              digits={1}
-              series={[
-                { label: "Sending", values: samples.map((x) => x.stats.sendKbps) },
-                { label: "Receiving", values: samples.map((x) => x.stats.receiveKbps) },
-              ]}
-            />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            {detailGroups(s).map((g) => (
-              <section key={g.title} className="rounded-xl border border-line bg-surface px-3.5 py-3">
-                <h4 className="mb-2 text-[12px] font-medium tracking-wide text-muted uppercase">{g.title}</h4>
-                <dl className="flex flex-col gap-1.5 text-[12.5px]">
-                  {g.rows.map(([label, value]) => (
-                    <div key={label} className="flex min-w-0 items-baseline justify-between gap-3">
-                      <dt className="shrink-0 text-muted">{label}</dt>
-                      <dd className="truncate font-mono text-fg tabular-nums" title={value}>
-                        {value}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            ))}
-          </div>
-        </div>
+    <span className={cn("flex items-center gap-2", className)}>
+      {people && ids.length > 0 && (
+        <span className="flex -space-x-1.5" data-tooltip={who} data-tooltip-side="bottom" aria-hidden>
+          {ids.slice(0, 4).map((id) => {
+            const p = chat.members.find((m) => m.identityId === id);
+            return (
+              <span key={id} className="rounded-[9px] ring-2 ring-pane">
+                <Avatar name={p?.name ?? "?"} color={p?.color ?? "#6c7168"} src={p?.avatar ?? null} size="xs" />
+              </span>
+            );
+          })}
+        </span>
       )}
-    </Dialog>
+      <Button
+        size="sm"
+        variant="primary"
+        aria-label={`Join the call. ${who}.`}
+        data-tooltip={busy ? "You're already in a call" : chat.groupCall.full ? "This call is full" : who}
+        data-tooltip-side="bottom"
+        disabled={busy}
+        onClick={(e) => {
+          e.stopPropagation();
+          void joinCall(chat.id);
+        }}
+      >
+        <Phone />
+        Join
+      </Button>
+    </span>
+  );
+}
+
+/**
+ * The green "Live" pill in the titlebar while you're in a group call: its
+ * group's name, and a click goes to the group's chat. Mount in the titlebar.
+ */
+export function LiveCallPill() {
+  const call = useCall().data ?? null;
+  const navigate = useNavigate();
+  const live = !!call && call.group && call.state === "active";
+  return (
+    <AnimatePresence initial={false}>
+      {live && call && (
+        <motion.button
+          key="live"
+          {...fade}
+          type="button"
+          onClick={() => void navigate({ to: "/direct/$chatId", params: { chatId: call.chatId } })}
+          aria-label={`Group call in ${call.friendName}. Open the chat.`}
+          data-tooltip={`In a group call: ${call.friendName}`}
+          data-tooltip-side="bottom"
+          className="mr-1 flex max-w-48 items-center gap-1.5 rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 text-[11.5px] font-medium text-success hover:bg-success/15"
+        >
+          <span aria-hidden className="relative flex size-2 shrink-0">
+            <span className="absolute inline-flex size-full rounded-full bg-success opacity-60 motion-safe:animate-ping" />
+            <span className="relative inline-flex size-2 rounded-full bg-success" />
+          </span>
+          <span className="shrink-0">Live</span>
+          <span aria-hidden className="shrink-0 opacity-60">
+            ·
+          </span>
+          <span className="truncate">{call.friendName}</span>
+        </motion.button>
+      )}
+    </AnimatePresence>
   );
 }
