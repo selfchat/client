@@ -29,7 +29,10 @@ use crate::{backup, identity::RecoveryWords, now_ms, Core, CoreEvent, Error, Pro
 
 mod backend;
 #[cfg(test)]
+mod fake_http;
+#[cfg(test)]
 mod fake_s3;
+mod http;
 mod s3;
 mod schedule;
 #[cfg(test)]

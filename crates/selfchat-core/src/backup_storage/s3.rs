@@ -8,28 +8,21 @@
 
 use std::time::Duration;
 
-use reqwest::header::{CONTENT_RANGE, ETAG, RANGE};
+use reqwest::header::{ETAG, RANGE};
+use reqwest::redirect::Policy;
 use rusty_s3::actions::{CompleteMultipartUploadResponse, CreateMultipartUpload, ListObjectsV2};
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::backend::{Backend, StoredFile};
+use super::http::{self, Answer, Service, MAX_ANSWER, RETRY_WAIT, TRIES};
 use crate::{Error, Result};
 
 /// The size of each part of a big upload or download. S3 needs at least 5 MB.
 const PART_BYTES: usize = 8 * 1024 * 1024;
-/// How often one request is tried before giving up.
-const TRIES: u32 = 5;
-/// The wait before trying again, doubled each time.
-const RETRY_WAIT: Duration = Duration::from_secs(1);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-/// Long enough to send one part over a slow connection.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a signed request stays valid.
 const SIGNED_FOR: Duration = Duration::from_secs(60 * 60);
-/// The biggest answer read that isn't a file (lists and errors).
-const MAX_ANSWER: u64 = 8 * 1024 * 1024;
 /// Pages of a list before giving up (a thousand files each).
 const MAX_PAGES: usize = 100;
 
@@ -150,19 +143,29 @@ enum Doing {
     Delete,
 }
 
-struct Answer {
-    status: u16,
-    headers: reqwest::header::HeaderMap,
-    body: Vec<u8>,
-}
+/// How requests to S3-compatible storage go wrong.
+struct Words;
 
-impl Answer {
-    fn ok(&self) -> bool {
-        (200..300).contains(&self.status)
+impl Service for Words {
+    fn busy(&self, answer: &Answer) -> bool {
+        matches!(answer.status, 408 | 429 | 500 | 502 | 503 | 504)
+            || (answer.status == 400 && xml_tag(&answer.text(), "Code").as_deref() == Some("RequestTimeout"))
     }
 
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.body).into_owned()
+    fn unreachable(&self, timed_out: bool) -> Error {
+        Error::Network(if timed_out {
+            "The storage took too long to answer.".into()
+        } else {
+            "Couldn't reach the storage. Check the endpoint and your connection.".into()
+        })
+    }
+
+    fn too_big(&self) -> Error {
+        Error::Network("That file in the storage is too big.".into())
+    }
+
+    fn unreadable(&self) -> Error {
+        unreadable()
     }
 }
 
@@ -195,15 +198,8 @@ impl S3Backend {
             "" => format!("{account}/"),
             chosen => format!("{chosen}/{account}/"),
         };
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            // A signed request only fits the address it was signed for.
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent("selfchat")
-            .build()
-            .map_err(|_| Error::Network("Couldn't get ready to reach the storage.".into()))?;
+        // A signed request only fits the address it was signed for.
+        let http = http::client(Policy::none())?;
         Ok(Self {
             bucket,
             keys: Credentials::new(keys.access_key.clone(), keys.secret_key.clone()),
@@ -242,38 +238,9 @@ impl S3Backend {
         tokio::time::sleep(self.wait * 2u32.saturating_pow(tried)).await;
     }
 
-    /// Sends a request, signed again each try, until it gets an answer worth
-    /// having: a dropped connection and a busy server are tried again.
+    /// Sends a request, signed again each try.
     async fn send(&self, request: impl Fn() -> reqwest::RequestBuilder + Send, max: u64) -> Result<Answer> {
-        let mut tried = 0;
-        loop {
-            let again = tried + 1 < TRIES;
-            let failed = match request().send().await {
-                Ok(response) => {
-                    let status = response.status().as_u16();
-                    let headers = response.headers().clone();
-                    // Errors have a short body, whatever was asked for.
-                    let max = if (200..300).contains(&status) { max } else { MAX_ANSWER };
-                    match read_capped(response, max).await {
-                        Ok(body) => {
-                            let answer = Answer { status, headers, body };
-                            if !(again && busy(&answer)) {
-                                return Ok(answer);
-                            }
-                            None
-                        }
-                        Err(e) => Some(e),
-                    }
-                }
-                // The address in a reqwest error holds the signed request.
-                Err(e) => Some(unreachable_error(&e.without_url())),
-            };
-            match failed {
-                Some(e) if !again => return Err(e),
-                _ => self.backoff(tried).await,
-            }
-            tried += 1;
-        }
+        http::send(&Words, self.wait, request, max).await
     }
 
     fn refused(&self, doing: Doing, answer: &Answer) -> Error {
@@ -397,47 +364,32 @@ impl Backend for S3Backend {
 
     async fn read(&self, name: &str, max: u64) -> Result<Option<Vec<u8>>> {
         let key = self.key(name);
-        let mut out: Vec<u8> = Vec::new();
-        loop {
-            let range = format!("bytes={}-{}", out.len(), out.len() + self.part - 1);
-            let answer = self
-                .send(
+        let key = key.as_str();
+        http::download(
+            &Words,
+            self.part,
+            max,
+            |range| async move {
+                self.send(
                     || {
-                        let url = self.bucket.get_object(Some(&self.keys), &key).sign(SIGNED_FOR);
+                        let url = self.bucket.get_object(Some(&self.keys), key).sign(SIGNED_FOR);
                         self.http.get(url).header(RANGE, &range)
                     },
                     // A server may ignore the range and send everything.
                     max.max(MAX_ANSWER),
                 )
-                .await?;
-            match answer.status {
-                404 if out.is_empty() && xml_tag(&answer.text(), "Code").as_deref() != Some("NoSuchBucket") => return Ok(None),
-                // Nothing in it.
-                416 if out.is_empty() => return Ok(Some(out)),
-                200 if out.is_empty() => {
-                    return if answer.body.len() as u64 > max { Err(too_big()) } else { Ok(Some(answer.body)) };
+                .await
+            },
+            |answer: &Answer, first: bool| {
+                let missing = answer.status == 404 && xml_tag(&answer.text(), "Code").as_deref() != Some("NoSuchBucket");
+                if missing && first {
+                    Ok(())
+                } else {
+                    Err(self.refused(Doing::Read, answer))
                 }
-                206 => {
-                    let total = answer
-                        .headers
-                        .get(CONTENT_RANGE)
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| v.rsplit('/').next()?.parse::<u64>().ok())
-                        .ok_or_else(unreadable)?;
-                    if total > max {
-                        return Err(too_big());
-                    }
-                    if answer.body.is_empty() || (out.len() + answer.body.len()) as u64 > total {
-                        return Err(Error::Network("The backup didn't download completely. Try again.".into()));
-                    }
-                    out.extend_from_slice(&answer.body);
-                    if out.len() as u64 == total {
-                        return Ok(Some(out));
-                    }
-                }
-                _ => return Err(self.refused(Doing::Read, &answer)),
-            }
-        }
+            },
+        )
+        .await
     }
 
     async fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
@@ -462,46 +414,8 @@ impl Backend for S3Backend {
     }
 }
 
-async fn read_capped(mut response: reqwest::Response, max: u64) -> Result<Vec<u8>> {
-    if response.content_length().is_some_and(|n| n > max) {
-        return Err(too_big());
-    }
-    let mut body = Vec::new();
-    loop {
-        match response.chunk().await {
-            Ok(Some(chunk)) => {
-                if (body.len() + chunk.len()) as u64 > max {
-                    return Err(too_big());
-                }
-                body.extend_from_slice(&chunk);
-            }
-            Ok(None) => return Ok(body),
-            Err(e) => return Err(unreachable_error(&e.without_url())),
-        }
-    }
-}
-
-fn too_big() -> Error {
-    Error::Network("That file in the storage is too big.".into())
-}
-
 fn unreadable() -> Error {
     Error::Network("The storage gave an answer selfchat couldn't read. Check the endpoint is an S3 one.".into())
-}
-
-fn unreachable_error(e: &reqwest::Error) -> Error {
-    tracing::debug!(error = %e, "couldn't reach backup storage");
-    Error::Network(if e.is_timeout() {
-        "The storage took too long to answer.".into()
-    } else {
-        "Couldn't reach the storage. Check the endpoint and your connection.".into()
-    })
-}
-
-/// Whether an answer means "try again in a moment".
-fn busy(answer: &Answer) -> bool {
-    matches!(answer.status, 408 | 429 | 500 | 502 | 503 | 504)
-        || (answer.status == 400 && xml_tag(&answer.text(), "Code").as_deref() == Some("RequestTimeout"))
 }
 
 /// The text of the first `<name>` in an error.

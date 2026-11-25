@@ -6,9 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-
+use super::fake_http::{self, ok, ranged, Request, Response};
 use super::{S3Keys, S3Location, S3Provider};
 
 pub(crate) const ACCESS_KEY: &str = "TESTACCESSKEY";
@@ -41,15 +39,9 @@ pub(crate) struct FakeS3 {
 
 impl FakeS3 {
     pub(crate) async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a local port");
-        let endpoint = format!("http://{}", listener.local_addr().expect("address"));
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
-        tokio::spawn(async move {
-            while let Ok((socket, _)) = listener.accept().await {
-                tokio::spawn(serve(socket, shared.clone()));
-            }
-        });
+        let endpoint = fake_http::serve(move |request| answer(&mut shared.lock().unwrap(), request)).await;
         Self { endpoint, state }
     }
 
@@ -72,98 +64,9 @@ impl FakeS3 {
     }
 }
 
-struct Request {
-    method: String,
-    path: String,
-    query: HashMap<String, String>,
-    range: Option<(usize, usize)>,
-    body: Vec<u8>,
-}
-
-struct Response {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
-}
-
-fn ok(body: impl Into<Vec<u8>>) -> Response {
-    Response { status: 200, headers: Vec::new(), body: body.into() }
-}
-
 fn error(status: u16, code: &str, message: &str) -> Response {
     let body = format!("<?xml version=\"1.0\"?><Error><Code>{code}</Code><Message>{message}</Message></Error>");
     Response { status, ..ok(body) }
-}
-
-fn decode(path: &str) -> String {
-    let bytes = path.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = (bytes[i] == b'%').then(|| path.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(h, 16).ok());
-        match hex {
-            Some(b) => {
-                out.push(b);
-                i += 3;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-async fn read_request(socket: &mut TcpStream) -> Option<Request> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 16 * 1024];
-    let end = loop {
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i + 4;
-        }
-        let n = socket.read(&mut chunk).await.ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    };
-    let head = String::from_utf8_lossy(&buf[..end]).into_owned();
-    let mut lines = head.lines();
-    let mut first = lines.next()?.split(' ');
-    let method = first.next()?.to_owned();
-    let target = first.next()?.to_owned();
-    let headers: HashMap<String, String> =
-        lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect();
-    let length: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let mut body = buf[end..].to_vec();
-    while body.len() < length {
-        let n = socket.read(&mut chunk).await.ok()?;
-        if n == 0 {
-            return None;
-        }
-        body.extend_from_slice(&chunk[..n]);
-    }
-    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-    let query = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
-    let range = headers.get("range").and_then(|r| {
-        let (from, to) = r.strip_prefix("bytes=")?.split_once('-')?;
-        Some((from.parse().ok()?, to.parse().ok()?))
-    });
-    Some(Request { method, path: decode(path), query, range, body })
-}
-
-async fn serve(mut socket: TcpStream, state: Arc<Mutex<State>>) {
-    let Some(request) = read_request(&mut socket).await else { return };
-    let Some(response) = answer(&mut state.lock().unwrap(), request) else { return };
-    let mut head = format!("HTTP/1.1 {} Test\r\nContent-Length: {}\r\nConnection: close\r\n", response.status, response.body.len());
-    for (k, v) in &response.headers {
-        head.push_str(&format!("{k}: {v}\r\n"));
-    }
-    head.push_str("\r\n");
-    let _ = socket.write_all(head.as_bytes()).await;
-    let _ = socket.write_all(&response.body).await;
-    let _ = socket.shutdown().await;
 }
 
 /// None: cut the connection without answering.
@@ -190,18 +93,7 @@ fn answer(s: &mut State, r: Request) -> Option<Response> {
         "GET" if key.is_empty() => list(s, &r.query),
         "GET" => match s.objects.get(&key) {
             None => error(404, "NoSuchKey", "No such file."),
-            Some(bytes) => match r.range {
-                Some((from, _)) if from >= bytes.len() => error(416, "InvalidRange", "Past the end."),
-                Some((from, to)) => {
-                    let to = to.min(bytes.len() - 1);
-                    Response {
-                        status: 206,
-                        headers: vec![("Content-Range".into(), format!("bytes {from}-{to}/{}", bytes.len()))],
-                        body: bytes[from..=to].to_vec(),
-                    }
-                }
-                None => ok(bytes.clone()),
-            },
+            Some(bytes) => ranged(bytes, r.range()),
         },
         "PUT" => match upload {
             Some(id) => {
