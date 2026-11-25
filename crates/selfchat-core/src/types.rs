@@ -108,6 +108,9 @@ pub struct Contact {
     /// When they replaced their recovery words (ms), if they did: their
     /// identity key and safety code changed then.
     pub key_changed_at: Option<i64>,
+    /// Friends of yours who vouched for them, when they sent you a friend
+    /// request: who you both know.
+    pub friends_in_common: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -154,6 +157,8 @@ pub struct ChatSummary {
     /// Muted until then (ms): no notification or chime, except when you're
     /// @-mentioned. [`MUTED_FOREVER`] until you unmute it.
     pub muted_until: Option<i64>,
+    /// Groups: a call is going on, and who's in it.
+    pub group_call: Option<GroupCallInfo>,
 }
 
 /// `muted_until` for "until I unmute it" (the year 9999, still exact in JavaScript).
@@ -246,6 +251,9 @@ pub struct Message {
     pub deleted: bool,
     /// A call that ended: show it as a call, with `body` as its summary.
     pub call: Option<CallRecord>,
+    /// How its pictures and files show, by your privacy settings for who
+    /// sent it.
+    pub media: MediaRule,
 }
 
 /// How a call went, kept with its message in the chat.
@@ -269,6 +277,9 @@ pub struct CallRecord {
     pub outcome: CallOutcome,
     /// How long they talked, in milliseconds.
     pub duration_ms: u32,
+    /// A call in a group ("Group call, 12:03").
+    #[serde(default)]
+    pub group: bool,
 }
 
 /// The numbers behind a call, for Call details. Worked out once a second.
@@ -280,6 +291,12 @@ pub struct CallStats {
     pub direct: Option<bool>,
     /// The other device's address (direct), or the relay's name.
     pub remote: Option<String>,
+    /// For a call with one connection: the relay, address kind and networks
+    /// of its path, as in [`ConnectionStats`].
+    pub relay: Option<String>,
+    pub ip_version: Option<IpVersion>,
+    pub local_network: Option<NetworkKind>,
+    pub remote_network: Option<NetworkKind>,
     pub rtt_ms: Option<u32>,
     /// Largest packet the path carries, in bytes.
     pub mtu: Option<u32>,
@@ -313,8 +330,73 @@ pub struct CallStats {
     pub codec: String,
     /// The voice's bitrate now, in kilobits a second. It follows `quality`.
     pub bitrate_kbps: u32,
-    /// How well the connection is doing.
+    /// How well the connection is doing. In a group call, the weakest
+    /// connection's.
     pub quality: Option<CallQuality>,
+    /// Each connection to another device in the call: one in a direct call,
+    /// up to four in a group call. The numbers above are for the call as a
+    /// whole (for one connection, that connection's).
+    pub connections: Vec<ConnectionStats>,
+}
+
+/// The numbers behind one connection of a call, for Call details.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionStats {
+    /// Whose device it is.
+    pub identity: String,
+    pub direct: Option<bool>,
+    pub remote: Option<String>,
+    pub rtt_ms: Option<u32>,
+    pub mtu: Option<u32>,
+    pub congestion_window_kb: Option<u32>,
+    pub network_lost: u32,
+    pub send_kbps: f32,
+    pub receive_kbps: f32,
+    pub audio_received: u32,
+    pub audio_lost: u32,
+    pub audio_late: u32,
+    pub loss_percent: f32,
+    pub jitter_ms: f32,
+    pub buffer_ms: u32,
+    pub concealed: u32,
+    /// How loud this person is, over the last second, in dB. `None` before
+    /// any audio arrives.
+    pub speaker_db: Option<f32>,
+    pub quality: Option<CallQuality>,
+    /// The relay the connection goes through, by name, when it's relayed.
+    pub relay: Option<String>,
+    /// Which kind of address the connection uses, when it's direct.
+    pub ip_version: Option<IpVersion>,
+    /// What kind of network this device's end is on, when it's direct.
+    pub local_network: Option<NetworkKind>,
+    /// What kind of network their end is on, when it's direct.
+    pub remote_network: Option<NetworkKind>,
+}
+
+/// The kind of internet address a connection uses.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum IpVersion {
+    V4,
+    V6,
+}
+
+/// What kind of network an address belongs to.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum NetworkKind {
+    /// The same computer.
+    ThisDevice,
+    /// A home or office network.
+    Local,
+    /// An address shared by a carrier, or given by a private network.
+    Shared,
+    /// The open internet.
+    Internet,
 }
 
 /// How well a call's connection is doing, from its latency, jitter and
@@ -330,17 +412,100 @@ pub enum CallQuality {
 }
 
 /// Who's talking in a call right now, for the green ring around a picture.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CallLevels {
     /// You're talking (and your microphone is on).
     pub me: bool,
-    /// The friend is talking.
+    /// The friend is talking (in a group call, anyone else is).
     pub them: bool,
+    /// Who else is talking, by identity. For the green ring on each voice
+    /// tile of a group call.
+    pub talking: Vec<String>,
     /// How loud your microphone is right now, in dB (about -90 for
     /// silence, 0 for as loud as it goes), whether or not it's muted.
     pub microphone_db: f32,
+    /// With voice activity, how loud you need to be for your voice to be
+    /// sent, in dB. Moves by itself when the sensitivity is automatic.
+    pub threshold_db: f32,
+}
+
+/// How strongly background noise is taken out of your microphone.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum NoiseStrength {
+    Low,
+    #[default]
+    Moderate,
+    High,
+    VeryHigh,
+}
+
+/// What selfchat does to your microphone's sound before sending it. With
+/// everything off, the sound goes as the microphone gives it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct Processing {
+    pub noise_suppression: bool,
+    pub noise_strength: NoiseStrength,
+    /// Takes what your speaker plays out of your microphone.
+    pub echo_cancellation: bool,
+    /// Brings a quiet voice up to a normal level.
+    pub automatic_gain: bool,
+}
+
+impl Default for Processing {
+    fn default() -> Self {
+        Self { noise_suppression: true, noise_strength: NoiseStrength::default(), echo_cancellation: true, automatic_gain: true }
+    }
+}
+
+/// When your voice is sent on a call.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum InputMode {
+    /// While you're talking: louder than the sensitivity.
+    #[default]
+    VoiceActivity,
+    /// While you hold your push to talk key.
+    PushToTalk,
+}
+
+/// How you talk on calls, on this device.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct VoiceSettings {
+    pub input_mode: InputMode,
+    /// Voice activity works out how loud you need to be by itself.
+    pub automatic_sensitivity: bool,
+    /// How loud you need to be when it isn't automatic, in dB below full
+    /// scale (-90 to 0).
+    pub sensitivity_db: i8,
+    pub processing: Processing,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self { input_mode: InputMode::default(), automatic_sensitivity: true, sensitivity_db: -45, processing: Processing::default() }
+    }
+}
+
+/// A microphone test's level, for the meter.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct MicTestLevels {
+    /// How loud your microphone is, in dB, after processing.
+    pub microphone_db: f32,
+    /// With voice activity, how loud you need to be to be heard.
+    pub threshold_db: f32,
+    /// Your voice would be sent right now.
+    pub sending: bool,
 }
 
 /// Where a call is.
@@ -398,6 +563,45 @@ pub struct CallInfo {
     pub problem: Option<String>,
     /// How well the connection is doing, once known.
     pub quality: Option<CallQuality>,
+    /// The connection to everyone was lost and the call is trying to get it
+    /// back. It ends as dropped if that doesn't work.
+    pub reconnecting: bool,
+    /// A call in a group. Then `chat_id` is the group, `friend_name` its
+    /// name and `friend_id` whoever rang (you, for a call you made).
+    pub group: bool,
+    /// Everyone else in the call right now, once it's on.
+    pub people: Vec<CallPerson>,
+}
+
+/// Someone else in a call, as far as this device can tell.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallPerson {
+    pub identity: String,
+    /// Their microphone is off.
+    pub muted: bool,
+    /// They turned their sound off.
+    pub deafened: bool,
+    /// How well the connection to them is doing, once known.
+    pub quality: Option<CallQuality>,
+    /// The connection to them was lost and is being got back.
+    pub reconnecting: bool,
+}
+
+/// A group call going on in a group, from the group's own messages: who's
+/// in it, so anyone in the group can join.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct GroupCallInfo {
+    pub call: String,
+    /// When the call started (ms since the epoch), for the timer.
+    pub started_at: i64,
+    /// Identities of the people in it.
+    pub people: Vec<String>,
+    /// It has the most people it can: joining says "This call is full".
+    pub full: bool,
 }
 
 /// Your 6-digit friend code, while it works.
@@ -628,7 +832,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(skip))]
     gifs_direct: Option<bool>,
-    /// Back up to your mailbox servers every day.
+    /// Whether a mailbox you haven't chosen a backup schedule for is backed
+    /// up to every day. Set before there was a schedule per backup storage.
     pub auto_backup: bool,
     /// Closing the window keeps selfchat running in the tray, so messages
     /// and your mailbox keep working.
@@ -722,6 +927,27 @@ pub struct PrivacySettings {
     /// "Slow down bots": a stranger's first request must carry a proof of
     /// work for you. Off until most apps send one.
     pub require_first_contact_work: bool,
+    /// Who can send you a friend request, as switches. Unset (settings from
+    /// before 0.6): read from [`Self::friend_requests`].
+    #[serde(default)]
+    pub requests: Option<RequestSwitches>,
+    /// Direct messages from people who aren't your friends. Unset: read
+    /// from [`Self::messages_from_anyone`].
+    #[serde(default)]
+    pub messages: Option<MessagesFrom>,
+    /// Who sees your picture, About me and status. Unset: read from
+    /// [`Self::profile_to_groups`].
+    #[serde(default)]
+    pub profile_to: Option<ProfileTo>,
+    /// Pictures and files your friends send.
+    pub media_from_friends: MediaRule,
+    /// Pictures and files from people who aren't your friends.
+    pub media_from_others: MediaRule,
+    /// Who sees when you're online.
+    pub online_to: OnlineTo,
+    /// Show when you're typing. Off, you don't see when others are typing
+    /// either.
+    pub show_typing: bool,
 }
 
 impl Default for PrivacySettings {
@@ -734,8 +960,128 @@ impl Default for PrivacySettings {
             pictures_from_anyone: true,
             request_previews: true,
             require_first_contact_work: false,
+            requests: Some(RequestSwitches { link: true, friends_of_friends: true, groups: true }),
+            messages: Some(MessagesFrom::Request),
+            profile_to: Some(ProfileTo::SmallGroups),
+            media_from_friends: MediaRule::Show,
+            media_from_others: MediaRule::Blur,
+            online_to: OnlineTo::Everyone,
+            show_typing: true,
         }
     }
+}
+
+impl PrivacySettings {
+    /// Who can send you a friend request now.
+    pub fn requests_now(&self) -> RequestSwitches {
+        self.requests.unwrap_or(match self.friend_requests {
+            RequestsFrom::Everyone => RequestSwitches { link: true, friends_of_friends: true, groups: true },
+            RequestsFrom::GroupMembers => RequestSwitches { link: false, friends_of_friends: false, groups: true },
+            RequestsFrom::Nobody => RequestSwitches { link: false, friends_of_friends: false, groups: false },
+        })
+    }
+
+    pub fn messages_now(&self) -> MessagesFrom {
+        self.messages.unwrap_or(if self.messages_from_anyone { MessagesFrom::Anyone } else { MessagesFrom::Request })
+    }
+
+    pub fn profile_now(&self) -> ProfileTo {
+        self.profile_to.unwrap_or(if self.profile_to_groups { ProfileTo::Groups } else { ProfileTo::Friends })
+    }
+
+    /// Fills the new choices from the old fields, and the old fields from
+    /// the new choices, so devices on older versions keep reading them.
+    pub fn normalized(mut self) -> Self {
+        let r = self.requests_now();
+        let m = self.messages_now();
+        let p = self.profile_now();
+        self.requests = Some(r);
+        self.messages = Some(m);
+        self.profile_to = Some(p);
+        self.friend_requests = if r.link || r.friends_of_friends {
+            RequestsFrom::Everyone
+        } else if r.groups {
+            RequestsFrom::GroupMembers
+        } else {
+            RequestsFrom::Nobody
+        };
+        self.messages_from_anyone = m == MessagesFrom::Anyone;
+        self.profile_to_groups = p != ProfileTo::Friends;
+        self
+    }
+}
+
+/// Who can send you a friend request. Any that's on lets them; with all
+/// off, your link and code stop working for new people, and you can still
+/// add others yourself.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RequestSwitches {
+    /// Anyone with your link or code.
+    pub link: bool,
+    /// Someone who shares a friend with you: their request says who you
+    /// both know.
+    pub friends_of_friends: bool,
+    /// People in your groups.
+    pub groups: bool,
+}
+
+/// Direct messages from people who aren't your friends.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum MessagesFrom {
+    /// Their messages don't reach you; a request shows only their name.
+    Off,
+    /// Their messages wait in Requests, quietly.
+    Request,
+    /// People from a shared group can write to you straight away.
+    Anyone,
+}
+
+/// Who sees your picture, About me and status. Everyone else sees your
+/// name and colour.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ProfileTo {
+    /// Friends and everyone in your groups.
+    Groups,
+    /// Friends, and groups of up to [`SMALL_GROUP`] people.
+    SmallGroups,
+    /// Friends only.
+    Friends,
+}
+
+/// Groups up to this size count as small, for [`ProfileTo::SmallGroups`].
+pub const SMALL_GROUP: usize = 200;
+
+/// How pictures and files from someone show.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum MediaRule {
+    /// Pictures show, and files download as usual.
+    Show,
+    /// Pictures are blurred until you click them; files wait until you
+    /// download them.
+    Blur,
+    /// Nothing downloads until you choose to.
+    DontDownload,
+}
+
+/// Who sees when you're online.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum OnlineTo {
+    /// Friends and people in your groups.
+    Everyone,
+    /// Friends only.
+    Friends,
+    /// Nobody: you show as offline, and Away doesn't apply.
+    Nobody,
 }
 
 /// Who can send you a friend request.
@@ -896,6 +1242,8 @@ pub enum CoreEvent {
     Messages { chat_id: String },
     /// Network status changed.
     Network,
+    /// Backup storage, or how backing up to it is going, changed.
+    Backups,
     /// A new message from someone else, for a notification.
     #[serde(rename_all = "camelCase")]
     Incoming {

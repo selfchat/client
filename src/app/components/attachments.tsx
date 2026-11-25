@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, FileText, Loader2, X } from "lucide-react";
+import { Download, EyeOff, FileText, Loader2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button, cn, fade, pop } from "@selfchat/ui";
 import { api, type AttachmentInfo, type Message } from "../core/api";
@@ -23,6 +23,41 @@ function Item({ m, a, onZoom }: { m: Message; a: AttachmentInfo; onZoom: () => v
   const sending = a.id.startsWith("local-");
   const url = a.ready ? api.attachmentUrl(m.id, a.id) : "";
   const kind = a.mime.split("/")[0];
+  // Privacy settings: pictures from this person blur until you click them.
+  const [shown, setShown] = useState(m.media !== "blur");
+
+  if (!shown && (kind === "image" || kind === "video") && (a.ready || a.thumb)) {
+    const w = Math.min(320, a.width ?? 280);
+    const h = a.width && a.height ? Math.min(320, (w * a.height) / a.width) : 180;
+    return (
+      <button
+        type="button"
+        onClick={() => setShown(true)}
+        className="relative flex items-center justify-center overflow-hidden rounded-xl border border-line bg-surface-2"
+        style={{ width: w, height: h }}
+      >
+        {(a.ready && kind === "image" ? url : a.thumb) && (
+          <img src={a.ready && kind === "image" ? url : a.thumb!} alt="" className="absolute inset-0 size-full scale-110 object-cover blur-2xl" />
+        )}
+        <span className="relative flex items-center gap-1.5 rounded-lg bg-black/55 px-2.5 py-1.5 text-[12.5px] text-white">
+          <EyeOff className="size-3.5" /> {kind === "video" ? "Show video" : "Show picture"}
+        </span>
+      </button>
+    );
+  }
+  // "Don't download": nothing of it shows until you choose to download it.
+  if (!a.ready && !a.fetching && m.media === "dontDownload" && (kind === "image" || kind === "video")) {
+    return (
+      <div className="flex w-80 max-w-full items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
+        <EyeOff className="size-6 shrink-0 text-faint" />
+        <div className="min-w-0 flex-1">
+          <div className="font-medium text-fg">{kind === "video" ? "A video" : "A picture"}</div>
+          <div className="text-[12px] text-faint">Not downloaded, by your privacy settings</div>
+        </div>
+        <State m={m} a={a} sending={false} compact />
+      </div>
+    );
+  }
 
   if (a.ready && kind === "image") {
     return (

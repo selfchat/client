@@ -439,6 +439,7 @@ impl Core {
                     }
                 }
                 let mut m = row.into_message(&me);
+                m.media = Self::media_rule(s, &m.author_id)?;
                 m.reply_to = reply;
                 m.attachments = attachments;
                 m.reactions = grouped;
@@ -454,7 +455,10 @@ impl Core {
 
     /// Removes someone from your friends list. Your chats with them stay.
     pub fn remove_friend(&self, identity: &str) -> Result<()> {
-        self.with(|s| s.store.set_contact_hidden(identity, true))?;
+        self.with(|s| {
+            s.store.drop_vouch(identity)?;
+            s.store.set_contact_hidden(identity, true)
+        })?;
         self.emit(CoreEvent::Chats);
         Ok(())
     }

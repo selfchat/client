@@ -196,6 +196,7 @@ export function useSendMessage(chatId: string) {
         pinned: false,
         deleted: false,
         call: null,
+        media: "show",
       };
       qc.setQueryData<Message[]>(qk.messages(chatId), (old) => [...(old ?? []), temp]);
       return { tempId: temp.id };
@@ -313,6 +314,8 @@ export function useCoreEvents() {
         } else if (e.kind === "recovery") {
           void qc.invalidateQueries({ queryKey: ["friend-recovery"] });
           void qc.invalidateQueries({ queryKey: ["held-shares"] });
+        } else if (e.kind === "backups") {
+          void qc.invalidateQueries({ queryKey: ["backup-storages"] });
         } else if (e.kind === "network") {
           void qc.invalidateQueries({ queryKey: ["network"] });
           void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });

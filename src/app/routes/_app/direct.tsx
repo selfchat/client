@@ -1,17 +1,18 @@
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
-import { CallDock } from "../../components/call";
+import { CallDock, JoinCall } from "../../components/call";
 import { AnimatePresence, motion } from "motion/react";
-import { BellOff, ChevronDown, MessageCircle, Plus, Users } from "lucide-react";
+import { BellOff, ChevronDown, MessageCircle, Phone, Plus, Users } from "lucide-react";
 import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
-import { useChats, useTyping } from "../../core/queries";
+import { useChats, useProfile, useTyping } from "../../core/queries";
 import { MeCard } from "../../components/status-menu";
 import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
 import { mutedText, useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
 import { hasDraft, useDrafts } from "../../core/drafts";
 import { requestsLabel, shortTime } from "../../lib/format";
+import { callRowText } from "../../lib/group-call";
 
 export const Route = createFileRoute("/_app/direct")({
   component: DirectLayout,
@@ -66,8 +67,15 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
   const last = chat.lastMessage;
   const draft = useDrafts((s) => s.drafts[chat.id]);
   const files = draft ? draft.files.length + draft.paths.length : 0;
+  const meId = useProfile()?.identityId;
+  const going = chat.kind === "group" && !chat.left ? callRowText(chat, meId) : null;
   const subtitle =
-    typing.length > 0 ? (
+    going ? (
+      <span className="flex items-center gap-1 text-success">
+        <Phone className="size-3 shrink-0" />
+        <span className="truncate">{going}</span>
+      </span>
+    ) : typing.length > 0 ? (
       <span className="text-volt-text">
         {chat.kind === "group" ? `${typing[0]} is typing…` : "typing…"}
       </span>
@@ -94,6 +102,7 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
       subtitle={subtitle}
       active={active}
       unread={chat.unread}
+      action={going && chat.groupCall && !chat.left ? <JoinCall chat={chat} /> : undefined}
       trailing={
         <span className="flex flex-col items-end gap-1 self-start pt-0.5">
           <span className="flex items-center gap-1">
