@@ -22,6 +22,11 @@ on:
     paths-ignore: ["**.md", "docs/**", ".claude/**", "site/**", "LICENSE*"]
   workflow_dispatch:
 
+# Pull requests run their own code: they get read access only. Pull
+# requests from forks never run on our own machine (see .github/RUNNER.md).
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -31,7 +36,7 @@ jobs:
   # changes to the app itself.
   changes:
     name: What changed
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     outputs:
       app: ${{ steps.diff.outputs.app }}
     steps:
@@ -54,7 +59,7 @@ jobs:
 
   core:
     name: Rust tests
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     env:
       # selfchat-proto comes from selfchat/server over SSH: cargo uses git,
       # with https rewritten to SSH for this job only.
@@ -100,9 +105,9 @@ jobs:
           if ! pkg-config --exists dbus-1 openssl 2>/dev/null || ! command -v cmake >/dev/null; then
             sudo -E apt-get update && sudo -E apt-get install -y libdbus-1-dev libssl-dev libasound2-dev pkg-config cmake
           fi
-      # Includes two and three devices messaging over real iroh connections
-      # on localhost, with MLS end to end.
-      - run: cargo test -p selfchat-core --locked
+      # The deploy key is only used to fetch dependencies, and is gone
+      # before any of the pull request's code (build scripts, tests) runs.
+      - run: cargo fetch --locked
       - name: Delete the deploy key
         if: always()
         shell: bash
@@ -110,10 +115,13 @@ jobs:
           tmp="$RUNNER_TEMP"
           command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
           rm -rf "$tmp/server-ssh"
+      # Includes two and three devices messaging over real iroh connections
+      # on localhost, with MLS end to end.
+      - run: cargo test -p selfchat-core --locked --offline
 
   ui:
     name: UI typecheck and build
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
@@ -181,6 +189,16 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # The deploy key is only used to fetch dependencies, and is gone
+      # before any of the pull request's code (build scripts, tests) runs.
+      - run: cargo fetch --locked
+      - name: Delete the deploy key
+        shell: bash
+        run: |
+          tmp="$RUNNER_TEMP"
+          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
+          rm -rf "$tmp/server-ssh"
+          echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
       # Quick check that one copy starts and its web view's debugging port

@@ -14,9 +14,14 @@ Delete the variable to move them back to GitHub's runners, with no commit:
 gh variable delete CI_RUNNER -R selfchat/client
 ```
 
-These stay on GitHub's runners:
+Pull requests from forks always run on GitHub's runners, never on this
+machine.
+
+These stay on GitHub's runners, so they never share a machine or user
+with pull request code:
+- releases (`release-on-merge.yml`), which hold the deploy key for
+  selfchat/client-releases and a token that writes tags and packages;
 - the Windows UI tests, nightly or not;
-- releases (`release-on-merge.yml`), which hold the deploy key;
 - removing stale branches, which can push;
 - everything in selfchat/client-releases. It's public, so a self-hosted runner
   there would run strangers' pull request code, and GitHub's runners are
@@ -55,8 +60,11 @@ The Tauri desktop shell isn't built on Linux in CI, so WebKitGTK and
 The Rust tests job reads the private selfchat/server with
 `SERVER_DEPLOY_KEY`. The key and GitHub's host key go in the job's temp
 folder and are used through `GIT_SSH_COMMAND`; https is rewritten to SSH
-through `GIT_CONFIG_*` variables for that job only. A last step deletes
-the key, even when the job fails. No job writes `~/.ssh`, `~/.gitconfig`,
+through `GIT_CONFIG_*` variables for that job only. The key is only used
+by `cargo fetch`, and deleted before the tests (the pull request's own
+code) run, even when the job fails. The Windows UI tests do the same.
+
+Workflows that run pull request code get `permissions: contents: read`. No job writes `~/.ssh`, `~/.gitconfig`,
 `~/.npmrc` or `~/.cargo/config.toml`: on a self-hosted machine those stay
 for the next job, and the next repository's.
 

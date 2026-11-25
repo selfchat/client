@@ -32,9 +32,11 @@ concurrency:
 
 jobs:
   release:
-    # The machine CI's Linux jobs use (the CI_RUNNER repository variable),
-    # so releases don't depend on GitHub-hosted minutes.
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    # Always GitHub's runner: a fresh machine for each release, never the
+    # one pull request checks run on, since this job holds the deploy key
+    # for selfchat/client-releases and a token that writes tags and
+    # packages. See .github/RUNNER.md.
+    runs-on: ubuntu-latest
     # The release commit itself (pushed with GITHUB_TOKEN) doesn't start
     # workflows, but skip it anyway if it ever does.
     if: ${{ !startsWith(github.event.head_commit.message, 'Release v') }}
@@ -42,17 +44,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-
-      # A self-hosted runner may not have these; GitHub's machines do.
-      - name: Tools
-        run: |
-          set -euo pipefail
-          missing=""
-          command -v jq >/dev/null || missing="$missing jq"
-          command -v gh >/dev/null || missing="$missing gh"
-          if [ -n "$missing" ]; then
-            sudo -E apt-get update && sudo -E apt-get install -y $missing
-          fi
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -153,11 +144,14 @@ jobs:
         run: |
           set -euo pipefail
           v=${{ steps.version.outputs.next }}
-          mkdir -p ~/.ssh
-          printf '%s\n' "$RELEASES_DEPLOY_KEY" > ~/.ssh/releases
-          chmod 600 ~/.ssh/releases
-          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
-          export GIT_SSH_COMMAND="ssh -i ~/.ssh/releases -o IdentitiesOnly=yes"
+          # The key and GitHub's published host key, in this job's temp
+          # folder only; gone even if a later line fails.
+          umask 077
+          key="$RUNNER_TEMP/releases-key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASES_DEPLOY_KEY" > "$key"
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
           git clone --depth 1 git@github.com:selfchat/client-releases.git releases
           cd releases
           git config user.name "github-actions[bot]"
@@ -174,7 +168,6 @@ jobs:
         # set-version.mjs already gave it the release's version.
         run: npm publish
 
-      # The runner may be a machine of ours: don't leave the deploy key on it.
       - name: Clean up
         if: always()
-        run: rm -f ~/.ssh/releases
+        run: rm -f "$RUNNER_TEMP/releases-key"
