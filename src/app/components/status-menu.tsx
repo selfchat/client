@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRight, Pencil, Settings as SettingsIcon, Smile } from "lucide-react";
+import { ChevronRight, LogOut, Pencil, Settings as SettingsIcon, Smile } from "lucide-react";
+import { RemoveDeviceDialog } from "./remove-device";
 import { Avatar, cn, ease, popUp } from "@selfchat/ui";
 import type { Presence, UserStatus } from "../core/api";
 import { useAppState, useNetworkStatus, useSetStatus } from "../core/queries";
@@ -79,6 +80,7 @@ export function MeCard() {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
   const [editingStatus, setEditingStatus] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -207,6 +209,19 @@ export function MeCard() {
           >
             <SettingsIcon className="size-4 text-faint" /> Settings
           </button>
+          <div className="my-1 h-px bg-line" />
+          <button
+            type="button"
+            role="menuitem"
+            onMouseEnter={() => setSub(null)}
+            onClick={() => {
+              setOpen(false);
+              setSigningOut(true);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13.5px] text-danger hover:bg-danger/10"
+          >
+            <LogOut className="size-4" /> Sign out…
+          </button>
         </motion.div>
         )}
         </AnimatePresence>,
@@ -239,6 +254,7 @@ export function MeCard() {
         </span>
       </button>
       <CustomStatusDialog open={editingStatus} current={state.profile.status ?? null} onClose={() => setEditingStatus(false)} />
+      <RemoveDeviceDialog open={signingOut} onClose={() => setSigningOut(false)} />
     </div>
   );
 }

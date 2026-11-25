@@ -11,6 +11,11 @@
 //! What you picked, how you talk and how loud you play each person are kept
 //! in a small file next to the app's data: they're about this computer and
 //! its devices, so they aren't synced anywhere.
+//!
+//! On iPad and iPhone the audio session has to be set up for calls first,
+//! and the microphone asked for: the audio library does neither, and the
+//! system silently gives it no microphone otherwise. There, the devices
+//! are the system's audio routes (see `ios`).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,8 +30,9 @@ use selfchat_core::audio::{AudioDevice, AudioPorts, MicChunker, Speaker, Speaker
 use selfchat_core::VoiceSettings;
 use serde::{Deserialize, Serialize};
 
-/// How long to wait for the devices to start.
-const OPEN_WITHIN: Duration = Duration::from_secs(5);
+/// How long to wait for the devices to start, including the microphone
+/// prompt on iPad and iPhone the first time.
+const OPEN_WITHIN: Duration = if cfg!(target_os = "ios") { Duration::from_secs(90) } else { Duration::from_secs(5) };
 /// After a device fails, wait this long before trying again.
 const RETRY_AFTER: Duration = Duration::from_millis(500);
 /// How often to look for a device plugged in, or a new system default.
@@ -178,6 +184,14 @@ impl SystemAudio {
     /// The devices there are, and which ones calls use. Takes a moment.
     pub fn devices(&self) -> CallDevices {
         let choice = self.choice();
+        #[cfg(target_os = "ios")]
+        return ios::devices(&choice);
+        #[cfg(not(target_os = "ios"))]
+        self.computer_devices(choice)
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn computer_devices(&self, choice: Choice) -> CallDevices {
         let host = cpal::default_host();
         let list = |devices: Option<Vec<cpal::Device>>| -> Vec<CallDevice> {
             let mut out: Vec<CallDevice> = devices
@@ -415,6 +429,18 @@ fn run(
     }
 }
 
+/// Makes sure selfchat may use the microphone before a call starts, asking
+/// the first time. Only iPad and iPhone ask; elsewhere it's always fine.
+pub async fn ensure_microphone() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    return tauri::async_runtime::spawn_blocking(ios::ask_for_microphone)
+        .await
+        .unwrap_or_else(|_| Err("Couldn't check the microphone.".into()));
+    #[cfg(not(target_os = "ios"))]
+    Ok(())
+}
+
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 fn device_name(d: &cpal::Device) -> Option<String> {
     d.description().ok().map(|d| d.name().to_owned()).filter(|n| !n.is_empty())
 }
@@ -431,6 +457,10 @@ fn start(
     gains: Arc<Gains>,
     rebuild: Sender<Control>,
 ) -> Result<(Stream, Stream), String> {
+    // iPad and iPhone: the session decides the devices; the library just
+    // uses the system's.
+    #[cfg(target_os = "ios")]
+    ios::prepare_session(choice.microphone.as_deref(), choice.speaker.as_deref())?;
     let host = cpal::default_host();
     let input = match &choice.microphone {
         Some(id) => find(host.input_devices(), id),
@@ -544,6 +574,127 @@ where
             None,
         )
         .map_err(|_| "The speakers can't be used.".into())
+}
+
+#[cfg(target_os = "ios")]
+mod ios {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use objc2_avf_audio::{
+        AVAudioSession, AVAudioSessionCategoryOptions, AVAudioSessionCategoryPlayAndRecord, AVAudioSessionModeDefault,
+        AVAudioSessionPortBuiltInSpeaker, AVAudioSessionPortOverride, AVAudioSessionRecordPermission,
+    };
+
+    use super::{CallDevice, CallDevices, Choice};
+
+    const DENIED: &str = "selfchat can't use the microphone. Turn it on in Settings → selfchat → Microphone.";
+    /// The speaker id meaning "always the device's own speakers".
+    const BUILT_IN_SPEAKER: &str = "built-in-speaker";
+
+    /// Asks for the microphone the first time (the system's prompt), and
+    /// says so if it was turned off.
+    // The newer permission API needs iOS 17; the app supports iOS 15.
+    #[allow(deprecated)]
+    pub fn ask_for_microphone() -> Result<(), String> {
+        // SAFETY: plain calls on the shared audio session.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            let session = AVAudioSession::sharedInstance();
+            let permission = session.recordPermission();
+            if permission == AVAudioSessionRecordPermission::Granted {
+                return Ok(());
+            }
+            if permission == AVAudioSessionRecordPermission::Denied {
+                return Err(DENIED.into());
+            }
+            // Shows the system's prompt; the answer comes on another thread.
+            let (tx, rx) = mpsc::channel();
+            let answer = block2::RcBlock::new(move |granted: objc2::runtime::Bool| {
+                let _ = tx.send(granted.as_bool());
+            });
+            session.requestRecordPermission(&answer);
+            if rx.recv_timeout(Duration::from_secs(85)).unwrap_or(false) {
+                Ok(())
+            } else {
+                Err(DENIED.into())
+            }
+        }
+    }
+
+    /// Sets the audio session up for a call (playing and recording, out of
+    /// the speaker unless headphones are in), makes sure selfchat may use
+    /// the microphone, and routes it to the microphone and speaker picked.
+    pub fn prepare_session(microphone: Option<&str>, speaker: Option<&str>) -> Result<(), String> {
+        // SAFETY: plain calls on the shared audio session; the strings are
+        // the system's own constants.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            let session = AVAudioSession::sharedInstance();
+            let category = AVAudioSessionCategoryPlayAndRecord.ok_or("This device can't record audio.")?;
+            // The default mode, not "voice chat": that one is tuned for a
+            // phone held to the ear and plays quietly out of an iPad's
+            // speakers. selfchat cancels echo itself.
+            let mode = AVAudioSessionModeDefault.ok_or("This device can't record audio.")?;
+            let options = AVAudioSessionCategoryOptions::DefaultToSpeaker | AVAudioSessionCategoryOptions::AllowBluetoothHFP;
+            session
+                .setCategory_mode_options_error(category, mode, options)
+                .map_err(|_| "Couldn't set up the call's audio.".to_string())?;
+
+            ask_for_microphone()?;
+            session.setActive_error(true).map_err(|_| "Couldn't start the call's audio.".to_string())?;
+
+            // The microphone picked, if it's still there; otherwise the system's.
+            let input = microphone.and_then(|id| {
+                session.availableInputs().and_then(|ports| ports.iter().find(|p| p.UID().to_string() == id))
+            });
+            if let Err(e) = session.setPreferredInput_error(input.as_deref()) {
+                tracing::warn!(error = ?e, "couldn't pick the microphone");
+            }
+            // Only the speakers can be forced; anything else is the system's
+            // route (headphones or Bluetooth when they're connected).
+            let force = if speaker == Some(BUILT_IN_SPEAKER) { AVAudioSessionPortOverride::Speaker } else { AVAudioSessionPortOverride::None };
+            if let Err(e) = session.overrideOutputAudioPort_error(force) {
+                tracing::warn!(error = ?e, "couldn't pick the speaker");
+            }
+        }
+        Ok(())
+    }
+
+    /// The system's audio routes as microphones and speakers.
+    pub fn devices(choice: &Choice) -> CallDevices {
+        // SAFETY: reading the shared audio session.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            let session = AVAudioSession::sharedInstance();
+            let microphones = session
+                .availableInputs()
+                .map(|ports| ports.iter().map(|p| CallDevice { id: p.UID().to_string(), name: p.portName().to_string() }).collect())
+                .unwrap_or_default();
+            let route = session.currentRoute();
+            let builtin = AVAudioSessionPortBuiltInSpeaker;
+            // The device's own speakers, then whatever else is connected
+            // (headphones, Bluetooth), which the system picks by itself.
+            let mut speakers = vec![CallDevice { id: BUILT_IN_SPEAKER.into(), name: "This device's speakers".into() }];
+            speakers.extend(
+                route
+                    .outputs()
+                    .iter()
+                    .filter(|p| builtin.is_none_or(|b| &*p.portType() != b))
+                    .map(|p| CallDevice { id: p.UID().to_string(), name: p.portName().to_string() }),
+            );
+            CallDevices {
+                microphones,
+                speakers,
+                microphone: choice.microphone.clone(),
+                speaker: choice.speaker.clone(),
+                microphone_volume: choice.microphone_volume,
+                speaker_volume: choice.speaker_volume,
+                system_microphone: route.inputs().iter().next().map(|p| p.portName().to_string()),
+                system_speaker: route.outputs().iter().next().map(|p| p.portName().to_string()),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

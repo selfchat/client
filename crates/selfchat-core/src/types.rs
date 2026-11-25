@@ -174,6 +174,9 @@ pub struct GroupGrant {
     pub remove_people: bool,
     /// Change the group's name.
     pub edit_group: bool,
+    /// Delete the group for everyone.
+    #[serde(default)]
+    pub delete_group: bool,
 }
 
 /// What you may do in a chat.
@@ -184,6 +187,9 @@ pub struct GroupRights {
     pub add_people: bool,
     pub remove_people: bool,
     pub edit_group: bool,
+    /// Delete the group for everyone.
+    #[serde(default)]
+    pub delete_group: bool,
     /// Change what others may do (the owner).
     pub manage: bool,
 }
@@ -1233,6 +1239,13 @@ pub struct CheckItem {
     pub detail: String,
     /// Button text for a one-click fix, if there is one.
     pub fix: Option<String>,
+    /// The settings page the fix opens, such as `"node"` (Mailbox).
+    #[serde(default)]
+    pub fix_page: Option<String>,
+    /// Which part of the check it's in: `"device"`, `"friends"` or
+    /// `"mailboxes"`.
+    #[serde(default)]
+    pub group: String,
 }
 
 /// Pushed to the UI when something changes, so it can refresh.
@@ -1315,6 +1328,24 @@ pub struct NetworkStatus {
     /// addresses themselves.
     #[serde(default)]
     pub network_id: String,
+    /// UDP gets out of this network, so direct connections can work. `None`
+    /// until the first network report.
+    #[serde(default)]
+    pub udp: Option<bool>,
+    /// The router gives each server a different outside address (a
+    /// "symmetric" or carrier-grade NAT), so direct connections often fail
+    /// and calls go through a relay. `None` until known.
+    #[serde(default)]
+    pub strict_nat: Option<bool>,
+    /// Round trip to the home relay, in milliseconds.
+    #[serde(default)]
+    pub relay_ms: Option<u32>,
+    /// The home relay is one your mailbox server runs.
+    #[serde(default)]
+    pub own_relay: bool,
+    /// A captive portal (a hotel or café sign-in page) is in the way.
+    #[serde(default)]
+    pub captive_portal: bool,
 }
 
 /// A page of GIFs from GIF search; ask for page `next` for more.
@@ -1338,6 +1369,15 @@ pub struct GifStatus {
     pub friend: Option<String>,
     /// This build can search directly (it has a GIF key).
     pub direct_available: bool,
+}
+
+/// Which GIF service your own GIF key is for.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum GifKeyService {
+    Klipy,
+    Giphy,
 }
 
 /// A GIF found by GIF search. Sizes in pixels.

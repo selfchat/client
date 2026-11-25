@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 31;
+const SCHEMA_VERSION: i64 = 32;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -369,6 +369,60 @@ CREATE TABLE vouches (by TEXT PRIMARY KEY, at INTEGER NOT NULL, sig TEXT NOT NUL
 CREATE TABLE in_common (identity TEXT NOT NULL, friend TEXT NOT NULL, PRIMARY KEY (identity, friend));
 "#;
 
+/// Favourite GIFs, kept whole so they can be sent again later.
+const MIGRATION_32: &str = r#"
+CREATE TABLE gif_favorites (
+    id         TEXT PRIMARY KEY,
+    title      TEXT NOT NULL,
+    width      INTEGER NOT NULL,
+    height     INTEGER NOT NULL,
+    data       BLOB NOT NULL,
+    added_at   INTEGER NOT NULL
+);
+"#;
+
+/// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32];
+
+/// Whether a step failed because what it adds is already there.
+fn already_applied(e: &rusqlite::Error) -> bool {
+    let msg = match e {
+        rusqlite::Error::SqliteFailure(_, Some(msg)) | rusqlite::Error::SqlInputError { msg, .. } => msg,
+        _ => return false,
+    };
+    msg.contains("already exists") || msg.starts_with("duplicate column name")
+}
+
+struct SchemaObject {
+    kind: String,
+    name: String,
+    sql: String,
+}
+
+/// The database's tables, indexes and triggers, in the order they were made.
+fn schema_objects(conn: &Connection) -> rusqlite::Result<Vec<SchemaObject>> {
+    let mut st = conn.prepare(
+        "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid",
+    )?;
+    let rows = st.query_map([], |r| Ok(SchemaObject { kind: r.get(0)?, name: r.get(1)?, sql: r.get(2)? }))?;
+    rows.collect()
+}
+
+struct Column {
+    name: String,
+    kind: String,
+    not_null: bool,
+    default: Option<String>,
+}
+
+fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<Vec<Column>> {
+    let mut st = conn.prepare("SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info(?1)")?;
+    let rows = st.query_map([table], |r| {
+        Ok(Column { name: r.get(0)?, kind: r.get(1)?, not_null: r.get(2)?, default: r.get(3)? })
+    })?;
+    rows.collect()
+}
+
 /// Most early deletes kept; the oldest go first.
 const MAX_EARLY_DELETES: i64 = 1_000;
 
@@ -582,104 +636,111 @@ impl Store {
         Ok(store)
     }
 
+    /// Brings the database up to [`SCHEMA_VERSION`], one step at a time.
+    /// Each step runs in its own transaction and records its version as it
+    /// finishes, so a step cut short is redone whole next time.
     fn migrate(&self) -> Result<()> {
         let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version < 1 {
-            self.conn.execute_batch(MIGRATION_1)?;
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
+            let step = i as i64 + 1;
+            let tx = self.conn.unchecked_transaction()?;
+            match tx.execute_batch(sql) {
+                Ok(()) => {}
+                // Builds before this one wrote their own version on every
+                // start, so an older build could mark a newer database as
+                // older. Its tables are all there; skip what already is.
+                Err(e) if already_applied(&e) => {
+                    tx.rollback()?;
+                    self.conn.execute_batch(&format!("PRAGMA user_version = {step};"))?;
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            }
+            tx.execute_batch(&format!("PRAGMA user_version = {step};"))?;
+            tx.commit()?;
         }
-        if version < 2 {
-            self.conn.execute_batch(MIGRATION_2)?;
+        // A database from a newer build keeps its version: lowering it
+        // would make that build redo steps it already took.
+        self.repair()
+    }
+
+    /// Adds any table, index, trigger or column this build expects but the
+    /// database doesn't have. Version numbers alone can't be trusted: a
+    /// build from another branch may have taken a step with the same number
+    /// that did something else. So this compares the database with a fresh
+    /// one built from [`MIGRATIONS`], and only ever adds; nothing is removed
+    /// or changed. Usually there's nothing to add.
+    fn repair(&self) -> Result<()> {
+        let want = Connection::open_in_memory()?;
+        for sql in MIGRATIONS {
+            want.execute_batch(sql)?;
         }
-        if version < 3 {
-            self.conn.execute_batch(MIGRATION_3)?;
+        let want_objects = schema_objects(&want)?;
+        let have: std::collections::HashSet<String> =
+            schema_objects(&self.conn)?.into_iter().map(|o| o.name).collect();
+        // Tables a full-text index makes for itself: they come with it.
+        let virtual_tables: Vec<&str> = want_objects
+            .iter()
+            .filter(|o| o.sql.starts_with("CREATE VIRTUAL TABLE"))
+            .map(|o| o.name.as_str())
+            .collect();
+        let is_shadow = |name: &str| virtual_tables.iter().any(|v| name.starts_with(&format!("{v}_")));
+
+        let tx = self.conn.unchecked_transaction()?;
+        // In the order they were made, so tables come before their indexes.
+        for o in &want_objects {
+            if !have.contains(&o.name) && !is_shadow(&o.name) {
+                tx.execute_batch(&o.sql)?;
+            }
         }
-        if version < 4 {
-            self.conn.execute_batch(MIGRATION_4)?;
+        for o in want_objects.iter().filter(|o| o.kind == "table" && !is_shadow(&o.name)) {
+            if o.sql.starts_with("CREATE VIRTUAL TABLE") {
+                continue;
+            }
+            let have_cols: std::collections::HashSet<String> =
+                table_columns(&tx, &o.name)?.into_iter().map(|c| c.name).collect();
+            for c in table_columns(&want, &o.name)? {
+                if have_cols.contains(&c.name) {
+                    continue;
+                }
+                let mut sql = format!("ALTER TABLE \"{}\" ADD COLUMN \"{}\" {}", o.name, c.name, c.kind);
+                if c.not_null {
+                    sql.push_str(" NOT NULL");
+                }
+                if let Some(d) = &c.default {
+                    sql.push_str(&format!(" DEFAULT {d}"));
+                }
+                tx.execute_batch(&sql)?;
+            }
         }
-        if version < 5 {
-            self.conn.execute_batch(MIGRATION_5)?;
-        }
-        if version < 6 {
-            self.conn.execute_batch(MIGRATION_6)?;
-        }
-        if version < 7 {
-            self.conn.execute_batch(MIGRATION_7)?;
-        }
-        if version < 8 {
-            self.conn.execute_batch(MIGRATION_8)?;
-        }
-        if version < 9 {
-            self.conn.execute_batch(MIGRATION_9)?;
-        }
-        if version < 10 {
-            self.conn.execute_batch(MIGRATION_10)?;
-        }
-        if version < 11 {
-            self.conn.execute_batch(MIGRATION_11)?;
-        }
-        if version < 12 {
-            self.conn.execute_batch(MIGRATION_12)?;
-        }
-        if version < 13 {
-            self.conn.execute_batch(MIGRATION_13)?;
-        }
-        if version < 14 {
-            self.conn.execute_batch(MIGRATION_14)?;
-        }
-        if version < 15 {
-            self.conn.execute_batch(MIGRATION_15)?;
-        }
-        if version < 16 {
-            self.conn.execute_batch(MIGRATION_16)?;
-        }
-        if version < 17 {
-            self.conn.execute_batch(MIGRATION_17)?;
-        }
-        if version < 18 {
-            self.conn.execute_batch(MIGRATION_18)?;
-        }
-        if version < 19 {
-            self.conn.execute_batch(MIGRATION_19)?;
-        }
-        if version < 20 {
-            self.conn.execute_batch(MIGRATION_20)?;
-        }
-        if version < 21 {
-            self.conn.execute_batch(MIGRATION_21)?;
-        }
-        if version < 22 {
-            self.conn.execute_batch(MIGRATION_22)?;
-        }
-        if version < 23 {
-            self.conn.execute_batch(MIGRATION_23)?;
-        }
-        if version < 24 {
-            self.conn.execute_batch(MIGRATION_24)?;
-        }
-        if version < 25 {
-            self.conn.execute_batch(MIGRATION_25)?;
-        }
-        if version < 26 {
-            self.conn.execute_batch(MIGRATION_26)?;
-        }
-        if version < 27 {
-            self.conn.execute_batch(MIGRATION_27)?;
-        }
-        if version < 28 {
-            self.conn.execute_batch(MIGRATION_28)?;
-        }
-        if version < 29 {
-            self.conn.execute_batch(MIGRATION_29)?;
-        }
-        if version < 30 {
-            self.conn.execute_batch(MIGRATION_30)?;
-        }
-        if version < 31 {
-            self.conn.execute_batch(MIGRATION_31)?;
-        }
-        self.conn
-            .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+        tx.commit()?;
         Ok(())
+    }
+
+    // Favourite GIFs --------------------------------------------------------
+
+    pub fn gif_favorites(&self) -> Result<Vec<crate::GifInfo>> {
+        let mut stmt = self.conn.prepare("SELECT id, title, width, height FROM gif_favorites ORDER BY added_at DESC, rowid DESC")?;
+        let rows = stmt.query_map([], |r| Ok(crate::GifInfo { id: r.get(0)?, title: r.get(1)?, width: r.get(2)?, height: r.get(3)? }))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Adds a favourite, or keeps the one already there.
+    pub fn add_gif_favorite(&self, gif: &crate::GifInfo, data: &[u8], now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO gif_favorites (id, title, width, height, data, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![gif.id, gif.title, gif.width, gif.height, data, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_gif_favorite(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM gif_favorites WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn gif_favorite_data(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.conn.query_row("SELECT data FROM gif_favorites WHERE id = ?1", [id], |r| r.get(0)).optional()?)
     }
 
     // Profile ---------------------------------------------------------------
@@ -2096,6 +2157,14 @@ impl Store {
             .optional()?)
     }
 
+    /// Stops every group of a chat sending; returns their ids.
+    pub fn deactivate_groups(&self, chat_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT group_id FROM groups WHERE chat_id = ?1")?;
+        let ids = stmt.query_map([chat_id], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        self.conn.execute("UPDATE groups SET active = 0 WHERE chat_id = ?1", [chat_id])?;
+        Ok(ids)
+    }
+
     /// Makes `group_id` the one group this chat sends through.
     pub fn set_active_group(&self, chat_id: &str, group_id: &str) -> Result<()> {
         self.conn.execute(
@@ -2620,6 +2689,75 @@ mod tests {
         // Plaintext must not appear in the file.
         let raw = std::fs::read(&path).unwrap();
         assert!(!raw.windows(15).any(|w| w == b"SQLite format 3"));
+    }
+
+    /// Every table and its columns, to compare two databases.
+    fn shape(conn: &Connection) -> Vec<(String, Vec<String>)> {
+        schema_objects(conn)
+            .unwrap()
+            .into_iter()
+            .map(|o| {
+                let mut cols: Vec<String> = table_columns(conn, &o.name).unwrap().into_iter().map(|c| c.name).collect();
+                cols.sort();
+                (format!("{} {}", o.kind, o.name), cols)
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into_iter()
+            .collect()
+    }
+
+    #[test]
+    fn adds_what_a_step_from_another_branch_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let key = random_key();
+        {
+            // A build whose step 20 added a different column, then a build
+            // that took steps 21 and on, but never the real step 20.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex::encode(&key))).unwrap();
+            for sql in &MIGRATIONS[..19] {
+                conn.execute_batch(sql).unwrap();
+            }
+            for sql in &MIGRATIONS[20..] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(&format!("DROP TABLE vouches; PRAGMA user_version = {SCHEMA_VERSION};")).unwrap();
+        }
+        let s = Store::open(&path, &key).unwrap();
+        let fresh = Store::open_in_memory(&random_key()).unwrap();
+        assert_eq!(shape(&s.conn), shape(&fresh.conn));
+    }
+
+    #[test]
+    fn opens_a_database_an_older_build_marked_as_older() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let key = random_key();
+        {
+            let s = Store::open(&path, &key).unwrap();
+            s.put_settings(&Settings::default()).unwrap();
+            // What a build at version 20 used to do on start.
+            s.conn.execute_batch("PRAGMA user_version = 20;").unwrap();
+        }
+        let s = Store::open(&path, &key).unwrap();
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, SCHEMA_VERSION);
+        assert!(s.settings().is_ok());
+    }
+
+    #[test]
+    fn a_newer_database_keeps_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let key = random_key();
+        {
+            let s = Store::open(&path, &key).unwrap();
+            s.conn.execute_batch(&format!("PRAGMA user_version = {};", SCHEMA_VERSION + 1)).unwrap();
+        }
+        let s = Store::open(&path, &key).unwrap();
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, SCHEMA_VERSION + 1);
     }
 
     /// Settings as an older version saved them, with the "Search GIFs

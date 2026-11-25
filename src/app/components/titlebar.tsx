@@ -1,11 +1,11 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { LayoutGrid, MessageCircle, Search } from "lucide-react";
-import { Kbd, LivePill, LogoMark, CommunityTab } from "@selfchat/ui";
+import { cn, Kbd, LivePill, LogoMark, CommunityTab } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall, useChats } from "../core/queries";
 import { findChannel, firstTextChannel, hasUnread, useCommunities } from "../core/communities";
 import { useUi } from "../core/ui-store";
-import { WindowControls } from "./window-frame";
+import { WindowControls, macButtonsSpace } from "./window-frame";
 import { UpdatePill } from "./update-pill";
 import { LiveCallPill } from "./call";
 
@@ -40,7 +40,7 @@ export function Titlebar() {
   const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
 
   return (
-    <header data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-1 px-2">
+    <header data-tauri-drag-region className={cn("flex h-11 shrink-0 items-center gap-1 px-2", macButtonsSpace && "pl-20")}>
       <div data-tauri-drag-region className="flex items-center pr-2 pl-1.5">
         <LogoMark className="size-5" small />
       </div>

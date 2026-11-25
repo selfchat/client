@@ -10,6 +10,7 @@ import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "../components/recovery";
 import { DocsLink } from "../components/docs-link";
 import { WindowFrame } from "../components/window-frame";
+import { isIpad } from "../lib/platform";
 
 export const Route = createFileRoute("/welcome")({
   beforeLoad: async ({ context }) => {
@@ -228,9 +229,10 @@ function Welcome() {
   );
 }
 
-/** "computer" on a desktop, "phone" on a phone. */
+/** "computer" on a desktop, "iPad" on an iPad, "phone" on a phone. */
 function deviceWord() {
-  return /Android|iPhone|iPad/.test(navigator.userAgent) ? "phone" : "computer";
+  if (isIpad) return "iPad";
+  return /Android|iPhone/.test(navigator.userAgent) ? "phone" : "computer";
 }
 
 function Point({ icon, children }: { icon: ReactNode; children: ReactNode }) {

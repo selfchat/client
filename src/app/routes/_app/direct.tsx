@@ -126,7 +126,6 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
   );
 }
 
-/** One "+" for starting something: a friend or a group. */
 /** Starts a new group. Friends are added from the Friends page. */
 function NewGroupButton({ onClick }: { onClick: () => void }) {
   return (
@@ -134,7 +133,7 @@ function NewGroupButton({ onClick }: { onClick: () => void }) {
       type="button"
       whileTap={{ scale: 0.97 }}
       onClick={onClick}
-      className="flex h-8 w-full items-center gap-2 rounded-[10px] px-2 text-[13.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
+      className="flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2 text-[13.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
     >
       <span className="flex size-6 items-center justify-center rounded-lg bg-surface-2">
         <Plus className="size-3.5" />
@@ -202,7 +201,8 @@ function ChatList() {
   return (
     <Pane className="w-[280px] shrink-0">
       {/* The title bar already says Direct messages; this row is for starting things. */}
-      <PaneHeader>
+      {/* px-2 like the list below, so the button lines up with its rows. */}
+      <PaneHeader className="px-2">
         <NewGroupButton onClick={() => open("newGroup")} />
       </PaneHeader>
       <div className="flex-1 overflow-y-auto p-2">

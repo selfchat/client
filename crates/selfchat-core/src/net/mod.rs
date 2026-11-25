@@ -1479,13 +1479,27 @@ impl Net {
             } else {
                 hex::encode(&blake3::hash(ips.join(",").as_bytes()).as_bytes()[..8])
             };
-            n.core.set_relay_url(relay_url);
+            // What iroh learned about this network: whether UDP gets out,
+            // whether the router hides it behind changing addresses, and
+            // how far the home relay is.
+            let report = iroh::Watcher::get(&mut n.endpoint.net_report());
+            let own_relay = relay_url.as_ref().is_some_and(|u| n.own_relays.lock().expect("relays lock").contains(u));
+            n.core.set_relay_url(relay_url.clone());
             n.core.update_network(|s| {
                 s.online = online || direct;
                 s.relay = relay;
                 s.tailscale = tailscale;
                 if !network_id.is_empty() {
                     s.network_id = network_id;
+                }
+                s.own_relay = own_relay;
+                if let Some(r) = &report {
+                    s.udp = Some(r.udp_v4 || r.udp_v6);
+                    s.strict_nat = r.mapping_varies_by_dest_ipv4.or(r.mapping_varies_by_dest_ipv6);
+                    s.captive_portal = r.captive_portal.unwrap_or(false);
+                    s.relay_ms = relay_url.as_ref().and_then(|u| {
+                        r.relay_latency.iter().filter(|(_, url, _)| url.to_string() == *u).map(|(_, _, d)| d.as_millis() as u32).min()
+                    });
                 }
             });
             drop(n);

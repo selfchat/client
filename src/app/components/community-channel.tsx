@@ -179,7 +179,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
       left: false,
       owner: null,
       grants: [],
-      rights: { addPeople: false, removePeople: false, editGroup: false, manage: false },
+      rights: { addPeople: false, removePeople: false, editGroup: false, deleteGroup: false, manage: false },
       request: false,
       invitedBy: null,
       closed: false,
@@ -274,7 +274,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
         people={mentionable}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}
-        tools={(insert) => <EmojiButton onPick={insert} />}
+        tools={(insert) => <EmojiButton onPick={insert} className="size-9" />}
         above={
           <AnimatePresence initial={false}>
             {replyTo && (
