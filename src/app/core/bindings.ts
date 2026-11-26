@@ -1543,9 +1543,10 @@ async restoreFromSignedIn(words: string, signIn: string, backup: string) : Promi
 }
 },
 /**
- * Restores with only the recovery words, from the backup on your mailbox.
+ * Restores with only the recovery words, from the newest backup on your
+ * mailbox servers.
  */
-async restoreFromMailbox(words: string) : Promise<Result<Profile, CommandError>> {
+async restoreFromMailbox(words: string) : Promise<Result<MailboxRestore, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("restore_from_mailbox", { words }) };
 } catch (e) {
@@ -2931,6 +2932,18 @@ outgoing: boolean;
  * "pending", "accepted", "declined" or "stopped".
  */
 state: string; at: number }
+/**
+ * What a restore from your mailbox servers brought back.
+ */
+export type MailboxRestore = { 
+/**
+ * When the backup was made (ms), if it says.
+ */
+madeAt: number | null; 
+/**
+ * Another of your mailbox servers had an older backup; the newest was used.
+ */
+olderElsewhere: boolean }
 /**
  * Setting up a server with a command to paste: what to put in it.
  */

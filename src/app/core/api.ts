@@ -17,6 +17,7 @@ import type {
   FriendCode,
   PinnedMessage,
   MessageInfo,
+  MailboxRestore,
   AppState,
   ChatSummary,
   CheckItem,
@@ -93,6 +94,7 @@ export type {
   PinnedMessage,
   MessageInfo,
   MessageReceipt,
+  MailboxRestore,
   AppState,
   ChatSummary,
   CheckItem,
@@ -234,7 +236,8 @@ export interface CoreApi {
   findSignedInBackups(words: string, signIn: string): Promise<FoundBackup[]>;
   restoreFromSignedIn(words: string, signIn: string, backup: string): Promise<Profile>;
   /** Restores with only the recovery words, from your mailbox. */
-  restoreFromMailbox(words: string): Promise<Profile>;
+  /** Restores from the newest backup on your mailbox servers; says when it was made. */
+  restoreFromMailbox(words: string): Promise<MailboxRestore>;
   /** Makes new recovery words and moves your account to them. Returns the new words, to save. */
   /** New recovery words. `keep` is your other devices you still trust; the rest are removed first. */
   replaceRecoveryWords(keep: string[]): Promise<string[]>;

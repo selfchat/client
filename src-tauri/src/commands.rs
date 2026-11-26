@@ -1379,16 +1379,27 @@ pub async fn restore_from_storage(
     Ok(profile)
 }
 
-/// Restores with only the recovery words, from the backup on your mailbox.
+/// What a restore from your mailbox servers brought back.
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MailboxRestore {
+    /// When the backup was made (ms), if it says.
+    pub made_at: Option<i64>,
+    /// Another of your mailbox servers had an older backup; the newest was used.
+    pub older_elsewhere: bool,
+}
+
+/// Restores with only the recovery words, from the newest backup on your
+/// mailbox servers.
 #[tauri::command]
 #[specta::specta]
-pub async fn restore_from_mailbox(app: AppHandle, words: String) -> R<Profile> {
+pub async fn restore_from_mailbox(app: AppHandle, words: String) -> R<MailboxRestore> {
     let parsed = selfchat_core::identity::RecoveryWords::parse(&words).map_err(|e| CommandError { message: e.to_string() })?;
-    let bytes = selfchat_core::net::fetch_backup(&parsed, NetConfig::default(), Vec::new()).await?;
+    let fetched = selfchat_core::net::fetch_backup(&parsed, NetConfig::default(), Vec::new()).await?;
     let core = app.state::<Arc<Core>>().inner().clone();
-    let profile = core.restore_from_backup_bytes(&words, &bytes)?;
+    core.restore_from_backup_bytes(&words, &fetched.bytes)?;
     ensure_network(&app).await;
-    Ok(profile)
+    Ok(MailboxRestore { made_at: (fetched.made_at > 0).then_some(fetched.made_at), older_elsewhere: fetched.older_elsewhere })
 }
 
 // People: friends from groups, blocking, resending ---------------------------------------
