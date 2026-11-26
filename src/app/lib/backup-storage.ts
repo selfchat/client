@@ -325,9 +325,13 @@ export function scheduleDetail(s: BackupSchedule): string {
 
 export const KEEP_CHOICES = [1, 3, 7, 14, 30, 90] as const;
 
-/** The "Keep" choices: backups, or days when kept in sync. */
-export function keepOptions(keep: number, s: BackupSchedule): { value: number; label: string }[] {
-  const unit = s.every === "sync" ? "day" : "backup";
-  const values = [...new Set<number>([...KEEP_CHOICES, keep])].sort((a, b) => a - b);
+/** The most backups a mailbox server keeps. */
+export const MAILBOX_MAX_KEEP = 30;
+
+/** The "Keep" choices: backups, or days when kept in sync. A mailbox server always keeps the last few backups. */
+export function keepOptions(keep: number, s: BackupSchedule, mailbox = false): { value: number; label: string }[] {
+  const unit = s.every === "sync" && !mailbox ? "day" : "backup";
+  const choices = mailbox ? KEEP_CHOICES.filter((n) => n <= MAILBOX_MAX_KEEP) : KEEP_CHOICES;
+  const values = [...new Set<number>([...choices, keep])].sort((a, b) => a - b);
   return values.map((n) => ({ value: n, label: `${n} ${unit}${n === 1 ? "" : "s"}` }));
 }

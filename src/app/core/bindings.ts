@@ -1858,7 +1858,7 @@ id: string; kind: BackupStorageKind;
  */
 s3: S3Location | null; schedule: BackupSchedule; 
 /**
- * How many backups are kept. None for a mailbox, which decides itself.
+ * How many backups are kept. None for a mailbox too old to be told.
  */
 keep: number | null; lastBackupAt: number | null; 
 /**
