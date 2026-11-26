@@ -928,6 +928,10 @@ impl Core {
                     Ok((refuse("Not available."), vec![]))
                 }
                 Request::KeyPackage { .. } => {
+                    let friend = from.identity == s.me() || s.store.contact(&from.identity)?.is_some_and(|_| !s.store.is_contact_hidden(&from.identity).unwrap_or(true));
+                    if !self.key_packages_given.lock().unwrap_or_else(|p| p.into_inner()).take(&from.identity, friend, now_ms()) {
+                        return Ok((Response::Error { message: "Too many requests. Try again later.".into(), retry: true }, vec![]));
+                    }
                     let kp = s.mls.key_package()?;
                     s.save_mls()?;
                     Ok((Response::KeyPackage { key_package: dm::encode_bytes(&kp) }, vec![]))
@@ -1114,7 +1118,9 @@ impl Core {
             // People describe themselves; trust that over our old copy.
             if let Some(n) = named.filter(|_| *identity == from.identity || from_me) {
                 row.name = clean_name(&n.name);
-                row.color = n.color.clone();
+                if let Some(c) = crate::clean_color(&n.color) {
+                    row.color = c;
+                }
             }
             for d in devices {
                 if !row.devices.contains(&d) && !s.store.is_device_removed(&d)? {
@@ -1492,6 +1498,10 @@ impl Core {
                     crate::status_live(&st).then_some(st)
                 });
                 if sender.identity != me {
+                    let color = match crate::clean_color(&color) {
+                        Some(c) => c,
+                        None => s.store.contact(&sender.identity)?.map(|c| c.color).unwrap_or_else(|| "#8a8f98".into()),
+                    };
                     s.store.update_contact_profile(&sender.identity, &clean_name(&name), &color, avatar.as_deref())?;
                     s.store.update_contact_extras(&sender.identity, about.as_ref().map(|a| a.as_deref()), status.as_ref().map(|st| st.as_ref()))?;
                     if let Some(b) = &banner {
