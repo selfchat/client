@@ -70,16 +70,19 @@ jobs:
     name: Rust tests
     runs-on: ${{ (github.event.pull_request.head.repo.fork || !github.event.repository.private) && 'ubuntu-latest' || fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     env:
-      # selfchat-mailbox (selfchat/server) and selfchat-proto (selfchat/proto)
+      # selfchat-mailbox (selfchat/server), selfchat-proto (selfchat/proto) and
+      # selfchat-gifs (selfchat/gif-relay)
       # come over SSH: cargo uses git, with https rewritten to SSH for this
       # job only, through one host name per repository so each uses its own
       # deploy key.
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_COUNT: "3"
       GIT_CONFIG_KEY_0: url.git@github-server:selfchat/server.insteadOf
       GIT_CONFIG_VALUE_0: https://github.com/selfchat/server
       GIT_CONFIG_KEY_1: url.git@github-proto:selfchat/proto.insteadOf
       GIT_CONFIG_VALUE_1: https://github.com/selfchat/proto
+      GIT_CONFIG_KEY_2: url.git@github-gif-relay:selfchat/gif-relay.insteadOf
+      GIT_CONFIG_VALUE_2: https://github.com/selfchat/gif-relay
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Read access to the private selfchat/server and selfchat/proto: the
@@ -88,11 +91,12 @@ jobs:
       # GIT_SSH_COMMAND, and are deleted at the end. Nothing goes in ~/.ssh
       # or the global git config, which would stay on a self-hosted machine
       # for the next job (and another repository's).
-      - name: Read access to selfchat/server and selfchat/proto
+      - name: Read access to selfchat/server, selfchat/proto and selfchat/gif-relay
         shell: bash
         env:
           SERVER_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
           PROTO_KEY: ${{ secrets.PROTO_DEPLOY_KEY }}
+          GIF_RELAY_KEY: ${{ secrets.GIF_RELAY_DEPLOY_KEY }}
         run: |
           umask 077
           tmp="$RUNNER_TEMP"
@@ -101,9 +105,10 @@ jobs:
           mkdir -p "$dir"
           printf '%s\n' "$SERVER_KEY" > "$dir/server"
           printf '%s\n' "$PROTO_KEY" > "$dir/proto"
+          printf '%s\n' "$GIF_RELAY_KEY" > "$dir/gif-relay"
           # GitHub's published SSH host key.
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$dir/known_hosts"
-          for repo in server proto; do
+          for repo in server proto gif-relay; do
             printf 'Host github-%s\n  HostName github.com\n  User git\n  IdentityFile %s/%s\n  IdentitiesOnly yes\n  UserKnownHostsFile %s/known_hosts\n  HostKeyAlias github.com\n  StrictHostKeyChecking yes\n' "$repo" "$dir" "$repo" "$dir" >> "$dir/config"
           done
           echo "GIT_SSH_COMMAND=ssh -F $dir/config" >> "$GITHUB_ENV"
@@ -214,16 +219,19 @@ jobs:
     timeout-minutes: 90
     env:
       OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
-      # selfchat-mailbox (selfchat/server) and selfchat-proto (selfchat/proto)
+      # selfchat-mailbox (selfchat/server), selfchat-proto (selfchat/proto) and
+      # selfchat-gifs (selfchat/gif-relay)
       # come over SSH: cargo uses git, with https rewritten to SSH for this
       # job only, through one host name per repository so each uses its own
       # deploy key.
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_COUNT: "3"
       GIT_CONFIG_KEY_0: url.git@github-server:selfchat/server.insteadOf
       GIT_CONFIG_VALUE_0: https://github.com/selfchat/server
       GIT_CONFIG_KEY_1: url.git@github-proto:selfchat/proto.insteadOf
       GIT_CONFIG_VALUE_1: https://github.com/selfchat/proto
+      GIT_CONFIG_KEY_2: url.git@github-gif-relay:selfchat/gif-relay.insteadOf
+      GIT_CONFIG_VALUE_2: https://github.com/selfchat/gif-relay
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Read access to the private selfchat/server and selfchat/proto: the
@@ -232,11 +240,12 @@ jobs:
       # GIT_SSH_COMMAND, and are deleted at the end. Nothing goes in ~/.ssh
       # or the global git config, which would stay on a self-hosted machine
       # for the next job (and another repository's).
-      - name: Read access to selfchat/server and selfchat/proto
+      - name: Read access to selfchat/server, selfchat/proto and selfchat/gif-relay
         shell: bash
         env:
           SERVER_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
           PROTO_KEY: ${{ secrets.PROTO_DEPLOY_KEY }}
+          GIF_RELAY_KEY: ${{ secrets.GIF_RELAY_DEPLOY_KEY }}
         run: |
           umask 077
           tmp="$RUNNER_TEMP"
@@ -245,9 +254,10 @@ jobs:
           mkdir -p "$dir"
           printf '%s\n' "$SERVER_KEY" > "$dir/server"
           printf '%s\n' "$PROTO_KEY" > "$dir/proto"
+          printf '%s\n' "$GIF_RELAY_KEY" > "$dir/gif-relay"
           # GitHub's published SSH host key.
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$dir/known_hosts"
-          for repo in server proto; do
+          for repo in server proto gif-relay; do
             printf 'Host github-%s\n  HostName github.com\n  User git\n  IdentityFile %s/%s\n  IdentitiesOnly yes\n  UserKnownHostsFile %s/known_hosts\n  HostKeyAlias github.com\n  StrictHostKeyChecking yes\n' "$repo" "$dir" "$repo" "$dir" >> "$dir/config"
           done
           echo "GIT_SSH_COMMAND=ssh -F $dir/config" >> "$GITHUB_ENV"
