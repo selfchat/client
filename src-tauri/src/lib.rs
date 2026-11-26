@@ -7,6 +7,7 @@ mod files;
 mod hello;
 mod mailbox;
 mod power;
+mod talk_key;
 #[cfg(desktop)]
 mod tray;
 #[cfg(mobile)]
@@ -202,6 +203,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             call_stats,
             call_levels,
             set_talking,
+            set_talk_key_anywhere,
             voice_settings,
             set_voice_settings,
             person_volumes,
@@ -347,7 +349,8 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::AUTOSTART_ARG]),
         ))
-        .plugin(tauri_plugin_updater::Builder::new().build());
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(talk_key::plugin());
     app.plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
@@ -397,6 +400,8 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { ensure_network(&handle).await });
             power::watch(app.handle());
+            #[cfg(desktop)]
+            talk_key::manage(app.handle());
             let window = main_window(app.handle())?;
             tray::first_show(&window);
             Ok(())

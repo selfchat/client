@@ -88,7 +88,7 @@ import { BannerPicker } from "../../components/banner-picker";
 import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
 import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
 import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
-import { useVoiceSettings } from "../../core/voice";
+import { CAN_TALK_ANYWHERE, useCallShortcuts, useVoiceSettings } from "../../core/voice";
 import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
@@ -2379,7 +2379,14 @@ function VoiceSection() {
       {v && <ProcessingRows voice={v} change={change} />}
       {error && <p className="px-1 text-[13px] text-danger">{errorMessage(error)}</p>}
 
-      <GroupHeading title="Shortcuts" note="They work during a call, while selfchat is the window you're using." />
+      <GroupHeading
+        title="Shortcuts"
+        note={
+          CAN_TALK_ANYWHERE
+            ? "They work during a call, while selfchat is the window you're using. Push to talk can work in other apps too."
+            : "They work during a call, while selfchat is the window you're using."
+        }
+      />
       <div className={card}>
         <Row title="Mute microphone" detail="Turns your microphone off, and on again.">
           <ShortcutRecorder name="microphone" label="Mute microphone" />
@@ -2390,8 +2397,33 @@ function VoiceSection() {
         <Row title="Push to talk" detail="Hold it to talk, when your voice is sent by push to talk.">
           <ShortcutRecorder name="talk" label="Push to talk" hold />
         </Row>
+        {CAN_TALK_ANYWHERE && <TalkAnywhereRow />}
       </div>
     </Section>
+  );
+}
+
+/** Whether the push to talk key also works while selfchat isn't in front. */
+function TalkAnywhereRow() {
+  const anywhere = useCallShortcuts((s) => s.anywhere);
+  const failed = useCallShortcuts((s) => s.anywhereError);
+  const setAnywhere = useCallShortcuts((s) => s.setAnywhere);
+  return (
+    <Row
+      title="Push to talk in other apps"
+      detail={
+        <>
+          During a call, your push to talk key works while you're in another app, and does nothing else there until the call ends.
+          {anywhere && failed && (
+            <span role="alert" className="mt-1 block text-danger">
+              {failed}
+            </span>
+          )}
+        </>
+      }
+    >
+      <Switch label="Push to talk in other apps" checked={anywhere} onCheckedChange={setAnywhere} />
+    </Row>
   );
 }
 

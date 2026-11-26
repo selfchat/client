@@ -1376,6 +1376,9 @@ export const mockApi: CoreApi = {
   async setTalking(held) {
     mockTalking = held;
   },
+  // A browser can't hear keys outside its tab; the in-app key still works.
+  async setTalkKeyAnywhere() {},
+  onTalkKey: () => () => {},
   voiceSettings: async () => structuredClone(mockVoice),
   async setVoiceSettings(settings) {
     mockVoice = structuredClone(settings);

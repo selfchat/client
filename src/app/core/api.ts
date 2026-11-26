@@ -8,6 +8,7 @@ import type {
   CallDeviceKind,
   CallInfo,
   VoiceSettings,
+  TalkKey,
   MicTestLevels,
   HeldFor,
   MailboxOfferInfo,
@@ -449,6 +450,10 @@ export interface CoreApi {
   callLevels(): Promise<CallLevels | null>;
   /** Holds your push to talk key, or lets it go. */
   setTalking(held: boolean): Promise<void>;
+  /** Makes your push to talk key work while selfchat isn't in front (null stops it). Computers only. */
+  setTalkKeyAnywhere(key: TalkKey | null): Promise<void>;
+  /** Your push to talk key held (true) or let go while it works anywhere. Returns a function that stops listening. */
+  onTalkKey(cb: (held: boolean) => void): () => void;
   /** How you talk on calls on this computer, and what's done to your microphone's sound. */
   voiceSettings(): Promise<VoiceSettings>;
   /** Changes how you talk. A call that's on follows at once. */

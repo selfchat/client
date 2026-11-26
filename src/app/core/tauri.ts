@@ -313,6 +313,15 @@ export const tauriApi: CoreApi = {
   setTalking: async (held) => {
     await un(commands.setTalking(held));
   },
+  setTalkKeyAnywhere: async (key) => {
+    await un(commands.setTalkKeyAnywhere(key));
+  },
+  onTalkKey(cb) {
+    const unlisten = listen<boolean>("talk-key", (e) => cb(e.payload));
+    return () => {
+      void unlisten.then((f) => f());
+    };
+  },
   voiceSettings: () => un(commands.voiceSettings()),
   setVoiceSettings: async (settings) => {
     await un(commands.setVoiceSettings(settings));

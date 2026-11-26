@@ -52,6 +52,8 @@ specta-typescript = "=0.0.9"
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
+# Push to talk while selfchat isn't in front.
+tauri-plugin-global-shortcut = "2"
 # Time since the last keyboard or mouse input anywhere on the computer, for Away.
 # On Linux, ask the desktop over D-Bus (no X11 screensaver library needed).
 user-idle = { version = "0.6", default-features = false, features = ["dbus"] }

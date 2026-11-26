@@ -1676,6 +1676,18 @@ async setTalking(held: boolean) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Makes your push to talk key work while selfchat isn't in front, for the
+ * call that's on, or stops it (None). Desktop only.
+ */
+async setTalkKeyAnywhere(key: TalkKey | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_talk_key_anywhere", { key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * How you talk on calls on this computer: voice activity or push to talk,
  * the sensitivity, and what's done to your microphone's sound.
  */
@@ -3416,6 +3428,10 @@ ended: boolean;
  * the key store.
  */
 clientId: string | null }
+/**
+ * A key as the window names it: `KeyboardEvent.code` and the modifiers.
+ */
+export type TalkKey = { code: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }
 export type Theme = "graphite" | "paper" | "system"
 /**
  * The status you choose in the status menu.
