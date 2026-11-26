@@ -1259,9 +1259,25 @@ impl Core {
                 if removed_me {
                     s.store.set_chat_left(&group.chat_id, Some(now_ms()))?;
                 } else {
-                    // New devices join the chat's people and our contacts.
+                    // Someone whose last device left the group's encryption
+                    // is out of the chat, even if their own "left" message
+                    // never gets read (it's ignored once they're removed).
                     let me = s.me();
-                    for mut c in s.mls.members(&gid)? {
+                    let still: Vec<String> = s.mls.members(&gid)?.into_iter().map(|c| Self::current_id(s, &c.identity)).collect();
+                    let mut gone: Vec<String> = removed.iter().map(|c| Self::current_id(s, &c.identity)).filter(|i| *i != me && !still.contains(i)).collect();
+                    gone.dedup();
+                    for identity in gone {
+                        s.store.remove_chat_member(&group.chat_id, &identity)?;
+                        let mut grants = s.store.chat_grants(&group.chat_id)?;
+                        grants.retain(|g| g.identity != identity);
+                        s.store.set_chat_grants(&group.chat_id, &grants)?;
+                        s.store.remove_pending(&group.chat_id, &identity)?;
+                    }
+                    // Devices this commit added join the chat's people and our
+                    // contacts. Only those: going through everyone still in
+                    // the group would put back someone who just left, when a
+                    // commit made before their removal arrives after it.
+                    for mut c in added {
                         c.identity = Self::current_id(s, &c.identity);
                         if c.identity == me {
                             continue;
