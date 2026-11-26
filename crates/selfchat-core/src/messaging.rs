@@ -406,6 +406,11 @@ impl Core {
         })
     }
 
+    /// Whether `device` belongs to someone you blocked.
+    pub fn device_blocked(&self, device: &str) -> bool {
+        self.with(|s| Ok(s.store.identity_of_device(device)?.is_some_and(|identity| Self::is_blocked(s, &identity)))).unwrap_or(true)
+    }
+
     pub fn identity_of_device(&self, device: &str) -> Result<Option<String>> {
         self.with(|s| {
             if s.store.is_my_device(device)? {

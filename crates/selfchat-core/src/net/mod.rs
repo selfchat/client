@@ -930,9 +930,12 @@ impl Net {
     /// per run, so a friend who restarted sees you without waiting for the
     /// next round.
     fn answer_presence(self: &Arc<Self>, device: &str) {
-        // Only to devices that may see your status, as your privacy
-        // settings say: never a stranger, never someone blocked.
-        if !self.core.contact_devices().unwrap_or_default().iter().any(|d| d == device) {
+        // Your status only to devices that may see it, as your privacy
+        // settings say. Anyone else gets a ping without it (they reached
+        // you already, so it says nothing new), so messages waiting for
+        // you still come straight away. People you blocked get nothing.
+        let sees_status = self.core.contact_devices().unwrap_or_default().iter().any(|d| d == device);
+        if !sees_status && self.core.device_blocked(device) {
             return;
         }
         {
@@ -945,8 +948,13 @@ impl Net {
                 return;
             }
         }
-        let presence = self.core.my_presence();
-        let Some(req) = self.presence_request(presence) else { return };
+        let req = if sees_status {
+            let Some(req) = self.presence_request(self.core.my_presence()) else { return };
+            req
+        } else {
+            let Ok(ids) = self.core.net_identity() else { return };
+            Request::Ping { from: ids.cert }
+        };
         let n = self.clone();
         let device = device.to_owned();
         tokio::spawn(async move {
