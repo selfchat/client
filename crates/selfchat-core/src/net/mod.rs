@@ -57,6 +57,9 @@ const MAX_CONNECTIONS: usize = 256;
 /// or someone's in your chats), and from any other.
 const MAX_CONNECTIONS_KNOWN: usize = 8;
 const MAX_CONNECTIONS_UNKNOWN: usize = 2;
+/// Connections open at once from devices you don't know, all together, so
+/// strangers can't take the room your friends need.
+const MAX_CONNECTIONS_STRANGERS: usize = 64;
 /// Requests one connection may have going at once.
 const STREAMS_KNOWN: usize = 32;
 const STREAMS_UNKNOWN: usize = 4;
@@ -64,6 +67,8 @@ const STREAMS_UNKNOWN: usize = 4;
 /// connection may sit with nothing asked.
 const INCOMING_TIMEOUT: Duration = Duration::from_secs(30);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// A device you don't know, sitting with nothing asked, is let go sooner.
+const IDLE_TIMEOUT_UNKNOWN: Duration = Duration::from_secs(30);
 /// How often messages held for groups that never arrived are dropped.
 const HELD_SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 /// When a friend has a mailbox server, don't wait long for their device.
@@ -437,7 +442,7 @@ impl Net {
             .map_err(net_err)?;
         self.conns.lock().expect("conns lock").insert(id, conn.clone());
         // Connections this device opened: to devices it knows.
-        tokio::spawn(Self::serve(self.weak(), conn.clone(), STREAMS_KNOWN));
+        tokio::spawn(Self::serve(self.weak(), conn.clone(), STREAMS_KNOWN, IDLE_TIMEOUT));
         Ok(conn)
     }
 
@@ -1343,6 +1348,7 @@ impl Net {
 
     async fn accept_loop(net: Weak<Net>) {
         let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+        let strangers = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS_STRANGERS));
         let peers: Arc<std::sync::Mutex<HashMap<String, usize>>> = Arc::default();
         loop {
             let incoming = {
@@ -1361,59 +1367,70 @@ impl Net {
             };
             let net = net.clone();
             let peers = peers.clone();
+            let strangers = strangers.clone();
             tokio::spawn(async move {
                 let _slot = slot;
-                let incoming = match tokio::time::timeout(INCOMING_TIMEOUT, incoming).await {
-                    Ok(i) => i,
+                let conn = match tokio::time::timeout(INCOMING_TIMEOUT, incoming).await {
+                    Ok(Ok(conn)) => conn,
+                    Ok(Err(e)) => {
+                        tracing::debug!(error = %e, "incoming connection failed");
+                        return;
+                    }
                     Err(_) => return,
                 };
-                match incoming {
+                let remote = device_of(&conn.remote_id());
+                // Devices you know get more room than anyone else. Every
+                // connection counts, whatever it's for.
+                let known = net.upgrade().is_some_and(|n| n.core.identity_of_device(&remote).ok().flatten().is_some());
+                let _stranger = if known {
+                    None
+                } else {
+                    match strangers.clone().try_acquire_owned() {
+                        Ok(p) => Some(p),
+                        Err(_) => {
+                            conn.close(0u32.into(), b"busy");
+                            return;
+                        }
+                    }
+                };
+                let most = if known { MAX_CONNECTIONS_KNOWN } else { MAX_CONNECTIONS_UNKNOWN };
+                {
+                    let mut p = peers.lock().expect("peers lock");
+                    let count = p.entry(remote.clone()).or_default();
+                    if *count >= most {
+                        conn.close(0u32.into(), b"too many connections");
+                        return;
+                    }
+                    *count += 1;
+                }
+                if conn.alpn() == selfchat_proto::setup::ALPN {
                     // A server being set up, checking in with its token.
-                    Ok(conn) if conn.alpn() == selfchat_proto::setup::ALPN => {
-                        if let Some(n) = net.upgrade() {
-                            n.serve_setup(conn).await;
-                        }
+                    if let Some(n) = net.upgrade() {
+                        n.serve_setup(conn).await;
                     }
+                } else if conn.alpn() == selfchat_proto::call::ALPN {
                     // A friend's device answering your call.
-                    Ok(conn) if conn.alpn() == selfchat_proto::call::ALPN => {
+                    if let Some(n) = net.upgrade() {
+                        n.serve_call(conn).await;
+                    }
+                } else {
+                    if known {
                         if let Some(n) = net.upgrade() {
-                            n.serve_call(conn).await;
+                            n.core.device_seen(&remote);
+                            n.unreachable.lock().expect("unreachable lock").remove(&remote);
+                            n.conns.lock().expect("conns lock").insert(conn.remote_id(), conn.clone());
+                            n.wake();
                         }
                     }
-                    Ok(conn) => {
-                        let remote = device_of(&conn.remote_id());
-                        // Devices you know get more room than anyone else.
-                        let known = net
-                            .upgrade()
-                            .is_some_and(|n| n.core.identity_of_device(&remote).ok().flatten().is_some());
-                        let most = if known { MAX_CONNECTIONS_KNOWN } else { MAX_CONNECTIONS_UNKNOWN };
-                        {
-                            let mut p = peers.lock().expect("peers lock");
-                            let count = p.entry(remote.clone()).or_default();
-                            if *count >= most {
-                                conn.close(0u32.into(), b"too many connections");
-                                return;
-                            }
-                            *count += 1;
-                        }
-                        if known {
-                            if let Some(n) = net.upgrade() {
-                                n.core.device_seen(&remote);
-                                n.unreachable.lock().expect("unreachable lock").remove(&remote);
-                                n.conns.lock().expect("conns lock").insert(conn.remote_id(), conn.clone());
-                                n.wake();
-                            }
-                        }
-                        Self::serve(net, conn, if known { STREAMS_KNOWN } else { STREAMS_UNKNOWN }).await;
-                        let mut p = peers.lock().expect("peers lock");
-                        if let Some(count) = p.get_mut(&remote) {
-                            *count -= 1;
-                            if *count == 0 {
-                                p.remove(&remote);
-                            }
-                        }
+                    let (streams, idle) = if known { (STREAMS_KNOWN, IDLE_TIMEOUT) } else { (STREAMS_UNKNOWN, IDLE_TIMEOUT_UNKNOWN) };
+                    Self::serve(net, conn, streams, idle).await;
+                }
+                let mut p = peers.lock().expect("peers lock");
+                if let Some(count) = p.get_mut(&remote) {
+                    *count -= 1;
+                    if *count == 0 {
+                        p.remove(&remote);
                     }
-                    Err(e) => tracing::debug!(error = %e, "incoming connection failed"),
                 }
             });
         }
@@ -1421,11 +1438,12 @@ impl Net {
 
     /// Answers requests on a connection, whichever side opened it: both
     /// sides send on a shared connection.
-    /// Answers a connection's requests, at most `streams` at a time.
-    async fn serve(net: Weak<Net>, conn: Connection, streams: usize) {
+    /// Answers a connection's requests, at most `streams` at a time, until
+    /// it has asked nothing for `idle`.
+    async fn serve(net: Weak<Net>, conn: Connection, streams: usize, idle: Duration) {
         let remote = device_of(&conn.remote_id());
         let streams = Arc::new(tokio::sync::Semaphore::new(streams));
-        while let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(IDLE_TIMEOUT, conn.accept_bi()).await {
+        while let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(idle, conn.accept_bi()).await {
             // A request waits here while this connection has too many going.
             let Ok(permit) = streams.clone().acquire_owned().await else { return };
             let Some(n) = net.upgrade() else { return };
