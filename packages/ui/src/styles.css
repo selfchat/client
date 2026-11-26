@@ -149,12 +149,14 @@
   --color-role-rose: var(--sc-role-rose);
   --color-role-amber: var(--sc-role-amber);
 
-  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif, var(--font-emoji);
-  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif, var(--font-emoji);
+  /* One font everywhere: Inter, built for screens and small sizes. Titles
+     use it too, in a heavier weight. */
+  --font-display: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif, var(--font-emoji);
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif, var(--font-emoji);
   /* Noto Color Emoji (vector, sharp at any size) where the engine can draw
      COLRv1 (Windows, Linux); Apple's own emoji on Macs. */
   --font-emoji: "selfchat emoji", "Apple Color Emoji", "Noto Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
-  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
 
   --shadow-pane: var(--sc-shadow);
   --shadow-pop: var(--sc-shadow-pop);
