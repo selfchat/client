@@ -15,7 +15,9 @@ const PREFIX: &str = "selfchat-backup-";
 const SUFFIX: &str = ".selfchat";
 const TIME_FORMAT: &str = "%Y%m%dT%H%M%S%3fZ";
 /// The file that says which device is backing up there.
-const LOCK: &str = "selfchat-lock.json";
+pub(crate) const LOCK: &str = "selfchat-lock.json";
+/// A backup dated further ahead than this doesn't count when pruning.
+const FUTURE_MS: i64 = 60 * 60 * 1000;
 /// How long a turn lasts without being renewed, so a device that stopped
 /// halfway doesn't hold it for good.
 pub(crate) const LOCK_MS: i64 = 10 * 60 * 1000;
@@ -229,10 +231,14 @@ async fn with_turn<B: Backend>(
 /// Deletes the backups the schedule no longer keeps, never `new`. Gives what
 /// went wrong, if anything, and what was deleted.
 async fn prune<B: Backend>(backend: &B, run: &Run, found: &[FoundBackup], new: &str) -> (Option<String>, Vec<String>) {
-    let times: Vec<i64> = found.iter().map(|f| f.at).collect();
+    // A file dated in the future isn't counted (it would make real backups
+    // look old enough to delete), and is left alone.
+    let now = now_ms();
+    let counted: Vec<&FoundBackup> = found.iter().filter(|f| f.at <= now + FUTURE_MS).collect();
+    let times: Vec<i64> = counted.iter().map(|f| f.at).collect();
     let mut gone = Vec::new();
     for i in expired(&times, run, &chrono::Local) {
-        let name = &found[i].name;
+        let name = &counted[i].name;
         if name == new {
             continue;
         }
@@ -357,6 +363,22 @@ mod tests {
         assert_eq!(names.len(), 4, "three backups and the other file: {names:?}");
         assert!(names.contains(&"holiday.jpg".into()), "other files are left alone");
         assert!(!names.contains(&LOCK.into()), "the turn is over");
+    }
+
+    #[tokio::test]
+    async fn files_dated_in_the_future_dont_push_real_backups_out() {
+        let storage = MemoryBackend::default();
+        for days in 1..=2 {
+            storage.put(&file_name(now_ms() - days * DAY_MS, "old"), b"older");
+        }
+        // Someone with access to the storage plants "newer" backups.
+        for years in 1..=5 {
+            storage.put(&file_name(now_ms() + years * 365 * DAY_MS, "planted"), b"fake");
+        }
+        let out = run(&storage, &plan("laptop"), async { Ok(b"locked".to_vec()) }).await.unwrap();
+        assert!(matches!(out, Outcome::Done { .. }), "{out:?}");
+        let ours = storage.names().into_iter().filter(|n| n.ends_with(".selfchat") && !n.contains("planted")).count();
+        assert_eq!(ours, 3, "the real backups stay: {:?}", storage.names());
     }
 
     #[tokio::test]

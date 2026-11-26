@@ -74,6 +74,17 @@ fn wrong(message: &str) -> Error {
     Error::Protocol(message.into())
 }
 
+/// Whether a host is this computer or on your own network: a private
+/// address, or a name like `nas.local`.
+fn on_your_network(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80,
+        Err(_) => host == "localhost" || host.ends_with(".local") || host.ends_with(".lan") || host.ends_with(".home.arpa") || !host.contains('.'),
+    }
+}
+
 impl S3Location {
     /// Tidied and checked: what to save and use.
     pub fn checked(mut self) -> Result<Self> {
@@ -90,6 +101,11 @@ impl S3Location {
         let Some(url) = url.filter(|u| u.as_str().len() <= 512) else {
             return Err(wrong("That endpoint isn't a web address, like https://s3.example.com."));
         };
+        // Keys and backups only go unencrypted to this computer or your own
+        // network.
+        if url.scheme() == "http" && !url.host_str().is_some_and(on_your_network) {
+            return Err(wrong("Use an https:// address. Plain http:// only works for storage on your own network."));
+        }
         self.endpoint = url.as_str().trim_end_matches('/').to_owned();
 
         self.region = self.region.trim().to_owned();

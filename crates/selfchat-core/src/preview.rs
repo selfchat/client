@@ -94,6 +94,8 @@ pub(crate) fn public_ip(ip: std::net::IpAddr) -> bool {
                 || (o[0] == 100 && (64..128).contains(&o[1]))
                 // Benchmarking and reserved.
                 || (o[0] == 198 && (18..20).contains(&o[1]))
+                // IETF protocol assignments (192.0.0.0/24).
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
                 || o[0] >= 240)
         }
         IpAddr::V6(v6) => {
@@ -101,6 +103,22 @@ pub(crate) fn public_ip(ip: std::net::IpAddr) -> bool {
                 return public_ip(IpAddr::V4(v4));
             }
             let s = v6.segments();
+            // Addresses that carry an IPv4 address inside: judged by it.
+            // NAT64 (64:ff9b::/96), 6to4 (2002::/16) and IPv4-compatible (::/96).
+            let embedded = |a: u16, b: u16| std::net::Ipv4Addr::new((a >> 8) as u8, a as u8, (b >> 8) as u8, b as u8);
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+                return public_ip(IpAddr::V4(embedded(s[6], s[7])));
+            }
+            if s[0] == 0x2002 {
+                return public_ip(IpAddr::V4(embedded(s[1], s[2])));
+            }
+            if s[..6] == [0, 0, 0, 0, 0, 0] {
+                return public_ip(IpAddr::V4(embedded(s[6], s[7])));
+            }
+            // Teredo (2001::/32) hides a client address; never fetched.
+            if s[0] == 0x2001 && s[1] == 0 {
+                return false;
+            }
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -163,6 +181,9 @@ fn client() -> Result<reqwest::Client> {
         .timeout(TIMEOUT)
         .redirect(redirects())
         .dns_resolver(std::sync::Arc::new(PublicOnly))
+        // Straight to the site: a system proxy would fetch it without our
+        // public-address check.
+        .no_proxy()
         // Many sites only fill in their preview tags for link-preview
         // crawlers they recognise; "like Twitterbot" is how preview fetchers
         // usually ask for them.
@@ -326,6 +347,9 @@ pub async fn download_video(link: &str, dir: &std::path::Path, max: u64) -> Resu
         .connect_timeout(TIMEOUT)
         .redirect(redirects())
         .dns_resolver(std::sync::Arc::new(PublicOnly))
+        // Straight to the site: a system proxy would fetch it without our
+        // public-address check.
+        .no_proxy()
         .user_agent("Mozilla/5.0 (compatible; selfchat link preview; like Twitterbot)")
         .build()
         .map_err(|e| Error::Network(format!("Couldn't load the video: {e}")))?;
@@ -437,6 +461,11 @@ mod tests {
             assert!(fetchable(&url::Url::parse(public).unwrap()), "{public}");
         }
         assert!(!public_ip("::ffff:192.168.0.1".parse().unwrap()), "IPv4 inside IPv6 counts as itself");
+        // Other ways of carrying IPv4 inside IPv6 count as the address inside.
+        for hidden in ["64:ff9b::7f00:1", "64:ff9b::c0a8:101", "2002:c0a8:101::1", "2002:7f00:1::", "::c0a8:101", "2001:0:4136:e378::1", "192.0.0.8"] {
+            assert!(!public_ip(hidden.parse().unwrap()), "{hidden}");
+        }
+        assert!(public_ip("64:ff9b::5db8:d70e".parse().unwrap()), "NAT64 to a public address is public");
     }
 
     #[test]
