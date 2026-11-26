@@ -181,8 +181,11 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// A name as shown: trimmed, without control or invisible characters (so
+/// nobody can look like someone else in a group), and not too long.
 fn clean_name(name: &str) -> String {
-    let n: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
+    let visible: String = name.chars().filter(|c| !c.is_control() && !rich::is_invisible(*c)).collect();
+    let n: String = visible.trim().chars().take(MAX_NAME_CHARS).collect();
     if n.is_empty() {
         "Me".into()
     } else {
@@ -1120,6 +1123,12 @@ pub(crate) fn status_live(st: &crate::CustomStatus) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn names_lose_invisible_characters() {
+        assert_eq!(super::clean_name(" Bo\u{200B}b\u{202E} "), "Bob");
+        assert_eq!(super::clean_name("\u{2066}\u{2069}"), "Me");
+    }
     use super::*;
     use secrets::MemorySecrets;
 
