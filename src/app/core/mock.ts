@@ -31,6 +31,8 @@ const KEY = "selfchat-preview-v1";
 let mockCall: import("./bindings").CallInfo | null = null;
 let mockCallSent = 0;
 let mockMicBeforeDeaf = true;
+/** Your microphone and sound from the last call: the next call starts the same way. */
+const mockSwitches = { microphone: true, deafened: false };
 /** Push to talk held, in the preview. */
 let mockTalking = false;
 let mockVoice: import("./bindings").VoiceSettings = {
@@ -174,6 +176,7 @@ const defaultSettings: Settings = {
     showTyping: true,
     hideAddresses: true,
   },
+  myMessagesColor: null,
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -329,6 +332,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     friendsInCommon: [],
     keyChangedAt: null,
     banner: null,
+    nameColor: null,
   };
   db.contacts.push(contact);
   const chatId = `dm-${identityId}`;
@@ -455,6 +459,11 @@ function demo(scenario: string | null = null): Db {
   // Dave: a friend who offered to hold your messages.
   const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
   const dave = db.contacts[2]!.identityId;
+  // Bob and Dave picked name colours; Carol didn't.
+  for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "#c9a2ff"]] as const) {
+    const c = db.contacts.find((x) => x.name === name);
+    if (c) c.nameColor = nameColor;
+  }
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
   demoNodes = demoMailboxes(scenario, now);
   demoBackups(scenario, now);
@@ -482,6 +491,7 @@ function demo(scenario: string | null = null): Db {
     friendsInCommon: [],
     keyChangedAt: null,
     banner: null,
+    nameColor: null,
     });
   }
   db.chats.push({ id: `dm-${erin}`, members: [erin], readUpTo: 0, createdAt: now - 3 * 3600 * 1000 });
@@ -617,8 +627,8 @@ function startMockGroupCall(chatId: string) {
     outgoing: true,
     state: "ringing",
     answeredAt: null,
-    microphone: true,
-    deafened: false,
+    microphone: mockSwitches.microphone,
+    deafened: mockSwitches.deafened,
     direct: null,
     rttMs: null,
     problem: null,
@@ -1212,6 +1222,12 @@ export const mockApi: CoreApi = {
     persist();
     return delay(db.profile!);
   },
+  async setNameColor(color) {
+    if (color && !/^#[0-9a-f]{6}$/i.test(color)) throw new CoreError("That colour can't be used.");
+    if (db.profile) db.profile = { ...db.profile, nameColor: color };
+    persist();
+    return delay(db.profile!);
+  },
   async setAbout(about) {
     if (about.length > 190) throw new CoreError("Keep it to 190 characters or fewer.");
     if (db.profile) db.profile = { ...db.profile, about: about.trim() || null };
@@ -1238,8 +1254,8 @@ export const mockApi: CoreApi = {
         outgoing: true,
         state: "active",
         answeredAt: Date.now(),
-        microphone: true,
-        deafened: false,
+        microphone: mockSwitches.microphone,
+        deafened: mockSwitches.deafened,
         direct: true,
         rttMs: 24,
         problem: null,
@@ -1265,8 +1281,8 @@ export const mockApi: CoreApi = {
       outgoing: true,
       state: "ringing",
       answeredAt: null,
-      microphone: true,
-      deafened: false,
+      microphone: mockSwitches.microphone,
+      deafened: mockSwitches.deafened,
       direct: null,
       rttMs: null,
       problem: null,
@@ -1308,8 +1324,8 @@ export const mockApi: CoreApi = {
       outgoing: false,
       state: "active",
       answeredAt: going.startedAt,
-      microphone: true,
-      deafened: false,
+      microphone: mockSwitches.microphone,
+      deafened: mockSwitches.deafened,
       direct: true,
       rttMs: 22,
       problem: null,
@@ -1343,17 +1359,21 @@ export const mockApi: CoreApi = {
     emitMock({ kind: "call" });
   },
   async setMicrophone(on) {
-    if (mockCall) mockCall = { ...mockCall, microphone: on, deafened: on ? false : mockCall.deafened };
+    // In a call or not: the next call starts the same way.
+    Object.assign(mockSwitches, { microphone: on, deafened: on ? false : mockSwitches.deafened });
+    if (mockCall) mockCall = { ...mockCall, ...mockSwitches };
     emitMock({ kind: "call" });
   },
   async setDeafened(on) {
-    if (mockCall && mockCall.deafened !== on) {
-      if (on) mockMicBeforeDeaf = mockCall.microphone;
-      mockCall = { ...mockCall, deafened: on, microphone: on ? false : mockMicBeforeDeaf };
+    if (mockSwitches.deafened !== on) {
+      if (on) mockMicBeforeDeaf = mockSwitches.microphone;
+      Object.assign(mockSwitches, { deafened: on, microphone: on ? false : mockMicBeforeDeaf });
+      if (mockCall) mockCall = { ...mockCall, ...mockSwitches };
     }
     emitMock({ kind: "call" });
   },
   currentCall: async () => mockCall,
+  callSwitches: async () => ({ ...mockSwitches }),
   chatPath: async () => ({ direct: true, rttMs: 18 }),
   async callLevels() {
     if (mockCall?.state !== "active") return null;

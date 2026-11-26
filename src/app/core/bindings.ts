@@ -746,6 +746,17 @@ async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> 
 }
 },
 /**
+ * Sets your name colour (`#rrggbb`), or goes back to the usual one (None).
+ */
+async setNameColor(color: string | null) : Promise<Result<Profile, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_name_color", { color }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Sets your "About me" ("" clears it).
  */
 async setAbout(about: string) : Promise<Result<Profile, CommandError>> {
@@ -1605,6 +1616,13 @@ async currentCall() : Promise<CallInfo | null> {
     return await TAURI_INVOKE("current_call");
 },
 /**
+ * Your microphone and sound for calls: the call's, or what the next call
+ * starts with.
+ */
+async callSwitches() : Promise<CallSwitches> {
+    return await TAURI_INVOKE("call_switches");
+},
+/**
  * How messages reach the others in a chat right now: directly or through
  * a relay. Nothing when no connection to them is open.
  */
@@ -2158,6 +2176,19 @@ quality: CallQuality | null;
  */
 connections: ConnectionStats[] }
 /**
+ * Your microphone and sound for calls. They carry from one call to the
+ * next, and can be set between calls, so muted stays muted.
+ */
+export type CallSwitches = { 
+/**
+ * Your microphone reaches the call.
+ */
+microphone: boolean; 
+/**
+ * You hear nothing from the call, and your microphone is off.
+ */
+deafened: boolean }
+/**
  * Why a call ended when it wasn't a plain hang-up or ringing out.
  */
 export type CallTrouble = 
@@ -2309,6 +2340,10 @@ status: CustomStatus | null;
  * Their profile banner, as on [`Profile::banner`].
  */
 banner: string | null; 
+/**
+ * Their name colour, as on [`Profile::name_color`].
+ */
+nameColor: string | null; 
 /**
  * Compare with the friend in person to check the keys are real.
  */
@@ -3177,7 +3212,12 @@ status?: CustomStatus | null;
  * Your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a
  * picture as a `data:image/...` URL (selfchat-proto `dm::Banner`).
  */
-banner?: string | null }
+banner?: string | null; 
+/**
+ * Your name colour, `#rrggbb`: friends see your username in it. The
+ * app makes it readable on each theme.
+ */
+nameColor?: string | null }
 /**
  * Who sees your picture, About me and status. Everyone else sees your
  * name and colour.
@@ -3379,7 +3419,12 @@ hold: HoldSettings;
  * Who can reach you without being your friend. Follows you to all
  * your devices.
  */
-privacy: PrivacySettings }
+privacy: PrivacySettings; 
+/**
+ * "My messages colour": a `#rrggbb` your own messages are tinted with,
+ * on this device. None: no tint.
+ */
+myMessagesColor: string | null }
 /**
  * Your own app's client ID, and for Google its client secret (Google
  * doesn't treat a desktop app's as secret, but it stays in the key store

@@ -278,6 +278,7 @@ export const tauriApi: CoreApi = {
   systemUnlock: () => commands.systemUnlock(),
   systemUnlockVerify: () => commands.systemUnlockVerify(),
   setBanner: (banner) => un(commands.setBanner(banner)),
+  setNameColor: (color) => un(commands.setNameColor(color)),
   setAbout: (about) => un(commands.setAbout(about)),
   setCustomStatus: (status) => un(commands.setCustomStatus(status)),
   setTyping: async (chatId, typing) => {
@@ -302,6 +303,7 @@ export const tauriApi: CoreApi = {
     await un(commands.setDeafened(on));
   },
   currentCall: () => commands.currentCall(),
+  callSwitches: () => commands.callSwitches(),
   chatPath: (chatId) => un(commands.chatPath(chatId)),
   callDevices: () => un(commands.callDevices()),
   setCallDevice: (kind, id) => un(commands.setCallDevice(kind, id)),

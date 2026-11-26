@@ -597,6 +597,13 @@ pub async fn set_banner(core: CoreState<'_>, banner: Option<String>) -> R<Profil
     Ok(core.set_banner(banner)?)
 }
 
+/// Sets your name colour (`#rrggbb`), or goes back to the usual one (None).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_name_color(core: CoreState<'_>, color: Option<String>) -> R<Profile> {
+    Ok(core.set_name_color(color)?)
+}
+
 /// Sets your "About me" ("" clears it).
 #[tauri::command]
 #[specta::specta]
@@ -1551,6 +1558,17 @@ pub async fn chat_path(app: AppHandle, chat_id: String) -> R<Option<selfchat_cor
     match app.state::<NetState>().0.lock().await.as_ref() {
         Some(n) => Ok(n.chat_path(&chat_id)?),
         None => Ok(None),
+    }
+}
+
+/// Your microphone and sound for calls: the call's, or what the next call
+/// starts with.
+#[tauri::command]
+#[specta::specta]
+pub async fn call_switches(app: AppHandle) -> selfchat_core::CallSwitches {
+    match app.state::<NetState>().0.lock().await.as_ref() {
+        Some(n) => n.call_switches(),
+        None => selfchat_core::CallSwitches { microphone: true, deafened: false },
     }
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Download, EyeOff, FileText, Loader2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -162,6 +162,17 @@ function State({ m, a, sending, compact }: { m: Message; a: AttachmentInfo; send
 }
 
 function Lightbox({ m, a, onClose }: { m: Message; a: AttachmentInfo; onClose: () => void }) {
+  return (
+    <MediaViewer src={api.attachmentUrl(m.id, a.id)} name={a.name} onClose={onClose}>
+      <Button size="sm" variant="ghost" className="text-white" onClick={() => void api.saveAttachmentAs(m.id, a.id, a.name)}>
+        <Download /> Save
+      </Button>
+    </MediaViewer>
+  );
+}
+
+/** A picture opened large over the app, with its actions underneath. Esc or a click outside closes it. */
+export function MediaViewer({ src, name, onClose, children }: { src: string; name: string; onClose: () => void; children?: ReactNode }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", key);
@@ -171,22 +182,20 @@ function Lightbox({ m, a, onClose }: { m: Message; a: AttachmentInfo; onClose: (
     <motion.div
       {...fade}
       role="dialog"
-      aria-label={a.name}
+      aria-label={name}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/85 p-8"
       onClick={onClose}
     >
       <motion.img
         {...pop}
-        src={api.attachmentUrl(m.id, a.id)}
-        alt={a.name}
+        src={src}
+        alt={name}
         className="max-h-[85vh] max-w-[90vw] rounded-lg object-contain"
         onClick={(e) => e.stopPropagation()}
       />
       <div className={cn("flex items-center gap-2 text-[13px] text-white/80")} onClick={(e) => e.stopPropagation()}>
-        <span className="max-w-96 truncate">{a.name}</span>
-        <Button size="sm" variant="ghost" className="text-white" onClick={() => void api.saveAttachmentAs(m.id, a.id, a.name)}>
-          <Download /> Save
-        </Button>
+        <span className="max-w-96 truncate">{name}</span>
+        {children}
         <Button size="icon-sm" variant="ghost" className="text-white" aria-label="Close" data-tooltip="Close (Esc)" onClick={onClose}>
           <X />
         </Button>

@@ -193,6 +193,7 @@ export function memberContact(m: Member, meIdentity?: string): Contact {
     about: m.about ?? null,
     status: null,
     banner: null,
+    nameColor: null,
     safetyCode: "",
     presence: m.status,
     addedAt: 0,

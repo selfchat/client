@@ -10,6 +10,9 @@ interface UiState {
   /** The chat you had open last, to come back to from Settings. */
   lastChatId: string | null;
   setLastChat: (id: string | null) => void;
+  /** Where you were before Settings (a path with its hash), to go back to. */
+  beforeSettings: string | null;
+  setBeforeSettings: (href: string) => void;
   /** A part of the chat's details to bring into view when they open. */
   inspectorFocus: "pins" | null;
   showPins: () => void;
@@ -20,6 +23,9 @@ interface UiState {
   open: (d: Exclude<DialogName, null>, chatId?: string) => void;
   close: () => void;
   toggleInspector: () => void;
+  /** Asks the open chat to start searching (the Mac's Edit › Find). Counts up on each ask. */
+  findAsked: number;
+  findInChat: () => void;
   /** In a community: the members panel beside the channel, and the channels slide-over in a narrow window. */
   membersOpen: boolean;
   toggleMembers: () => void;
@@ -39,6 +45,8 @@ export const useUi = create<UiState>((set) => ({
   inspectorFocus: null,
   lastChatId: null,
   setLastChat: (lastChatId) => set({ lastChatId }),
+  beforeSettings: null,
+  setBeforeSettings: (beforeSettings) => set({ beforeSettings }),
   showPins: () => set({ inspectorOpen: true, inspectorFocus: "pins" }),
   clearInspectorFocus: () => set({ inspectorFocus: null }),
   jump: null,
@@ -46,6 +54,8 @@ export const useUi = create<UiState>((set) => ({
   open: (dialog, chatId) => set({ dialog, dialogChatId: chatId ?? null }),
   close: () => set({ dialog: null, dialogChatId: null }),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
+  findAsked: 0,
+  findInChat: () => set((s) => ({ findAsked: s.findAsked + 1 })),
   membersOpen: true,
   toggleMembers: () => set((s) => ({ membersOpen: !s.membersOpen })),
   channelsOpen: false,
