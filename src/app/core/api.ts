@@ -16,6 +16,7 @@ import type {
   FoundFriend,
   FriendCode,
   PinnedMessage,
+  MessageInfo,
   AppState,
   ChatSummary,
   CheckItem,
@@ -90,6 +91,8 @@ export type {
   FoundFriend,
   FriendCode,
   PinnedMessage,
+  MessageInfo,
+  MessageReceipt,
   AppState,
   ChatSummary,
   CheckItem,
@@ -179,6 +182,8 @@ export interface CoreApi {
   /** A chat's pinned messages, newest pin first. */
   pinnedMessages(chatId: string): Promise<PinnedMessage[]>;
   forwardMessage(messageId: string, toChat: string): Promise<Message>;
+  /** Who one of your messages has reached and who has read it, person by person. */
+  messageInfo(messageId: string): Promise<MessageInfo>;
   /** A preview of a link, fetched by this device. Null if there's nothing to show. */
   linkPreview(url: string): Promise<LinkPreview | null>;
   /** Downloads a video link to send as a file; its path, or null when it isn't a video file. */

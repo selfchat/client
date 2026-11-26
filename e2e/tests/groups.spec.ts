@@ -30,6 +30,19 @@ test("a group of three, with permissions", async ({}, info) => {
   await expect(message(bob, "Count me in")).toBeVisible();
   await expect(message(alice, "Count me in")).toBeVisible();
 
+  // Both have read Alice's message: right-click it, Message info.
+  await message(alice, "Welcome to the trip").click({ button: "right" });
+  await alice.page.getByRole("menuitem", { name: "Message info" }).click();
+  const info = alice.page.getByRole("dialog");
+  await expect(info.getByText("Read by")).toBeVisible();
+  await expect(info.getByRole("listitem").filter({ hasText: "Bob" })).toBeVisible();
+  await expect(info.getByRole("listitem").filter({ hasText: "Carol" })).toBeVisible();
+  await alice.page.keyboard.press("Escape");
+  // Not on other people's messages.
+  await message(alice, "Count me in").click({ button: "right" });
+  await expect(alice.page.getByRole("menuitem", { name: "Message info" })).toHaveCount(0);
+  await alice.page.keyboard.press("Escape");
+
   // Details start closed. Open them to see who may rename the group.
   for (const d of [alice, bob, carol]) {
     await d.page.getByRole("button", { name: "Show details" }).click();

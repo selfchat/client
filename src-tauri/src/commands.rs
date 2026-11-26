@@ -5,7 +5,7 @@ use selfchat_core::net::{DeviceCodeListener, DeviceCodeState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
     AppState, BackupSchedule, BackupSignIn, BackupStorage, BackupStorageKind, ChatSummary, CheckItem, Contact, Core,
-    DeviceInfo, EmbedInfo, FoundBackup, FriendLinks, GroupGrant, Mailbox, Message, NetworkStatus, NewAccount,
+    DeviceInfo, EmbedInfo, FoundBackup, FriendLinks, GroupGrant, Mailbox, Message, MessageInfo, NetworkStatus, NewAccount,
     PinnedMessage, Profile, S3Keys, S3Location, SendOptions, Settings, SignInClient, UserStatus,
 };
 use serde::Serialize;
@@ -666,6 +666,13 @@ pub async fn pin_message(core: CoreState<'_>, message_id: String, on: bool) -> R
 #[specta::specta]
 pub async fn pinned_messages(core: CoreState<'_>, chat_id: String) -> R<Vec<PinnedMessage>> {
     Ok(core.pinned(&chat_id)?)
+}
+
+/// Who one of your messages has reached and who has read it.
+#[tauri::command]
+#[specta::specta]
+pub async fn message_info(core: CoreState<'_>, message_id: String) -> R<MessageInfo> {
+    Ok(core.message_info(&message_id)?)
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
-import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, Info, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, popDown, reactionPop, spring } from "@selfchat/ui";
@@ -125,6 +125,7 @@ export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMes
   a.showStatus === b.showStatus &&
   a.editing === b.editing &&
   !!a.onPin === !!b.onPin &&
+  !!a.onInfo === !!b.onInfo &&
   a.fresh === b.fresh &&
   a.moderator === b.moderator &&
   a.quiet === b.quiet &&
@@ -142,6 +143,7 @@ function ChatMessageRow({
   onEdit,
   onReply,
   onForward,
+  onInfo,
   onJump,
   onPin,
   fresh,
@@ -159,6 +161,8 @@ function ChatMessageRow({
   onEdit: (on: boolean) => void;
   onReply: () => void;
   onForward: () => void;
+  /** Opens Message info; only for your own messages, where it's shown. */
+  onInfo?: () => void;
   onJump: (id: string) => void;
   /** Pins or unpins; missing when you may not pin here. */
   onPin?: (on: boolean) => void;
@@ -174,6 +178,7 @@ function ChatMessageRow({
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState(false);
   const [picker, setPicker] = useState(false);
+  const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const local = m.id.startsWith("local-");
   const failed = m.mine && m.status === "failed";
   const resend = useResend(m.chatId);
@@ -225,6 +230,15 @@ function ChatMessageRow({
     ) : null;
 
   const tinted = m.mine && isHex(mineColor);
+  // Right-click, or press and hold on a touch screen, opens the menu. Not
+  // on links, files or selected text, which keep the system's own menu.
+  const menuHere = !local && !editing && !m.deleted;
+  const ownMenu = (target: EventTarget | null) =>
+    menuHere && !(target as Element | null)?.closest?.("a, video, audio, input, textarea") && !window.getSelection()?.toString();
+  const stopHold = () => {
+    if (hold.current) clearTimeout(hold.current);
+    hold.current = undefined;
+  };
 
   return (
     <motion.div
@@ -232,6 +246,19 @@ function ChatMessageRow({
       id={`msg-${m.id}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
+      onContextMenu={(e) => {
+        if (!ownMenu(e.target)) return;
+        e.preventDefault();
+        setMenu(true);
+      }}
+      onPointerDown={(e) => {
+        if (e.pointerType !== "touch" || !ownMenu(e.target)) return;
+        stopHold();
+        hold.current = setTimeout(() => setMenu(true), 500);
+      }}
+      onPointerUp={stopHold}
+      onPointerCancel={stopHold}
+      onPointerMove={stopHold}
       style={tinted ? tintVars(mineColor) : undefined}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
@@ -439,6 +466,7 @@ function ChatMessageRow({
                   m.mine && m.body !== undefined && { label: "Edit", icon: <Pencil />, run: () => onEdit(true) },
                   { label: "Reply", icon: <CornerUpLeft />, run: onReply },
                   { label: "Forward", icon: <Forward />, run: onForward },
+                  onInfo && !local && { label: "Message info", icon: <Info />, run: onInfo },
                   onPin &&
                     (m.pinned
                       ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }

@@ -804,6 +804,9 @@ impl Core {
                     s.store.outbox_delete(row.seq)?;
                     if let Some(id) = &row.message_id {
                         s.store.mark_reached(id)?;
+                        if Self::note_receipt(s, id, &row.device, false)? {
+                            changed = s.store.message_chat(id)?;
+                        }
                         let status = s.store.message_status(id)?;
                         if matches!(status.as_deref(), Some("waiting" | "stored")) && !Self::someone_still_waiting(s, id)? {
                             s.store.set_status(id, MessageStatus::Delivered)?;
@@ -815,6 +818,9 @@ impl Core {
                     s.store.outbox_delete(row.seq)?;
                     if let Some(id) = &row.message_id {
                         s.store.mark_reached(id)?;
+                        if Self::note_receipt(s, id, &row.device, true)? {
+                            changed = s.store.message_chat(id)?;
+                        }
                         if s.store.message_status(id)?.as_deref() == Some("waiting") && !Self::someone_still_waiting(s, id)? {
                             s.store.set_status(id, MessageStatus::Stored)?;
                             changed = s.store.message_chat(id)?;
@@ -850,6 +856,21 @@ impl Core {
         let outbox = self.with(|s| s.store.outbox_len()).unwrap_or(0);
         self.update_network(|n| n.outbox = outbox as u32);
         Ok(())
+    }
+
+    /// Records that a device of someone a message went to has it (`stored`:
+    /// on their mailbox server). True if that person's receipt changed.
+    fn note_receipt(s: &Session, message_id: &str, device: &str, stored: bool) -> Result<bool> {
+        let Some(chat) = s.store.message_chat(message_id)? else { return Ok(false) };
+        let Some(group) = s.store.active_group(&chat)? else { return Ok(false) };
+        let Some(identity) = s.mls.members(&gid_bytes(&group.group_id)?)?.into_iter().find(|c| c.device == device).map(|c| c.identity)
+        else {
+            return Ok(false);
+        };
+        if identity == s.me() {
+            return Ok(false);
+        }
+        s.store.mark_receipt(message_id, &identity, stored, now_ms())
     }
 
     /// Whether someone else in a message's chat hasn't got it on any of their
@@ -1554,7 +1575,7 @@ impl Core {
                     s.store.mark_read(chat_id, up_to)?;
                     s.store.set_read_sent_up_to(chat_id, up_to)?;
                     events.push(CoreEvent::Chats);
-                } else if s.store.mark_mine_read(chat_id, &me, up_to)? > 0 {
+                } else if s.store.mark_mine_read(chat_id, &me, &sender.identity, up_to, now_ms())? > 0 {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }

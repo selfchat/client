@@ -236,6 +236,33 @@ impl MessageStatus {
     }
 }
 
+/// Who one of your messages has reached and who has read it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct MessageInfo {
+    pub message_id: String,
+    /// The message's own ticks.
+    pub status: MessageStatus,
+    /// Each person it was sent to. Empty for messages sent before this was
+    /// kept, which only have `status`.
+    pub people: Vec<MessageReceipt>,
+}
+
+/// Where one of your messages is for one person. Times in milliseconds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct MessageReceipt {
+    pub identity: String,
+    /// When it reached their mailbox server, if it went there first.
+    pub stored_at: Option<i64>,
+    /// When one of their devices had it.
+    pub delivered_at: Option<i64>,
+    /// When they read it.
+    pub read_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]

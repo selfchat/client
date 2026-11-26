@@ -1017,6 +1017,17 @@ async forwardMessage(messageId: string, toChat: string) : Promise<Result<Message
 }
 },
 /**
+ * Who one of your messages has reached and who has read it.
+ */
+async messageInfo(messageId: string) : Promise<Result<MessageInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("message_info", { messageId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Fetches a preview of a link (from this device only). None if the page
  * has nothing to show.
  */
@@ -2990,6 +3001,35 @@ call: CallRecord | null;
  * sent it.
  */
 media: MediaRule }
+/**
+ * Who one of your messages has reached and who has read it.
+ */
+export type MessageInfo = { messageId: string; 
+/**
+ * The message's own ticks.
+ */
+status: MessageStatus; 
+/**
+ * Each person it was sent to. Empty for messages sent before this was
+ * kept, which only have `status`.
+ */
+people: MessageReceipt[] }
+/**
+ * Where one of your messages is for one person. Times in milliseconds.
+ */
+export type MessageReceipt = { identity: string; 
+/**
+ * When it reached their mailbox server, if it went there first.
+ */
+storedAt: number | null; 
+/**
+ * When one of their devices had it.
+ */
+deliveredAt: number | null; 
+/**
+ * When they read it.
+ */
+readAt: number | null }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's mailbox server.

@@ -316,6 +316,7 @@ export function useCoreEvents() {
       if (e.kind === "messages") {
         void qc.invalidateQueries({ queryKey: qk.messages(e.chatId) });
         later(["pinned", e.chatId]);
+        later(["message-info"]);
         later(qk.chats);
       } else if (e.kind === "chats") {
         later(qk.chats);

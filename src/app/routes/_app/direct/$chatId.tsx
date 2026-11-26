@@ -8,6 +8,7 @@ import { EmojiButton } from "../../../components/emoji-button";
 import { GifButton, gifFull, useGifsAvailable } from "../../../components/gif-button";
 import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
+import { MessageInfoDialog } from "../../../components/message-info";
 import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
 import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
@@ -157,6 +158,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     updateDraft(chat.id, (d) => ({ files: typeof f === "function" ? f(d.files) : f }));
   const [editing, setEditing] = useState<string | null>(null);
   const [forwarding, setForwarding] = useState<Message | null>(null);
+  const [infoFor, setInfoFor] = useState<Message | null>(null);
   const [dragging, setDragging] = useState(false);
   const [original, setOriginal] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -399,6 +401,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       )}
       </AnimatePresence>
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
+      <MessageInfoDialog message={infoFor} chat={chat} people={people} onClose={() => setInfoFor(null)} />
       <PaneHeader>
         {chat.kind === "direct" && chat.members[0] ? (
           <ProfileOpener identity={chat.members[0].identityId} label={name} className="flex-none">
@@ -543,6 +546,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
               composer.current?.focus();
             }}
             onForward={setForwarding}
+            onInfo={setInfoFor}
             onJump={jump}
             onPin={chat.rights.editGroup ? (id, on) => pin.mutate({ id, on }) : undefined}
             moderator={chat.kind === "group" && !!chat.owner && chat.rights.editGroup}
