@@ -23,6 +23,7 @@ import {
   useLoadOlder,
   useMarkRead,
   useMessages,
+  forgetHistory,
   usePinMessage,
   usePinned,
   useProfile,
@@ -128,6 +129,8 @@ function ChatScreen() {
 function ChatPane({ chat }: { chat: ChatSummary }) {
   const profile = useProfile();
   const messages = useMessages(chat.id);
+  // Leaving a chat lets go of the older messages scrolled back to.
+  useEffect(() => () => forgetHistory(chat.id), [chat.id]);
   const send = useSendMessage(chat.id);
   const gifs = useGifsAvailable();
   const markRead = useMarkRead();

@@ -280,9 +280,14 @@ export function useNetworkStatus() {
   return useQuery({ queryKey: ["network"], queryFn: () => api.networkStatus(), refetchInterval: 30_000 });
 }
 
-/** How messages reach the others in a chat: directly or through a relay. Checked every few seconds. */
+/** How messages reach the others in a chat: directly or through a relay. Checked now and then, and when the network changes. */
 export function useChatPath(chatId: string) {
-  return useQuery({ queryKey: ["chat-path", chatId], queryFn: () => api.chatPath(chatId), refetchInterval: 5_000 });
+  return useQuery({ queryKey: ["chat-path", chatId], queryFn: () => api.chatPath(chatId), refetchInterval: 15_000 });
+}
+
+/** Forgets how far back a chat was scrolled, so leaving it lets go of the older messages loaded. */
+export function forgetHistory(chatId: string) {
+  history.delete(chatId);
 }
 
 /**
@@ -291,43 +296,61 @@ export function useChatPath(chatId: string) {
  */
 export function useCoreEvents() {
   const qc = useQueryClient();
-  useEffect(
-    () =>
-      api.onEvent((e) => {
-        if (e.kind === "messages") {
-          void qc.invalidateQueries({ queryKey: qk.messages(e.chatId) });
-          void qc.invalidateQueries({ queryKey: ["pinned", e.chatId] });
-          void qc.invalidateQueries({ queryKey: qk.chats });
-        } else if (e.kind === "chats") {
-          void qc.invalidateQueries({ queryKey: qk.chats });
-          void qc.invalidateQueries({ queryKey: qk.contacts });
-          void qc.invalidateQueries({ queryKey: ["blocked"] });
-        } else if (e.kind === "profile") {
-          void qc.invalidateQueries({ queryKey: qk.state });
-        } else if (e.kind === "typing") {
-          void qc.invalidateQueries({ queryKey: ["typing", e.chatId] });
-          void qc.invalidateQueries({ queryKey: ["typing-any"] });
-        } else if (e.kind === "call") {
-          void qc.invalidateQueries({ queryKey: ["call"] });
-        } else if (e.kind === "devices") {
-          void qc.invalidateQueries({ queryKey: ["devices"] });
-        } else if (e.kind === "recovery") {
-          void qc.invalidateQueries({ queryKey: ["friend-recovery"] });
-          void qc.invalidateQueries({ queryKey: ["held-shares"] });
-        } else if (e.kind === "backups") {
-          void qc.invalidateQueries({ queryKey: ["backup-storages"] });
-        } else if (e.kind === "gifFavorites") {
-          void qc.invalidateQueries({ queryKey: ["gifFavorites"] });
-        } else if (e.kind === "network") {
-          void qc.invalidateQueries({ queryKey: ["network"] });
-          void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
-          void qc.invalidateQueries({ queryKey: ["gifStatus"] });
-          void qc.invalidateQueries({ queryKey: qk.check });
-          void qc.invalidateQueries({ queryKey: ["mailbox-offers"] });
-        }
-      }),
-    [qc],
-  );
+  useEffect(() => {
+    // Lists many events touch (the chat list, friends) are refreshed once
+    // for a burst of events, not once each: friends' statuses arriving
+    // together, or messages coming in, would otherwise reload them dozens
+    // of times.
+    const soon = new Map<string, readonly unknown[]>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const later = (queryKey: readonly unknown[]) => {
+      soon.set(JSON.stringify(queryKey), queryKey);
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        const keys = [...soon.values()];
+        soon.clear();
+        keys.forEach((queryKey) => void qc.invalidateQueries({ queryKey }));
+      }, 150);
+    };
+    const off = api.onEvent((e) => {
+      if (e.kind === "messages") {
+        void qc.invalidateQueries({ queryKey: qk.messages(e.chatId) });
+        later(["pinned", e.chatId]);
+        later(qk.chats);
+      } else if (e.kind === "chats") {
+        later(qk.chats);
+        later(qk.contacts);
+        later(["blocked"]);
+      } else if (e.kind === "profile") {
+        void qc.invalidateQueries({ queryKey: qk.state });
+      } else if (e.kind === "typing") {
+        void qc.invalidateQueries({ queryKey: ["typing", e.chatId] });
+        void qc.invalidateQueries({ queryKey: ["typing-any"] });
+      } else if (e.kind === "call") {
+        void qc.invalidateQueries({ queryKey: ["call"] });
+      } else if (e.kind === "devices") {
+        void qc.invalidateQueries({ queryKey: ["devices"] });
+      } else if (e.kind === "recovery") {
+        void qc.invalidateQueries({ queryKey: ["friend-recovery"] });
+        void qc.invalidateQueries({ queryKey: ["held-shares"] });
+      } else if (e.kind === "backups") {
+        void qc.invalidateQueries({ queryKey: ["backup-storages"] });
+      } else if (e.kind === "gifFavorites") {
+        void qc.invalidateQueries({ queryKey: ["gifFavorites"] });
+      } else if (e.kind === "network") {
+        later(["network"]);
+        later(["mailbox-servers"]);
+        later(["gifStatus"]);
+        later(qk.check);
+        later(["mailbox-offers"]);
+        later(["chat-path"]);
+      }
+    });
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
+  }, [qc]);
 }
 
 function useChatMutation<A>(fn: (a: A) => Promise<ChatSummary>) {
