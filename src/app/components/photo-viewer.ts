@@ -69,7 +69,8 @@ export function openPhotos(
   // The zoom starts from the picture as it shows in the chat.
   pswp.addFilter("thumbEl", (thumb, data) => {
     const el = data.element as HTMLElement | undefined;
-    return (el instanceof HTMLImageElement ? el : el?.querySelector("img")) ?? thumb;
+    // PhotoSwipe's type says an element, though it copes without one.
+    return ((el instanceof HTMLImageElement ? el : el?.querySelector("img")) ?? thumb) as HTMLElement;
   });
   if (onSave) {
     pswp.on("uiRegister", () => {
