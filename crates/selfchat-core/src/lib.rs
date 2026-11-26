@@ -143,6 +143,8 @@ pub struct Core {
     hints: Mutex<Vec<(String, String)>>,
     /// Friends whose devices to look up on the DHT right away.
     lookups: Mutex<Vec<String>>,
+    /// Key packages handed out this hour: by who asked, and in all.
+    key_packages_given: Mutex<KeyPackageLimit>,
     /// Friends' presence and when it expires.
     presence: Mutex<std::collections::HashMap<String, (Presence, i64)>>,
     /// No input in the app for a while: shows as Away.
@@ -179,6 +181,46 @@ pub fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// Key packages are made on request, each stored until used, so asking
+/// for them without end would fill the database and slow the app. Each
+/// hour: friends and your own devices may have 60 each, anyone else 5
+/// each, and everyone else together 100.
+#[derive(Default)]
+pub(crate) struct KeyPackageLimit {
+    hour: i64,
+    by: std::collections::HashMap<String, u32>,
+    strangers: u32,
+}
+
+impl KeyPackageLimit {
+    const PER_FRIEND: u32 = 60;
+    const PER_STRANGER: u32 = 5;
+    const ALL_STRANGERS: u32 = 100;
+
+    /// Whether `who` may have another key package now, counting it if so.
+    pub(crate) fn take(&mut self, who: &str, friend: bool, now: i64) -> bool {
+        let hour = now / 3_600_000;
+        if hour != self.hour {
+            *self = Self { hour, ..Self::default() };
+        }
+        let n = self.by.entry(who.to_owned()).or_default();
+        let ok = if friend { *n < Self::PER_FRIEND } else { *n < Self::PER_STRANGER && self.strangers < Self::ALL_STRANGERS };
+        if ok {
+            *n += 1;
+            if !friend {
+                self.strangers += 1;
+            }
+        }
+        ok
+    }
+}
+
+/// A colour someone sent: only `#rrggbb`, so nothing else reaches styles.
+pub(crate) fn clean_color(color: &str) -> Option<String> {
+    let c = color.trim();
+    (c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())).then(|| c.to_ascii_lowercase())
 }
 
 /// A name as shown: trimmed, without control or invisible characters (so
@@ -234,6 +276,7 @@ impl Core {
             relay_url: Mutex::new(None),
             hints: Mutex::new(Vec::new()),
             lookups: Mutex::new(Vec::new()),
+            key_packages_given: Mutex::new(KeyPackageLimit::default()),
             presence: Mutex::new(std::collections::HashMap::new()),
             idle: Mutex::new(false),
             typing: Mutex::new(std::collections::HashMap::new()),
@@ -734,7 +777,7 @@ impl Core {
                 row.name = clean_name(name);
             }
             if let Some(dev) = link.device.map(|d| d.encode()) {
-                if !row.devices.contains(&dev) {
+                if !row.devices.contains(&dev) && !s.store.is_device_removed(&dev)? {
                     row.devices.push(dev.clone());
                 }
                 if let Some(relay) = &link.relay {
@@ -1123,6 +1166,29 @@ pub(crate) fn status_live(st: &crate::CustomStatus) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn key_packages_are_handed_out_within_limits() {
+        let mut l = super::KeyPackageLimit::default();
+        let hour = 3_600_000;
+        assert!((0..5).all(|_| l.take("stranger", false, hour)));
+        assert!(!l.take("stranger", false, hour), "five an hour for someone you don't know");
+        assert!((0..60).all(|_| l.take("friend", true, hour)));
+        assert!(!l.take("friend", true, hour));
+        // Many strangers together stop at a hundred.
+        let given = (0..200).filter(|i| l.take(&format!("s{i}"), false, hour)).count();
+        assert_eq!(given, 95);
+        // A new hour starts again.
+        assert!(l.take("stranger", false, 2 * hour));
+    }
+
+    #[test]
+    fn only_plain_colours_are_taken() {
+        assert_eq!(super::clean_color("#C8F542").as_deref(), Some("#c8f542"));
+        for bad in ["red", "#fff", "#12345g", "#123456;background:url(x)", ""] {
+            assert_eq!(super::clean_color(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn names_lose_invisible_characters() {

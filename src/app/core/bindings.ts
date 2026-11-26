@@ -1202,9 +1202,9 @@ async fileCleanup() : Promise<Result<FileCleanup, CommandError>> {
  * Makes new recovery words and moves your account to them. Returns the
  * new words, to save.
  */
-async replaceRecoveryWords() : Promise<Result<string[], CommandError>> {
+async replaceRecoveryWords(keep: string[]) : Promise<Result<string[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("replace_recovery_words") };
+    return { status: "ok", data: await TAURI_INVOKE("replace_recovery_words", { keep }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

@@ -975,7 +975,7 @@ export const mockApi: CoreApi = {
   async restoreFromMailbox() {
     throw new CoreError("Restoring from a mailbox needs the desktop app.");
   },
-  async replaceRecoveryWords() {
+  async replaceRecoveryWords(_keep) {
     requireProfile();
     db.words = [...db.words].sort(() => Math.random() - 0.5);
     db.profile = { ...db.profile!, recoverySaved: false };

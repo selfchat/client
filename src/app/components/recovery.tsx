@@ -3,8 +3,9 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Ban, Download, Lock, Printer, ShieldAlert } from "lucide-react";
-import { Button, Dialog, Input, cn, slide } from "@selfchat/ui";
+import { Button, Checkbox, Dialog, Input, cn, slide } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
+import { useDevices } from "../core/queries";
 import { DocsLink } from "./docs-link";
 
 export function WordsGrid({ words, className }: { words: string[]; className?: string }) {
@@ -174,11 +175,15 @@ export function WordsWarning() {
 /**
  * Replacing your recovery words, if someone else may have seen them: new
  * words and a new identity key. Friends and chats stay; the old words stop
- * working once friends' apps and your mailboxes hear about it.
+ * working once friends' apps and your mailboxes hear about it. First you
+ * pick which of your other devices you still trust: the rest are removed,
+ * and only the ones you keep get the new words.
  */
 export function ReplaceWordsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [step, setStep] = useState<"intro" | "words" | "confirm">("intro");
+  const [step, setStep] = useState<"intro" | "devices" | "words" | "confirm">("intro");
   const [words, setWords] = useState<string[] | null>(null);
+  const others = (useDevices().data ?? []).filter((d) => !d.thisDevice);
+  const [keep, setKeep] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const qc = useQueryClient();
@@ -186,6 +191,7 @@ export function ReplaceWordsDialog({ open, onClose }: { open: boolean; onClose: 
   useEffect(() => {
     if (open && !words) {
       setStep("intro");
+      setKeep([]);
       setError(null);
     }
   }, [open, words]);
@@ -194,7 +200,7 @@ export function ReplaceWordsDialog({ open, onClose }: { open: boolean; onClose: 
     setBusy(true);
     setError(null);
     try {
-      setWords(await api.replaceRecoveryWords());
+      setWords(await api.replaceRecoveryWords(keep));
       setStep("words");
       await qc.invalidateQueries();
     } catch (e) {
@@ -227,7 +233,8 @@ export function ReplaceWordsDialog({ open, onClose }: { open: boolean; onClose: 
           {step === "intro" && (
             <>
               <ul className="flex list-disc flex-col gap-1.5 pl-5 text-[13.5px] text-muted">
-                <li>You get 24 new words. Your friends, chats and devices stay.</li>
+                <li>You get 24 new words. Your friends and chats stay.</li>
+                <li>You choose which of your other devices you still trust. The others are removed and don't get the new words.</li>
                 <li>Your friends' apps switch to your new key and show that it changed, with a new safety code.</li>
                 <li>Your old words stop working: friends' apps and your mailboxes refuse them from then on.</li>
                 <li>Friends who keep a piece of your words get new pieces.</li>
@@ -243,6 +250,59 @@ export function ReplaceWordsDialog({ open, onClose }: { open: boolean; onClose: 
               <div className="mt-5 flex justify-end gap-2">
                 <Button variant="ghost" onClick={onClose} disabled={busy}>
                   Cancel
+                </Button>
+                {others.length > 0 ? (
+                  <Button variant="primary" onClick={() => setStep("devices")}>
+                    Next
+                  </Button>
+                ) : (
+                  <Button variant="danger" onClick={() => void replace()} disabled={busy}>
+                    {busy ? "Replacing…" : "Make new words"}
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
+          {step === "devices" && (
+            <>
+              <p className="text-[13.5px] text-muted">
+                Tick the devices you still trust. Any device you don&apos;t tick is removed from your account and your chats, and
+                never gets the new words. If one may be lost or stolen, leave it unticked.
+              </p>
+              <ul className="mt-3 flex flex-col gap-1 rounded-xl border border-line bg-surface p-1.5">
+                {others.map((d) => {
+                  const on = keep.includes(d.id);
+                  return (
+                    <li key={d.id}>
+                      <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-hover">
+                        <Checkbox
+                          checked={on}
+                          onCheckedChange={(v) => setKeep((k) => (v === true ? [...k, d.id] : k.filter((x) => x !== d.id)))}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium text-fg">{d.name}</span>
+                          <span className="block text-[12.5px] text-faint">
+                            {d.online ? "Online now" : d.lastSeen ? `Last seen ${new Date(d.lastSeen).toLocaleDateString()}` : "Not seen yet"}
+                          </span>
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="mt-3 text-[12.5px] text-faint" aria-live="polite">
+                {others.length - keep.length === 0
+                  ? "All your devices stay."
+                  : `${others.length - keep.length} of your devices will be removed.`}
+              </p>
+              {error && (
+                <p role="alert" className="mt-3 text-[13px] text-danger">
+                  {error}
+                </p>
+              )}
+              <div className="mt-5 flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setStep("intro")} disabled={busy}>
+                  Back
                 </Button>
                 <Button variant="danger" onClick={() => void replace()} disabled={busy}>
                   {busy ? "Replacing…" : "Make new words"}

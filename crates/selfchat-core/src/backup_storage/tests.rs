@@ -389,7 +389,7 @@ async fn new_recovery_words_replace_the_backups_the_old_ones_open() {
     let id = a.core.add_backup_storage(server.location(""), server.keys(), DAILY, 7).unwrap();
     a.core.back_up_to_storage(&id, true).await;
     let before = server.names();
-    a.core.replace_recovery_words().unwrap();
+    a.core.replace_recovery_words(&[]).unwrap();
     assert!(due_ids(&a, now_ms()).contains(&id), "a fresh backup is asked for");
     a.core.back_up_to_storage(&id, true).await;
     let after = server.names();

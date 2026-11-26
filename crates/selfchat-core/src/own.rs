@@ -119,7 +119,8 @@ impl Core {
             Ok(p) => p,
             Err(e) => match Self::retired_words(s) {
                 Some(old) => crypto::open(&old.derive(LABEL_OWN), &bytes, AAD)?,
-                None => return Err(e),
+                // Sealed to this device alone: new recovery words.
+                None => crypto::open_sealed(&s.device.to_bytes(), &bytes).map_err(|_| e)?,
             },
         };
         let note: OwnNote = serde_json::from_slice(&plain).map_err(|_| Error::Protocol("A note couldn't be read.".into()))?;

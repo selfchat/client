@@ -79,6 +79,8 @@ const DEVICE_LABEL: &str = "selfchat 2026-11 backup storage device";
 const WATCH_EVERY_MS: i64 = 60 * 1000;
 /// After a failure, wait this long, doubled each time up to the longest.
 const RETRY_MS: i64 = 60 * 1000;
+/// Busy this long, and the storage likely has a stray lock file.
+const BUSY_TOO_LONG_MS: i64 = 24 * 60 * 60 * 1000;
 const RETRY_MAX_MS: i64 = 60 * 60 * 1000;
 /// Your devices take turns on a mailbox: each later one waits this much
 /// longer before backing up on its own, so they don't send at once.
@@ -192,6 +194,9 @@ pub(crate) struct DeviceState {
     /// Folders for recovery words you replaced: their backups are deleted
     /// after the next one under the new words.
     pub old_folders: Vec<String>,
+    /// Since when the storage has said another device is backing up, every
+    /// time this device tried.
+    pub busy_since: Option<i64>,
 }
 
 /// When the data a backup holds last changed.
@@ -867,6 +872,7 @@ impl Core {
                     st.backups = Some(h.count);
                     st.failures = 0;
                     st.retry_at = None;
+                    st.busy_since = None;
                 };
                 match outcome {
                     Ok(Outcome::Done { at, holding, warning }) => {
@@ -881,7 +887,15 @@ impl Core {
                     }
                     Ok(Outcome::Busy) => {
                         st.retry_at = Some(now + RETRY_MS);
-                        if asked {
+                        let since = *st.busy_since.get_or_insert(now);
+                        // A turn lasts minutes. Busy for a day means a stray
+                        // lock file, maybe one someone else put there.
+                        if now - since > BUSY_TOO_LONG_MS {
+                            st.error = Some(format!(
+                                "Backups here have been busy for over a day. If none of your devices is backing up, delete the file {} in the storage.",
+                                backend::LOCK
+                            ));
+                        } else if asked {
                             st.error = Some("Another of your devices is backing up there now. Try again in a few minutes.".into());
                         }
                     }

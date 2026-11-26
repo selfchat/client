@@ -130,8 +130,14 @@ fn details_are_tidied_and_checked() {
         S3Location { bucket: "..".into(), ..typed.clone() },
         S3Location { folder: "a/../b".into(), ..typed.clone() },
         S3Location { region: "us east".into(), ..typed.clone() },
+        // Unencrypted over the internet.
+        S3Location { endpoint: "http://s3.example.com".into(), ..typed.clone() },
     ] {
         assert!(bad.clone().checked().is_err(), "{bad:?}");
+    }
+    // Plain http:// is fine on this computer or your own network.
+    for local in ["http://127.0.0.1:9000", "http://192.168.1.20:9000", "http://nas.local:9000", "http://minio:9000", "http://[::1]:9000"] {
+        assert!(S3Location { endpoint: local.into(), ..typed.clone() }.checked().is_ok(), "{local}");
     }
     let keys = S3Keys { access_key: " AKID \n".into(), secret_key: "s3cr3t/+".into() }.checked().unwrap();
     assert_eq!(keys.access_key, "AKID");

@@ -229,7 +229,8 @@ export interface CoreApi {
   /** Restores with only the recovery words, from your mailbox. */
   restoreFromMailbox(words: string): Promise<Profile>;
   /** Makes new recovery words and moves your account to them. Returns the new words, to save. */
-  replaceRecoveryWords(): Promise<string[]>;
+  /** New recovery words. `keep` is your other devices you still trust; the rest are removed first. */
+  replaceRecoveryWords(keep: string[]): Promise<string[]>;
   /** Who holds a share of your recovery words. */
   friendRecovery(): Promise<FriendRecovery>;
   /** Gives each friend a share of your recovery words; any `needed` of them can help you back in. */
