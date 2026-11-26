@@ -1125,18 +1125,21 @@ pub async fn gif_search(app: AppHandle, query: String, page: u32) -> R<selfchat_
     }
 }
 
-/// A GIF from the last searches as a data URL: the small preview, or the
-/// whole GIF to send.
-#[tauri::command]
-#[specta::specta]
-pub async fn gif_data(app: AppHandle, id: String, preview: bool) -> R<String> {
-    let bytes = match gif_way(&app).await.ok_or_else(no_gifs)? {
-        GifWay::Server(net, route) => net.gif_bytes(&route, &id, preview).await?,
+/// A GIF's bytes: a favourite on this device, or one from the last
+/// searches (the small preview, or the whole GIF).
+async fn gif_bytes(app: &AppHandle, id: &str, kind: GifKind) -> R<Vec<u8>> {
+    if kind == GifKind::Favorite {
+        let core = app.state::<Arc<Core>>().inner().clone();
+        return core.gif_favorite_data(id)?.ok_or_else(|| CommandError { message: "That GIF isn't a favourite any more.".into() });
+    }
+    let preview = kind == GifKind::Preview;
+    Ok(match gif_way(app).await.ok_or_else(no_gifs)? {
+        GifWay::Server(net, route) => net.gif_bytes(&route, id, preview).await?,
         GifWay::Direct(gifs) => {
             let mut bytes = Vec::new();
             loop {
                 let (part, total) = gifs
-                    .part(&id, preview, bytes.len() as u64, 512 * 1024)
+                    .part(id, preview, bytes.len() as u64, 512 * 1024)
                     .await
                     .map_err(|e| CommandError { message: e.to_string() })?;
                 bytes.extend_from_slice(&part);
@@ -1145,7 +1148,71 @@ pub async fn gif_data(app: AppHandle, id: String, preview: bool) -> R<String> {
                 }
             }
         }
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GifKind {
+    Favorite,
+    Preview,
+    Full,
+}
+
+/// GIFs for the picker, as plain images: gif://localhost/fav/<id>,
+/// /preview/<id> or /full/<id> (http://gif.localhost/... on Windows). The
+/// webview loads and caches them itself, so no copy of the GIF sits in
+/// the page's memory as text.
+pub(crate) async fn gif_response(app: &AppHandle, request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let mut parts = request.uri().path().trim_start_matches('/').splitn(2, '/');
+    let kind = match parts.next() {
+        Some("fav") => GifKind::Favorite,
+        Some("preview") => GifKind::Preview,
+        Some("full") => GifKind::Full,
+        _ => return Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).expect("response"),
     };
+    let id = parts.next().map(percent_decode).unwrap_or_default();
+    let bytes = if id.is_empty() { Err(no_gifs()) } else { gif_bytes(app, &id, kind).await };
+    match bytes {
+        Ok(bytes) => {
+            let mime = if bytes.starts_with(b"RIFF") { "image/webp" } else if bytes.starts_with(b"\x89PNG") { "image/png" } else { "image/gif" };
+            Response::builder()
+                .header(header::CONTENT_TYPE, mime)
+                .header("X-Content-Type-Options", "nosniff")
+                // Favourites change only by id; search results are kept by
+                // the service for a while.
+                .header(header::CACHE_CONTROL, "private, max-age=3600")
+                .body(bytes)
+                .expect("response")
+        }
+        Err(_) => Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).expect("response"),
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A GIF from the last searches as a data URL: the small preview, or the
+/// whole GIF to send.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_data(app: AppHandle, id: String, preview: bool) -> R<String> {
+    let bytes = gif_bytes(&app, &id, if preview { GifKind::Preview } else { GifKind::Full }).await?;
     Ok(format!("data:image/gif;base64,{}", selfchat_proto::dm::encode_bytes(&bytes)))
 }
 

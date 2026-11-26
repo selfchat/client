@@ -133,6 +133,11 @@ export const tauriApi: CoreApi = {
   shareMailboxGifs: (id, on) => un(commands.shareMailboxGifs(id, on)).then(() => {}),
   gifSearch: (query, page) => un(commands.gifSearch(query, page)),
   gifData: (id, preview) => un(commands.gifData(id, preview)),
+  gifUrl: (kind, id) => {
+    const path = `${kind}/${encodeURIComponent(id)}`;
+    // WebView2 serves custom schemes as http://<scheme>.localhost.
+    return /Windows/i.test(navigator.userAgent) ? `http://gif.localhost/${path}` : `gif://localhost/${path}`;
+  },
   async pickFiles() {
     return un(commands.pickOpenPaths(false));
   },

@@ -287,6 +287,8 @@ export interface CoreApi {
   gifSearch(query: string, page: number): Promise<GifPage>;
   /** A GIF from the last searches as a data URL: the small preview, or the whole GIF to send. */
   gifData(id: string, preview: boolean): Promise<string>;
+  /** Where the picker's <img> loads a GIF from: a favourite, a search result's preview, or the whole GIF. No copy of it is kept in the page. */
+  gifUrl(kind: "fav" | "preview" | "full", id: string): string;
   /** Files dropped on the window: called with "over" while dragging, then the paths. Returns an unsubscribe. */
   onFileDrop(cb: (e: { type: "over" | "leave" } | { type: "drop"; paths: string[] }) => void): () => void;
   /** Changes what a member of a group may do (the owner only). */
