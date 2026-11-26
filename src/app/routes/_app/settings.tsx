@@ -80,7 +80,7 @@ import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { GIF_HEADS_UP, GIF_SEARCH_CHOICES, gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
-import { DocsLink } from "../../components/docs-link";
+import { DocsLink, ExternalLink } from "../../components/docs-link";
 import { SETTINGS_DOCS } from "../../lib/docs";
 import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
 import { bannerStyle } from "../../lib/banner";
@@ -1252,8 +1252,8 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
             <motion.div key="how" {...collapse} className="overflow-hidden">
               <ol className="list-decimal space-y-1.5 border-t border-line py-3 pl-9 text-[13px] text-muted">
                 <li>
-                  Get a free key from KLIPY at <span className="font-medium text-fg">partner.klipy.com</span>, or from GIPHY at{" "}
-                  <span className="font-medium text-fg">developers.giphy.com</span>.
+                  Get a free key from KLIPY at <ExternalLink url="https://partner.klipy.com" />, or from GIPHY at{" "}
+                  <ExternalLink url="https://developers.giphy.com" />.
                 </li>
                 <li>
                   On the server, add the line{" "}
@@ -2823,8 +2823,8 @@ function GifButtonRow() {
 }
 
 const GIF_SERVICES = [
-  { value: "klipy", label: "KLIPY", where: "partner.klipy.com" },
-  { value: "giphy", label: "GIPHY", where: "developers.giphy.com" },
+  { value: "klipy", label: "KLIPY", where: "https://partner.klipy.com" },
+  { value: "giphy", label: "GIPHY", where: "https://developers.giphy.com" },
 ] as const;
 
 /** Your own KLIPY and GIPHY keys, kept in this device's key store. With both, searches ask both. */
@@ -2913,7 +2913,7 @@ function GifKeyRow() {
                       </Button>
                     </div>
                     <p className="text-[12.5px] text-faint">
-                      Get a free key at <span className="font-medium text-fg">{x.where}</span>. It stays in this device's key store and is never synced or
+                      Get a free key at <ExternalLink url={x.where} />. It stays in this device's key store and is never synced or
                       backed up.
                     </p>
                   </form>
