@@ -28,7 +28,7 @@ tauri-build = { version = "2", features = [] }
 selfchat-core = { workspace = true, features = ["specta"] }
 selfchat-proto.workspace = true
 # The built-in mailbox: the same node as selfchat-server, in-process.
-selfchat-mailbox = { git = "https://github.com/selfchat/server", rev = "1e5a979867a1a4c0976cdc065965b2915e9ca456", default-features = false, features = ["iroh", "gifs"] }
+selfchat-mailbox = { git = "https://github.com/selfchat/server", tag = "v0.25.0", default-features = false, features = ["iroh", "gifs"] }
 serde.workspace = true
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
