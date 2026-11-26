@@ -366,6 +366,11 @@ pub fn run() {
             let core = ctx.app_handle().state::<Arc<Core>>().inner().clone();
             tauri::async_runtime::spawn_blocking(move || responder.respond(files::attachment_response(&core, &request)));
         })
+        // GIFs for the picker, loaded by the webview itself: gif://localhost/...
+        .register_asynchronous_uri_scheme_protocol("gif", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn(async move { responder.respond(commands::gif_response(&app, &request).await) });
+        })
         // Files picked or dropped, before sending: localfile://localhost/<token>.
         .register_asynchronous_uri_scheme_protocol("localfile", |ctx, request, responder| {
             let app = ctx.app_handle().clone();

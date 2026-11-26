@@ -8,7 +8,9 @@ import { isTauri } from "@tauri-apps/api/core";
 import { isPermissionGranted, onAction, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { create } from "zustand";
 import { api } from "./api";
-import { useChats } from "./queries";
+import { useQueryClient } from "@tanstack/react-query";
+import type { AppState } from "./bindings";
+import { qk, useChats } from "./queries";
 import { playSound } from "./sounds";
 import { messageSound } from "../lib/sound-rules";
 
@@ -28,6 +30,7 @@ export function useIdle() {
 
 /** Tracks whether you're at the app, and tells the core. Mount once. */
 export function useIdleTracking() {
+  const qc = useQueryClient();
   useEffect(() => {
     let last = Date.now();
     const setIdle = (idle: boolean) => {
@@ -43,7 +46,9 @@ export function useIdleTracking() {
     events.forEach((e) => window.addEventListener(e, active, { passive: true }));
     const check = async () => {
       if (await api.screenLocked().catch(() => false)) return setIdle(true);
-      const mins = (await api.getState().catch(() => null))?.settings.awayAfterMin ?? DEFAULT_AWAY_MIN;
+      // The settings the app already has; asked for only before they load.
+      const state = qc.getQueryData<AppState>(qk.state) ?? (await api.getState().catch(() => null));
+      const mins = state?.settings.awayAfterMin ?? DEFAULT_AWAY_MIN;
       if (mins === 0) return setIdle(false);
       const after = mins * 60 * 1000;
       const secs = await api.systemIdleSeconds().catch(() => null);
@@ -55,7 +60,7 @@ export function useIdleTracking() {
       events.forEach((e) => window.removeEventListener(e, active));
       clearInterval(timer);
     };
-  }, []);
+  }, [qc]);
 }
 
 /** Asked once per run; a message never waits on the answer. */

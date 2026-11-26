@@ -157,8 +157,10 @@ async fn backup_on_the_mailbox_restores_a_new_device() {
     let chat = alice.add_friend(&bob.friend_link().unwrap().full).unwrap();
     alice.send_message(&chat.id, "kept in the backup").unwrap();
 
+    // One made on pairing, before the message, doesn't count.
+    let asked_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
     alice.back_up_now();
-    eventually("the backup reaches the mailbox", 30, || alice.last_mailbox_backup().unwrap().is_some()).await;
+    eventually("the backup reaches the mailbox", 30, || alice.last_mailbox_backup().unwrap().is_some_and(|at| at >= asked_at)).await;
     let identity = alice.state().unwrap().profile.unwrap().identity_id;
     assert!(node.backup(&identity).await.is_ok());
 

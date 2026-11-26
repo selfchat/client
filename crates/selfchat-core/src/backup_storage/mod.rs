@@ -274,8 +274,16 @@ pub(crate) struct Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.core.live().running.remove(&self.id);
+        let waiting = {
+            let mut live = self.core.live();
+            live.running.remove(&self.id);
+            live.asked.contains(&self.id)
+        };
         self.core.emit(CoreEvent::Backups);
+        // "Back up now" pressed while this one ran: start it straight away.
+        if waiting {
+            self.core.wake();
+        }
     }
 }
 

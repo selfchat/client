@@ -28,8 +28,9 @@ export function gifFull(g: GifInfo): Promise<string> {
   return g.id.startsWith(FAV) ? api.gifFavoriteData(g.id.slice(FAV.length)) : api.gifData(g.id, false);
 }
 
-function gifPreview(g: GifInfo): Promise<string> {
-  return g.id.startsWith(FAV) ? api.gifFavoriteData(g.id.slice(FAV.length)) : api.gifData(g.id, true);
+/** Where a picker tile loads its picture from: the webview fetches and caches it, so the page holds no copy. */
+function gifPreview(g: GifInfo): string {
+  return g.id.startsWith(FAV) ? api.gifUrl("fav", g.id.slice(FAV.length)) : api.gifUrl("preview", g.id);
 }
 
 /** Your favourite GIFs, and starring one. */
@@ -288,7 +289,11 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
     queryFn: ({ pageParam }) => api.gifSearch(searchFor, pageParam),
     initialPageParam: 1,
     getNextPageParam: (last) => last.next ?? undefined,
+    getPreviousPageParam: (_first, _all, firstParam) => (firstParam > 1 ? firstParam - 1 : undefined),
     staleTime: 5 * 60_000,
+    // At most this many pages kept: scrolling far doesn't grow memory.
+    maxPages: 6,
+    retry: 1,
     enabled: !showingFavorites,
   });
   const gifs = showingFavorites
@@ -302,16 +307,22 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
     cols[c].push(g);
     heights[c] += g.width ? g.height / g.width : 1;
   }
+  // The next page when the end of the list scrolls into view. One
+  // observer for the picker's life, reading the latest state: one made on
+  // every render fired straight away each time, fetching page after page.
   const more = useRef<HTMLDivElement>(null);
+  const next = useRef(results);
+  next.current = results;
   useEffect(() => {
     const el = more.current;
     if (!el) return;
     const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting && results.hasNextPage && !results.isFetchingNextPage) void results.fetchNextPage();
+      const r = next.current;
+      if (e.isIntersecting && r.hasNextPage && !r.isFetchingNextPage && !r.isError) void r.fetchNextPage();
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [results]);
+  }, []);
 
   const pick = async (g: GifInfo) => {
     if (sending) return;
@@ -359,7 +370,7 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
               }}
               className={cn(
                 "flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[12px]",
-                on ? "border-transparent bg-volt text-volt-text" : "border-line text-muted hover:bg-hover hover:text-fg",
+                on ? "border-transparent bg-volt text-on-volt" : "border-line text-muted hover:bg-hover hover:text-fg",
               )}
             >
               {c.id === "favorites" && <Star className={cn("size-3", on && "fill-current")} />}
@@ -374,12 +385,17 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
       <div className="relative flex-1 overflow-y-auto px-2 pb-2">
         {showingFavorites && gifs.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-faint">No favourites yet. Star a GIF to keep it here.</p>
+        ) : !showingFavorites && results.isError && gifs.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-[13px] text-muted">
+            <p>{errorMessage(results.error)}</p>
+            <button type="button" onClick={() => void results.refetch()} className="rounded-lg px-2 py-1 font-medium text-volt-text hover:bg-hover">
+              Try again
+            </button>
+          </div>
         ) : !showingFavorites && results.isPending ? (
           <div className="flex h-full items-center justify-center">
             <Spinner />
           </div>
-        ) : !showingFavorites && results.isError ? (
-          <p className="px-2 py-6 text-center text-[13px] text-muted">{errorMessage(results.error)}</p>
         ) : gifs.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-faint">No GIFs found.</p>
         ) : (
@@ -402,7 +418,7 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
           </div>
         )}
         <div ref={more} className="h-4" />
-        {results.isFetchingNextPage && (
+        {!showingFavorites && results.isFetchingNextPage && (
           <div className="flex justify-center py-2">
             <Spinner />
           </div>
@@ -439,7 +455,8 @@ function GifTile({
   starred: boolean;
   onStar: () => void;
 }) {
-  const src = useQuery({ queryKey: ["gifPreview", gif.id], queryFn: () => gifPreview(gif), staleTime: Infinity, gcTime: 10 * 60_000 }).data;
+  const [loaded, setLoaded] = useState(false);
+  const src = gifPreview(gif);
   return (
     <div className={cn("group relative", dim && "opacity-50")}>
       <button
@@ -450,7 +467,14 @@ function GifTile({
         className="relative block w-full overflow-hidden rounded-lg bg-surface-2 hover:brightness-110"
         style={{ aspectRatio: gif.width && gif.height ? `${gif.width} / ${gif.height}` : "4 / 3" }}
       >
-        {src && <img src={src} alt={gif.title} className="size-full object-cover" />}
+        <img
+          src={src}
+          alt={gif.title}
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          className={cn("size-full object-cover transition-opacity", loaded ? "opacity-100" : "opacity-0")}
+        />
         {busy && (
           <span className="absolute inset-0 flex items-center justify-center bg-black/40">
             <Spinner />

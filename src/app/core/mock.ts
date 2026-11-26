@@ -1117,6 +1117,9 @@ export const mockApi: CoreApi = {
   async gifData(id) {
     return demoGif(id);
   },
+  gifUrl(kind, id) {
+    return kind === "fav" ? (mockFavorites.find((x) => x.gif.id === id)?.data ?? "") : demoGif(id);
+  },
   async setFileCleanup(olderThanDays, minBytes) {
     Object.assign(cleanup, { olderThanDays, minBytes, lastRun: Date.now(), lastFreed: 0 });
     return { ...cleanup };

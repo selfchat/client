@@ -571,6 +571,7 @@ fn mark_downloaded(path: &Path) {
         let value = format!("0081;{secs:x};selfchat;");
         // SAFETY: both strings are NUL-terminated and outlive the call; the
         // value pointer and length describe `value`.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         unsafe {
             libc::setxattr(file.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0, 0);
         }

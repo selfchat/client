@@ -41,7 +41,7 @@ async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
     panic!("timed out waiting for: {what}");
 }
 
-/// Alice adds `b`, `b` approves, and both chats are ready.
+/// Alice adds `b`, `b` approves, both chats are ready, and Alice has `b`'s name.
 async fn befriend(a: &Device, b: &Device) {
     let chat = a.core.add_friend(&b.core.friend_link().unwrap().full).unwrap();
     eventually("the friend request arrives", || b.core.chats().unwrap().iter().any(|c| c.id == chat.id && c.request)).await;
@@ -50,6 +50,9 @@ async fn befriend(a: &Device, b: &Device) {
         [&a.core, &b.core].iter().all(|c| c.chats().unwrap().iter().any(|x| x.id == chat.id && x.ready))
     })
     .await;
+    // Their profile comes in its own message, a moment after the chat.
+    let (id, name) = (b.id(), b.core.state().unwrap().profile.unwrap().name);
+    eventually("Alice has their name", || a.core.contacts().unwrap().iter().any(|c| c.identity_id == id && c.name == name)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

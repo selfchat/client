@@ -23,6 +23,7 @@ import {
   useLoadOlder,
   useMarkRead,
   useMessages,
+  forgetHistory,
   usePinMessage,
   usePinned,
   useProfile,
@@ -61,16 +62,22 @@ function routeText(route: MessageRoute, path: ChatPath | null, group: boolean, n
 /** How long a message may wait before the chat says who it's waiting for. */
 const WAITING_NOTICE_AFTER_MS = 5000;
 
-/** The time now, updated every second while `on`. */
-function useTicking(on: boolean) {
-  const [now, setNow] = useState(() => Date.now());
+/**
+ * Whether a message has waited past `after` ms since `since`: one timer to
+ * the moment it has, rather than a tick every second (which drew the whole
+ * chat again each time).
+ */
+function useWaitedPast(since: number, after: number) {
+  const [past, setPast] = useState(false);
   useEffect(() => {
-    if (!on) return;
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [on]);
-  return now;
+    if (!Number.isFinite(since)) return setPast(false);
+    const left = since + after - Date.now();
+    if (left <= 0) return setPast(true);
+    setPast(false);
+    const t = setTimeout(() => setPast(true), left);
+    return () => clearTimeout(t);
+  }, [since, after]);
+  return past;
 }
 
 export const Route = createFileRoute("/_app/direct/$chatId")({
@@ -122,6 +129,8 @@ function ChatScreen() {
 function ChatPane({ chat }: { chat: ChatSummary }) {
   const profile = useProfile();
   const messages = useMessages(chat.id);
+  // Leaving a chat lets go of the older messages scrolled back to.
+  useEffect(() => () => forgetHistory(chat.id), [chat.id]);
   const send = useSendMessage(chat.id);
   const gifs = useGifsAvailable();
   const markRead = useMarkRead();
@@ -371,8 +380,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   // every message waits a moment while it's delivered, and a notice that
   // flashes on each send says something's wrong when nothing is.
   const waitingSince = Math.min(Infinity, ...(messages.data ?? []).filter((m) => m.mine && m.status === "waiting").map((m) => m.sentAt));
-  const now = useTicking(Number.isFinite(waitingSince));
-  const waiting = now - waitingSince > WAITING_NOTICE_AFTER_MS;
+  const waiting = useWaitedPast(waitingSince, WAITING_NOTICE_AFTER_MS);
   // How messages reach them: a connection that's open says Direct or
   // Through a relay; with none open, your newest message waiting on their
   // mailbox (Sent) says your devices can't connect right now.
