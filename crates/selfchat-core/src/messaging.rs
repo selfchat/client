@@ -65,6 +65,13 @@ fn refuse(message: impl Into<String>) -> Response {
     Response::Error { message: message.into(), retry: false }
 }
 
+/// Key packages handed out and not yet known to be used: (reference, when).
+const ISSUED_KEY_PACKAGES: &str = "issued_key_packages";
+/// How long a key package handed out is kept for someone to use.
+const KEY_PACKAGE_KEEP_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// The most kept waiting at once.
+const MAX_ISSUED_KEY_PACKAGES: usize = 2_000;
+
 impl Core {
     // Building and sending -------------------------------------------------
 
@@ -559,7 +566,7 @@ impl Core {
     /// Fresh key packages to leave on a node (base64).
     pub fn fresh_key_packages(&self, n: usize) -> Result<Vec<String>> {
         self.with(|s| {
-            let kps = (0..n).map(|_| s.mls.key_package().map(|k| dm::encode_bytes(&k))).collect::<Result<Vec<_>>>()?;
+            let kps = (0..n).map(|_| Self::issue_key_package(s).map(|k| dm::encode_bytes(&k))).collect::<Result<Vec<_>>>()?;
             s.save_mls()?;
             Ok(kps)
         })
@@ -938,7 +945,7 @@ impl Core {
                     if !self.key_packages_given.lock().unwrap_or_else(|p| p.into_inner()).take(&from.identity, friend, now_ms()) {
                         return Ok((Response::Error { message: "Too many requests. Try again later.".into(), retry: true }, vec![]));
                     }
-                    let kp = s.mls.key_package()?;
+                    let kp = Self::issue_key_package(s)?;
                     s.save_mls()?;
                     Ok((Response::KeyPackage { key_package: dm::encode_bytes(&kp) }, vec![]))
                 }
@@ -1246,7 +1253,12 @@ impl Core {
         s.save_mls()?;
         match processed {
             Processed::Later => {
-                s.store.hold_for_later(&group.group_id, sender, bytes, now_ms())?;
+                // Kept for after the next commit only from you and people in
+                // this chat, so others can't fill the queue.
+                let who = Self::current_id(s, sender);
+                if who == s.me() || s.store.chat_members(&group.chat_id)?.contains(&who) {
+                    s.store.hold_for_later(&group.group_id, sender, bytes, now_ms())?;
+                }
                 return Ok(false);
             }
             Processed::Ignored => {}
@@ -1259,9 +1271,25 @@ impl Core {
                 if removed_me {
                     s.store.set_chat_left(&group.chat_id, Some(now_ms()))?;
                 } else {
-                    // New devices join the chat's people and our contacts.
+                    // Someone whose last device left the group's encryption
+                    // is out of the chat, even if their own "left" message
+                    // never gets read (it's ignored once they're removed).
                     let me = s.me();
-                    for mut c in s.mls.members(&gid)? {
+                    let still: Vec<String> = s.mls.members(&gid)?.into_iter().map(|c| Self::current_id(s, &c.identity)).collect();
+                    let mut gone: Vec<String> = removed.iter().map(|c| Self::current_id(s, &c.identity)).filter(|i| *i != me && !still.contains(i)).collect();
+                    gone.dedup();
+                    for identity in gone {
+                        s.store.remove_chat_member(&group.chat_id, &identity)?;
+                        let mut grants = s.store.chat_grants(&group.chat_id)?;
+                        grants.retain(|g| g.identity != identity);
+                        s.store.set_chat_grants(&group.chat_id, &grants)?;
+                        s.store.remove_pending(&group.chat_id, &identity)?;
+                    }
+                    // Devices this commit added join the chat's people and our
+                    // contacts. Only those: going through everyone still in
+                    // the group would put back someone who just left, when a
+                    // commit made before their removal arrives after it.
+                    for mut c in added {
                         c.identity = Self::current_id(s, &c.identity);
                         if c.identity == me {
                             continue;
@@ -1297,7 +1325,50 @@ impl Core {
     /// Drops held messages for groups that never arrived. The network calls
     /// it on start and every so often.
     pub fn expire_held(&self) -> Result<()> {
-        self.with(|s| s.store.expire_held(now_ms() - HOLD_MS).map(|_| ()))
+        self.with(|s| {
+            s.store.expire_held(now_ms() - HOLD_MS)?;
+            Self::expire_key_packages(s, now_ms())
+        })
+    }
+
+    /// A key package for someone to add this device with, remembered so it
+    /// can be deleted if it's never used.
+    pub(crate) fn issue_key_package(s: &Session) -> Result<Vec<u8>> {
+        let (kp, reference) = s.mls.key_package_with_ref()?;
+        let mut issued = Self::issued_key_packages(s)?;
+        issued.push((hex::encode(reference), now_ms()));
+        // Never more than this many waiting: the oldest go first.
+        while issued.len() > MAX_ISSUED_KEY_PACKAGES {
+            let (old, _) = issued.remove(0);
+            if let Ok(r) = hex::decode(&old) {
+                s.mls.forget_key_package(&r)?;
+            }
+        }
+        s.store.set_meta(ISSUED_KEY_PACKAGES, &serde_json::to_string(&issued)?)?;
+        s.save_mls()?;
+        Ok(kp)
+    }
+
+    fn issued_key_packages(s: &Session) -> Result<Vec<(String, i64)>> {
+        Ok(s.store.meta(ISSUED_KEY_PACKAGES)?.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default())
+    }
+
+    /// Deletes key packages handed out longer ago than anyone would still
+    /// use them (your mailboxes get fresh ones every few hours), with their
+    /// private keys, so the ones never used don't pile up.
+    pub(crate) fn expire_key_packages(s: &Session, now: i64) -> Result<()> {
+        let issued = Self::issued_key_packages(s)?;
+        let (old, keep): (Vec<_>, Vec<_>) = issued.into_iter().partition(|(_, at)| now - at > KEY_PACKAGE_KEEP_MS);
+        if old.is_empty() {
+            return Ok(());
+        }
+        for (r, _) in &old {
+            if let Ok(r) = hex::decode(r) {
+                s.mls.forget_key_package(&r)?;
+            }
+        }
+        s.save_mls()?;
+        s.store.set_meta(ISSUED_KEY_PACKAGES, &serde_json::to_string(&keep)?)
     }
 
     /// Tries held messages for a group again, until none make progress.
@@ -2086,6 +2157,29 @@ pub(crate) mod tests {
         assert_eq!(phone.core.recovery_words().unwrap(), words, "the phone you kept switches");
         assert_ne!(stolen.core.recovery_words().unwrap(), words);
         assert_eq!(stolen.core.recovery_words().unwrap(), old_words);
+    }
+
+    #[test]
+    fn unused_key_packages_are_forgotten_after_a_month() {
+        let (alice, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        let kp = alice.core.with(Core::issue_key_package).unwrap();
+        let fresh = alice.core.with(Core::issue_key_package).unwrap();
+        assert_eq!(alice.core.with(Core::issued_key_packages).unwrap().len(), 2);
+        alice.core.with(|s| Core::expire_key_packages(s, now_ms() + 31 * 24 * 60 * 60 * 1000)).unwrap();
+        assert!(alice.core.with(Core::issued_key_packages).unwrap().is_empty());
+        // A Welcome made with one can't be opened any more: its keys are gone.
+        let welcome = |kp: &[u8], g: &[u8]| {
+            bob.core
+                .with(|s| {
+                    s.mls.create_group(g)?;
+                    let k = s.mls.validate_key_package(kp)?.0;
+                    let (_, w) = s.mls.add_members(g, &[k])?;
+                    Ok(w)
+                })
+                .unwrap()
+        };
+        assert!(alice.core.with(|s| s.mls.join(&welcome(&kp, b"g1"))).is_err());
+        assert!(alice.core.with(|s| s.mls.join(&welcome(&fresh, b"g2"))).is_err());
     }
 
     #[test]

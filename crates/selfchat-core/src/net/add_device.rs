@@ -172,10 +172,24 @@ async fn publish_loop(endpoint: Endpoint, code: String, device: String) {
     }
 }
 
+/// At most this many connections at once: a code or help request is for
+/// one or two devices, so more is someone trying their luck.
+const MAX_CONNECTIONS: usize = 16;
+/// Requests on one connection.
+const MAX_REQUESTS: usize = 16;
+/// How long a request may take to arrive.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
 async fn accept(endpoint: Endpoint, shared: Arc<Shared>) {
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     while let Some(incoming) = endpoint.accept().await {
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            incoming.refuse();
+            continue;
+        };
         let shared = shared.clone();
         tokio::spawn(async move {
+            let _slot = slot;
             if let Ok(conn) = incoming.await {
                 serve(conn, shared).await;
             }
@@ -185,8 +199,14 @@ async fn accept(endpoint: Endpoint, shared: Arc<Shared>) {
 
 async fn serve(conn: Connection, shared: Arc<Shared>) {
     let remote = device_of(&conn.remote_id());
-    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
-        let response = match read_frame(&mut recv).await.and_then(|b| Ok(dm::decode_frame_body::<LinkRequest>(&b)?)) {
+    let mut served = 0;
+    while let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(READ_TIMEOUT, conn.accept_bi()).await {
+        served += 1;
+        if served > MAX_REQUESTS {
+            break;
+        }
+        let body = tokio::time::timeout(READ_TIMEOUT, read_frame(&mut recv)).await.unwrap_or_else(|_| Err(crate::Error::Network("The request took too long.".into())));
+        let response = match body.and_then(|b| Ok(dm::decode_frame_body::<LinkRequest>(&b)?)) {
             Ok(req) => {
                 let shared = shared.clone();
                 let remote = remote.clone();

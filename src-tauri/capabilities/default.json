@@ -10,8 +10,6 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-is-maximized",
-    "dialog:allow-save",
-    "dialog:allow-open",
     "opener:default",
     "process:allow-restart",
     "notification:default"

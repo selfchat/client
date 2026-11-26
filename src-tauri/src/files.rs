@@ -8,7 +8,7 @@
 //!   sending, so the UI can shrink photos and make previews. Only files
 //!   staged with [`stage_files`] are served, by a random token.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -27,6 +27,36 @@ const WAIT_FOR_PIECE: Duration = Duration::from_secs(20);
 /// Files picked or dropped, by token.
 #[derive(Default)]
 pub struct Staged(pub Mutex<HashMap<String, PathBuf>>);
+
+impl Staged {
+    /// Whether `path` is a file you picked or dropped and the app staged.
+    pub fn holds(&self, path: &str) -> bool {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).values().any(|p| p.to_string_lossy() == path)
+    }
+}
+
+/// Paths you chose: in a file dialog the app opened, or dropped on its
+/// window. Commands that read or write a file take only these, so a page
+/// in the window can't name any file on the computer.
+#[derive(Default)]
+pub struct Picked(Mutex<HashSet<String>>);
+
+impl Picked {
+    pub fn add(&self, paths: impl IntoIterator<Item = String>) {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).extend(paths);
+    }
+
+    /// Whether you chose `path`; it stays chosen (files to send are looked
+    /// at again when staged).
+    pub fn has(&self, path: &str) -> bool {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).contains(path)
+    }
+
+    /// Whether you chose `path`, using it up (a place to save is used once).
+    pub fn take(&self, path: &str) -> bool {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).remove(path)
+    }
+}
 
 /// A file ready to preview and send.
 #[derive(Debug, Serialize, specta::Type)]
@@ -149,10 +179,11 @@ pub fn localfile_response(staged: &Staged, request: &Request<Vec<u8>>) -> Respon
 }
 
 /// Registers files you picked or dropped so the UI can preview them.
-pub fn stage(staged: &Staged, paths: Vec<String>) -> Vec<StagedFile> {
+pub fn stage(staged: &Staged, picked: &Picked, paths: Vec<String>) -> Vec<StagedFile> {
     let mut map = staged.0.lock().unwrap_or_else(|p| p.into_inner());
     paths
         .into_iter()
+        .filter(|p| picked.has(p))
         .filter_map(|p| {
             let path = PathBuf::from(&p);
             let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;

@@ -171,10 +171,25 @@ impl Mls {
 
     /// A fresh key package someone can use to add this device to a group.
     pub fn key_package(&self) -> Result<Vec<u8>> {
+        Ok(self.key_package_with_ref()?.0)
+    }
+
+    /// A fresh key package and its reference, to forget it by if it's
+    /// never used ([`Self::forget_key_package`]).
+    pub fn key_package_with_ref(&self) -> Result<(Vec<u8>, Vec<u8>)> {
         let bundle = KeyPackage::builder()
             .build(CIPHERSUITE, &self.provider, &self.signer, self.credential.clone())
             .map_err(mls)?;
-        bundle.key_package().tls_serialize_detached().map_err(mls)
+        let reference = bundle.key_package().hash_ref(self.provider.crypto()).map_err(mls)?;
+        Ok((bundle.key_package().tls_serialize_detached().map_err(mls)?, reference.tls_serialize_detached().map_err(mls)?))
+    }
+
+    /// Deletes a key package this device made, with its private keys. One
+    /// that was used is already gone; that's fine.
+    pub fn forget_key_package(&self, reference: &[u8]) -> Result<()> {
+        use openmls_traits::storage::StorageProvider as _;
+        let reference = openmls::prelude::KeyPackageRef::tls_deserialize_exact(reference).map_err(mls)?;
+        self.provider.storage().delete_key_package(&reference).map_err(mls)
     }
 
     /// Checks a key package from the network and returns its device cert.
@@ -256,10 +271,14 @@ impl Mls {
         let MlsMessageBodyIn::Welcome(welcome) = msg.extract() else {
             return Err(Error::Mls("expected a Welcome".into()));
         };
-        let group = StagedWelcome::new_from_welcome(&self.provider, &join_config(), welcome, None)
-            .map_err(mls)?
-            .into_group(&self.provider)
-            .map_err(mls)?;
+        let staged = StagedWelcome::new_from_welcome(&self.provider, &join_config(), welcome, None).map_err(mls)?;
+        // A Welcome for a group this device is already in would overwrite
+        // its state (and a refused one would then delete it): never.
+        let id = staged.group_context().group_id().clone();
+        if MlsGroup::load(self.provider.storage(), &id).map_err(mls)?.is_some() {
+            return Err(Error::Protocol("That group is already here.".into()));
+        }
+        let group = staged.into_group(&self.provider).map_err(mls)?;
         let group_id = group.group_id().as_slice().to_vec();
         if group.members().any(|m| cert_for(&m.credential, &m.signature_key).is_err()) {
             let mut group = group;
@@ -410,6 +429,23 @@ mod tests {
         let ct = bob.encrypt(b"g1", b"hi alice").unwrap();
         assert!(matches!(alice.process(b"g1", &ct).unwrap(), Processed::App { .. }));
         assert_eq!(alice.members(b"g1").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_welcome_cant_replace_a_group_already_here() {
+        let (a, b, mallory) = (device(), device(), device());
+        a.create_group(b"g").unwrap();
+        let kb = a.validate_key_package(&b.key_package().unwrap()).unwrap().0;
+        let (_, wb) = a.add_members(b"g", &[kb]).unwrap();
+        b.join(&wb).unwrap();
+        // Someone else makes a group with the same id and invites B.
+        mallory.create_group(b"g").unwrap();
+        let kb2 = mallory.validate_key_package(&b.key_package().unwrap()).unwrap().0;
+        let (_, wm) = mallory.add_members(b"g", &[kb2]).unwrap();
+        assert!(b.join(&wm).is_err());
+        // B's real group is untouched.
+        let ct = a.encrypt(b"g", b"still here").unwrap();
+        assert!(matches!(b.process(b"g", &ct).unwrap(), Processed::App { .. }));
     }
 
     #[test]

@@ -19,7 +19,9 @@ const EDGE = 8;
 export function usePickerPanel(open: boolean, close: () => void, width: number, height: number, below?: boolean) {
   const box = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; up: boolean } | null>(null);
+  // `bottom` (from the window's bottom edge) keeps a panel shorter than
+  // `height` right above its button when it opens upward.
+  const [pos, setPos] = useState<{ left: number; top: number; bottom: number; up: boolean } | null>(null);
 
   // Line up the right edges, then keep it inside the window.
   useLayoutEffect(() => {
@@ -32,7 +34,7 @@ export function usePickerPanel(open: boolean, close: () => void, width: number, 
       const roomBelow = window.innerHeight - r.bottom - EDGE - 8 >= height;
       const up = below ? !roomBelow && roomAbove : roomAbove || !roomBelow;
       const top = up ? Math.max(EDGE, r.top - 8 - height) : Math.min(r.bottom + 8, window.innerHeight - height - EDGE);
-      setPos({ left, top, up });
+      setPos({ left, top, bottom: window.innerHeight - r.top + 8, up });
     };
     place();
     window.addEventListener("resize", place);
