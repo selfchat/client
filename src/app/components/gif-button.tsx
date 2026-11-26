@@ -1,9 +1,9 @@
 /**
  * The GIF button in the chat bar: search GIFs (or browse trending ones) and
  * send one as a file. Searches go the way you chose in Settings › Files:
- * through a mailbox server (so the GIF service never learns who's
- * searching), directly, or a mailbox server first and then directly. The
- * button can be turned off in Settings.
+ * through a mailbox server or a GIF relay (so the GIF service never learns
+ * who's searching), directly with your own key, or a server first and then
+ * directly. The button can be turned off in Settings.
  */
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -71,7 +71,7 @@ export const useGifButton = create<{ on: boolean; set: (on: boolean) => void }>(
 /**
  * The GIF button: `shown` unless you turned it off in Settings, and
  * `ready` once GIF search has a way to work: your mailbox server, a
- * friend's, or searching directly if you chose that. Until then it shows
+ * friend's, a GIF relay, or searching directly if you chose that. Until then it shows
  * greyed out and walks you through turning GIFs on.
  */
 export function useGifsAvailable() {
@@ -92,6 +92,10 @@ export function gifRouteText(status: GifStatus | undefined): string {
       return "Searched through your mailbox server.";
     case "friend":
       return `Searched through ${status.friend ?? "a friend"}'s mailbox server.`;
+    case "relay":
+      return "Searched through selfchat's GIF relay.";
+    case "ownRelay":
+      return "Searched through your GIF relay.";
     case "direct":
       return "Searched directly. The GIF service sees your address.";
     default:
@@ -103,18 +107,27 @@ export function gifRouteText(status: GifStatus | undefined): string {
 export const GIF_HEADS_UP =
   "Searching directly, the GIF service sees your internet address and what you search for, never your name, friends or chats.";
 
+/** A GIF relay's answer when you've searched too much this hour ("…try again in 12 minutes"). Not an error: it says when. */
+export function isTooManyGifSearches(message: string): boolean {
+  return message.startsWith("Too many GIF searches");
+}
+
+/** What a GIF relay is, for Settings › Files and the picker's setup step. */
+export const GIF_RELAY_DETAIL =
+  "Searches GIFs when no mailbox server can. It sees what you search, never your name, friends or chats, and the GIF service never sees you.";
+
 /** The three ways to search GIFs, for Settings › Files and the picker's setup step. */
 export const GIF_SEARCH_CHOICES: { value: GifSearch; label: string; detail: string; direct: boolean }[] = [
   {
     value: "mailbox",
-    label: "Through a mailbox server",
-    detail: "Yours, or a friend's that shares GIF search. The GIF service never sees your address.",
+    label: "Through a server",
+    detail: "Your mailbox server, a friend's that shares GIF search, or a GIF relay. The GIF service never sees your address.",
     direct: false,
   },
   {
     value: "mailboxFirst",
-    label: "Mailbox server first, then directly",
-    detail: "Private when a mailbox server can search for you, direct when none can.",
+    label: "Through a server first, then directly",
+    detail: "Private when a mailbox server or GIF relay can search for you, direct when none can.",
     direct: true,
   },
   {
@@ -182,7 +195,7 @@ export function GifButton({
                   }}
                 />
               ) : (
-                <GifSetup onClose={() => setOpen(false)} directAvailable={!!status?.directAvailable} />
+                <GifSetup onClose={() => setOpen(false)} status={status} />
               )}
             </motion.div>
           )}
@@ -197,17 +210,34 @@ export function GifButton({
 const NEEDS_H = 460;
 
 /**
- * Turning GIFs on, for people who haven't: the same three ways to search
- * as in Settings › Files, with what each means. Picking one saves it.
- * Picking a mailbox server (there's none that can search yet) goes on to
- * setting one up.
+ * Turning GIFs on, for people who haven't: selfchat's GIF relay, your own,
+ * a mailbox server, or your own key, as in Settings › Files. Picking one
+ * saves it, or goes on to setting it up.
  */
-function GifSetup({ onClose, directAvailable }: { onClose: () => void; directAvailable: boolean }) {
+function GifSetup({ onClose, status }: { onClose: () => void; status: GifStatus | undefined }) {
+  const directAvailable = !!status?.directAvailable;
   const navigate = useNavigate();
   const qc = useQueryClient();
   const update = useUpdateSettings();
   const settings = useAppState().data?.settings;
   const [busy, setBusy] = useState(false);
+  const toSettings = () => {
+    onClose();
+    void navigate({ to: "/settings", hash: "media" });
+  };
+  const useSelfchatRelay = async () => {
+    setBusy(true);
+    try {
+      // Through a server, so the GIF relay is asked; directly stays a fallback if you'd chosen it.
+      if (settings) {
+        const gifsSearch = settings.gifsSearch === "direct" ? "mailboxFirst" : settings.gifsSearch;
+        await update.mutateAsync({ ...settings, gifRelay: "selfchat", gifsSearch });
+      }
+      await qc.invalidateQueries({ queryKey: ["gifStatus"] });
+    } finally {
+      setBusy(false);
+    }
+  };
   const choose = async (value: GifSearch) => {
     setBusy(true);
     try {
@@ -227,6 +257,26 @@ function GifSetup({ onClose, directAvailable }: { onClose: () => void; directAva
         <p className="font-medium">Turn on GIFs</p>
         <p className="mt-0.5 text-[13px] text-muted">Pick how selfchat finds GIFs. You can change it later in Settings › Files.</p>
       </div>
+      {status?.selfchatRelay && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void useSelfchatRelay()}
+          className="rounded-xl border border-line px-3.5 py-2.5 text-left hover:border-line-strong hover:bg-hover disabled:opacity-50"
+        >
+          <span className="block text-[13.5px] font-medium">selfchat's GIF relay</span>
+          <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{GIF_RELAY_DETAIL}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={toSettings}
+        className="rounded-xl border border-line px-3.5 py-2.5 text-left hover:border-line-strong hover:bg-hover"
+      >
+        <span className="block text-[13.5px] font-medium">Your own GIF relay</span>
+        <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">One you run yourself, by its address.</span>
+        <span className="mt-1 block text-[12.5px] font-medium text-volt-text">Add its address</span>
+      </button>
       {GIF_SEARCH_CHOICES.filter((c) => directAvailable || !c.direct).map((c) => (
         <Fragment key={c.value}>
           {/* The heads-up sits right above the choices it's about. */}
@@ -251,10 +301,7 @@ function GifSetup({ onClose, directAvailable }: { onClose: () => void; directAva
         // No mailbox server needed: a free key on this device works too.
         <button
           type="button"
-          onClick={() => {
-            onClose();
-            void navigate({ to: "/settings", hash: "media" });
-          }}
+          onClick={toSettings}
           className="rounded-xl border border-line px-3.5 py-2.5 text-left hover:border-line-strong hover:bg-hover"
         >
           <span className="block text-[13.5px] font-medium">Your own GIF key</span>
@@ -293,7 +340,8 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
     staleTime: 5 * 60_000,
     // At most this many pages kept: scrolling far doesn't grow memory.
     maxPages: 6,
-    retry: 1,
+    // Over a GIF relay's hourly limit, asking again won't help.
+    retry: (n, e) => n < 1 && !isTooManyGifSearches(errorMessage(e)),
     enabled: !showingFavorites,
   });
   const gifs = showingFavorites
@@ -388,9 +436,16 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
         ) : !showingFavorites && results.isError && gifs.length === 0 ? (
           <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-[13px] text-muted">
             <p>{errorMessage(results.error)}</p>
-            <button type="button" onClick={() => void results.refetch()} className="rounded-lg px-2 py-1 font-medium text-volt-text hover:bg-hover">
-              Try again
-            </button>
+            {/* Over the limit, the message says when; your favourites still work. */}
+            {isTooManyGifSearches(errorMessage(results.error)) ? (
+              <button type="button" onClick={() => setView("favorites")} className="rounded-lg px-2 py-1 font-medium text-volt-text hover:bg-hover">
+                Show favourites
+              </button>
+            ) : (
+              <button type="button" onClick={() => void results.refetch()} className="rounded-lg px-2 py-1 font-medium text-volt-text hover:bg-hover">
+                Try again
+              </button>
+            )}
           </div>
         ) : !showingFavorites && results.isPending ? (
           <div className="flex h-full items-center justify-center">
@@ -425,7 +480,7 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
         )}
       </div>
       <div className="flex shrink-0 items-center justify-between border-t border-line px-3 py-1.5 text-[11px] text-faint">
-        <span className={cn(error && "text-danger")}>{error ?? route}</span>
+        <span className={cn(error && !isTooManyGifSearches(error) && "text-danger")}>{error ?? route}</span>
         <span>{poweredBy(gifs)}</span>
       </div>
     </>

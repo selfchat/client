@@ -878,6 +878,11 @@ pub struct Settings {
     /// mailbox server first. Directly, the GIF service sees this device's
     /// address. On this device.
     pub gifs_search: GifSearch,
+    /// Which GIF relay searches GIFs when no mailbox server can:
+    /// selfchat's, your own, or none. On this device.
+    pub gif_relay: GifRelayChoice,
+    /// Your own GIF relay's address, for [`GifRelayChoice::Own`].
+    pub gif_relay_address: Option<String>,
     /// Once this was a switch, "Search GIFs directly", used when no mailbox
     /// server offered GIFs. Read once, by [`Settings::migrated`], and never
     /// written back.
@@ -918,6 +923,36 @@ impl Settings {
         }
         self
     }
+
+    /// The GIF relay to search through, if any: selfchat's, or your own
+    /// when you gave its address.
+    pub fn gif_relay_address(&self) -> Option<String> {
+        match self.gif_relay {
+            GifRelayChoice::Selfchat => SELFCHAT_GIF_RELAY.map(str::to_owned),
+            GifRelayChoice::Own => self.gif_relay_address.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_owned),
+            GifRelayChoice::None => None,
+        }
+    }
+}
+
+/// selfchat's own GIF relay: its address (`selfchat-gif-relay address`).
+/// None until it's running, and then "selfchat's GIF relay" can't be
+/// chosen.
+pub const SELFCHAT_GIF_RELAY: Option<&str> = None;
+
+/// Which GIF relay searches GIFs when no mailbox server can (Settings ›
+/// Files).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum GifRelayChoice {
+    /// selfchat's GIF relay.
+    #[default]
+    Selfchat,
+    /// One you run, by its address.
+    Own,
+    /// No GIF relay.
+    None,
 }
 
 /// How GIFs are searched (Settings › Files).
@@ -926,10 +961,12 @@ impl Settings {
 #[serde(rename_all = "camelCase")]
 pub enum GifSearch {
     /// Through a mailbox server (yours, or a friend's that shares GIF
-    /// search), so the GIF service never sees you. Never directly.
+    /// search), or else a GIF relay, so the GIF service never sees you.
+    /// Never directly.
     #[default]
     Mailbox,
-    /// Through a mailbox server when one can, directly when none can.
+    /// Through a mailbox server or GIF relay when one can, directly when
+    /// none can.
     MailboxFirst,
     /// Directly from this device, even when a mailbox server could.
     Direct,
@@ -940,17 +977,20 @@ pub enum GifSearch {
 pub enum GifStep {
     /// A mailbox server.
     Server,
+    /// A GIF relay.
+    Relay,
     /// Directly from this device.
     Direct,
 }
 
 impl GifSearch {
-    /// The ways to try, in order, for this choice. "Directly" never asks a
-    /// mailbox server, and "Through a mailbox server" never goes direct.
+    /// The ways to try, in order, for this choice: a mailbox server, then a
+    /// GIF relay, then your own key. "Directly" never asks a server, and
+    /// "Through a server" never goes direct.
     pub fn steps(self) -> &'static [GifStep] {
         match self {
-            GifSearch::Mailbox => &[GifStep::Server],
-            GifSearch::MailboxFirst => &[GifStep::Server, GifStep::Direct],
+            GifSearch::Mailbox => &[GifStep::Server, GifStep::Relay],
+            GifSearch::MailboxFirst => &[GifStep::Server, GifStep::Relay, GifStep::Direct],
             GifSearch::Direct => &[GifStep::Direct],
         }
     }
@@ -1254,6 +1294,8 @@ impl Default for Settings {
             ring_volume: 100,
             ring_on_dnd: false,
             gifs_search: GifSearch::default(),
+            gif_relay: GifRelayChoice::default(),
+            gif_relay_address: None,
             gifs_direct: None,
             auto_backup: true,
             close_to_tray: true,
@@ -1415,13 +1457,16 @@ pub struct GifPage {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct GifStatus {
-    /// `"own"` (your mailbox server), `"friend"` (a friend's), `"direct"`,
-    /// or `"none"`.
+    /// `"own"` (your mailbox server), `"friend"` (a friend's), `"relay"`
+    /// (selfchat's GIF relay), `"ownRelay"` (your own GIF relay),
+    /// `"direct"`, or `"none"`.
     pub route: String,
     /// The friend whose mailbox server it goes through.
     pub friend: Option<String>,
-    /// This build can search directly (it has a GIF key).
+    /// You can search directly (you added a GIF key).
     pub direct_available: bool,
+    /// This version knows selfchat's GIF relay.
+    pub selfchat_relay: bool,
 }
 
 /// Which GIF service your own GIF key is for.
@@ -1574,10 +1619,27 @@ mod gif_search_tests {
     fn each_choice_tries_exactly_the_ways_it_names() {
         // "Directly" never asks a mailbox server, even when one could.
         assert_eq!(GifSearch::Direct.steps(), &[GifStep::Direct]);
-        // "Through a mailbox server" never falls back to direct.
-        assert_eq!(GifSearch::Mailbox.steps(), &[GifStep::Server]);
-        // "Mailbox server first, then directly" tries them in that order.
-        assert_eq!(GifSearch::MailboxFirst.steps(), &[GifStep::Server, GifStep::Direct]);
+        // "Through a server": a mailbox server, then a GIF relay, never direct.
+        assert_eq!(GifSearch::Mailbox.steps(), &[GifStep::Server, GifStep::Relay]);
+        // "Server first, then directly" tries them in that order.
+        assert_eq!(GifSearch::MailboxFirst.steps(), &[GifStep::Server, GifStep::Relay, GifStep::Direct]);
+    }
+
+    #[test]
+    fn the_gif_relay_is_selfchats_your_own_or_none() {
+        let mut s = Settings::default();
+        assert_eq!(s.gif_relay, GifRelayChoice::Selfchat);
+        assert_eq!(s.gif_relay_address(), SELFCHAT_GIF_RELAY.map(str::to_owned));
+        s.gif_relay = GifRelayChoice::Own;
+        assert_eq!(s.gif_relay_address(), None, "no address given yet");
+        s.gif_relay_address = Some("  abc  ".into());
+        assert_eq!(s.gif_relay_address().as_deref(), Some("abc"));
+        s.gif_relay = GifRelayChoice::None;
+        assert_eq!(s.gif_relay_address(), None);
+        // Settings saved before there was a choice get selfchat's.
+        let old: Settings = serde_json::from_str(r#"{"gifsSearch":"mailbox"}"#).unwrap();
+        assert_eq!(old.gif_relay, GifRelayChoice::Selfchat);
+        assert_eq!(serde_json::to_string(&GifRelayChoice::Own).unwrap(), r#""own""#);
     }
 
     #[test]

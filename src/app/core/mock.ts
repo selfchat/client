@@ -158,6 +158,8 @@ const defaultSettings: Settings = {
   ringVolume: 100,
   ringOnDnd: false,
   gifsSearch: "mailbox",
+  gifRelay: "selfchat",
+  gifRelayAddress: null,
   hold: { on: false, everyone: true, chosen: [], perPersonMb: 1024, totalMb: 10240, keepDays: 30, deleteOldest: false, mailboxes: null },
   privacy: {
     friendRequests: "everyone",
@@ -1099,12 +1101,22 @@ export const mockApi: CoreApi = {
     route:
       db.settings.gifsSearch !== "direct" && demoNodes.some((n) => n.online && n.features.includes("gifs"))
         ? "own"
-        : db.settings.gifsSearch === "mailbox"
-          ? "none"
-          : "direct",
+        : db.settings.gifsSearch !== "direct" && db.settings.gifRelay !== "none"
+          ? db.settings.gifRelay === "own"
+            ? "ownRelay"
+            : "relay"
+          : db.settings.gifsSearch === "mailbox"
+            ? "none"
+            : "direct",
     friend: null,
     directAvailable: true,
+    selfchatRelay: true,
   }),
+  async setOwnGifRelay(address) {
+    await new Promise((r) => setTimeout(r, 400));
+    if (address.trim().length < 40) throw new Error("That isn't a GIF relay address. Copy it from `selfchat-gif-relay address`.");
+    db.settings = { ...db.settings, gifRelay: "own", gifRelayAddress: address.trim() };
+  },
   shareMailboxGifs: async () => {},
   async gifSearch(query, page) {
     await new Promise((r) => setTimeout(r, 250));

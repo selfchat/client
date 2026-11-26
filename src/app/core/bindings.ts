@@ -1176,11 +1176,23 @@ async removeFromThisDevice() : Promise<Result<null, CommandError>> {
 },
 /**
  * How GIF search works right now: through your mailbox server, a
- * friend's, directly, or not yet.
+ * friend's, a GIF relay, directly, or not yet.
  */
 async gifStatus() : Promise<Result<GifStatus, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("gif_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Checks your own GIF relay answers and searches GIFs, then searches
+ * through it (Settings › Files › Your own GIF relay).
+ */
+async setOwnGifRelay(address: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_own_gif_relay", { address }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2627,16 +2639,35 @@ export type GifKeyService = "klipy" | "giphy"
  */
 export type GifPage = { gifs: GifInfo[]; next: number | null }
 /**
+ * Which GIF relay searches GIFs when no mailbox server can (Settings ›
+ * Files).
+ */
+export type GifRelayChoice = 
+/**
+ * selfchat's GIF relay.
+ */
+"selfchat" | 
+/**
+ * One you run, by its address.
+ */
+"own" | 
+/**
+ * No GIF relay.
+ */
+"none"
+/**
  * How GIFs are searched (Settings › Files).
  */
 export type GifSearch = 
 /**
  * Through a mailbox server (yours, or a friend's that shares GIF
- * search), so the GIF service never sees you. Never directly.
+ * search), or else a GIF relay, so the GIF service never sees you.
+ * Never directly.
  */
 "mailbox" | 
 /**
- * Through a mailbox server when one can, directly when none can.
+ * Through a mailbox server or GIF relay when one can, directly when
+ * none can.
  */
 "mailboxFirst" | 
 /**
@@ -2648,8 +2679,9 @@ export type GifSearch =
  */
 export type GifStatus = { 
 /**
- * `"own"` (your mailbox server), `"friend"` (a friend's), `"direct"`,
- * or `"none"`.
+ * `"own"` (your mailbox server), `"friend"` (a friend's), `"relay"`
+ * (selfchat's GIF relay), `"ownRelay"` (your own GIF relay),
+ * `"direct"`, or `"none"`.
  */
 route: string; 
 /**
@@ -2657,9 +2689,13 @@ route: string;
  */
 friend: string | null; 
 /**
- * This build can search directly (it has a GIF key).
+ * You can search directly (you added a GIF key).
  */
-directAvailable: boolean }
+directAvailable: boolean; 
+/**
+ * This version knows selfchat's GIF relay.
+ */
+selfchatRelay: boolean }
 /**
  * A group call going on in a group, from the group's own messages: who's
  * in it, so anyone in the group can join.
@@ -3484,6 +3520,15 @@ ringOnDnd: boolean;
  * address. On this device.
  */
 gifsSearch: GifSearch; 
+/**
+ * Which GIF relay searches GIFs when no mailbox server can:
+ * selfchat's, your own, or none. On this device.
+ */
+gifRelay: GifRelayChoice; 
+/**
+ * Your own GIF relay's address, for [`GifRelayChoice::Own`].
+ */
+gifRelayAddress: string | null; 
 /**
  * Whether a mailbox you haven't chosen a backup schedule for is backed
  * up to every day. Set before there was a schedule per backup storage.
