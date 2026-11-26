@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openLink } from "./link-check";
 import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
@@ -80,7 +80,7 @@ export function MessageText({ text, mentionNames, plain }: { text: string; menti
           href={url}
           onClick={(e) => {
             e.preventDefault();
-            void openUrl(url);
+            openLink(url);
           }}
           data-tooltip={url.length > 80 ? `${url.slice(0, 80)}…` : url}
           className="text-volt-text underline-offset-2 hover:underline"
@@ -314,7 +314,7 @@ export function ChatMessage({
                   onPick={(e) => react(e, true)}
                   label="Add reaction"
                   icon={<SmilePlus className="size-3.5" />}
-                  className="size-6 rounded-lg border border-line bg-surface"
+                  className="size-7 rounded-lg border border-line bg-surface"
                 />
               </div>
             </motion.div>
@@ -465,7 +465,7 @@ function ReactionChip({
       aria-label={`${emoji} ${count}: ${names.map((n) => (n === "You" ? "you" : n)).join(", ")}`}
       data-tooltip={names.join(", ")}
       className={cn(
-        "flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[12.5px] transition-colors",
+        "flex h-7 items-center gap-1.5 rounded-lg border pr-2 pl-1.5 text-[12.5px] transition-colors",
         mine ? "border-volt/60 bg-volt-soft text-fg" : "border-line bg-surface text-muted hover:border-line-strong",
       )}
     >
@@ -473,7 +473,7 @@ function ReactionChip({
         key={`e${count}`}
         initial={changed ? { scale: 1.45, rotate: -12 } : false}
         animate={{ scale: 1, rotate: 0, transition: spring.bouncy }}
-        className="emoji inline-block text-[15px]"
+        className="emoji inline-flex size-[18px] items-center justify-center text-[15px]! leading-none"
       >
         {emoji}
       </motion.span>

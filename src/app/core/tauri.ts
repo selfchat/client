@@ -279,6 +279,7 @@ export const tauriApi: CoreApi = {
     await un(commands.setDeafened(on));
   },
   currentCall: () => commands.currentCall(),
+  callSwitches: () => commands.callSwitches(),
   chatPath: (chatId) => un(commands.chatPath(chatId)),
   callDevices: () => un(commands.callDevices()),
   setCallDevice: (kind, id) => un(commands.setCallDevice(kind, id)),

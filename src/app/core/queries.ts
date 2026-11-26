@@ -494,3 +494,8 @@ export function useSetGroupGrant() {
 export function useCall() {
   return useQuery({ queryKey: ["call"], queryFn: () => api.currentCall() });
 }
+
+/** Your microphone and sound, in a call or between calls. Kept fresh by `call` events. */
+export function useCallSwitches() {
+  return useQuery({ queryKey: ["call", "switches"], queryFn: () => api.callSwitches() });
+}

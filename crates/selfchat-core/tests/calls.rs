@@ -10,7 +10,7 @@ use iroh::address_lookup::MemoryLookup;
 use selfchat_core::audio::{rms, AudioDevice, AudioPorts, Speaker, FRAME_10MS};
 use selfchat_core::net::{DeviceCodeBoard, DeviceCodeListener, Net, NetConfig};
 use selfchat_core::secrets::MemorySecrets;
-use selfchat_core::{CallOutcome, CallState, CallTrouble, Core, CoreEvent, InputMode, MessageStatus, VoiceSettings};
+use selfchat_core::{CallOutcome, CallState, CallSwitches, CallTrouble, Core, CoreEvent, InputMode, MessageStatus, VoiceSettings};
 
 /// A microphone that hums a tone that comes and goes, like speech, and
 /// speakers that record what they play. Both run in real time.
@@ -262,6 +262,51 @@ async fn call_answer_talk_and_hang_up() {
     assert!(body.starts_with("Call, 0:"), "{body}");
     assert_eq!(bob.calls(&chat)[0].1, CallOutcome::Answered);
     assert!(!bob.calls(&chat)[0].2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn muted_stays_muted_after_you_leave() {
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+
+    alice.net().start_call(&chat).await.unwrap();
+    eventually("Bob's phone rings", || bob.state() == Some(CallState::Ringing)).await;
+    bob.net().answer_call().await.unwrap();
+    eventually("Alice sees it answered", || alice.state() == Some(CallState::Active)).await;
+    alice.net().set_microphone(false);
+    alice.net().hang_up();
+    eventually("the call ends for both", || alice.state().is_none() && bob.state().is_none()).await;
+
+    // The next call starts muted, both ways round, and Bob hears nothing.
+    bob.net().start_call(&chat).await.unwrap();
+    eventually("Alice's phone rings", || alice.state() == Some(CallState::Ringing)).await;
+    assert!(!alice.net().current_call().unwrap().microphone, "ringing shows the microphone still off");
+    alice.net().answer_call().await.unwrap();
+    eventually("Bob sees it answered", || bob.state() == Some(CallState::Active)).await;
+    assert!(!alice.net().current_call().unwrap().microphone);
+    eventually("Alice hears Bob", || alice.audio.loudness(1000) > 0.05).await;
+    assert!(bob.audio.loudness(1000) < 0.002, "Bob hears nothing from Alice");
+
+    // Unmuting is remembered too.
+    alice.net().set_microphone(true);
+    eventually("Bob hears Alice", || bob.audio.loudness(1000) > 0.05).await;
+    alice.net().hang_up();
+    eventually("the call ends for both", || alice.state().is_none() && bob.state().is_none()).await;
+    alice.net().start_call(&chat).await.unwrap();
+    assert!(alice.net().current_call().unwrap().microphone);
+    alice.net().hang_up();
+    eventually("the call ends", || alice.state().is_none() && bob.state().is_none()).await;
+
+    // Between calls: muting and turning off sound wait for the next call.
+    alice.net().set_deafened(true);
+    assert_eq!(alice.net().call_switches(), CallSwitches { microphone: false, deafened: true });
+    alice.net().set_deafened(false);
+    assert_eq!(alice.net().call_switches(), CallSwitches { microphone: true, deafened: false }, "sound back puts the microphone back");
+    alice.net().set_microphone(false);
+    alice.net().start_call(&chat).await.unwrap();
+    assert!(!alice.net().current_call().unwrap().microphone, "muted before the call starts muted");
+    alice.net().hang_up();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

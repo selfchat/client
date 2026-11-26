@@ -1442,6 +1442,17 @@ pub async fn chat_path(app: AppHandle, chat_id: String) -> R<Option<selfchat_cor
     }
 }
 
+/// Your microphone and sound for calls: the call's, or what the next call
+/// starts with.
+#[tauri::command]
+#[specta::specta]
+pub async fn call_switches(app: AppHandle) -> selfchat_core::CallSwitches {
+    match app.state::<NetState>().0.lock().await.as_ref() {
+        Some(n) => n.call_switches(),
+        None => selfchat_core::CallSwitches { microphone: true, deafened: false },
+    }
+}
+
 /// The call on this device right now, if any.
 #[tauri::command]
 #[specta::specta]

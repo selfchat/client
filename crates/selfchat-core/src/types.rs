@@ -540,6 +540,18 @@ pub enum CallTrouble {
     Dropped,
 }
 
+/// Your microphone and sound for calls. They carry from one call to the
+/// next, and can be set between calls, so muted stays muted.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CallSwitches {
+    /// Your microphone reaches the call.
+    pub microphone: bool,
+    /// You hear nothing from the call, and your microphone is off.
+    pub deafened: bool,
+}
+
 /// The call on this device right now.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

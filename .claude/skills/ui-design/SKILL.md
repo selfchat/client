@@ -1,6 +1,6 @@
 ---
 name: ui-design
-description: How selfchat's app looks and behaves, for anyone building or changing UI in selfchat/client - colours and themes, type sizes, spacing and radii, which components to use (shadcn/ui restyled, plus @selfchat/ui), panes, settings rows, dialogs, menus, status dots, motion, sounds, accessibility, and how to check work in the browser preview. Use before adding or changing any screen, dialog, menu, row or component.
+description: How selfchat's app looks and behaves, for anyone building or changing UI in selfchat/client - colours and themes, type sizes, spacing and radii, which components to use (shadcn/ui restyled, plus @selfchat/ui), panes, settings rows, dialogs, menus, the Mac menu bar, status dots, motion, sounds, accessibility, and how to check work in the browser preview. Use before adding or changing any screen, dialog, menu, row or component.
 ---
 
 # selfchat UI design
@@ -114,6 +114,11 @@ the naming skill ("space" for a community), the naming skill wins.
 - **Tooltips:** `data-tooltip="…"` (the app's tooltip layer), never
   `title`.
 
+- **Mac menu bar:** every app-wide action and shortcut also has an item
+  in the Mac's menu bar (`src/app/components/mac-menu.ts`). Adding,
+  renaming or removing one, or changing a shortcut, means changing its
+  menu item in the same change. Rules in AGENTS.md › Mac menu bar.
+
 ## Motion and sound
 
 - Motion presets only (AGENTS.md › Animation): `fade`, `pop`,
@@ -139,5 +144,8 @@ the naming skill ("space" for a community), the naming skill wins.
 - `pnpm dev:browser`, then open `http://localhost:1420/?demo` for sample
   data (friends, a group, a request, an invite). Check both themes and a
   narrow window (about 860px wide).
+- New or changed actions and shortcuts: check the Mac menu bar has them,
+  in a dev build on a Mac (`pnpm dev`), never an installed build on
+  a machine someone uses for real.
 - `pnpm typecheck`, and the UI tests in `e2e/` (see its README) when you
   change flows they cover; update the tests in the same pull request.

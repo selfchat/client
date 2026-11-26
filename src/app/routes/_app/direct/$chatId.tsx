@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Trash2, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
+import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, PanelRightClose, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Trash2, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
@@ -127,6 +127,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const markRead = useMarkRead();
   const typing = useTyping(chat.id).data ?? [];
   const toggleInspector = useUi((s) => s.toggleInspector);
+  const inspectorOpen = useUi((s) => s.inspectorOpen);
   const chatItems = useChatItems();
   const chatMenu = useContextMenu();
   const scroller = useRef<HTMLDivElement>(null);
@@ -328,6 +329,15 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       requestAnimationFrame(() => jumpTo(target.id));
     })();
   }, [jumpTarget, chat.id, list]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Edit › Find in the Mac's menu bar.
+  // Only asks made while this chat is open count, not one from before.
+  const findAsked = useUi((s) => s.findAsked);
+  const findSeen = useRef(findAsked);
+  useEffect(() => {
+    if (findAsked === findSeen.current) return;
+    findSeen.current = findAsked;
+    setSearching(true);
+  }, [findAsked]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
@@ -440,8 +450,16 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           <Search />
         </Button>
         <PinsButton chatId={chat.id} />
-        <Button variant="ghost" size="icon-sm" aria-label="Show details" data-tooltip="Show details" data-tooltip-side="bottom" onClick={toggleInspector}>
-          <PanelRight />
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={inspectorOpen ? "Hide details" : "Show details"}
+          aria-expanded={inspectorOpen}
+          data-tooltip={inspectorOpen ? "Hide details" : "Show details"}
+          data-tooltip-side="bottom"
+          onClick={toggleInspector}
+        >
+          {inspectorOpen ? <PanelRightClose /> : <PanelRight />}
         </Button>
         <Button
           variant="ghost"
@@ -678,9 +696,28 @@ function ChatStart({ chat, name }: { chat: ChatSummary; name: string }) {
   );
 }
 
+/** Closes the details sidebar from its top right corner. */
+function CloseDetails() {
+  const toggleInspector = useUi((s) => s.toggleInspector);
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label="Close details"
+      data-tooltip="Close details"
+      data-tooltip-side="left"
+      onClick={toggleInspector}
+      className="absolute top-3 right-3 z-10"
+    >
+      <X />
+    </Button>
+  );
+}
+
 function PersonInspector({ contact }: { contact: Contact }) {
   return (
-    <Pane className="w-[300px] shrink-0">
+    <Pane className="relative w-[300px] shrink-0">
+      <CloseDetails />
       <div className="flex flex-col items-center border-b border-line px-5 pt-8 pb-6 text-center">
         <Avatar
           name={contact.name}
@@ -798,8 +835,9 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
     chat.owner === profile?.identityId ? "you" : (chat.members.find((m) => m.identityId === chat.owner)?.name ?? "the owner");
 
   return (
-    <Pane className="w-[300px] shrink-0">
+    <Pane className="relative w-[300px] shrink-0">
       {menu.menu}
+      <CloseDetails />
       <div className="flex flex-col items-center border-b border-line px-5 pt-8 pb-6 text-center">
         <ChatAvatar chat={chat} size="xl" />
         {editing ? (
@@ -868,19 +906,6 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
                     {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
                   </span>
                 </ProfileOpener>
-                <RoleBadge chat={chat} identity={m.identityId} />
-                {!m.friend && !m.blocked && (
-                  <button
-                    type="button"
-                    aria-label={`Add ${m.name} as a friend`}
-                    data-tooltip="Add friend"
-                    data-tooltip-side="left"
-                    onClick={() => void people.befriend(m)}
-                    className="rounded-md p-1 text-faint hover:bg-hover hover:text-volt-text"
-                  >
-                    <UserPlus className="size-4" />
-                  </button>
-                )}
                 {live && can.manage && !isOwner && <PermissionsButton chat={chat} identity={m.identityId} name={m.name} />}
                 {live && can.removePeople && !isOwner && (
                   <button
@@ -894,6 +919,19 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
                     <UserMinus className="size-4" />
                   </button>
                 )}
+                {!m.friend && !m.blocked && (
+                  <button
+                    type="button"
+                    aria-label={`Add ${m.name} as a friend`}
+                    data-tooltip="Add friend"
+                    data-tooltip-side="left"
+                    onClick={() => void people.befriend(m)}
+                    className="rounded-md p-1 text-faint hover:bg-hover hover:text-volt-text"
+                  >
+                    <UserPlus className="size-4" />
+                  </button>
+                )}
+                <RoleBadge chat={chat} identity={m.identityId} />
               </div>
             );
           })}

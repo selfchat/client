@@ -1516,6 +1516,13 @@ async currentCall() : Promise<CallInfo | null> {
     return await TAURI_INVOKE("current_call");
 },
 /**
+ * Your microphone and sound for calls: the call's, or what the next call
+ * starts with.
+ */
+async callSwitches() : Promise<CallSwitches> {
+    return await TAURI_INVOKE("call_switches");
+},
+/**
  * How messages reach the others in a chat right now: directly or through
  * a relay. Nothing when no connection to them is open.
  */
@@ -2068,6 +2075,19 @@ quality: CallQuality | null;
  * whole (for one connection, that connection's).
  */
 connections: ConnectionStats[] }
+/**
+ * Your microphone and sound for calls. They carry from one call to the
+ * next, and can be set between calls, so muted stays muted.
+ */
+export type CallSwitches = { 
+/**
+ * Your microphone reaches the call.
+ */
+microphone: boolean; 
+/**
+ * You hear nothing from the call, and your microphone is off.
+ */
+deafened: boolean }
 /**
  * Why a call ended when it wasn't a plain hang-up or ringing out.
  */

@@ -383,17 +383,35 @@ pub(crate) struct CallSlot {
     admitted: HashSet<String>,
 }
 
+/// Your microphone and sound switches, kept between calls so leaving a call
+/// muted (or with sound off) doesn't turn them back on for the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Switches {
+    microphone: bool,
+    deafened: bool,
+    mic_before_deaf: bool,
+}
+
+impl Default for Switches {
+    fn default() -> Self {
+        Self { microphone: true, deafened: false, mic_before_deaf: true }
+    }
+}
+
 impl CallSlot {
-    fn new(info: CallInfo) -> Self {
+    /// A new call, starting with your switches from the last one.
+    fn new(mut info: CallInfo, switches: Switches) -> Self {
+        info.microphone = switches.microphone;
+        info.deafened = switches.deafened;
         Self {
             info,
             rung: Vec::new(),
             device: None,
             caller: None,
             session: None,
-            mic: Arc::new(AtomicBool::new(true)),
-            deaf: Arc::new(AtomicBool::new(false)),
-            mic_before_deaf: true,
+            mic: Arc::new(AtomicBool::new(switches.microphone)),
+            deaf: Arc::new(AtomicBool::new(switches.deafened)),
+            mic_before_deaf: switches.mic_before_deaf,
             talk: Arc::new(AtomicBool::new(false)),
             stats: None,
             started_at: None,
@@ -428,6 +446,17 @@ enum Admit {
 impl Net {
     fn slot<T>(&self, f: impl FnOnce(&mut Option<CallSlot>) -> T) -> T {
         f(&mut self.call.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Your microphone and sound switches from the last call.
+    fn switches(&self) -> Switches {
+        *self.call_switches.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Remembers the call's switches for the next call.
+    fn remember_switches(&self, s: &CallSlot) {
+        *self.call_switches.lock().unwrap_or_else(|p| p.into_inner()) =
+            Switches { microphone: s.info.microphone, deafened: s.info.deafened, mic_before_deaf: s.mic_before_deaf };
     }
 
     fn call_changed(&self) {
@@ -542,6 +571,7 @@ impl Net {
         targets: Vec<(String, String)>,
     ) -> Result<CallInfo> {
         let id = uuid::Uuid::new_v4().simple().to_string();
+        let switches = self.switches();
         let info = CallInfo {
             id: id.clone(),
             chat_id: chat_id.to_owned(),
@@ -550,8 +580,8 @@ impl Net {
             outgoing: true,
             state: CallState::Ringing,
             answered_at: None,
-            microphone: true,
-            deafened: false,
+            microphone: switches.microphone,
+            deafened: switches.deafened,
             direct: None,
             rtt_ms: None,
             problem: None,
@@ -564,7 +594,7 @@ impl Net {
             if s.is_some() {
                 return Err(Error::Protocol("You're already in a call.".into()));
             }
-            *s = Some(CallSlot::new(info.clone()));
+            *s = Some(CallSlot::new(info.clone(), switches));
             Ok(())
         })?;
         self.stop_mic_test();
@@ -722,7 +752,7 @@ impl Net {
                     reconnecting: false,
                     group,
                     people: Vec::new(),
-                });
+                }, self.switches());
                 slot.device = Some(remote.to_owned());
                 slot.caller = Some(from.clone());
                 *s = Some(slot);
@@ -863,7 +893,7 @@ impl Net {
             reconnecting: false,
             group: true,
             people: Vec::new(),
-        });
+        }, self.switches());
         slot.started_at = Some(going.started_at);
         self.slot(|s| {
             if s.is_some() {
@@ -1068,13 +1098,34 @@ impl Net {
                     s.deaf.store(false, Ordering::Relaxed);
                     s.info.deafened = false;
                 }
+                self.remember_switches(s);
                 true
             }
-            _ => false,
+            Some(_) => false,
+            None => self.change_switches(|w| {
+                w.microphone = on;
+                if on {
+                    w.deafened = false;
+                }
+            }),
         });
         if changed {
             self.call_changed();
         }
+    }
+
+    /// Your microphone and sound for calls: the call's, or the next call's.
+    pub fn call_switches(&self) -> crate::CallSwitches {
+        let w = self.switches();
+        crate::CallSwitches { microphone: w.microphone, deafened: w.deafened }
+    }
+
+    /// Changes the switches the next call starts with. Whether they changed.
+    fn change_switches(&self, f: impl FnOnce(&mut Switches)) -> bool {
+        let mut w = self.call_switches.lock().unwrap_or_else(|p| p.into_inner());
+        let before = *w;
+        f(&mut w);
+        *w != before
     }
 
     /// Stops you hearing the call, and turns your microphone off while you
@@ -1092,9 +1143,22 @@ impl Net {
                 s.info.deafened = on;
                 s.mic.store(mic, Ordering::Relaxed);
                 s.info.microphone = mic;
+                self.remember_switches(s);
                 true
             }
-            _ => false,
+            Some(_) => false,
+            None => self.change_switches(|w| {
+                if w.deafened == on {
+                    return;
+                }
+                if on {
+                    w.mic_before_deaf = w.microphone;
+                    w.microphone = false;
+                } else {
+                    w.microphone = w.mic_before_deaf;
+                }
+                w.deafened = on;
+            }),
         });
         if changed {
             self.call_changed();

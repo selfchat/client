@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   Activity,
+  ArrowLeft,
   Archive,
   Ban,
   Camera,
@@ -96,6 +97,7 @@ import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
 import { isMobileDevice } from "../../lib/platform";
+import { forgetTrustedSites, trustedSites } from "../../lib/trusted-links";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -141,7 +143,7 @@ const groups: { label: string; pages: Page[] }[] = [
         id: "privacy",
         label: "Privacy",
         icon: Lock,
-        keywords: "friend requests messages invites groups strangers spam who can",
+        keywords: "friend requests messages invites groups strangers spam who can links websites trusted",
         body: (sub) => <PrivacySection sub={sub} />,
         useSubpages: () => PRIVACY_PAGES.map((p) => ({ id: p.id, label: p.label })),
         subpages: PRIVACY_PAGES.map((p) => ({ ...p })),
@@ -202,6 +204,7 @@ const pages = groups.flatMap((g) => g.pages);
 function SettingsScreen() {
   const hash = useLocation({ select: (l) => l.hash });
   const navigate = useNavigate();
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [pageId, sub] = hash.split(/\/(.*)/s);
   const current = pages.find((p) => p.id === pageId) ?? pages[0];
@@ -231,7 +234,19 @@ function SettingsScreen() {
     <>
       <Pane className="w-[260px] shrink-0">
         <div className="flex flex-col gap-3 px-3 pt-4 pb-2">
-          <h2 className="px-1 font-display text-[17px] font-semibold tracking-tight">Settings</h2>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Back"
+              data-tooltip="Back"
+              data-tooltip-side="bottom"
+              onClick={() => router.history.push(useUi.getState().beforeSettings ?? "/direct")}
+            >
+              <ArrowLeft />
+            </Button>
+            <h2 className="font-display text-[17px] font-semibold tracking-tight">Settings</h2>
+          </div>
           <label className="relative flex items-center">
             <Search className="pointer-events-none absolute left-2.5 size-3.5 text-faint" />
             <input
@@ -570,7 +585,7 @@ function NameColor({ name, color }: { name: string; color: string | null }) {
           {name}
         </span>
       </Row>
-      <div className="pb-3.5">
+      <div className="pt-3 pb-3.5">
         <ColorChoice name="name-color" label="Name colour" none="Usual colour" value={color} onChange={(c) => set.mutate(c)} />
         {set.error && <p className="mt-2 text-[12.5px] text-danger">{errorMessage(set.error)}</p>}
       </div>
@@ -1973,7 +1988,37 @@ function PrivacySection({ sub }: { sub?: string }) {
           </button>
         ))}
       </div>
+      <TrustedSitesRow />
     </Section>
+  );
+}
+
+/** The websites whose links open without asking, on this device. */
+function TrustedSitesRow() {
+  const [sites, setSites] = useState(trustedSites);
+  return (
+    <div className={card}>
+      <Row
+        title="Trusted websites"
+        detail={
+          sites.length
+            ? `Links to ${sites.length === 1 ? sites[0] : `${sites.slice(0, 2).join(", ")}${sites.length > 2 ? ` and ${sites.length - 2} more` : ""}`} open without asking. On this device.`
+            : "Links to websites ask before they open. On this device."
+        }
+      >
+        {sites.length > 0 && (
+          <Button
+            size="sm"
+            onClick={() => {
+              forgetTrustedSites();
+              setSites([]);
+            }}
+          >
+            Forget trusted websites
+          </Button>
+        )}
+      </Row>
+    </div>
   );
 }
 
@@ -2862,7 +2907,7 @@ function AppearanceSection() {
       </div>
       <div className={card}>
         <Row title="My messages colour" detail="Tints your own messages in chats. Only on this device." />
-        <div className="pb-3.5">
+        <div className="pt-3 pb-3.5">
           <ColorChoice
             name="my-messages-color"
             label="My messages colour"

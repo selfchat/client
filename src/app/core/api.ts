@@ -7,6 +7,7 @@ import type {
   CallLevels,
   CallDeviceKind,
   CallInfo,
+  CallSwitches,
   VoiceSettings,
   MicTestLevels,
   HeldFor,
@@ -67,6 +68,7 @@ export type {
   CallDevices,
   CallDeviceKind,
   CallInfo,
+  CallSwitches,
   CallOutcome,
   CallPerson,
   CallRecord,
@@ -417,6 +419,8 @@ export interface CoreApi {
   setDeafened(on: boolean): Promise<void>;
   /** The call on this device right now, if any. */
   currentCall(): Promise<CallInfo | null>;
+  /** Your microphone and sound: the call's, or what the next call starts with. Set them with `setMicrophone` and `setDeafened`, in a call or not. */
+  callSwitches(): Promise<CallSwitches>;
   /** How messages reach the others in a chat right now: directly or through a relay. Null when no connection is open. */
   chatPath(chatId: string): Promise<ChatPath | null>;
   /** The microphones and speakers there are, and which ones calls use. */

@@ -1,4 +1,5 @@
-import { Outlet, createFileRoute, redirect, useNavigate, useParams } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { KeyRound } from "lucide-react";
 import { Button } from "@selfchat/ui";
 import { stateQuery, useCoreEvents, useDevices, useProfile } from "../core/queries";
@@ -12,6 +13,8 @@ import { CallBar } from "../components/call";
 import { ProfileCardLayer } from "../components/profile-card";
 import { Announcer } from "../components/announcer";
 import { AppLockGate } from "../components/app-lock";
+import { LinkCheckDialog } from "../components/link-check";
+import { useMacMenu } from "../components/mac-menu";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context }) => {
@@ -27,6 +30,8 @@ function AppLayout() {
   useIdleTracking();
   useMessageNotifications(useParams({ strict: false }).chatId ?? null);
   useUnreadBadge();
+  useMacMenu();
+  useRememberBeforeSettings();
   return (
     <div className="flex h-full flex-col bg-ground">
       <Titlebar />
@@ -36,12 +41,23 @@ function AppLayout() {
         <Outlet />
       </main>
       <Dialogs />
+      <LinkCheckDialog />
       <LaunchUpdateScreen />
       <ProfileCardLayer />
       <Announcer />
       <AppLockGate />
     </div>
   );
+}
+
+/** Keeps where you were outside Settings, for its back button. */
+function useRememberBeforeSettings() {
+  const href = useRouterState({ select: (s) => s.location.href });
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const remember = useUi((s) => s.setBeforeSettings);
+  useEffect(() => {
+    if (!pathname.startsWith("/settings")) remember(href);
+  }, [href, pathname, remember]);
 }
 
 /**
