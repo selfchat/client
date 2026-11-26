@@ -36,11 +36,19 @@ function sizeOf(p: Photo): { width: number; height: number } {
 const SAVE_ICON =
   '<svg aria-hidden="true" class="pswp__icn" viewBox="0 0 24 24" width="24" height="24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 15V3m0 12-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
 
+const LINK_ICON =
+  '<svg aria-hidden="true" class="pswp__icn" viewBox="0 0 24 24" width="24" height="24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
+
 /**
  * Opens `photos` at `index`. `onSave` saves the picture shown (the Save
- * button); `onClose` runs once the viewer has closed.
+ * button); `onOpenLink` opens where it came from in the browser (a picture
+ * link); `onClose` runs once the viewer has closed.
  */
-export function openPhotos(photos: Photo[], index: number, { onSave, onClose }: { onSave?: (index: number) => void; onClose?: () => void } = {}) {
+export function openPhotos(
+  photos: Photo[],
+  index: number,
+  { onSave, onOpenLink, onClose }: { onSave?: (index: number) => void; onOpenLink?: () => void; onClose?: () => void } = {},
+) {
   const dataSource: SlideData[] = photos.map((p) => ({ src: p.src, msrc: p.src, alt: p.alt, element: p.element ?? undefined, ...sizeOf(p) }));
   const pswp = new PhotoSwipe({
     dataSource,
@@ -73,6 +81,22 @@ export function openPhotos(photos: Photo[], index: number, { onSave, onClose }: 
         isButton: true,
         html: SAVE_ICON,
         onClick: () => onSave(pswp.currIndex),
+      });
+    });
+  }
+  if (onOpenLink) {
+    pswp.on("uiRegister", () => {
+      pswp.ui?.registerElement({
+        name: "link",
+        title: "Open in browser",
+        ariaLabel: "Open in browser",
+        order: 8,
+        isButton: true,
+        html: LINK_ICON,
+        onClick: () => {
+          pswp.close();
+          onOpenLink();
+        },
       });
     });
   }

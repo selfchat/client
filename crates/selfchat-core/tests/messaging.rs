@@ -897,6 +897,28 @@ async fn banners_reach_friends() {
     eventually("and sees it removed", || alice_on_bob().is_none()).await;
 }
 
+/// Your name colour reaches friends with your profile, and going back to
+/// the usual colour reaches them too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn name_colours_reach_friends() {
+    let lookup = MemoryLookup::new();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    alice.go_online(&lookup).await;
+    bob.go_online(&lookup).await;
+    let id = befriend(&alice, &bob).await.id;
+    alice.core.send_message(&id, "hi").unwrap();
+    eventually("Bob has the chat", || bob.chat(&id).is_some()).await;
+    let alice_on_bob = || bob.core.contacts().unwrap().into_iter().next().and_then(|c| c.name_color);
+
+    assert!(alice.core.set_name_color(Some("red".into())).is_err(), "only #rrggbb");
+    alice.core.set_name_color(Some("#7cb8ff".into())).unwrap();
+    assert_eq!(alice.core.state().unwrap().profile.unwrap().name_color.as_deref(), Some("#7cb8ff"));
+    eventually("Bob sees Alice's name colour", || alice_on_bob().as_deref() == Some("#7cb8ff")).await;
+    alice.core.set_name_color(None).unwrap();
+    eventually("and sees it go", || alice_on_bob().is_none()).await;
+}
+
 /// After a restart the app connects to friends where they were last
 /// reached, without waiting for a lookup: here the lookup after the restart
 /// doesn't know Bob at all, so the saved address is the only way to him.

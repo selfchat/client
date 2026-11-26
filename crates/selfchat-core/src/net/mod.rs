@@ -193,6 +193,9 @@ pub struct Net {
     setup: Mutex<setup::SetupProgress>,
     /// The call on this device, if any.
     call: Mutex<Option<call::CallSlot>>,
+    /// Your microphone and sound switches from the last call, so the next
+    /// call starts the same way: muted stays muted after you leave.
+    call_switches: Mutex<call::Switches>,
     /// The microphone and speakers calls use.
     audio: call::CallAudio,
     /// How long a call rings before giving up.
@@ -301,6 +304,7 @@ impl Net {
             friend_code: Mutex::new(None),
             setup: Mutex::new(setup::SetupProgress::default()),
             call: Mutex::new(None),
+            call_switches: Mutex::new(call::Switches::default()),
             audio: call::CallAudio::default(),
             ring_for: cfg.ring_for,
             silent_for: cfg.silent_for,

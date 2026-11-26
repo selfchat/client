@@ -50,6 +50,8 @@ request as the code that needs it.
 | **account** | You on selfchat: your identity, friends and chats, on all your devices. | `identity` (the key), `Profile` (your details) | profile (for the whole account), user |
 | **username** | The name friends see for you. Anyone can pick any username; it isn't unique. | `name` on `Profile` and `Contact` (old) → `username` in new code | name (on its own), display name, nickname, handle |
 | **picture** | Your profile picture. | `avatar` | avatar (on screen), photo, icon |
+| **name colour** | The colour friends see your username in, picked in Settings › Profile and sent with your profile. Each app makes it readable on its own theme. | `name_color`, `nameColor` (wire) | username colour, display colour, role colour (that's a community's) |
+| **My messages colour** | A colour for your own messages in chats, on this device only (Settings › Appearance). | `my_messages_color` | bubble colour, chat colour, accent, theme colour |
 | **friend** | Someone you added, who accepted. | `Contact` with `friend: true` | contact (on screen), buddy, connection |
 | **friend request** | Asking someone to be your friend, until they accept, decline or block. | `request` | invite, message request, connection request |
 | **block** | Nothing from them reaches you; they can't add or message you. | `blocked` | ban, mute (mute is for chats) |
@@ -90,6 +92,7 @@ request as the code that needs it.
 | **invite** | Only for groups and communities: asking someone to join one. | `invite` | (never for friends; that's a friend request) |
 | **group invite** | A group someone who isn't your friend added you to, waiting on the Friends page until you **join**, **decline** or **block**. | `invited_by`, `accept_invite`, `decline_invite` | group request, pending group |
 | **Privacy** | The settings page for who can reach you and what they see, with five pages: **Friend requests** (switches: anyone with your link or code, friends of friends, people in your groups), **Direct messages** (messages from people who aren't your friends: on, as a request, off), **Who sees your profile**, **Pictures and files** (show, blur until clicked, don't download), **Online and typing**. | `PrivacySettings`, `RequestSwitches`, `MessagesFrom`, `ProfileTo`, `MediaRule`, `OnlineTo`, `invites_from_anyone` | permissions, DM settings, safety settings |
+| **trusted website** | A website whose links open straight away. Links to any other website ask first ("Open this link?") and show where they really go. Kept on each device; **Forget trusted websites** in Privacy clears them. | `trustedSites`, `openLink`, `LinkCheckDialog` | allowlist, safe list, whitelist, domain (on screen) |
 
 ## Chats
 

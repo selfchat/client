@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 33;
+const SCHEMA_VERSION: i64 = 34;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -381,16 +381,21 @@ CREATE TABLE gif_favorites (
 );
 "#;
 
+/// Name colours, yours and friends', by identity.
+const MIGRATION_33: &str = r#"
+CREATE TABLE name_colors (identity TEXT PRIMARY KEY, color TEXT NOT NULL);
+"#;
+
 /// Favourite GIFs reach your other devices: each one's copy sealed for
 /// them (`blob`, a file id, and its size). One heard of from another device
 /// has no `data` until its copy arrives.
-const MIGRATION_33: &str = r#"
+const MIGRATION_34: &str = r#"
 ALTER TABLE gif_favorites ADD COLUMN blob TEXT;
 ALTER TABLE gif_favorites ADD COLUMN blob_size INTEGER;
 "#;
 
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34];
 
 /// Whether a step failed because what it adds is already there.
 fn already_applied(e: &rusqlite::Error) -> bool {
@@ -804,7 +809,8 @@ impl Store {
             .conn
             .query_row(
                 "SELECT identity_id, name, color, recovery_saved, created_at, avatar, about, status,
-                    (SELECT banner FROM banners WHERE banners.identity = profile.identity_id)
+                    (SELECT banner FROM banners WHERE banners.identity = profile.identity_id),
+                    (SELECT color FROM name_colors WHERE name_colors.identity = profile.identity_id)
                  FROM profile WHERE id = 1",
                 [],
                 |r| {
@@ -818,6 +824,7 @@ impl Store {
                         about: r.get(6)?,
                         status: status_from(r.get(7)?),
                         banner: r.get(8)?,
+                        name_color: r.get(9)?,
                     })
                 },
             )
@@ -841,8 +848,26 @@ impl Store {
         Ok(())
     }
 
+    /// Someone's name colour (yours too), if they picked one.
+    pub fn name_color(&self, identity: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT color FROM name_colors WHERE identity = ?1", [identity], |r| r.get(0)).optional()?)
+    }
+
+    /// Sets someone's name colour, or removes it (`None`).
+    pub fn set_name_color(&self, identity: &str, color: Option<&str>) -> Result<()> {
+        match color {
+            Some(c) => self.conn.execute(
+                "INSERT INTO name_colors (identity, color) VALUES (?1, ?2) ON CONFLICT(identity) DO UPDATE SET color = ?2",
+                params![identity, c],
+            )?,
+            None => self.conn.execute("DELETE FROM name_colors WHERE identity = ?1", [identity])?,
+        };
+        Ok(())
+    }
+
     pub fn put_profile(&self, p: &Profile) -> Result<()> {
         self.set_banner(&p.identity_id, p.banner.as_deref())?;
+        self.set_name_color(&p.identity_id, p.name_color.as_deref())?;
         self.conn.execute(
             "INSERT INTO profile (id, identity_id, name, color, recovery_saved, created_at, avatar, about, status)
              VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -1339,6 +1364,7 @@ impl Store {
                 ("declined", "identity"),
                 ("ignored", "identity"),
                 ("banners", "identity"),
+                ("name_colors", "identity"),
                 ("vouches", "by"),
                 ("in_common", "identity"),
                 ("in_common", "friend"),

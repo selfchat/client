@@ -150,6 +150,42 @@ yourself for new messages (Settings › Sounds › Your own sound,
   `SOUNDS`. The play rules live in `sound-rules.ts` too, with tests
   (`pnpm test:ui`). List new sounds in the Sounds milestone's issues.
 
+## Mac menu bar (selfchat/client)
+
+On a Mac, the menu bar is part of the app: people look there for what it
+can do and learn its shortcuts there. It's built in
+`src/app/components/mac-menu.ts` (`useMacMenu`, mounted once in
+`src/app/routes/_app.tsx`). Windows and Linux have no menu bar. **Keep it
+up to date in the same change** whenever you:
+
+- add, rename or remove an app-wide action (a dialog anyone can open, a
+  place to go, a panel to show or hide): add or change its item, with the
+  same words as its button;
+- add or change a keyboard shortcut: give the item that accelerator
+  (`CmdOrCtrl+…`), and check no other item or Mac shortcut uses it;
+- add a top-level place (like Direct messages or Communities): add it to
+  View with the next `CmdOrCtrl+number`.
+
+How items work:
+
+- **Where they go:** the selfchat menu (About, Settings, Hide, Quit),
+  File (things you create, add or join), Edit (text editing, Find, Jump
+  to…), View (places, panels, text size, full screen), Window, Help
+  (guides). Keep the order there; separators between groups.
+- **Same action as the button:** an item calls the same store action or
+  `navigate` the button does (`useUi`, routes); never a second copy of
+  the logic. Something only a screen knows (like a chat's search) gets a
+  request in `useUi` the screen listens for (see `findInChat`).
+- **Open, don't toggle, when the window handles the key too:** if the
+  page also listens for a shortcut (⌘F, ⌘K), make the item only open, so
+  one key press reaching both can't cancel itself out.
+- **Labels follow the item's state** (`setText`, as "Show details" /
+  "Hide details" does), sentence case, `…` when the item opens a dialog
+  that asks for more.
+- **Keep the system items** (Undo to Select all, Hide, Quit, Minimise,
+  Close window): without the Edit ones, copy and paste stop working in
+  the window.
+
 ## iroh
 
 For anything touching iroh (endpoints, relays, address lookup, QUIC streams, ALPNs, gossip), read `.claude/skills/iroh/SKILL.md` first: the iroh docs, saved page by page, with notes on how this repo uses iroh.

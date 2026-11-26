@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { useRef, useState } from "react";
 import { Play } from "lucide-react";
 import type { EmbedInfo } from "../core/api";
+import { openLink } from "./link-check";
+import { openPhotos } from "./photo-viewer";
 
 /**
  * A link preview under a message. The sender's device made it, so showing
@@ -10,7 +11,8 @@ import type { EmbedInfo } from "../core/api";
  */
 export function EmbedCard({ embed: e }: { embed: EmbedInfo }) {
   const [playing, setPlaying] = useState(false);
-  const open = () => void openUrl(e.url);
+  const picture = useRef<HTMLImageElement>(null);
+  const open = () => openLink(e.url);
   const youtube = e.video?.startsWith("youtube:") ? e.video.slice("youtube:".length) : null;
   // The sender's device wrote the site name and title, so the address the
   // link really opens is shown too.
@@ -18,9 +20,17 @@ export function EmbedCard({ embed: e }: { embed: EmbedInfo }) {
 
   if (e.isImage && e.image) {
     return (
-      <button type="button" onClick={open} className="mt-1.5 block overflow-hidden rounded-xl" data-tooltip={e.url}>
-        <img src={e.image} alt="" className="max-h-80 max-w-[min(26rem,100%)] rounded-xl object-contain" />
-      </button>
+      <>
+        {/* A picture link opens here, large, not in the web browser. */}
+        <button
+          type="button"
+          onClick={() => openPhotos([{ src: e.image!, alt: e.title || host || "Picture", element: picture.current }], 0, { onOpenLink: open })}
+          className="mt-1.5 block cursor-zoom-in overflow-hidden rounded-xl"
+          data-tooltip={e.url}
+        >
+          <img ref={picture} src={e.image} alt="" className="max-h-80 max-w-[min(26rem,100%)] rounded-xl object-contain" />
+        </button>
+      </>
     );
   }
 

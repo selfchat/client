@@ -476,6 +476,14 @@ export function useSetBanner() {
   });
 }
 
+export function useSetNameColor() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (color: string | null) => api.setNameColor(color),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
+  });
+}
+
 export function useSetGroupGrant() {
   const qc = useQueryClient();
   return useMutation({
@@ -487,4 +495,9 @@ export function useSetGroupGrant() {
 /** The call on this device right now, if any. Kept fresh by `call` events. */
 export function useCall() {
   return useQuery({ queryKey: ["call"], queryFn: () => api.currentCall() });
+}
+
+/** Your microphone and sound, in a call or between calls. Kept fresh by `call` events. */
+export function useCallSwitches() {
+  return useQuery({ queryKey: ["call", "switches"], queryFn: () => api.callSwitches() });
 }

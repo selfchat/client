@@ -1,7 +1,7 @@
 import { Fragment, useRef } from "react";
 import { CallRow } from "./call";
 import { ChatMessage, type Person } from "./message";
-import { messageKey } from "../core/queries";
+import { messageKey, useAppState } from "../core/queries";
 import type { Message } from "../core/api";
 import { dayLabel, isSameDay } from "../lib/format";
 
@@ -43,6 +43,7 @@ export function MessageList({
   /** A friend request: no links, previews or files. */
   quiet: boolean;
 }) {
+  const mineColor = useAppState().data?.settings.myMessagesColor ?? null;
   // Messages already here when the chat opened stay still; new ones slide in.
   const shown = useRef<{ chat: string; ids: Set<string> } | null>(null);
   const chat = messages[0]?.chatId ?? "";
@@ -98,6 +99,7 @@ export function MessageList({
               fresh={!initial.has(m.id) && (!m.mine || messageKey(m.id).startsWith("local-"))}
               moderator={moderator}
               quiet={quiet}
+              mineColor={mineColor}
             />
             )}
           </Fragment>

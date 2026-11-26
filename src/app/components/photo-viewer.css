@@ -22,7 +22,8 @@
   border-radius: 10px;
 }
 
-.pswp__button--save .pswp__icn {
+.pswp__button--save .pswp__icn,
+.pswp__button--link .pswp__icn {
   width: 22px;
   height: 22px;
   top: 19px;

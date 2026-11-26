@@ -10,6 +10,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
+import { NAME_CLASS, isHex, pickVars } from "../lib/readable-colors";
 import type { Contact, Presence, UserStatus } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
 import { findMember, memberContact, roleOf, useCommunities } from "../core/communities";
@@ -121,6 +122,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
   const name = isMe ? me!.name : contact!.name;
   const color = isMe ? me!.color : contact!.color;
   const avatar = isMe ? me!.avatar : contact!.avatar;
+  const nameColor = isMe ? me!.nameColor : contact!.nameColor;
   const about = isMe ? me!.about : contact!.about;
   const custom = statusText(isMe ? me!.status : contact!.status);
   // Only friends share their status.
@@ -194,7 +196,9 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
           <Avatar name={name} color={color} src={avatar} size="xl" status={presence} />
         </div>
         <h3 className="mt-2 truncate font-display text-lg font-semibold tracking-tight">
-          {name}
+          <span style={pickVars(nameColor, "--name")} className={cn(isHex(nameColor) && NAME_CLASS)}>
+            {name}
+          </span>
           {isMe && <span className="ml-1.5 text-[13px] font-normal text-faint">(you)</span>}
         </h3>
         <p className="text-[12.5px] text-faint">

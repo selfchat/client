@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openLink } from "./link-check";
 import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
@@ -14,10 +14,13 @@ import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
 import { usePeopleActions } from "./people";
 import type { Contact } from "../core/api";
+import { MINE_CLASS, NAME_CLASS, isHex, pickVars, tintVars } from "../lib/readable-colors";
 
 export interface Person {
   name: string;
   color: string;
+  /** Their name colour, if they picked one. */
+  nameColor?: string | null;
   avatar?: string | null;
   /** You ignored them: their messages fold away. */
   ignored?: boolean;
@@ -78,7 +81,7 @@ export function MessageText({ text, mentionNames, plain }: { text: string; menti
           href={url}
           onClick={(e) => {
             e.preventDefault();
-            void openUrl(url);
+            openLink(url);
           }}
           data-tooltip={url.length > 80 ? `${url.slice(0, 80)}…` : url}
           className="text-volt-text underline-offset-2 hover:underline"
@@ -120,6 +123,7 @@ export function ChatMessage({
   fresh,
   moderator,
   quiet,
+  mineColor,
 }: {
   m: Message;
   author: Person;
@@ -140,6 +144,8 @@ export function ChatMessage({
   moderator?: boolean;
   /** From someone you haven't accepted: no links, previews or files until you do. */
   quiet?: boolean;
+  /** My messages colour, which tints your own messages. */
+  mineColor?: string | null;
 }) {
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState(false);
@@ -194,17 +200,20 @@ export function ChatMessage({
       </span>
     ) : null;
 
+  const tinted = m.mine && isHex(mineColor);
+
   return (
     <motion.div
       {...(fresh ? arrive : {})}
       id={`msg-${m.id}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
+      style={tinted ? tintVars(mineColor) : undefined}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
         continued && !m.replyTo ? "py-0.5" : "mt-2 pt-1.5 pb-0.5",
-        mentionsMe ? "border-l-2 border-warning bg-warning/8 pl-[14px]" : "hover:bg-hover/60",
-        (menu || picker) && "bg-hover/60",
+        mentionsMe ? "border-l-2 border-warning bg-warning/8 pl-[14px]" : tinted ? MINE_CLASS : "hover:bg-hover/60",
+        !tinted && (menu || picker) && "bg-hover/60",
       )}
     >
       {m.replyTo && (
@@ -250,7 +259,11 @@ export function ChatMessage({
       <div className={cn("min-w-0 flex-1", m.replyTo && "pt-4")}>
         {(!continued || m.replyTo) && (
           <div className="flex items-baseline gap-2">
-            <span {...profile} className="cursor-pointer font-medium text-fg hover:underline">
+            <span
+              {...profile}
+              style={pickVars(author.nameColor, "--name")}
+              className={cn("cursor-pointer font-medium hover:underline", isHex(author.nameColor) ? NAME_CLASS : "text-fg")}
+            >
               {author.name}
             </span>
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
@@ -320,7 +333,7 @@ export function ChatMessage({
                   onPick={(e) => react(e, true)}
                   label="Add reaction"
                   icon={<SmilePlus className="size-3.5" />}
-                  className="size-6 rounded-lg border border-line bg-surface"
+                  className="size-7 rounded-lg border border-line bg-surface"
                 />
               </div>
             </motion.div>
@@ -462,7 +475,7 @@ function ReactionChip({
       aria-label={`${emoji} ${count}: ${names.map((n) => (n === "You" ? "you" : n)).join(", ")}`}
       data-tooltip={names.join(", ")}
       className={cn(
-        "flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[12.5px] transition-colors",
+        "flex h-7 items-center gap-1.5 rounded-lg border pr-2 pl-1.5 text-[12.5px] transition-colors",
         mine ? "border-volt/60 bg-volt-soft text-fg" : "border-line bg-surface text-muted hover:border-line-strong",
       )}
     >
@@ -470,7 +483,7 @@ function ReactionChip({
         key={`e${count}`}
         initial={changed ? { scale: 1.45, rotate: -12 } : false}
         animate={{ scale: 1, rotate: 0, transition: spring.bouncy }}
-        className="emoji inline-block text-[15px]"
+        className="emoji inline-flex size-[18px] items-center justify-center text-[15px]! leading-none"
       >
         {emoji}
       </motion.span>

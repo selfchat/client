@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   Activity,
+  ArrowLeft,
   Archive,
   Ban,
   Camera,
@@ -57,6 +58,7 @@ import {
   useRemoveDevice,
   useRemoveMailbox,
   useSetAvatar,
+  useSetNameColor,
   useSetMailbox,
   useRenameMailbox,
   useRecoveryWords,
@@ -85,6 +87,8 @@ import { SETTINGS_DOCS } from "../../lib/docs";
 import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, useHeldShares } from "../../components/friend-recovery";
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
+import { ColorChoice } from "../../components/color-choice";
+import { NAME_CLASS, pickVars } from "../../lib/readable-colors";
 import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
 import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
 import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
@@ -94,6 +98,7 @@ import { BackupStorageList, useBackupStorages } from "../../components/backup-st
 import { scheduleSummary } from "../../lib/backup-storage";
 import { HIDDEN, shownAddress } from "../../lib/addresses";
 import { isMobileDevice } from "../../lib/platform";
+import { forgetTrustedSites, trustedSites } from "../../lib/trusted-links";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsScreen,
@@ -127,7 +132,7 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: "You",
     pages: [
-      { id: "profile", label: "Profile", icon: UserRound, keywords: "username name picture photo avatar identity key", body: () => <ProfileSection /> },
+      { id: "profile", label: "Profile", icon: UserRound, keywords: "username name colour color picture photo avatar identity key", body: () => <ProfileSection /> },
       { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase friends help recovery", body: () => <RecoverySection /> },
       { id: "devices", label: "Your devices", icon: Laptop, keywords: "phone laptop computer link add sync", body: () => <DevicesSection /> },
     ],
@@ -139,7 +144,7 @@ const groups: { label: string; pages: Page[] }[] = [
         id: "privacy",
         label: "Privacy",
         icon: Lock,
-        keywords: "friend requests messages invites groups strangers spam who can ip address hide screen share",
+        keywords: "friend requests messages invites groups strangers spam who can links websites trusted ip address hide screen share",
         body: (sub) => <PrivacySection sub={sub} />,
         useSubpages: () => PRIVACY_PAGES.map((p) => ({ id: p.id, label: p.label })),
         subpages: PRIVACY_PAGES.map((p) => ({ ...p })),
@@ -189,7 +194,7 @@ const groups: { label: string; pages: Page[] }[] = [
         ? []
         : [{ id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> } satisfies Page]),
       { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free clean up delete old automatic", body: () => <StorageSection /> },
-      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom", body: () => <AppearanceSection /> },
+      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom my messages colour color tint", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
     ],
   },
@@ -200,6 +205,7 @@ const pages = groups.flatMap((g) => g.pages);
 function SettingsScreen() {
   const hash = useLocation({ select: (l) => l.hash });
   const navigate = useNavigate();
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [pageId, sub] = hash.split(/\/(.*)/s);
   const current = pages.find((p) => p.id === pageId) ?? pages[0];
@@ -229,7 +235,19 @@ function SettingsScreen() {
     <>
       <Pane className="w-[260px] shrink-0">
         <div className="flex flex-col gap-3 px-3 pt-4 pb-2">
-          <h2 className="px-1 font-display text-[17px] font-semibold tracking-tight">Settings</h2>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Back"
+              data-tooltip="Back"
+              data-tooltip-side="bottom"
+              onClick={() => router.history.push(useUi.getState().beforeSettings ?? "/direct")}
+            >
+              <ArrowLeft />
+            </Button>
+            <h2 className="font-display text-[17px] font-semibold tracking-tight">Settings</h2>
+          </div>
           <label className="relative flex items-center">
             <Search className="pointer-events-none absolute left-2.5 size-3.5 text-faint" />
             <input
@@ -525,6 +543,7 @@ function ProfileSection() {
       </div>
 
       <AboutMe about={profile.about ?? null} />
+      <NameColor name={profile.name} color={profile.nameColor ?? null} />
       <ShareProfile />
 
       <div className={card}>
@@ -554,6 +573,24 @@ function ProfileSection() {
         </AnimatePresence>
       </div>
     </Section>
+  );
+}
+
+/** Name colour: friends see your username in it, in groups too. */
+function NameColor({ name, color }: { name: string; color: string | null }) {
+  const set = useSetNameColor();
+  return (
+    <div className={card}>
+      <Row title="Name colour" detail="Friends see your username in this colour, in groups too. It's adjusted to stay readable on each theme.">
+        <span style={pickVars(color, "--name")} className={cn("max-w-40 truncate font-medium", color ? NAME_CLASS : "text-fg")}>
+          {name}
+        </span>
+      </Row>
+      <div className="pt-3 pb-3.5">
+        <ColorChoice name="name-color" label="Name colour" none="Usual colour" value={color} onChange={(c) => set.mutate(c)} />
+        {set.error && <p className="mt-2 text-[12.5px] text-danger">{errorMessage(set.error)}</p>}
+      </div>
+    </div>
   );
 }
 
@@ -1991,7 +2028,37 @@ function PrivacySection({ sub }: { sub?: string }) {
           <Switch label="Hide IP addresses" checked={p.hideAddresses} onCheckedChange={(v) => privacy({ hideAddresses: v })} />
         </Row>
       </div>
+      <TrustedSitesRow />
     </Section>
+  );
+}
+
+/** The websites whose links open without asking, on this device. */
+function TrustedSitesRow() {
+  const [sites, setSites] = useState(trustedSites);
+  return (
+    <div className={card}>
+      <Row
+        title="Trusted websites"
+        detail={
+          sites.length
+            ? `Links to ${sites.length === 1 ? sites[0] : `${sites.slice(0, 2).join(", ")}${sites.length > 2 ? ` and ${sites.length - 2} more` : ""}`} open without asking. On this device.`
+            : "Links to websites ask before they open. On this device."
+        }
+      >
+        {sites.length > 0 && (
+          <Button
+            size="sm"
+            onClick={() => {
+              forgetTrustedSites();
+              setSites([]);
+            }}
+          >
+            Forget trusted websites
+          </Button>
+        )}
+      </Row>
+    </div>
   );
 }
 
@@ -3016,6 +3083,18 @@ function AppearanceSection() {
       </div>
       <div className={card}>
         <TextSizeRow />
+      </div>
+      <div className={card}>
+        <Row title="My messages colour" detail="Tints your own messages in chats. Only on this device." />
+        <div className="pt-3 pb-3.5">
+          <ColorChoice
+            name="my-messages-color"
+            label="My messages colour"
+            none="No colour"
+            value={s.myMessagesColor}
+            onChange={(c) => set({ myMessagesColor: c })}
+          />
+        </div>
       </div>
     </Section>
   );

@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRight, LogOut, Pencil, Settings as SettingsIcon, Smile } from "lucide-react";
+import { ChevronRight, HeadphoneOff, Headphones, LogOut, Mic, MicOff, Pencil, Settings as SettingsIcon, Smile } from "lucide-react";
 import { RemoveDeviceDialog } from "./remove-device";
-import { Avatar, cn, ease, popUp } from "@selfchat/ui";
-import type { Presence, UserStatus } from "../core/api";
-import { useAppState, useNetworkStatus, useSetStatus } from "../core/queries";
+import { Avatar, Button, cn, ease, popUp } from "@selfchat/ui";
+import { api, type Presence, type UserStatus } from "../core/api";
+import { useAppState, useCallSwitches, useNetworkStatus, useSetStatus } from "../core/queries";
 import { useIdle } from "../core/presence";
 import { CustomStatusDialog, statusText } from "./custom-status";
 
@@ -68,6 +68,9 @@ function untilText(until: number | null) {
 }
 
 /** Your card in the bottom left: click for the status menu. */
+/** A switch that's off: muted, or sound off. */
+const off = "bg-danger/15 text-danger hover:bg-danger/25";
+
 export function MeCard() {
   const state = useAppState().data;
   const net = useNetworkStatus().data;
@@ -80,6 +83,7 @@ export function MeCard() {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
   const [editingStatus, setEditingStatus] = useState(false);
+  const switches = useCallSwitches().data;
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
@@ -112,7 +116,7 @@ export function MeCard() {
       : [label, untilText(until)].filter(Boolean).join(" ");
 
   return (
-    <div ref={ref} className="relative border-t border-line">
+    <div ref={ref} className="group/me relative border-t border-line">
       {createPortal(
         <AnimatePresence>
         {open && pos && (
@@ -238,7 +242,7 @@ export function MeCard() {
           setOpen((o) => !o);
           setSub(null);
         }}
-        className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-hover"
+        className="flex w-full items-center gap-2.5 py-2.5 pr-26 pl-3 text-left hover:bg-hover"
       >
         {/* The same status dot as everyone else's avatar. */}
         <Avatar
@@ -253,6 +257,51 @@ export function MeCard() {
           <span className="block truncate text-[11.5px] text-faint">{net?.online && custom ? custom : line}</span>
         </span>
       </button>
+      <div className="absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-0.5">
+        {/* Your microphone and sound, in a call or for the next one. They
+            show while off, so you can see you're muted, and on hover. */}
+        {switches && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-pressed={!switches.microphone}
+              aria-label={switches.microphone ? "Mute microphone" : "Unmute microphone"}
+              data-tooltip={switches.microphone ? "Mute microphone" : "Unmute microphone"}
+              onClick={() => void api.setMicrophone(!switches.microphone).catch(() => {})}
+              className={cn(
+                switches.microphone ? "opacity-0 group-hover/me:opacity-100 focus-visible:opacity-100" : off,
+              )}
+            >
+              {switches.microphone ? <Mic /> : <MicOff />}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-pressed={switches.deafened}
+              aria-label={switches.deafened ? "Turn on sound" : "Turn off sound"}
+              data-tooltip={switches.deafened ? "Turn on sound" : "Turn off sound"}
+              onClick={() => void api.setDeafened(!switches.deafened).catch(() => {})}
+              className={cn(!switches.deafened ? "opacity-0 group-hover/me:opacity-100 focus-visible:opacity-100" : off)}
+            >
+              {switches.deafened ? <HeadphoneOff /> : <Headphones />}
+            </Button>
+          </>
+        )}
+        {/* Settings in one click; the rest of the card opens your status. */}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Settings"
+          data-tooltip="Settings"
+          onClick={() => {
+            setOpen(false);
+            void navigate({ to: "/settings" });
+          }}
+        >
+          <SettingsIcon />
+        </Button>
+      </div>
       <CustomStatusDialog open={editingStatus} current={state.profile.status ?? null} onClose={() => setEditingStatus(false)} />
       <RemoveDeviceDialog open={signingOut} onClose={() => setSigningOut(false)} />
     </div>
