@@ -142,7 +142,7 @@ impl Core {
             session.store.put_my_device(d, &name, now)?;
         }
         let key_packages = (0..key_packages.min(200))
-            .map(|_| session.mls.key_package().map(|k| dm::encode_bytes(&k)))
+            .map(|_| Self::issue_key_package(&session).map(|k| dm::encode_bytes(&k)))
             .collect::<Result<Vec<_>>>()?;
         session.save_mls()?;
         let cert = session.cert.clone();

@@ -171,10 +171,25 @@ impl Mls {
 
     /// A fresh key package someone can use to add this device to a group.
     pub fn key_package(&self) -> Result<Vec<u8>> {
+        Ok(self.key_package_with_ref()?.0)
+    }
+
+    /// A fresh key package and its reference, to forget it by if it's
+    /// never used ([`Self::forget_key_package`]).
+    pub fn key_package_with_ref(&self) -> Result<(Vec<u8>, Vec<u8>)> {
         let bundle = KeyPackage::builder()
             .build(CIPHERSUITE, &self.provider, &self.signer, self.credential.clone())
             .map_err(mls)?;
-        bundle.key_package().tls_serialize_detached().map_err(mls)
+        let reference = bundle.key_package().hash_ref(self.provider.crypto()).map_err(mls)?;
+        Ok((bundle.key_package().tls_serialize_detached().map_err(mls)?, reference.tls_serialize_detached().map_err(mls)?))
+    }
+
+    /// Deletes a key package this device made, with its private keys. One
+    /// that was used is already gone; that's fine.
+    pub fn forget_key_package(&self, reference: &[u8]) -> Result<()> {
+        use openmls_traits::storage::StorageProvider as _;
+        let reference = openmls::prelude::KeyPackageRef::tls_deserialize_exact(reference).map_err(mls)?;
+        self.provider.storage().delete_key_package(&reference).map_err(mls)
     }
 
     /// Checks a key package from the network and returns its device cert.

@@ -48,6 +48,8 @@ openmls = "0.9"
 openmls_basic_credential = "0.6"
 openmls_memory_storage = "0.6"
 openmls_rust_crypto = "0.6"
+# Deleting key packages that were never used.
+openmls_traits = "0.6"
 # Peer-to-peer transport: iroh, found through the Mainline DHT and mDNS
 # unstable-net-report: the connection check reads iroh's report on this network.
 iroh = { version = "1.4", features = ["unstable-net-report"] }
