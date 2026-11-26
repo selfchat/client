@@ -6733,6 +6733,7 @@ dependencies = [
  "iroh-mainline-address-lookup",
  "iroh-mdns-address-lookup",
  "keyring",
+ "libc",
  "n0-mainline",
  "openmls",
  "openmls_basic_credential",

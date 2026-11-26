@@ -296,6 +296,8 @@ impl Core {
             at = end + 1;
         }
         out.flush()?;
+        drop(out);
+        mark_downloaded(path);
         Ok(())
     }
 
@@ -546,6 +548,35 @@ impl Core {
             self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
         }
     }
+}
+
+/// Marks a saved file as downloaded from the internet, so Windows and macOS
+/// warn before opening it, as they do for a browser's downloads. Best
+/// effort: a disk that can't hold the mark (FAT, a network drive) still
+/// keeps the file.
+fn mark_downloaded(path: &Path) {
+    #[cfg(windows)]
+    {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let (Ok(file), Ok(name)) = (std::ffi::CString::new(path.as_os_str().as_bytes()), std::ffi::CString::new("com.apple.quarantine")) else {
+            return;
+        };
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let value = format!("0081;{secs:x};selfchat;");
+        // SAFETY: both strings are NUL-terminated and outlive the call; the
+        // value pointer and length describe `value`.
+        unsafe {
+            libc::setxattr(file.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0, 0);
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = path;
 }
 
 #[cfg(test)]
