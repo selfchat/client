@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 32;
+const SCHEMA_VERSION: i64 = 33;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -381,8 +381,16 @@ CREATE TABLE gif_favorites (
 );
 "#;
 
+/// Favourite GIFs reach your other devices: each one's copy sealed for
+/// them (`blob`, a file id, and its size). One heard of from another device
+/// has no `data` until its copy arrives.
+const MIGRATION_33: &str = r#"
+ALTER TABLE gif_favorites ADD COLUMN blob TEXT;
+ALTER TABLE gif_favorites ADD COLUMN blob_size INTEGER;
+"#;
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33];
 
 /// Whether a step failed because what it adds is already there.
 fn already_applied(e: &rusqlite::Error) -> bool {
@@ -720,7 +728,7 @@ impl Store {
     // Favourite GIFs --------------------------------------------------------
 
     pub fn gif_favorites(&self) -> Result<Vec<crate::GifInfo>> {
-        let mut stmt = self.conn.prepare("SELECT id, title, width, height FROM gif_favorites ORDER BY added_at DESC, rowid DESC")?;
+        let mut stmt = self.conn.prepare("SELECT id, title, width, height FROM gif_favorites WHERE length(data) > 0 ORDER BY added_at DESC, rowid DESC")?;
         let rows = stmt.query_map([], |r| Ok(crate::GifInfo { id: r.get(0)?, title: r.get(1)?, width: r.get(2)?, height: r.get(3)? }))?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
@@ -740,7 +748,53 @@ impl Store {
     }
 
     pub fn gif_favorite_data(&self, id: &str) -> Result<Option<Vec<u8>>> {
-        Ok(self.conn.query_row("SELECT data FROM gif_favorites WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+        Ok(self.conn.query_row("SELECT data FROM gif_favorites WHERE id = ?1 AND length(data) > 0", [id], |r| r.get(0)).optional()?)
+    }
+
+    /// Every favourite GIF, arrived or not (for the limit on how many).
+    pub fn gif_favorite_count(&self) -> Result<u32> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM gif_favorites", [], |r| r.get(0))?)
+    }
+
+    pub fn has_gif_favorite(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT 1 FROM gif_favorites WHERE id = ?1", [id], |_| Ok(())).optional()?.is_some())
+    }
+
+    /// Where a favourite GIF's sealed copy for your other devices is: its
+    /// file id and size.
+    pub fn set_gif_favorite_blob(&self, id: &str, blob: &str, size: u64) -> Result<()> {
+        self.conn.execute("UPDATE gif_favorites SET blob = ?2, blob_size = ?3 WHERE id = ?1", params![id, blob, size as i64])?;
+        Ok(())
+    }
+
+    /// A favourite another of your devices added, until its copy arrives.
+    pub fn add_waiting_gif_favorite(&self, gif: &crate::GifInfo, blob: &str, size: u64, added_at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO gif_favorites (id, title, width, height, data, added_at, blob, blob_size) VALUES (?1, ?2, ?3, ?4, X'', ?5, ?6, ?7)",
+            params![gif.id, gif.title, gif.width, gif.height, added_at, blob, size as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Favourites whose copy hasn't arrived: (file id, size).
+    pub fn waiting_gif_favorites(&self) -> Result<Vec<(String, u64)>> {
+        let mut stmt = self.conn.prepare("SELECT blob, blob_size FROM gif_favorites WHERE length(data) = 0 AND blob IS NOT NULL AND blob_size > 0")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// A favourite's copy arrived: the GIF itself.
+    pub fn fill_gif_favorite(&self, blob: &str, data: &[u8]) -> Result<bool> {
+        Ok(self.conn.execute("UPDATE gif_favorites SET data = ?2 WHERE blob = ?1 AND length(data) = 0", params![blob, data])? > 0)
+    }
+
+    /// Whether a file is one of your favourite GIFs' copies.
+    pub fn is_gif_favorite_blob(&self, blob: &str) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT 1 FROM gif_favorites WHERE blob = ?1", [blob], |_| Ok(())).optional()?.is_some())
+    }
+
+    pub fn gif_favorite_blob(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT blob FROM gif_favorites WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
     }
 
     // Profile ---------------------------------------------------------------

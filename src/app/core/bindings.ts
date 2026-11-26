@@ -2403,7 +2403,12 @@ export type CoreEvent =
 /**
  * Friend recovery changed: who holds a share of yours, or whose you hold.
  */
-{ kind: "recovery" }
+{ kind: "recovery" } | 
+/**
+ * Your favourite GIFs changed on another of your devices, or one of
+ * them arrived here.
+ */
+{ kind: "gifFavorites" }
 /**
  * A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
  * friends as selfchat-proto's `dm::CustomStatus`.

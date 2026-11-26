@@ -375,6 +375,14 @@ impl Core {
                         chat_id: row.chat_id.clone(), sources, nodes });
                 }
             }
+            // Favourite GIFs starred on your other devices, from them.
+            let others: Vec<String> = mine.iter().filter(|d| **d != s.my_device()).cloned().collect();
+            for (blob, size) in s.store.waiting_gif_favorites()? {
+                if self.has_blob(&blob) || !seen.insert(blob.clone()) || others.is_empty() {
+                    continue;
+                }
+                out.push(BlobWant { id: blob, sealed_size: size, legacy_size: size, chat_id: String::new(), sources: others.clone(), nodes: Vec::new() });
+            }
             Ok(out)
         })
     }
@@ -388,7 +396,10 @@ impl Core {
                 f.remove(id);
             }
         }
-        self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        // A favourite GIF has no chat to refresh.
+        if !chat_id.is_empty() {
+            self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        }
     }
 
     /// How much of a file has arrived so far (to carry on from there).
@@ -418,7 +429,13 @@ impl Core {
         std::fs::rename(&part, self.blob_path(id))?;
         let _ = std::fs::remove_file(self.files_dir().join(format!("{id}.legacy")));
         self.wanted.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
-        self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        if chat_id.is_empty() {
+            if let Err(e) = self.gif_favorite_arrived(id) {
+                tracing::warn!(error = %e, "a favourite GIF from another device couldn't be opened");
+            }
+        } else {
+            self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        }
         Ok(true)
     }
 
@@ -426,7 +443,9 @@ impl Core {
     /// your own devices, only files in your messages.
     pub(crate) fn blob_chunk(&self, s: &Session, requester: &str, id: &str, offset: u64) -> Result<dm::Response> {
         let allowed = requester == s.me() || s.store.contact(requester)?.is_some();
-        if !allowed || !is_hex_id(id) || !s.store.has_attachment(id)? {
+        // Your favourite GIFs' copies go to your own devices only.
+        let mine = requester == s.me() && is_hex_id(id) && self.is_gif_favorite_blob(s, id)?;
+        if !mine && (!allowed || !is_hex_id(id) || !s.store.has_attachment(id)?) {
             return Ok(dm::Response::Error { message: "That file can't be found.".into(), retry: false });
         }
         let path = self.blob_path(id);
@@ -523,7 +542,7 @@ impl Core {
             }
             due
         };
-        if due {
+        if due && !chat_id.is_empty() {
             self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
         }
     }

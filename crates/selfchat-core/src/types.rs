@@ -1292,6 +1292,9 @@ pub enum CoreEvent {
     CallTrouble { call_id: String, trouble: CallTrouble },
     /// Friend recovery changed: who holds a share of yours, or whose you hold.
     Recovery,
+    /// Your favourite GIFs changed on another of your devices, or one of
+    /// them arrived here.
+    GifFavorites,
 }
 
 /// How messages reach the others in a chat right now.
