@@ -14,18 +14,20 @@
 [data-theme="graphite"],
 .dark {
   color-scheme: dark;
-  --sc-ground: #0a0c0b; /* chrome: the window ground and gutters */
-  --sc-pane: #121615; /* panel: side panes */
-  --sc-canvas: #171c1a; /* canvas: the chat pane, lifted a little */
-  --sc-surface: #1f2523; /* raised: popovers, menus, dialogs */
-  --sc-surface-2: #2a3330; /* selected */
-  --sc-field: #0e1211; /* field: sunken inputs */
-  --sc-hover: #212826;
-  --sc-border: #262e2b; /* line */
-  --sc-border-strong: #5f6a65; /* line-control: outlines of controls */
+  --sc-ground: #050606; /* chrome: the window ground and gutters */
+  --sc-pane: #0b0d0d; /* panel: side panes */
+  --sc-canvas: #0f1211; /* canvas: the chat pane, lifted a little */
+  --sc-surface: #171b1a; /* raised: popovers, menus, dialogs */
+  --sc-surface-2: #212726; /* selected */
+  --sc-field: #080a0a; /* field: sunken inputs */
+  --sc-composer: #161d17; /* the message box: a touch of volt in the surface */
+  --sc-composer-edge: #2c3a2a;
+  --sc-hover: #181d1c;
+  --sc-border: #1e2423; /* line */
+  --sc-border-strong: #535d59; /* line-control: outlines of controls */
   --sc-fg: #eef2f0; /* ink */
-  --sc-muted: #a9b2ae; /* ink-2 */
-  --sc-faint: #87908c; /* ink-3: the floor for readable text */
+  --sc-muted: #a6afab; /* ink-2 */
+  --sc-faint: #828b87; /* ink-3: the floor for readable text */
   --sc-fg-inverse: #0f1211; /* ink-inverse: tooltips */
   --sc-volt: #c8f542;
   --sc-volt-hover: #d6ff5e;
@@ -67,6 +69,8 @@
   --sc-surface: #ffffff;
   --sc-surface-2: #eef2f0;
   --sc-field: #eef2f0;
+  --sc-composer: #f4f9ea;
+  --sc-composer-edge: #cfdcb4;
   --sc-hover: #e9eeeb;
   --sc-border: #dce3df;
   --sc-border-strong: #848f8a;
@@ -125,6 +129,8 @@
   --color-success: var(--sc-success);
   --color-canvas: var(--sc-canvas);
   --color-field: var(--sc-field);
+  --color-composer: var(--sc-composer);
+  --color-composer-edge: var(--sc-composer-edge);
   --color-fg-inverse: var(--sc-fg-inverse);
   --color-volt-edge: var(--sc-volt-edge);
   --color-focus: var(--sc-focus);

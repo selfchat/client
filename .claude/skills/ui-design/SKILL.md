@@ -46,6 +46,8 @@ the naming skill ("space" for a community), the naming skill wins.
 - The values come from the brand kit; the token names are the app's.
   Beyond the ones below, the kit's other tokens are there for screens
   that need them: `canvas` (the chat pane), `field` (sunken inputs),
+  `composer` with `composer-edge` (the message box: a touch of volt, so it
+  reads as the place to type),
   `fg-inverse` (tooltips), `focus`, `danger-fill` with `on-danger`,
   presence (`online`, `idle`, `dnd`, `offline`), `speaking`, `mention`,
   and role dots (`role-volt`, `role-aqua`, `role-sky`, `role-lilac`,
