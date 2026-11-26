@@ -114,7 +114,9 @@ async fn alice_replaces_her_words_and_keeps_her_friends() {
     let old_code = bob.core.contacts().unwrap().into_iter().find(|c| c.identity_id == old_id).unwrap().safety_code;
 
     // Her words leaked: she replaces them on her phone.
-    let new_words = phone.core.replace_recovery_words().unwrap();
+    // She still trusts her laptop.
+    let keep: Vec<String> = phone.core.devices().unwrap().into_iter().filter(|d| !d.this_device).map(|d| d.id).collect();
+    let new_words = phone.core.replace_recovery_words(&keep).unwrap();
     assert_ne!(new_words, old_words);
     let new_id = phone.id();
     assert_ne!(new_id, old_id);

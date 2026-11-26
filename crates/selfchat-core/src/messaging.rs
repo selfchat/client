@@ -2034,6 +2034,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn new_recovery_words_go_only_to_the_devices_you_keep() {
+        let laptop = Dev::new("Alice");
+        let (phone, stolen) = (Dev::sibling(&laptop, "Alice"), Dev::sibling(&laptop, "Alice"));
+        for d in [&phone, &stolen] {
+            laptop.core.finish_link("Device", &d.cert(), &[]).unwrap();
+            d.core.finish_link("Laptop", &laptop.cert(), &[]).unwrap();
+        }
+        let old_words = laptop.core.recovery_words().unwrap();
+        let words = laptop.core.replace_recovery_words(&[phone.device()]).unwrap();
+        // The device you didn't keep is off your account, and nothing for it waits.
+        assert!(laptop.core.devices().unwrap().iter().all(|d| d.id != stolen.device()));
+        let queued_for = laptop.core.with(|s| s.store.outbox_devices()).unwrap();
+        assert!(!queued_for.contains(&stolen.device()), "nothing goes to the removed device");
+        // The note for the phone can't be opened with the old words.
+        pump(&[&laptop, &phone]);
+        assert_eq!(phone.core.recovery_words().unwrap(), words, "the phone you kept switches");
+        assert_ne!(stolen.core.recovery_words().unwrap(), words);
+        assert_eq!(stolen.core.recovery_words().unwrap(), old_words);
+    }
+
+    #[test]
     fn a_removed_device_doesnt_come_back() {
         let laptop = Dev::new("Alice");
         let phone = Dev::sibling(&laptop, "Alice");

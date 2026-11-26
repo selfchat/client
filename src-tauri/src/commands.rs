@@ -1611,8 +1611,8 @@ pub async fn call_stats(app: AppHandle) -> Option<selfchat_core::CallStats> {
 /// new words, to save.
 #[tauri::command]
 #[specta::specta]
-pub async fn replace_recovery_words(core: CoreState<'_>) -> R<Vec<String>> {
-    Ok(core.replace_recovery_words()?)
+pub async fn replace_recovery_words(core: CoreState<'_>, keep: Vec<String>) -> R<Vec<String>> {
+    Ok(core.replace_recovery_words(&keep)?)
 }
 
 // Friend recovery -------------------------------------------------------------

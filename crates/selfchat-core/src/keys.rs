@@ -47,28 +47,49 @@ impl Core {
     /// Makes new recovery words and moves your account to them. Returns the
     /// new words, to save. The old words stop working once your friends'
     /// apps and your mailboxes hear about it.
-    pub fn replace_recovery_words(&self) -> Result<Vec<String>> {
+    ///
+    /// `keep` is the devices you still trust, of your others. The rest are
+    /// removed first, out of every chat and off your mailboxes (friends'
+    /// apps never add them back, #205), and only the ones you keep get the
+    /// new words: sealed to each device's own key, so whoever has the old
+    /// words can't read them from your inbox.
+    pub fn replace_recovery_words(&self, keep: &[String]) -> Result<Vec<String>> {
         let new_words = RecoveryWords::generate();
         let recovery = {
             let mut guard = self.lock();
             let s = guard.as_mut().ok_or(Error::NoAccount)?;
             s.profile()?;
+            // 0. The devices you don't trust any more go first.
+            let mine = s.my_device();
+            let others: Vec<String> = s.store.my_devices()?.into_iter().map(|d| d.device).filter(|d| *d != mine).collect();
+            let at = now_ms();
+            for d in others.iter().filter(|d| !keep.contains(d)) {
+                self.remove_device_in(s, d, true)?;
+                self.tell_own(s, &OwnNote::DeviceRemoved { device: d.clone(), at })?;
+                for node in s.store.nodes()? {
+                    s.store.queue_command(&node.id, &selfchat_proto::mailbox::OwnerCommand::Unpair { device: d.clone() })?;
+                }
+            }
             let change = KeyChange::sign(&s.identity, &new_words.identity(), now_ms());
             // 1. Every chat, under the old key.
             for g in s.store.active_groups()? {
                 self.send_app(s, &g.chat_id, &AppMessage::KeyChange { change: change.clone() }, None)?;
             }
-            // Your other devices' note is sealed and signed now, with the old
-            // words, and queued after this device's group updates.
-            let note = OwnNote::KeyChanged { words: new_words.phrase().to_string(), change: change.clone() };
-            let request = Request::Own { from: s.cert.clone(), sealed: Self::seal_own(s, &note)? };
+            // Your other devices' note is sealed now, to each device you kept
+            // (never with the old words, which someone else may have), and
+            // queued after this device's group updates.
+            let note = serde_json::to_vec(&OwnNote::KeyChanged { words: new_words.phrase().to_string(), change: change.clone() })?;
+            let mut requests = Vec::new();
+            for d in s.store.my_devices()?.into_iter().map(|d| d.device).filter(|d| *d != mine) {
+                let Some(key) = selfchat_proto::identity::IdentityId::decode(&d).and_then(|id| id.verifying_key()) else { continue };
+                let sealed = selfchat_proto::dm::encode_bytes(&crate::crypto::seal_to(&key, &note)?);
+                requests.push((d, serde_json::to_string(&Request::Own { from: s.cert.clone(), sealed })?));
+            }
             let recovery = Self::recovery_state(s)?;
             // 2. This device.
             self.switch_session(s, new_words.clone(), &change)?;
             // 3. Your other devices.
-            let json = serde_json::to_string(&request)?;
-            let mine = s.my_device();
-            for d in s.store.my_devices()?.into_iter().map(|d| d.device).filter(|d| *d != mine) {
+            for (d, json) in requests {
                 s.store.enqueue(&d, &json, None, now_ms())?;
             }
             let mut p = s.profile()?;
@@ -299,7 +320,7 @@ mod tests {
         bob.add_friend(&alice.friend_link().unwrap().full).unwrap();
         bob.add_contact_devices(&old, std::slice::from_ref(&alice_device)).unwrap();
 
-        alice.replace_recovery_words().unwrap();
+        alice.replace_recovery_words(&[]).unwrap();
         let new = alice.with(|s| Ok(s.me())).unwrap();
         let (_, txt) = alice.moved_record().expect("the old key's record says where she moved");
         let record = IdentityRecord::from_txt(&txt).unwrap();
@@ -329,7 +350,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (alice, secrets) = core(dir.path());
         let first = alice.create_account("Alice", "#c8f542").unwrap();
-        let new = alice.replace_recovery_words().unwrap();
+        let new = alice.replace_recovery_words(&[]).unwrap();
         drop(alice);
         let again = Core::open(dir.path(), Box::new(secrets)).unwrap();
         assert_eq!(again.recovery_words().unwrap(), new);
