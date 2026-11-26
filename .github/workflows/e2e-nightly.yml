@@ -20,33 +20,43 @@ jobs:
     env:
       OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
       SELFCHAT_E2E_REAL_NETWORK: "1"
-      # selfchat-proto comes from selfchat/server over SSH: cargo uses git,
-      # with https rewritten to SSH for this job only.
+      # selfchat-mailbox (selfchat/server) and selfchat-proto (selfchat/proto)
+      # come over SSH: cargo uses git, with https rewritten to SSH for this
+      # job only, through one host name per repository so each uses its own
+      # deploy key.
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-      GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: url.git@github.com:selfchat/server.insteadOf
+      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_KEY_0: url.git@github-server:selfchat/server.insteadOf
       GIT_CONFIG_VALUE_0: https://github.com/selfchat/server
+      GIT_CONFIG_KEY_1: url.git@github-proto:selfchat/proto.insteadOf
+      GIT_CONFIG_VALUE_1: https://github.com/selfchat/proto
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Read access to the private selfchat/server (selfchat-proto): the
-      # deploy key and GitHub's host key go in this job's temp folder, used
-      # through GIT_SSH_COMMAND, and are deleted at the end. Nothing goes in
-      # ~/.ssh or the global git config, which would stay on a self-hosted
-      # machine for the next job (and another repository's).
-      - name: Read access to selfchat/server
+      # Read access to the private selfchat/server and selfchat/proto: the
+      # deploy keys, GitHub's host key and an SSH config naming one host per
+      # repository go in this job's temp folder, used through
+      # GIT_SSH_COMMAND, and are deleted at the end. Nothing goes in ~/.ssh
+      # or the global git config, which would stay on a self-hosted machine
+      # for the next job (and another repository's).
+      - name: Read access to selfchat/server and selfchat/proto
         shell: bash
         env:
-          KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+          SERVER_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+          PROTO_KEY: ${{ secrets.PROTO_DEPLOY_KEY }}
         run: |
           umask 077
           tmp="$RUNNER_TEMP"
           command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
           dir="$tmp/server-ssh"
           mkdir -p "$dir"
-          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$SERVER_KEY" > "$dir/server"
+          printf '%s\n' "$PROTO_KEY" > "$dir/proto"
           # GitHub's published SSH host key.
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$dir/known_hosts"
-          echo "GIT_SSH_COMMAND=ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
+          for repo in server proto; do
+            printf 'Host github-%s\n  HostName github.com\n  User git\n  IdentityFile %s/%s\n  IdentitiesOnly yes\n  UserKnownHostsFile %s/known_hosts\n  HostKeyAlias github.com\n  StrictHostKeyChecking yes\n' "$repo" "$dir" "$repo" "$dir" >> "$dir/config"
+          done
+          echo "GIT_SSH_COMMAND=ssh -F $dir/config" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
