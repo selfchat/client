@@ -1246,7 +1246,12 @@ impl Core {
         s.save_mls()?;
         match processed {
             Processed::Later => {
-                s.store.hold_for_later(&group.group_id, sender, bytes, now_ms())?;
+                // Kept for after the next commit only from you and people in
+                // this chat, so others can't fill the queue.
+                let who = Self::current_id(s, sender);
+                if who == s.me() || s.store.chat_members(&group.chat_id)?.contains(&who) {
+                    s.store.hold_for_later(&group.group_id, sender, bytes, now_ms())?;
+                }
                 return Ok(false);
             }
             Processed::Ignored => {}

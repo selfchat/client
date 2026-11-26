@@ -444,6 +444,8 @@ const MAX_EARLY_DELETES: i64 = 1_000;
 const HELD_PER_SENDER: i64 = 200;
 const HELD_BYTES_PER_SENDER: i64 = 8 * 1024 * 1024;
 const HELD_IN_ALL: i64 = 2_000;
+/// One group's share, so one busy or hostile group can't hold back the rest.
+const HELD_PER_GROUP: i64 = 500;
 const HELD_BYTES_IN_ALL: i64 = 32 * 1024 * 1024;
 
 /// Columns for [`message_from_row`], in order.
@@ -2624,8 +2626,10 @@ impl Store {
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        let in_group: i64 = self.conn.query_row("SELECT COUNT(*) FROM inbox_pending WHERE group_id = ?1", [group_id], |r| r.get(0))?;
         let size = message.len() as i64;
         if n >= HELD_PER_SENDER
+            || in_group >= HELD_PER_GROUP
             || bytes + size > HELD_BYTES_PER_SENDER
             || all >= HELD_IN_ALL
             || all_bytes + size > HELD_BYTES_IN_ALL
@@ -2752,6 +2756,18 @@ fn message_params(m: &MessageRow) -> Result<impl rusqlite::Params> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn each_group_gets_its_own_share_of_held_messages() {
+        let store = Store::open_in_memory(&random_key()).unwrap();
+        let held = |group: &str, sender: &str| store.hold_for_later(group, sender, b"x", 1).unwrap();
+        let mut kept = 0;
+        for sender in ["a", "b", "c"] {
+            kept += (0..200).filter(|_| held("busy", sender)).count();
+        }
+        assert_eq!(kept, super::HELD_PER_GROUP as usize, "one group stops at its share");
+        assert!(held("quiet", "d"), "another group still gets its messages held");
+    }
     use super::*;
     use crate::crypto::random_key;
 
