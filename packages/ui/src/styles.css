@@ -20,8 +20,8 @@
   --sc-surface: #171b1a; /* raised: popovers, menus, dialogs */
   --sc-surface-2: #212726; /* selected */
   --sc-field: #080a0a; /* field: sunken inputs */
-  --sc-composer: #161d17; /* the message box: a touch of volt in the surface */
-  --sc-composer-edge: #2c3a2a;
+  --sc-composer: #121614; /* the message box: a touch of volt in the surface */
+  --sc-composer-edge: #232c25;
   --sc-hover: #181d1c;
   --sc-border: #1e2423; /* line */
   --sc-border-strong: #535d59; /* line-control: outlines of controls */
