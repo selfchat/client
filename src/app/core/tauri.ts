@@ -1,6 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands, type CommandError, type CoreEvent, type Result } from "./bindings";
 import type { CoreApi } from "./api";
@@ -53,7 +52,7 @@ export const tauriApi: CoreApi = {
     return /Windows/i.test(navigator.userAgent) ? `http://attachment.localhost/${path}` : `attachment://localhost/${path}`;
   },
   async saveAttachmentAs(messageId, attachmentId, name) {
-    const path = await save({ title: "Save file", defaultPath: name });
+    const path = await un(commands.pickSavePath({ kind: "attachment", name }));
     if (!path) return false;
     await un(commands.saveAttachment(messageId, attachmentId, path));
     return true;
@@ -135,9 +134,7 @@ export const tauriApi: CoreApi = {
   gifSearch: (query, page) => un(commands.gifSearch(query, page)),
   gifData: (id, preview) => un(commands.gifData(id, preview)),
   async pickFiles() {
-    const picked = await open({ title: "Send files", multiple: true, directory: false });
-    if (!picked) return [];
-    return Array.isArray(picked) ? picked : [picked];
+    return un(commands.pickOpenPaths(false));
   },
   onFileDrop(cb) {
     const unlisten = getCurrentWebview().onDragDropEvent((e) => {
@@ -351,34 +348,21 @@ export const tauriApi: CoreApi = {
   },
 
   async saveRecoveryWordsAs() {
-    const path = await save({
-      title: "Save your recovery words",
-      defaultPath: "selfchat-recovery-words.txt",
-      filters: [{ name: "Text", extensions: ["txt"] }],
-    });
+    const path = await un(commands.pickSavePath({ kind: "recoveryWords" }));
     if (!path) return false;
     await un(commands.saveRecoveryWords(path));
     return true;
   },
 
   async exportBackupAs() {
-    const path = await save({
-      title: "Save a backup",
-      defaultPath: `selfchat-backup-${today()}.selfchat`,
-      filters: [{ name: "selfchat backup", extensions: ["selfchat"] }],
-    });
+    const path = await un(commands.pickSavePath({ kind: "backup", today: today() }));
     if (!path) return false;
     await un(commands.exportBackup(path));
     return true;
   },
 
   async pickBackupFile() {
-    const path = await open({
-      title: "Choose a backup file",
-      multiple: false,
-      directory: false,
-      filters: [{ name: "selfchat backup", extensions: ["selfchat"] }],
-    });
-    return typeof path === "string" ? path : null;
+    const [path] = await un(commands.pickOpenPaths(true));
+    return path ?? null;
   },
 };

@@ -1092,6 +1092,29 @@ async stageFiles(paths: string[]) : Promise<Result<StagedFile[], CommandError>> 
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Asks where to save, and remembers the answer for the one save it's for.
+ */
+async pickSavePath(what: SaveFor) : Promise<Result<string | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pick_save_path", { what }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Asks for files to send, or (`backup`) one backup file to restore from,
+ * and remembers the answer.
+ */
+async pickOpenPaths(backup: boolean) : Promise<Result<string[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pick_open_paths", { backup }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async storageInfo() : Promise<Result<StorageInfo, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("storage_info") };
@@ -3383,6 +3406,19 @@ folder: string }
  * Who runs the storage, for the endpoint the app fills in.
  */
 export type S3Provider = "backblazeB2" | "amazonS3" | "cloudflareR2" | "wasabi" | "custom"
+/**
+ * What a save dialog is for: its title, the name it suggests and the kind
+ * of file.
+ */
+export type SaveFor = 
+/**
+ * A file from a message, under its name.
+ */
+{ kind: "attachment"; name: string } | { kind: "recoveryWords" } | 
+/**
+ * A backup, named for today (`YYYY-MM-DD`).
+ */
+{ kind: "backup"; today: string }
 /**
  * Options for sending a message.
  */

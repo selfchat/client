@@ -149,6 +149,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remove_friend,
             set_group_grant,
             stage_files,
+            pick_save_path,
+            pick_open_paths,
             storage_info,
             clear_received_files,
             remove_files,
@@ -375,7 +377,14 @@ pub fn run() {
         .manage(LinkSession::default())
         .manage(HelpState::default())
         .manage(files::Staged::default())
-        .on_window_event(tray::on_window_event)
+        .manage(files::Picked::default())
+        .on_window_event(|window, event| {
+            // Files dropped on the window count as chosen, like picked ones.
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                window.state::<files::Picked>().add(paths.iter().map(|p| p.to_string_lossy().into_owned()));
+            }
+            tray::on_window_event(window, event)
+        })
         .setup(move |app| {
             builder.mount_events(app);
             tray::install(app.handle())?;

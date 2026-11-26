@@ -51,7 +51,11 @@ pub async fn restore_account(
     name: String,
     color: String,
     backup_path: Option<String>,
+    picked: State<'_, crate::files::Picked>,
 ) -> R<Profile> {
+    if backup_path.as_deref().is_some_and(|p| !picked.has(p)) {
+        return Err(not_picked());
+    }
     let path = backup_path.map(PathBuf::from);
     let profile = core.restore_account(&words, &name, &color, path.as_deref())?;
     ensure_network(&app).await;
@@ -66,7 +70,10 @@ pub async fn recovery_words(core: CoreState<'_>) -> R<Vec<String>> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_recovery_words(core: CoreState<'_>, path: String) -> R<()> {
+pub async fn save_recovery_words(core: CoreState<'_>, picked: State<'_, crate::files::Picked>, path: String) -> R<()> {
+    if !picked.take(&path) {
+        return Err(not_picked());
+    }
     Ok(core.save_recovery_words(&PathBuf::from(path))?)
 }
 
@@ -128,7 +135,18 @@ pub async fn list_messages(core: CoreState<'_>, chat_id: String, before: Option<
 
 #[tauri::command]
 #[specta::specta]
-pub async fn send_message(core: CoreState<'_>, chat_id: String, body: String, options: SendOptions) -> R<Message> {
+pub async fn send_message(
+    core: CoreState<'_>,
+    staged: State<'_, crate::files::Staged>,
+    chat_id: String,
+    body: String,
+    options: SendOptions,
+) -> R<Message> {
+    // Files go only from paths you picked or dropped (staged); the rest
+    // come as data.
+    if options.files.iter().filter_map(|f| f.path.as_deref()).any(|p| !staged.holds(p)) {
+        return Err(not_picked());
+    }
     let core = core.inner().clone();
     // Files are read and encrypted here, off the UI thread.
     tauri::async_runtime::spawn_blocking(move || core.send_message_with(&chat_id, &body, options))
@@ -271,7 +289,10 @@ pub async fn connection_check(core: CoreState<'_>) -> R<Vec<CheckItem>> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn export_backup(core: CoreState<'_>, path: String) -> R<()> {
+pub async fn export_backup(core: CoreState<'_>, picked: State<'_, crate::files::Picked>, path: String) -> R<()> {
+    if !picked.take(&path) {
+        return Err(not_picked());
+    }
     Ok(core.export_backup(&PathBuf::from(path))?)
 }
 
@@ -697,7 +718,16 @@ pub async fn set_embed(core: CoreState<'_>, message_id: String, embed: EmbedInfo
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_attachment(core: CoreState<'_>, message_id: String, attachment_id: String, path: String) -> R<()> {
+pub async fn save_attachment(
+    core: CoreState<'_>,
+    picked: State<'_, crate::files::Picked>,
+    message_id: String,
+    attachment_id: String,
+    path: String,
+) -> R<()> {
+    if !picked.take(&path) {
+        return Err(not_picked());
+    }
     Ok(core.save_attachment(&message_id, &attachment_id, &PathBuf::from(path))?)
 }
 
@@ -730,8 +760,76 @@ pub async fn set_group_grant(core: CoreState<'_>, chat_id: String, grant: GroupG
 /// (localfile://localhost/<token>).
 #[tauri::command]
 #[specta::specta]
-pub async fn stage_files(staged: State<'_, crate::files::Staged>, paths: Vec<String>) -> R<Vec<crate::files::StagedFile>> {
-    Ok(crate::files::stage(&staged, paths))
+pub async fn stage_files(
+    staged: State<'_, crate::files::Staged>,
+    picked: State<'_, crate::files::Picked>,
+    paths: Vec<String>,
+) -> R<Vec<crate::files::StagedFile>> {
+    Ok(crate::files::stage(&staged, &picked, paths))
+}
+
+/// What a save dialog is for: its title, the name it suggests and the kind
+/// of file.
+#[derive(Debug, serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SaveFor {
+    /// A file from a message, under its name.
+    Attachment { name: String },
+    RecoveryWords,
+    /// A backup, named for today (`YYYY-MM-DD`).
+    Backup { today: String },
+}
+
+/// Asks where to save, and remembers the answer for the one save it's for.
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_save_path(app: AppHandle, picked: State<'_, crate::files::Picked>, what: SaveFor) -> R<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = app.dialog().file();
+    let dialog = match &what {
+        SaveFor::Attachment { name } => dialog.set_title("Save file").set_file_name(name),
+        SaveFor::RecoveryWords => dialog
+            .set_title("Save your recovery words")
+            .set_file_name("selfchat-recovery-words.txt")
+            .add_filter("Text", &["txt"]),
+        SaveFor::Backup { today } => dialog
+            .set_title("Save a backup")
+            .set_file_name(format!("selfchat-backup-{today}.selfchat"))
+            .add_filter("selfchat backup", &["selfchat"]),
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    dialog.save_file(move |p| {
+        let _ = tx.send(p.map(|p| p.to_string()));
+    });
+    let path = rx.await.ok().flatten();
+    picked.add(path.clone());
+    Ok(path)
+}
+
+/// Asks for files to send, or (`backup`) one backup file to restore from,
+/// and remembers the answer.
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_open_paths(app: AppHandle, picked: State<'_, crate::files::Picked>, backup: bool) -> R<Vec<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if backup {
+        app.dialog().file().set_title("Choose a backup file").add_filter("selfchat backup", &["selfchat"]).pick_file(move |p| {
+            let _ = tx.send(p.map(|p| vec![p.to_string()]));
+        });
+    } else {
+        app.dialog().file().set_title("Send files").pick_files(move |p| {
+            let _ = tx.send(p.map(|ps| ps.into_iter().map(|p| p.to_string()).collect()));
+        });
+    }
+    let paths = rx.await.ok().flatten().unwrap_or_default();
+    picked.add(paths.clone());
+    Ok(paths)
+}
+
+/// A path you didn't choose in a dialog this app opened.
+fn not_picked() -> CommandError {
+    CommandError { message: "Choose the file again.".into() }
 }
 
 #[tauri::command]
