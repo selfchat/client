@@ -122,7 +122,6 @@ export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMes
   a.me === b.me &&
   a.people === b.people &&
   a.continued === b.continued &&
-  a.showStatus === b.showStatus &&
   a.editing === b.editing &&
   !!a.onPin === !!b.onPin &&
   a.fresh === b.fresh &&
@@ -137,7 +136,6 @@ function ChatMessageRow({
   me,
   people,
   continued,
-  showStatus,
   editing,
   onEdit,
   onReply,
@@ -154,7 +152,6 @@ function ChatMessageRow({
   me: string;
   people: Map<string, Person>;
   continued: boolean;
-  showStatus: boolean;
   editing: boolean;
   onEdit: (on: boolean) => void;
   onReply: () => void;
@@ -212,13 +209,18 @@ function ChatMessageRow({
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
-  // Your message's ticks, next to the time: the last of a run always, the
-  // others on hover.
+  // Your message's ticks: on every one of your messages, always, in the
+  // same place (the right-hand edge, level with the message's first line of
+  // text, under the name and time when they show), so they never move or
+  // come and go with the pointer.
+  const headed = !continued || !!m.replyTo;
+  const ticksTop = (m.replyTo ? 16 : 0) + (headed ? 22 : 0);
   const ticks =
-    m.mine && m.status !== "failed" && (showStatus || hover) ? (
+    m.mine && m.status !== "failed" && !m.deleted ? (
       <span
         data-tooltip={m.status === "waiting" ? waitingText(people, me) : STATUS_TEXT[m.status]}
-        className={cn("flex text-faint", !showStatus && "opacity-60")}
+        style={{ top: ticksTop }}
+        className="absolute right-0 flex h-[26px] items-center text-faint"
       >
         <StatusIcon status={m.status} />
       </span>
@@ -274,13 +276,10 @@ function ChatMessageRow({
           <span {...profile} aria-label={`${author.name}'s profile`} className="block rounded-[12px] transition-[filter] hover:brightness-110">
             <Avatar name={author.name} color={author.color} src={author.avatar} />
           </span>
-        ) : (
-          // A message under another of yours: its ticks sit where the
-          // picture would be, level with its first line.
-          ticks && <span className="flex h-[22px] items-center justify-end pr-0.5">{ticks}</span>
-        )}
+        ) : null}
       </div>
-      <div className={cn("min-w-0 flex-1", m.replyTo && "pt-4")}>
+      <div className={cn("relative min-w-0 flex-1", m.replyTo && "pt-4", ticks && "pr-6")}>
+        {ticks}
         {(!continued || m.replyTo) && (
           <div className="flex items-baseline gap-2">
             <span
@@ -293,7 +292,6 @@ function ChatMessageRow({
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
               {clockTime(m.sentAt)}
             </span>
-            {ticks && <span className="self-center">{ticks}</span>}
             {m.pinned && (
               <span className="flex items-center gap-0.5 self-center text-[11px] text-faint" data-tooltip="Pinned in this chat">
                 <Pin className="size-3" /> Pinned

@@ -58,9 +58,6 @@ export function MessageList({
         const continued =
           !newDay && prev?.authorId === m.authorId && prev.mine === m.mine && m.sentAt - prev.sentAt < GROUP_MS;
         const author = people.get(m.mine ? me : m.authorId) ?? { name: "Someone", color: "#6c7168", avatar: null };
-        // Only the last of your messages in a run shows its status.
-        const next = messages[i + 1];
-        const showStatus = m.mine && (!next || !next.mine || next.status !== m.status);
         return (
           // The key it had while sending, so the row stays put when it's confirmed.
           <Fragment key={messageKey(m.id)}>
@@ -87,7 +84,6 @@ export function MessageList({
               me={me}
               people={people}
               continued={continued}
-              showStatus={showStatus}
               editing={editing === m.id}
               onEdit={(on) => onEdit(m.id, on)}
               onReply={() => onReply(m)}
