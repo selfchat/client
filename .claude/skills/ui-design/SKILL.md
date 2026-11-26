@@ -110,6 +110,9 @@ the naming skill ("space" for a community), the naming skill wins.
   it), name in `fg`, secondary line in `muted`/`faint`, actions as round
   icon buttons on the right. Clicking a picture or name opens the profile
   card (`useProfileTrigger`).
+- **Pictures:** open full screen with `openPhotos` (PhotoSwipe, styled in
+  `photo-viewer.css`); never a lightbox of your own. Two or more pictures
+  in a message share an album (`lib/album.ts`).
 - **Empty states:** a quiet icon or the logo, one heading, one sentence,
   at most one button.
 - **Icons:** lucide-react, `size-4` (16px) in buttons and rows, `size-3.5`

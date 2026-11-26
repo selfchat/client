@@ -1,25 +1,116 @@
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
-import { Download, EyeOff, FileText, Loader2, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
-import { Button, cn, fade, pop } from "@selfchat/ui";
+import { useRef, useState } from "react";
+import { Download, EyeOff, FileText, Loader2 } from "lucide-react";
+import { Button } from "@selfchat/ui";
 import { api, type AttachmentInfo, type Message } from "../core/api";
+import { albumLayout } from "../lib/album";
 import { formatSize } from "../lib/images";
+import { openPhotos } from "./photo-viewer";
 
-/** The files in a message: pictures and videos inline, other files as cards. */
+/**
+ * The files in a message: pictures and videos inline, other files as cards.
+ * Two or more pictures sent together share one album. Clicking a picture
+ * opens the photo viewer, where you can go through all of the message's
+ * pictures.
+ */
 export function Attachments({ m }: { m: Message }) {
-  const [zoom, setZoom] = useState<AttachmentInfo | null>(null);
+  const images = m.attachments.filter((a) => a.mime.startsWith("image/"));
+  const album = images.length >= 2 ? images : [];
+  const rest = album.length > 0 ? m.attachments.filter((a) => !album.includes(a)) : m.attachments;
+  // Where each picture shows, for the viewer to zoom out of and back into.
+  const places = useRef(new Map<string, HTMLElement>());
+  const place = (id: string) => (el: HTMLElement | null) => {
+    if (el) places.current.set(id, el);
+    else places.current.delete(id);
+  };
+  const open = (id: string) => {
+    const ready = images.filter((a) => a.ready);
+    const index = ready.findIndex((a) => a.id === id);
+    if (index < 0) return;
+    openPhotos(
+      ready.map((a) => ({ src: api.attachmentUrl(m.id, a.id), width: a.width, height: a.height, alt: a.name, element: places.current.get(a.id) })),
+      index,
+      { onSave: (i) => void api.saveAttachmentAs(m.id, ready[i]!.id, ready[i]!.name) },
+    );
+  };
   return (
     <div className="mt-1.5 flex flex-wrap gap-2">
-      {m.attachments.map((a) => (
-        <Item key={a.id} m={m} a={a} onZoom={() => setZoom(a)} />
+      {album.length > 0 && <Album m={m} images={album} onOpen={open} place={place} />}
+      {rest.map((a) => (
+        <Item key={a.id} m={m} a={a} onZoom={() => open(a.id)} place={place(a.id)} />
       ))}
-      <AnimatePresence>{zoom && <Lightbox key={zoom.id} m={m} a={zoom} onClose={() => setZoom(null)} />}</AnimatePresence>
     </div>
   );
 }
 
-function Item({ m, a, onZoom }: { m: Message; a: AttachmentInfo; onZoom: () => void }) {
+/** Pictures sent together, in one grid (`albumLayout`). */
+function Album({
+  m,
+  images,
+  onOpen,
+  place,
+}: {
+  m: Message;
+  images: AttachmentInfo[];
+  onOpen: (id: string) => void;
+  place: (id: string) => (el: HTMLElement | null) => void;
+}) {
+  // Privacy settings: pictures from this person blur until you click them.
+  const [shown, setShown] = useState(m.media !== "blur");
+  const layout = albumLayout(images.length);
+  return (
+    <div
+      role="group"
+      aria-label={`${images.length} pictures`}
+      className="relative grid w-[min(26rem,100%)] grid-cols-6 gap-1 overflow-hidden rounded-xl"
+      style={{ gridTemplateRows: `repeat(${layout.rows}, ${layout.rows === 1 ? "13rem" : "8.5rem"})` }}
+    >
+      {layout.tiles.map((t, i) => {
+        const a = images[i]!;
+        const more = i === layout.tiles.length - 1 ? layout.more : 0;
+        const src = a.ready ? api.attachmentUrl(m.id, a.id) : a.thumb;
+        return (
+          <div key={a.id} className="relative overflow-hidden bg-surface-2" style={{ gridColumn: `span ${t.cols}`, gridRow: `span ${t.rows}` }}>
+            {a.ready && shown ? (
+              <button
+                ref={place(a.id)}
+                type="button"
+                onClick={() => onOpen(a.id)}
+                className="group block size-full cursor-zoom-in"
+                aria-label={more ? `${a.name}, and ${more} more` : a.name}
+                data-tooltip={more ? undefined : a.name}
+              >
+                <img src={src!} alt="" loading="lazy" className="size-full object-cover transition-[filter] group-hover:brightness-110" />
+                {more > 0 && (
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-xl font-medium text-white">+{more}</span>
+                )}
+              </button>
+            ) : (
+              <>
+                {src && <img src={src} alt="" className="absolute inset-0 size-full scale-110 object-cover blur-xl" />}
+                {shown && !a.ready && (
+                  <span className="absolute inset-0 flex items-center justify-center">
+                    <span className="rounded-lg bg-black/45 px-2 py-1 text-[12.5px] text-white">
+                      <State m={m} a={a} sending={a.id.startsWith("local-")} compact />
+                    </span>
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        );
+      })}
+      {!shown && (
+        <button type="button" onClick={() => setShown(true)} className="absolute inset-0 flex items-center justify-center">
+          <span className="flex items-center gap-1.5 rounded-lg bg-black/55 px-2.5 py-1.5 text-[12.5px] text-white">
+            <EyeOff className="size-3.5" /> Show {images.length} pictures
+          </span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Item({ m, a, onZoom, place }: { m: Message; a: AttachmentInfo; onZoom: () => void; place: (el: HTMLElement | null) => void }) {
   const sending = a.id.startsWith("local-");
   const url = a.ready ? api.attachmentUrl(m.id, a.id) : "";
   const kind = a.mime.split("/")[0];
@@ -61,7 +152,7 @@ function Item({ m, a, onZoom }: { m: Message; a: AttachmentInfo; onZoom: () => v
 
   if (a.ready && kind === "image") {
     return (
-      <button type="button" onClick={onZoom} className="block cursor-zoom-in overflow-hidden rounded-xl" data-tooltip={a.name}>
+      <button ref={place} type="button" onClick={onZoom} className="block cursor-zoom-in overflow-hidden rounded-xl" data-tooltip={a.name}>
         <img
           src={url}
           alt={a.name}
@@ -158,40 +249,5 @@ function State({ m, a, sending, compact }: { m: Message; a: AttachmentInfo; send
     >
       <Download /> {!compact && formatSize(a.size)}
     </Button>
-  );
-}
-
-function Lightbox({ m, a, onClose }: { m: Message; a: AttachmentInfo; onClose: () => void }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
-  return createPortal(
-    <motion.div
-      {...fade}
-      role="dialog"
-      aria-label={a.name}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/85 p-8"
-      onClick={onClose}
-    >
-      <motion.img
-        {...pop}
-        src={api.attachmentUrl(m.id, a.id)}
-        alt={a.name}
-        className="max-h-[85vh] max-w-[90vw] rounded-lg object-contain"
-        onClick={(e) => e.stopPropagation()}
-      />
-      <div className={cn("flex items-center gap-2 text-[13px] text-white/80")} onClick={(e) => e.stopPropagation()}>
-        <span className="max-w-96 truncate">{a.name}</span>
-        <Button size="sm" variant="ghost" className="text-white" onClick={() => void api.saveAttachmentAs(m.id, a.id, a.name)}>
-          <Download /> Save
-        </Button>
-        <Button size="icon-sm" variant="ghost" className="text-white" aria-label="Close" data-tooltip="Close (Esc)" onClick={onClose}>
-          <X />
-        </Button>
-      </div>
-    </motion.div>,
-    document.body,
   );
 }

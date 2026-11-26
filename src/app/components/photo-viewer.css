@@ -1,0 +1,32 @@
+/* PhotoSwipe in selfchat's look: a near-black backdrop in both themes (photos
+   read best on dark), our text colour for controls and our focus ring. */
+.pswp {
+  --pswp-bg: #050606;
+  --pswp-placeholder-bg: var(--sc-surface);
+  --pswp-icon-color: #eef2f0;
+  --pswp-icon-color-secondary: #050606;
+  --pswp-icon-stroke-color: #050606;
+  --pswp-icon-stroke-width: 1px;
+  --pswp-error-text-color: #a6afab;
+  font-family: var(--font-sans);
+}
+
+.pswp__counter {
+  font-size: 13px;
+  opacity: 0.8;
+}
+
+.pswp__button:focus-visible {
+  outline: 2px solid var(--sc-focus);
+  outline-offset: -4px;
+  border-radius: 10px;
+}
+
+.pswp__button--save .pswp__icn {
+  width: 22px;
+  height: 22px;
+  top: 19px;
+  left: 13px;
+  color: var(--pswp-icon-color);
+  fill: none;
+}
