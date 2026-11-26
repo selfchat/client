@@ -39,7 +39,12 @@ jobs:
           tool: cargo-audit@0.22
       - run: cargo audit
       # JavaScript: the npm advisory database.
+      # pnpm goes in this job's own folder: the default (~/setup-pnpm) is
+      # shared by every job on a machine of our own, and two installing
+      # into it at once break each other.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -66,7 +71,12 @@ jobs:
       - run: ./gitleaks git . --config .gitleaks.toml --redact --no-banner
       # What ships to people's computers: the built frontend. Anything in it
       # is public, so no key may end up there.
+      # pnpm goes in this job's own folder: the default (~/setup-pnpm) is
+      # shared by every job on a machine of our own, and two installing
+      # into it at once break each other.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
