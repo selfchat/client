@@ -930,8 +930,20 @@ impl Net {
     /// per run, so a friend who restarted sees you without waiting for the
     /// next round.
     fn answer_presence(self: &Arc<Self>, device: &str) {
-        if !self.answered.lock().expect("answered lock").insert(device.to_owned()) {
+        // Only to devices that may see your status, as your privacy
+        // settings say: never a stranger, never someone blocked.
+        if !self.core.contact_devices().unwrap_or_default().iter().any(|d| d == device) {
             return;
+        }
+        {
+            let mut answered = self.answered.lock().expect("answered lock");
+            // Kept small: it's only to answer once per run.
+            if answered.len() > 4096 {
+                answered.clear();
+            }
+            if !answered.insert(device.to_owned()) {
+                return;
+            }
         }
         let presence = self.core.my_presence();
         let Some(req) = self.presence_request(presence) else { return };
