@@ -2,8 +2,11 @@
 
 The selfchat desktop app for Windows, macOS and Linux (iOS and Android come
 later): private messages between friends, end-to-end encrypted, with no
-account, no phone number and no server in the middle. The protocol crate and
-the servers live in [selfchat/server](https://github.com/selfchat/server).
+account, no phone number and no server in the middle. The protocol lives in
+[selfchat/proto](https://github.com/selfchat/proto), the mailbox server and
+the push relay in [selfchat/server](https://github.com/selfchat/server), the
+community server in [selfchat/community](https://github.com/selfchat/community)
+and the GIF relay in [selfchat/gif-relay](https://github.com/selfchat/gif-relay).
 Downloads and automatic updates come from
 [selfchat/client-releases](https://github.com/selfchat/client-releases);
 selfchat-server and its Docker image from
@@ -15,7 +18,7 @@ Phases 1 (Encrypted DMs) and 2 (Offline delivery, sync and backup) are built. Ne
 
 | Area | How |
 | --- | --- |
-| Identity from 24 recovery words, a key per device certified by it | `selfchat-proto` from selfchat/server |
+| Identity from 24 recovery words, a key per device certified by it | `selfchat-proto` from selfchat/proto |
 | Friend links and QR codes, safety codes | signed by the identity key, with a relay hint for a fast first connection |
 | Finding each other | Mainline DHT (relay addresses only, no IPs) and mDNS on the local network; iroh's own lookup servers are off |
 | Connecting | iroh over QUIC: direct first, iroh's public relays when a direct path fails |
@@ -50,8 +53,8 @@ web/, site/, e2e/    Web client (phase 5), Next.js site (public release), end-to
 
 Needs Rust (stable), Node 22+, pnpm 10, and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). The
-protocol crate comes from the private selfchat/server repository, fetched
-with your git login.
+protocol (selfchat/proto) and the mailbox engine (selfchat/server) come
+from private repositories, fetched with your git login.
 
 ```sh
 pnpm install
