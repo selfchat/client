@@ -71,6 +71,11 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const IDLE_TIMEOUT_UNKNOWN: Duration = Duration::from_secs(30);
 /// How often messages held for groups that never arrived are dropped.
 const HELD_SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How often files to fetch or upload, and backups due, are looked for
+/// when nothing woke the loops.
+const IDLE_LOOK: Duration = Duration::from_secs(20);
+/// How often to check for friends' new devices to greet.
+const HELLO_LOOK: Duration = Duration::from_secs(15);
 /// When a friend has a mailbox server, don't wait long for their device.
 const QUICK_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// Where a device was reached up to this long ago is still worth trying
@@ -164,6 +169,11 @@ pub struct Net {
     core: Arc<Core>,
     endpoint: Endpoint,
     wake: Notify,
+    /// Woken with `wake`: files to fetch or upload, and backups, are looked
+    /// for then (and now and then anyway), not every few seconds.
+    files_wake: Notify,
+    uploads_wake: Notify,
+    pub(crate) backups_wake: Notify,
     conns: Mutex<HashMap<EndpointId, Connection>>,
     /// Connections to mailbox servers (a different ALPN).
     node_conns: Mutex<HashMap<EndpointId, Connection>>,
@@ -290,6 +300,9 @@ impl Net {
             core: core.clone(),
             endpoint,
             wake: Notify::new(),
+            files_wake: Notify::new(),
+            uploads_wake: Notify::new(),
+            backups_wake: Notify::new(),
             conns: Mutex::new(HashMap::new()),
             node_conns: Mutex::new(HashMap::new()),
             restocked: Mutex::new(HashMap::new()),
@@ -323,7 +336,7 @@ impl Net {
         let weak = Arc::downgrade(&net);
         core.set_wake_hook(move || {
             if let Some(n) = weak.upgrade() {
-                n.wake.notify_one();
+                n.wake();
             }
         });
         core.update_network(|s| s.started = true);
@@ -367,6 +380,9 @@ impl Net {
 
     pub fn wake(&self) {
         self.wake.notify_one();
+        self.files_wake.notify_one();
+        self.uploads_wake.notify_one();
+        self.backups_wake.notify_one();
     }
 
     /// Remembers an address this app already knows, such as its own
@@ -802,6 +818,8 @@ impl Net {
             let core = self.core.clone();
             let _ = tokio::task::spawn_blocking(move || core.handle_mail(&bytes)).await;
         }
+        // New messages may carry files to fetch.
+        self.files_wake.notify_one();
         let _ = self.node_call(mailbox, &NodeRequest::AckInbox { key: key.to_owned(), ids }).await;
     }
 
@@ -823,6 +841,7 @@ impl Net {
                 let core = self.core.clone();
                 let _ = tokio::task::spawn_blocking(move || core.handle_mail(&bytes)).await;
             }
+            self.files_wake.notify_one();
             let _ = self.node_call(node_id, &NodeRequest::Ack { cert, ids }).await;
         }
         let due = self
@@ -1006,8 +1025,12 @@ impl Net {
                     });
                 }
             }
-            drop(n);
-            tokio::time::sleep(Duration::from_secs(3)).await;
+            // Busy: look again soon. Otherwise when something changes (a
+            // message, a download asked for), or now and then.
+            let busy = !n.blobs.lock().expect("blobs lock").0.is_empty();
+            let wait = if busy { Duration::from_secs(3) } else { IDLE_LOOK };
+            let woken = async { tokio::select! { _ = n.files_wake.notified() => {}, _ = tokio::time::sleep(wait) => {} } };
+            woken.await;
         }
     }
 
@@ -1107,8 +1130,8 @@ impl Net {
                     }
                 }
             }
-            drop(n);
-            tokio::time::sleep(Duration::from_secs(4)).await;
+            let woken = async { tokio::select! { _ = n.uploads_wake.notified() => {}, _ = tokio::time::sleep(IDLE_LOOK) => {} } };
+            woken.await;
         }
     }
 
@@ -1179,6 +1202,13 @@ impl Net {
                 if let Err(e) = self.core.expire_held() {
                     tracing::debug!(error = %e, "couldn't drop old held messages");
                 }
+                // Maps of times that only matter until they pass.
+                let now = now_ms();
+                self.unreachable.lock().expect("unreachable lock").retain(|_, until| *until > now);
+                self.kp_backoff.lock().expect("backoff lock").retain(|_, (_, next)| *next > now);
+                self.restocked.lock().expect("restocked lock").retain(|_, at| now - *at < RESTOCK_EVERY_MS * 4);
+                self.blobs.lock().expect("blobs lock").1.retain(|_, until| *until > now);
+                self.conns.lock().expect("conns lock").retain(|_, c| c.close_reason().is_none());
             }
         }
         // Tell friends when your status changes.
@@ -1463,9 +1493,12 @@ impl Net {
                             n.answer_presence(&remote);
                         }
                         let core = n.core.clone();
-                        tokio::task::spawn_blocking(move || core.handle_request(&remote, req))
+                        let response = tokio::task::spawn_blocking(move || core.handle_request(&remote, req))
                             .await
-                            .unwrap_or(Response::Error { message: "internal error".into(), retry: true })
+                            .unwrap_or(Response::Error { message: "internal error".into(), retry: true });
+                        // A message may have brought files to fetch.
+                        n.files_wake.notify_one();
+                        response
                     }
                     Err(e) => Response::Error { message: e.to_string(), retry: false },
                 };
@@ -1496,7 +1529,7 @@ impl Net {
                 last = std::time::Instant::now();
             }
             drop(n);
-            tokio::time::sleep(Duration::from_secs(3)).await;
+            tokio::time::sleep(HELLO_LOOK).await;
         }
     }
 

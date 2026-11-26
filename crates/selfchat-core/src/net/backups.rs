@@ -14,7 +14,7 @@ use crate::{now_ms, Error, Result};
 
 /// How often to look for a backup that's due. A computer that slept finds
 /// what it missed this soon after it's back.
-const LOOK_EVERY: Duration = Duration::from_secs(3);
+const LOOK_EVERY: Duration = Duration::from_secs(20);
 
 impl Net {
     /// Backs up to your backup storage when each one's schedule says so, and
@@ -26,8 +26,10 @@ impl Net {
                 Ok(due) => due.into_iter().for_each(|d| n.start_backup(d)),
                 Err(e) => tracing::warn!(error = %e, "couldn't look for backups to make"),
             }
-            drop(n);
-            tokio::time::sleep(LOOK_EVERY).await;
+            // When something changes ("Back up now", a new storage) or now
+            // and then: a computer that slept finds what it missed this soon.
+            let woken = async { tokio::select! { _ = n.backups_wake.notified() => {}, _ = tokio::time::sleep(LOOK_EVERY) => {} } };
+            woken.await;
         }
     }
 
