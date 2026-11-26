@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
 import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
@@ -107,7 +107,31 @@ export function mentionsIn(text: string, people: Map<string, Person>): string[] 
   return [...people.entries()].filter(([, p]) => text.includes(`@${p.name}`)).map(([id]) => id);
 }
 
-export function ChatMessage({
+type ChatMessageProps = Parameters<typeof ChatMessageRow>[0];
+
+/**
+ * One message row, drawn again only when what it shows changes. The list
+ * is refetched on every change in the chat, and unchanged messages keep
+ * the same object (TanStack Query's structural sharing), so most rows are
+ * skipped. The callbacks only set state or call the core, so a newer copy
+ * of one doesn't change what the row does.
+ */
+export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMessageProps) =>
+  a.m === b.m &&
+  a.author === b.author &&
+  a.me === b.me &&
+  a.people === b.people &&
+  a.continued === b.continued &&
+  a.showStatus === b.showStatus &&
+  a.editing === b.editing &&
+  !!a.onPin === !!b.onPin &&
+  a.fresh === b.fresh &&
+  a.moderator === b.moderator &&
+  a.quiet === b.quiet &&
+  a.mineColor === b.mineColor,
+);
+
+function ChatMessageRow({
   m,
   author,
   me,

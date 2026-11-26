@@ -79,7 +79,7 @@ function Album({
                 aria-label={more ? `${a.name}, and ${more} more` : a.name}
                 data-tooltip={more ? undefined : a.name}
               >
-                <img src={src!} alt="" loading="lazy" className="size-full object-cover transition-[filter] group-hover:brightness-110" />
+                <img src={src!} alt="" loading="lazy" decoding="async" className="size-full object-cover transition-[filter] group-hover:brightness-110" />
                 {more > 0 && (
                   <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-xl font-medium text-white">+{more}</span>
                 )}
@@ -157,6 +157,7 @@ function Item({ m, a, onZoom, place }: { m: Message; a: AttachmentInfo; onZoom: 
           src={url}
           alt={a.name}
           loading="lazy"
+          decoding="async"
           className="max-h-80 max-w-[min(26rem,100%)] rounded-xl bg-surface-2 object-contain"
           style={a.width && a.height ? { aspectRatio: `${a.width} / ${a.height}` } : undefined}
         />
