@@ -361,7 +361,8 @@ async fn new_friends_show_checking_then_their_status() {
     carol.go_online(&lookup).await;
     // Only Alice's side matters: Bob is never online to approve.
     alice.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap();
-    alice.core.add_friend(&carol.core.friend_link().unwrap().full).unwrap();
+    // Carol approves: only then does she share her status with Alice.
+    befriend(&alice, &carol).await;
     let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
     let (bob_id, carol_id) = (id(&bob), id(&carol));
     let presence = |who: &str| alice.core.contacts().unwrap().into_iter().find(|c| c.identity_id == who).unwrap().presence;
