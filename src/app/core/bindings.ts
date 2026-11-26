@@ -2104,7 +2104,11 @@ remote: string | null;
  * For a call with one connection: the relay, address kind and networks
  * of its path, as in [`ConnectionStats`].
  */
-relay: string | null; ipVersion: IpVersion | null; localNetwork: NetworkKind | null; remoteNetwork: NetworkKind | null; rttMs: number | null; 
+relay: string | null; ipVersion: IpVersion | null; localNetwork: NetworkKind | null; remoteNetwork: NetworkKind | null; 
+/**
+ * For a call with one connection: why it goes through a relay, when it does.
+ */
+relayReason: RelayReason | null; rttMs: number | null; 
 /**
  * Largest packet the path carries, in bytes.
  */
@@ -2303,7 +2307,11 @@ localNetwork: NetworkKind | null;
 /**
  * What kind of network their end is on, when it's direct.
  */
-remoteNetwork: NetworkKind | null }
+remoteNetwork: NetworkKind | null; 
+/**
+ * Why it goes through a relay, when it does.
+ */
+relayReason: RelayReason | null }
 export type Contact = { identityId: string; name: string; color: string; 
 /**
  * Their profile picture, a `data:image/...` URL.
@@ -3229,6 +3237,41 @@ people: string[] }
  * whose share you hold.
  */
 export type RecoveryFriend = { identityId: string; name: string; color: string; avatar: string | null }
+/**
+ * Why a call's connection goes through a relay, from what each side knows
+ * about its own network.
+ */
+export type RelayReason = 
+/**
+ * Your network blocks UDP, which direct connections need.
+ */
+"yourNetworkBlocksUdp" | 
+/**
+ * Their network blocks UDP.
+ */
+"theirNetworkBlocksUdp" | 
+/**
+ * Both routers are strict (give each connection a different outside
+ * address), so hole punching can't find a direct path.
+ */
+"bothStrictNat" | 
+/**
+ * Your router is strict: a direct path may not be found.
+ */
+"yourStrictNat" | 
+/**
+ * Their router is strict.
+ */
+"theirStrictNat" | 
+/**
+ * Both networks allow direct connections: still trying.
+ */
+"stillTrying" | 
+/**
+ * Their app doesn't say (it's older), or this device hasn't checked
+ * its own network yet.
+ */
+"unknown"
 /**
  * The message a reply points to, as shown above the reply.
  */

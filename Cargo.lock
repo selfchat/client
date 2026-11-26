@@ -6765,7 +6765,7 @@ dependencies = [
 [[package]]
 name = "selfchat-mailbox"
 version = "0.25.0"
-source = "git+https://github.com/selfchat/server?rev=19729c6da2e41bdc2cf1b480f1ea7dbae1675f58#19729c6da2e41bdc2cf1b480f1ea7dbae1675f58"
+source = "git+https://github.com/selfchat/server?rev=1e5a979867a1a4c0976cdc065965b2915e9ca456#1e5a979867a1a4c0976cdc065965b2915e9ca456"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6794,7 +6794,7 @@ dependencies = [
 [[package]]
 name = "selfchat-proto"
 version = "0.25.0"
-source = "git+https://github.com/selfchat/server?rev=19729c6da2e41bdc2cf1b480f1ea7dbae1675f58#19729c6da2e41bdc2cf1b480f1ea7dbae1675f58"
+source = "git+https://github.com/selfchat/server?rev=1e5a979867a1a4c0976cdc065965b2915e9ca456#1e5a979867a1a4c0976cdc065965b2915e9ca456"
 dependencies = [
  "base64 0.22.1",
  "bip39",

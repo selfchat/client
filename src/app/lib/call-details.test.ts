@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectionLine, detailGroups, detailRows, pathRows, statsText } from "./call-details.ts";
+import { connectionLine, detailGroups, detailRows, pathRows, reasonIsYours, relayReasonText, statsText } from "./call-details.ts";
 
 const STATS = {
   direct: true,
@@ -69,6 +69,7 @@ const PATH = {
   ipVersion: "v4" as const,
   localNetwork: "local" as const,
   remoteNetwork: "internet" as const,
+  relayReason: null,
 };
 
 test("the path names the relay, or the networks and the address", () => {
@@ -111,4 +112,20 @@ test("copied call details have the numbers, and nobody's name or address", () =>
   assert.match(group, /group call, 3 people/);
   assert.match(group, /Person 2: Good\n  Route: Through a relay\n  Relay: relay\.example/);
   for (const text of [one, group]) assert.doesNotMatch(text, /203\.0\.113|id-of-bob/);
+});
+
+test("a relayed connection says why", () => {
+  const relayed = { ...PATH, direct: false, relay: "relay.example", ipVersion: null, localNetwork: null, remoteNetwork: null, relayReason: "theirNetworkBlocksUdp" as const };
+  assert.deepEqual(pathRows(relayed), [
+    ["Relay", "relay.example"],
+    ["Why", "Their network blocks UDP"],
+  ]);
+  assert.match(relayReasonText("theirNetworkBlocksUdp", "Bob"), /^Bob's network blocks/);
+  assert.match(relayReasonText("bothStrictNat", "Bob"), /Your router and Bob's/);
+  assert.ok(reasonIsYours("yourNetworkBlocksUdp"));
+  assert.ok(!reasonIsYours("theirStrictNat"));
+  // Copied as text, it says why without naming anyone.
+  const text = statsText({ ...STATS, ...relayed, connections: [] } as never, { group: false });
+  assert.match(text, /Why: Their network blocks UDP/);
+  assert.ok(!text.includes("Bob"));
 });

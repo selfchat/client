@@ -2,7 +2,7 @@
  * What Call details shows: the numbers behind a call, in plain labels.
  * Kept apart from the component so `pnpm test:ui` can check it.
  */
-import type { CallQuality, CallStats, ConnectionStats, IpVersion, NetworkKind } from "../core/bindings";
+import type { CallQuality, CallStats, ConnectionStats, IpVersion, NetworkKind, RelayReason } from "../core/bindings";
 
 const db = (v: number | null) => (v == null ? "Off" : `${v.toFixed(1)} dB`);
 
@@ -16,7 +16,42 @@ export const NETWORK_TEXT: Record<NetworkKind, string> = {
 
 export const IP_TEXT: Record<IpVersion, string> = { v4: "IPv4", v6: "IPv6" };
 
-type Path = Pick<ConnectionStats, "direct" | "relay" | "remote" | "ipVersion" | "localNetwork" | "remoteNetwork">;
+/** Why a connection is relayed, short enough for a row. */
+export const RELAY_REASON_SHORT: Record<RelayReason, string> = {
+  yourNetworkBlocksUdp: "Your network blocks UDP",
+  theirNetworkBlocksUdp: "Their network blocks UDP",
+  bothStrictNat: "Both routers are strict",
+  yourStrictNat: "Your router is strict",
+  theirStrictNat: "Their router is strict",
+  stillTrying: "Still trying to go direct",
+  unknown: "Not known yet",
+};
+
+/** Why a connection with `name` is relayed, in a sentence. */
+export function relayReasonText(reason: RelayReason, name: string): string {
+  const strict = "gives each connection a different outside address (a strict or carrier-grade NAT, common on mobile data)";
+  switch (reason) {
+    case "yourNetworkBlocksUdp":
+      return "Your network blocks the traffic direct connections need (UDP). A strict firewall, a work network or a VPN can do this.";
+    case "theirNetworkBlocksUdp":
+      return `${name}'s network blocks the traffic direct connections need (UDP), so the call goes through a relay.`;
+    case "bothStrictNat":
+      return `Your router and ${name}'s both give each connection a different outside address (a strict or carrier-grade NAT, common on mobile data), so no direct path could be found.`;
+    case "yourStrictNat":
+      return `Your router ${strict}, so a direct path to ${name} may not be found.`;
+    case "theirStrictNat":
+      return `${name}'s router ${strict}, so a direct path may not be found.`;
+    case "stillTrying":
+      return "Both networks allow direct connections. selfchat keeps trying, and switches to direct when it can.";
+    case "unknown":
+      return `Why isn't known yet. It shows once you and ${name} both have the latest selfchat.`;
+  }
+}
+
+/** Whether the reason is on your side, so Connection check can say more. */
+export const reasonIsYours = (reason: RelayReason) => reason === "yourNetworkBlocksUdp" || reason === "yourStrictNat" || reason === "bothStrictNat";
+
+type Path = Pick<ConnectionStats, "direct" | "relay" | "remote" | "ipVersion" | "localNetwork" | "remoteNetwork" | "relayReason">;
 
 /**
  * The path in rows: which relay, or the address and the network at each end.
@@ -24,7 +59,10 @@ type Path = Pick<ConnectionStats, "direct" | "relay" | "remote" | "ipVersion" | 
  */
 export function pathRows(c: Path, { address = true }: { address?: boolean } = {}): [string, string][] {
   if (c.direct == null) return [];
-  if (!c.direct) return [["Relay", c.relay ?? c.remote ?? "–"]];
+  if (!c.direct) {
+    const rows: [string, string][] = [["Relay", c.relay ?? c.remote ?? "–"]];
+    return c.relayReason ? [...rows, ["Why", RELAY_REASON_SHORT[c.relayReason]]] : rows;
+  }
   const rows: [string, string][] = [
     ["Your network", c.localNetwork ? NETWORK_TEXT[c.localNetwork] : "–"],
     ["Their network", c.remoteNetwork ? NETWORK_TEXT[c.remoteNetwork] : "–"],
