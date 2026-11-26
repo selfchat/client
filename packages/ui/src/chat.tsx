@@ -458,8 +458,8 @@ export const Composer = forwardRef<
             as soon as a chat opens, before you've touched it. */}
         <div
           className={cn(
-            "rounded-2xl border bg-surface-2 shadow-pane transition-[border-color,box-shadow] duration-150",
-            text ? "border-volt/70 ring-3 ring-volt/15" : "border-line-strong",
+            "rounded-2xl border bg-composer shadow-pane transition-[border-color,box-shadow] duration-150",
+            text ? "border-volt/70 ring-3 ring-volt/15" : "border-composer-edge",
           )}
         >
           {above}

@@ -1479,6 +1479,14 @@ pub async fn set_talking(app: AppHandle, held: bool) -> R<()> {
     Ok(())
 }
 
+/// Makes your push to talk key work while selfchat isn't in front, for the
+/// call that's on, or stops it (None). Desktop only.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_talk_key_anywhere(app: AppHandle, key: Option<crate::talk_key::TalkKey>) -> R<()> {
+    crate::talk_key::set(&app, key.as_ref()).map_err(|message| CommandError { message })
+}
+
 /// How you talk on calls on this computer: voice activity or push to talk,
 /// the sensitivity, and what's done to your microphone's sound.
 #[tauri::command]
@@ -1629,8 +1637,8 @@ pub async fn call_stats(app: AppHandle) -> Option<selfchat_core::CallStats> {
 /// new words, to save.
 #[tauri::command]
 #[specta::specta]
-pub async fn replace_recovery_words(core: CoreState<'_>) -> R<Vec<String>> {
-    Ok(core.replace_recovery_words()?)
+pub async fn replace_recovery_words(core: CoreState<'_>, keep: Vec<String>) -> R<Vec<String>> {
+    Ok(core.replace_recovery_words(&keep)?)
 }
 
 // Friend recovery -------------------------------------------------------------

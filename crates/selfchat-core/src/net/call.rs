@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use iroh::endpoint::{Connection, ConnectionError, LocalTransportAddr};
 use iroh::{EndpointAddr, TransportAddr};
-use selfchat_proto::call::{self, Answer, Answered, AudioPacket, CallDevice, StatusPacket, FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL};
+use selfchat_proto::call::{self, Answer, Answered, AudioPacket, CallDevice, NetworkPacket, StatusPacket, FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL};
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
 use selfchat_proto::identity::DeviceCert;
 use tokio::sync::Notify;
@@ -48,7 +48,7 @@ use crate::audio::{
 use crate::calls::CallTarget;
 use crate::{
     now_ms, CallInfo, CallLevels, CallOutcome, CallPerson, CallQuality, CallState, CallStats, CallTrouble, ConnectionStats, CoreEvent, Error,
-    IpVersion, MicTestLevels, NetworkKind, Result,
+    IpVersion, MicTestLevels, NetworkKind, NetworkStatus, RelayReason, Result,
 };
 
 /// Calls one person may start to you in a few minutes.
@@ -176,6 +176,9 @@ struct Peer {
     /// Their microphone and sound, and whether they're hanging up
     /// ([`StatusPacket`]).
     status: Mutex<StatusPacket>,
+    /// What they last told us about their network ([`NetworkPacket`]), to
+    /// say why the connection is relayed. `None` from apps before 0.25.
+    network: Mutex<Option<NetworkPacket>>,
     /// This connection was given up on for a lack of audio.
     lost: AtomicBool,
     /// How well the connection is doing, once known.
@@ -222,6 +225,7 @@ impl Peer {
             arrivals: Mutex::new(JitterMeter::default()),
             level: AtomicU32::new(quiet()),
             status: Mutex::new(StatusPacket::default()),
+            network: Mutex::new(None),
             lost: AtomicBool::new(false),
             quality: Mutex::new(None),
             tuning: Mutex::new(starting_tuning()),
@@ -1664,6 +1668,9 @@ async fn run_peer(net: Weak<Net>, session: Arc<Session>, peer: Arc<Peer>) {
             if std::mem::replace(&mut *lock(&peer.status), status) != status {
                 session.changed.notify_one();
             }
+        } else if let Some(network) = NetworkPacket::decode(&datagram) {
+            // Their network, for why the call is relayed.
+            *lock(&peer.network) = Some(network);
         }
     }
     let lost = peer.lost.load(Ordering::Relaxed) || connection_lost(peer.conn.close_reason());
@@ -2025,9 +2032,15 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
             let mut rows: Vec<ConnectionStats> = Vec::new();
             let mut worst: Option<CallQuality> = None;
             let mut best: Option<Tuning> = None;
+            // What this device knows about its network, for the others to
+            // say why their connection to it is relayed. Sent every second:
+            // two bytes, and datagrams can be lost.
+            let mine = network_packet(&n.core.network_status());
             for p in &peers {
+                let _ = p.conn.send_datagram(mine.encode().to_vec().into());
                 let mut w = lock(&p.watch);
                 let mut stats = connection_stats(p, &mut w);
+                stats.relay_reason = relay_reason(stats.direct, mine, *lock(&p.network));
                 // How well the connection did this second, both ways: our audio
                 // getting through (the network's losses), and theirs reaching us.
                 let missing = stats.audio_lost + stats.audio_late;
@@ -2161,7 +2174,36 @@ fn connection_stats(p: &Peer, w: &mut PeerWatch) -> ConnectionStats {
         ip_version,
         local_network,
         remote_network,
+        relay_reason: None,
     }
+}
+
+/// What this device tells the others in a call about its network.
+fn network_packet(net: &NetworkStatus) -> NetworkPacket {
+    NetworkPacket { udp: net.udp, strict_nat: net.strict_nat, tailscale: net.tailscale }
+}
+
+/// Why a connection goes through a relay, from both sides' networks. `None`
+/// while it's direct or still connecting.
+fn relay_reason(direct: Option<bool>, mine: NetworkPacket, theirs: Option<NetworkPacket>) -> Option<RelayReason> {
+    if direct != Some(false) {
+        return None;
+    }
+    // Your side first: it's the one you can do something about.
+    if mine.udp == Some(false) {
+        return Some(RelayReason::YourNetworkBlocksUdp);
+    }
+    let Some(theirs) = theirs else { return Some(RelayReason::Unknown) };
+    if theirs.udp == Some(false) {
+        return Some(RelayReason::TheirNetworkBlocksUdp);
+    }
+    Some(match (mine.strict_nat, theirs.strict_nat) {
+        (Some(true), Some(true)) => RelayReason::BothStrictNat,
+        (Some(true), _) => RelayReason::YourStrictNat,
+        (_, Some(true)) => RelayReason::TheirStrictNat,
+        (Some(false), Some(false)) if mine.udp == Some(true) && theirs.udp == Some(true) => RelayReason::StillTrying,
+        _ => RelayReason::Unknown,
+    })
 }
 
 /// Which kind of internet address this is (an IPv4 address written as IPv6
@@ -2217,6 +2259,7 @@ fn fold_stats(rows: Vec<ConnectionStats>, meter: &mut Meter, speaker: &Speaker) 
         ip_version: only.and_then(|r| r.ip_version),
         local_network: only.and_then(|r| r.local_network),
         remote_network: only.and_then(|r| r.remote_network),
+        relay_reason: only.and_then(|r| r.relay_reason),
         rtt_ms: rows.iter().filter_map(|r| r.rtt_ms).max(),
         mtu: rows.iter().filter_map(|r| r.mtu).min(),
         congestion_window_kb: rows.iter().filter_map(|r| r.congestion_window_kb).min(),
@@ -2243,6 +2286,26 @@ fn fold_stats(rows: Vec<ConnectionStats>, meter: &mut Meter, speaker: &Speaker) 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn why_a_connection_is_relayed() {
+        use RelayReason::*;
+        let net = |udp: Option<bool>, strict: Option<bool>| NetworkPacket { udp, strict_nat: strict, tailscale: false };
+        let open = net(Some(true), Some(false));
+        // Direct, or still connecting: no reason.
+        assert_eq!(relay_reason(Some(true), open, Some(open)), None);
+        assert_eq!(relay_reason(None, open, Some(open)), None);
+        // Your side first.
+        assert_eq!(relay_reason(Some(false), net(Some(false), None), None), Some(YourNetworkBlocksUdp));
+        assert_eq!(relay_reason(Some(false), open, Some(net(Some(false), None))), Some(TheirNetworkBlocksUdp));
+        assert_eq!(relay_reason(Some(false), net(Some(true), Some(true)), Some(net(Some(true), Some(true)))), Some(BothStrictNat));
+        assert_eq!(relay_reason(Some(false), net(Some(true), Some(true)), Some(open)), Some(YourStrictNat));
+        assert_eq!(relay_reason(Some(false), open, Some(net(Some(true), Some(true)))), Some(TheirStrictNat));
+        assert_eq!(relay_reason(Some(false), open, Some(open)), Some(StillTrying));
+        // An older app says nothing; a network not checked yet isn't guessed.
+        assert_eq!(relay_reason(Some(false), open, None), Some(Unknown));
+        assert_eq!(relay_reason(Some(false), open, Some(NetworkPacket::default())), Some(Unknown));
+    }
     use super::*;
 
     #[test]

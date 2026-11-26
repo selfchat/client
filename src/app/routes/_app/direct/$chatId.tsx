@@ -433,6 +433,28 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                 </motion.span>
               )}
             </AnimatePresence>
+            {/* Messages waiting to be delivered: said here, next to how they
+                travel, rather than under the message box. */}
+            <AnimatePresence initial={false}>
+              {(waiting || !chat.ready) && (
+                <motion.span key="waiting" {...fade} className="flex min-w-0 items-center gap-1">
+                  <span aria-hidden>·</span>
+                  <span
+                    className="truncate text-warning"
+                    data-tooltip={
+                      !chat.ready
+                        ? group
+                          ? "Messages send as soon as someone in the group is online."
+                          : `Messages send as soon as ${name}'s device is online.`
+                        : "Your messages are on their way and arrive when they're online."
+                    }
+                    data-tooltip-side="bottom"
+                  >
+                    {group ? "Waiting for the others" : `Waiting for ${name}`}
+                  </span>
+                </motion.span>
+              )}
+            </AnimatePresence>
           </p>
         </div>
         {group && <JoinCall chat={chat} people />}
@@ -668,12 +690,6 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
               "Preparing files…"
             ) : send.error ? (
               <span className="text-danger">{errorMessage(send.error)}</span>
-            ) : !chat.ready ? (
-              group
-                ? "Messages send as soon as someone in the group is online."
-                : `Messages send as soon as ${name}'s device is online.`
-            ) : waiting ? (
-              group ? "Waiting for the others to come online." : `Waiting for ${name} to come online.`
             ) : undefined
           }
         />

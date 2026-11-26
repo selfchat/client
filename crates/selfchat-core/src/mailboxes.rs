@@ -74,6 +74,12 @@ impl HoldSettings {
 }
 
 impl Core {
+    /// The limits for one of your mailboxes: "Hold messages for my friends",
+    /// and how many backups it keeps once you chose (Settings › Backups).
+    pub(crate) fn mailbox_limits(s: &Session, mailbox: &str) -> Result<MailboxLimits> {
+        Ok(MailboxLimits { backups_kept: Self::mailbox_backups_kept(s, mailbox)?, ..s.store.settings()?.hold.limits() })
+    }
+
     /// Your inbox on `mailbox`.
     pub(crate) fn inbox_key(s: &Session, mailbox: &str) -> InboxKey {
         InboxKey::derive(&s.words.inbox_root(), mailbox)
@@ -269,7 +275,7 @@ impl Core {
             // Your own inbox always, and the limits, on every mailbox.
             for n in &nodes {
                 s.store.queue_command(&n.id, &OwnerCommand::Hold { rule: InboxRule { inbox: Self::inbox_key(s, &n.id).id(), limit_bytes: None, keep: Some(Keep::Forever) } })?;
-                s.store.queue_command(&n.id, &OwnerCommand::SetLimits { limits: hold.limits() })?;
+                s.store.queue_command(&n.id, &OwnerCommand::SetLimits { limits: Self::mailbox_limits(s, &n.id)? })?;
             }
             // Friends' mail only on the mailboxes you ticked, offered in your order.
             let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();

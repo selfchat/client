@@ -1213,9 +1213,9 @@ async fileCleanup() : Promise<Result<FileCleanup, CommandError>> {
  * Makes new recovery words and moves your account to them. Returns the
  * new words, to save.
  */
-async replaceRecoveryWords() : Promise<Result<string[], CommandError>> {
+async replaceRecoveryWords(keep: string[]) : Promise<Result<string[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("replace_recovery_words") };
+    return { status: "ok", data: await TAURI_INVOKE("replace_recovery_words", { keep }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1694,6 +1694,18 @@ async setTalking(held: boolean) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Makes your push to talk key work while selfchat isn't in front, for the
+ * call that's on, or stops it (None). Desktop only.
+ */
+async setTalkKeyAnywhere(key: TalkKey | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_talk_key_anywhere", { key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * How you talk on calls on this computer: voice activity or push to talk,
  * the sensitivity, and what's done to your microphone's sound.
  */
@@ -1876,7 +1888,7 @@ id: string; kind: BackupStorageKind;
  */
 s3: S3Location | null; schedule: BackupSchedule; 
 /**
- * How many backups are kept. None for a mailbox, which decides itself.
+ * How many backups are kept. None for a mailbox too old to be told.
  */
 keep: number | null; lastBackupAt: number | null; 
 /**
@@ -2110,7 +2122,11 @@ remote: string | null;
  * For a call with one connection: the relay, address kind and networks
  * of its path, as in [`ConnectionStats`].
  */
-relay: string | null; ipVersion: IpVersion | null; localNetwork: NetworkKind | null; remoteNetwork: NetworkKind | null; rttMs: number | null; 
+relay: string | null; ipVersion: IpVersion | null; localNetwork: NetworkKind | null; remoteNetwork: NetworkKind | null; 
+/**
+ * For a call with one connection: why it goes through a relay, when it does.
+ */
+relayReason: RelayReason | null; rttMs: number | null; 
 /**
  * Largest packet the path carries, in bytes.
  */
@@ -2322,7 +2338,11 @@ localNetwork: NetworkKind | null;
 /**
  * What kind of network their end is on, when it's direct.
  */
-remoteNetwork: NetworkKind | null }
+remoteNetwork: NetworkKind | null; 
+/**
+ * Why it goes through a relay, when it does.
+ */
+relayReason: RelayReason | null }
 export type Contact = { identityId: string; name: string; color: string; 
 /**
  * Their profile picture, a `data:image/...` URL.
@@ -2426,7 +2446,12 @@ export type CoreEvent =
 /**
  * Friend recovery changed: who holds a share of yours, or whose you hold.
  */
-{ kind: "recovery" }
+{ kind: "recovery" } | 
+/**
+ * Your favourite GIFs changed on another of your devices, or one of
+ * them arrived here.
+ */
+{ kind: "gifFavorites" }
 /**
  * A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
  * friends as selfchat-proto's `dm::CustomStatus`.
@@ -3253,6 +3278,41 @@ people: string[] }
  */
 export type RecoveryFriend = { identityId: string; name: string; color: string; avatar: string | null }
 /**
+ * Why a call's connection goes through a relay, from what each side knows
+ * about its own network.
+ */
+export type RelayReason = 
+/**
+ * Your network blocks UDP, which direct connections need.
+ */
+"yourNetworkBlocksUdp" | 
+/**
+ * Their network blocks UDP.
+ */
+"theirNetworkBlocksUdp" | 
+/**
+ * Both routers are strict (give each connection a different outside
+ * address), so hole punching can't find a direct path.
+ */
+"bothStrictNat" | 
+/**
+ * Your router is strict: a direct path may not be found.
+ */
+"yourStrictNat" | 
+/**
+ * Their router is strict.
+ */
+"theirStrictNat" | 
+/**
+ * Both networks allow direct connections: still trying.
+ */
+"stillTrying" | 
+/**
+ * Their app doesn't say (it's older), or this device hasn't checked
+ * its own network yet.
+ */
+"unknown"
+/**
  * The message a reply points to, as shown above the reply.
  */
 export type ReplyPreview = { id: string; 
@@ -3461,6 +3521,10 @@ ended: boolean;
  * the key store.
  */
 clientId: string | null }
+/**
+ * A key as the window names it: `KeyboardEvent.code` and the modifiers.
+ */
+export type TalkKey = { code: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }
 export type Theme = "graphite" | "paper" | "system"
 /**
  * The status you choose in the status menu.

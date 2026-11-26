@@ -79,6 +79,8 @@ const DEVICE_LABEL: &str = "selfchat 2026-11 backup storage device";
 const WATCH_EVERY_MS: i64 = 60 * 1000;
 /// After a failure, wait this long, doubled each time up to the longest.
 const RETRY_MS: i64 = 60 * 1000;
+/// Busy this long, and the storage likely has a stray lock file.
+const BUSY_TOO_LONG_MS: i64 = 24 * 60 * 60 * 1000;
 const RETRY_MAX_MS: i64 = 60 * 60 * 1000;
 /// Your devices take turns on a mailbox: each later one waits this much
 /// longer before backing up on its own, so they don't send at once.
@@ -158,9 +160,19 @@ pub(crate) struct StorageRecord {
     pub schedule: BackupSchedule,
     #[serde(default = "default_keep")]
     pub keep: u32,
+    /// For a mailbox: how many backups it keeps, once you chose. Unset, it
+    /// keeps [`MAILBOX_KEEP`]. Sent to it with the other limits
+    /// ([`Core::mailbox_limits`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mailbox_keep: Option<u32>,
     pub added_at: i64,
     pub changed_at: i64,
 }
+
+/// How many backups a mailbox keeps until you choose.
+pub(crate) const MAILBOX_KEEP: u32 = 3;
+/// What a mailbox says when it lets you choose how many it keeps.
+pub(crate) const FEATURE_BACKUPS_KEPT: &str = "backups-kept";
 
 fn default_keep() -> u32 {
     DEFAULT_KEEP
@@ -182,6 +194,9 @@ pub(crate) struct DeviceState {
     /// Folders for recovery words you replaced: their backups are deleted
     /// after the next one under the new words.
     pub old_folders: Vec<String>,
+    /// Since when the storage has said another device is backing up, every
+    /// time this device tried.
+    pub busy_since: Option<i64>,
 }
 
 /// When the data a backup holds last changed.
@@ -203,7 +218,7 @@ pub struct BackupStorage {
     /// Where S3-compatible storage is.
     pub s3: Option<S3Location>,
     pub schedule: BackupSchedule,
-    /// How many backups are kept. None for a mailbox, which decides itself.
+    /// How many backups are kept. None for a mailbox too old to be told.
     pub keep: Option<u32>,
     pub last_backup_at: Option<i64>,
     /// How much its backups take, and how many there are, once known.
@@ -394,7 +409,7 @@ fn record_of(s: &Session, id: &str) -> Result<Option<StorageRecord>> {
 /// backups were turned off before there was a choice per storage.
 fn mailbox_default(s: &Session, id: &str) -> Result<StorageRecord> {
     let schedule = if s.store.settings()?.auto_backup { BackupSchedule::default() } else { BackupSchedule::Manual };
-    Ok(StorageRecord { id: id.to_owned(), target: StorageTarget::Mailbox, schedule, keep: DEFAULT_KEEP, added_at: 0, changed_at: 0 })
+    Ok(StorageRecord { id: id.to_owned(), target: StorageTarget::Mailbox, schedule, keep: DEFAULT_KEEP, mailbox_keep: None, added_at: 0, changed_at: 0 })
 }
 
 /// Every storage: mailboxes first, then what you added, oldest first.
@@ -502,6 +517,8 @@ impl Core {
             let states = states(s)?;
             // Before there was a state per storage, one time for all mailboxes.
             let old: Option<i64> = s.store.meta("last_mailbox_backup")?.and_then(|v| v.parse().ok());
+            let choosable: HashSet<String> =
+                s.store.nodes()?.into_iter().filter(|n| n.features.iter().any(|f| f == FEATURE_BACKUPS_KEPT)).map(|n| n.id).collect();
             Ok(all_storages(s)?
                 .into_iter()
                 .map(|r| {
@@ -514,7 +531,11 @@ impl Core {
                             _ => None,
                         },
                         schedule: r.schedule,
-                        keep: (!mailbox).then_some(r.keep),
+                        keep: if mailbox {
+                            choosable.contains(&r.id).then(|| r.mailbox_keep.unwrap_or(MAILBOX_KEEP))
+                        } else {
+                            Some(r.keep)
+                        },
                         last_backup_at: state.last_at.or(old.filter(|_| mailbox && !states.contains_key(&r.id))),
                         bytes: state.bytes,
                         backups: state.backups,
@@ -575,6 +596,7 @@ impl Core {
                 target: StorageTarget::S3 { location },
                 schedule: schedule.normalized(),
                 keep: schedule::clamp_keep(keep),
+                mailbox_keep: None,
                 added_at: now_ms(),
                 changed_at: 0,
             };
@@ -598,16 +620,38 @@ impl Core {
                 record.added_at = now_ms();
             }
             record.schedule = schedule.normalized();
-            if let Some(keep) = keep {
-                record.keep = schedule::clamp_keep(keep);
-            }
+            let mailbox = record.target == StorageTarget::Mailbox;
+            let keep_changed = match keep {
+                Some(keep) if mailbox => {
+                    let keep = keep.clamp(1, selfchat_proto::mailbox::MAX_BACKUPS_KEPT);
+                    let changed = record.mailbox_keep.unwrap_or(MAILBOX_KEEP) != keep;
+                    record.mailbox_keep = Some(keep);
+                    changed
+                }
+                Some(keep) => {
+                    record.keep = schedule::clamp_keep(keep);
+                    false
+                }
+                None => false,
+            };
             self.change_record(s, record)?;
+            // The mailbox keeps that many from now on.
+            if keep_changed {
+                let limits = Self::mailbox_limits(s, id)?;
+                s.store.queue_command(id, &selfchat_proto::mailbox::OwnerCommand::SetLimits { limits })?;
+            }
             // A new schedule is a new start: no more waiting after failures.
             update_state(s, id, |st| st.retry_at = None)
         })?;
         self.emit(CoreEvent::Backups);
         self.wake();
         Ok(())
+    }
+
+    /// How many backups a mailbox should keep: None until you chose, so it
+    /// keeps its own setting.
+    pub(crate) fn mailbox_backups_kept(s: &Session, id: &str) -> Result<Option<u32>> {
+        Ok(records(&s.store)?.into_iter().find(|r| r.id == id && r.target == StorageTarget::Mailbox).and_then(|r| r.mailbox_keep))
     }
 
     /// Where a storage you added is.
@@ -828,6 +872,7 @@ impl Core {
                     st.backups = Some(h.count);
                     st.failures = 0;
                     st.retry_at = None;
+                    st.busy_since = None;
                 };
                 match outcome {
                     Ok(Outcome::Done { at, holding, warning }) => {
@@ -842,7 +887,15 @@ impl Core {
                     }
                     Ok(Outcome::Busy) => {
                         st.retry_at = Some(now + RETRY_MS);
-                        if asked {
+                        let since = *st.busy_since.get_or_insert(now);
+                        // A turn lasts minutes. Busy for a day means a stray
+                        // lock file, maybe one someone else put there.
+                        if now - since > BUSY_TOO_LONG_MS {
+                            st.error = Some(format!(
+                                "Backups here have been busy for over a day. If none of your devices is backing up, delete the file {} in the storage.",
+                                backend::LOCK
+                            ));
+                        } else if asked {
                             st.error = Some("Another of your devices is backing up there now. Try again in a few minutes.".into());
                         }
                     }

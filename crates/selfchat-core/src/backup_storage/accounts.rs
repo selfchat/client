@@ -356,6 +356,7 @@ impl Core {
                 target,
                 schedule: schedule.normalized(),
                 keep: schedule::clamp_keep(keep),
+                mailbox_keep: None,
                 added_at: now_ms(),
                 changed_at: 0,
             };
@@ -464,6 +465,7 @@ impl Core {
                     target,
                     schedule: BackupSchedule::default(),
                     keep: DEFAULT_KEEP,
+                    mailbox_keep: None,
                     added_at: now_ms(),
                     changed_at: 0,
                 };

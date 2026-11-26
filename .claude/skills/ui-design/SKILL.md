@@ -46,6 +46,8 @@ the naming skill ("space" for a community), the naming skill wins.
 - The values come from the brand kit; the token names are the app's.
   Beyond the ones below, the kit's other tokens are there for screens
   that need them: `canvas` (the chat pane), `field` (sunken inputs),
+  `composer` with `composer-edge` (the message box: a touch of volt, so it
+  reads as the place to type),
   `fg-inverse` (tooltips), `focus`, `danger-fill` with `on-danger`,
   presence (`online`, `idle`, `dnd`, `offline`), `speaking`, `mention`,
   and role dots (`role-volt`, `role-aqua`, `role-sky`, `role-lilac`,
@@ -67,8 +69,10 @@ the naming skill ("space" for a community), the naming skill wins.
 
 ## Type
 
-- Fonts: `font-display` (Bricolage Grotesque) for page titles, dialog
-  titles and big names; Geist for everything else; Geist Mono for codes.
+- Fonts: Inter everywhere (`font-sans`, and `font-display` for page
+  titles, dialog titles and big names, which is Inter too); JetBrains
+  Mono (`font-mono`) for codes. The brand kit's Bricolage Grotesque is
+  for marketing only (the logo is already drawn as outlines).
 - Sizes in use, keep to them: page title `text-[22px]`, dialog title
   `text-xl`, body `text-[13.5px]`/`text-sm`, secondary `text-[12.5px]`,
   small `text-[11.5px]`, section labels `text-[12px] uppercase
@@ -106,6 +110,9 @@ the naming skill ("space" for a community), the naming skill wins.
   it), name in `fg`, secondary line in `muted`/`faint`, actions as round
   icon buttons on the right. Clicking a picture or name opens the profile
   card (`useProfileTrigger`).
+- **Pictures:** open full screen with `openPhotos` (PhotoSwipe, styled in
+  `photo-viewer.css`); never a lightbox of your own. Two or more pictures
+  in a message share an album (`lib/album.ts`).
 - **Empty states:** a quiet icon or the logo, one heading, one sentence,
   at most one button.
 - **Icons:** lucide-react, `size-4` (16px) in buttons and rows, `size-3.5`

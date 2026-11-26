@@ -18,8 +18,21 @@ const FAILS_KEY: &str = "app_lock_fails";
 
 /// Wrong PINs in a row before a wait.
 const TRIES: u32 = 5;
-/// The wait after too many wrong PINs.
+/// The wait after the first five wrong PINs. It doubles after each five
+/// more, up to [`MAX_WAIT_MS`].
 const WAIT_MS: i64 = 30_000;
+/// The longest wait: an hour, so trying every 4-digit PIN takes months.
+const MAX_WAIT_MS: i64 = 60 * 60 * 1000;
+
+/// How long to wait after `n` wrong PINs in a row: nothing until five, then
+/// 30 seconds after each five, doubling each time (30 s, 1 min, 2 min, ...).
+fn wait_after(n: u32) -> i64 {
+    if n < TRIES || !n.is_multiple_of(TRIES) {
+        return 0;
+    }
+    let round = (n / TRIES - 1).min(20);
+    (WAIT_MS << round).min(MAX_WAIT_MS)
+}
 
 static FAILS: Mutex<Option<(u32, i64)>> = Mutex::new(None);
 
@@ -145,14 +158,17 @@ impl Core {
         let _ = self.with(|s| if n == 0 { s.store.delete_meta(FAILS_KEY) } else { s.store.set_meta(FAILS_KEY, &format!("{n}:{at}")) });
     }
 
-    /// Whether `pin` opens the lock. After five wrong ones in a row, waits
-    /// 30 seconds before trying again, even after a restart.
+    /// Whether `pin` opens the lock. After each five wrong ones in a row,
+    /// waits before trying again, longer each time ([`wait_after`]), even
+    /// after a restart.
     pub fn check_app_lock_pin(&self, pin: &str) -> Result<bool> {
         let now = now_ms();
         let (n, at) = self.fails();
-        if n >= TRIES && now - at < WAIT_MS {
-            let secs = (WAIT_MS - (now - at)) / 1000 + 1;
-            return Err(Error::Protocol(format!("Too many tries. Wait {secs} seconds.")));
+        let wait = wait_after(n);
+        if now - at < wait {
+            let secs = (wait - (now - at)) / 1000 + 1;
+            let left = if secs >= 120 { format!("{} minutes", (secs + 59) / 60) } else { format!("{secs} seconds") };
+            return Err(Error::Protocol(format!("Too many tries. Wait {left}.")));
         }
         let Some(saved) = self.with(|s| s.store.meta(PIN))? else { return Ok(true) };
         let ok = matches(&saved, pin)?;
@@ -164,7 +180,7 @@ impl Core {
                 self.with(|s| s.store.set_meta(PIN, &v))?;
             }
         } else {
-            self.set_fails(if n >= TRIES { 1 } else { n + 1 }, now);
+            self.set_fails(n.saturating_add(1), now);
         }
         Ok(ok)
     }
@@ -172,6 +188,18 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_wait_doubles_after_each_five_wrong_pins() {
+        use super::wait_after;
+        assert_eq!((1..5).map(wait_after).collect::<Vec<_>>(), vec![0; 4]);
+        assert_eq!(wait_after(5), 30_000);
+        assert_eq!(wait_after(6), 0, "four more tries before the next wait");
+        assert_eq!(wait_after(10), 60_000);
+        assert_eq!(wait_after(15), 120_000);
+        assert_eq!(wait_after(100), 60 * 60 * 1000, "never more than an hour");
+        assert_eq!(wait_after(u32::MAX), 60 * 60 * 1000);
+    }
     use crate::tests::core;
 
     #[test]

@@ -199,6 +199,41 @@ fn a_mailbox_is_daily_until_you_choose() {
 }
 
 #[test]
+fn you_choose_how_many_backups_a_mailbox_keeps() {
+    use selfchat_proto::mailbox::OwnerCommand;
+    const HOME: &str = "aW5ib3gtbm9kZS1mb3ItdGVzdHMtb25seS0xMjM0NTY";
+    let (laptop, phone) = two_devices();
+    laptop.core.add_mailbox(HOME, None).unwrap();
+    phone.core.add_mailbox(HOME, None).unwrap();
+    // Only a mailbox that can be told offers the choice.
+    assert_eq!(row(&laptop, HOME).keep, None);
+    for d in [&laptop, &phone] {
+        d.core.with(|s| s.store.set_node_features(HOME, &[FEATURE_BACKUPS_KEPT.to_owned()])).unwrap();
+    }
+    assert_eq!(row(&laptop, HOME).keep, Some(MAILBOX_KEEP));
+    let kept = |d: &Device| {
+        d.core
+            .with(|s| s.store.queued_commands())
+            .unwrap()
+            .into_iter()
+            .filter(|(_, node, _)| node == HOME)
+            .filter_map(|(_, _, c)| match c {
+                OwnerCommand::SetLimits { limits } => Some(limits.backups_kept),
+                _ => None,
+            })
+            .next_back()
+    };
+    laptop.core.set_backup_schedule(HOME, DAILY, Some(90)).unwrap();
+    assert_eq!(row(&laptop, HOME).keep, Some(30), "a mailbox keeps at most 30");
+    assert_eq!(kept(&laptop), Some(Some(30)));
+    // It reaches the other device, whose limits then say the same.
+    deliver(&laptop, &phone, notes(&laptop).last().unwrap());
+    assert_eq!(row(&phone, HOME).keep, Some(30));
+    phone.core.sync_mailbox_offers().unwrap();
+    assert_eq!(kept(&phone), Some(Some(30)));
+}
+
+#[test]
 fn devices_take_turns_on_a_mailbox() {
     const HOME: &str = "aW5ib3gtbm9kZS1mb3ItdGVzdHMtb25seS0xMjM0NTY";
     let (laptop, phone) = two_devices();
@@ -354,7 +389,7 @@ async fn new_recovery_words_replace_the_backups_the_old_ones_open() {
     let id = a.core.add_backup_storage(server.location(""), server.keys(), DAILY, 7).unwrap();
     a.core.back_up_to_storage(&id, true).await;
     let before = server.names();
-    a.core.replace_recovery_words().unwrap();
+    a.core.replace_recovery_words(&[]).unwrap();
     assert!(due_ids(&a, now_ms()).contains(&id), "a fresh backup is asked for");
     a.core.back_up_to_storage(&id, true).await;
     let after = server.names();

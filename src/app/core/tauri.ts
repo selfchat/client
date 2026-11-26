@@ -96,7 +96,7 @@ export const tauriApi: CoreApi = {
   findStorageBackups: (words, location, keys) => un(commands.findStorageBackups(words, location, keys)),
   restoreFromStorage: (words, location, keys, backup) => un(commands.restoreFromStorage(words, location, keys, backup)),
   restoreFromMailbox: (words) => un(commands.restoreFromMailbox(words)),
-  replaceRecoveryWords: () => un(commands.replaceRecoveryWords()),
+  replaceRecoveryWords: (keep) => un(commands.replaceRecoveryWords(keep)),
   friendRecovery: () => un(commands.friendRecovery()),
   setFriendRecovery: (friends, needed) => un(commands.setFriendRecovery(friends, needed)),
   turnOffFriendRecovery: () => un(commands.turnOffFriendRecovery()),
@@ -314,6 +314,15 @@ export const tauriApi: CoreApi = {
   callLevels: () => commands.callLevels(),
   setTalking: async (held) => {
     await un(commands.setTalking(held));
+  },
+  setTalkKeyAnywhere: async (key) => {
+    await un(commands.setTalkKeyAnywhere(key));
+  },
+  onTalkKey(cb) {
+    const unlisten = listen<boolean>("talk-key", (e) => cb(e.payload));
+    return () => {
+      void unlisten.then((f) => f());
+    };
   },
   voiceSettings: () => un(commands.voiceSettings()),
   setVoiceSettings: async (settings) => {

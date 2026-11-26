@@ -316,6 +316,8 @@ export function useCoreEvents() {
           void qc.invalidateQueries({ queryKey: ["held-shares"] });
         } else if (e.kind === "backups") {
           void qc.invalidateQueries({ queryKey: ["backup-storages"] });
+        } else if (e.kind === "gifFavorites") {
+          void qc.invalidateQueries({ queryKey: ["gifFavorites"] });
         } else if (e.kind === "network") {
           void qc.invalidateQueries({ queryKey: ["network"] });
           void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });

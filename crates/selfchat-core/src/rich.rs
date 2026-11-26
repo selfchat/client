@@ -28,10 +28,35 @@ const MAX_REACTIONS_PER_PERSON: usize = 20;
 /// Most pinned messages in one chat.
 pub const MAX_PINS: usize = 50;
 
+/// Characters that change how text around them shows without showing
+/// themselves: direction overrides and isolates, zero-width characters,
+/// the soft hyphen. `Invoice_<U+202E>fdp.exe` shows as `Invoice_exe.pdf`.
+pub(crate) fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+    )
+}
+
 fn clean_file_name(name: &str) -> String {
     let n: String = name
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .filter(|c| !c.is_control() && !is_invisible(*c) && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
         .take(120)
         .collect();
     let n = n.trim().trim_start_matches('.').to_owned();
@@ -76,6 +101,19 @@ fn clean_mime(m: &str) -> String {
         m.to_ascii_lowercase()
     } else {
         "application/octet-stream".into()
+    }
+}
+
+/// The type a received file is shown as. A picture, video or sound is shown
+/// as one only if its name says so too, so `report.exe` sent as
+/// `image/png` is a file, not a picture.
+fn mime_matching_name(name: &str, claimed: &str) -> String {
+    let kind = |m: &str| m.split('/').next().unwrap_or("").to_owned();
+    let media = matches!(kind(claimed).as_str(), "image" | "video" | "audio");
+    if media && kind(mime_for(name)) != kind(claimed) {
+        mime_for(name).to_owned()
+    } else {
+        claimed.to_owned()
     }
 }
 
@@ -313,7 +351,7 @@ impl Core {
             .take(MAX_FILES)
             .map(|mut a| {
                 a.name = clean_file_name(&a.name);
-                a.mime = clean_mime(&a.mime);
+                a.mime = mime_matching_name(&a.name, &clean_mime(&a.mime));
                 a.thumb = a.thumb.filter(|t| crate::files::valid_thumb(t));
                 a
             })
@@ -466,5 +504,21 @@ impl Core {
     /// Friends you removed, so lists can leave them out.
     pub fn removed_friends(&self) -> Result<HashMap<String, ()>> {
         self.with(|s| Ok(s.store.hidden_contacts()?.into_iter().map(|i| (i, ())).collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn received_files_cant_disguise_their_type() {
+        // A direction override turns "fdp.exe" round on screen.
+        assert_eq!(super::clean_file_name("Invoice_\u{202E}fdp.exe"), "Invoice_fdp.exe");
+        assert_eq!(super::clean_file_name("a\u{200B}b\u{2066}c\u{FEFF}.txt"), "abc.txt");
+        assert_eq!(super::clean_file_name("\u{202E}\u{200F}"), "file");
+        // Pictures, videos and sounds must be named as one.
+        assert_eq!(super::mime_matching_name("report.exe", "image/png"), "application/octet-stream");
+        assert_eq!(super::mime_matching_name("clip.mp4", "image/png"), "video/mp4");
+        assert_eq!(super::mime_matching_name("Photo.JPG", "image/jpeg"), "image/jpeg");
+        assert_eq!(super::mime_matching_name("notes.docx", "application/msword"), "application/msword");
     }
 }

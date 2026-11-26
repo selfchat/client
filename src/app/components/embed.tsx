@@ -1,10 +1,8 @@
-import { useState } from "react";
-import { AnimatePresence } from "motion/react";
-import { ExternalLink, Play } from "lucide-react";
-import { Button } from "@selfchat/ui";
+import { useRef, useState } from "react";
+import { Play } from "lucide-react";
 import type { EmbedInfo } from "../core/api";
-import { MediaViewer } from "./attachments";
 import { openLink } from "./link-check";
+import { openPhotos } from "./photo-viewer";
 
 /**
  * A link preview under a message. The sender's device made it, so showing
@@ -13,7 +11,7 @@ import { openLink } from "./link-check";
  */
 export function EmbedCard({ embed: e }: { embed: EmbedInfo }) {
   const [playing, setPlaying] = useState(false);
-  const [zoom, setZoom] = useState(false);
+  const picture = useRef<HTMLImageElement>(null);
   const open = () => openLink(e.url);
   const youtube = e.video?.startsWith("youtube:") ? e.video.slice("youtube:".length) : null;
   // The sender's device wrote the site name and title, so the address the
@@ -24,26 +22,14 @@ export function EmbedCard({ embed: e }: { embed: EmbedInfo }) {
     return (
       <>
         {/* A picture link opens here, large, not in the web browser. */}
-        <button type="button" onClick={() => setZoom(true)} className="mt-1.5 block cursor-zoom-in overflow-hidden rounded-xl" data-tooltip={e.url}>
-          <img src={e.image} alt="" className="max-h-80 max-w-[min(26rem,100%)] rounded-xl object-contain" />
+        <button
+          type="button"
+          onClick={() => openPhotos([{ src: e.image!, alt: e.title || host || "Picture", element: picture.current }], 0, { onOpenLink: open })}
+          className="mt-1.5 block cursor-zoom-in overflow-hidden rounded-xl"
+          data-tooltip={e.url}
+        >
+          <img ref={picture} src={e.image} alt="" className="max-h-80 max-w-[min(26rem,100%)] rounded-xl object-contain" />
         </button>
-        <AnimatePresence>
-          {zoom && (
-            <MediaViewer key="zoom" src={e.image} name={e.title || host || "Picture"} onClose={() => setZoom(false)}>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-white"
-                onClick={() => {
-                  setZoom(false);
-                  open();
-                }}
-              >
-                <ExternalLink /> Open in browser
-              </Button>
-            </MediaViewer>
-          )}
-        </AnimatePresence>
       </>
     );
   }

@@ -73,11 +73,15 @@ rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 
+# Marking saved files as downloaded (com.apple.quarantine).
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
 tempfile = "3"
 # A real personal node for the offline-delivery tests.
-selfchat-mailbox = { git = "https://github.com/selfchat/server", branch = "name-colour", default-features = false, features = ["iroh"] }
+selfchat-mailbox = { git = "https://github.com/selfchat/server", tag = "v0.26.0", default-features = false, features = ["iroh"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

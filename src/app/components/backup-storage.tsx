@@ -525,16 +525,18 @@ function StorageCard({ storage: s, name }: { storage: BackupStorage; name: strin
         <Line
           title="Backups to keep"
           detail={
-            when.every === "sync"
-              ? "Every one from the last day, then one a day for this long."
-              : "Older ones are deleted from the storage."
+            s.kind === "mailbox"
+              ? "Your mailbox server deletes older ones."
+              : when.every === "sync"
+                ? "Every one from the last day, then one a day for this long."
+                : "Older ones are deleted from the storage."
           }
         >
           <Select
             label={`Backups to keep in ${name}`}
             value={s.keep}
             onChange={(keep) => schedule.mutate({ next: when, keep })}
-            options={keepOptions(s.keep, when)}
+            options={keepOptions(s.keep, when, s.kind === "mailbox")}
           />
         </Line>
       )}

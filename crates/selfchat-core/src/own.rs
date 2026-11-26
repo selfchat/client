@@ -1,6 +1,6 @@
 //! Notes between your own devices: closing a chat, clearing its history,
-//! deleting messages for yourself, muting, your mailboxes, backup storage
-//! and "Hold messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
+//! deleting messages for yourself, muting, your mailboxes, backup storage,
+//! favourite GIFs and "Hold messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
 //! (derived from your recovery words) and sent as `Request::Own`, through
 //! the outbox like everything else, so a device that's off gets it later.
 
@@ -67,6 +67,11 @@ pub(crate) enum OwnNote {
     BackupStorage { storage: serde_json::Value },
     /// Backup storage removed at `at` (ms).
     BackupStorageRemoved { id: String, at: i64 },
+    /// A GIF starred at `at` (ms). The GIF itself is the file `blob`, sealed
+    /// for your devices, `size` bytes, fetched like a file in a message.
+    GifFavorite { gif: crate::GifInfo, blob: String, size: u64, at: i64 },
+    /// A GIF unstarred.
+    GifFavoriteRemoved { id: String },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -114,7 +119,8 @@ impl Core {
             Ok(p) => p,
             Err(e) => match Self::retired_words(s) {
                 Some(old) => crypto::open(&old.derive(LABEL_OWN), &bytes, AAD)?,
-                None => return Err(e),
+                // Sealed to this device alone: new recovery words.
+                None => crypto::open_sealed(&s.device.to_bytes(), &bytes).map_err(|_| e)?,
             },
         };
         let note: OwnNote = serde_json::from_slice(&plain).map_err(|_| Error::Protocol("A note couldn't be read.".into()))?;
@@ -206,6 +212,11 @@ impl Core {
             OwnNote::BackupStorageRemoved { id, at } => {
                 self.apply_backup_storage_removed(s, &id, at)?;
                 events.push(CoreEvent::Backups);
+            }
+            OwnNote::GifFavorite { gif, blob, size, at } => self.apply_gif_favorite(s, gif, &blob, size, at)?,
+            OwnNote::GifFavoriteRemoved { id } => {
+                self.apply_gif_favorite_removed(s, &id)?;
+                events.push(CoreEvent::GifFavorites);
             }
             OwnNote::Unknown => {}
         }

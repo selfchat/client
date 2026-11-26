@@ -296,6 +296,8 @@ impl Core {
             at = end + 1;
         }
         out.flush()?;
+        drop(out);
+        mark_downloaded(path);
         Ok(())
     }
 
@@ -375,6 +377,14 @@ impl Core {
                         chat_id: row.chat_id.clone(), sources, nodes });
                 }
             }
+            // Favourite GIFs starred on your other devices, from them.
+            let others: Vec<String> = mine.iter().filter(|d| **d != s.my_device()).cloned().collect();
+            for (blob, size) in s.store.waiting_gif_favorites()? {
+                if self.has_blob(&blob) || !seen.insert(blob.clone()) || others.is_empty() {
+                    continue;
+                }
+                out.push(BlobWant { id: blob, sealed_size: size, legacy_size: size, chat_id: String::new(), sources: others.clone(), nodes: Vec::new() });
+            }
             Ok(out)
         })
     }
@@ -388,7 +398,10 @@ impl Core {
                 f.remove(id);
             }
         }
-        self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        // A favourite GIF has no chat to refresh.
+        if !chat_id.is_empty() {
+            self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        }
     }
 
     /// How much of a file has arrived so far (to carry on from there).
@@ -418,7 +431,13 @@ impl Core {
         std::fs::rename(&part, self.blob_path(id))?;
         let _ = std::fs::remove_file(self.files_dir().join(format!("{id}.legacy")));
         self.wanted.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
-        self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        if chat_id.is_empty() {
+            if let Err(e) = self.gif_favorite_arrived(id) {
+                tracing::warn!(error = %e, "a favourite GIF from another device couldn't be opened");
+            }
+        } else {
+            self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
+        }
         Ok(true)
     }
 
@@ -426,7 +445,9 @@ impl Core {
     /// your own devices, only files in your messages.
     pub(crate) fn blob_chunk(&self, s: &Session, requester: &str, id: &str, offset: u64) -> Result<dm::Response> {
         let allowed = requester == s.me() || s.store.contact(requester)?.is_some();
-        if !allowed || !is_hex_id(id) || !s.store.has_attachment(id)? {
+        // Your favourite GIFs' copies go to your own devices only.
+        let mine = requester == s.me() && is_hex_id(id) && self.is_gif_favorite_blob(s, id)?;
+        if !mine && (!allowed || !is_hex_id(id) || !s.store.has_attachment(id)?) {
             return Ok(dm::Response::Error { message: "That file can't be found.".into(), retry: false });
         }
         let path = self.blob_path(id);
@@ -523,10 +544,39 @@ impl Core {
             }
             due
         };
-        if due {
+        if due && !chat_id.is_empty() {
             self.emit(CoreEvent::Messages { chat_id: chat_id.to_owned() });
         }
     }
+}
+
+/// Marks a saved file as downloaded from the internet, so Windows and macOS
+/// warn before opening it, as they do for a browser's downloads. Best
+/// effort: a disk that can't hold the mark (FAT, a network drive) still
+/// keeps the file.
+fn mark_downloaded(path: &Path) {
+    #[cfg(windows)]
+    {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let (Ok(file), Ok(name)) = (std::ffi::CString::new(path.as_os_str().as_bytes()), std::ffi::CString::new("com.apple.quarantine")) else {
+            return;
+        };
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let value = format!("0081;{secs:x};selfchat;");
+        // SAFETY: both strings are NUL-terminated and outlive the call; the
+        // value pointer and length describe `value`.
+        unsafe {
+            libc::setxattr(file.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0, 0);
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = path;
 }
 
 #[cfg(test)]

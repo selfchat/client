@@ -9,7 +9,8 @@ import { Check, ChevronRight, Copy, ShieldCheck } from "lucide-react";
 import { Button, Dialog, cn, collapse, fade } from "@selfchat/ui";
 import type { CallInfo, ConnectionStats, Contact } from "../core/api";
 import { useCallHistory, useLatestCallStats } from "../lib/call-history";
-import { QUALITY_TEXT, connectionLine, connectionRows, detailGroups, statsText } from "../lib/call-details";
+import { useNavigate } from "@tanstack/react-router";
+import { QUALITY_TEXT, connectionLine, connectionRows, detailGroups, reasonIsYours, relayReasonText, statsText } from "../lib/call-details";
 import { statsShown } from "../lib/addresses";
 import { useAppState } from "../core/queries";
 import { SignalBars } from "./audio-controls";
@@ -55,6 +56,9 @@ export function CallDetailsDialog({
             </span>
             <span className="ml-auto text-[12px] text-faint">The voice's quality follows the connection.</span>
           </div>
+          {s.direct === false && s.relayReason && !call.group && (
+            <RelayReasonNote text={relayReasonText(s.relayReason, call.friendName)} yours={reasonIsYours(s.relayReason)} onClose={onClose} />
+          )}
           <div className="grid gap-5 sm:grid-cols-2">
             <LineChart title="Latency" unit="ms" times={times} series={[{ label: "Round trip", values: samples.map((x) => x.stats.rttMs) }]} />
             <LineChart
@@ -101,6 +105,28 @@ function Numbers({ rows, className }: { rows: [string, string][]; className?: st
 }
 
 /** Call details of a group call: one row for each person, opening to all their numbers. */
+/** Why the call goes through a relay, and where to read more when it's your side. */
+function RelayReasonNote({ text, yours, onClose }: { text: string; yours: boolean; onClose: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <p className="-mt-2 px-1 text-[13px] leading-relaxed text-muted">
+      {text}{" "}
+      {yours && (
+        <button
+          type="button"
+          className="font-medium text-fg underline underline-offset-2 hover:text-volt-text"
+          onClick={() => {
+            onClose();
+            void navigate({ to: "/settings", hash: "connection" });
+          }}
+        >
+          Open Connection check
+        </button>
+      )}
+    </p>
+  );
+}
+
 function ConnectionList({ rows, name }: { rows: ConnectionStats[]; name: (identity: string) => string }) {
   const [open, setOpen] = useState<string | null>(null);
   return (

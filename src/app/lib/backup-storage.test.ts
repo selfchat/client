@@ -141,3 +141,12 @@ test("keep counts days when kept in sync, and shows any number saved", () => {
     [1, 3, 7, 10, 14, 30, 90],
   );
 });
+
+test("a mailbox server keeps backups, up to 30", () => {
+  const options = keepOptions(3, { every: "sync", minutes: 15 }, true);
+  assert.deepEqual(
+    options.map((o) => o.value),
+    [1, 3, 7, 14, 30],
+  );
+  assert.equal(options[1]!.label, "3 backups");
+});

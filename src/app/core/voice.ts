@@ -2,10 +2,12 @@
  * How you talk on calls: the voice settings kept by the core, how loud you
  * play each person, and the call shortcuts, which are this computer's keys.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
+import { isTauri } from "@tauri-apps/api/core";
 import { api, type CallInfo, type VoiceSettings } from "./api";
+import { isMobileDevice } from "../lib/platform";
 import { playSound } from "./sounds";
 import {
   defaultShortcuts,
@@ -59,6 +61,18 @@ export function usePersonVolumes() {
 // Shortcuts ---------------------------------------------------------------
 
 const KEYS = "selfchat.callShortcuts";
+const ANYWHERE = "selfchat.talkKeyAnywhere";
+
+/** Computers can hear the talk key while selfchat isn't in front; phones, iPad and the browser preview can't. */
+export const CAN_TALK_ANYWHERE = !isMobileDevice && isTauri();
+
+function savedAnywhere(): boolean {
+  try {
+    return localStorage.getItem(ANYWHERE) !== "false";
+  } catch {
+    return true;
+  }
+}
 
 function savedShortcuts(): CallShortcuts {
   const start = defaultShortcuts(PLATFORM);
@@ -74,11 +88,26 @@ export const useCallShortcuts = create<{
   keys: CallShortcuts;
   /** A shortcut is being chosen: the keys pressed now don't act on the call. */
   capturing: boolean;
+  /** The talk key works while selfchat isn't in front, on this computer. */
+  anywhere: boolean;
+  /** Why the talk key couldn't be made to work anywhere, last time a call tried. */
+  anywhereError: string | null;
   set: (name: ShortcutName, s: Shortcut | null) => void;
   setCapturing: (on: boolean) => void;
+  setAnywhere: (on: boolean) => void;
 }>((set) => ({
   keys: savedShortcuts(),
   capturing: false,
+  anywhere: savedAnywhere(),
+  anywhereError: null,
+  setAnywhere: (anywhere) => {
+    try {
+      localStorage.setItem(ANYWHERE, String(anywhere));
+    } catch {
+      // Not remembered; it still works until selfchat closes.
+    }
+    set({ anywhere, anywhereError: null });
+  },
   set: (name, s) =>
     set((state) => {
       const keys = withShortcut(state.keys, name, s);
@@ -112,16 +141,47 @@ function inTextBox(target: EventTarget | null): boolean {
 
 /**
  * The call's keyboard shortcuts, while selfchat is the window in front: the
- * microphone and sound switches, and holding your key to talk. Mount once.
+ * microphone and sound switches, and holding your key to talk. On a
+ * computer the talk key also works while selfchat isn't in front, unless
+ * you turned that off. Mount once.
  */
 export function useCallKeys(call: CallInfo | null) {
   const keys = useCallShortcuts((s) => s.keys);
+  const anywhere = useCallShortcuts((s) => s.anywhere) && CAN_TALK_ANYWHERE;
   const pushToTalk = useVoiceSettings().settings?.inputMode === "pushToTalk";
   const now = useRef(call);
   now.current = call;
   // Not while a call only rings this device.
   const on = !!call && !(call.state === "ringing" && !call.outgoing);
   const id = call?.id;
+  /** The system has the talk key: the window leaves it alone. */
+  const [system, setSystem] = useState(false);
+
+  // The talk key everywhere, for as long as the call is on.
+  useEffect(() => {
+    const key = keys.talk;
+    if (!on || !pushToTalk || !anywhere || !key) return;
+    let live = true;
+    api
+      .setTalkKeyAnywhere(key)
+      .then(() => {
+        if (!live) return;
+        setSystem(true);
+        useCallShortcuts.setState({ anywhereError: null });
+      })
+      .catch((e: unknown) => {
+        if (live) useCallShortcuts.setState({ anywhereError: e instanceof Error ? e.message : String(e) });
+      });
+    const stop = api.onTalkKey((held) => {
+      if (now.current?.microphone) void playSound(held ? "pttOn" : "pttOff");
+    });
+    return () => {
+      live = false;
+      stop();
+      setSystem(false);
+      void api.setTalkKeyAnywhere(null).catch(() => {});
+    };
+  }, [on, id, keys.talk, pushToTalk, anywhere]);
 
   useEffect(() => {
     if (!on) return;
@@ -141,7 +201,7 @@ export function useCallKeys(call: CallInfo | null) {
       } else if (keys.sound && matches(keys.sound, e)) {
         e.preventDefault();
         if (!e.repeat) void api.setDeafened(!c.deafened).catch(() => {});
-      } else if (pushToTalk && keys.talk && holds(keys.talk, e)) {
+      } else if (pushToTalk && !system && keys.talk && holds(keys.talk, e)) {
         // A key that types is left to the text box you're typing in.
         if (typesText(keys.talk) && inTextBox(e.target)) return;
         e.preventDefault();
@@ -166,5 +226,5 @@ export function useCallKeys(call: CallInfo | null) {
       window.removeEventListener("blur", release);
       release();
     };
-  }, [on, id, keys, pushToTalk]);
+  }, [on, id, keys, pushToTalk, system]);
 }

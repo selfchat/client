@@ -454,6 +454,9 @@ function demo(scenario: string | null = null): Db {
   db.messages.push(demoMessage(carolChat, carol, "Here's the packing list", now - 3 * 3600 * 1000, {
     attachments: [{ id: "demo-file", name: "packing-list.pdf", mime: "application/pdf", size: 182_000, width: null, height: null, ready: true, fetching: false, progress: 1, thumb: null }],
   }));
+  db.messages.push(demoMessage(carolChat, carol, "Photos from last year's trip", now - 2.5 * 3600 * 1000, {
+    attachments: DEMO_PHOTOS.map(([id, width, height], i) => ({ id, name: `campsite-${i + 1}.jpg`, mime: "image/jpeg", size: 1_400_000, width, height, ready: true, fetching: false, progress: 1, thumb: null })),
+  }));
   db.messages.push(demoMessage(carolChat, carol, "Did you get it?", now - 2 * 3600 * 1000));
 
   // Dave: a friend who offered to hold your messages.
@@ -592,6 +595,23 @@ function download(name: string, content: string) {
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Pictures in the demo's album: id, width, height. */
+const DEMO_PHOTOS: [string, number, number][] = [
+  ["demo-photo-1", 1600, 1200],
+  ["demo-photo-2", 1200, 1600],
+  ["demo-photo-3", 1600, 1067],
+  ["demo-photo-4", 1600, 1200],
+  ["demo-photo-5", 1080, 1350],
+];
+
+/** A made-up landscape standing in for a photo in the preview. */
+function demoPhoto(id: string): string {
+  const [, w, h] = DEMO_PHOTOS.find(([p]) => p === id) ?? [id, 1600, 1200];
+  const hue = (Number(id.slice(-1)) * 47 + 180) % 360;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${hue} 60% 62%)"/><stop offset="1" stop-color="hsl(${(hue + 40) % 360} 70% 82%)"/></linearGradient></defs><rect width="${w}" height="${h}" fill="url(#s)"/><circle cx="${w * 0.72}" cy="${h * 0.3}" r="${Math.min(w, h) * 0.08}" fill="#fff6d5"/><path d="M0 ${h * 0.7} L${w * 0.3} ${h * 0.42} L${w * 0.55} ${h * 0.66} L${w * 0.78} ${h * 0.48} L${w} ${h * 0.68} V${h} H0Z" fill="hsl(${(hue + 120) % 360} 30% 28%)"/><path d="M0 ${h * 0.85} Q${w / 2} ${h * 0.75} ${w} ${h * 0.86} V${h} H0Z" fill="hsl(${(hue + 100) % 360} 35% 18%)"/></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
 /** A moving coloured square standing in for a GIF in the preview. */
@@ -972,7 +992,7 @@ export const mockApi: CoreApi = {
   linkPreview: async () => null,
   downloadLinkVideo: async () => null,
   setEmbed: async () => {},
-  attachmentUrl: (_m, id) => previewFiles.get(id) ?? "",
+  attachmentUrl: (_m, id) => previewFiles.get(id) ?? (id.startsWith("demo-photo-") ? demoPhoto(id) : ""),
   saveAttachmentAs: async () => false,
   downloadAttachment: async () => {},
   pickFiles: async () => [],
@@ -985,7 +1005,7 @@ export const mockApi: CoreApi = {
   async restoreFromMailbox() {
     throw new CoreError("Restoring from a mailbox needs the desktop app.");
   },
-  async replaceRecoveryWords() {
+  async replaceRecoveryWords(_keep) {
     requireProfile();
     db.words = [...db.words].sort(() => Math.random() - 0.5);
     db.profile = { ...db.profile!, recoverySaved: false };
@@ -1396,6 +1416,9 @@ export const mockApi: CoreApi = {
   async setTalking(held) {
     mockTalking = held;
   },
+  // A browser can't hear keys outside its tab; the in-app key still works.
+  async setTalkKeyAnywhere() {},
+  onTalkKey: () => () => {},
   voiceSettings: async () => structuredClone(mockVoice),
   async setVoiceSettings(settings) {
     mockVoice = structuredClone(settings);
@@ -1445,6 +1468,7 @@ export const mockApi: CoreApi = {
       ipVersion: "v4" as const,
       localNetwork: "local" as const,
       remoteNetwork: "local" as const,
+      relayReason: null,
       rttMs: rtt,
       mtu: 1452,
       congestionWindowKb: 120,
@@ -1473,6 +1497,7 @@ export const mockApi: CoreApi = {
         ipVersion: i % 3 === 2 ? null : ("v4" as const),
         localNetwork: i % 3 === 2 ? null : ("local" as const),
         remoteNetwork: i % 3 === 2 ? null : i % 3 === 1 ? ("internet" as const) : ("local" as const),
+        relayReason: i % 3 === 2 ? ("theirStrictNat" as const) : null,
         rttMs: rtt + i * 7,
         mtu: 1452,
         congestionWindowKb: 120,

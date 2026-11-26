@@ -309,6 +309,8 @@ pub struct CallStats {
     pub ip_version: Option<IpVersion>,
     pub local_network: Option<NetworkKind>,
     pub remote_network: Option<NetworkKind>,
+    /// For a call with one connection: why it goes through a relay, when it does.
+    pub relay_reason: Option<RelayReason>,
     pub rtt_ms: Option<u32>,
     /// Largest packet the path carries, in bytes.
     pub mtu: Option<u32>,
@@ -385,6 +387,32 @@ pub struct ConnectionStats {
     pub local_network: Option<NetworkKind>,
     /// What kind of network their end is on, when it's direct.
     pub remote_network: Option<NetworkKind>,
+    /// Why it goes through a relay, when it does.
+    pub relay_reason: Option<RelayReason>,
+}
+
+/// Why a call's connection goes through a relay, from what each side knows
+/// about its own network.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum RelayReason {
+    /// Your network blocks UDP, which direct connections need.
+    YourNetworkBlocksUdp,
+    /// Their network blocks UDP.
+    TheirNetworkBlocksUdp,
+    /// Both routers are strict (give each connection a different outside
+    /// address), so hole punching can't find a direct path.
+    BothStrictNat,
+    /// Your router is strict: a direct path may not be found.
+    YourStrictNat,
+    /// Their router is strict.
+    TheirStrictNat,
+    /// Both networks allow direct connections: still trying.
+    StillTrying,
+    /// Their app doesn't say (it's older), or this device hasn't checked
+    /// its own network yet.
+    Unknown,
 }
 
 /// The kind of internet address a connection uses.
@@ -1314,6 +1342,9 @@ pub enum CoreEvent {
     CallTrouble { call_id: String, trouble: CallTrouble },
     /// Friend recovery changed: who holds a share of yours, or whose you hold.
     Recovery,
+    /// Your favourite GIFs changed on another of your devices, or one of
+    /// them arrived here.
+    GifFavorites,
 }
 
 /// How messages reach the others in a chat right now.

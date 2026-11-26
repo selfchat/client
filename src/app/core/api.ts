@@ -9,6 +9,7 @@ import type {
   CallInfo,
   CallSwitches,
   VoiceSettings,
+  TalkKey,
   MicTestLevels,
   HeldFor,
   MailboxOfferInfo,
@@ -230,7 +231,8 @@ export interface CoreApi {
   /** Restores with only the recovery words, from your mailbox. */
   restoreFromMailbox(words: string): Promise<Profile>;
   /** Makes new recovery words and moves your account to them. Returns the new words, to save. */
-  replaceRecoveryWords(): Promise<string[]>;
+  /** New recovery words. `keep` is your other devices you still trust; the rest are removed first. */
+  replaceRecoveryWords(keep: string[]): Promise<string[]>;
   /** Who holds a share of your recovery words. */
   friendRecovery(): Promise<FriendRecovery>;
   /** Gives each friend a share of your recovery words; any `needed` of them can help you back in. */
@@ -455,6 +457,10 @@ export interface CoreApi {
   callLevels(): Promise<CallLevels | null>;
   /** Holds your push to talk key, or lets it go. */
   setTalking(held: boolean): Promise<void>;
+  /** Makes your push to talk key work while selfchat isn't in front (null stops it). Computers only. */
+  setTalkKeyAnywhere(key: TalkKey | null): Promise<void>;
+  /** Your push to talk key held (true) or let go while it works anywhere. Returns a function that stops listening. */
+  onTalkKey(cb: (held: boolean) => void): () => void;
   /** How you talk on calls on this computer, and what's done to your microphone's sound. */
   voiceSettings(): Promise<VoiceSettings>;
   /** Changes how you talk. A call that's on follows at once. */
