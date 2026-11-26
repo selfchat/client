@@ -198,7 +198,12 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     [chat.id],
   );
 
-  const addFiles = (more: Pending[]) => setFiles((f) => [...f, ...more].slice(0, 10));
+  // Files you picked, dropped or pasted: the cursor goes to the message box,
+  // so Enter sends them (the file dialog leaves focus on the paperclip).
+  const addFiles = (more: Pending[]) => {
+    setFiles((f) => [...f, ...more].slice(0, 10));
+    if (more.length) requestAnimationFrame(() => composer.current?.focus());
+  };
 
   const pasted = (list: File[]) => addFiles(fromBlobs(list.filter((f) => f.size <= 100 * 1024 * 1024)));
 
