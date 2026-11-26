@@ -1,16 +1,17 @@
 /**
  * What you can do with a chat from the chat list's right-click menu or the
- * chat's own menu: mark it read or unread, close it, clear its history.
+ * chat's own menu: mark it read or unread, close it, clear its history, and
+ * in a direct chat ignore or block the other person.
  */
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, BellOff, CheckCheck, Eraser, LogOut, MailOpen, Trash2, X } from "lucide-react";
+import { Ban, Bell, BellOff, CheckCheck, Eraser, Eye, EyeOff, LogOut, MailOpen, Trash2, X } from "lucide-react";
 import { Button, Dialog } from "@selfchat/ui";
 import { api, errorMessage, type ChatSummary } from "../core/api";
 import { qk, useChats, useMarkRead, useMarkUnread } from "../core/queries";
 import { useUi } from "../core/ui-store";
-import type { MenuItem } from "./people";
+import { usePeopleActions, type MenuItem } from "./people";
 
 /** The chat's menu items. `active` is true for the chat that's open. */
 export function useChatItems() {
@@ -19,6 +20,18 @@ export function useChatItems() {
   const markRead = useMarkRead();
   const markUnread = useMarkUnread();
   const open = useUi((s) => s.open);
+  const people = usePeopleActions();
+  /** Ignore and Block for the other person in a direct chat. */
+  const personEnd = (chat: ChatSummary): MenuItem[] => {
+    const them = chat.kind === "direct" ? chat.members[0] : undefined;
+    if (!them || them.blocked) return [];
+    return [
+      them.ignored
+        ? { label: `Stop ignoring ${them.name}`, icon: <Eye />, run: () => void people.ignore(them, false) }
+        : { label: `Ignore ${them.name}`, icon: <EyeOff />, run: () => void people.ignore(them, true) },
+      { label: `Block ${them.name}`, icon: <Ban />, run: () => void people.block(them), danger: true },
+    ];
+  };
   return (chat: ChatSummary, active: boolean): MenuItem[] => [
     chat.unread > 0
       ? { label: "Mark as read", icon: <CheckCheck />, run: () => markRead.mutate(chat.id) }
@@ -55,6 +68,7 @@ export function useChatItems() {
     },
     { label: "Clear chat history", icon: <Eraser />, run: () => open("clearHistory", chat.id), danger: true },
     ...groupEndItems(chat, () => open("endGroup", chat.id)),
+    ...personEnd(chat),
   ];
 }
 
