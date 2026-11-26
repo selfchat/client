@@ -182,6 +182,17 @@ export function ChatMessage({
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
+  // Your message's ticks, next to the time: the last of a run always, the
+  // others on hover.
+  const ticks =
+    m.mine && m.status !== "failed" && (showStatus || hover) ? (
+      <span
+        data-tooltip={m.status === "waiting" ? waitingText(people, me) : STATUS_TEXT[m.status]}
+        className={cn("flex text-faint", !showStatus && "opacity-60")}
+      >
+        <StatusIcon status={m.status} />
+      </span>
+    ) : null;
 
   return (
     <motion.div
@@ -226,10 +237,14 @@ export function ChatMessage({
         </>
       )}
       <div className={cn("w-9 shrink-0", m.replyTo && "pt-4")}>
-        {(!continued || m.replyTo) && (
+        {!continued || m.replyTo ? (
           <span {...profile} aria-label={`${author.name}'s profile`} className="block rounded-[12px] transition-[filter] hover:brightness-110">
             <Avatar name={author.name} color={author.color} src={author.avatar} />
           </span>
+        ) : (
+          // A message under another of yours: its ticks sit where the
+          // picture would be, level with its first line.
+          ticks && <span className="flex h-[22px] items-center justify-end pr-0.5">{ticks}</span>
         )}
       </div>
       <div className={cn("min-w-0 flex-1", m.replyTo && "pt-4")}>
@@ -241,6 +256,7 @@ export function ChatMessage({
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
               {clockTime(m.sentAt)}
             </span>
+            {ticks && <span className="self-center">{ticks}</span>}
             {m.pinned && (
               <span className="flex items-center gap-0.5 self-center text-[11px] text-faint" data-tooltip="Pinned in this chat">
                 <Pin className="size-3" /> Pinned
@@ -322,15 +338,6 @@ export function ChatMessage({
             >
               <RotateCw className={cn("size-3.5", resend.isPending && "animate-spin")} /> Resend
             </button>
-          </span>
-        )}
-      </div>
-      {/* Ticks sit on the right, level with the message's last line. The
-          last of a run always shows; the others on hover. */}
-      <div className="flex w-4 shrink-0 items-end justify-center pb-[5px]">
-        {m.mine && m.status !== "failed" && (showStatus || hover) && (
-          <span data-tooltip={m.status === "waiting" ? waitingText(people, me) : STATUS_TEXT[m.status]} className={cn("text-faint", !showStatus && "opacity-60")}>
-            <StatusIcon status={m.status} />
           </span>
         )}
       </div>
