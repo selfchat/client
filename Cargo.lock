@@ -6641,7 +6641,7 @@ dependencies = [
 
 [[package]]
 name = "selfchat-app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "cpal",
@@ -6679,7 +6679,7 @@ dependencies = [
 
 [[package]]
 name = "selfchat-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
