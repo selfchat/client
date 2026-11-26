@@ -66,7 +66,9 @@ how to check your work; the sections below are the rules it builds on.
 Use **Motion** (https://motion.dev, `import { motion, AnimatePresence } from
 "motion/react"`) for every UI animation. Don't hand-write CSS transitions or
 keyframes for things appearing, disappearing or moving; looping indicators
-(spinners, typing dots) are the only exception.
+(spinners, typing dots) are the only exception, besides the photo viewer
+(PhotoSwipe, `src/app/components/photo-viewer.ts`), whose zoom out of the
+picture's place in the chat is its own.
 
 - **Use the presets** in `@selfchat/ui` (`packages/ui/src/motion.ts`):
   `fade` (overlays), `popUp` / `popDown` (menus and popovers opening above
