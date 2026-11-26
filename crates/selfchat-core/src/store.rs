@@ -642,7 +642,10 @@ impl Store {
 
     fn init(conn: Connection, key: &[u8; 32]) -> Result<Self> {
         // Raw key form: SQLCipher skips its own KDF because ours is random.
-        conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex::encode(key)))?;
+        // Cleared from memory once used, like the key itself.
+        let hex_key = zeroize::Zeroizing::new(hex::encode(key));
+        let pragma = zeroize::Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", hex_key.as_str()));
+        conn.execute_batch(&pragma)?;
         // Fails here, not later, if the key is wrong.
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
         conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
