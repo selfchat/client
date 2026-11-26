@@ -319,6 +319,23 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     lastSeen.current = lastId;
   }, [list, lastId, chat.id]);
 
+  // Pictures, GIFs, videos and link previews load after the chat opens and
+  // make it taller. While you're at the bottom, stay there as they do, and
+  // when the chat itself gets shorter (the message box grows): otherwise
+  // the newest messages end up below the window.
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    const inner = content.current;
+    if (!el || !inner) return;
+    const stay = new ResizeObserver(() => {
+      if (atBottom.current && !keep.current) el.scrollTop = el.scrollHeight;
+    });
+    stay.observe(inner);
+    stay.observe(el);
+    return () => stay.disconnect();
+  }, [chat.id]);
+
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
@@ -524,6 +541,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       {!group && chat.members[0] && <KeyChangedBar contact={chat.members[0]} />}
 
       <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
+        <div ref={content}>
         {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
         {list && hasOlder(chat.id) && (
           <div className="flex justify-center py-2">
@@ -550,6 +568,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             quiet={chat.request}
           />
         )}
+        </div>
       </div>
 
       <div className="relative">
