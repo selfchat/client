@@ -204,6 +204,19 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     setFiles((f) => [...f, ...more].slice(0, 10));
     if (more.length) requestAnimationFrame(() => composer.current?.focus());
   };
+  // Back to the window with files waiting to send: the cursor goes to the
+  // message box, unless you were typing somewhere else.
+  const filesWaiting = files.length > 0;
+  useEffect(() => {
+    if (!filesWaiting) return;
+    const back = () => {
+      const at = document.activeElement;
+      const typing = at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || (at as HTMLElement | null)?.isContentEditable;
+      if (!typing && !document.querySelector("[role='dialog']")) composer.current?.focus();
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [filesWaiting]);
 
   const pasted = (list: File[]) => addFiles(fromBlobs(list.filter((f) => f.size <= 100 * 1024 * 1024)));
 
@@ -643,6 +656,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
               type="button"
               aria-label="Attach files"
               data-tooltip="Attach files"
+              // A click leaves the cursor in the message box, so Enter after
+              // choosing files sends them instead of opening this again.
+              onMouseDown={(e) => e.preventDefault()}
               onClick={async () => {
                 const paths = await api.pickFiles();
                 if (paths.length) addFiles(await fromPaths(paths));

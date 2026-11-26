@@ -807,10 +807,16 @@ pub async fn pick_save_path(app: AppHandle, picked: State<'_, crate::files::Pick
 }
 
 /// Asks for files to send, or (`backup`) one backup file to restore from,
-/// and remembers the answer.
+/// and remembers the answer. The window gets the keyboard back afterwards:
+/// some systems leave it with nothing focused once the dialog closes.
 #[tauri::command]
 #[specta::specta]
-pub async fn pick_open_paths(app: AppHandle, picked: State<'_, crate::files::Picked>, backup: bool) -> R<Vec<String>> {
+pub async fn pick_open_paths(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    picked: State<'_, crate::files::Picked>,
+    backup: bool,
+) -> R<Vec<String>> {
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = tokio::sync::oneshot::channel();
     if backup {
@@ -823,6 +829,7 @@ pub async fn pick_open_paths(app: AppHandle, picked: State<'_, crate::files::Pic
         });
     }
     let paths = rx.await.ok().flatten().unwrap_or_default();
+    let _ = window.set_focus();
     picked.add(paths.clone());
     Ok(paths)
 }
