@@ -793,10 +793,15 @@ function PersonInspector({ contact }: { contact: Contact }) {
 /** How long a friend's new key is pointed out in your chat with them. */
 const KEY_CHANGE_NOTICE_MS = 14 * 24 * 60 * 60 * 1000;
 
-/** "Bob replaced their recovery words": until you dismiss it, for two weeks. */
+/**
+ * "Bob replaced their recovery words": until you dismiss it, for two weeks.
+ * A second, different change for the same old words (someone else has
+ * them) shows a stronger warning, until you dismiss that.
+ */
 function KeyChangedBar({ contact }: { contact: Contact }) {
-  const at = contact.keyChangedAt;
-  const key = `key-change-seen:${contact.identityId}:${at}`;
+  const other = contact.otherKeyChangeAt;
+  const at = other ?? contact.keyChangedAt;
+  const key = other ? `key-change-other-seen:${contact.identityId}:${other}` : `key-change-seen:${contact.identityId}:${at}`;
   const [seen, setSeen] = useState(() => {
     try {
       return localStorage.getItem(key) === "1";
@@ -804,7 +809,7 @@ function KeyChangedBar({ contact }: { contact: Contact }) {
       return false;
     }
   });
-  const show = !!at && !seen && Date.now() - at < KEY_CHANGE_NOTICE_MS;
+  const show = !!at && !seen && (!!other || Date.now() - at < KEY_CHANGE_NOTICE_MS);
   return (
     <AnimatePresence initial={false}>
       {show && (
@@ -812,8 +817,9 @@ function KeyChangedBar({ contact }: { contact: Contact }) {
           <div className="mx-3 mt-2 flex items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-[13px]">
             <ShieldCheck className="size-4 shrink-0 text-warning" />
             <p className="min-w-0 flex-1 text-fg">
-              {contact.name} replaced their recovery words, so your safety code with them changed. Compare it again in person or on a
-              call.
+              {other
+                ? `Someone else also tried to replace ${contact.name}'s recovery words, so another person may have their old words. The first change was kept. Ask ${contact.name} in person or on a call, and compare your safety code.`
+                : `${contact.name} replaced their recovery words, so your safety code with them changed. Compare it again in person or on a call.`}
             </p>
             <Button
               size="sm"
@@ -845,6 +851,12 @@ function SafetyCode({ contact }: { contact: Contact }) {
       {contact.keyChangedAt && (
         <p className="mt-2 rounded-lg bg-warning/10 px-2.5 py-1.5 text-[12.5px] leading-relaxed text-fg">
           {contact.name} replaced their recovery words on {longDate(contact.keyChangedAt)}, so this code changed. Compare it again.
+        </p>
+      )}
+      {contact.otherKeyChangeAt && (
+        <p className="mt-2 rounded-lg bg-warning/10 px-2.5 py-1.5 text-[12.5px] leading-relaxed text-fg">
+          On {longDate(contact.otherKeyChangeAt)} someone else also tried to replace {contact.name}'s recovery words. Check with{" "}
+          {contact.name} that this code is theirs.
         </p>
       )}
       <p data-selectable className="mt-2 grid grid-cols-4 gap-x-2 gap-y-1 font-mono text-[12.5px] text-muted">

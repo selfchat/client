@@ -2424,6 +2424,11 @@ ignored: boolean;
  */
 keyChangedAt: number | null; 
 /**
+ * When a second, different change of their recovery words was seen
+ * (ms): someone else may have their old words and be pretending.
+ */
+otherKeyChangeAt: number | null; 
+/**
  * Friends of yours who vouched for them, when they sent you a friend
  * request: who you both know.
  */

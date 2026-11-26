@@ -114,6 +114,9 @@ pub struct Contact {
     /// When they replaced their recovery words (ms), if they did: their
     /// identity key and safety code changed then.
     pub key_changed_at: Option<i64>,
+    /// When a second, different change of their recovery words was seen
+    /// (ms): someone else may have their old words and be pretending.
+    pub other_key_change_at: Option<i64>,
     /// Friends of yours who vouched for them, when they sent you a friend
     /// request: who you both know.
     pub friends_in_common: Vec<String>,

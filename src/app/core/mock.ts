@@ -331,6 +331,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     ignored: false,
     friendsInCommon: [],
     keyChangedAt: null,
+    otherKeyChangeAt: null,
     banner: null,
     nameColor: null,
   };
@@ -493,6 +494,7 @@ function demo(scenario: string | null = null): Db {
     ignored: false,
     friendsInCommon: [],
     keyChangedAt: null,
+    otherKeyChangeAt: null,
     banner: null,
     nameColor: null,
     });

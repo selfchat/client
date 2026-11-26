@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 35;
+const SCHEMA_VERSION: i64 = 36;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -412,8 +412,14 @@ CREATE TABLE message_receipts (
 CREATE INDEX message_receipts_unread ON message_receipts (chat_id, identity) WHERE read_at IS NULL;
 "#;
 
+/// When a second, different change of recovery words was seen for a key
+/// that had already moved: someone with the old words may be pretending.
+const MIGRATION_36: &str = r#"
+ALTER TABLE retired_keys ADD COLUMN other_change_at INTEGER;
+"#;
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36];
 
 /// Whether a step failed because what it adds is already there.
 fn already_applied(e: &rusqlite::Error) -> bool {
@@ -1373,6 +1379,25 @@ impl Store {
             params![identity, moved_to, at],
         )?;
         Ok(())
+    }
+
+    /// A different change for a key that has already moved was seen. True
+    /// the first time.
+    pub fn note_other_key_change(&self, identity: &str, at: i64) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE retired_keys SET other_change_at = ?2 WHERE identity = ?1 AND other_change_at IS NULL",
+            params![identity, at],
+        )? > 0)
+    }
+
+    /// When a second, different change of recovery words was seen for an
+    /// old key that moved to `identity`, if one was.
+    pub fn other_key_change_at(&self, identity: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT MAX(other_change_at) FROM retired_keys WHERE moved_to = ?1", [identity], |r| r.get(0))
+            .optional()?
+            .flatten())
     }
 
     /// Where a retired key moved to, if it's retired.
