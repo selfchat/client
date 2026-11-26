@@ -584,7 +584,7 @@ impl Core {
             let Some(mut c) = s.store.contact(identity)? else { return Ok(false) };
             let before = c.devices.len();
             for d in devices {
-                if !c.devices.contains(d) {
+                if !c.devices.contains(d) && !s.store.is_device_removed(d)? {
                     c.devices.push(d.clone());
                 }
             }
@@ -645,7 +645,8 @@ impl Core {
                 let mut devices = Vec::new();
                 for identity in wanted {
                     let known = s.store.contact(identity)?.map(|c| c.devices).unwrap_or_default();
-                    let missing: Vec<String> = known.into_iter().filter(|d| !roster.contains(d)).collect();
+                    let mut missing: Vec<String> = known.into_iter().filter(|d| !roster.contains(d)).collect();
+                    missing.retain(|d| !s.store.is_device_removed(d).unwrap_or(true));
                     if missing.is_empty() && group.is_some() {
                         s.store.remove_pending(&chat.id, identity)?;
                     }
@@ -667,6 +668,32 @@ impl Core {
             }
             Ok(plans)
         })
+    }
+
+    /// Someone's own device removed one of their devices from a chat (or
+    /// added it back): remember it, so this device never adds a device its
+    /// owner removed (a lost or stolen one), and drop it from their devices.
+    /// Linking it again is them adding it back, which clears it.
+    fn note_device_changes(&self, s: &Session, by: &DeviceCert, added: &[DeviceCert], removed: &[DeviceCert]) -> Result<()> {
+        let owner = Self::current_id(s, &by.identity);
+        // Your own devices hear through your own notes.
+        if owner == s.me() {
+            return Ok(());
+        }
+        let theirs = |c: &&DeviceCert| Self::current_id(s, &c.identity) == owner;
+        for c in removed.iter().filter(theirs) {
+            s.store.mark_device_removed(&c.device, now_ms())?;
+            if let Some(mut row) = s.store.contact(&owner)? {
+                if row.devices.contains(&c.device) {
+                    row.devices.retain(|d| *d != c.device);
+                    s.store.put_contact(&row)?;
+                }
+            }
+        }
+        for c in added.iter().filter(theirs) {
+            s.store.unmark_device_removed(&c.device)?;
+        }
+        Ok(())
     }
 
     /// Adds devices that answered with key packages, creating the chat's
@@ -703,9 +730,11 @@ impl Core {
                         continue;
                     }
                 };
-                // Only devices of people in this chat, and only once.
+                // Only devices of people in this chat, only once, and never
+                // one its owner removed.
                 if !chat.members.contains(&cert.identity)
                     || roster.contains(&cert.device)
+                    || s.store.is_device_removed(&cert.device)?
                     || new_certs.iter().any(|c: &DeviceCert| c.device == cert.device)
                 {
                     continue;
@@ -1088,7 +1117,7 @@ impl Core {
                 row.color = n.color.clone();
             }
             for d in devices {
-                if !row.devices.contains(&d) {
+                if !row.devices.contains(&d) && !s.store.is_device_removed(&d)? {
                     row.devices.push(d);
                 }
             }
@@ -1194,9 +1223,13 @@ impl Core {
         // People who replaced their recovery words may still have places
         // certified by their old key: they count as who they are now.
         let now = |ids: &[String]| ids.iter().map(|i| Self::current_id(s, i)).collect::<Vec<_>>();
+        let ids = |certs: &[DeviceCert]| certs.iter().map(|c| Self::current_id(s, &c.identity)).collect::<Vec<_>>();
         let processed = s.mls.process_checked(&gid, bytes, &|sender, roster, added, removed| {
-            crate::groups::commit_allowed(s, &chat_id, &Self::current_id(s, &sender.identity), &now(roster), &now(added), &now(removed))
-                .unwrap_or(false)
+            let by = Self::current_id(s, &sender.identity);
+            // A device its owner removed comes back only when the owner's
+            // own devices add it (linking it again), never through anyone else.
+            let brings_back = added.iter().any(|c| Self::current_id(s, &c.identity) != by && s.store.is_device_removed(&c.device).unwrap_or(false));
+            !brings_back && crate::groups::commit_allowed(s, &chat_id, &by, &now(roster), &ids(added), &ids(removed)).unwrap_or(false)
         })?;
         s.save_mls()?;
         match processed {
@@ -1209,7 +1242,8 @@ impl Core {
                 sender.identity = Self::current_id(s, &sender.identity);
                 self.handle_app(s, &group.chat_id, &sender, &data, events)?
             }
-            Processed::Commit { removed_me, .. } => {
+            Processed::Commit { sender: by, removed_me, added, removed } => {
+                self.note_device_changes(s, &by, &added, &removed)?;
                 if removed_me {
                     s.store.set_chat_left(&group.chat_id, Some(now_ms()))?;
                 } else {
@@ -1222,7 +1256,7 @@ impl Core {
                         }
                         s.store.ensure_chat(&group.chat_id, ChatKind::Group, &[&c.identity], now_ms())?;
                         if let Some(mut row) = s.store.contact(&c.identity)? {
-                            if !row.devices.contains(&c.device) {
+                            if !row.devices.contains(&c.device) && !s.store.is_device_removed(&c.device)? {
                                 row.devices.push(c.device.clone());
                                 s.store.put_contact(&row)?;
                             }
@@ -1969,6 +2003,34 @@ pub(crate) mod tests {
         assert_eq!(name(), None);
         alice.core.mailbox_reported_name("home-server", Some("Attic server")).unwrap();
         assert_eq!(name().as_deref(), Some("Attic server"));
+    }
+
+    #[test]
+    fn a_device_a_friend_removed_doesnt_come_back_through_you() {
+        let (laptop, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        let phone = Dev::sibling(&laptop, "Alice");
+        laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
+        phone.core.finish_link("Laptop", &laptop.cert(), &[]).unwrap();
+        // Bob adds Alice, so he started their chat and adds her devices.
+        befriend(&bob, &laptop);
+        pump(&[&bob, &laptop, &phone]);
+        let alices = |b: &Dev| b.core.with(|s| s.store.contact(&laptop.id())).unwrap().unwrap().devices;
+        assert!(alices(&bob).contains(&phone.device()), "Bob knows the phone");
+
+        // Alice's phone is stolen: she removes it from her laptop.
+        laptop.core.remove_device(&phone.device()).unwrap();
+        pump(&[&bob, &laptop]);
+        assert!(!alices(&bob).contains(&phone.device()), "Bob forgets it");
+        let plans = bob.core.add_plans().unwrap();
+        assert!(plans.iter().all(|p| !p.devices.contains(&phone.device())), "and doesn't add it back");
+        // Not from her published devices, nor from anyone else's commit.
+        bob.core.add_contact_devices(&laptop.id(), &[phone.device()]).unwrap();
+        assert!(!alices(&bob).contains(&phone.device()));
+
+        // Linking it again is Alice adding it back: Bob takes it.
+        laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
+        pump(&[&bob, &laptop, &phone]);
+        assert!(alices(&bob).contains(&phone.device()), "linked again, it's back");
     }
 
     #[test]

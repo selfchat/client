@@ -95,8 +95,9 @@ impl OpenMlsProvider for Provider {
 pub enum Processed {
     /// Decrypted application data from `sender`.
     App { sender: DeviceCert, data: Vec<u8> },
-    /// A commit was applied. `removed_me` is true if it removed this device.
-    Commit { sender: DeviceCert, removed_me: bool },
+    /// A commit was applied: the devices it added and removed. `removed_me`
+    /// is true if it removed this device.
+    Commit { sender: DeviceCert, removed_me: bool, added: Vec<DeviceCert>, removed: Vec<DeviceCert> },
     /// The message belongs to an epoch this device hasn't reached yet; keep
     /// it and try again after the next commit.
     Later,
@@ -286,15 +287,15 @@ impl Mls {
     }
 
     /// Like [`Self::process`], but a commit is only applied if `allow`
-    /// says its sender may add and remove those people: `allow(sender,
-    /// identities in the group now, identities added, identities removed)`.
+    /// says its sender may add and remove those devices: `allow(sender,
+    /// identities in the group now, devices added, devices removed)`.
     /// A commit that isn't allowed is ignored.
     #[allow(clippy::type_complexity)]
     pub fn process_checked(
         &self,
         group_id: &[u8],
         bytes: &[u8],
-        allow: &dyn Fn(&DeviceCert, &[String], &[String], &[String]) -> bool,
+        allow: &dyn Fn(&DeviceCert, &[String], &[DeviceCert], &[DeviceCert]) -> bool,
     ) -> Result<Processed> {
         let mut group = self.load(group_id)?;
         let msg = MlsMessageIn::tls_deserialize_exact(bytes)
@@ -326,18 +327,18 @@ impl Mls {
                 let mut added = Vec::new();
                 for add in staged.add_proposals() {
                     let leaf = add.add_proposal().key_package().leaf_node();
-                    added.push(cert_for(leaf.credential(), leaf.signature_key().as_slice())?.identity);
+                    added.push(cert_for(leaf.credential(), leaf.signature_key().as_slice())?);
                 }
                 let certs: Vec<(openmls::prelude::LeafNodeIndex, DeviceCert)> = group
                     .members()
                     .filter_map(|m| cert_for(&m.credential, &m.signature_key).ok().map(|c| (m.index, c)))
                     .collect();
                 let roster: Vec<String> = certs.iter().map(|(_, c)| c.identity.clone()).collect();
-                let removed: Vec<String> = staged
+                let removed: Vec<DeviceCert> = staged
                     .remove_proposals()
                     .filter_map(|r| {
                         let idx = r.remove_proposal().removed();
-                        certs.iter().find(|(i, _)| *i == idx).map(|(_, c)| c.identity.clone())
+                        certs.iter().find(|(i, _)| *i == idx).map(|(_, c)| c.clone())
                     })
                     .collect();
                 if !allow(&sender, &roster, &added, &removed) {
@@ -346,7 +347,7 @@ impl Mls {
                 }
                 let removed_me = staged.self_removed();
                 group.merge_staged_commit(&self.provider, *staged).map_err(mls)?;
-                Ok(Processed::Commit { sender, removed_me })
+                Ok(Processed::Commit { sender, removed_me, added, removed })
             }
             _ => Ok(Processed::Ignored),
         }

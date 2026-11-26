@@ -731,7 +731,7 @@ impl Core {
                 row.name = clean_name(name);
             }
             if let Some(dev) = link.device.map(|d| d.encode()) {
-                if !row.devices.contains(&dev) {
+                if !row.devices.contains(&dev) && !s.store.is_device_removed(&dev)? {
                     row.devices.push(dev.clone());
                 }
                 if let Some(relay) = &link.relay {
