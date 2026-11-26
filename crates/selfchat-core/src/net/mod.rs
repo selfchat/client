@@ -174,6 +174,7 @@ pub struct Net {
     files_wake: Notify,
     uploads_wake: Notify,
     pub(crate) backups_wake: Notify,
+    hello_wake: Notify,
     conns: Mutex<HashMap<EndpointId, Connection>>,
     /// Connections to mailbox servers (a different ALPN).
     node_conns: Mutex<HashMap<EndpointId, Connection>>,
@@ -303,6 +304,7 @@ impl Net {
             files_wake: Notify::new(),
             uploads_wake: Notify::new(),
             backups_wake: Notify::new(),
+            hello_wake: Notify::new(),
             conns: Mutex::new(HashMap::new()),
             node_conns: Mutex::new(HashMap::new()),
             restocked: Mutex::new(HashMap::new()),
@@ -383,6 +385,7 @@ impl Net {
         self.files_wake.notify_one();
         self.uploads_wake.notify_one();
         self.backups_wake.notify_one();
+        self.hello_wake.notify_one();
     }
 
     /// Remembers an address this app already knows, such as its own
@@ -1528,8 +1531,10 @@ impl Net {
                 known = devices;
                 last = std::time::Instant::now();
             }
-            drop(n);
-            tokio::time::sleep(HELLO_LOOK).await;
+            // A new friend is greeted when something changes (they approved
+            // you, a device of theirs appeared), or at the next look.
+            let woken = async { tokio::select! { _ = n.hello_wake.notified() => {}, _ = tokio::time::sleep(HELLO_LOOK) => {} } };
+            woken.await;
         }
     }
 
