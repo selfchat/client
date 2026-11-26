@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, BellOff, CheckCheck, Eraser, MailOpen, X } from "lucide-react";
+import { Bell, BellOff, CheckCheck, Eraser, LogOut, MailOpen, Trash2, X } from "lucide-react";
 import { Button, Dialog } from "@selfchat/ui";
 import { api, errorMessage, type ChatSummary } from "../core/api";
 import { qk, useChats, useMarkRead, useMarkUnread } from "../core/queries";
@@ -54,7 +54,87 @@ export function useChatItems() {
       },
     },
     { label: "Clear chat history", icon: <Eraser />, run: () => open("clearHistory", chat.id), danger: true },
+    ...groupEndItems(chat, () => open("endGroup", chat.id)),
   ];
+}
+
+/** Leave, delete or remove a group, as far as you may. */
+export function groupEnd(chat: ChatSummary): { label: string; title: string; button: string; description: string } | null {
+  if (chat.kind !== "group") return null;
+  if (chat.left) {
+    return {
+      label: "Remove from list",
+      title: "Remove this group?",
+      button: "Remove",
+      description: `You're no longer in ${chat.title}. Removes it and its messages and files from this device and your other devices.`,
+    };
+  }
+  if (chat.rights.deleteGroup) {
+    return {
+      label: "Delete group",
+      title: `Delete ${chat.title}?`,
+      button: "Delete group",
+      description: "Deletes the group and all its messages and files for everyone in it, on all their devices. This can't be undone.",
+    };
+  }
+  return {
+    label: "Leave group",
+    title: `Leave ${chat.title}?`,
+    button: "Leave group",
+    description: "The others see you left. It's removed from all your devices, with its messages and files. To come back, someone has to add you again.",
+  };
+}
+
+function groupEndItems(chat: ChatSummary, run: () => void): MenuItem[] {
+  const end = groupEnd(chat);
+  if (!end) return [];
+  const items: MenuItem[] = [{ label: `${end.label}…`, icon: end.label === "Leave group" ? <LogOut /> : <Trash2 />, run, danger: true }];
+  return items;
+}
+
+/** Asks before leaving a group, deleting it for everyone, or removing one you're no longer in. */
+export function EndGroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const chatId = useUi((s) => s.dialogChatId);
+  const chat = useChats().data?.find((c) => c.id === chatId);
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Keep the words while the dialog closes after the group is gone.
+  const [shown, setShown] = useState<ReturnType<typeof groupEnd>>(null);
+  const end = chat ? groupEnd(chat) : null;
+  if (end && end.title !== shown?.title) setShown(end);
+  const words = end ?? shown;
+  const run = async () => {
+    if (!chat || !end) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (chat.left) await api.forgetGroup(chat.id);
+      else if (chat.rights.deleteGroup) await api.deleteGroup(chat.id);
+      else await api.leaveGroup(chat.id);
+      void navigate({ to: "/direct" });
+      void qc.invalidateQueries({ queryKey: qk.chats });
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onClose={onClose} title={words?.title} description={words?.description} className="max-w-md">
+      {error && <p className="text-[12.5px] text-danger">{error}</p>}
+      <div className="mt-2 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="danger" onClick={() => void run()} disabled={busy || !end}>
+          {words?.button ?? "Remove"}
+        </Button>
+      </div>
+    </Dialog>
+  );
 }
 
 /** "Until I unmute it": the year 9999 (MUTED_FOREVER in the core). */

@@ -180,6 +180,10 @@ struct Peer {
     lost: AtomicBool,
     /// How well the connection is doing, once known.
     quality: Mutex<Option<CallQuality>>,
+    /// How your voice is sent to this device: the bitrate and protection
+    /// its own connection can carry, so one weak connection in a group call
+    /// doesn't lower the voice for everyone.
+    tuning: Mutex<Tuning>,
     /// Where the device was last reached, to dial it again if it drops.
     addrs: Mutex<Vec<String>>,
     watch: Mutex<PeerWatch>,
@@ -220,6 +224,7 @@ impl Peer {
             status: Mutex::new(StatusPacket::default()),
             lost: AtomicBool::new(false),
             quality: Mutex::new(None),
+            tuning: Mutex::new(starting_tuning()),
             addrs: Mutex::new(Vec::new()),
             watch: Mutex::new(PeerWatch {
                 last: (Instant::now(), 0, 0),
@@ -1533,14 +1538,13 @@ async fn run_call(net: Weak<Net>, session: Arc<Session>) {
     let AudioPorts { mic, speaker, guard } = ports;
     let aec = Arc::new(Mutex::new(VoiceProcessor::new(device.voice().processing)));
     let meter = Arc::new(Mutex::new(Meter::default()));
-    let tuning: Arc<Mutex<Option<Tuning>>> = Arc::new(Mutex::new(None));
 
     // `watch_call` returns when nobody else is left in the call.
     let hung_up = tokio::select! {
         _ = session.hung_up() => true,
-        _ = send_audio(&session, device.as_ref(), mic, encoder, aec.clone(), meter.clone(), tuning.clone()) => true,
+        _ = send_audio(&session, device.as_ref(), mic, encoder, aec.clone(), meter.clone()) => true,
         _ = play_audio(&session, device.as_ref(), &speaker, aec, meter.clone()) => true,
-        _ = watch_call(&net, &session, &speaker, meter, tuning) => false,
+        _ = watch_call(&net, &session, &speaker, meter) => false,
     };
     // Whoever is still in the call, as you leave: they stay. Others hanging
     // up at the same moment don't count.
@@ -1707,23 +1711,28 @@ fn status_packet(mic_on: bool, deaf: bool) -> StatusPacket {
     StatusPacket { muted: !mic_on, sound_off: deaf, leaving: false }
 }
 
-/// Microphone to datagrams, every 20 ms: encoded once, sent on every
+/// Microphone to datagrams, every 20 ms: encoded once for each way your
+/// voice is being sent (each connection's own quality), and sent on every
 /// connection. Sends silence while the microphone is off, and while it's
 /// quiet so the other side knows the call is alive.
 async fn send_audio(
     session: &Session,
     device: &dyn AudioDevice,
     mut mic: tokio::sync::mpsc::Receiver<Vec<f32>>,
-    mut encoder: VoiceEncoder,
+    encoder: VoiceEncoder,
     aec: Arc<Mutex<VoiceProcessor>>,
     meter: Arc<Mutex<Meter>>,
-    tuning: Arc<Mutex<Option<Tuning>>>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut pending: Vec<f32> = Vec::with_capacity(MIC_MAX);
     let mut last_frame = Instant::now();
     let mut seq: u32 = 0;
+    // One encoder for each way your voice is being sent right now.
+    let mut encoders: Vec<(Tuning, VoiceEncoder)> = vec![(starting_tuning(), encoder)];
+    if let Some((t, e)) = encoders.first_mut() {
+        e.tune(*t);
+    }
     let mut told = (Instant::now() - Duration::from_secs(10), StatusPacket::default());
     let mut gate = VoiceGate::default();
     loop {
@@ -1731,10 +1740,6 @@ async fn send_audio(
         // How you talk, as it's set right now.
         let voice = device.voice();
         lock(&aec).set(voice.processing);
-        // The connection's quality changed: retune the voice.
-        if let Some(t) = lock(&tuning).take() {
-            encoder.tune(t);
-        }
         while let Ok(mut frame) = mic.try_recv() {
             if frame.len() != FRAME_10MS {
                 continue;
@@ -1767,17 +1772,36 @@ async fn send_audio(
             if !on || !sending {
                 frame.fill(0.0);
             }
-            if let Some(opus) = encoder.encode(&frame) {
+            // Each connection gets the voice it can carry: the frame is
+            // encoded once for each tuning in use. Every encoding shares the
+            // sequence number, so a device moved between them hears no gap.
+            let wanted: Vec<Tuning> = peers.iter().map(|p| *lock(&p.tuning)).fold(Vec::new(), |mut v, t| {
+                if !v.contains(&t) {
+                    v.push(t);
+                }
+                v
+            });
+            encoders.retain(|(t, _)| wanted.contains(t));
+            for t in &wanted {
+                if !encoders.iter().any(|(x, _)| x == t) {
+                    if let Ok(mut e) = VoiceEncoder::new() {
+                        e.tune(*t);
+                        encoders.push((*t, e));
+                    }
+                }
+            }
+            for (t, enc) in encoders.iter_mut() {
+                let Some(opus) = enc.encode(&frame) else { continue };
                 let packet = AudioPacket { seq, opus: &opus }.encode();
-                for p in &peers {
+                for p in peers.iter().filter(|p| *lock(&p.tuning) == *t) {
                     let _ = p.conn.send_datagram(packet.clone().into());
                 }
-                seq = seq.wrapping_add(1);
-                let mut m = lock(&meter);
-                m.sent += 1;
-                if on {
-                    m.microphone.add(&frame);
-                }
+            }
+            seq = seq.wrapping_add(1);
+            let mut m = lock(&meter);
+            m.sent += 1;
+            if on {
+                m.microphone.add(&frame);
             }
         }
         // Tell the others how your microphone and sound are, when they change
@@ -1875,10 +1899,9 @@ fn play_one(session: &Session, device: &dyn AudioDevice, speaker: &Speaker, aec:
 /// connections that went silent, and tells the group who's in a group call.
 /// Returns when nobody else is left in the call (after a moment, in a group
 /// call, unless someone is still ringing).
-async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speaker>, meter: Arc<Mutex<Meter>>, tuning: Arc<Mutex<Option<Tuning>>>) {
+async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speaker>, meter: Arc<Mutex<Meter>>) {
     let id = session.id.as_str();
-    let mut tuned = tuning_for(CallQuality::Good);
-    tuned.bitrate = VOICE_BITRATE;
+    let mut tuned = starting_tuning();
     let mut last_stats = Instant::now() - PATH_EVERY;
     let mut audio_sent_before = 0u32;
     let mut alone_since: Option<Instant> = None;
@@ -2000,8 +2023,8 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
             let sent_delta = sent_now.saturating_sub(audio_sent_before);
             audio_sent_before = sent_now;
             let mut rows: Vec<ConnectionStats> = Vec::new();
-            let mut relayed = false;
             let mut worst: Option<CallQuality> = None;
+            let mut best: Option<Tuning> = None;
             for p in &peers {
                 let mut w = lock(&p.watch);
                 let mut stats = connection_stats(p, &mut w);
@@ -2017,18 +2040,18 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
                 stats.quality = Some(quality);
                 *lock(&p.quality) = Some(quality);
                 worst = Some(worst.map_or(quality, |q| q.min(quality)));
-                relayed |= stats.direct != Some(true);
+                // Each connection's own quality sets how your voice is sent
+                // to it. Through a relay it stays at Good's bitrate at most:
+                // relays limit how fast each device may send.
+                let want = tuning_for(relay_cap(quality, stats.direct != Some(true)));
+                *lock(&p.tuning) = want;
+                best = Some(best.map_or(want, |b: Tuning| if want.bitrate > b.bitrate { want } else { b }));
                 rows.push(stats);
             }
-            // Through a relay the voice stays at Good's bitrate at most:
-            // relays limit how fast each device may send. The weakest
-            // connection sets the quality for all of them.
-            if let Some(quality) = worst {
-                let want = tuning_for(relay_cap(quality, relayed));
-                if want != tuned {
-                    tuned = want;
-                    *lock(&tuning) = Some(want);
-                }
+            // Call details show the best voice you're sending; each
+            // person's line shows their own connection.
+            if let Some(t) = best {
+                tuned = t;
             }
             let mut stats = fold_stats(rows, &mut lock(&meter), speaker);
             stats.codec = format!("Opus {} kbps, {} kHz mono, {} ms", tuned.bitrate / 1000, call::SAMPLE_RATE / 1000, call::FRAME_MS);
@@ -2055,6 +2078,11 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
             _ = session.changed.notified() => {}
         }
     }
+}
+
+/// How the voice is sent before a connection's quality is known.
+fn starting_tuning() -> Tuning {
+    Tuning { bitrate: VOICE_BITRATE, ..tuning_for(CallQuality::Good) }
 }
 
 /// The quality the voice is tuned for: Excellent drops to Good through a

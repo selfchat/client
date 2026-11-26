@@ -1,9 +1,10 @@
 /**
- * Removing selfchat from this device: for a forgotten app lock PIN, or a
- * computer you're giving away. It deletes this device's copy only; your
- * other devices and your recovery words keep the account. Offered in
- * Settings › Your devices and on the lock screen, where it's safe: it
- * gives nothing away, it only removes.
+ * Signing out: removing selfchat from this device, for a forgotten app
+ * lock PIN, a computer you're giving away, or just to sign out. There's
+ * no server to sign in to, so signing out deletes this device's copy
+ * only; your other devices and your recovery words keep the account.
+ * Offered in your profile menu, Settings › Your devices and on the lock
+ * screen, where it's safe: it gives nothing away, it only removes.
  */
 import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
@@ -17,8 +18,8 @@ export function RemoveDeviceDialog({ open, onClose }: { open: boolean; onClose: 
     <Dialog
       open={open}
       onClose={() => !busy && onClose()}
-      title="Remove selfchat from this device"
-      description="Deletes your account's chats, files and settings on this device only."
+      title="Sign out of this device"
+      description="Removes your account, chats, files and settings from this device only."
     >
       <RemoveDeviceForm onCancel={onClose} onBusy={setBusy} />
     </Dialog>
@@ -82,7 +83,7 @@ export function RemoveDeviceForm({ onCancel, onBusy }: { onCancel: () => void; o
           Cancel
         </Button>
         <Button variant="danger" onClick={() => void remove()} disabled={!sure || busy}>
-          {busy ? "Removing…" : "Remove from this device"}
+          {busy ? "Signing out…" : "Sign out"}
         </Button>
       </div>
     </div>

@@ -235,6 +235,24 @@ pub async fn remove_from_group(core: CoreState<'_>, chat_id: String, identity: S
 
 #[tauri::command]
 #[specta::specta]
+pub async fn delete_group(core: CoreState<'_>, chat_id: String) -> R<()> {
+    Ok(core.delete_group(&chat_id)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn leave_group(core: CoreState<'_>, chat_id: String) -> R<()> {
+    Ok(core.leave_group(&chat_id)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn forget_group(core: CoreState<'_>, chat_id: String) -> R<()> {
+    Ok(core.forget_group(&chat_id)?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn rename_group(core: CoreState<'_>, chat_id: String, title: String) -> R<ChatSummary> {
     Ok(core.rename_group(&chat_id, &title)?)
 }
@@ -830,16 +848,46 @@ pub async fn remove_from_this_device(app: AppHandle) -> R<()> {
 
 // GIFs ----------------------------------------------------------------------------------
 
-/// The GIF service key this build carries for searching directly, if any.
-/// Set at build time (`SELFCHAT_KLIPY_KEY`); never in the repository.
-fn direct_gifs() -> Option<&'static selfchat_mailbox::gifs::Gifs> {
-    static GIFS: std::sync::OnceLock<Option<selfchat_mailbox::gifs::Gifs>> = std::sync::OnceLock::new();
-    GIFS.get_or_init(|| {
-        option_env!("SELFCHAT_KLIPY_KEY")
-            .filter(|k| !k.trim().is_empty())
-            .map(|k| selfchat_mailbox::gifs::Gifs::new(selfchat_mailbox::GifService { klipy_key: k.trim().to_owned() }))
-    })
-    .as_ref()
+/// The GIF services to search with from this device: your own GIF keys
+/// (Settings › Files; with both, searches ask both), or else the key this
+/// build carries, if any (set at build time as `SELFCHAT_KLIPY_KEY`; never
+/// in the repository).
+pub(crate) fn gif_services(core: &Core) -> Vec<selfchat_mailbox::GifService> {
+    use selfchat_core::GifKeyService;
+    let mine: Vec<_> = core
+        .gif_keys()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(service, key)| match service {
+            GifKeyService::Klipy => selfchat_mailbox::GifService::klipy(key.as_str()),
+            GifKeyService::Giphy => selfchat_mailbox::GifService::giphy(key.as_str()),
+        })
+        .collect();
+    if !mine.is_empty() {
+        return mine;
+    }
+    option_env!("SELFCHAT_KLIPY_KEY").map(str::trim).filter(|k| !k.is_empty()).map(selfchat_mailbox::GifService::klipy).into_iter().collect()
+}
+
+/// GIF search from this device, made again when the keys change (it
+/// remembers what it found, so it's kept between searches).
+fn direct_gifs(core: &Core) -> Option<Arc<selfchat_mailbox::gifs::Gifs>> {
+    type Held = (Vec<(selfchat_mailbox::GifProvider, String)>, Arc<selfchat_mailbox::gifs::Gifs>);
+    static GIFS: std::sync::Mutex<Option<Held>> = std::sync::Mutex::new(None);
+    let services = gif_services(core);
+    if services.is_empty() {
+        return None;
+    }
+    let which: Vec<_> = services.iter().map(|s| (s.provider, s.key.clone())).collect();
+    let mut held = GIFS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((w, g)) = held.as_ref() {
+        if *w == which {
+            return Some(g.clone());
+        }
+    }
+    let gifs = Arc::new(selfchat_mailbox::gifs::Gifs::with(services));
+    *held = Some((which, gifs.clone()));
+    Some(gifs)
 }
 
 /// Where GIF searches go now, as you chose in Settings › Files: a mailbox
@@ -847,7 +895,7 @@ fn direct_gifs() -> Option<&'static selfchat_mailbox::gifs::Gifs> {
 /// mailbox server first and then directly.
 enum GifWay {
     Server(Arc<selfchat_core::net::Net>, selfchat_core::net::GifRoute),
-    Direct(&'static selfchat_mailbox::gifs::Gifs),
+    Direct(Arc<selfchat_mailbox::gifs::Gifs>),
 }
 
 async fn gif_way(app: &AppHandle) -> Option<GifWay> {
@@ -865,7 +913,7 @@ async fn gif_way(app: &AppHandle) -> Option<GifWay> {
                 }
             }
             GifStep::Direct => {
-                if let Some(gifs) = direct_gifs() {
+                if let Some(gifs) = direct_gifs(&core) {
                     return Some(GifWay::Direct(gifs));
                 }
             }
@@ -889,7 +937,78 @@ pub async fn gif_status(app: AppHandle) -> R<selfchat_core::GifStatus> {
         Some(GifWay::Direct(_)) => ("direct", None),
         None => ("none", None),
     };
-    Ok(selfchat_core::GifStatus { route: route.into(), friend, direct_available: direct_gifs().is_some() })
+    let core = app.state::<Arc<Core>>().inner().clone();
+    Ok(selfchat_core::GifStatus { route: route.into(), friend, direct_available: !gif_services(&core).is_empty() })
+}
+
+/// Which services you have your own GIF key for on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_key_services(core: CoreState<'_>) -> R<Vec<selfchat_core::GifKeyService>> {
+    Ok(core.gif_key_services()?)
+}
+
+/// Checks a GIF key with the service, keeps it in this device's key store,
+/// and gives it to the built-in mailbox.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_gif_key(app: AppHandle, service: selfchat_core::GifKeyService, key: String) -> R<()> {
+    use selfchat_core::GifKeyService;
+    let key = key.trim().to_owned();
+    let (name, test) = match service {
+        GifKeyService::Klipy => ("KLIPY", selfchat_mailbox::GifService::klipy(key.clone())),
+        GifKeyService::Giphy => ("GIPHY", selfchat_mailbox::GifService::giphy(key.clone())),
+    };
+    let found = selfchat_mailbox::gifs::Gifs::new(test).search("", 1).await;
+    if found.is_err() {
+        return Err(CommandError { message: format!("{name} didn't accept that key. Check you copied all of it.") });
+    }
+    let core = app.state::<Arc<Core>>().inner().clone();
+    core.set_gif_key(service, &key)?;
+    crate::mailbox::restart(&app).await;
+    Ok(())
+}
+
+/// Forgets one service's GIF key on this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_gif_key(app: AppHandle, service: selfchat_core::GifKeyService) -> R<()> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    core.remove_gif_key(service)?;
+    crate::mailbox::restart(&app).await;
+    Ok(())
+}
+
+/// Your favourite GIFs, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_favorites(core: CoreState<'_>) -> R<Vec<selfchat_core::GifInfo>> {
+    Ok(core.gif_favorites()?)
+}
+
+/// Stars a GIF from the picker: `data` is the whole GIF as a data URL, as
+/// `gif_data` gave it.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_gif_favorite(core: CoreState<'_>, gif: selfchat_core::GifInfo, data: String) -> R<()> {
+    let b64 = data.split_once(',').map_or(data.as_str(), |(_, b)| b);
+    let bytes = selfchat_proto::dm::decode_bytes(b64).map_err(|_| CommandError { message: "That GIF couldn't be read.".into() })?;
+    Ok(core.add_gif_favorite(gif, &bytes)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_gif_favorite(core: CoreState<'_>, id: String) -> R<()> {
+    Ok(core.remove_gif_favorite(&id)?)
+}
+
+/// A favourite GIF as a data URL, to show or send.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_favorite_data(core: CoreState<'_>, id: String) -> R<String> {
+    let bytes = core.gif_favorite_data(&id)?.ok_or_else(|| CommandError { message: "That GIF isn't a favourite any more.".into() })?;
+    let mime = if bytes.starts_with(b"RIFF") { "image/webp" } else { "image/gif" };
+    Ok(format!("data:{mime};base64,{}", selfchat_proto::dm::encode_bytes(&bytes)))
 }
 
 /// GIFs matching `query`, or trending ones when it's empty.

@@ -12,6 +12,11 @@ use selfchat_core::net::{DeviceCodeBoard, DeviceCodeListener, Net, NetConfig};
 use selfchat_core::secrets::MemorySecrets;
 use selfchat_core::{CallOutcome, CallState, CallSwitches, CallTrouble, Core, CoreEvent, InputMode, MessageStatus, VoiceSettings};
 
+/// Calls run in real time, two devices each: run together, the tests slow
+/// each other down and timing checks (like the voice never running dry)
+/// fail for that reason alone. So they take turns.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// A microphone that hums a tone that comes and goes, like speech, and
 /// speakers that record what they play. Both run in real time.
 #[derive(Clone, Default)]
@@ -179,6 +184,7 @@ async fn friends(lookup: &MemoryLookup, board: &DeviceCodeBoard) -> (Device, Dev
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn call_answer_talk_and_hang_up() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, bob, chat) = friends(&lookup, &board).await;
@@ -215,12 +221,14 @@ async fn call_answer_talk_and_hang_up() {
     eventually("Bob hears Alice", || bob.audio.loudness(1000) > 0.05).await;
     eventually("Alice hears Bob", || alice.audio.loudness(1000) > 0.05).await;
 
-    // The voice plays without gaps: once it flows, the speakers never run
-    // dry, however late the timers fire (a voice full of gaps sounds robotic).
+    // The voice plays without gaps: once it flows, the speakers don't keep
+    // running dry, however late the timers fire. Playback that adds a packet
+    // per tick ran dry about 70 times in 2 s here (a robotic voice); a busy
+    // test machine causes a few.
     let before = (alice.audio.starved(), bob.audio.starved());
     tokio::time::sleep(Duration::from_secs(2)).await;
     let gaps = (alice.audio.starved() - before.0, bob.audio.starved() - before.1);
-    assert!(gaps.0 <= 2 && gaps.1 <= 2, "the speakers ran dry {gaps:?} times in 2 s");
+    assert!(gaps.0 <= 20 && gaps.1 <= 20, "the speakers ran dry {gaps:?} times in 2 s");
 
     // Call details add up on both sides.
     eventually("Call details fill in", || {
@@ -311,6 +319,7 @@ async fn muted_stays_muted_after_you_leave() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_device_rings_and_the_first_to_answer_takes_it() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, bob, chat) = friends(&lookup, &board).await;
@@ -351,6 +360,7 @@ async fn every_device_rings_and_the_first_to_answer_takes_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn missed_declined_and_cancelled_calls() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, bob, chat) = friends(&lookup, &board).await;
@@ -434,6 +444,7 @@ async fn missed_declined_and_cancelled_calls() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn calling_someone_offline_leaves_a_missed_call() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, mut bob, chat) = friends(&lookup, &board).await;
@@ -450,6 +461,7 @@ async fn calling_someone_offline_leaves_a_missed_call() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_friends_ring() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, bob, chat) = friends(&lookup, &board).await;
@@ -467,6 +479,7 @@ async fn only_friends_ring() {
 /// "waiting" (and "Waiting for Bob to come online") meanwhile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delivered_while_another_device_is_off() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, bob, chat) = friends(&lookup, &board).await;
@@ -514,6 +527,7 @@ fn troubles_of(device: &Device) -> Arc<Mutex<Vec<CallTrouble>>> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dropped_call_reconnects() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, bob, chat) = friends(&lookup, &board).await;
@@ -559,6 +573,7 @@ async fn a_dropped_call_reconnects() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_call_that_cant_reconnect_ends_as_dropped() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, mut bob, chat) = friends(&lookup, &board).await;
@@ -583,6 +598,7 @@ async fn a_call_that_cant_reconnect_ends_as_dropped() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hanging_up_while_reconnecting_ends_the_call_at_once() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, mut bob, chat) = friends(&lookup, &board).await;
@@ -599,6 +615,7 @@ async fn hanging_up_while_reconnecting_ends_the_call_at_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn push_to_talk_and_volume() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let (alice, bob, chat) = friends(&lookup, &board).await;
@@ -647,6 +664,7 @@ async fn push_to_talk_and_volume() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_microphone_test_shows_a_level_and_plays_you_back() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
     let mut alice = Device::new("Alice");

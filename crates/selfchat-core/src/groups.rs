@@ -2,7 +2,8 @@
 //!
 //! The person who starts a group owns it and may do everything: add and
 //! remove people, rename it, and give others permission to do those
-//! things. Everyone else may only talk unless the owner allowed more.
+//! things, and delete the group for everyone. Everyone else may only talk
+//! (and leave) unless the owner allowed more.
 //!
 //! There's no server to enforce this, so every member's app checks every
 //! change it receives (renames and member lists in chat updates, and the
@@ -16,19 +17,31 @@ use crate::{ChatSummary, Core, CoreEvent, Error, GroupGrant, GroupRights, Result
 
 impl From<Grant> for GroupGrant {
     fn from(g: Grant) -> Self {
-        Self { identity: g.identity, add_people: g.add_people, remove_people: g.remove_people, edit_group: g.edit_group }
+        Self {
+            identity: g.identity,
+            add_people: g.add_people,
+            remove_people: g.remove_people,
+            edit_group: g.edit_group,
+            delete_group: g.delete_group,
+        }
     }
 }
 
 impl From<GroupGrant> for Grant {
     fn from(g: GroupGrant) -> Self {
-        Self { identity: g.identity, add_people: g.add_people, remove_people: g.remove_people, edit_group: g.edit_group }
+        Self {
+            identity: g.identity,
+            add_people: g.add_people,
+            remove_people: g.remove_people,
+            edit_group: g.edit_group,
+            delete_group: g.delete_group,
+        }
     }
 }
 
 /// What `identity` may do in a chat.
 pub(crate) fn rights(s: &Session, chat_id: &str, identity: &str) -> Result<GroupRights> {
-    let all = GroupRights { add_people: true, remove_people: true, edit_group: true, manage: true };
+    let all = GroupRights { add_people: true, remove_people: true, edit_group: true, delete_group: true, manage: true };
     let is_group = s.store.chats()?.iter().any(|c| c.id == chat_id && c.kind == "group");
     if !is_group {
         return Ok(all);
@@ -39,7 +52,13 @@ pub(crate) fn rights(s: &Session, chat_id: &str, identity: &str) -> Result<Group
         Some(owner) if owner == identity => Ok(all),
         Some(_) => {
             let g = s.store.chat_grants(chat_id)?.into_iter().find(|g| g.identity == identity).unwrap_or_default();
-            Ok(GroupRights { add_people: g.add_people, remove_people: g.remove_people, edit_group: g.edit_group, manage: false })
+            Ok(GroupRights {
+                add_people: g.add_people,
+                remove_people: g.remove_people,
+                edit_group: g.edit_group,
+                delete_group: g.delete_group,
+                manage: false,
+            })
         }
     }
 }
@@ -81,7 +100,7 @@ impl Core {
             }
             let mut grants = s.store.chat_grants(chat_id)?;
             grants.retain(|g| g.identity != grant.identity);
-            if grant.add_people || grant.remove_people || grant.edit_group {
+            if grant.add_people || grant.remove_people || grant.edit_group || grant.delete_group {
                 grants.push(grant.into());
             }
             s.store.set_chat_grants(chat_id, &grants)?;
@@ -92,6 +111,122 @@ impl Core {
         self.emit(CoreEvent::Chats);
         self.wake();
         Ok(summary)
+    }
+
+    /// Deletes a group for everyone in it: the owner, or someone they
+    /// allowed to. Every member's devices remove it and everything in it,
+    /// and so do yours. Members on older apps keep it until they update.
+    pub fn delete_group(&self, chat_id: &str) -> Result<()> {
+        let files = self.with(|s| {
+            Self::require_group(s, chat_id)?;
+            self.require(s, chat_id, |r| r.delete_group, "Only the group's owner, or people they allow, can delete it.")?;
+            self.send_app(s, chat_id, &AppMessage::GroupDeleted { at: crate::now_ms() }, None)?;
+            self.drop_group(s, chat_id)
+        })?;
+        self.remove_blobs(&files);
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(())
+    }
+
+    /// Leaves a group, on all your devices: it's removed from them, and the
+    /// others see you've gone. The owner can't leave; they delete it instead.
+    pub fn leave_group(&self, chat_id: &str) -> Result<()> {
+        let files = self.with(|s| {
+            Self::require_group(s, chat_id)?;
+            if s.store.chat_creator(chat_id)?.as_deref() == Some(s.me().as_str()) {
+                return Err(Error::Protocol("You own this group, so you can't leave it. You can delete it instead.".into()));
+            }
+            self.send_app(s, chat_id, &AppMessage::Left { at: crate::now_ms() }, None)?;
+            self.drop_group(s, chat_id)
+        })?;
+        self.remove_blobs(&files);
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(())
+    }
+
+    /// Removes a group you're no longer in (you were removed, or it ended)
+    /// from this device's list, with everything in it.
+    pub fn forget_group(&self, chat_id: &str) -> Result<()> {
+        let files = self.with(|s| {
+            Self::require_group(s, chat_id)?;
+            if s.store.chat_left_at(chat_id)?.is_none() {
+                return Err(Error::Protocol("You're still in this group. Leave it first.".into()));
+            }
+            self.drop_group(s, chat_id)
+        })?;
+        self.remove_blobs(&files);
+        self.emit(CoreEvent::Chats);
+        Ok(())
+    }
+
+    fn require_group(s: &Session, chat_id: &str) -> Result<()> {
+        match s.store.chats()?.into_iter().find(|c| c.id == chat_id) {
+            Some(c) if c.kind == "group" => Ok(()),
+            _ => Err(Error::UnknownChat),
+        }
+    }
+
+    /// Takes a group off this device: its messages and files, its
+    /// encryption, and its place in the list. Like a declined invite, it
+    /// then stays away, and nothing more from it is read. Returns the files
+    /// to remove.
+    pub(crate) fn drop_group(&self, s: &Session, chat_id: &str) -> Result<Vec<String>> {
+        let now = crate::now_ms();
+        s.store.set_chat_invite(chat_id, None)?;
+        s.store.set_invite_declined(chat_id, Some(now))?;
+        s.store.set_chat_left(chat_id, Some(now))?;
+        for group_id in s.store.deactivate_groups(chat_id)? {
+            if let Ok(gid) = crate::messaging::gid_bytes(&group_id) {
+                // A group this device never joined has nothing to discard.
+                let _ = s.mls.discard(&gid);
+            }
+        }
+        s.save_mls()?;
+        s.store.clear_chat(chat_id, i64::MAX)
+    }
+
+    /// A group message saying the group was deleted or that someone left.
+    pub(crate) fn handle_group_end(&self, s: &Session, chat_id: &str, sender: &str, msg: &AppMessage) -> Result<Vec<String>> {
+        if Self::require_group(s, chat_id).is_err() {
+            return Ok(Vec::new());
+        }
+        match msg {
+            AppMessage::GroupDeleted { .. } => {
+                if !rights(s, chat_id, sender)?.delete_group {
+                    return Ok(Vec::new());
+                }
+                self.drop_group(s, chat_id)
+            }
+            AppMessage::Left { .. } if sender == s.me() => {
+                // You left from another of your devices.
+                self.drop_group(s, chat_id)
+            }
+            AppMessage::Left { .. } => {
+                if s.store.chat_creator(chat_id)?.as_deref() == Some(sender) {
+                    return Ok(Vec::new());
+                }
+                s.store.remove_chat_member(chat_id, sender)?;
+                let mut grants = s.store.chat_grants(chat_id)?;
+                grants.retain(|g| g.identity != sender);
+                s.store.set_chat_grants(chat_id, &grants)?;
+                s.store.remove_pending(chat_id, sender)?;
+                // Someone allowed to remove people takes their devices out of
+                // the group's encryption too, so nothing new reaches them.
+                if rights(s, chat_id, &s.me())?.remove_people {
+                    if let Some(g) = s.store.active_group(chat_id)? {
+                        let everyone = self.other_devices(s, &g.group_id)?;
+                        if let Some(commit) = s.mls.remove_identity(&crate::messaging::gid_bytes(&g.group_id)?, sender)? {
+                            s.save_mls()?;
+                            self.enqueue_mls(s, &g.group_id, &commit, &everyone, None)?;
+                        }
+                    }
+                }
+                Ok(Vec::new())
+            }
+            _ => Ok(Vec::new()),
+        }
     }
 
     pub(crate) fn require(&self, s: &Session, chat_id: &str, what: fn(&GroupRights) -> bool, message: &str) -> Result<()> {

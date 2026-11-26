@@ -33,14 +33,9 @@ the two differ, this file wins for agents.
   find one, including issues a merged pull request didn't close on its
   own. If anything is still missing, don't close it: tick what's done and
   comment with what's left.
-- **Link issues, don't block them.** Never mark an issue "blocked by"
-  another (GitHub's issue dependencies): it makes the issue look like
-  nothing can start, so it never gets picked up. When an app issue needs
-  server work (or the other way round), add a checklist line to it that
-  links the other issue, under `## Needs from the server` (or `## Needs
-  from the app`): `- [ ] selfchat/server#12`. Then comment on the other
-  issue with a link back ("The app side of this is selfchat/client#19").
-  The issue closes once its own work and every linked issue are done.
+- **Blocked by, when it is.** When an issue can't start until another is
+  done (an app issue that needs server work, or the other way round), mark
+  it "blocked by" that issue with GitHub's issue dependencies.
 - **Don't merge pull requests.** A person merges them by hand (in selfchat/client,
   merging also publishes a release). Push your commits, make sure CI passes,
   fix failures on the branch, and say the pull request is ready.
@@ -279,6 +274,26 @@ plain words first, technical details folded into an in-depth
 `<UnderTheHood>` box checked against the code, the app's exact labels, and
 anything not yet released clearly marked as coming. When a planned
 feature (calls, communities) ships, remove its "coming" marks in the docs.
+
+## Database changes (selfchat/client)
+
+Every change to the app's database (a table, column, index or trigger)
+must reach every existing database when people update. Very important:
+a column missing on someone's computer breaks the app for them ("no such
+column").
+
+- Add a new step at the end of `MIGRATIONS` in
+  `crates/selfchat-core/src/store.rs` (`MIGRATION_N`, then bump
+  `SCHEMA_VERSION`). Never edit, reorder or reuse a step that's been
+  released or merged: databases that already took it won't take it again.
+- Steps only add (`CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`). A new
+  column needs a default or must allow NULL, so existing rows still read.
+- Two branches adding a step with the same number: whichever merges
+  second renumbers its step to the next free one.
+- Don't remove the checks: `every_old_version_upgrades_to_the_whole_schema`
+  upgrades a database from every past version and compares it with a new
+  one, and `repair()` adds anything a database is missing on every start.
+- Run `cargo test -p selfchat-core --lib store::tests` after any change.
 
 ## Checks before you push
 

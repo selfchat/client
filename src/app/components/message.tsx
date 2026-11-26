@@ -11,6 +11,7 @@ import { useProfileTrigger } from "./profile-card";
 import { EmojiButton } from "./emoji-button";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
+import { linkOnly } from "../lib/link-only";
 import { usePeopleActions } from "./people";
 import type { Contact } from "../core/api";
 import { MINE_CLASS, NAME_CLASS, isHex, pickVars, tintVars } from "../lib/readable-colors";
@@ -272,7 +273,9 @@ export function ChatMessage({
         ) : editing ? (
           <EditBox m={m} people={people} onDone={() => onEdit(false)} />
         ) : (
-          m.body && (
+          // A message that's only a link shows its preview instead.
+          m.body &&
+          !(m.embed && !quiet && linkOnly(m.body, m.embed.url)) && (
             <p
               data-selectable
               className={cn(

@@ -328,6 +328,106 @@ async removeFromGroup(chatId: string, identity: string) : Promise<Result<ChatSum
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Which services you have your own GIF key for on this device.
+ */
+async gifKeyServices() : Promise<Result<GifKeyService[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_key_services") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Checks a GIF key with the service, keeps it in this device's key store,
+ * and gives it to the built-in mailbox.
+ */
+async setGifKey(service: GifKeyService, key: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_gif_key", { service, key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Forgets one service's GIF key on this device.
+ */
+async removeGifKey(service: GifKeyService) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_gif_key", { service }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Your favourite GIFs, newest first.
+ */
+async gifFavorites() : Promise<Result<GifInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_favorites") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stars a GIF from the picker: `data` is the whole GIF as a data URL, as
+ * `gif_data` gave it.
+ */
+async addGifFavorite(gif: GifInfo, data: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_gif_favorite", { gif, data }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removeGifFavorite(id: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_gif_favorite", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A favourite GIF as a data URL, to show or send.
+ */
+async gifFavoriteData(id: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_favorite_data", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteGroup(chatId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_group", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async leaveGroup(chatId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("leave_group", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async forgetGroup(chatId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("forget_group", { chatId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async renameGroup(chatId: string, title: string) : Promise<Result<ChatSummary, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("rename_group", { chatId, title }) };
@@ -2175,7 +2275,16 @@ export type CheckItem = { id: string; label: string; state: CheckState; detail: 
 /**
  * Button text for a one-click fix, if there is one.
  */
-fix: string | null }
+fix: string | null; 
+/**
+ * The settings page the fix opens, such as `"node"` (Mailbox).
+ */
+fixPage?: string | null; 
+/**
+ * Which part of the check it's in: `"device"`, `"friends"` or
+ * `"mailboxes"`.
+ */
+group?: string }
 export type CheckState = "ok" | "warning" | "problem" | 
 /**
  * Not built yet in this version of the app.
@@ -2462,6 +2571,10 @@ export type GifInfo = { id: string;
  */
 title: string; width: number; height: number }
 /**
+ * Which GIF service your own GIF key is for.
+ */
+export type GifKeyService = "klipy" | "giphy"
+/**
  * A page of GIFs from GIF search; ask for page `next` for more.
  */
 export type GifPage = { gifs: GifInfo[]; next: number | null }
@@ -2523,11 +2636,19 @@ export type GroupGrant = { identity: string; addPeople: boolean; removePeople: b
 /**
  * Change the group's name.
  */
-editGroup: boolean }
+editGroup: boolean; 
+/**
+ * Delete the group for everyone.
+ */
+deleteGroup?: boolean }
 /**
  * What you may do in a chat.
  */
 export type GroupRights = { addPeople: boolean; removePeople: boolean; editGroup: boolean; 
+/**
+ * Delete the group for everyone.
+ */
+deleteGroup?: boolean; 
 /**
  * Change what others may do (the owner).
  */
@@ -2639,7 +2760,13 @@ video: string | null;
  * The link is a video file itself (an .mp4 or the like): the app
  * downloads it with [`download_video`] and sends it as a file.
  */
-isVideoFile?: boolean }
+isVideoFile?: boolean; 
+/**
+ * The link is a GIF itself. A preview picture would lose its
+ * animation, so the app downloads it with [`download_video`] and sends
+ * it as a file, like a GIF you pick yourself.
+ */
+isGif?: boolean }
 /**
  * One of your mailbox servers.
  */
@@ -2908,7 +3035,30 @@ tailscale?: boolean;
  * a VPN, another place), for the app lock. Empty until known. Not the
  * addresses themselves.
  */
-networkId?: string }
+networkId?: string; 
+/**
+ * UDP gets out of this network, so direct connections can work. `None`
+ * until the first network report.
+ */
+udp?: boolean | null; 
+/**
+ * The router gives each server a different outside address (a
+ * "symmetric" or carrier-grade NAT), so direct connections often fail
+ * and calls go through a relay. `None` until known.
+ */
+strictNat?: boolean | null; 
+/**
+ * Round trip to the home relay, in milliseconds.
+ */
+relayMs?: number | null; 
+/**
+ * The home relay is one your mailbox server runs.
+ */
+ownRelay?: boolean; 
+/**
+ * A captive portal (a hotel or café sign-in page) is in the way.
+ */
+captivePortal?: boolean }
 export type NewAccount = { profile: Profile; words: string[] }
 /**
  * How strongly background noise is taken out of your microphone.
@@ -3025,7 +3175,13 @@ onlineTo: OnlineTo;
  * Show when you're typing. Off, you don't see when others are typing
  * either.
  */
-showTyping: boolean }
+showTyping: boolean; 
+/**
+ * Show IP addresses as dots on screen (Call details, the connection
+ * check), so a screenshot or screen share doesn't give them away. On
+ * by default, and for settings from before it existed.
+ */
+hideAddresses: boolean }
 /**
  * What selfchat does to your microphone's sound before sending it. With
  * everything off, the sound goes as the microphone gives it.
