@@ -161,7 +161,9 @@ export function GifButton({
               {...(pos.up ? popUp : popDown)}
               style={{
                 left: pos.left,
-                top: pos.top,
+                // The setup step is shorter than the room kept for it: above
+                // the button, it sits on the button, not at the room's top.
+                ...(!ready && pos.up ? { bottom: pos.bottom } : { top: pos.top }),
                 width: PICKER_W,
                 height: ready ? PICKER_H : undefined,
                 transformOrigin: pos.up ? "bottom right" : "top right",
@@ -244,6 +246,23 @@ function GifSetup({ onClose, directAvailable }: { onClose: () => void; directAva
           </button>
         </Fragment>
       ))}
+      {!directAvailable && (
+        // No mailbox server needed: a free key on this device works too.
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            void navigate({ to: "/settings", hash: "media" });
+          }}
+          className="rounded-xl border border-line px-3.5 py-2.5 text-left hover:border-line-strong hover:bg-hover"
+        >
+          <span className="block text-[13.5px] font-medium">Your own GIF key</span>
+          <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">
+            Add a free KLIPY or GIPHY key on this device. GIFs are searched through its built-in mailbox, or straight from here.
+          </span>
+          <span className="mt-1 block text-[12.5px] font-medium text-volt-text">Add a key</span>
+        </button>
+      )}
     </div>
   );
 }
