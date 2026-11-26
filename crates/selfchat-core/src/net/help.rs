@@ -201,11 +201,25 @@ fn rebuild(group: &[Share]) -> Option<RecoveryWords> {
     }
 }
 
+/// At most this many connections at once: a code or help request is for
+/// one or two devices, so more is someone trying their luck.
+const MAX_CONNECTIONS: usize = 16;
+/// Requests on one connection.
+const MAX_REQUESTS: usize = 16;
+/// How long a request may take to arrive.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
 async fn accept_loop(endpoint: Endpoint, key: Arc<HelpKey>, collected: Arc<Mutex<Collected>>) {
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     while let Some(incoming) = endpoint.accept().await {
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            incoming.refuse();
+            continue;
+        };
         let key = key.clone();
         let collected = collected.clone();
         tokio::spawn(async move {
+            let _slot = slot;
             if let Ok(conn) = incoming.await {
                 serve(conn, key, collected).await;
             }
@@ -215,8 +229,14 @@ async fn accept_loop(endpoint: Endpoint, key: Arc<HelpKey>, collected: Arc<Mutex
 
 async fn serve(conn: Connection, key: Arc<HelpKey>, collected: Arc<Mutex<Collected>>) {
     let remote = device_of(&conn.remote_id());
-    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
-        let answer = match read_frame(&mut recv).await.and_then(|b| Ok(dm::decode_frame_body::<HelpAnswer>(&b)?)) {
+    let mut served = 0;
+    while let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(READ_TIMEOUT, conn.accept_bi()).await {
+        served += 1;
+        if served > MAX_REQUESTS {
+            break;
+        }
+        let body = tokio::time::timeout(READ_TIMEOUT, read_frame(&mut recv)).await.unwrap_or_else(|_| Err(crate::Error::Network("The request took too long.".into())));
+        let answer = match body.and_then(|b| Ok(dm::decode_frame_body::<HelpAnswer>(&b)?)) {
             Ok(a) => take(&a, &remote, &key, &collected),
             Err(e) => Err(e),
         };
