@@ -1042,6 +1042,7 @@ impl Core {
             read_up_to: chat.read_up_to,
             ready,
             left: s.store.chat_left_at(&chat.id)?.is_some(),
+            deleted_by: if kind == ChatKind::Group { s.store.chat_deleted_by(&chat.id)? } else { None },
             owner: if kind == ChatKind::Group { s.store.chat_creator(&chat.id)? } else { None },
             grants: s.store.chat_grants(&chat.id)?.into_iter().map(Into::into).collect(),
             rights: groups::rights(s, &chat.id, &me)?,

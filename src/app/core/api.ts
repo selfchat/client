@@ -368,6 +368,8 @@ export interface CoreApi {
   createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
   addToGroup(chatId: string, identity: string): Promise<ChatSummary>;
   removeFromGroup(chatId: string, identity: string): Promise<ChatSummary>;
+  /** Hands a group to another member, who becomes its owner. Only the owner can. */
+  transferGroup(chatId: string, identity: string): Promise<ChatSummary>;
   /** Deletes a group for everyone in it (the owner, or someone they allow). */
   deleteGroup(chatId: string): Promise<void>;
   /** Leaves a group on all your devices. */

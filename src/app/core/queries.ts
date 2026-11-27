@@ -527,6 +527,15 @@ export function useSetGroupGrant() {
   });
 }
 
+/** Hands a group to another member, who becomes its owner. */
+export function useTransferGroup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ chatId, identity }: { chatId: string; identity: string }) => api.transferGroup(chatId, identity),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.chats }),
+  });
+}
+
 /** The call on this device right now, if any. Kept fresh by `call` events. */
 export function useCall() {
   return useQuery({ queryKey: ["call"], queryFn: () => api.currentCall() });

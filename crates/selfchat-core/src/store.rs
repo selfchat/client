@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 36;
+const SCHEMA_VERSION: i64 = 37;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -418,8 +418,13 @@ const MIGRATION_36: &str = r#"
 ALTER TABLE retired_keys ADD COLUMN other_change_at INTEGER;
 "#;
 
+/// Who deleted a group you were in, so it says so instead of vanishing.
+const MIGRATION_37: &str = r#"
+ALTER TABLE chats ADD COLUMN deleted_by TEXT;
+"#;
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37];
 
 /// Whether a step failed because what it adds is already there.
 fn already_applied(e: &rusqlite::Error) -> bool {
@@ -2347,6 +2352,26 @@ impl Store {
         self.conn
             .execute("UPDATE chats SET grants = ?2 WHERE id = ?1", params![chat_id, json_list(grants)?])?;
         Ok(())
+    }
+
+    /// Hands a group to a new owner, replacing the old one.
+    pub fn set_chat_owner(&self, chat_id: &str, owner: &str) -> Result<()> {
+        self.conn.execute("UPDATE chats SET creator = ?2 WHERE id = ?1", params![chat_id, owner])?;
+        Ok(())
+    }
+
+    pub fn set_chat_deleted_by(&self, chat_id: &str, identity: Option<&str>) -> Result<()> {
+        self.conn
+            .execute("UPDATE chats SET deleted_by = ?2 WHERE id = ?1", params![chat_id, identity])?;
+        Ok(())
+    }
+
+    pub fn chat_deleted_by(&self, chat_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT deleted_by FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .flatten())
     }
 
     pub fn chat_creator(&self, chat_id: &str) -> Result<Option<String>> {
