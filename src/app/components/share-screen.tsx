@@ -9,11 +9,13 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, Check, ChevronRight, ChevronUp, Monitor, MonitorUp, MonitorX, Settings, Video } from "lucide-react";
+import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Monitor, MonitorUp, MonitorX, Settings, Shield, Video } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
 import { Button, Dialog, Select, Spinner, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
 import { chooseScreen, startScreenShare, stopScreenShare, useMyVideo, useScreenShare, type ShareOptions } from "../core/video";
 import { cameraPlatform } from "../lib/camera";
+import { useVideoSettings } from "../core/voice";
 import { api, type CallInfo, type CaptureSource } from "../core/api";
 
 const RESOLUTIONS = [
@@ -148,6 +150,12 @@ export function ScreenPicker() {
   const [tab, setTab] = useState<CaptureSource["kind"]>("window");
   const [settings, setSettings] = useState(false);
   const { options, set } = useShareOptions();
+  const { settings: video } = useVideoSettings();
+  const navigate = useNavigate();
+  const goToSettings = (page: string) => {
+    close();
+    void navigate({ to: "/settings", hash: page });
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -282,6 +290,21 @@ export function ScreenPicker() {
           <p className="truncate text-[13.5px] font-medium">{options.motion ? "Motion and video" : "Text and detail"}</p>
           <p className="truncate text-[12px] text-muted">{optionsLine(options)}</p>
         </div>
+        {/* Quick ways to the settings that matter here. */}
+        <Button variant="ghost" size="sm" className="text-muted" onClick={() => goToSettings("privacy")}>
+          <Shield className="size-4" />
+          Privacy
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted"
+          data-tooltip="Settings › Voice and video › Video encoding"
+          onClick={() => goToSettings("voice")}
+        >
+          <Cpu className="size-4" />
+          {video ? `Hardware acceleration: ${video.hardwareAcceleration ? "on" : "off"}` : "Hardware acceleration"}
+        </Button>
         <Button
           variant="secondary"
           size="icon"
