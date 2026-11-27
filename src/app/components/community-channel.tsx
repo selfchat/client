@@ -177,6 +177,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
       readUpTo: 0,
       ready: true,
       left: false,
+      deletedBy: null,
       owner: null,
       grants: [],
       rights: { addPeople: false, removePeople: false, editGroup: false, deleteGroup: false, manage: false },

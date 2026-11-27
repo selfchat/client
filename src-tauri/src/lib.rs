@@ -148,6 +148,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             download_attachment,
             remove_friend,
             set_group_grant,
+            transfer_group,
             stage_files,
             pick_save_path,
             pick_open_paths,

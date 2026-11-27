@@ -42,9 +42,16 @@ export function ChatAvatar({ chat, size = "md" }: { chat: ChatSummary; size?: "s
   );
 }
 
+/** Why a group you were in has ended: who deleted it, or that you were removed. */
+export function endedText(chat: ChatSummary) {
+  if (!chat.deletedBy) return "You were removed from this group.";
+  const name = chat.members.find((m) => m.identityId === chat.deletedBy)?.name ?? "Someone";
+  return `${name} deleted this group.`;
+}
+
 function subtitleFor(chat: ChatSummary) {
   const last = chat.lastMessage;
-  if (chat.left) return "You were removed";
+  if (chat.left) return chat.deletedBy ? endedText(chat).slice(0, -1) : "You were removed";
   if (last?.deleted) return "A message was deleted";
   if (last) {
     const who = last.mine

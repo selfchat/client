@@ -132,6 +132,10 @@ interface Db {
     /** A group invite from someone who isn't your friend. */
     invitedBy?: string;
     inviteDeclined?: boolean;
+    /** Groups: who owns it, when it isn't you. */
+    owner?: string;
+    /** Groups: who deleted it, if someone else did. */
+    deletedBy?: string;
   }[];
   messages: Message[];
   /** Friend requests you declined. */
@@ -289,6 +293,8 @@ function summary(chatId: string): ChatSummary {
     msgs.some((m) => !m.mine) &&
     !msgs.some((m) => m.mine);
   const quiet = request || !!chat.invitedBy;
+  const owner = chat.group ? (chat.owner ?? me()) : null;
+  const mine = !chat.group || owner === me();
   return {
     id: chat.id,
     kind: chat.group ? "group" : "direct",
@@ -298,10 +304,11 @@ function summary(chatId: string): ChatSummary {
     unread: quiet ? 0 : msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
     readUpTo: chat.readUpTo,
     ready: true,
-    left: false,
-    owner: null,
+    left: !!chat.deletedBy,
+    deletedBy: chat.deletedBy ?? null,
+    owner,
     grants: [],
-    rights: { addPeople: true, removePeople: true, editGroup: true, deleteGroup: true, manage: true },
+    rights: { addPeople: mine, removePeople: mine, editGroup: mine, deleteGroup: mine, manage: mine },
     request,
     invitedBy: chat.invitedBy ?? null,
     closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
@@ -1216,6 +1223,14 @@ export const mockApi: CoreApi = {
     persist();
   },
   async setGroupGrant(chatId) {
+    return delay(summary(chatId));
+  },
+  async transferGroup(chatId, identity) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (!chat?.group || (chat.owner ?? me()) !== me()) throw new CoreError("Only the group's owner can hand it to someone else.");
+    if (!chat.members.includes(identity)) throw new CoreError("They aren't in this group.");
+    chat.owner = identity;
+    persist();
     return delay(summary(chatId));
   },
   async setAvatar(avatar) {
