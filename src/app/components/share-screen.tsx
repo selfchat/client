@@ -1,20 +1,20 @@
 /**
  * Share screen in a call, like the microphone and sound buttons: the button
- * shares at once (the system's own picker chooses a whole screen, an app's
- * window, or a tab where it offers them), and the arrow next to it opens
- * the options: resolution, frame rate, and whether it's for sharp text or
- * smooth motion. Options are kept on this device and apply straight away,
- * also while you're sharing.
+ * opens selfchat's own picker (a whole screen or one app's window, with
+ * thumbnails and the options), or the system's picker where selfchat can't
+ * list them yet. The arrow next to it opens the options: resolution, frame
+ * rate, and whether it's for sharp text or smooth motion. Options are kept
+ * on this device and apply straight away, also while you're sharing.
  */
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronRight, ChevronUp, MonitorUp, MonitorX } from "lucide-react";
+import { AppWindow, Check, ChevronRight, ChevronUp, Monitor, MonitorUp, MonitorX } from "lucide-react";
 import { create } from "zustand";
-import { Button, cn, collapse, popDown, popUp } from "@selfchat/ui";
+import { Button, Dialog, Select, Spinner, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
 import { chooseScreen, startScreenShare, stopScreenShare, useMyVideo, useScreenShare, type ShareOptions } from "../core/video";
 import { cameraPlatform } from "../lib/camera";
-import type { CallInfo } from "../core/api";
+import { api, type CallInfo, type CaptureSource } from "../core/api";
 
 const RESOLUTIONS = [
   { value: 0, label: "Native resolution" },
@@ -80,19 +80,212 @@ function refusedText(): string {
   return "Your screen couldn't be shared. Check your system's privacy settings, then try again.";
 }
 
-/** Shares your screen with your options: the system asks what to share. */
+/** Shares your screen with your options: selfchat's picker asks what to share, or the system's where it must. */
 export async function shareScreen() {
+  const sources = await api.captureSources().catch(() => null);
+  if (sources) {
+    usePicker.setState({ open: true });
+    return;
+  }
   const options = useShareOptions.getState().options;
   try {
     const stream = await chooseScreen(options);
     await startScreenShare(stream, options);
   } catch (e) {
-    const name = (e as { name?: string }).name;
-    const message = String((e as Error).message ?? "").toLowerCase();
-    // Closing the picker isn't an error.
-    if (name === "AbortError" || (name === "NotAllowedError" && (message.includes("cancel") || message.includes("dismiss")))) return;
-    useMyVideo.getState().set({ error: name === "NotAllowedError" || name === "SecurityError" ? refusedText() : (e as Error).message || refusedText() });
+    shareFailed(e);
   }
+}
+
+/** Shares the screen or window you chose in selfchat's picker. */
+async function shareSource(id: string) {
+  const options = useShareOptions.getState().options;
+  try {
+    const stream = await api.captureSource(id, options.maxHeight, options.maxFps);
+    const track = stream.getVideoTracks()[0];
+    if (track) track.contentHint = options.motion ? "motion" : "detail";
+    await startScreenShare(stream, options);
+  } catch (e) {
+    shareFailed(e);
+  }
+}
+
+/** Says why sharing failed; closing a picker isn't an error. */
+function shareFailed(e: unknown) {
+  const name = (e as { name?: string }).name;
+  const message = String((e as Error).message ?? "").toLowerCase();
+  // Closing the picker isn't an error.
+  if (name === "AbortError" || (name === "NotAllowedError" && (message.includes("cancel") || message.includes("dismiss")))) return;
+  useMyVideo.getState().set({ error: name === "NotAllowedError" || name === "SecurityError" ? refusedText() : (e as Error).message || refusedText() });
+}
+
+/** Whether selfchat's own picker is open. */
+const usePicker = create<{ open: boolean }>(() => ({ open: false }));
+
+/** How often the thumbnails catch up while the picker is open. */
+const REFRESH_MS = 2000;
+
+/**
+ * selfchat's own picker: your screens and app windows with live
+ * thumbnails, and how to share them. Mount once; `shareScreen` opens it.
+ */
+export function ScreenPicker() {
+  const open = usePicker((s) => s.open);
+  const close = () => usePicker.setState({ open: false });
+  const [sources, setSources] = useState<CaptureSource[] | null>(null);
+  const [tab, setTab] = useState<CaptureSource["kind"]>("screen");
+  const [chosen, setChosen] = useState<string | null>(null);
+  const { options, set } = useShareOptions();
+
+  useEffect(() => {
+    if (!open) return;
+    setSources(null);
+    setChosen(null);
+    setTab("screen");
+    let live = true;
+    const load = () =>
+      void api
+        .captureSources()
+        .then((s) => {
+          if (!live || !s) return;
+          setSources(s);
+          // The main screen is ready to share straight away.
+          setChosen((c) => c ?? s.find((x) => x.primary)?.id ?? s[0]?.id ?? null);
+        })
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, REFRESH_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [open]);
+
+  const list = (sources ?? []).filter((s) => s.kind === tab);
+  const count = (kind: CaptureSource["kind"]) => (sources ?? []).filter((s) => s.kind === kind).length;
+  const picked = sources?.find((s) => s.id === chosen) ?? null;
+  const share = (id: string) => {
+    close();
+    void shareSource(id);
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      title="Share your screen"
+      description="Choose a whole screen or one app's window. Others see only what you choose."
+      className="max-w-[760px]"
+    >
+      <div role="tablist" aria-label="What to share" className="flex w-fit gap-1 rounded-xl bg-surface p-1">
+        {(
+          [
+            ["screen", "Screens", Monitor],
+            ["window", "Applications", AppWindow],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={cn(
+              "relative isolate flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] whitespace-nowrap transition-colors",
+              tab === id ? "font-medium text-fg" : "text-muted hover:text-fg",
+            )}
+          >
+            {tab === id && <motion.span layoutId="share-picker-tab" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg bg-surface-2 shadow-sm" />}
+            <Icon className="size-4" />
+            {label}
+            {sources && <span className="text-[11px] text-faint">{count(id)}</span>}
+          </button>
+        ))}
+      </div>
+
+      <div
+        role="radiogroup"
+        aria-label={tab === "screen" ? "Screens" : "Applications"}
+        className="-mx-1 mt-4 grid max-h-[46vh] grid-cols-2 gap-2 overflow-y-auto p-1 sm:grid-cols-3"
+      >
+        {!sources ? (
+          <div className="col-span-full flex justify-center py-16">
+            <Spinner />
+          </div>
+        ) : list.length === 0 ? (
+          <p className="col-span-full py-16 text-center text-muted">{tab === "screen" ? "No screens were found." : "No app windows are open."}</p>
+        ) : (
+          list.map((s) => {
+            const on = s.id === chosen;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => setChosen(s.id)}
+                onDoubleClick={() => share(s.id)}
+                className={cn("flex min-w-0 flex-col gap-2 rounded-xl p-1.5 text-left transition-colors", on ? "bg-volt-soft" : "hover:bg-hover")}
+              >
+                <span className={cn("relative aspect-video overflow-hidden rounded-lg bg-black ring-1 ring-line", on && "ring-2 ring-volt")}>
+                  <img src={s.thumbnail} alt="" draggable={false} className="h-full w-full object-contain" />
+                  {s.primary && <span className="absolute top-1.5 left-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] text-white">Main screen</span>}
+                  <AnimatePresence>
+                    {on && (
+                      <motion.span
+                        key="on"
+                        initial={{ scale: 0.6, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.6, opacity: 0 }}
+                        transition={spring.snappy}
+                        className="absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded-full bg-volt text-on-volt"
+                      >
+                        <Check className="size-3.5" />
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </span>
+                <span className="flex min-w-0 items-center gap-2 px-1 pb-0.5">
+                  {s.kind === "screen" ? <Monitor className="size-4 shrink-0 text-muted" /> : <AppWindow className="size-4 shrink-0 text-muted" />}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium">{s.name}</span>
+                    <span className="block truncate text-[11.5px] text-muted">{s.kind === "screen" ? `${s.width}×${s.height}` : s.app}</span>
+                  </span>
+                </span>
+              </button>
+            );
+          })
+        )}
+      </div>
+
+      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[12px] text-muted">Resolution</span>
+          <Select label="Resolution" value={options.maxHeight} onChange={(v) => set({ maxHeight: v })} options={RESOLUTIONS} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[12px] text-muted">Frame rate</span>
+          <Select label="Frame rate" value={options.maxFps} onChange={(v) => set({ maxFps: v })} options={FRAME_RATES} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[12px] text-muted">Best for</span>
+          <Select label="Best for" value={options.motion ? 1 : 0} onChange={(v) => set({ motion: v === 1 })} options={KINDS} />
+        </div>
+      </div>
+      <p className="mt-2 text-[12px] text-faint">
+        {options.motion ? "Smooth for videos and games; lowers sharpness first on a slow connection." : "Keeps text sharp; lowers the frame rate first on a slow connection."}
+      </p>
+
+      <div className="mt-5 flex items-center justify-end gap-2">
+        <Button variant="ghost" onClick={close}>
+          Cancel
+        </Button>
+        <Button variant="primary" disabled={!picked} onClick={() => picked && share(picked.id)}>
+          <MonitorUp className="size-4" />
+          {picked ? `Share ${picked.name}` : "Share"}
+        </Button>
+      </div>
+    </Dialog>
+  );
 }
 
 /** Whether this window can share a screen at all. */

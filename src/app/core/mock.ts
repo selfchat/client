@@ -25,6 +25,7 @@ import { CoreError } from "./errors";
 import { CAN_DO_VIDEO, VideoSender } from "../lib/video-codec";
 import { withSender } from "../lib/video-frame";
 import { backupMocks, demoBackups } from "./mock-backups";
+import { mockCaptureSources, mockCaptureStream } from "./mock-capture";
 import { personId, sampleChannelMessages, voiceChannelLabel } from "./mock-communities";
 
 const KEY = "selfchat-preview-v1";
@@ -1628,6 +1629,8 @@ export const mockApi: CoreApi = {
   async setTalkKeyAnywhere() {},
   onTalkKey: () => () => {},
   voiceSettings: async () => structuredClone(mockVoice),
+  captureSources: async () => (CAN_DO_VIDEO ? mockCaptureSources() : null),
+  captureSource: async (id, maxHeight, maxFps) => mockCaptureStream(id, maxHeight, maxFps),
   videoSettings: async () => structuredClone(mockVideo),
   async setVideoSettings(settings) {
     mockVideo = structuredClone(settings);

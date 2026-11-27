@@ -42,7 +42,7 @@ import { useCallKeys, useShortcutLabel, useVoiceSettings } from "../core/voice";
 import { CallVolume, LevelMeter, SignalBars } from "./audio-controls";
 import { SelfView } from "./camera";
 import { setCamera, stopScreenShare, useCallVideo, useMyVideo, useScreenShare, useShowingTracks, videoHub } from "../core/video";
-import { CAN_SHARE_SCREEN, ShareControl } from "./share-screen";
+import { CAN_SHARE_SCREEN, ScreenPicker, ShareControl } from "./share-screen";
 import type { VideoTrackName } from "../lib/video-frame";
 import { CAN_DO_VIDEO, VideoHub } from "../lib/video-codec";
 import { CallDetailsDialog } from "./call-details-dialog";
@@ -533,6 +533,7 @@ function CallPanel({ call }: { call: CallInfo }) {
           </motion.div>
         )}
       </AnimatePresence>
+      {CAN_SHARE_SCREEN && <ScreenPicker />}
       <FocusView open={focused} title={stageTitle} onClose={() => setFocus(false)} strip={showStrip ? strip : null} controls={<CallControls call={call} big />}>
         <div ref={stageBox} className="relative h-full w-full">
           {focused && stageVideo(true)}

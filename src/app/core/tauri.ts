@@ -347,6 +347,11 @@ export const tauriApi: CoreApi = {
     };
   },
   voiceSettings: () => un(commands.voiceSettings()),
+  // Not yet listed natively: the system's own picker asks what to share.
+  captureSources: async () => null,
+  captureSource: async () => {
+    throw new Error("Sharing a chosen screen isn't available here yet.");
+  },
   videoSettings: () => un(commands.videoSettings()),
   setVideoSettings: async (settings) => {
     await un(commands.setVideoSettings(settings));
