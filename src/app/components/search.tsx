@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Paperclip, Search, X } from "lucide-react";
+import { Paperclip, Search, X } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Spinner, cn, collapse, Select } from "@selfchat/ui";
 import { api, type ChatSummary, type Message } from "../core/api";

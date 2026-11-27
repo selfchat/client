@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Copy, KeyRound, Loader2, Lock, MonitorSmartphone } from "lucide-react";
+import { ArrowLeft, Check, Copy, KeyRound, Loader2, Lock, MonitorSmartphone } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Button, slide } from "@selfchat/ui";
 import { api, errorMessage, type DeviceCodeStatus } from "../core/api";

@@ -5,7 +5,7 @@
  */
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { motion, Reorder } from "motion/react";
-import { Bell, BellOff, CheckCheck, LogIn, LogOut, Plus, Settings } from "lucide-react";
+import { Bell, BellOff, CheckCheck, LogIn, LogOut, Plus, Settings } from "@selfchat/ui/icons";
 import { Avatar, Pane, cn, spring } from "@selfchat/ui";
 import { firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
 import { errorMessage } from "../core/errors";

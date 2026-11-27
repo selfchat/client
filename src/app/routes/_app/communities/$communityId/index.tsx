@@ -1,5 +1,5 @@
 import { Navigate, createFileRoute, redirect } from "@tanstack/react-router";
-import { CloudOff, Hash } from "lucide-react";
+import { CloudOff, Hash } from "@selfchat/ui/icons";
 import { Pane } from "@selfchat/ui";
 import { firstTextChannel, useCommunities } from "../../../../core/communities";
 

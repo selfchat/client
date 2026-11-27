@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Monitor, MonitorUp, MonitorX, Settings, Video } from "lucide-react";
+import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Monitor, MonitorUp, MonitorX, Settings, Video } from "@selfchat/ui/icons";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
 import { Button, Dialog, Select, Spinner, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";

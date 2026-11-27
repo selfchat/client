@@ -7,7 +7,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, ChevronRight, Cloud, Database, HardDrive, Inbox, LogOut, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, Cloud, Database, HardDrive, Inbox, LogOut, Plus, Trash2 } from "@selfchat/ui/icons";
 import { Button, Dialog, Field, Input, Select, Spinner, StatusDot, collapse, slide } from "@selfchat/ui";
 import { api, errorMessage, type BackupSchedule, type BackupStorage, type S3Keys } from "../core/api";
 import { useMailboxes } from "../core/queries";

@@ -1,5 +1,5 @@
 import { Navigate, createFileRoute, redirect } from "@tanstack/react-router";
-import { LayoutGrid, LogIn, Plus } from "lucide-react";
+import { LayoutGrid, LogIn, Plus } from "@selfchat/ui/icons";
 import { Button, Pane, Spinner } from "@selfchat/ui";
 import { firstTextChannel, useCommunities } from "../../../core/communities";
 import { useUi } from "../../../core/ui-store";

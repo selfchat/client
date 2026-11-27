@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronRight, Copy, ShieldCheck } from "lucide-react";
+import { Check, ChevronRight, Copy, ShieldCheck } from "@selfchat/ui/icons";
 import { Button, Dialog, Shimmer, cn, collapse, fade } from "@selfchat/ui";
 import type { CallInfo, ConnectionStats, Contact } from "../core/api";
 import { useCallHistory, useLatestCallStats } from "../lib/call-history";

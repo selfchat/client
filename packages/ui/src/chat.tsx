@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal } from "lucide-react";
+import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal } from "./icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar } from "./avatar";
 import { collapse, popUp } from "./motion";

@@ -3,7 +3,7 @@
  * your own.
  */
 import { useRef, useState } from "react";
-import { ImagePlus, Trash2 } from "lucide-react";
+import { ImagePlus, Trash2 } from "@selfchat/ui/icons";
 import { Button, Dialog, cn } from "@selfchat/ui";
 import { errorMessage } from "../core/api";
 import { useSetBanner } from "../core/queries";

@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { fade, pop } from "./motion";
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { X } from "./icons";
 import { cn } from "./cn";
 import { useFocusTrap } from "./focus";
 

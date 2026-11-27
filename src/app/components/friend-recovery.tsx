@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Loader2, ShieldCheck, Users } from "lucide-react";
+import { Check, Copy, Loader2, ShieldCheck, Users } from "@selfchat/ui/icons";
 import { QRCodeSVG } from "qrcode.react";
 import { Avatar, Button, Checkbox, Dialog, Field, Select, Textarea, cn, slide, Shimmer } from "@selfchat/ui";
 import { api, errorMessage, type HelpCheck, type HelpStatus } from "../core/api";

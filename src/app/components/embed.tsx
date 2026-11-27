@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Play } from "lucide-react";
+import { Play } from "@selfchat/ui/icons";
 import type { EmbedInfo } from "../core/api";
 import { openLink } from "./link-check";
 import { openPhotos } from "./photo-viewer";

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Cloud, FileArchive, HardDrive, Server, Smartphone, TriangleAlert, Users } from "lucide-react";
+import { ArrowLeft, Cloud, FileArchive, HardDrive, Server, Smartphone, TriangleAlert, Users } from "@selfchat/ui/icons";
 import { Button, Field, Input, Textarea, cn, collapse } from "@selfchat/ui";
 import { api, errorMessage, randomAvatarColor, type MailboxRestore } from "../core/api";
 import { dateTime } from "../lib/format";

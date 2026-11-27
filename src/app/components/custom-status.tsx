@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Smile } from "lucide-react";
+import { Smile } from "@selfchat/ui/icons";
 import { Button, Dialog, Input, cn, Select } from "@selfchat/ui";
 import { api, errorMessage, type CustomStatus } from "../core/api";
 import { qk } from "../core/queries";

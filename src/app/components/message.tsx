@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
-import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "@selfchat/ui/icons";
 import { useResend } from "../core/queries";
 import { communityOfMessage } from "../core/community-queries";
 import { AnimatePresence, motion } from "motion/react";

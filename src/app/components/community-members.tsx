@@ -3,7 +3,7 @@
  * then Online and Offline. A role's colour shows on the names; click
  * someone for their profile card, or right-click for what you can do.
  */
-import { UserRound } from "lucide-react";
+import { UserRound } from "@selfchat/ui/icons";
 import { Avatar, Pane, PaneHeader, cn } from "@selfchat/ui";
 import { useChats, useContacts, useProfile } from "../core/queries";
 import { ME, memberContact, roleOf, type Community, type Member, type RoleColor } from "../core/communities";

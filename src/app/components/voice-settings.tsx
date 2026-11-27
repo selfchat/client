@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { X } from "lucide-react";
+import { X } from "@selfchat/ui/icons";
 import { Button, cn, collapse } from "@selfchat/ui";
 import { api, errorMessage, type MicTestLevels, type VoiceSettings } from "../core/api";
 import { useCall } from "../core/queries";

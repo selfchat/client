@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { EmojiPicker } from "frimousse";
-import { Smile } from "lucide-react";
+import { Smile } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown, popUp } from "@selfchat/ui";
 

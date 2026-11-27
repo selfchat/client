@@ -1,6 +1,6 @@
 import { Outlet, createFileRoute, redirect, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { KeyRound } from "lucide-react";
+import { KeyRound } from "@selfchat/ui/icons";
 import { Button } from "@selfchat/ui";
 import { stateQuery, useCoreEvents, useDevices, useProfile } from "../core/queries";
 import { useAutoUpdates } from "../core/updates";

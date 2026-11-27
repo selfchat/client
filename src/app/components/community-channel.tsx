@@ -6,7 +6,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { CornerUpLeft, Hash, LogIn, LogOut, MicOff, PanelLeft, Search, Users, Volume2, X } from "lucide-react";
+import { CornerUpLeft, Hash, LogIn, LogOut, MicOff, PanelLeft, Search, Users, Volume2, X } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type Message } from "../core/api";
 import { useMessages, useProfile, useSendMessage } from "../core/queries";

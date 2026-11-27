@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Radio } from "lucide-react";
+import { Radio } from "./icons";
 import { cn } from "./cn";
 
 export type DotState = "ok" | "warning" | "problem" | "idle";

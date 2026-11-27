@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Copy, Server } from "lucide-react";
+import { Check, Copy, Server } from "@selfchat/ui/icons";
 import { Button, Field, Input, Spinner, StatusDot, cn, collapse, fade, spring, Shimmer } from "@selfchat/ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorMessage } from "../core/api";

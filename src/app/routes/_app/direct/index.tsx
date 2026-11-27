@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMinus, UserPlus, Users } from "lucide-react";
+import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, GroupAvatar, LogoMark, Pane, PaneHeader, cn, collapse, popDown, spring } from "@selfchat/ui";
 import { BackToChats } from "../direct";

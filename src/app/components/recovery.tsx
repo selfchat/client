@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, Download, Lock, Printer, ShieldAlert } from "lucide-react";
+import { Ban, Download, Lock, Printer, ShieldAlert } from "@selfchat/ui/icons";
 import { Button, Checkbox, Dialog, Input, cn, slide } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useDevices } from "../core/queries";

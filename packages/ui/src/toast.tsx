@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, CircleAlert, X } from "lucide-react";
+import { Check, CircleAlert, X } from "./icons";
 import { popUp } from "./motion";
 import { Spinner } from "./bits";
 

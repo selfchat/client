@@ -5,7 +5,7 @@
  */
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { BookOpen } from "lucide-react";
+import { BookOpen } from "@selfchat/ui/icons";
 import { cn } from "@selfchat/ui";
 import { docsUrl } from "../lib/docs";
 

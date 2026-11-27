@@ -7,7 +7,7 @@
  * screen, where it's safe: it gives nothing away, it only removes.
  */
 import { useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "@selfchat/ui/icons";
 import { Button, Checkbox, Dialog } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useAppState, useDevices } from "../core/queries";

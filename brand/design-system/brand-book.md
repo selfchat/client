@@ -55,7 +55,7 @@ All three are free on Google Fonts. Load Geist and Geist Mono as variable fonts 
 
 ## Iconography
 
-24px grid, 1.75px stroke, round caps and joins, no fills: drop-in compatible with Lucide (shadcn's default set), so any missing icon comes from `lucide-react`. Our own glyphs are in **Assets › Icons**; the ones that differ from Lucide are:
+24px grid, 1.75px stroke, round caps and joins, no fills. The app draws every icon itself (`packages/ui/src/icons.tsx`, shown on `brand/icons/sheet.html`, each one also in `brand/icons/`); none come from a stock set. How to draw a new one is in the app's UI design guide (`.claude/skills/ui-design/SKILL.md` › Icons). Our most distinctive glyphs:
 
 - `room`: a text room is a speech bubble with one sharp corner (the logo's bubble). Rooms are never prefixed with `#`.
 - `voice`: a waveform, not a speaker.
