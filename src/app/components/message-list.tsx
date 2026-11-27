@@ -19,6 +19,7 @@ export function MessageList({
   onEdit,
   onReply,
   onForward,
+  onInfo,
   onJump,
   onPin,
   moderator,
@@ -34,6 +35,8 @@ export function MessageList({
   onEdit: (id: string, on: boolean) => void;
   onReply: (m: Message) => void;
   onForward: (m: Message) => void;
+  /** Opens Message info for one of your messages; missing where it isn't shown. */
+  onInfo?: (m: Message) => void;
   onJump: (id: string) => void;
   /** Missing when you may not pin here. */
   onPin?: (id: string, on: boolean) => void;
@@ -88,6 +91,7 @@ export function MessageList({
               onEdit={(on) => onEdit(m.id, on)}
               onReply={() => onReply(m)}
               onForward={() => onForward(m)}
+              onInfo={onInfo && m.mine ? () => onInfo(m) : undefined}
               onJump={onJump}
               onPin={onPin && ((on) => onPin(m.id, on))}
               // Yours fade in from the moment you send; the real message
