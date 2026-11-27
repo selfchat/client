@@ -2173,6 +2173,53 @@ function systemName() {
   return ua.includes("Windows") ? "Windows" : ua.includes("Mac") ? "your Mac" : "your computer";
 }
 
+/**
+ * Running in the background, on a phone: how messages reach it while the
+ * app is closed. A connection of its own by default, with no one else's
+ * servers; Google's push service only if you turn it on.
+ */
+function PhoneBackground() {
+  const [s, set] = useSetting();
+  if (!s) return null;
+  const android = /Android/.test(navigator.userAgent);
+  return (
+    <Section
+      id="background"
+      title="Running in the background"
+      description="Get messages and calls while selfchat is closed."
+    >
+      <div className={card}>
+        <Row
+          title="Stay connected in the background"
+          detail={
+            s.backgroundConnection
+              ? "selfchat keeps its own connection open, so messages arrive straight away. Your phone shows that it's connected."
+              : "Messages arrive when you open selfchat, or when a push service wakes it."
+          }
+        >
+          <Switch
+            label="Stay connected in the background"
+            checked={s.backgroundConnection}
+            onCheckedChange={(v) => set({ backgroundConnection: v })}
+          />
+        </Row>
+        {android && (
+          <Row
+            title="Wake through Google's push service"
+            detail="Uses less battery than staying connected. Google then sees that this phone gets a message, never who from or what. Off unless you turn it on."
+          >
+            <Switch label="Wake through Google's push service" checked={s.pushViaGoogle} onCheckedChange={(v) => set({ pushViaGoogle: v })} />
+          </Row>
+        )}
+      </div>
+      <p className="mt-3 text-[13px] text-muted">
+        Have a UnifiedPush app, like ntfy? selfchat uses it by itself: your mailbox servers wake the phone through it, with no
+        connection kept open.
+      </p>
+    </Section>
+  );
+}
+
 function BackgroundSection() {
   const [s, set] = useSetting();
   const qc = useQueryClient();
@@ -2181,6 +2228,7 @@ function BackgroundSection() {
   const nodes = useMailboxes().data ?? [];
   const mailboxOn = s?.builtinMailbox || nodes.length > 0;
   if (!s) return null;
+  if (isMobileDevice) return <PhoneBackground />;
   const system = systemName();
   const startsWithSystem = login.data ?? false;
   return (

@@ -71,6 +71,9 @@ export function Dialogs() {
   );
 }
 
+/** A touch screen: fields don't take focus by themselves (that opens the keyboard). */
+const TOUCH = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
+
 function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const add = useAddFriend();
   const navigate = useNavigate();
@@ -161,7 +164,8 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
               />
             ) : (
               <CodeInput
-                autoFocus
+                // Not on a phone: the keyboard would cover your own code.
+                autoFocus={!TOUCH}
                 label="Their code"
                 value={input}
                 onChange={changed}
@@ -192,21 +196,24 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
         <AnimatePresence initial={false}>
           {found && (
             <motion.div {...collapse} className="overflow-hidden">
-              <div className="flex items-center gap-3 rounded-xl border border-volt/40 bg-volt-soft px-3.5 py-3">
+              {/* The words keep 12rem; on a phone the buttons go under them. */}
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-volt/40 bg-volt-soft px-3.5 py-3">
                 <Avatar name={found.name || "?"} color="#8a8f98" />
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 flex-1 basis-48">
                   <span className="block truncate font-medium">{found.name || "Someone"}</span>
                   <span className="block text-[12.5px] text-muted">
                     Is this who you meant? Your safety code with them starts{" "}
                     <span className="font-mono text-fg">{found.safety}</span>: check it's the same on their screen.
                   </span>
                 </span>
-                <Button variant="ghost" size="sm" onClick={() => setFound(null)}>
-                  Not them
-                </Button>
-                <Button variant="primary" size="sm" disabled={add.isPending} onClick={() => void addLink(found.link, found.code)}>
-                  <UserPlus /> Add {found.name ? found.name.split(" ")[0] : ""}
-                </Button>
+                <span className="ml-auto flex gap-2">
+                  <Button variant="ghost" size="sm" onClick={() => setFound(null)}>
+                    Not them
+                  </Button>
+                  <Button variant="primary" size="sm" disabled={add.isPending} onClick={() => void addLink(found.link, found.code)}>
+                    <UserPlus /> Add {found.name ? found.name.split(" ")[0] : ""}
+                  </Button>
+                </span>
               </div>
             </motion.div>
           )}
