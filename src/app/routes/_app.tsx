@@ -1,4 +1,5 @@
 import { Outlet, createFileRoute, redirect, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { CommunityRail } from "../components/community-rail";
 import { useEffect } from "react";
 import { KeyRound } from "@selfchat/ui/icons";
 import { Button } from "@selfchat/ui";
@@ -38,6 +39,8 @@ function AppLayout() {
       <CallBar />
       <RecoveryReminder />
       <main className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
+        {/* Proof of concept: Direct messages and every community, always on the left. */}
+        <CommunityRail />
         <Outlet />
       </main>
       <Dialogs />

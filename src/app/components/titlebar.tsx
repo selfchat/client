@@ -44,7 +44,8 @@ export function Titlebar() {
       <div data-tauri-drag-region className="flex items-center pr-2 pl-1.5">
         <LogoMark className="size-5" small />
       </div>
-      <nav className="flex items-center gap-1" aria-label="Communities">
+      {/* Proof of concept: one list for chats and communities, so no tabs. */}
+      <nav hidden className="flex items-center gap-1" aria-label="Communities">
         <CommunityTab
           label="Direct messages"
           icon={<MessageCircle className="size-4" />}
