@@ -6691,7 +6691,7 @@ dependencies = [
  "selfchat-core",
  "selfchat-gifs",
  "selfchat-mailbox",
- "selfchat-proto 0.27.0 (git+https://github.com/selfchat/proto?tag=v0.27.0)",
+ "selfchat-proto 0.27.0",
  "serde",
  "serde_json",
  "specta",
@@ -6748,8 +6748,8 @@ dependencies = [
  "rustls",
  "rusty-s3",
  "selfchat-mailbox",
- "selfchat-proto 0.27.0 (git+https://github.com/selfchat/proto?tag=v0.27.0)",
- "selfchat-proto 0.27.0 (git+https://github.com/selfchat/proto?branch=voice-channels)",
+ "selfchat-proto 0.27.0",
+ "selfchat-proto 0.28.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6769,7 +6769,7 @@ dependencies = [
 [[package]]
 name = "selfchat-gifs"
 version = "0.1.0"
-source = "git+https://github.com/selfchat/gif-relay?rev=de747d3493dd59830b237879fef6e7e5ed5132d9#de747d3493dd59830b237879fef6e7e5ed5132d9"
+source = "git+https://github.com/selfchat/gif-relay?tag=v0.1.0#d64729e5c15c21026f521662f267566e8cbbe595"
 dependencies = [
  "futures-util",
  "hex",
@@ -6799,7 +6799,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "rand 0.8.8",
  "reqwest",
- "selfchat-proto 0.27.0 (git+https://github.com/selfchat/proto?tag=v0.27.0)",
+ "selfchat-proto 0.27.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -6854,8 +6854,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-proto"
-version = "0.27.0"
-source = "git+https://github.com/selfchat/proto?branch=voice-channels#7cdedbedbe3a420667c3384ec2eee314c02feddb"
+version = "0.28.0"
+source = "git+https://github.com/selfchat/proto?tag=v0.28.0#e7d0ce1b9ddf23425c4811092c18eb7ed546fb79"
 dependencies = [
  "base64 0.22.1",
  "bip39",

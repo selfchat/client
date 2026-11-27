@@ -29,9 +29,8 @@ selfchat-core = { workspace = true, features = ["specta"] }
 selfchat-proto.workspace = true
 # The built-in mailbox: the same node as selfchat-server, in-process.
 selfchat-mailbox = { git = "https://github.com/selfchat/server", tag = "v0.28.0", default-features = false, features = ["iroh", "gifs"] }
-# GIF search from selfchat/gif-relay. Before merging: pin its v0.1.0 tag
-# (selfchat/gif-relay#2) instead of a commit.
-selfchat-gifs = { git = "https://github.com/selfchat/gif-relay", rev = "de747d3493dd59830b237879fef6e7e5ed5132d9" }
+# GIF search from selfchat/gif-relay, for searching directly.
+selfchat-gifs = { git = "https://github.com/selfchat/gif-relay", tag = "v0.1.0" }
 serde.workspace = true
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
