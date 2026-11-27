@@ -53,6 +53,8 @@ export interface Channel {
   muted: boolean;
   /** Voice channels: who is in it (not counting you). */
   voice: string[];
+  /** Of those, whose microphone is off. */
+  voiceMuted?: string[];
 }
 
 export interface Category {
@@ -280,7 +282,8 @@ export function fromView(v: CommunityView, who: { me: string; friends: Map<strin
       unread: was?.unread ?? 0,
       mentions: was?.mentions ?? 0,
       muted: was?.muted ?? false,
-      voice: [],
+      voice: v.voice.filter((p) => p.channel === ch.id && p.identity !== who.me).map((p) => p.identity),
+      voiceMuted: v.voice.filter((p) => p.channel === ch.id && p.muted).map((p) => p.identity),
     };
   }
   return {

@@ -1653,6 +1653,10 @@ export const mockApi: CoreApi = {
   async createCommunityChannel() {
     throw new CoreError("Communities need the desktop app.");
   },
+  // The preview's voice channels are calls with the channel's id.
+  joinVoiceChannel(_communityId, channelId) {
+    return this.startCall(channelId);
+  },
   async createCommunityCategory() {
     throw new CoreError("Communities need the desktop app.");
   },

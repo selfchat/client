@@ -406,6 +406,8 @@ export interface CoreApi {
   communityTyping(communityId: string, channelId: string): Promise<void>;
   /** Adds a channel or voice channel; returns its id. */
   createCommunityChannel(communityId: string, name: string, voice: boolean, categoryId: string | null): Promise<string>;
+  /** Joins a voice channel in a community, as your call (leaving any voice channel you're in). */
+  joinVoiceChannel(communityId: string, channelId: string, name: string): Promise<CallInfo>;
   /** Adds a category after the others; returns its id. */
   createCommunityCategory(communityId: string, name: string): Promise<string>;
   /** Puts the channels and categories in this order: every one exactly once. */

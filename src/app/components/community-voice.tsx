@@ -1,15 +1,17 @@
 /**
  * Who is in a voice channel: the people already there, and you once you join
- * (joining is the same call as a direct call, so its controls and live
- * pill show). In the preview the people there take turns talking.
+ * (joining takes the call slot, like a call, so its controls and live pill
+ * show). On a community server, who's there and who's muted come from the
+ * server, and who's talking from the call's levels. In the preview the
+ * people there take turns talking.
  */
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, fade } from "@selfchat/ui";
-import { api } from "../core/api";
+import { api, errorMessage } from "../core/api";
 import { useCall, useProfile } from "../core/queries";
 import { useCallLevels } from "./call";
-import { ME, type Community, type Member, type Channel } from "../core/communities";
+import { LIVE, ME, findChannel, type Community, type Member, type Channel } from "../core/communities";
 
 export interface VoicePerson {
   id: string;
@@ -21,12 +23,13 @@ export interface VoicePerson {
   muted: boolean;
 }
 
-/** Joins a voice channel, leaving the one you were in. */
+/** Joins a voice channel, leaving the one you were in. Says why if it can't. */
 export async function joinVoiceChannel(channelId: string) {
+  const found = findChannel(channelId);
   try {
-    await api.startCall(channelId);
-  } catch {
-    // The call bar shows what went wrong.
+    await api.joinVoiceChannel(found?.community.id ?? "", channelId, found?.channel.name ?? "");
+  } catch (e) {
+    if (LIVE) alert(errorMessage(e));
   }
 }
 
@@ -62,14 +65,16 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
     return () => clearInterval(t);
   }, [key]);
 
+  const muted = channel.voiceMuted ?? [];
   const people: VoicePerson[] = others.map((m) => ({
     id: m.id,
     name: m.name,
     color: m.color,
     avatar: null,
     you: false,
-    talking: talking === m.id,
-    muted: false,
+    // On a server, from what you hear (only while you're in the channel).
+    talking: LIVE ? !!levels?.talking.includes(m.id) : talking === m.id,
+    muted: muted.includes(m.id),
   }));
   if (inChannel && profile) {
     people.unshift({
