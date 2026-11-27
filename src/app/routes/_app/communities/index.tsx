@@ -35,7 +35,7 @@ function NoCommunities() {
         </span>
         <h2 className="font-display text-xl font-semibold tracking-tight">No communities yet</h2>
         <p className="text-muted">A community is a place for a group of people, with channels to talk in. Join one with an invite, or create your own.</p>
-        <div className="mt-1 flex gap-2">
+        <div className="mt-1 flex flex-wrap justify-center gap-2">
           <Button onClick={() => open("joinCommunity")}>
             <LogIn /> Join a community
           </Button>
