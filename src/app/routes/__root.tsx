@@ -5,7 +5,7 @@ import { Toaster, TooltipLayer } from "@selfchat/ui";
 import { MotionConfig } from "motion/react";
 import { useAppState } from "../core/queries";
 import type { Theme } from "../core/api";
-import { handleBackButton } from "../lib/back-button";
+import { handleBackButton, handleEdgeSwipe } from "../lib/back-button";
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Root,
@@ -41,6 +41,8 @@ function Root() {
 
   // Android's back button closes what's on top, then goes back a screen.
   useEffect(() => handleBackButton(), []);
+  // Swiping in from the left edge goes back too, on touch screens.
+  useEffect(() => handleEdgeSwipe(), []);
 
   return (
     // Movement follows the system's reduced-motion setting everywhere.

@@ -383,3 +383,24 @@ mod android {
         (!s.is_empty()).then_some(s)
     }
 }
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    /// You can name this device; an empty name gives back the system's.
+    #[test]
+    fn name_this_device_and_take_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (alice, _) = crate::tests::core(dir.path());
+        alice.create_account("Alice", "#c8f542").unwrap();
+        let me = alice.devices().unwrap()[0].id.clone();
+        let named = alice.rename_device(&me, "  Alice's\nphone  ").unwrap();
+        assert_eq!(named[0].name, "Alice'sphone");
+        let long = "x".repeat(200);
+        assert_eq!(alice.rename_device(&me, &long).unwrap()[0].name.chars().count(), MAX_DEVICE_NAME);
+        assert_eq!(alice.rename_device(&me, "   ").unwrap()[0].name, this_device_name());
+        // A device that isn't yours can't be named.
+        assert!(alice.rename_device("someone-else", "Bob's laptop").is_err());
+    }
+}

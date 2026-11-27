@@ -132,6 +132,11 @@ export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMes
   a.mineColor === b.mineColor,
 );
 
+/** A touch screen: messages swipe to the right to reply. */
+const TOUCH = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
+/** How far a message is swiped before letting go replies to it. */
+const SWIPE_TO_REPLY_PX = 56;
+
 function ChatMessageRow({
   m,
   author,
@@ -321,7 +326,16 @@ function ChatMessageRow({
       onPointerUp={stopHold}
       onPointerCancel={stopHold}
       onPointerMove={stopHold}
-      style={tinted ? tintVars(mineColor) : undefined}
+      // On a touch screen, swipe a message to the right to reply to it.
+      drag={TOUCH && !editing ? "x" : false}
+      dragDirectionLock
+      dragConstraints={{ left: 0, right: 0 }}
+      dragElastic={{ left: 0, right: 0.4 }}
+      dragSnapToOrigin
+      onDragEnd={(_, info) => {
+        if (info.offset.x > SWIPE_TO_REPLY_PX) onReply();
+      }}
+      style={{ ...(tinted ? tintVars(mineColor) : {}), touchAction: TOUCH ? "pan-y" : undefined }}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
         continued && !m.replyTo ? "py-0.5" : "mt-2 pt-1.5 pb-0.5",

@@ -47,3 +47,43 @@ export function handleBackButton(): () => void {
     stop?.();
   };
 }
+
+/** How far from the left edge a back swipe starts, and how far it goes. */
+const EDGE_PX = 28;
+const SWIPE_PX = 72;
+
+/**
+ * Swiping in from the left edge of a phone's screen goes back, like the
+ * back button: closes what's on top, else the screen before. For phones
+ * without a back button (iPhone) and anyone used to the gesture. Returns a
+ * function that stops it. Touch screens only.
+ */
+export function handleEdgeSwipe(onBack: () => void = goBack): () => void {
+  if (typeof window === "undefined" || !matchMedia("(pointer: coarse)").matches) return () => {};
+  let start: { x: number; y: number; id: number } | null = null;
+  const down = (e: PointerEvent) => {
+    start = e.pointerType === "touch" && e.clientX <= EDGE_PX ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null;
+  };
+  const up = (e: PointerEvent) => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.x;
+    const dy = Math.abs(e.clientY - start.y);
+    start = null;
+    if (dx >= SWIPE_PX && dy < dx / 2) onBack();
+  };
+  const cancel = () => (start = null);
+  window.addEventListener("pointerdown", down, { passive: true });
+  window.addEventListener("pointerup", up, { passive: true });
+  window.addEventListener("pointercancel", cancel, { passive: true });
+  return () => {
+    window.removeEventListener("pointerdown", down);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", cancel);
+  };
+}
+
+/** Back, as the back button does it, without closing the app. */
+function goBack() {
+  if (somethingOnTop()) pressEscape();
+  else if (history.length > 1) history.back();
+}
