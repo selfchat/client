@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Monitor, MonitorUp, MonitorX, Settings, Shield, Video } from "lucide-react";
+import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Monitor, MonitorUp, MonitorX, Settings, Video } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
 import { Button, Dialog, Select, Spinner, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
@@ -290,11 +290,7 @@ export function ScreenPicker() {
           <p className="truncate text-[13.5px] font-medium">{options.motion ? "Motion and video" : "Text and detail"}</p>
           <p className="truncate text-[12px] text-muted">{optionsLine(options)}</p>
         </div>
-        {/* Quick ways to the settings that matter here. */}
-        <Button variant="ghost" size="sm" className="text-muted" onClick={() => goToSettings("privacy")}>
-          <Shield className="size-4" />
-          Privacy
-        </Button>
+        {/* A quick way to the setting that matters here. */}
         <Button
           variant="ghost"
           size="sm"
