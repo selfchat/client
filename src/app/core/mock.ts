@@ -224,6 +224,39 @@ const delay = <T>(v: T, ms = 60) => new Promise<T>((r) => setTimeout(() => r(str
 const rid = () => crypto.randomUUID();
 const me = () => db.profile?.identityId ?? "";
 
+/**
+ * Files picked with the paperclip in the browser preview. There are no
+ * paths in a browser, so each gets a made-up one, and a blob URL to read it
+ * back by, as the app reads a picked file through `localfile:`.
+ */
+const pickedFiles = new Map<string, { file: File; url: string }>();
+
+function pickInBrowser(): Promise<string[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    // On the page while it's open: some browsers only show a picker for an
+    // input that's in the document.
+    input.hidden = true;
+    document.body.append(input);
+    const done = (paths: string[]) => {
+      input.remove();
+      resolve(paths);
+    };
+    input.addEventListener("change", () => {
+      const paths = [...(input.files ?? [])].map((file) => {
+        const path = `browser-file:${crypto.randomUUID()}`;
+        pickedFiles.set(path, { file, url: URL.createObjectURL(file) });
+        return path;
+      });
+      done(paths);
+    });
+    input.addEventListener("cancel", () => done([]));
+    input.click();
+  });
+}
+
 function requireProfile(): Profile {
   if (!db.profile) throw new CoreError("Set up your account first.");
   return db.profile;
@@ -1002,8 +1035,12 @@ export const mockApi: CoreApi = {
   attachmentUrl: (_m, id) => previewFiles.get(id) ?? (id.startsWith("demo-photo-") ? demoPhoto(id) : ""),
   saveAttachmentAs: async () => false,
   downloadAttachment: async () => {},
-  pickFiles: async () => [],
-  stageFiles: async () => [],
+  pickFiles: pickInBrowser,
+  stageFiles: async (paths) =>
+    paths.flatMap((path) => {
+      const picked = pickedFiles.get(path);
+      return picked ? [{ token: path, path, name: picked.file.name, size: picked.file.size }] : [];
+    }),
   ...backupMocks({
     mailboxes: () => demoNodes,
     emit: emitMock,
@@ -1057,7 +1094,7 @@ export const mockApi: CoreApi = {
   stopHelp: async () => {
     mockHelp = null;
   },
-  localFileUrl: () => "",
+  localFileUrl: (token) => pickedFiles.get(token)?.url ?? "",
   storageInfo: async () => ({ sentBytes: 0, receivedBytes: 0, chats: [] }),
   clearReceivedFiles: async () => 0,
   async removeFiles(ids) {
