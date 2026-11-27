@@ -217,7 +217,9 @@ function CallPanel({ call }: { call: CallInfo }) {
     if (!stage) setFocus(false);
   }, [!!stage]); // eslint-disable-line react-hooks/exhaustive-deps
   const stageTitle = stage ? (stage.track === "screen" ? `${stage.name}'s screen` : stage.name) : "";
-  const showStrip = !!stage && (call.group || screens.length > 1 || (stage.track === "screen" && showing.length > 0));
+  // Your own shared screen shows small, so you can see what others see.
+  const myScreen = sharing ? <SelfView stream={sharing} className="scale-x-100 object-contain" /> : null;
+  const showStrip = !!stage && (call.group || screens.length > 1 || (stage.track === "screen" && showing.length > 0) || !!sharing);
   // Someone's video starting opens the big view, so it can be seen.
   const anyVideo = screens.length + showing.length;
   useEffect(() => {
@@ -272,6 +274,7 @@ function CallPanel({ call }: { call: CallInfo }) {
                       video={myCamera ? <SelfView stream={myCamera} /> : null}
                     />
                   )}
+                  {me && myScreen && <VideoTile className="w-36 shrink-0" name={me.name} label="Your screen" color={me.color} src={me.avatar ?? null} speaking={false} video={myScreen} />}
                   {tiles.flatMap((t) => {
                     const out: { key: string; track: VideoTrackName }[] = [];
                     if (screens.includes(t.identity)) out.push({ key: `${t.identity}:screen`, track: "screen" });
@@ -441,7 +444,7 @@ function CallPanel({ call }: { call: CallInfo }) {
               {grid && (
                 // A group with cameras on: everyone, in a grid.
                 <PeopleGrid
-                  count={tiles.length + (me ? 1 : 0)}
+                  count={tiles.length + (me ? 1 : 0) + (me && myScreen ? 1 : 0)}
                   tiles={[
                     ...(me
                       ? [
@@ -455,6 +458,7 @@ function CallPanel({ call }: { call: CallInfo }) {
                             muted={!call.microphone}
                             video={myCamera ? <SelfView stream={myCamera} /> : null}
                           />,
+                          ...(myScreen ? [<VideoTile key="my-screen" name={me.name} label="Your screen" color={me.color} src={me.avatar ?? null} speaking={false} video={myScreen} />] : []),
                         ]
                       : []),
                     ...tiles.map((t) => (
@@ -474,8 +478,14 @@ function CallPanel({ call }: { call: CallInfo }) {
                   ]}
                 />
               )}
-              {!grid && !(stage && (call.group || screens.length > 1 || (stage.track === "screen" && showing.length > 0))) && (
+              {!grid && !showStrip && (
               <div className="flex flex-wrap items-start justify-center gap-3">
+                {myScreen && !stage && (
+                  <div className="flex flex-col items-center gap-2">
+                    <div className="aspect-video w-72 overflow-hidden rounded-xl bg-black">{myScreen}</div>
+                    <span className="text-[13px] font-medium">Your screen</span>
+                  </div>
+                )}
                 {me && myCamera && !stage ? (
                   <div className="flex flex-col items-center gap-2">
                     <div className="aspect-video w-56 overflow-hidden rounded-xl bg-black">
