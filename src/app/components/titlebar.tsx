@@ -74,7 +74,7 @@ export function Titlebar() {
 
       {api.kind === "preview" && (
         <span
-          className="mr-1 rounded-full border border-warning/40 px-2 py-0.5 text-[11px] text-warning"
+          className="mr-1 rounded-full border border-warning/40 px-2 py-0.5 text-[11px] text-warning max-md:hidden"
           data-tooltip="Running in a browser without the Rust core. Nothing is encrypted."
           data-tooltip-side="bottom"
         >
@@ -84,13 +84,17 @@ export function Titlebar() {
 
       <button
         type="button"
+        aria-label="Jump to…"
         onClick={() => open("launcher")}
-        className="flex h-8 w-64 items-center gap-2 rounded-[10px] border border-line bg-pane px-2.5 text-[13px] text-faint hover:border-line-strong hover:text-muted"
+        className="flex h-8 w-64 items-center gap-2 rounded-[10px] border border-line bg-pane px-2.5 text-[13px] text-faint hover:border-line-strong hover:text-muted max-md:w-auto"
       >
         <Search className="size-4" />
-        <span className="flex-1 text-left">Jump to…</span>
-        <Kbd>{mod}</Kbd>
-        <Kbd>K</Kbd>
+        {/* A phone has room for the icon only, and no keyboard shortcut. */}
+        <span className="flex-1 text-left max-md:hidden">Jump to…</span>
+        <span className="contents max-md:hidden">
+          <Kbd>{mod}</Kbd>
+          <Kbd>K</Kbd>
+        </span>
       </button>
 
       <WindowControls />

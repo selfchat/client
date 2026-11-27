@@ -21,6 +21,12 @@
     user-select: none;
     overflow: hidden;
   }
+  /* On a phone the window runs under the status bar, the notch and the
+     gesture bar; keep the app clear of them. Zero everywhere else. */
+  #root {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+  }
   input,
   textarea,
   [data-selectable] {

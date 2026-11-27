@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMinus, UserPlus, Users } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, GroupAvatar, LogoMark, Pane, PaneHeader, cn, collapse, popDown, spring } from "@selfchat/ui";
+import { BackToChats } from "../direct";
 import type { ChatSummary, Contact } from "../../../core/api";
 import { useAppState, useChats, useContacts } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
@@ -35,6 +36,7 @@ function Friends() {
   return (
     <Pane className="min-w-0 flex-1">
       <PaneHeader className="gap-1.5">
+        <BackToChats />
         <Users className="size-4 text-muted" />
         <h2 className="mr-2 font-medium">Friends</h2>
         <span className="mr-1 h-4 w-px bg-line" aria-hidden />

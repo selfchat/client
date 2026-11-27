@@ -41,7 +41,7 @@ import { useUi } from "../../../core/ui-store";
 import { useDraft, useDrafts } from "../../../core/drafts";
 import { isMacDesktop } from "../../../lib/platform";
 import { dayLabel, longDate } from "../../../lib/format";
-import { ChatAvatar, endedText } from "../direct";
+import { BackToChats, ChatAvatar, endedText } from "../direct";
 import { groupEnd, useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
@@ -119,8 +119,13 @@ function ChatScreen() {
       <AnimatePresence initial={false}>
         {inspectorOpen && (
           // In a narrow window the chat keeps the room; details come back when it's wider.
-          <motion.div key="details" {...details.panel} className="flex shrink-0 overflow-hidden max-[1040px]:hidden">
-            <motion.div {...details.content} className="flex w-[300px] shrink-0">
+          // On a phone they cover the screen instead, and close back to the chat.
+          <motion.div
+            key="details"
+            {...details.panel}
+            className="flex shrink-0 overflow-hidden md:max-[1040px]:hidden max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full! max-md:bg-ground max-md:p-2"
+          >
+            <motion.div {...details.content} className="flex w-[300px] shrink-0 max-md:w-full">
               {chat.kind === "group" ? <GroupInspector chat={chat} /> : chat.members[0] && <PersonInspector contact={chat.members[0]} />}
             </motion.div>
           </motion.div>
@@ -486,6 +491,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <MessageInfoDialog message={infoFor} chat={chat} people={people} onClose={() => setInfoFor(null)} />
       <PaneHeader>
+        <BackToChats />
         {chat.kind === "direct" && chat.members[0] ? (
           <ProfileOpener identity={chat.members[0].identityId} label={name} className="flex-none">
             <ChatAvatar chat={chat} size="sm" />
