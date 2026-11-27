@@ -535,8 +535,9 @@ impl Default for VoiceSettings {
     }
 }
 
-/// Your camera for video calls, on this device.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Your camera for video calls, on this device. By default: the system's
+/// camera, at the best it and the connection allow.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoSettings {
@@ -545,24 +546,20 @@ pub struct VideoSettings {
     pub camera: Option<String>,
     /// Its name when it was chosen, to find it again if the id changes.
     pub camera_name: Option<String>,
-    /// The most lines of picture to send: 360, 720 or 1080.
+    /// The most lines of picture to send: 360, 720, 1080, 1440 or 2160,
+    /// or 0 for automatic: the best the camera and the connection allow.
     pub max_height: u16,
-    /// The most frames a second to send: 15, 24 or 30.
+    /// The most frames a second to send: 15, 24, 30 or 60, or 0 for
+    /// automatic.
     pub max_fps: u8,
-}
-
-impl Default for VideoSettings {
-    fn default() -> Self {
-        Self { camera: None, camera_name: None, max_height: 720, max_fps: 30 }
-    }
 }
 
 impl VideoSettings {
     /// With the limits snapped to the choices there are, so a saved file
     /// from elsewhere can't ask for something odd.
     pub fn cleaned(mut self) -> Self {
-        self.max_height = [360u16, 720, 1080].into_iter().min_by_key(|h| h.abs_diff(self.max_height)).unwrap_or(720);
-        self.max_fps = [15u8, 24, 30].into_iter().min_by_key(|f| f.abs_diff(self.max_fps)).unwrap_or(30);
+        self.max_height = [0u16, 360, 720, 1080, 1440, 2160].into_iter().min_by_key(|h| h.abs_diff(self.max_height)).unwrap_or(0);
+        self.max_fps = [0u8, 15, 24, 30, 60].into_iter().min_by_key(|f| f.abs_diff(self.max_fps)).unwrap_or(0);
         self.camera = self.camera.filter(|c| !c.is_empty() && c.len() <= 512);
         self.camera_name = self.camera_name.filter(|_| self.camera.is_some()).map(|n| n.chars().take(200).collect());
         self
@@ -703,6 +700,41 @@ pub struct CallPerson {
     /// They're sharing their screen.
     #[serde(default)]
     pub screen: bool,
+    /// The video codec families their device can decode ("av1", "hevc",
+    /// "vp9", "h264", "vp8"). Empty until they say, or from apps before
+    /// 0.27: send them H.264 or VP8.
+    #[serde(default)]
+    pub video_codecs: Vec<String>,
+}
+
+/// What happened to one of your video frames.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct VideoSent {
+    /// Make the next frame a keyframe: someone new needs one, or frames
+    /// were skipped.
+    pub keyframe: bool,
+    /// A connection couldn't keep up, so this frame was skipped for it:
+    /// send less.
+    pub skipped: bool,
+}
+
+/// A codec family's name, as [`CallPerson::video_codecs`] says it.
+pub fn codec_name(c: selfchat_proto::call::VideoCodec) -> &'static str {
+    use selfchat_proto::call::VideoCodec::*;
+    match c {
+        H264 => "h264",
+        Vp8 => "vp8",
+        Vp9 => "vp9",
+        Av1 => "av1",
+        Hevc => "hevc",
+    }
+}
+
+/// The codec family with that name, if any.
+pub fn codec_named(name: &str) -> Option<selfchat_proto::call::VideoCodec> {
+    selfchat_proto::call::VideoCodec::BEST_FIRST.into_iter().find(|c| codec_name(*c) == name)
 }
 
 /// A group call going on in a group, from the group's own messages: who's
@@ -1674,8 +1706,9 @@ mod tests {
 
     #[test]
     fn video_limits_snap_to_the_choices_there_are() {
-        let odd = VideoSettings { camera: Some(String::new()), camera_name: Some("Old".into()), max_height: 2000, max_fps: 7 }.cleaned();
-        assert_eq!((odd.max_height, odd.max_fps), (1080, 15));
+        let odd = VideoSettings { camera: Some(String::new()), camera_name: Some("Old".into()), max_height: 2000, max_fps: 50 }.cleaned();
+        assert_eq!((odd.max_height, odd.max_fps), (2160, 60));
+        assert_eq!(VideoSettings { max_height: 100, max_fps: 5, ..Default::default() }.cleaned().max_height, 0, "near nothing is automatic");
         assert_eq!((odd.camera, odd.camera_name), (None, None), "no camera, no name");
         let fine = VideoSettings { camera: Some("abc".into()), camera_name: Some("Desk camera".into()), max_height: 360, max_fps: 24 };
         assert_eq!(fine.clone().cleaned(), fine);

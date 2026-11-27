@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeVideoMessage, encodeVideoFrame, videoBitrate, withSender, type VideoFrameHeader } from "./video-frame.ts";
+import { decodeVideoMessage, encodeVideoFrame, withSender, type VideoFrameHeader } from "./video-frame.ts";
 
 const header: VideoFrameHeader = {
   track: "screen",
@@ -48,11 +48,4 @@ test("frames that can't be sent or read are refused", () => {
   const track = ok.slice();
   track[3] = 9;
   assert.equal(decodeVideoMessage(track), null, "unknown track");
-});
-
-test("more pixels and frames get more bits, within bounds", () => {
-  assert.equal(videoBitrate(640, 360, 15), 345_600);
-  assert.ok(videoBitrate(1280, 720, 30) > videoBitrate(640, 360, 30));
-  assert.equal(videoBitrate(160, 90, 5), 250_000, "a floor");
-  assert.equal(videoBitrate(3840, 2160, 60), 4_000_000, "a ceiling");
 });

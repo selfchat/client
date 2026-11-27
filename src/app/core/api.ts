@@ -447,8 +447,10 @@ export interface CoreApi {
   setDeafened(on: boolean): Promise<void>;
   /** Turns your camera, or sharing your screen, on or off in the call. */
   setCallVideo(video: CallVideo, on: boolean): Promise<void>;
-  /** One encoded frame of yours for the call (see lib/video-frame.ts). Whether the next should be a keyframe. */
-  sendVideoFrame(bytes: Uint8Array): Promise<boolean>;
+  /** One encoded frame of yours for the call (see lib/video-frame.ts): whether to make a keyframe next, and whether it was skipped. */
+  sendVideoFrame(bytes: Uint8Array): Promise<{ keyframe: boolean; skipped: boolean }>;
+  /** The codec families this device can decode, to tell the others in calls. */
+  setVideoDecodes(codecs: string[]): Promise<void>;
   /** Frames from the call, each with who sent it, until the returned function is called. */
   watchVideo(onFrame: (bytes: Uint8Array) => void): Promise<() => void>;
   /** The call on this device right now, if any. */

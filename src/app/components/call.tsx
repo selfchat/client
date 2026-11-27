@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff, WifiOff } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Maximize2, Mic, MicOff, MonitorUp, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff, WifiOff } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -38,7 +38,9 @@ import { findChannel } from "../core/communities";
 import { useCallKeys, useShortcutLabel, useVoiceSettings } from "../core/voice";
 import { CallVolume, LevelMeter, SignalBars } from "./audio-controls";
 import { SelfView } from "./camera";
-import { setCamera, useCallVideo, useMyVideo, useShowingCameras, videoHub } from "../core/video";
+import { setCamera, stopScreenShare, useCallVideo, useMyVideo, useScreenShare, useShowingTracks, videoHub } from "../core/video";
+import { CAN_SHARE_SCREEN, ShareControl } from "./share-screen";
+import type { VideoTrackName } from "../lib/video-frame";
 import { CAN_DO_VIDEO, VideoHub } from "../lib/video-codec";
 import { CallDetailsDialog } from "./call-details-dialog";
 import { PersonVolume, type VolumeTarget } from "./person-volume";
@@ -180,19 +182,24 @@ function CallPanel({ call }: { call: CallInfo }) {
       quality: p.quality,
       reconnecting: p.reconnecting || call.reconnecting,
       camera: !!p.camera,
+      screen: !!p.screen,
     };
   });
   // Video: the first person whose camera shows fills the view; yours is small
   // in its corner.
-  const showing = useShowingCameras(tiles.filter((t) => t.camera).map((t) => t.identity));
-  const stage = tiles.find((t) => showing.includes(t.identity)) ?? null;
+  // A shared screen takes the stage before anyone's camera.
+  const screens = useShowingTracks(tiles.filter((t) => t.screen).map((t) => t.identity), "screen");
+  const showing = useShowingTracks(tiles.filter((t) => t.camera).map((t) => t.identity), "camera");
+  const onStage = tiles.find((t) => screens.includes(t.identity)) ?? tiles.find((t) => showing.includes(t.identity)) ?? null;
+  const stage = onStage ? { ...onStage, track: (screens.includes(onStage.identity) ? "screen" : "camera") as VideoTrackName } : null;
+  const sharing = useScreenShare((s) => s.stream);
   const myCamera = useMyVideo((s) => s.camera);
   const videoError = useMyVideo((s) => s.error);
   const stageBox = useRef<HTMLDivElement>(null);
   // Someone's video starting opens the big view, so it can be seen.
   useEffect(() => {
     if (stage && !ringingMe) useCallOpen.setState({ open: true });
-  }, [stage?.identity, ringingMe]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stage?.identity, stage?.track, ringingMe]); // eslint-disable-line react-hooks/exhaustive-deps
   const [volume, setVolume] = useState<VolumeTarget | null>(null);
   const closeVolume = useCallback(() => setVolume(null), []);
   useEffect(() => {
@@ -255,6 +262,19 @@ function CallPanel({ call }: { call: CallInfo }) {
         )}
       </div>
       <AnimatePresence initial={false}>
+        {sharing && (
+          <motion.div key="sharing" {...collapse} className="overflow-hidden">
+            <p role="status" className="flex items-center gap-2 border-t border-volt/25 px-4 py-1.5 text-[12.5px]">
+              <MonitorUp aria-hidden className="size-3.5 shrink-0 text-volt-text" />
+              <span className="flex-1">You're sharing your screen.</span>
+              <button type="button" className="font-medium text-danger hover:underline" onClick={() => void stopScreenShare()}>
+                Stop sharing
+              </button>
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
         {videoError && (
           <motion.div key="video-error" {...collapse} className="overflow-hidden">
             <p role="alert" className="flex items-center gap-2 border-t border-danger/25 px-4 py-1.5 text-[12.5px]">
@@ -287,8 +307,25 @@ function CallPanel({ call }: { call: CallInfo }) {
                   ref={stageBox}
                   className="relative aspect-video h-[min(44vh,440px)] max-w-full overflow-hidden rounded-xl bg-black"
                 >
-                  <PersonVideo identity={stage.identity} name={stage.name} />
-                  <span className="absolute bottom-2 left-2 rounded-md bg-black/55 px-2 py-0.5 text-[12px] text-white">{stage.name}</span>
+                  <PersonVideo identity={stage.identity} name={stage.name} track={stage.track} />
+                  <span className="absolute bottom-2 left-2 rounded-md bg-black/55 px-2 py-0.5 text-[12px] text-white">
+                    {stage.track === "screen" ? `${stage.name}'s screen` : stage.name}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Fill the window"
+                    data-tooltip="Fill the window"
+                    data-tooltip-side="left"
+                    onClick={() => void stageBox.current?.requestFullscreen?.().catch(() => {})}
+                    className="absolute top-2 right-2 flex size-8 items-center justify-center rounded-lg bg-black/45 text-white/90 hover:bg-black/65"
+                  >
+                    <Maximize2 className="size-4" />
+                  </button>
+                  {stage.track === "screen" && showing.includes(stage.identity) && (
+                    <div className="absolute top-2 right-12 aspect-video w-[18%] min-w-24 overflow-hidden rounded-lg border border-white/20 bg-black">
+                      <PersonVideo identity={stage.identity} name={stage.name} track="camera" />
+                    </div>
+                  )}
                   {myCamera && (
                     // Your own picture: small, and you can move it out of the way.
                     <motion.div
@@ -363,13 +400,15 @@ interface Tile {
   reconnecting: boolean;
   /** Their camera is on (their video may not have arrived yet). */
   camera: boolean;
+  /** They're sharing their screen. */
+  screen: boolean;
 }
 
-/** Someone's camera, drawn as it arrives from the call. */
-function PersonVideo({ identity, name }: { identity: string; name: string }) {
+/** Someone's camera or shared screen, drawn as it arrives from the call. */
+function PersonVideo({ identity, name, track = "camera" }: { identity: string; name: string; track?: VideoTrackName }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => (canvas.current ? videoHub.show(VideoHub.key(identity, "camera"), canvas.current) : undefined), [identity]);
-  return <canvas ref={canvas} role="img" aria-label={`${name}'s camera`} className="h-full w-full object-contain" />;
+  useEffect(() => (canvas.current ? videoHub.show(VideoHub.key(identity, track), canvas.current) : undefined), [identity, track]);
+  return <canvas ref={canvas} role="img" aria-label={track === "screen" ? `${name}'s screen` : `${name}'s camera`} className="h-full w-full object-contain" />;
 }
 
 /** The unstable connection notice, once it has lasted; it stays a moment after things recover. */
@@ -610,6 +649,8 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
           </AnimatePresence>
         </Button>
       )}
+      {/* In the big view; the small dock has no room, and the sharing bar stops it. */}
+      {CAN_DO_VIDEO && CAN_SHARE_SCREEN && !call.group && big && <ShareControl call={call} big={big} above={!big} />}
       <Button
         size={size}
         variant="danger"

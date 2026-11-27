@@ -14,15 +14,21 @@ export type CameraChoice = { camera: string | null; cameraName: string | null; m
 /** Where the app is running, for the words about allowing the camera. */
 export type CameraPlatform = "windows" | "mac" | "linux" | "ios" | "android";
 
-/** The lines of picture you can limit video to, and their names. */
+/** The lines of picture you can limit video to, and their names. 0 is automatic. */
 export const RESOLUTIONS = [
+  { value: 0, label: "Automatic" },
   { value: 360, label: "Low (360p)" },
   { value: 720, label: "HD (720p)" },
   { value: 1080, label: "Full HD (1080p)" },
+  { value: 1440, label: "1440p" },
+  { value: 2160, label: "4K (2160p)" },
 ] as const;
 
-/** The frame rates you can limit video to. */
-export const FRAME_RATES = [15, 24, 30] as const;
+/** The frame rates you can limit video to. 0 is automatic. */
+export const FRAME_RATES = [0, 15, 24, 30, 60] as const;
+
+/** Automatic asks the camera for its best: as sharp and smooth as it goes. */
+const BEST = { height: 2160, fps: 60 };
 
 /**
  * The cameras in a device list, named. Before you've allowed the camera,
@@ -48,8 +54,8 @@ export function cameraFor(choice: Pick<CameraChoice, "camera" | "cameraName">, c
 export function videoConstraints(cameraId: string | null, maxHeight: number, maxFps: number): MediaTrackConstraints {
   return {
     ...(cameraId ? { deviceId: { exact: cameraId } } : {}),
-    height: { ideal: maxHeight, max: maxHeight },
-    frameRate: { ideal: maxFps, max: maxFps },
+    height: maxHeight > 0 ? { ideal: maxHeight, max: maxHeight } : { ideal: BEST.height },
+    frameRate: maxFps > 0 ? { ideal: maxFps, max: maxFps } : { ideal: BEST.fps },
   };
 }
 

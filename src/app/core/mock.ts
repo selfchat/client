@@ -37,7 +37,7 @@ let mockMicBeforeDeaf = true;
 const mockSwitches = { microphone: true, deafened: false };
 /** Push to talk held, in the preview. */
 let mockTalking = false;
-let mockVideo: import("./bindings").VideoSettings = { camera: null, cameraName: null, maxHeight: 720, maxFps: 30 };
+let mockVideo: import("./bindings").VideoSettings = { camera: null, cameraName: null, maxHeight: 0, maxFps: 0 };
 let mockVoice: import("./bindings").VoiceSettings = {
   inputMode: "voiceActivity",
   automaticSensitivity: true,
@@ -103,7 +103,7 @@ function startMockCamera(id: string) {
   const sender = new VideoSender("camera", { maxHeight: 360, maxFps: 24 }, async (bytes) => {
     const m = withSender(who, bytes);
     for (const w of mockVideoWatchers) w(m);
-    return false;
+    return { keyframe: false, skipped: false };
   });
   const t0 = performance.now();
   const timer = setInterval(() => {
@@ -131,10 +131,52 @@ function startMockCamera(id: string) {
   };
 }
 
+/**
+ * A while into the preview's call, the other person shares a sample screen
+ * (a page of text that scrolls), then stops, to show sharing and its sounds.
+ */
+function startMockScreen(id: string) {
+  const who = mockCall?.people[0]?.identity ?? mockCall?.friendId;
+  if (!CAN_DO_VIDEO || !who || mockCall?.id !== id) return;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1280;
+  canvas.height = 720;
+  const ctx = canvas.getContext("2d")!;
+  const sender = new VideoSender("screen", { maxHeight: 720, maxFps: 15 }, async (bytes) => {
+    const m = withSender(who, bytes);
+    for (const w of mockVideoWatchers) w(m);
+    return { keyframe: false, skipped: false };
+  });
+  const lines = ["Packing list", "", "• Tent and pegs", "• Stove and gas", "• Torches (charged)", "• Sunscreen", "• Warm jackets", "• Cards and snacks", "", "Leaving Saturday at 8, fuel stop at the bridge."];
+  const t0 = performance.now();
+  const stop = () => {
+    clearInterval(timer);
+    sender.close();
+    changeMockCall(id, (c) => ({ ...c, people: c.people.map((p) => (p.identity === who ? { ...p, screen: false } : p)) }));
+  };
+  const timer = setInterval(() => {
+    if (mockCall?.id !== id) return stop();
+    const t = (performance.now() - t0) / 1000;
+    ctx.fillStyle = "#f6f5f0";
+    ctx.fillRect(0, 0, 1280, 720);
+    ctx.fillStyle = "#1b1d1a";
+    ctx.font = "600 40px system-ui, sans-serif";
+    lines.forEach((line, i) => {
+      ctx.font = i === 0 ? "600 40px system-ui, sans-serif" : "28px system-ui, sans-serif";
+      ctx.fillText(line, 96, 120 + i * 52 - ((t * 12) % 40));
+    });
+    sender.encode(new VideoFrame(canvas, { timestamp: Math.round(t * 1_000_000) }));
+  }, 1000 / 15);
+  changeMockCall(id, (c) => ({ ...c, people: c.people.map((p) => (p.identity === who ? { ...p, screen: true } : p)) }));
+  setTimeout(stop, 20_000);
+}
+
 /** What the chosen scenario does to a call once it's talking. */
 function playMockScenario(id: string) {
-  // A moment in, the other person turns their camera on.
+  // A moment in, the other person turns their camera on, and a little
+  // later shares their screen for a while.
   setTimeout(() => startMockCamera(id), 1500);
+  setTimeout(() => startMockScreen(id), 8000);
   const everyone = (patch: Partial<import("./bindings").CallPerson>, first = false) => (call: import("./bindings").CallInfo) => ({
     ...call,
     people: call.people.map((p, i) => (!first || i === 0 ? { ...p, ...patch } : p)),
@@ -1447,7 +1489,8 @@ export const mockApi: CoreApi = {
     emitMock({ kind: "call" });
   },
   // Your own video goes nowhere in the preview: there's no one to send it to.
-  sendVideoFrame: async () => false,
+  sendVideoFrame: async () => ({ keyframe: false, skipped: false }),
+  setVideoDecodes: async () => {},
   async watchVideo(onFrame) {
     mockVideoWatchers.add(onFrame);
     return () => mockVideoWatchers.delete(onFrame);

@@ -83,9 +83,3 @@ export function withSender(identity: string, frame: Uint8Array): Uint8Array {
   out.set(frame, 1 + id.length);
   return out;
 }
-
-/** How many bits a second to send, for a size and frame rate: about 0.1 bit per pixel per frame, within sensible bounds. */
-export function videoBitrate(width: number, height: number, fps: number, screen = false): number {
-  const perPixel = screen ? 0.15 : 0.1;
-  return Math.round(Math.min(4_000_000, Math.max(250_000, width * height * fps * perPixel)));
-}

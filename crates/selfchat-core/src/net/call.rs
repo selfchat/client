@@ -36,8 +36,8 @@ use std::time::{Duration, Instant};
 use iroh::endpoint::{Connection, ConnectionError, LocalTransportAddr};
 use iroh::{EndpointAddr, TransportAddr};
 use selfchat_proto::call::{
-    self, Answer, Answered, AudioPacket, CallDevice, NetworkPacket, StatusPacket, VideoFrame, VideoTrack, FRAME_SAMPLES, HANG_UP, LOST,
-    MAX_GROUP_CALL,
+    self, Answer, Answered, AudioPacket, CallDevice, NetworkPacket, StatusPacket, VideoCodec, VideoCodecsPacket, VideoFrame, VideoTrack,
+    FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL,
 };
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
 use selfchat_proto::identity::DeviceCert;
@@ -195,6 +195,8 @@ struct Peer {
     watch: Mutex<PeerWatch>,
     /// Your video on its way to this device, for each track.
     video_out: Mutex<[TrackOut; 2]>,
+    /// The video codecs this device can decode, once it says.
+    codecs: Mutex<Vec<VideoCodec>>,
 }
 
 /// Frames of one of your tracks on their way to one device.
@@ -224,11 +226,13 @@ fn track_index(t: VideoTrack) -> usize {
     }
 }
 
-/// Your camera and screen in the current call: on or off.
+/// Your camera and screen in the current call: on or off, and the codecs
+/// this device can decode, to tell the others.
 #[derive(Default)]
 pub(crate) struct VideoSwitches {
     camera: AtomicBool,
     screen: AtomicBool,
+    decodes: Mutex<Vec<VideoCodec>>,
 }
 
 impl VideoSwitches {
@@ -244,7 +248,10 @@ impl VideoSwitches {
 /// the sender's identity first (one length byte, then the identity), then
 /// the whole [`VideoFrame`] stream as it arrived.
 #[derive(Default)]
-pub(crate) struct VideoSink(Mutex<Option<Arc<dyn Fn(Vec<u8>) + Send + Sync>>>);
+pub(crate) struct VideoSink(Mutex<Option<VideoSinkFn>>);
+
+/// What [`VideoSink`] calls with each frame.
+type VideoSinkFn = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
 /// A device whose connection dropped, while it's being got back.
 struct Lost {
@@ -285,6 +292,7 @@ impl Peer {
             tuning: Mutex::new(starting_tuning()),
             addrs: Mutex::new(Vec::new()),
             video_out: Mutex::new([TrackOut::default(), TrackOut::default()]),
+            codecs: Mutex::new(Vec::new()),
             watch: Mutex::new(PeerWatch {
                 last: (Instant::now(), 0, 0),
                 control: QualityControl::default(),
@@ -553,14 +561,15 @@ impl Net {
     /// whether the window should make the next frame a keyframe: someone
     /// new needs one, or a frame was skipped because a connection couldn't
     /// keep up.
-    pub fn send_video(&self, stream: Vec<u8>) -> Result<bool> {
+    pub fn send_video(&self, stream: Vec<u8>) -> Result<crate::VideoSent> {
         let (frame, _) = VideoFrame::decode(&stream).ok_or_else(|| Error::Protocol("That isn't a video frame.".into()))?;
-        let Some(session) = self.slot(|s| s.as_ref().and_then(|s| s.session.clone())) else { return Ok(false) };
+        let Some(session) = self.slot(|s| s.as_ref().and_then(|s| s.session.clone())) else { return Ok(crate::VideoSent::default()) };
         if !session.video.on(frame.track) {
-            return Ok(false);
+            return Ok(crate::VideoSent::default());
         }
         let bytes = Arc::new(stream);
         let mut want_key = false;
+        let mut skipped = false;
         for p in session.peers() {
             if !lock(&p.status).video {
                 continue;
@@ -575,6 +584,7 @@ impl Net {
                 if t.in_flight.load(Ordering::Relaxed) >= VIDEO_IN_FLIGHT {
                     t.need_key = true;
                     want_key = true;
+                    skipped = true;
                     continue;
                 }
                 t.need_key = false;
@@ -596,7 +606,18 @@ impl Net {
                 in_flight.fetch_sub(1, Ordering::Relaxed);
             });
         }
-        Ok(want_key)
+        Ok(crate::VideoSent { keyframe: want_key, skipped })
+    }
+
+    /// The video codecs this device can decode, as the window found them,
+    /// to tell the others in every call from now on.
+    pub fn set_video_decodes(&self, codecs: Vec<VideoCodec>) {
+        *lock(&self.video_decodes) = codecs.clone();
+        self.slot(|s| {
+            if let Some(s) = s.as_ref() {
+                *lock(&s.video.decodes) = codecs;
+            }
+        });
     }
 
     /// Sends video from the call to `sink` from now on, replacing any
@@ -1471,6 +1492,7 @@ impl Net {
             let session = match &s.session {
                 Some(x) => x.clone(),
                 None => {
+                    *lock(&s.video.decodes) = lock(&self.video_decodes).clone();
                     let x = Arc::new(Session::new(id, s.info.group, s.mic.clone(), s.deaf.clone(), s.talk.clone(), s.video.clone()));
                     s.session = Some(x.clone());
                     s.info.state = CallState::Active;
@@ -1831,6 +1853,11 @@ async fn run_peer(net: Weak<Net>, session: Arc<Session>, peer: Arc<Peer>) {
             if std::mem::replace(&mut *lock(&peer.status), status) != status {
                 session.changed.notify_one();
             }
+        } else if let Some(list) = VideoCodecsPacket::decode(&datagram) {
+            // What they can decode, for choosing what to send them.
+            if std::mem::replace(&mut *lock(&peer.codecs), list.codecs.clone()) != list.codecs {
+                session.changed.notify_one();
+            }
         } else if let Some(network) = NetworkPacket::decode(&datagram) {
             // Their network, for why the call is relayed.
             *lock(&peer.network) = Some(network);
@@ -2017,8 +2044,10 @@ async fn send_audio(
         let status = status_packet(session.mic.load(Ordering::Relaxed), session.deaf.load(Ordering::Relaxed), &session.video);
         if status != told.1 || told.0.elapsed() > Duration::from_secs(2) {
             told = (Instant::now(), status);
+            let codecs = VideoCodecsPacket { codecs: lock(&session.video.decodes).clone() }.encode();
             for p in &peers {
                 let _ = p.conn.send_datagram(status.encode().to_vec().into());
+                let _ = p.conn.send_datagram(codecs.to_vec().into());
             }
         }
     }
@@ -2172,6 +2201,7 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
                     reconnecting: false,
                     camera: status.camera,
                     screen: status.screen,
+                    video_codecs: lock(&p.codecs).iter().map(|c| crate::codec_name(*c).to_owned()).collect(),
                 });
             }
         }
@@ -2185,6 +2215,7 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
                     reconnecting: true,
                     camera: false,
                     screen: false,
+                    video_codecs: Vec::new(),
                 });
             }
         }

@@ -1644,6 +1644,18 @@ async setCallVideo(video: CallVideo, on: boolean) : Promise<Result<null, Command
 }
 },
 /**
+ * The video codec families this device can decode ("av1", "hevc", "vp9",
+ * "h264", "vp8"), as the window found them, to tell the others in calls.
+ */
+async setVideoDecodes(codecs: string[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_video_decodes", { codecs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The call on this device right now, if any.
  */
 async currentCall() : Promise<CallInfo | null> {
@@ -2144,7 +2156,13 @@ camera?: boolean;
 /**
  * They're sharing their screen.
  */
-screen?: boolean }
+screen?: boolean; 
+/**
+ * The video codec families their device can decode ("av1", "hevc",
+ * "vp9", "h264", "vp8"). Empty until they say, or from apps before
+ * 0.27: send them H.264 or VP8.
+ */
+videoCodecs?: string[] }
 /**
  * How well a call's connection is doing, from its latency, jitter and
  * packet loss. The voice's bitrate follows it.

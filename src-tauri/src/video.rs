@@ -22,14 +22,15 @@ use crate::NetState;
 pub const COMMANDS: [&str; 2] = ["send_video", "watch_video"];
 
 /// One encoded frame of your camera or screen for everyone in the call.
-/// Returns whether the next frame should be a keyframe.
+/// Says whether the next frame should be a keyframe, and whether a
+/// connection couldn't keep up (send less).
 #[tauri::command]
-pub async fn send_video(app: AppHandle, request: Request<'_>) -> Result<bool, String> {
+pub async fn send_video(app: AppHandle, request: Request<'_>) -> Result<selfchat_core::VideoSent, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("A video frame is sent as raw bytes.".into());
     };
     let bytes = bytes.clone();
-    let Some(net) = app.state::<NetState>().0.lock().await.clone() else { return Ok(false) };
+    let Some(net) = app.state::<NetState>().0.lock().await.clone() else { return Ok(selfchat_core::VideoSent::default()) };
     net.send_video(bytes).map_err(|e| e.to_string())
 }
 

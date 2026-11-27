@@ -95,6 +95,7 @@ import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../..
 import { CAN_TALK_ANYWHERE, useCallShortcuts, useVideoSettings, useVoiceSettings } from "../../core/voice";
 import { CAN_USE_CAMERA, SelfView, useCamera } from "../../components/camera";
 import { FRAME_RATES, RESOLUTIONS, cameraFor } from "../../lib/camera";
+import { CAN_DO_VIDEO, capabilities, type Capabilities } from "../../lib/video-codec";
 import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
@@ -2381,6 +2382,7 @@ function SoundsSection() {
         <SoundRow s={s} set={set} names={["mute", "unmute"]} title="Mute and unmute" />
         <SoundRow s={s} set={set} names={["deafen", "undeafen"]} title="Sound off and on" />
         <SoundRow s={s} set={set} names={["pttOn", "pttOff"]} title="Push to talk" detail="A tiny tick when you start and stop talking." />
+        <SoundRow s={s} set={set} names={["shareStarted", "shareStopped"]} title="Screen sharing" detail="When someone starts or stops sharing their screen." />
       </div>
 
       <h4 className={groupLabel}>Microphone and speaker</h4>
@@ -2477,7 +2479,7 @@ function CameraRows() {
             options={[{ value: SYSTEM, label: "Same as the system" }, ...cam.cameras.map((c) => ({ value: c.id, label: c.name }))]}
           />
         </Row>
-        <Row title="Resolution" detail="The sharpest video you send. Lower uses less data.">
+        <Row title="Resolution" detail="The sharpest video you send. Automatic sends the best your camera and connection allow.">
           <Select label="Resolution" className="max-w-56" value={v.maxHeight} onChange={(h) => change({ maxHeight: h })} options={RESOLUTIONS} />
         </Row>
         <Row title="Frame rate" detail="The smoothest video you send. Lower uses less data.">
@@ -2486,9 +2488,10 @@ function CameraRows() {
             className="max-w-56"
             value={v.maxFps}
             onChange={(f) => change({ maxFps: f })}
-            options={FRAME_RATES.map((f) => ({ value: f, label: `${f} frames a second` }))}
+            options={FRAME_RATES.map((f) => ({ value: f, label: f === 0 ? "Automatic" : `${f} frames a second` }))}
           />
         </Row>
+        <EncodingRow />
         <Row
           title="Preview"
           detail={
@@ -2518,6 +2521,30 @@ function CameraRows() {
         </AnimatePresence>
       </div>
     </>
+  );
+}
+
+const CODEC_NAMES = { av1: "AV1", hevc: "HEVC", vp9: "VP9", h264: "H.264", vp8: "VP8" } as const;
+
+/** Which codecs this device encodes on its graphics card, which video uses first. */
+function EncodingRow() {
+  const [caps, setCaps] = useState<Capabilities | null>(null);
+  useEffect(() => {
+    if (CAN_DO_VIDEO) void capabilities().then(setCaps);
+  }, []);
+  if (!caps) return null;
+  const names = (l: string[]) => l.map((c) => CODEC_NAMES[c as keyof typeof CODEC_NAMES]).join(", ");
+  return (
+    <Row
+      title="Video encoding"
+      detail={
+        caps.hardware.length > 0
+          ? `Your graphics card encodes ${names(caps.hardware)}. Video uses the best one the other side can play, and adjusts to your connection.`
+          : caps.software.length > 0
+            ? `No graphics card encoder was found, so video is encoded in software (${names(caps.software)}). It uses more of your processor.`
+            : "This device can't encode video."
+      }
+    />
   );
 }
 

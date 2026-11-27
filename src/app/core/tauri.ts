@@ -309,7 +309,10 @@ export const tauriApi: CoreApi = {
     await un(commands.setCallVideo(video, on));
   },
   // Raw bytes both ways: these two aren't typed commands (src-tauri/src/video.rs).
-  sendVideoFrame: (bytes) => invoke<boolean>("send_video", bytes),
+  sendVideoFrame: (bytes) => invoke<{ keyframe: boolean; skipped: boolean }>("send_video", bytes),
+  setVideoDecodes: async (codecs) => {
+    await un(commands.setVideoDecodes(codecs));
+  },
   watchVideo: async (onFrame) => {
     let on = true;
     const channel = new Channel<ArrayBuffer>();

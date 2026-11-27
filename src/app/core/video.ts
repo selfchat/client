@@ -1,7 +1,9 @@
 /**
  * Video in a call: everyone's coming in, decoded onto canvases, and yours
- * going out from your camera. The window captures and encodes; the core
- * only carries the encoded frames (see lib/video-codec.ts and
+ * going out from your camera and your shared screen. The window captures
+ * and encodes (on the graphics card where it can, in the best codec the
+ * other side can play), and quality adapts to the connection on its own.
+ * The core only carries the encoded frames (see lib/video-codec.ts and
  * src-tauri/src/video.rs).
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
@@ -9,25 +11,150 @@ import { create } from "zustand";
 import { api, errorMessage, type CallInfo } from "./api";
 import { useVideoSettings } from "./voice";
 import { useCamera } from "../components/camera";
-import { CAN_DO_VIDEO, VideoHub, VideoSender, pumpTrack } from "../lib/video-codec";
+import { CAN_DO_VIDEO, SAFE_CODECS, VideoHub, VideoSender, capabilities, pumpTrack, type CodecFamily, type SenderInfo } from "../lib/video-codec";
 import { decodeVideoMessage, type VideoTrackName } from "../lib/video-frame";
 
 /** Everyone's video coming in. */
 export const videoHub = new VideoHub();
 
+type MyVideo = {
+  camera: MediaStream | null;
+  error: string | null;
+  /** How your camera and screen are being sent right now, for Call details. */
+  sending: Partial<Record<VideoTrackName, SenderInfo>>;
+  set: (s: Partial<Omit<MyVideo, "set">>) => void;
+};
+
 /** Your camera's picture for your own small view, and what went wrong with it. */
-export const useMyVideo = create<{ camera: MediaStream | null; error: string | null; set: (s: Partial<{ camera: MediaStream | null; error: string | null }>) => void }>(
-  (set) => ({ camera: null, error: null, set: (s) => set(s) }),
-);
+export const useMyVideo = create<MyVideo>((set) => ({ camera: null, error: null, sending: {}, set: (s) => set(s) }));
+
+/** How you chose to share your screen. */
+export type ShareOptions = {
+  /** The most lines to send; 0 sends it as it is. */
+  maxHeight: number;
+  maxFps: number;
+  /** Smooth motion (a video, a game) rather than sharp text. */
+  motion: boolean;
+};
+
+/** The screen, window or tab you're sharing, while you share it. */
+export const useScreenShare = create<{ stream: MediaStream | null; options: ShareOptions | null }>(() => ({ stream: null, options: null }));
+
+/**
+ * Asks the system which screen, window or tab to share (its own picker),
+ * at your chosen quality. Rejects if you cancel or it isn't allowed.
+ */
+export async function chooseScreen(options: ShareOptions): Promise<MediaStream> {
+  if (!navigator.mediaDevices?.getDisplayMedia) throw new Error("Screen sharing isn't available on this device yet.");
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: {
+      frameRate: { ideal: options.maxFps, max: options.maxFps },
+      ...(options.maxHeight > 0 ? { height: { ideal: options.maxHeight, max: options.maxHeight } } : {}),
+    },
+    audio: false,
+    // Offer everything: whole screens, windows and tabs, but not this window.
+    selfBrowserSurface: "exclude",
+    surfaceSwitching: "include",
+    monitorTypeSurfaces: "include",
+  } as DisplayMediaStreamOptions);
+  const track = stream.getVideoTracks()[0];
+  if (track) track.contentHint = options.motion ? "motion" : "detail";
+  return stream;
+}
+
+/** Shares a stream you chose in the call. */
+export async function startScreenShare(stream: MediaStream, options: ShareOptions) {
+  useMyVideo.getState().set({ error: null });
+  useScreenShare.setState({ stream, options });
+  // Stopping from the system's own "Stop sharing" ends it here too.
+  stream.getVideoTracks()[0]?.addEventListener("ended", () => void stopScreenShare());
+  try {
+    await api.setCallVideo("screen", true);
+  } catch (e) {
+    void stopScreenShare();
+    useMyVideo.getState().set({ error: errorMessage(e) });
+  }
+}
+
+/** Stops sharing your screen. */
+export async function stopScreenShare() {
+  const { stream } = useScreenShare.getState();
+  stream?.getTracks().forEach((t) => t.stop());
+  useScreenShare.setState({ stream: null, options: null });
+  await api.setCallVideo("screen", false).catch(() => {});
+}
+
+/** Tells the core which codecs this device can decode, once found. */
+let toldDecodes = false;
+function tellDecodes() {
+  if (toldDecodes || !CAN_DO_VIDEO) return;
+  toldDecodes = true;
+  void capabilities()
+    .then((c) => api.setVideoDecodes(c.decodes))
+    .catch(() => (toldDecodes = false));
+}
+
+/** The codec families everyone you send to can decode. */
+function receiverCodecs(call: CallInfo): CodecFamily[] {
+  let common: CodecFamily[] | null = null;
+  for (const p of call.people) {
+    const theirs = (p.videoCodecs?.length ? p.videoCodecs : SAFE_CODECS) as CodecFamily[];
+    common = common ? common.filter((c) => theirs.includes(c)) : theirs;
+  }
+  return common ?? [];
+}
+
+/** One of your tracks going out while it's on: encoded, adapted, sent. */
+function useSender(
+  name: VideoTrackName,
+  track: MediaStreamTrack | undefined,
+  on: boolean,
+  limits: { maxHeight: number; maxFps: number } | null,
+  call: CallInfo | null,
+  motion = false,
+) {
+  const setMine = useMyVideo((s) => s.set);
+  const sender = useRef<VideoSender | null>(null);
+  useEffect(() => {
+    if (!on || !track || !limits) return;
+    const s = new VideoSender(name, limits, (bytes) => api.sendVideoFrame(bytes), (message) => setMine({ error: message }), { motion });
+    sender.current = s;
+    const stop = pumpTrack(track, s);
+    // Its codec, size and bitrate, for Call details.
+    const report = setInterval(() => {
+      const info = s.info;
+      if (info) setMine({ sending: { ...useMyVideo.getState().sending, [name]: info } });
+    }, 1000);
+    return () => {
+      clearInterval(report);
+      stop();
+      s.close();
+      sender.current = null;
+      const rest = { ...useMyVideo.getState().sending };
+      delete rest[name];
+      setMine({ sending: rest });
+    };
+    // Limits change without starting again (setLimits below).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, track, !!limits, name, motion, setMine]);
+  // What the others can decode, and how the connection is doing.
+  const codecs = call ? receiverCodecs(call).join(",") : "";
+  useEffect(() => sender.current?.setReceivers(codecs ? (codecs.split(",") as CodecFamily[]) : []), [codecs, sender.current]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => sender.current?.setQuality(call?.quality ?? null), [call?.quality, sender.current]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (limits) sender.current?.setLimits(limits);
+  }, [limits?.maxHeight, limits?.maxFps]); // eslint-disable-line react-hooks/exhaustive-deps
+}
 
 /**
  * Runs the call's video while there is a call: mount once, next to the
- * call bar. Video from the call reaches the decoders; your camera, while
- * it's on in the call, goes through the encoder to the call.
+ * call bar. Video from the call reaches the decoders; your camera and
+ * shared screen, while they're on in the call, go to the call.
  */
 export function useCallVideo(call: CallInfo | null) {
   const live = call?.state === "active";
   const id = call?.id;
+  useEffect(tellDecodes, []);
 
   // Everyone's video, while the call is on.
   useEffect(() => {
@@ -72,25 +199,16 @@ export function useCallVideo(call: CallInfo | null) {
   useEffect(() => {
     if (!live) setMine({ error: null });
   }, [live, setMine]);
+  const cameraLimits = settings ? { maxHeight: settings.maxHeight, maxFps: settings.maxFps } : null;
+  useSender("camera", cam.stream?.getVideoTracks()[0], cameraOn, cameraLimits, call);
 
-  const track = cam.stream?.getVideoTracks()[0];
-  const limits = useRef(settings);
-  limits.current = settings;
+  // Your shared screen, while it's on in the call. A call that ends stops it.
+  const share = useScreenShare();
+  const screenOn = live && !!call?.screen && !!share.stream && CAN_DO_VIDEO;
+  useSender("screen", share.stream?.getVideoTracks()[0], screenOn, share.options, call, share.options?.motion);
   useEffect(() => {
-    const s = limits.current;
-    if (!cameraOn || !track || !s) return;
-    const sender = new VideoSender(
-      "camera",
-      { maxHeight: s.maxHeight, maxFps: s.maxFps },
-      (bytes) => api.sendVideoFrame(bytes),
-      (message) => setMine({ error: message }),
-    );
-    const stop = pumpTrack(track, sender);
-    return () => {
-      stop();
-      sender.close();
-    };
-  }, [cameraOn, track, settings?.maxHeight, settings?.maxFps, setMine]);
+    if (!call && useScreenShare.getState().stream) void stopScreenShare();
+  }, [call]);
 }
 
 /** Turns your camera on or off in the call, saying what went wrong if it can't. */
@@ -103,7 +221,7 @@ export async function setCamera(on: boolean) {
   }
 }
 
-/** Whether a person's track has drawn a picture yet (so it can replace their picture). */
+/** Whether a person's track has drawn a picture lately (so it can replace their picture). */
 export function useVideoShowing(identity: string, track: VideoTrackName): boolean {
   const key = VideoHub.key(identity, track);
   return useSyncExternalStore(
@@ -112,11 +230,16 @@ export function useVideoShowing(identity: string, track: VideoTrackName): boolea
   );
 }
 
-/** Of these people, whose cameras have drawn a picture: those can replace their picture. */
-export function useShowingCameras(identities: string[]): string[] {
+/** Of these people, whose track has drawn a picture lately: those can replace their picture. */
+export function useShowingTracks(identities: string[], track: VideoTrackName): string[] {
   const snapshot = useSyncExternalStore(
     (f) => videoHub.subscribe(f),
-    () => identities.filter((id) => videoHub.lastDrawn.has(VideoHub.key(id, "camera"))).join("\n"),
+    () => identities.filter((id) => videoHub.lastDrawn.has(VideoHub.key(id, track))).join("\n"),
   );
   return snapshot ? snapshot.split("\n") : [];
+}
+
+/** Of these people, whose cameras show. */
+export function useShowingCameras(identities: string[]): string[] {
+  return useShowingTracks(identities, "camera");
 }

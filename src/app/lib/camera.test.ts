@@ -34,6 +34,7 @@ test("the limits cap what the camera is asked for", () => {
     frameRate: { ideal: 30, max: 30 },
   });
   assert.equal("deviceId" in videoConstraints(null, 360, 15), false, "the system's camera");
+  assert.deepEqual(videoConstraints(null, 0, 0), { height: { ideal: 2160 }, frameRate: { ideal: 60 } }, "automatic: the camera's best");
 });
 
 test("a refused camera says where to allow it, on each system", () => {

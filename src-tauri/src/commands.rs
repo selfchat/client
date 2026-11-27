@@ -1626,6 +1626,16 @@ pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
     Ok(())
 }
 
+/// The video codec families this device can decode ("av1", "hevc", "vp9",
+/// "h264", "vp8"), as the window found them, to tell the others in calls.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_video_decodes(app: AppHandle, codecs: Vec<String>) -> R<()> {
+    let codecs = codecs.iter().filter_map(|c| selfchat_core::codec_named(c)).collect();
+    call_net(&app).await?.set_video_decodes(codecs);
+    Ok(())
+}
+
 /// Turns your camera, or sharing your screen, on or off in the call.
 #[tauri::command]
 #[specta::specta]
