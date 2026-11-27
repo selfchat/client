@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, Check, ChevronRight, ChevronUp, Monitor, MonitorUp, MonitorX } from "lucide-react";
+import { AppWindow, Check, ChevronRight, ChevronUp, Monitor, MonitorUp, MonitorX, Settings, Video } from "lucide-react";
 import { create } from "zustand";
 import { Button, Dialog, Select, Spinner, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
 import { chooseScreen, startScreenShare, stopScreenShare, useMyVideo, useScreenShare, type ShareOptions } from "../core/video";
@@ -124,32 +124,46 @@ const usePicker = create<{ open: boolean }>(() => ({ open: false }));
 /** How often the thumbnails catch up while the picker is open. */
 const REFRESH_MS = 2000;
 
+const TABS = [
+  { id: "window", label: "Applications", Icon: AppWindow, empty: "No app windows are open." },
+  { id: "screen", label: "Entire screen", Icon: Monitor, empty: "No screens were found." },
+  { id: "device", label: "Devices", Icon: Video, empty: "No video devices, like a capture card, are connected." },
+] as const;
+
+/** The options in a few words, for the picker's footer: "1080p · 30 fps". */
+function optionsLine(o: ShareOptions): string {
+  const res = o.maxHeight === 0 ? "Native resolution" : o.maxHeight === 2160 ? "4K" : `${o.maxHeight}p`;
+  return `${o.motion ? "Smoother video" : "Sharper text"} · ${res} · ${o.maxFps} fps`;
+}
+
 /**
- * selfchat's own picker: your screens and app windows with live
- * thumbnails, and how to share them. Mount once; `shareScreen` opens it.
+ * selfchat's own picker: app windows, whole screens and video devices,
+ * with live thumbnails. Clicking one shares it; the settings button at the
+ * bottom opens how. Mount once; `shareScreen` opens it.
  */
 export function ScreenPicker() {
   const open = usePicker((s) => s.open);
   const close = () => usePicker.setState({ open: false });
   const [sources, setSources] = useState<CaptureSource[] | null>(null);
-  const [tab, setTab] = useState<CaptureSource["kind"]>("screen");
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [tab, setTab] = useState<CaptureSource["kind"]>("window");
+  const [settings, setSettings] = useState(false);
   const { options, set } = useShareOptions();
 
   useEffect(() => {
     if (!open) return;
     setSources(null);
-    setChosen(null);
-    setTab("screen");
+    setSettings(false);
     let live = true;
+    let first = true;
     const load = () =>
       void api
         .captureSources()
         .then((s) => {
           if (!live || !s) return;
           setSources(s);
-          // The main screen is ready to share straight away.
-          setChosen((c) => c ?? s.find((x) => x.primary)?.id ?? s[0]?.id ?? null);
+          // Start on the first tab that has something in it.
+          if (first) setTab(TABS.find((t) => s.some((x) => x.kind === t.id))?.id ?? "window");
+          first = false;
         })
         .catch(() => {});
     load();
@@ -161,28 +175,16 @@ export function ScreenPicker() {
   }, [open]);
 
   const list = (sources ?? []).filter((s) => s.kind === tab);
-  const count = (kind: CaptureSource["kind"]) => (sources ?? []).filter((s) => s.kind === kind).length;
-  const picked = sources?.find((s) => s.id === chosen) ?? null;
   const share = (id: string) => {
     close();
     void shareSource(id);
   };
+  const current = TABS.find((t) => t.id === tab)!;
 
   return (
-    <Dialog
-      open={open}
-      onClose={close}
-      title="Share your screen"
-      description="Choose a whole screen or one app's window. Others see only what you choose."
-      className="max-w-[760px]"
-    >
-      <div role="tablist" aria-label="What to share" className="flex w-fit gap-1 rounded-xl bg-surface p-1">
-        {(
-          [
-            ["screen", "Screens", Monitor],
-            ["window", "Applications", AppWindow],
-          ] as const
-        ).map(([id, label, Icon]) => (
+    <Dialog open={open} onClose={close} title="Share your screen" className="max-w-[920px]">
+      <div role="tablist" aria-label="What to share" className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1">
+        {TABS.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
@@ -190,98 +192,106 @@ export function ScreenPicker() {
             aria-selected={tab === id}
             onClick={() => setTab(id)}
             className={cn(
-              "relative isolate flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] whitespace-nowrap transition-colors",
+              "relative isolate flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-[13.5px] whitespace-nowrap transition-colors",
               tab === id ? "font-medium text-fg" : "text-muted hover:text-fg",
             )}
           >
             {tab === id && <motion.span layoutId="share-picker-tab" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg bg-surface-2 shadow-sm" />}
             <Icon className="size-4" />
             {label}
-            {sources && <span className="text-[11px] text-faint">{count(id)}</span>}
           </button>
         ))}
       </div>
 
-      <div
-        role="radiogroup"
-        aria-label={tab === "screen" ? "Screens" : "Applications"}
-        className="-mx-1 mt-4 grid max-h-[46vh] grid-cols-2 gap-2 overflow-y-auto p-1 sm:grid-cols-3"
-      >
+      <div role="list" aria-label={current.label} className="-mx-1 mt-4 grid max-h-[58vh] grid-cols-1 gap-x-4 gap-y-3 overflow-y-auto p-1 sm:grid-cols-2">
         {!sources ? (
-          <div className="col-span-full flex justify-center py-16">
+          <div className="col-span-full flex justify-center py-20">
             <Spinner />
           </div>
         ) : list.length === 0 ? (
-          <p className="col-span-full py-16 text-center text-muted">{tab === "screen" ? "No screens were found." : "No app windows are open."}</p>
+          <p className="col-span-full py-20 text-center text-muted">{current.empty}</p>
         ) : (
-          list.map((s) => {
-            const on = s.id === chosen;
-            return (
+          list.map((s) => (
+            <div key={s.id} role="listitem" className="min-w-0">
               <button
-                key={s.id}
                 type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => setChosen(s.id)}
-                onDoubleClick={() => share(s.id)}
-                className={cn("flex min-w-0 flex-col gap-2 rounded-xl p-1.5 text-left transition-colors", on ? "bg-volt-soft" : "hover:bg-hover")}
+                aria-label={`Share ${s.name}`}
+                onClick={() => share(s.id)}
+                className="group flex w-full min-w-0 flex-col gap-2 rounded-xl p-1 text-left"
               >
-                <span className={cn("relative aspect-video overflow-hidden rounded-lg bg-black ring-1 ring-line", on && "ring-2 ring-volt")}>
-                  <img src={s.thumbnail} alt="" draggable={false} className="h-full w-full object-contain" />
-                  {s.primary && <span className="absolute top-1.5 left-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] text-white">Main screen</span>}
-                  <AnimatePresence>
-                    {on && (
-                      <motion.span
-                        key="on"
-                        initial={{ scale: 0.6, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        exit={{ scale: 0.6, opacity: 0 }}
-                        transition={spring.snappy}
-                        className="absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded-full bg-volt text-on-volt"
-                      >
-                        <Check className="size-3.5" />
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
-                </span>
-                <span className="flex min-w-0 items-center gap-2 px-1 pb-0.5">
-                  {s.kind === "screen" ? <Monitor className="size-4 shrink-0 text-muted" /> : <AppWindow className="size-4 shrink-0 text-muted" />}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] font-medium">{s.name}</span>
-                    <span className="block truncate text-[11.5px] text-muted">{s.kind === "screen" ? `${s.width}×${s.height}` : s.app}</span>
+                <span className="relative aspect-video w-full overflow-hidden rounded-lg bg-black ring-1 ring-line transition-shadow group-hover:ring-2 group-hover:ring-volt group-focus-visible:ring-2 group-focus-visible:ring-volt">
+                  {s.thumbnail ? (
+                    <img src={s.thumbnail} alt="" draggable={false} className="h-full w-full object-contain" />
+                  ) : (
+                    <span className="flex h-full items-center justify-center text-faint">
+                      <Video className="size-8" />
+                    </span>
+                  )}
+                  {s.primary && <span className="absolute top-2 left-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] text-white">Main screen</span>}
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+                    <span className="flex items-center gap-1.5 rounded-lg bg-volt px-3 py-1.5 text-[13px] font-medium text-on-volt">
+                      <MonitorUp className="size-4" />
+                      Share
+                    </span>
                   </span>
                 </span>
+                <span className="flex min-w-0 items-center gap-2 px-0.5">
+                  {s.icon ? (
+                    <img src={s.icon} alt="" className="size-4 shrink-0 rounded" />
+                  ) : s.kind === "screen" ? (
+                    <Monitor className="size-4 shrink-0 text-muted" />
+                  ) : s.kind === "device" ? (
+                    <Video className="size-4 shrink-0 text-muted" />
+                  ) : (
+                    <AppWindow className="size-4 shrink-0 text-muted" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">
+                    {s.kind === "window" && s.app ? `${s.name} - ${s.app}` : s.name}
+                  </span>
+                  {s.kind === "screen" && <span className="shrink-0 text-[12px] text-faint">{`${s.width}×${s.height}`}</span>}
+                </span>
               </button>
-            );
-          })
+            </div>
+          ))
         )}
       </div>
 
-      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[12px] text-muted">Resolution</span>
-          <Select label="Resolution" value={options.maxHeight} onChange={(v) => set({ maxHeight: v })} options={RESOLUTIONS} />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[12px] text-muted">Frame rate</span>
-          <Select label="Frame rate" value={options.maxFps} onChange={(v) => set({ maxFps: v })} options={FRAME_RATES} />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[12px] text-muted">Best for</span>
-          <Select label="Best for" value={options.motion ? 1 : 0} onChange={(v) => set({ motion: v === 1 })} options={KINDS} />
-        </div>
-      </div>
-      <p className="mt-2 text-[12px] text-faint">
-        {options.motion ? "Smooth for videos and games; lowers sharpness first on a slow connection." : "Keeps text sharp; lowers the frame rate first on a slow connection."}
-      </p>
+      <AnimatePresence initial={false}>
+        {settings && (
+          <motion.div key="settings" {...collapse} className="overflow-hidden">
+            <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3 sm:grid-cols-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[12px] text-muted">Best for</span>
+                <Select label="Best for" value={options.motion ? 1 : 0} onChange={(v) => set({ motion: v === 1 })} options={KINDS} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[12px] text-muted">Resolution</span>
+                <Select label="Resolution" value={options.maxHeight} onChange={(v) => set({ maxHeight: v })} options={RESOLUTIONS} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[12px] text-muted">Frame rate</span>
+                <Select label="Frame rate" value={options.maxFps} onChange={(v) => set({ maxFps: v })} options={FRAME_RATES} />
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      <div className="mt-5 flex items-center justify-end gap-2">
-        <Button variant="ghost" onClick={close}>
-          Cancel
-        </Button>
-        <Button variant="primary" disabled={!picked} onClick={() => picked && share(picked.id)}>
-          <MonitorUp className="size-4" />
-          {picked ? `Share ${picked.name}` : "Share"}
+      <div className="mt-4 flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13.5px] font-medium">{options.motion ? "Motion and video" : "Text and detail"}</p>
+          <p className="truncate text-[12px] text-muted">{optionsLine(options)}</p>
+        </div>
+        <Button
+          variant="secondary"
+          size="icon"
+          aria-label={settings ? "Hide sharing settings" : "Sharing settings"}
+          aria-expanded={settings}
+          data-tooltip={settings ? "Hide sharing settings" : "Sharing settings"}
+          className={cn(settings && "bg-volt-soft text-volt-text")}
+          onClick={() => setSettings((v) => !v)}
+        >
+          <Settings />
         </Button>
       </div>
     </Dialog>

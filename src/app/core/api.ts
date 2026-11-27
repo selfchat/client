@@ -541,8 +541,9 @@ export function randomAvatarColor(): string {
 /** A screen or an app's window you could share. */
 export type CaptureSource = {
   id: string;
-  kind: "screen" | "window";
-  /** The screen's name ("Screen 1"), or the window's title. */
+  /** A whole screen, one app's window, or a video device such as a capture card. */
+  kind: "screen" | "window" | "device";
+  /** The screen's name ("Screen 1"), the window's title, or the device's name. */
   name: string;
   /** The app a window belongs to. */
   app: string | null;
@@ -550,8 +551,10 @@ export type CaptureSource = {
   height: number;
   /** The main screen. */
   primary: boolean;
-  /** A small picture of it now, as a data URL. */
-  thumbnail: string;
+  /** A small picture of it now, as a data URL. Devices have none until shared. */
+  thumbnail: string | null;
+  /** The app's icon, as a data URL, for a window. */
+  icon: string | null;
 };
 
 export const api: CoreApi = isTauri() && import.meta.env.VITE_SELFCHAT_DEMO !== "1" ? tauriApi : mockApi;
