@@ -336,6 +336,14 @@ impl Net {
         Ok(channel.id)
     }
 
+    /// Adds a category after the others, returning its id.
+    pub async fn create_community_category(&self, community: &str, name: &str) -> Result<String> {
+        let c = self.stored(community)?;
+        let req = CommunityRequest::CreateCategory { community: c.id.clone(), name: name.trim().into() };
+        let CommunityResponse::Category { category } = self.community_call(&c.server, &req).await? else { return Err(unexpected()) };
+        Ok(category.id)
+    }
+
     /// Puts the community's channels and categories in this order.
     pub async fn set_community_layout(&self, community: &str, loose: Vec<String>, categories: Vec<(String, Vec<String>)>) -> Result<()> {
         let layout = proto::Layout {

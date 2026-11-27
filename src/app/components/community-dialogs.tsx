@@ -11,7 +11,7 @@ import { Button, Dialog, Field, Input, Select, Spinner, Switch, cn } from "@self
 import { LIVE, roleOf, useCommunities, type Community } from "../core/communities";
 import { api, errorMessage } from "../core/api";
 
-type Kind = "invite" | "settings" | "notifications" | "addChannel";
+type Kind = "invite" | "settings" | "notifications" | "addChannel" | "addCategory";
 
 interface DialogState {
   kind: Kind | null;
@@ -47,6 +47,7 @@ export function CommunityDialogs() {
       <SettingsDialog open={kind === "settings"} onClose={hide} community={c} />
       <NotificationsDialog open={kind === "notifications"} onClose={hide} community={c} />
       <AddChannelDialog open={kind === "addChannel"} onClose={hide} community={c} categoryId={categoryId} />
+      <AddCategoryDialog open={kind === "addCategory"} onClose={hide} community={c} />
     </>
   );
 }
@@ -249,6 +250,59 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
           <Button type="submit" variant="primary" disabled={!clean || busy}>
             {busy && <Spinner />}
             Add channel
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function AddCategoryDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
+  const addCategory = useCommunities((s) => s.addCategory);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      setName("");
+      setError(null);
+    }
+  }, [open]);
+  const clean = name.trim();
+  const submit = async () => {
+    if (!clean || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await addCategory(community.id, clean);
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onClose={onClose} title="Add a category" description={`A heading that groups channels in ${community.name}.`}>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <Field label="Name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Events" maxLength={40} data-autofocus />
+        </Field>
+        {error && (
+          <p role="alert" className="text-[13px] text-danger">
+            {error}
+          </p>
+        )}
+        <div className="mt-1 flex justify-end">
+          <Button type="submit" variant="primary" disabled={!clean || busy}>
+            {busy && <Spinner />}
+            Add category
           </Button>
         </div>
       </form>

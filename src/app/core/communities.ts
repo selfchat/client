@@ -117,6 +117,8 @@ interface CommunitiesState {
   /** Move a category, with its channels, to a position among the categories. */
   moveCategory: (communityId: string, categoryId: string, index: number) => void;
   addChannel: (communityId: string, channel: { name: string; kind: "text" | "voice"; categoryId: string | null }) => Promise<string>;
+  /** Adds a category after the others; returns its id. */
+  addCategory: (communityId: string, name: string) => Promise<string>;
   request: (identity: string) => void;
 }
 
@@ -207,6 +209,16 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
       loose: categoryId ? c.loose : [...c.loose, id],
       categories: c.categories.map((k) => (k.id === categoryId ? { ...k, channels: [...k.channels, id] } : k)),
     }));
+    return id;
+  },
+  addCategory: async (communityId, name) => {
+    if (LIVE) {
+      const id = await api.createCommunityCategory(communityId, name);
+      await get().reload(communityId);
+      return id;
+    }
+    const id = `${communityId}-category-${Date.now().toString(36)}`;
+    get().update(communityId, (c) => ({ ...c, categories: [...c.categories, { id, name, channels: [], folded: false }] }));
     return id;
   },
   request: (identity) => set((s) => ({ requested: [...new Set([...s.requested, identity])] })),

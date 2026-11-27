@@ -393,6 +393,8 @@ export interface CoreApi {
   communityTyping(communityId: string, channelId: string): Promise<void>;
   /** Adds a channel or voice channel; returns its id. */
   createCommunityChannel(communityId: string, name: string, voice: boolean, categoryId: string | null): Promise<string>;
+  /** Adds a category after the others; returns its id. */
+  createCommunityCategory(communityId: string, name: string): Promise<string>;
   /** Puts the channels and categories in this order: every one exactly once. */
   setCommunityLayout(communityId: string, loose: string[], categories: [string, string[]][]): Promise<void>;
   createCommunityInvite(communityId: string, maxUses: number | null, expiresAt: number | null): Promise<CommunityInviteView>;

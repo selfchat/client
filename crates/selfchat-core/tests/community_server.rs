@@ -90,11 +90,16 @@ async fn create_invite_join_and_talk() {
     let page = nb.community_messages(&made.id, &general, None).await.unwrap();
     assert!(page.messages.iter().all(|m| m.id != sent.id), "a moderator's delete removes it");
 
-    // A new channel reaches Bob as a change to the community.
+    // A new category, and a channel in it, reach Bob as changes to the community.
     bob_events.lock().unwrap().clear();
-    let books = na.create_community_channel(&made.id, "books", false, None).await.unwrap();
+    let shelf = na.create_community_category(&made.id, " Shelf ").await.unwrap();
+    let books = na.create_community_channel(&made.id, "books", false, Some(shelf.clone())).await.unwrap();
     wait_for(&bob_events, "the new channel", |e| matches!(e, CoreEvent::Community { channel: None, .. })).await;
-    assert!(nb.community(&made.id).await.unwrap().channels.iter().any(|c| c.id == books));
+    let seen = nb.community(&made.id).await.unwrap();
+    assert!(seen.channels.iter().any(|c| c.id == books));
+    let category = seen.categories.iter().find(|k| k.id == shelf).expect("Bob sees the category");
+    assert_eq!((category.name.as_str(), category.channels.as_slice()), ("Shelf", [books.clone()].as_slice()));
+    assert!(nb.create_community_category(&made.id, "Mine").await.is_err(), "members can't add categories");
 
     // Bob leaves; the owner can't.
     nb.leave_community(&made.id).await.unwrap();

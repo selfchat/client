@@ -1934,6 +1934,17 @@ async createCommunityChannel(communityId: string, name: string, voice: boolean, 
 }
 },
 /**
+ * Adds a category after the others, returning its id.
+ */
+async createCommunityCategory(communityId: string, name: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_community_category", { communityId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Puts a community's channels and categories in this order: every
  * channel and category exactly once.
  */

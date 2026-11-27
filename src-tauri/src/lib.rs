@@ -229,6 +229,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             react_community_message,
             community_typing,
             create_community_channel,
+            create_community_category,
             set_community_layout,
             create_community_invite,
         ])

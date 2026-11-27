@@ -1570,6 +1570,9 @@ export const mockApi: CoreApi = {
   async createCommunityChannel() {
     throw new CoreError("Communities need the desktop app.");
   },
+  async createCommunityCategory() {
+    throw new CoreError("Communities need the desktop app.");
+  },
   async setCommunityLayout() {},
   async createCommunityInvite() {
     throw new CoreError("Communities need the desktop app.");

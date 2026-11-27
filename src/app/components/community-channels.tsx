@@ -8,7 +8,7 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, Hash, LogOut, Plus, Settings, UserPlus, Volume2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, LogOut, Plus, Settings, UserPlus, Volume2 } from "lucide-react";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
@@ -139,6 +139,12 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
             const r = e.currentTarget.getBoundingClientRect();
             menu.open({ ...e, preventDefault: () => {}, clientX: r.left + 4, clientY: r.bottom + 4 }, [
               { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
+              ...(manage
+                ? [
+                    { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, null) },
+                    { label: "Add a category", icon: <FolderPlus />, run: () => show("addCategory", community.id) },
+                  ]
+                : []),
               { label: "Community settings", icon: <Settings />, run: () => show("settings", community.id) },
               { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
               { label: "Mark all as read", icon: <CheckCheck />, run: () => readCommunity(community.id) },

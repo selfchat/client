@@ -268,6 +268,7 @@ export const tauriApi: CoreApi = {
     await un(commands.communityTyping(communityId, channelId));
   },
   createCommunityChannel: (communityId, name, voice, categoryId) => un(commands.createCommunityChannel(communityId, name, voice, categoryId)),
+  createCommunityCategory: (communityId, name) => un(commands.createCommunityCategory(communityId, name)),
   setCommunityLayout: async (communityId, loose, categories) => {
     await un(commands.setCommunityLayout(communityId, loose, categories));
   },

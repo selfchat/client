@@ -2019,6 +2019,13 @@ pub async fn create_community_channel(
     Ok(running_net(&app).await?.create_community_channel(&community_id, &name, voice, category_id).await?)
 }
 
+/// Adds a category after the others, returning its id.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_community_category(app: AppHandle, community_id: String, name: String) -> R<String> {
+    Ok(running_net(&app).await?.create_community_category(&community_id, &name).await?)
+}
+
 /// Puts a community's channels and categories in this order: every
 /// channel and category exactly once.
 #[tauri::command]
