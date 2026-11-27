@@ -115,6 +115,9 @@ export const tauriApi: CoreApi = {
   setFileCleanup: (days, min) => un(commands.setFileCleanup(days, min)),
   removeFromThisDevice: () => un(commands.removeFromThisDevice()).then(() => {}),
   gifStatus: () => un(commands.gifStatus()),
+  setOwnGifRelay: async (address) => {
+    await un(commands.setOwnGifRelay(address));
+  },
   gifKeyServices: () => un(commands.gifKeyServices()),
   setGifKey: async (service, key) => {
     await un(commands.setGifKey(service, key));

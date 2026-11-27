@@ -133,6 +133,7 @@ export type {
   GifSearch,
   GifStatus,
   GifInfo,
+  GifRelayChoice,
   Theme,
   UserStatus,
   FriendRecovery,
@@ -271,8 +272,10 @@ export interface CoreApi {
   setFileCleanup(olderThanDays: number, minBytes: number): Promise<FileCleanup>;
   /** Removes selfchat from this device (your other devices keep the account), then restarts at the start screen. */
   removeFromThisDevice(): Promise<void>;
-  /** How GIF search works right now: your mailbox server, a friend's, directly, or not yet. */
+  /** How GIF search works right now: your mailbox server, a friend's, a GIF relay, directly, or not yet. */
   gifStatus(): Promise<GifStatus>;
+  /** Checks your own GIF relay answers, then searches GIFs through it. */
+  setOwnGifRelay(address: string): Promise<void>;
   /** Which services this device has your own GIF key for. */
   gifKeyServices(): Promise<GifKeyService[]>;
   /** Checks a GIF key with its service and keeps it on this device. */

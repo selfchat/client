@@ -157,6 +157,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             download_link_video,
             remove_from_this_device,
             gif_status,
+            set_own_gif_relay,
             share_mailbox_gifs,
             gif_search,
             gif_data,
