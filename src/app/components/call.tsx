@@ -7,8 +7,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Maximize2, Mic, MicOff, MonitorUp, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff, WifiOff } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Maximize, Maximize2, Mic, MicOff, Minimize, MonitorUp, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff, WifiOff, X } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
@@ -27,6 +28,7 @@ import {
   type Message,
 } from "../core/api";
 import { useAppState, useCall, useChats, useContacts, useProfile } from "../core/queries";
+import { isMacDesktop, isMobileDevice } from "../lib/platform";
 import { useCallSampling } from "../lib/call-history";
 import { canNotify, isDnd } from "../core/presence";
 import { QUALITY_TEXT } from "../lib/call-details";
@@ -206,6 +208,15 @@ function CallPanel({ call }: { call: CallInfo }) {
   const sharing = useScreenShare((s) => s.stream);
   const videoError = useMyVideo((s) => s.error);
   const stageBox = useRef<HTMLDivElement>(null);
+  // The focus view: the stage over the whole window. It closes when there's nothing to show.
+  const [focus, setFocus] = useState(false);
+  const focused = focus && !!stage && open;
+  useEffect(() => setFocus(false), [call.id]);
+  useEffect(() => {
+    if (!stage) setFocus(false);
+  }, [!!stage]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stageTitle = stage ? (stage.track === "screen" ? `${stage.name}'s screen` : stage.name) : "";
+  const showStrip = !!stage && (call.group || screens.length > 1 || (stage.track === "screen" && showing.length > 0));
   // Someone's video starting opens the big view, so it can be seen.
   const anyVideo = screens.length + showing.length;
   useEffect(() => {
@@ -216,6 +227,75 @@ function CallPanel({ call }: { call: CallInfo }) {
   useEffect(() => {
     if (!open) setVolume(null);
   }, [open, call.id]);
+  // The video on the stage, with their camera in the corner while they share
+  // their screen, and yours (which you can drag aside) in a direct call.
+  const stageVideo = (big: boolean) =>
+    stage && (
+      <>
+        <PersonVideo identity={stage.identity} name={stage.name} track={stage.track} />
+        {stage.track === "screen" && showing.includes(stage.identity) && !pin && !big && (
+          <div className={"absolute top-2 right-12 aspect-video w-[18%] min-w-24 overflow-hidden rounded-lg border border-white/20 bg-black"}>
+            <PersonVideo identity={stage.identity} name={stage.name} track="camera" />
+          </div>
+        )}
+        {myCamera && !call.group && (
+          // Your own picture: small, and you can move it out of the way.
+          <motion.div
+            drag
+            dragConstraints={stageBox}
+            dragMomentum={false}
+            dragElastic={0}
+            aria-label="Your camera"
+            className={cn(
+              "absolute right-3 bottom-3 aspect-video min-w-28 cursor-grab overflow-hidden rounded-lg border border-white/20 bg-black shadow-pane active:cursor-grabbing",
+              big ? "w-[16%] max-w-72" : "w-[22%]",
+            )}
+          >
+            <SelfView stream={myCamera} />
+          </motion.div>
+        )}
+      </>
+    );
+  // Everyone else under the stage, small: click one with video to see it big.
+  const strip = showStrip && stage && (
+    <div className="flex max-w-full gap-2 overflow-x-auto pb-1">
+                  {me && (
+                    <VideoTile
+                      className="w-36 shrink-0"
+                      name={me.name}
+                      label="You"
+                      color={me.color}
+                      src={me.avatar ?? null}
+                      speaking={!!levels?.me}
+                      muted={!call.microphone}
+                      video={myCamera ? <SelfView stream={myCamera} /> : null}
+                    />
+                  )}
+                  {tiles.flatMap((t) => {
+                    const out: { key: string; track: VideoTrackName }[] = [];
+                    if (screens.includes(t.identity)) out.push({ key: `${t.identity}:screen`, track: "screen" });
+                    out.push({ key: `${t.identity}:camera`, track: "camera" });
+                    return out
+                      .filter((x) => !(stage.identity === t.identity && stage.track === x.track))
+                      .map((x) => {
+                        const has = x.track === "screen" || showing.includes(t.identity);
+                        return (
+                          <VideoTile
+                            key={x.key}
+                            className="w-36 shrink-0"
+                            name={x.track === "screen" ? `${t.name}'s screen` : t.name}
+                            color={t.color}
+                            src={t.src}
+                            speaking={x.track === "camera" && t.speaking}
+                            muted={x.track === "camera" && t.muted}
+                            video={has ? <PersonVideo identity={t.identity} name={t.name} track={x.track} /> : null}
+                            onPick={has ? () => setPinned({ identity: t.identity, track: x.track }) : undefined}
+                          />
+                        );
+                      });
+                  })}
+                </div>
+  );
   const notice = useQualityNotice(call, (id) => find(id)?.name ?? "Someone");
   const callerName = !call.outgoing ? find(call.friendId)?.name : undefined;
   return (
@@ -313,85 +393,35 @@ function CallPanel({ call }: { call: CallInfo }) {
         {open && (
           <motion.div key="big" {...collapse} className="overflow-hidden">
             <div className="flex flex-col items-center gap-5 px-4 pt-3 pb-5">
-              {stage && (
+              {stage && !focused && (
                 <div
                   ref={stageBox}
+                  onDoubleClick={() => setFocus(true)}
                   className="relative aspect-video h-[min(44vh,440px)] max-w-full overflow-hidden rounded-xl bg-black"
                 >
-                  <PersonVideo identity={stage.identity} name={stage.name} track={stage.track} />
-                  <span className="absolute bottom-2 left-2 rounded-md bg-black/55 px-2 py-0.5 text-[12px] text-white">
-                    {stage.track === "screen" ? `${stage.name}'s screen` : stage.name}
-                  </span>
+                  {stageVideo(false)}
+                  <span className="absolute bottom-2 left-2 rounded-md bg-black/55 px-2 py-0.5 text-[12px] text-white">{stageTitle}</span>
                   <button
                     type="button"
-                    aria-label="Fill the window"
-                    data-tooltip="Fill the window"
+                    aria-label="Open focus view"
+                    data-tooltip="Focus view"
                     data-tooltip-side="left"
-                    onClick={() => void stageBox.current?.requestFullscreen?.().catch(() => {})}
+                    onClick={() => setFocus(true)}
                     className="absolute top-2 right-2 flex size-8 items-center justify-center rounded-lg bg-black/45 text-white/90 hover:bg-black/65"
                   >
                     <Maximize2 className="size-4" />
                   </button>
-                  {stage.track === "screen" && showing.includes(stage.identity) && !pin && (
-                    <div className="absolute top-2 right-12 aspect-video w-[18%] min-w-24 overflow-hidden rounded-lg border border-white/20 bg-black">
-                      <PersonVideo identity={stage.identity} name={stage.name} track="camera" />
-                    </div>
-                  )}
-                  {myCamera && !call.group && (
-                    // Your own picture: small, and you can move it out of the way.
-                    <motion.div
-                      drag
-                      dragConstraints={stageBox}
-                      dragMomentum={false}
-                      dragElastic={0}
-                      aria-label="Your camera"
-                      className="absolute right-3 bottom-3 aspect-video w-[22%] min-w-28 cursor-grab overflow-hidden rounded-lg border border-white/20 bg-black shadow-pane active:cursor-grabbing"
-                    >
-                      <SelfView stream={myCamera} />
-                    </motion.div>
-                  )}
                 </div>
               )}
-              {stage && (call.group || screens.length > 1 || (stage.track === "screen" && showing.length > 0)) && (
-                // Everyone else under the stage, small: click one with video to see it big.
-                <div className="flex max-w-full gap-2 overflow-x-auto pb-1">
-                  {me && (
-                    <VideoTile
-                      className="w-36 shrink-0"
-                      name={me.name}
-                      label="You"
-                      color={me.color}
-                      src={me.avatar ?? null}
-                      speaking={!!levels?.me}
-                      muted={!call.microphone}
-                      video={myCamera ? <SelfView stream={myCamera} /> : null}
-                    />
-                  )}
-                  {tiles.flatMap((t) => {
-                    const out: { key: string; track: VideoTrackName }[] = [];
-                    if (screens.includes(t.identity)) out.push({ key: `${t.identity}:screen`, track: "screen" });
-                    out.push({ key: `${t.identity}:camera`, track: "camera" });
-                    return out
-                      .filter((x) => !(stage.identity === t.identity && stage.track === x.track))
-                      .map((x) => {
-                        const has = x.track === "screen" || showing.includes(t.identity);
-                        return (
-                          <VideoTile
-                            key={x.key}
-                            className="w-36 shrink-0"
-                            name={x.track === "screen" ? `${t.name}'s screen` : t.name}
-                            color={t.color}
-                            src={t.src}
-                            speaking={x.track === "camera" && t.speaking}
-                            muted={x.track === "camera" && t.muted}
-                            video={has ? <PersonVideo identity={t.identity} name={t.name} track={x.track} /> : null}
-                            onPick={has ? () => setPinned({ identity: t.identity, track: x.track }) : undefined}
-                          />
-                        );
-                      });
-                  })}
-                </div>
+              {focused && (
+                <p className="flex items-center gap-2 text-[12.5px] text-muted">
+                  {stageTitle} is open in focus view.
+                  <button type="button" className="font-medium text-fg hover:underline" onClick={() => setFocus(false)}>
+                    Show it here
+                  </button>
+                </p>
               )}
+              {showStrip && !focused && strip}
               {grid && (
                 // A group with cameras on: everyone, in a grid.
                 <PeopleGrid
@@ -477,7 +507,198 @@ function CallPanel({ call }: { call: CallInfo }) {
           </motion.div>
         )}
       </AnimatePresence>
+      <FocusView open={focused} title={stageTitle} onClose={() => setFocus(false)} strip={showStrip ? strip : null} controls={<CallControls call={call} big />}>
+        <div ref={stageBox} className="relative h-full w-full">
+          {focused && stageVideo(true)}
+        </div>
+      </FocusView>
     </div>
+  );
+}
+
+/** How long the mouse stays still before the focus view's bars fade away. */
+const FOCUS_IDLE_MS = 2500;
+
+/** The window full screen: the app's window in the app, the page in a browser. */
+function useFullScreen() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (isTauri()) {
+      const win = getCurrentWindow();
+      const check = () => void win.isFullscreen().then(setOn, () => {});
+      check();
+      let stop: (() => void) | undefined;
+      let gone = false;
+      void win.onResized(check).then((u) => (gone ? u() : (stop = u)));
+      return () => {
+        gone = true;
+        stop?.();
+      };
+    }
+    const change = () => setOn(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", change);
+    return () => document.removeEventListener("fullscreenchange", change);
+  }, []);
+  const set = useCallback(async (want: boolean) => {
+    try {
+      if (isTauri()) {
+        await getCurrentWindow().setFullscreen(want);
+        setOn(want);
+      } else if (want) await document.documentElement.requestFullscreen();
+      else if (document.fullscreenElement) await document.exitFullscreen();
+    } catch {
+      // Full screen isn't allowed here; the focus view still fills the window.
+    }
+  }, []);
+  return { on, set };
+}
+
+const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+
+/**
+ * The focus view: one video (a shared screen or a camera) as big as the
+ * window, the others in a strip under it, and the call's buttons. The bars
+ * fade away while the mouse is still and come back when it moves. Full
+ * screen makes the window cover the display. Esc leaves full screen, then
+ * the focus view; F and double-clicking switch full screen.
+ */
+function FocusView({
+  open,
+  title,
+  onClose,
+  strip,
+  controls,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  strip: ReactNode;
+  controls: ReactNode;
+  children: ReactNode;
+}) {
+  const full = useFullScreen();
+  const [idle, setIdle] = useState(false);
+  const [people, setPeople] = useState(true);
+  const over = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const wake = useCallback(() => {
+    setIdle(false);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => !over.current && setIdle(true), FOCUS_IDLE_MS);
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    wake();
+    return () => clearTimeout(timer.current);
+  }, [open, wake]);
+  // Leaving the focus view leaves full screen too.
+  const fullOn = useRef(full.on);
+  fullOn.current = full.on;
+  const setFull = full.set;
+  useEffect(() => {
+    if (!open && fullOn.current) void setFull(false);
+  }, [open, setFull]);
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => {
+      wake();
+      if (e.defaultPrevented || typingIn(e.target)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (fullOn.current) void setFull(false);
+        else onClose();
+      } else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey && !isMobileDevice) {
+        e.preventDefault();
+        void setFull(!fullOn.current);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [open, onClose, setFull, wake]);
+  const hold = { onPointerEnter: () => (over.current = true), onPointerLeave: () => ((over.current = false), wake()), onFocus: wake };
+  const bars = { animate: { opacity: idle ? 0 : 1 }, transition: { duration: 0.2 }, style: { pointerEvents: idle ? "none" : "auto" } } as const;
+  return createPortal(
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="focus"
+          {...fade}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${title}, focus view`}
+          onPointerMove={wake}
+          onPointerDown={wake}
+          className={cn("fixed inset-0 z-40 flex flex-col bg-black text-white", idle && "cursor-none")}
+          style={{
+            paddingTop: "env(safe-area-inset-top)",
+            paddingRight: "env(safe-area-inset-right)",
+            paddingBottom: "env(safe-area-inset-bottom)",
+            paddingLeft: "env(safe-area-inset-left)",
+          }}
+        >
+          <div className="relative min-h-0 flex-1" onDoubleClick={isMobileDevice ? undefined : () => void setFull(!full.on)}>
+            {children}
+            <motion.div
+              {...bars}
+              {...hold}
+              className={cn(
+                "absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/70 to-transparent px-4 pt-3 pb-8",
+                isMacDesktop && !full.on && "pl-24",
+              )}
+            >
+              <p className="min-w-0 flex-1 truncate text-[14px] font-medium">{title}</p>
+              {strip && (
+                <button
+                  type="button"
+                  aria-pressed={people}
+                  aria-label={people ? "Hide people" : "Show people"}
+                  data-tooltip={people ? "Hide people" : "Show people"}
+                  data-tooltip-side="bottom"
+                  onClick={() => setPeople(!people)}
+                  className="flex size-9 items-center justify-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
+                >
+                  <Users className="size-[18px]" />
+                </button>
+              )}
+              {!isMobileDevice && (
+                <button
+                  type="button"
+                  aria-label={full.on ? "Exit full screen" : "Full screen"}
+                  data-tooltip={full.on ? "Exit full screen (F)" : "Full screen (F)"}
+                  data-tooltip-side="bottom"
+                  onClick={() => void setFull(!full.on)}
+                  className="flex size-9 items-center justify-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
+                >
+                  {full.on ? <Minimize className="size-[18px]" /> : <Maximize className="size-[18px]" />}
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Close focus view"
+                data-tooltip="Close focus view (Esc)"
+                data-tooltip-side="bottom"
+                onClick={onClose}
+                className="flex size-9 items-center justify-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
+              >
+                <X className="size-[18px]" />
+              </button>
+            </motion.div>
+          </div>
+          <motion.div {...bars} {...hold} className="flex shrink-0 flex-col items-center gap-3 px-4 pt-3 pb-4">
+            <AnimatePresence initial={false}>
+              {strip && people && (
+                <motion.div key="people" {...collapse} className="flex max-w-full justify-center overflow-hidden">
+                  {strip}
+                </motion.div>
+              )}
+            </AnimatePresence>
+            <div className="rounded-2xl bg-white/10 px-3 py-2 backdrop-blur">{controls}</div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body,
   );
 }
 

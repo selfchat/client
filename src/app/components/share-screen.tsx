@@ -17,7 +17,7 @@ import { cameraPlatform } from "../lib/camera";
 import type { CallInfo } from "../core/api";
 
 const RESOLUTIONS = [
-  { value: 0, label: "As it is" },
+  { value: 0, label: "Native resolution" },
   { value: 2160, label: "4K (2160p)" },
   { value: 1440, label: "1440p" },
   { value: 1080, label: "Full HD (1080p)" },
