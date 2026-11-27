@@ -35,6 +35,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 mod call;
+mod community;
 mod friend_code;
 mod add_device;
 mod backups;
@@ -178,6 +179,11 @@ pub struct Net {
     conns: Mutex<HashMap<EndpointId, Connection>>,
     /// Connections to mailbox servers (a different ALPN).
     node_conns: Mutex<HashMap<EndpointId, Connection>>,
+    /// Connections to community servers, signed in: a slot per server, so
+    /// connecting to one that's offline never holds up the others.
+    community_conns: Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<Option<Connection>>>>>,
+    /// Community servers with a live subscription running.
+    community_subs: Mutex<HashSet<String>>,
     /// When each of your nodes last got fresh key packages.
     restocked: Mutex<HashMap<String, i64>>,
     /// Devices that just failed to connect, until when.
@@ -311,6 +317,8 @@ impl Net {
             hello_wake: Notify::new(),
             conns: Mutex::new(HashMap::new()),
             node_conns: Mutex::new(HashMap::new()),
+            community_conns: Mutex::new(HashMap::new()),
+            community_subs: Mutex::new(HashSet::new()),
             restocked: Mutex::new(HashMap::new()),
             unreachable: Mutex::new(HashMap::new()),
             sent_presence: Mutex::new(None),
@@ -373,6 +381,7 @@ impl Net {
             tasks.push(tokio::spawn(Self::record_loop(Arc::downgrade(&net))));
         }
         *net.tasks.lock().expect("tasks lock") = tasks;
+        net.start_community_sync();
         net.wake.notify_one();
         Ok(net)
     }

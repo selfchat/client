@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { playSound } from "./sounds";
+import { useCommunities } from "./communities";
 import { api, type AppState, type ChatSummary, type GroupGrant, type MailboxDetails, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
 
 export const qk = {
@@ -338,6 +339,12 @@ export function useCoreEvents() {
         void qc.invalidateQueries({ queryKey: ["backup-storages"] });
       } else if (e.kind === "gifFavorites") {
         void qc.invalidateQueries({ queryKey: ["gifFavorites"] });
+      } else if (e.kind === "community") {
+        // A channel's messages changed, or the community itself did.
+        if (e.channel) void qc.invalidateQueries({ queryKey: ["community-messages", e.channel] });
+        else void useCommunities.getState().reload(e.communityId);
+      } else if (e.kind === "communityTyping") {
+        if (e.identity !== qc.getQueryData<AppState>(qk.state)?.profile?.identityId) useCommunities.getState().setTyping(e.channel, e.identity);
       } else if (e.kind === "network") {
         later(["network"]);
         later(["mailbox-servers"]);
@@ -347,6 +354,11 @@ export function useCoreEvents() {
         later(["chat-path"]);
       }
     });
+    // Your communities, from their servers.
+    useCommunities
+      .getState()
+      .load()
+      .catch(() => useCommunities.setState({ loaded: true }));
     return () => {
       off();
       clearTimeout(timer);

@@ -51,7 +51,7 @@ web/, site/, e2e/    Web client (phase 5), Next.js site (public release), end-to
 
 ## Develop
 
-Needs Rust (stable), Node 22+, pnpm 10, and the
+Needs Rust (stable), Node 26, pnpm 10, and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). The
 protocol (selfchat/proto) and the mailbox engine (selfchat/server) come
 from private repositories, fetched with your git login.

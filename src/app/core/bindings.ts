@@ -1199,11 +1199,23 @@ async removeFromThisDevice() : Promise<Result<null, CommandError>> {
 },
 /**
  * How GIF search works right now: through your mailbox server, a
- * friend's, directly, or not yet.
+ * friend's, a GIF relay, directly, or not yet.
  */
 async gifStatus() : Promise<Result<GifStatus, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("gif_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Checks your own GIF relay answers and searches GIFs, then searches
+ * through it (Settings › Files › Your own GIF relay).
+ */
+async setOwnGifRelay(address: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_own_gif_relay", { address }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1875,6 +1887,174 @@ async micTestLevels() : Promise<MicTestLevels | null> {
 },
 async stopMicTest() : Promise<void> {
     await TAURI_INVOKE("stop_mic_test");
+},
+/**
+ * The communities you're in, each read from its community server. One
+ * that can't be reached comes back offline, with only its name.
+ */
+async listCommunities() : Promise<Result<CommunityView[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_communities") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * One community, read again from its server.
+ */
+async getCommunity(communityId: string) : Promise<Result<CommunityView, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_community", { communityId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What an invite link leads to, before joining.
+ */
+async previewCommunityInvite(link: string) : Promise<Result<CommunityInvitePreview, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_community_invite", { link }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async joinCommunity(link: string) : Promise<Result<CommunityView, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("join_community", { link }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Creates a community with the owner link a community server showed.
+ */
+async createCommunity(ownerLink: string, name: string) : Promise<Result<CommunityView, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_community", { ownerLink, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async leaveCommunity(communityId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("leave_community", { communityId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A page of a channel's messages, oldest first, older than `before`.
+ */
+async communityMessages(communityId: string, channelId: string, before: string | null) : Promise<Result<CommunityMessagePage, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("community_messages", { communityId, channelId, before }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async sendCommunityMessage(communityId: string, channelId: string, text: string, nonce: string, replyTo: string | null) : Promise<Result<Message, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("send_community_message", { communityId, channelId, text, nonce, replyTo }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async editCommunityMessage(communityId: string, messageId: string, text: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("edit_community_message", { communityId, messageId, text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteCommunityMessage(communityId: string, messageId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_community_message", { communityId, messageId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async reactCommunityMessage(communityId: string, messageId: string, emoji: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("react_community_message", { communityId, messageId, emoji, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * "I'm typing in this channel." Send again every few seconds.
+ */
+async communityTyping(communityId: string, channelId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("community_typing", { communityId, channelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds a channel (or voice channel), returning its id.
+ */
+async createCommunityChannel(communityId: string, name: string, voice: boolean, categoryId: string | null) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_community_channel", { communityId, name, voice, categoryId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds a category after the others, returning its id.
+ */
+async createCommunityCategory(communityId: string, name: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_community_category", { communityId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Joins a voice channel in a community, as this device's call.
+ */
+async joinVoiceChannel(communityId: string, channelId: string, name: string) : Promise<Result<CallInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("join_voice_channel", { communityId, channelId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Puts a community's channels and categories in this order: every
+ * channel and category exactly once.
+ */
+async setCommunityLayout(communityId: string, loose: string[], categories: ([string, string[]])[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_community_layout", { communityId, loose, categories }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async createCommunityInvite(communityId: string, maxUses: number | null, expiresAt: number | null) : Promise<Result<CommunityInviteView, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_community_invite", { communityId, maxUses, expiresAt }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -2433,6 +2613,85 @@ export type CheckState = "ok" | "warning" | "problem" |
  * What the UI gets when a command fails: a plain-words message it can show.
  */
 export type CommandError = { message: string }
+export type CommunityCategoryView = { id: string; name: string; channels: string[] }
+export type CommunityChannelView = { id: string; name: string; 
+/**
+ * "text" or "voice".
+ */
+kind: string; topic: string }
+/**
+ * What an invite leads to, before joining.
+ */
+export type CommunityInvitePreview = { name: string; description: string; members: number; 
+/**
+ * The community server's key.
+ */
+server: string; 
+/**
+ * You're in it already.
+ */
+joined: boolean }
+/**
+ * An invite you made, to share.
+ */
+export type CommunityInviteView = { code: string; 
+/**
+ * The invite link to share.
+ */
+link: string; uses: number; maxUses: number | null; 
+/**
+ * Seconds since the epoch.
+ */
+expiresAt: number | null }
+export type CommunityMemberView = { identity: string; role: string; online: boolean }
+/**
+ * A page of a channel's messages, oldest first.
+ */
+export type CommunityMessagePage = { messages: Message[]; 
+/**
+ * There are older messages.
+ */
+more: boolean }
+/**
+ * A community you're in, with its channels and members.
+ */
+export type CommunityView = { 
+/**
+ * The community's key.
+ */
+id: string; name: string; description: string; 
+/**
+ * The community server's key.
+ */
+server: string; 
+/**
+ * Your role: "owner", "moderator" or "member".
+ */
+role: string; members: CommunityMemberView[]; channels: CommunityChannelView[]; 
+/**
+ * Channels above every category, in order.
+ */
+loose: string[]; categories: CommunityCategoryView[]; 
+/**
+ * Who's in its voice channels right now.
+ */
+voice: CommunityVoiceView[]; 
+/**
+ * Its server couldn't be reached: only the name is known.
+ */
+offline: boolean }
+/**
+ * Someone in a voice channel.
+ */
+export type CommunityVoiceView = { channel: string; identity: string; 
+/**
+ * Their microphone is off.
+ */
+muted: boolean; 
+/**
+ * Their sound is off.
+ */
+deafened: boolean }
 /**
  * The numbers behind one connection of a call, for Call details.
  */
@@ -2558,6 +2817,16 @@ export type CoreEvent =
  * Someone started or stopped typing in a chat.
  */
 { kind: "typing"; chatId: string } | 
+/**
+ * Something changed in a community on a community server: read it
+ * again. `channel` names the channel whose messages changed, if any.
+ */
+{ kind: "community"; communityId: string; channel: string | null } | 
+/**
+ * Someone is typing in a community's channel. Live only: it stops
+ * showing after a few seconds without another.
+ */
+{ kind: "communityTyping"; communityId: string; channel: string; identity: string } | 
 /**
  * Your devices changed (one linked, removed or seen).
  */
@@ -2732,16 +3001,35 @@ export type GifKeyService = "klipy" | "giphy"
  */
 export type GifPage = { gifs: GifInfo[]; next: number | null }
 /**
+ * Which GIF relay searches GIFs when no mailbox server can (Settings ›
+ * Files).
+ */
+export type GifRelayChoice = 
+/**
+ * selfchat's GIF relay.
+ */
+"selfchat" | 
+/**
+ * One you run, by its address.
+ */
+"own" | 
+/**
+ * No GIF relay.
+ */
+"none"
+/**
  * How GIFs are searched (Settings › Files).
  */
 export type GifSearch = 
 /**
  * Through a mailbox server (yours, or a friend's that shares GIF
- * search), so the GIF service never sees you. Never directly.
+ * search), or else a GIF relay, so the GIF service never sees you.
+ * Never directly.
  */
 "mailbox" | 
 /**
- * Through a mailbox server when one can, directly when none can.
+ * Through a mailbox server or GIF relay when one can, directly when
+ * none can.
  */
 "mailboxFirst" | 
 /**
@@ -2753,8 +3041,9 @@ export type GifSearch =
  */
 export type GifStatus = { 
 /**
- * `"own"` (your mailbox server), `"friend"` (a friend's), `"direct"`,
- * or `"none"`.
+ * `"own"` (your mailbox server), `"friend"` (a friend's), `"relay"`
+ * (selfchat's GIF relay), `"ownRelay"` (your own GIF relay),
+ * `"direct"`, or `"none"`.
  */
 route: string; 
 /**
@@ -2762,9 +3051,13 @@ route: string;
  */
 friend: string | null; 
 /**
- * This build can search directly (it has a GIF key).
+ * You can search directly (you added a GIF key).
  */
-directAvailable: boolean }
+directAvailable: boolean; 
+/**
+ * This version knows selfchat's GIF relay.
+ */
+selfchatRelay: boolean }
 /**
  * A group call going on in a group, from the group's own messages: who's
  * in it, so anyone in the group can join.
@@ -3630,6 +3923,15 @@ ringOnDnd: boolean;
  * address. On this device.
  */
 gifsSearch: GifSearch; 
+/**
+ * Which GIF relay searches GIFs when no mailbox server can:
+ * selfchat's, your own, or none. On this device.
+ */
+gifRelay: GifRelayChoice; 
+/**
+ * Your own GIF relay's address, for [`GifRelayChoice::Own`].
+ */
+gifRelayAddress: string | null; 
 /**
  * Whether a mailbox you haven't chosen a backup schedule for is backed
  * up to every day. Set before there was a schedule per backup storage.

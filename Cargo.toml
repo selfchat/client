@@ -18,6 +18,11 @@ selfchat-core = { path = "crates/selfchat-core" }
 # CONTRIBUTING.md). To work on both at once, temporarily use:
 # { path = "../proto/crates/selfchat-proto" }
 selfchat-proto = { git = "https://github.com/selfchat/proto", tag = "v0.27.0" }
+# Communities and voice channels: the community protocol, new in v0.28.0.
+# A second copy under its own name, because selfchat-mailbox (v0.28.0) is
+# built on v0.27.0. Once a selfchat/server release uses v0.28.0, move
+# selfchat-proto to it and drop this.
+selfchat-proto-community = { package = "selfchat-proto", git = "https://github.com/selfchat/proto", tag = "v0.28.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

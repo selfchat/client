@@ -2,22 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
 import {
-  ArrowLeft,
   ArrowRight,
-  ChevronRight,
-  Clock,
   LogIn,
-  Plus,
   Check,
   ChevronDown,
   Copy,
   QrCode,
   RefreshCw,
-  Laptop,
   MessageCircle,
   Moon,
   Search,
-  Server,
   Settings,
   ShieldCheck,
   Sun,
@@ -25,7 +19,7 @@ import {
   Users,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, slide, spring } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, spring } from "@selfchat/ui";
 import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";
 import {
   useAddFriend,
@@ -43,6 +37,7 @@ import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
 import { ClearHistoryDialog, EndGroupDialog, MuteDialog } from "./chat-actions";
 import { snippet, useMessageSearch } from "./search";
 import { DocsLink } from "./docs-link";
+import { CreateCommunityDialog } from "./community-setup";
 
 export function Dialogs() {
   const dialog = useUi((s) => s.dialog);
@@ -322,118 +317,6 @@ export function MyCode() {
   );
 }
 
-type CommunityStep = "choose" | "create" | "join";
-
-/**
- * The "+" next to Direct messages: create a community, or join one with
- * an invite. Communities aren't ready yet, so the last step says so
- * instead of going ahead.
- */
-function CreateCommunityDialog({ open, start, onClose }: { open: boolean; start: CommunityStep; onClose: () => void }) {
-  const [step, setStep] = useState<CommunityStep>(start);
-  const [invite, setInvite] = useState("");
-  useEffect(() => {
-    if (open) {
-      setStep(start);
-      setInvite("");
-    }
-  }, [open, start]);
-  const titles: Record<CommunityStep, [string, string]> = {
-    choose: ["Create or join a community", "A place for a group of people, with channels to talk in, members and roles."],
-    create: ["Create a community", "A community runs on a computer that stays on. Pick where yours runs."],
-    join: ["Join a community", "Paste the invite link someone sent you."],
-  };
-  const [title, description] = titles[step];
-  const hosts = [
-    { icon: <Laptop />, title: "This computer", detail: "Good for trying it out. The community is open while this computer is on." },
-    { icon: <Server />, title: "Your own server", detail: "A home server, a NAS or a rented server. Set up with one command." },
-  ];
-  return (
-    <Dialog open={open} onClose={onClose} title={title} description={description}>
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div key={step} {...slide}>
-          {step === "choose" && (
-            <div className="flex flex-col gap-2">
-              <CommunityChoice icon={<Plus />} title="Create a community" detail="Start your own, for a club, a team or your friends." onClick={() => setStep("create")} />
-              <CommunityChoice icon={<LogIn />} title="Join a community" detail="Use an invite link from someone who's in it." onClick={() => setStep("join")} />
-            </div>
-          )}
-          {step === "create" && (
-            <div className="flex flex-col gap-2">
-              {hosts.map((h) => (
-                <CommunityChoice key={h.title} icon={h.icon} title={h.title} detail={h.detail} disabled />
-              ))}
-            </div>
-          )}
-          {step === "join" && (
-            <Field label="Invite link">
-              <Input
-                value={invite}
-                onChange={(e) => setInvite(e.target.value)}
-                placeholder="selfchat://community/…"
-                aria-label="Invite link"
-                disabled
-              />
-            </Field>
-          )}
-          {step !== "choose" && (
-            <>
-              <p className="mt-4 flex items-start gap-2 rounded-xl bg-surface px-3.5 py-3 text-[13px] text-muted">
-                <Clock className="mt-0.5 size-4 shrink-0 text-faint" />
-                Communities arrive in a later update, after calls. Everything else works today.
-              </p>
-              <div className="mt-5 flex justify-between">
-                <Button variant="ghost" onClick={() => setStep("choose")}>
-                  <ArrowLeft /> Back
-                </Button>
-                <Button variant="primary" disabled>
-                  {step === "create" ? "Create community" : "Join community"}
-                </Button>
-              </div>
-            </>
-          )}
-        </motion.div>
-      </AnimatePresence>
-    </Dialog>
-  );
-}
-
-/** One choice in the community dialog: an icon, a title and a line about it. */
-function CommunityChoice({
-  icon,
-  title,
-  detail,
-  onClick,
-  disabled,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  detail: string;
-  onClick?: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={cn(
-        "group flex w-full items-center gap-3.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition-colors",
-        disabled ? "cursor-not-allowed opacity-60" : "hover:border-line-strong hover:bg-hover",
-      )}
-    >
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-surface-2 text-volt-text [&_svg]:size-[18px]">
-        {icon}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block font-medium">{title}</span>
-        <span className="block text-[12.5px] text-faint">{detail}</span>
-      </span>
-      {!disabled && <ChevronRight className="size-4 shrink-0 text-faint group-hover:text-fg" />}
-    </button>
-  );
-}
-
 function RecoveryDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const words = useRecoveryWords(open);
   const confirm = useConfirmRecoverySaved();
@@ -528,6 +411,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
       { id: "add", label: "Add a friend", icon: <UserPlus />, run: () => openDialog("addFriend") },
       { id: "group", label: "New group", icon: <Users />, run: () => openDialog("newGroup") },
       { id: "community", label: "Create a community", icon: <Users />, run: () => openDialog("createCommunity") },
+      { id: "join-community", label: "Join a community", icon: <LogIn />, run: () => openDialog("joinCommunity") },
       { id: "settings", label: "Settings", icon: <Settings />, run: go(() => navigate({ to: "/settings" })) },
       {
         id: "check",

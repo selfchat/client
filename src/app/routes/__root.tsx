@@ -25,10 +25,13 @@ function Root() {
   const theme = useAppState().data?.settings.theme ?? "system";
   useEffect(() => applyTheme(theme), [theme]);
 
-  // Tauri gives the webview its own context menu; keep the app's text only.
+  // The web view has its own right-click menu (Back, Reload…): never show
+  // it. Places with something to offer open the app's own menu instead;
+  // text fields and selectable text keep the system's text menu. In a dev
+  // build, Shift + right-click still opens it, for Inspect Element.
   useEffect(() => {
-    if (import.meta.env.DEV) return;
     const block = (e: MouseEvent) => {
+      if (import.meta.env.DEV && e.shiftKey) return;
       if (!(e.target as HTMLElement).closest("input, textarea, [data-selectable]")) e.preventDefault();
     };
     window.addEventListener("contextmenu", block);

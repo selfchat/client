@@ -16,6 +16,7 @@ pub mod backup;
 mod backup_storage;
 mod calls;
 mod cleanup;
+pub mod communities;
 pub mod crypto;
 mod devices;
 mod connection_check;

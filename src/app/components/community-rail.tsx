@@ -8,6 +8,7 @@ import { motion, Reorder } from "motion/react";
 import { Bell, BellOff, CheckCheck, LogIn, LogOut, Plus, Settings } from "lucide-react";
 import { Avatar, Pane, cn, spring } from "@selfchat/ui";
 import { firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
+import { errorMessage } from "../core/errors";
 import { useUi } from "../core/ui-store";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
@@ -30,8 +31,11 @@ export function useCommunityItems() {
       danger: true,
       run: () => {
         if (!confirm(`Leave ${c.name}? You can join again with a new invite.`)) return;
-        leave(c.id);
-        if (params.communityId === c.id) void navigate({ to: "/communities" });
+        leave(c.id)
+          .then(() => {
+            if (params.communityId === c.id) void navigate({ to: "/communities" });
+          })
+          .catch((e) => alert(errorMessage(e)));
       },
     },
   ];

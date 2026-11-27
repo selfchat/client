@@ -765,6 +765,8 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
   const microphoneKey = useShortcutLabel("microphone");
   const soundKey = useShortcutLabel("sound");
   const tip = (text: string, key: string | null) => (key ? `${text} (${key})` : text);
+  // A voice channel carries voice only: no camera or screen.
+  const voiceOnly = findChannel(call.chatId)?.channel.kind === "voice";
   return (
     <div className={cn("flex shrink-0 items-center", big ? "gap-2" : "gap-0.5")}>
       <span className="flex">
@@ -803,7 +805,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
         </Button>
         <AudioMenu call={call} kind="speaker" above={!big} big={big} />
       </span>
-      {CAN_DO_VIDEO && (
+      {CAN_DO_VIDEO && !voiceOnly && (
         <Button
           variant={big ? "secondary" : "ghost"}
           size={size}
@@ -822,7 +824,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
         </Button>
       )}
       {/* In the big view; the small dock has no room, and the sharing bar stops it. */}
-      {CAN_DO_VIDEO && CAN_SHARE_SCREEN && big && <ShareControl call={call} big={big} above={!big} />}
+      {CAN_DO_VIDEO && CAN_SHARE_SCREEN && big && !voiceOnly && <ShareControl call={call} big={big} above={!big} />}
       <Button
         size={size}
         variant="danger"

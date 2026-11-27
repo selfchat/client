@@ -1,6 +1,6 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { Navigate, createFileRoute, redirect } from "@tanstack/react-router";
 import { LayoutGrid, LogIn, Plus } from "lucide-react";
-import { Button, Pane } from "@selfchat/ui";
+import { Button, Pane, Spinner } from "@selfchat/ui";
 import { firstTextChannel, useCommunities } from "../../../core/communities";
 import { useUi } from "../../../core/ui-store";
 
@@ -17,6 +17,16 @@ export const Route = createFileRoute("/_app/communities/")({
 
 function NoCommunities() {
   const open = useUi((s) => s.open);
+  const loaded = useCommunities((s) => s.loaded);
+  const first = useCommunities((s) => s.communities[0]);
+  // They arrived from their servers after this page opened.
+  if (first) return <Navigate to="/communities/$communityId" params={{ communityId: first.id }} />;
+  if (!loaded)
+    return (
+      <Pane className="flex-1 items-center justify-center">
+        <Spinner />
+      </Pane>
+    );
   return (
     <Pane className="flex-1 items-center justify-center">
       <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">

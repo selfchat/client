@@ -143,8 +143,8 @@ export function AddServer({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** A command with a Copy button. */
-function CopyBlock({ text }: { text: string }) {
+/** A command with a Copy button. Also used to set up a community server. */
+export function CopyBlock({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="relative">

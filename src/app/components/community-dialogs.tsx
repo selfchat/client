@@ -1,16 +1,17 @@
 /**
  * Dialogs for a community: invite people, its settings, its notification
- * settings, and adding a channel. Settings and invites are placeholders until
- * communities run on a community server; adding a channel works on the sample.
+ * settings, and adding a channel. In the browser preview, invites are sample
+ * links and channels are added to the sample.
  */
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, Copy, Hash, Server, Volume2 } from "lucide-react";
 import { create } from "zustand";
-import { Button, Dialog, Field, Input, Select, Switch, cn } from "@selfchat/ui";
-import { roleOf, useCommunities, type Community } from "../core/communities";
+import { Button, Dialog, Field, Input, Select, Spinner, Switch, cn } from "@selfchat/ui";
+import { LIVE, roleOf, useCommunities, type Community } from "../core/communities";
+import { api, errorMessage } from "../core/api";
 
-type Kind = "invite" | "settings" | "notifications" | "addChannel";
+type Kind = "invite" | "settings" | "notifications" | "addChannel" | "addCategory";
 
 interface DialogState {
   kind: Kind | null;
@@ -46,6 +47,7 @@ export function CommunityDialogs() {
       <SettingsDialog open={kind === "settings"} onClose={hide} community={c} />
       <NotificationsDialog open={kind === "notifications"} onClose={hide} community={c} />
       <AddChannelDialog open={kind === "addChannel"} onClose={hide} community={c} categoryId={categoryId} />
+      <AddCategoryDialog open={kind === "addCategory"} onClose={hide} community={c} />
     </>
   );
 }
@@ -84,16 +86,42 @@ function AddressRow({ community }: { community: Community }) {
 }
 
 function InviteDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
-  const link = `selfchat://community/${community.id}?server=${community.address}`;
+  const sample = `selfchat://community/${community.id}?server=${community.address}`;
+  const [link, setLink] = useState<string | null>(LIVE ? null : sample);
+  const [error, setError] = useState<string | null>(null);
+  // A new link each time the dialog opens, made by the community server.
+  useEffect(() => {
+    if (!open || !LIVE) return;
+    let cancelled = false;
+    setLink(null);
+    setError(null);
+    api
+      .createCommunityInvite(community.id, null, null)
+      .then((i) => !cancelled && setLink(i.link))
+      .catch((e) => !cancelled && setError(errorMessage(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [open, community.id]);
   return (
     <Dialog open={open} onClose={onClose} title="Invite people" description={`Anyone with this link can join ${community.name}.`}>
       <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-2">
-          <Input readOnly value={link} aria-label="Invite link" className="font-mono text-[12.5px]" onFocus={(e) => e.currentTarget.select()} />
-          <CopyButton text={link} label="Copy invite link" />
-        </div>
+        {link ? (
+          <div className="flex items-center gap-2">
+            <Input readOnly value={link} aria-label="Invite link" className="font-mono text-[12.5px]" onFocus={(e) => e.currentTarget.select()} />
+            <CopyButton text={link} label="Copy invite link" />
+          </div>
+        ) : error ? (
+          <p role="alert" className="text-[13px] text-danger">
+            {error}
+          </p>
+        ) : (
+          <div className="flex justify-center py-2">
+            <Spinner />
+          </div>
+        )}
         <AddressRow community={community} />
-        <p className="text-[13px] text-faint">Sample link: invites work once communities run on a community server.</p>
+        {!LIVE && <p className="text-[13px] text-faint">Sample link: in the desktop app, the community server makes a real one.</p>}
       </div>
     </Dialog>
   );
@@ -113,7 +141,7 @@ function SettingsDialog({ open, onClose, community }: { open: boolean; onClose: 
           <span className="text-muted">Your role: </span>
           <span className="font-medium">{role?.name.replace(/s$/, "") ?? "Member"}</span>
         </div>
-        <p className="text-[13px] text-faint">Sample only: roles, channels and the community's picture are edited here once communities are ready.</p>
+        <p className="text-[13px] text-faint">Changing the name, picture and roles comes in a later update.</p>
       </div>
     </Dialog>
   );
@@ -142,19 +170,30 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"text" | "voice">("text");
   const [category, setCategory] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (open) {
       setName("");
       setKind("text");
       setCategory(categoryId ?? "");
+      setError(null);
     }
   }, [open, categoryId]);
   const clean = name.trim();
-  const submit = () => {
-    if (!clean) return;
-    const id = addChannel(community.id, { name: kind === "text" ? clean.toLowerCase().replace(/\s+/g, "-") : clean, kind, categoryId: category || null });
-    onClose();
-    void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: id } });
+  const submit = async () => {
+    if (!clean || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const id = await addChannel(community.id, { name: kind === "text" ? clean.toLowerCase().replace(/\s+/g, "-") : clean, kind, categoryId: category || null });
+      onClose();
+      void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: id } });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <Dialog open={open} onClose={onClose} title="Add a channel" description={`A new place to talk in ${community.name}.`}>
@@ -162,7 +201,7 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          submit();
+          void submit();
         }}
       >
         <Field label="Name">
@@ -202,9 +241,68 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
             options={[{ value: "", label: "No category" }, ...community.categories.map((k) => ({ value: k.id, label: k.name }))]}
           />
         </Field>
+        {error && (
+          <p role="alert" className="text-[13px] text-danger">
+            {error}
+          </p>
+        )}
         <div className="mt-1 flex justify-end">
-          <Button type="submit" variant="primary" disabled={!clean}>
+          <Button type="submit" variant="primary" disabled={!clean || busy}>
+            {busy && <Spinner />}
             Add channel
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function AddCategoryDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
+  const addCategory = useCommunities((s) => s.addCategory);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      setName("");
+      setError(null);
+    }
+  }, [open]);
+  const clean = name.trim();
+  const submit = async () => {
+    if (!clean || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await addCategory(community.id, clean);
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onClose={onClose} title="Add a category" description={`A heading that groups channels in ${community.name}.`}>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <Field label="Name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Events" maxLength={40} data-autofocus />
+        </Field>
+        {error && (
+          <p role="alert" className="text-[13px] text-danger">
+            {error}
+          </p>
+        )}
+        <div className="mt-1 flex justify-end">
+          <Button type="submit" variant="primary" disabled={!clean || busy}>
+            {busy && <Spinner />}
+            Add category
           </Button>
         </div>
       </form>

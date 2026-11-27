@@ -968,30 +968,25 @@ pub async fn remove_from_this_device(app: AppHandle) -> R<()> {
 // GIFs ----------------------------------------------------------------------------------
 
 /// The GIF services to search with from this device: your own GIF keys
-/// (Settings › Files; with both, searches ask both), or else the key this
-/// build carries, if any (set at build time as `SELFCHAT_KLIPY_KEY`; never
-/// in the repository).
-pub(crate) fn gif_services(core: &Core) -> Vec<selfchat_mailbox::GifService> {
+/// (Settings › Files; with both, searches ask both). The app carries no
+/// key of its own: without one, GIFs go through a mailbox server or a GIF
+/// relay, which hold theirs.
+pub(crate) fn gif_services(core: &Core) -> Vec<selfchat_gifs::GifService> {
     use selfchat_core::GifKeyService;
-    let mine: Vec<_> = core
-        .gif_keys()
+    core.gif_keys()
         .unwrap_or_default()
         .into_iter()
         .map(|(service, key)| match service {
-            GifKeyService::Klipy => selfchat_mailbox::GifService::klipy(key.as_str()),
-            GifKeyService::Giphy => selfchat_mailbox::GifService::giphy(key.as_str()),
+            GifKeyService::Klipy => selfchat_gifs::GifService::klipy(key.as_str()),
+            GifKeyService::Giphy => selfchat_gifs::GifService::giphy(key.as_str()),
         })
-        .collect();
-    if !mine.is_empty() {
-        return mine;
-    }
-    option_env!("SELFCHAT_KLIPY_KEY").map(str::trim).filter(|k| !k.is_empty()).map(selfchat_mailbox::GifService::klipy).into_iter().collect()
+        .collect()
 }
 
 /// GIF search from this device, made again when the keys change (it
 /// remembers what it found, so it's kept between searches).
-fn direct_gifs(core: &Core) -> Option<Arc<selfchat_mailbox::gifs::Gifs>> {
-    type Held = (Vec<(selfchat_mailbox::GifProvider, String)>, Arc<selfchat_mailbox::gifs::Gifs>);
+fn direct_gifs(core: &Core) -> Option<Arc<selfchat_gifs::Gifs>> {
+    type Held = (Vec<(selfchat_gifs::GifProvider, String)>, Arc<selfchat_gifs::Gifs>);
     static GIFS: std::sync::Mutex<Option<Held>> = std::sync::Mutex::new(None);
     let services = gif_services(core);
     if services.is_empty() {
@@ -1004,17 +999,17 @@ fn direct_gifs(core: &Core) -> Option<Arc<selfchat_mailbox::gifs::Gifs>> {
             return Some(g.clone());
         }
     }
-    let gifs = Arc::new(selfchat_mailbox::gifs::Gifs::with(services));
+    let gifs = Arc::new(selfchat_gifs::Gifs::with(services));
     *held = Some((which, gifs.clone()));
     Some(gifs)
 }
 
 /// Where GIF searches go now, as you chose in Settings › Files: a mailbox
-/// server (yours, then a friend's), directly when this build can, or a
-/// mailbox server first and then directly.
+/// server (yours, then a friend's), then a GIF relay (selfchat's or your
+/// own), then directly with your own key, for the ways you allowed.
 enum GifWay {
     Server(Arc<selfchat_core::net::Net>, selfchat_core::net::GifRoute),
-    Direct(Arc<selfchat_mailbox::gifs::Gifs>),
+    Direct(Arc<selfchat_gifs::Gifs>),
 }
 
 async fn gif_way(app: &AppHandle) -> Option<GifWay> {
@@ -1027,6 +1022,15 @@ async fn gif_way(app: &AppHandle) -> Option<GifWay> {
                 let net = app.state::<NetState>().0.lock().await.clone();
                 if let Some(net) = net {
                     if let Some(route) = net.gif_route().await {
+                        return Some(GifWay::Server(net, route));
+                    }
+                }
+            }
+            GifStep::Relay => {
+                let Some(address) = core.state().ok().and_then(|s| s.settings.gif_relay_address()) else { continue };
+                let net = app.state::<NetState>().0.lock().await.clone();
+                if let Some(net) = net {
+                    if let Some(route) = net.gif_relay_route(&address).await {
                         return Some(GifWay::Server(net, route));
                     }
                 }
@@ -1046,18 +1050,43 @@ fn no_gifs() -> CommandError {
 }
 
 /// How GIF search works right now: through your mailbox server, a
-/// friend's, directly, or not yet.
+/// friend's, a GIF relay, directly, or not yet.
 #[tauri::command]
 #[specta::specta]
 pub async fn gif_status(app: AppHandle) -> R<selfchat_core::GifStatus> {
+    use selfchat_core::net::GifRoute;
+    let core = app.state::<Arc<Core>>().inner().clone();
+    let relay = core.state().map(|s| s.settings.gif_relay).unwrap_or_default();
     let (route, friend) = match gif_way(&app).await {
-        Some(GifWay::Server(_, selfchat_core::net::GifRoute::Own { .. })) => ("own", None),
-        Some(GifWay::Server(_, selfchat_core::net::GifRoute::Friend { friend, .. })) => ("friend", Some(friend)),
+        Some(GifWay::Server(_, GifRoute::Own { .. })) => ("own", None),
+        Some(GifWay::Server(_, GifRoute::Friend { friend, .. })) => ("friend", Some(friend)),
+        Some(GifWay::Server(_, GifRoute::Relay { .. })) if relay == selfchat_core::GifRelayChoice::Own => ("ownRelay", None),
+        Some(GifWay::Server(_, GifRoute::Relay { .. })) => ("relay", None),
         Some(GifWay::Direct(_)) => ("direct", None),
         None => ("none", None),
     };
+    Ok(selfchat_core::GifStatus {
+        route: route.into(),
+        friend,
+        direct_available: !gif_services(&core).is_empty(),
+        selfchat_relay: selfchat_core::SELFCHAT_GIF_RELAY.is_some(),
+    })
+}
+
+/// Checks your own GIF relay answers and searches GIFs, then searches
+/// through it (Settings › Files › Your own GIF relay).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_own_gif_relay(app: AppHandle, address: String) -> R<()> {
+    let address = address.trim().to_owned();
+    let net = app.state::<NetState>().0.lock().await.clone().ok_or_else(|| CommandError { message: "selfchat isn't connected yet. Try again in a moment.".into() })?;
+    net.check_gif_relay(&address).await?;
     let core = app.state::<Arc<Core>>().inner().clone();
-    Ok(selfchat_core::GifStatus { route: route.into(), friend, direct_available: !gif_services(&core).is_empty() })
+    let mut settings = core.state()?.settings;
+    settings.gif_relay = selfchat_core::GifRelayChoice::Own;
+    settings.gif_relay_address = Some(address);
+    core.update_settings(settings)?;
+    Ok(())
 }
 
 /// Which services you have your own GIF key for on this device.
@@ -1075,10 +1104,10 @@ pub async fn set_gif_key(app: AppHandle, service: selfchat_core::GifKeyService, 
     use selfchat_core::GifKeyService;
     let key = key.trim().to_owned();
     let (name, test) = match service {
-        GifKeyService::Klipy => ("KLIPY", selfchat_mailbox::GifService::klipy(key.clone())),
-        GifKeyService::Giphy => ("GIPHY", selfchat_mailbox::GifService::giphy(key.clone())),
+        GifKeyService::Klipy => ("KLIPY", selfchat_gifs::GifService::klipy(key.clone())),
+        GifKeyService::Giphy => ("GIPHY", selfchat_gifs::GifService::giphy(key.clone())),
     };
-    let found = selfchat_mailbox::gifs::Gifs::new(test).search("", 1).await;
+    let found = selfchat_gifs::Gifs::new(test).search("", 1).await;
     if found.is_err() {
         return Err(CommandError { message: format!("{name} didn't accept that key. Check you copied all of it.") });
     }
@@ -1976,4 +2005,150 @@ pub async fn stop_help(app: AppHandle) {
 #[specta::specta]
 pub async fn call_levels(app: AppHandle) -> Option<selfchat_core::CallLevels> {
     app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.call_levels())
+}
+
+// Communities -----------------------------------------------------------------
+
+use selfchat_core::communities::{CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunityView};
+
+/// The communities you're in, each read from its community server. One
+/// that can't be reached comes back offline, with only its name.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_communities(app: AppHandle) -> R<Vec<CommunityView>> {
+    Ok(running_net(&app).await?.communities().await?)
+}
+
+/// One community, read again from its server.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_community(app: AppHandle, community_id: String) -> R<CommunityView> {
+    Ok(running_net(&app).await?.community(&community_id).await?)
+}
+
+/// What an invite link leads to, before joining.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_community_invite(app: AppHandle, link: String) -> R<CommunityInvitePreview> {
+    Ok(running_net(&app).await?.preview_community_invite(&link).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn join_community(app: AppHandle, link: String) -> R<CommunityView> {
+    Ok(running_net(&app).await?.join_community(&link).await?)
+}
+
+/// Creates a community with the owner link a community server showed.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_community(app: AppHandle, owner_link: String, name: String) -> R<CommunityView> {
+    Ok(running_net(&app).await?.create_community(&owner_link, &name).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn leave_community(app: AppHandle, community_id: String) -> R<()> {
+    Ok(running_net(&app).await?.leave_community(&community_id).await?)
+}
+
+/// A page of a channel's messages, oldest first, older than `before`.
+#[tauri::command]
+#[specta::specta]
+pub async fn community_messages(
+    app: AppHandle,
+    community_id: String,
+    channel_id: String,
+    before: Option<String>,
+) -> R<CommunityMessagePage> {
+    Ok(running_net(&app).await?.community_messages(&community_id, &channel_id, before).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn send_community_message(
+    app: AppHandle,
+    community_id: String,
+    channel_id: String,
+    text: String,
+    nonce: String,
+    reply_to: Option<String>,
+) -> R<Message> {
+    Ok(running_net(&app).await?.send_community_message(&community_id, &channel_id, &text, &nonce, reply_to).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn edit_community_message(app: AppHandle, community_id: String, message_id: String, text: String) -> R<()> {
+    Ok(running_net(&app).await?.edit_community_message(&community_id, &message_id, &text).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_community_message(app: AppHandle, community_id: String, message_id: String) -> R<()> {
+    Ok(running_net(&app).await?.delete_community_message(&community_id, &message_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn react_community_message(app: AppHandle, community_id: String, message_id: String, emoji: String, on: bool) -> R<()> {
+    Ok(running_net(&app).await?.react_community_message(&community_id, &message_id, &emoji, on).await?)
+}
+
+/// "I'm typing in this channel." Send again every few seconds.
+#[tauri::command]
+#[specta::specta]
+pub async fn community_typing(app: AppHandle, community_id: String, channel_id: String) -> R<()> {
+    Ok(running_net(&app).await?.community_typing(&community_id, &channel_id).await?)
+}
+
+/// Adds a channel (or voice channel), returning its id.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_community_channel(
+    app: AppHandle,
+    community_id: String,
+    name: String,
+    voice: bool,
+    category_id: Option<String>,
+) -> R<String> {
+    Ok(running_net(&app).await?.create_community_channel(&community_id, &name, voice, category_id).await?)
+}
+
+/// Joins a voice channel in a community, as this device's call.
+#[tauri::command]
+#[specta::specta]
+pub async fn join_voice_channel(app: AppHandle, community_id: String, channel_id: String, name: String) -> R<selfchat_core::CallInfo> {
+    Ok(running_net(&app).await?.join_voice_channel(&community_id, &channel_id, &name).await?)
+}
+
+/// Adds a category after the others, returning its id.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_community_category(app: AppHandle, community_id: String, name: String) -> R<String> {
+    Ok(running_net(&app).await?.create_community_category(&community_id, &name).await?)
+}
+
+/// Puts a community's channels and categories in this order: every
+/// channel and category exactly once.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_community_layout(
+    app: AppHandle,
+    community_id: String,
+    loose: Vec<String>,
+    categories: Vec<(String, Vec<String>)>,
+) -> R<()> {
+    Ok(running_net(&app).await?.set_community_layout(&community_id, loose, categories).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_community_invite(
+    app: AppHandle,
+    community_id: String,
+    max_uses: Option<u32>,
+    expires_at: Option<i64>,
+) -> R<CommunityInviteView> {
+    Ok(running_net(&app).await?.create_community_invite(&community_id, max_uses, expires_at).await?)
 }

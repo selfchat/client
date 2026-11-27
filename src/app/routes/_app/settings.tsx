@@ -41,7 +41,19 @@ import {
   Upload,
 } from "lucide-react";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
-import { api, errorMessage, type CheckState, type CustomStatus, type Mailbox, type MailboxDetails, type NoiseStrength, type Settings, type Theme, type VoiceSettings } from "../../core/api";
+import {
+  api,
+  errorMessage,
+  type CheckState,
+  type CustomStatus,
+  type GifRelayChoice,
+  type Mailbox,
+  type MailboxDetails,
+  type NoiseStrength,
+  type Settings,
+  type Theme,
+  type VoiceSettings,
+} from "../../core/api";
 import {
   qk,
   useAppState,
@@ -79,7 +91,7 @@ import { InlineEdit } from "../../components/inline-edit";
 import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
-import { GIF_HEADS_UP, GIF_SEARCH_CHOICES, gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
+import { GIF_HEADS_UP, GIF_RELAY_DETAIL, GIF_SEARCH_CHOICES, gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
 import { DocsLink, ExternalLink } from "../../components/docs-link";
@@ -2981,6 +2993,7 @@ function GifButtonRow() {
       <Row title="GIF button" detail={on ? gifRouteText(status) : "Search and send GIFs from the chat bar."}>
         <Switch checked={on} onCheckedChange={set} label="GIF button" />
       </Row>
+      {on && <GifRelayRow />}
       {on && <GifKeyRow />}
       {on && status?.directAvailable && s && (
         <Row
@@ -3000,6 +3013,124 @@ function GifButtonRow() {
           />
         </Row>
       )}
+    </>
+  );
+}
+
+/**
+ * Which GIF relay searches GIFs when no mailbox server can: selfchat's,
+ * your own (checked before it's saved), or none.
+ */
+function GifRelayRow() {
+  const qc = useQueryClient();
+  const [s, setSetting] = useSetting();
+  const status = useGifStatus().data;
+  const [editing, setEditing] = useState(false);
+  const [address, setAddress] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!s) return null;
+  const choice: GifRelayChoice = editing ? "own" : s.gifRelay;
+  const choose = (v: GifRelayChoice) => {
+    setError(null);
+    if (v === "own") {
+      // Your own needs its address first; one given before is used again.
+      setAddress(s.gifRelayAddress ?? "");
+      if (!s.gifRelayAddress) return setEditing(true);
+    }
+    setEditing(false);
+    setSetting({ gifRelay: v });
+  };
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setOwnGifRelay(address);
+      setEditing(false);
+      await qc.invalidateQueries({ queryKey: ["state"] });
+      await qc.invalidateQueries({ queryKey: ["gifStatus"] });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const detail =
+    choice === "none"
+      ? "GIFs are searched only through a mailbox server, or with your own key."
+      : choice === "selfchat" && !status?.selfchatRelay
+        ? "selfchat's GIF relay isn't running yet. Until it is, use your own GIF relay or key."
+        : choice === "own" && s.gifRelayAddress && !editing
+          ? `Yours, at ${s.gifRelayAddress.slice(0, 10)}…. ${GIF_RELAY_DETAIL}`
+          : GIF_RELAY_DETAIL;
+  return (
+    <>
+      <Row title="GIF relay" detail={detail}>
+        <div className="flex items-center gap-1">
+          {choice === "own" && !editing && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setAddress(s.gifRelayAddress ?? "");
+                setEditing(true);
+              }}
+            >
+              Change
+            </Button>
+          )}
+          <Select
+            label="GIF relay"
+            value={choice}
+            onChange={choose}
+            options={[
+              { value: "selfchat", label: "selfchat's GIF relay" },
+              { value: "own", label: "Your own GIF relay" },
+              { value: "none", label: "None" },
+            ]}
+          />
+        </div>
+      </Row>
+      <AnimatePresence initial={false}>
+        {editing && (
+          <motion.div key="gif-relay-address" {...collapse} className="overflow-hidden">
+            <form
+              className="flex flex-col gap-2 border-b border-line py-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save();
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Your GIF relay's address"
+                  aria-label="Your GIF relay's address"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className="h-8 flex-1 font-mono"
+                />
+                <Button size="sm" variant="ghost" type="button" onClick={() => {
+                    setEditing(false);
+                    setError(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button size="sm" variant="primary" type="submit" disabled={busy || !address.trim()}>
+                  {busy ? "Checking…" : "Save"}
+                </Button>
+              </div>
+              <p className="text-[12.5px] text-faint">
+                On the server, <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">selfchat-gif-relay address</code> prints it.
+                selfchat checks it answers before saving.
+              </p>
+              {error && <p className="text-[12.5px] text-danger">{error}</p>}
+            </form>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }

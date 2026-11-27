@@ -9,7 +9,19 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 37;
+const SCHEMA_VERSION: i64 = 38;
+
+/// A community you're in, as kept on this device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredCommunity {
+    pub id: String,
+    /// The community server's key.
+    pub server: String,
+    pub name: String,
+    pub relay: Option<String>,
+    /// The last event seen from its server, for catching up.
+    pub last_event: i64,
+}
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -423,8 +435,34 @@ const MIGRATION_37: &str = r#"
 ALTER TABLE chats ADD COLUMN deleted_by TEXT;
 "#;
 
+/// The communities you're in, on community servers: which server each is
+/// on, its name (to show while the server is offline), a relay it was
+/// reachable through, the community's own secret key if you made it, and
+/// the last event you saw (for catching up).
+const MIGRATION_38: &str = r#"
+CREATE TABLE communities (
+    id          TEXT PRIMARY KEY,
+    server      TEXT NOT NULL,
+    name        TEXT NOT NULL DEFAULT '',
+    relay       TEXT,
+    secret      BLOB,
+    last_event  INTEGER NOT NULL DEFAULT 0,
+    joined_at   INTEGER NOT NULL
+);
+"#;
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38];
+
+/// Whether a step failed because something an earlier step makes isn't
+/// there.
+fn missing_earlier_step(e: &rusqlite::Error) -> bool {
+    let msg = match e {
+        rusqlite::Error::SqliteFailure(_, Some(msg)) | rusqlite::Error::SqlInputError { msg, .. } => msg,
+        _ => return false,
+    };
+    msg.starts_with("no such table") || msg.starts_with("no such column")
+}
 
 /// Whether a step failed because what it adds is already there.
 fn already_applied(e: &rusqlite::Error) -> bool {
@@ -699,21 +737,18 @@ impl Store {
         let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
             let step = i as i64 + 1;
-            let tx = self.conn.unchecked_transaction()?;
-            match tx.execute_batch(sql) {
-                Ok(()) => {}
-                // Builds before this one wrote their own version on every
-                // start, so an older build could mark a newer database as
-                // older. Its tables are all there; skip what already is.
-                Err(e) if already_applied(&e) => {
-                    tx.rollback()?;
-                    self.conn.execute_batch(&format!("PRAGMA user_version = {step};"))?;
-                    continue;
+            match self.take_step(sql, step) {
+                // A build from another branch may have marked this database
+                // past a step it never took (its own step with the same
+                // number did something else), so this step can't find what
+                // that one makes. Add what the steps before this one make,
+                // then try once more.
+                Err(e) if missing_earlier_step(&e) => {
+                    self.repair_to(&MIGRATIONS[..i])?;
+                    self.take_step(sql, step)?;
                 }
-                Err(e) => return Err(e.into()),
+                other => other?,
             }
-            tx.execute_batch(&format!("PRAGMA user_version = {step};"))?;
-            tx.commit()?;
         }
         // A database from a newer build keeps its version: lowering it
         // would make that build redo steps it already took.
@@ -727,8 +762,33 @@ impl Store {
     /// one built from [`MIGRATIONS`], and only ever adds; nothing is removed
     /// or changed. Usually there's nothing to add.
     fn repair(&self) -> Result<()> {
+        self.repair_to(&MIGRATIONS)
+    }
+
+    /// One step in its own transaction, recording its version as it
+    /// finishes, so a step cut short is redone whole next time.
+    fn take_step(&self, sql: &str, step: i64) -> rusqlite::Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        match tx.execute_batch(sql) {
+            Ok(()) => {}
+            // Builds before this one wrote their own version on every
+            // start, so an older build could mark a newer database as
+            // older. Its tables are all there; skip what already is.
+            Err(e) if already_applied(&e) => {
+                tx.rollback()?;
+                return self.conn.execute_batch(&format!("PRAGMA user_version = {step};"));
+            }
+            Err(e) => return Err(e),
+        }
+        tx.execute_batch(&format!("PRAGMA user_version = {step};"))?;
+        tx.commit()
+    }
+
+    /// [`Self::repair`], up to the schema `steps` make: what a database
+    /// should have before the next step.
+    fn repair_to(&self, steps: &[&str]) -> Result<()> {
         let want = Connection::open_in_memory()?;
-        for sql in MIGRATIONS {
+        for sql in steps {
             want.execute_batch(sql)?;
         }
         let want_objects = schema_objects(&want)?;
@@ -770,6 +830,46 @@ impl Store {
             }
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    // Communities -------------------------------------------------------------
+
+    /// The communities you're in, oldest first.
+    pub fn communities(&self) -> Result<Vec<StoredCommunity>> {
+        let mut stmt = self.conn.prepare("SELECT id, server, name, relay, last_event FROM communities ORDER BY joined_at, id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(StoredCommunity { id: r.get(0)?, server: r.get(1)?, name: r.get(2)?, relay: r.get(3)?, last_event: r.get(4)? })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Remembers a community you made or joined. Joining again keeps what's
+    /// known and updates where it is.
+    pub fn add_community(&self, c: &StoredCommunity, secret: Option<&[u8]>, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO communities (id, server, name, relay, secret, last_event, joined_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (id) DO UPDATE SET server = excluded.server, name = excluded.name, relay = COALESCE(excluded.relay, relay),
+             secret = COALESCE(secret, excluded.secret), last_event = MAX(last_event, excluded.last_event)",
+            params![c.id, c.server, c.name, c.relay, secret, c.last_event, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_community(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM communities WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Moves a community's last seen event forward (never back).
+    pub fn set_community_event(&self, id: &str, event: i64) -> Result<()> {
+        self.conn.execute("UPDATE communities SET last_event = MAX(last_event, ?2) WHERE id = ?1", params![id, event])?;
+        Ok(())
+    }
+
+    /// Keeps a community's name, to show while its server is offline.
+    pub fn set_community_name(&self, id: &str, name: &str) -> Result<()> {
+        self.conn.execute("UPDATE communities SET name = ?2 WHERE id = ?1", params![id, name])?;
         Ok(())
     }
 
@@ -2952,6 +3052,36 @@ mod tests {
         let s = Store::open(&path, &key).unwrap();
         let fresh = Store::open_in_memory(&random_key()).unwrap();
         assert_eq!(shape(&s.conn), shape(&fresh.conn));
+    }
+
+    /// A build from another branch whose step 32 made something else left
+    /// a database marked as version 33 without `gif_favorites`. Step 34
+    /// alters that table, so it used to fail with "no such table:
+    /// gif_favorites" and the app couldn't start. A step that fails on
+    /// something an earlier step should have made gets it back, then runs.
+    #[test]
+    fn a_step_finds_what_an_earlier_step_should_have_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let key = random_key();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex::encode(&key))).unwrap();
+            for sql in &MIGRATIONS[..31] {
+                conn.execute_batch(sql).unwrap();
+            }
+            // That branch's own step 32, then the real step 33.
+            conn.execute_batch("CREATE TABLE something_else (id TEXT PRIMARY KEY);").unwrap();
+            conn.execute_batch(MIGRATIONS[32]).unwrap();
+            conn.execute_batch("PRAGMA user_version = 33;").unwrap();
+        }
+        let s = Store::open(&path, &key).unwrap();
+        assert!(s.gif_favorites().unwrap().is_empty());
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, SCHEMA_VERSION);
+        // Nothing of that branch's is taken away.
+        let kept: i64 = s.conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'something_else'", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, 1);
     }
 
     /// A database from every version there has been upgrades to exactly

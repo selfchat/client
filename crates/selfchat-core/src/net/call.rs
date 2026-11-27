@@ -49,6 +49,10 @@ use crate::audio::{
     Speaker, Tuning, VoiceDecoder, VoiceEncoder, VoiceGate, VoiceProcessor, FRAME_10MS, VOICE_BITRATE,
 };
 use crate::calls::CallTarget;
+
+// Voice channels on community servers, which take the call slot too.
+#[path = "voice_channel.rs"]
+mod voice_channel;
 use crate::{
     now_ms, CallInfo, CallLevels, CallOutcome, CallPerson, CallQuality, CallState, CallStats, CallTrouble, ConnectionStats, CoreEvent, Error,
     IpVersion, MicTestLevels, NetworkKind, NetworkStatus, RelayReason, Result,
@@ -458,6 +462,8 @@ pub(crate) struct CallSlot {
     /// Group calls: the people this device has taken into the call, you
     /// not counted. Decides whether the call is full.
     admitted: HashSet<String>,
+    /// A voice channel in a community, instead of a call.
+    voice: Option<Arc<voice_channel::VoiceRoom>>,
 }
 
 /// Your microphone and sound switches, kept between calls so leaving a call
@@ -494,6 +500,7 @@ impl CallSlot {
             stats: None,
             started_at: None,
             admitted: HashSet::new(),
+            voice: None,
         }
     }
 
@@ -531,6 +538,8 @@ impl Net {
     /// when it's off. Off again at the start of every call.
     pub fn set_video_track(&self, track: VideoTrack, on: bool) {
         let changed = self.slot(|s| match s.as_mut() {
+            // Voice channels carry voice only.
+            Some(s) if s.voice.is_some() => false,
             Some(s) => {
                 let (flag, shown) = match track {
                     VideoTrack::Camera => (&s.video.camera, &mut s.info.camera),
@@ -669,6 +678,9 @@ impl Net {
     pub fn call_levels(&self) -> Option<CallLevels> {
         self.slot(|s| {
             let s = s.as_ref()?;
+            if let Some(room) = &s.voice {
+                return Some(room.levels());
+            }
             let session = s.session.as_ref()?;
             let mic_on = s.mic.load(Ordering::Relaxed);
             let mic = Levels::get(&session.levels.mic);
@@ -1265,6 +1277,11 @@ impl Net {
     /// Hangs up: leaves the call, stops your call ringing, or declines one
     /// ringing you. A group call goes on for the others.
     pub fn hang_up(&self) {
+        // A voice channel: its task leaves and gives the slot back.
+        if let Some(room) = self.slot(|s| s.as_ref().and_then(|s| s.voice.clone())) {
+            room.leave();
+            return;
+        }
         let Some((id, outgoing, state, session)) =
             self.slot(|s| s.as_ref().map(|s| (s.info.id.clone(), s.info.outgoing, s.info.state, s.session.clone())))
         else {
@@ -1302,6 +1319,7 @@ impl Net {
             }),
         });
         if changed {
+            self.voice_switches_changed();
             self.call_changed();
         }
     }
@@ -1353,6 +1371,7 @@ impl Net {
             }),
         });
         if changed {
+            self.voice_switches_changed();
             self.call_changed();
         }
     }

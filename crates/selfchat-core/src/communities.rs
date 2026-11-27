@@ -1,0 +1,268 @@
+//! Communities on community servers (selfchat/community), as the app shows
+//! them.
+//!
+//! The protocol is `selfchat_proto::community`: the network side is
+//! [`crate::net::Net::community_call`] and the live subscription in
+//! `net/community.rs`. Here: what's kept on this device (which server each
+//! community is on, and the last event seen), and the shapes the UI gets.
+//! Channel messages come out as the app's own [`Message`], so the message
+//! list works the same as in direct chats.
+//!
+//! Channel messages aren't end-to-end encrypted: the community server
+//! stores and reads them. Direct chats and groups never go there.
+
+use serde::{Deserialize, Serialize};
+use selfchat_proto_community::community as proto;
+
+use crate::store::StoredCommunity;
+use crate::{Core, Message, MessageStatus, ReactionInfo, ReplyPreview, Result};
+
+/// A community you're in, with its channels and members.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityView {
+    /// The community's key.
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// The community server's key.
+    pub server: String,
+    /// Your role: "owner", "moderator" or "member".
+    pub role: String,
+    pub members: Vec<CommunityMemberView>,
+    pub channels: Vec<CommunityChannelView>,
+    /// Channels above every category, in order.
+    pub loose: Vec<String>,
+    pub categories: Vec<CommunityCategoryView>,
+    /// Who's in its voice channels right now.
+    pub voice: Vec<CommunityVoiceView>,
+    /// Its server couldn't be reached: only the name is known.
+    pub offline: bool,
+}
+
+/// Someone in a voice channel.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityVoiceView {
+    pub channel: String,
+    pub identity: String,
+    /// Their microphone is off.
+    pub muted: bool,
+    /// Their sound is off.
+    pub deafened: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityMemberView {
+    pub identity: String,
+    pub role: String,
+    pub online: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityChannelView {
+    pub id: String,
+    pub name: String,
+    /// "text" or "voice".
+    pub kind: String,
+    pub topic: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityCategoryView {
+    pub id: String,
+    pub name: String,
+    pub channels: Vec<String>,
+}
+
+/// What an invite leads to, before joining.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityInvitePreview {
+    pub name: String,
+    pub description: String,
+    pub members: u32,
+    /// The community server's key.
+    pub server: String,
+    /// You're in it already.
+    pub joined: bool,
+}
+
+/// A page of a channel's messages, oldest first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityMessagePage {
+    pub messages: Vec<Message>,
+    /// There are older messages.
+    pub more: bool,
+}
+
+/// An invite you made, to share.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityInviteView {
+    pub code: String,
+    /// The invite link to share.
+    pub link: String,
+    pub uses: u32,
+    pub max_uses: Option<u32>,
+    /// Seconds since the epoch.
+    pub expires_at: Option<i64>,
+}
+
+impl From<proto::Invite> for CommunityInviteView {
+    fn from(i: proto::Invite) -> Self {
+        Self { code: i.code, link: i.link, uses: i.uses, max_uses: i.max_uses, expires_at: i.expires_at }
+    }
+}
+
+fn role_text(role: proto::Role) -> String {
+    match role {
+        proto::Role::Owner => "owner",
+        proto::Role::Moderator => "moderator",
+        _ => "member",
+    }
+    .into()
+}
+
+pub(crate) fn view(state: proto::CommunityState, server: &str) -> CommunityView {
+    CommunityView {
+        id: state.summary.id,
+        name: state.summary.name,
+        description: state.summary.description,
+        server: server.into(),
+        role: role_text(state.role),
+        members: state.members.into_iter().map(|m| CommunityMemberView { identity: m.identity, role: role_text(m.role), online: m.online }).collect(),
+        channels: state
+            .channels
+            .into_iter()
+            .map(|c| CommunityChannelView {
+                id: c.id,
+                name: c.name,
+                kind: if c.kind == proto::ChannelKind::Voice { "voice" } else { "text" }.into(),
+                topic: c.topic,
+            })
+            .collect(),
+        loose: state.layout.loose,
+        categories: state
+            .layout
+            .categories
+            .into_iter()
+            .map(|lc| {
+                let name = state.categories.iter().find(|c| c.id == lc.id).map(|c| c.name.clone()).unwrap_or_default();
+                CommunityCategoryView { id: lc.id, name, channels: lc.channels }
+            })
+            .collect(),
+        voice: state
+            .voice
+            .into_iter()
+            .map(|m| CommunityVoiceView { channel: m.channel, identity: m.identity, muted: m.muted, deafened: m.sound_off })
+            .collect(),
+        offline: false,
+    }
+}
+
+/// A community whose server can't be reached right now.
+pub(crate) fn offline_view(c: &StoredCommunity) -> CommunityView {
+    CommunityView {
+        id: c.id.clone(),
+        name: c.name.clone(),
+        description: String::new(),
+        server: c.server.clone(),
+        role: "member".into(),
+        members: vec![],
+        channels: vec![],
+        loose: vec![],
+        categories: vec![],
+        voice: vec![],
+        offline: true,
+    }
+}
+
+/// A channel message as the app's [`Message`]. `others` finds the text of
+/// a message it replies to, when it's on the same page.
+pub(crate) fn message(m: proto::Message, me: &str, others: &[proto::Message]) -> Message {
+    let reply_to = m.reply_to.as_ref().map(|id| {
+        let original = others.iter().find(|o| &o.id == id);
+        ReplyPreview {
+            id: id.clone(),
+            author_id: original.map(|o| o.author.clone()),
+            snippet: original.map(|o| o.text.chars().take(120).collect()).unwrap_or_default(),
+        }
+    });
+    Message {
+        id: m.id,
+        chat_id: m.channel,
+        mine: m.author == me,
+        author_id: m.author,
+        body: m.text,
+        sent_at: m.sent_at,
+        status: MessageStatus::Delivered,
+        reply_to,
+        mentions: vec![],
+        attachments: vec![],
+        embed: None,
+        forwarded: false,
+        edited_at: m.edited_at,
+        reactions: m
+            .reactions
+            .into_iter()
+            .map(|r| ReactionInfo { count: r.by.len() as u32, mine: r.by.iter().any(|b| b == me), emoji: r.emoji, people: r.by })
+            .collect(),
+        pinned: false,
+        deleted: false,
+        call: None,
+        media: crate::MediaRule::Show,
+    }
+}
+
+impl Core {
+    /// Your identity, as community servers know you.
+    pub(crate) fn my_identity(&self) -> Result<String> {
+        self.with(|s| Ok(s.me()))
+    }
+
+    /// The communities you're in, as kept on this device.
+    pub fn known_communities(&self) -> Result<Vec<StoredCommunity>> {
+        self.with(|s| s.store.communities())
+    }
+
+    pub(crate) fn remember_community(&self, c: &StoredCommunity, secret: Option<&[u8]>) -> Result<()> {
+        self.with(|s| s.store.add_community(c, secret, crate::now_ms()))
+    }
+
+    pub(crate) fn forget_community(&self, id: &str) -> Result<()> {
+        self.with(|s| s.store.remove_community(id))
+    }
+
+    pub(crate) fn community_event_seen(&self, id: &str, event: i64) -> Result<()> {
+        self.with(|s| s.store.set_community_event(id, event))
+    }
+
+    pub(crate) fn community_renamed(&self, id: &str, name: &str) -> Result<()> {
+        self.with(|s| s.store.set_community_name(id, name))
+    }
+
+    pub(crate) fn community_changed(&self, community_id: &str, channel: Option<&str>) {
+        self.emit(crate::CoreEvent::Community { community_id: community_id.into(), channel: channel.map(String::from) });
+    }
+
+    pub(crate) fn community_typing(&self, community_id: &str, channel: &str, identity: &str) {
+        self.emit(crate::CoreEvent::CommunityTyping {
+            community_id: community_id.into(),
+            channel: channel.into(),
+            identity: identity.into(),
+        });
+    }
+}

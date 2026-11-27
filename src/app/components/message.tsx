@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
-import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, Info, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
+import { communityOfMessage } from "../core/community-queries";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, popDown, reactionPop, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
@@ -12,7 +13,7 @@ import { EmojiButton } from "./emoji-button";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
-import { usePeopleActions } from "./people";
+import { useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import type { Contact } from "../core/api";
 import { MINE_CLASS, NAME_CLASS, isHex, pickVars, tintVars } from "../lib/readable-colors";
 
@@ -182,6 +183,7 @@ function ChatMessageRow({
   const mentionsMe = !m.mine && m.mentions.includes(me);
   const profile = useProfileTrigger(m.authorId);
   const actions = usePeopleActions();
+  const rightClick = useContextMenu();
   // Ignore and Block from a message: the actions only need who it is.
   const them = { identityId: m.authorId, name: author.name } as Contact;
   const [shown, setShown] = useState(false);
@@ -203,14 +205,78 @@ function ChatMessageRow({
   const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
   const react = (emoji: string, on: boolean) => {
     if (on) rememberReaction(emoji);
-    void api.react(m.id, emoji, on);
+    const community = communityOfMessage(m);
+    if (community) void api.reactCommunityMessage(community, m.id, emoji, on).catch((e) => alert(errorMessage(e)));
+    else void api.react(m.id, emoji, on);
   };
   const toggle = (emoji: string) => react(emoji, !m.reactions.find((r) => r.emoji === emoji)?.mine);
   const remove = (forEveryone: boolean) => {
     const ask = forEveryone
       ? "Delete this message for everyone? They'll see that a message was deleted."
       : "Delete this message from your devices? The others keep their copy.";
+    const community = communityOfMessage(m);
+    // A channel message is on its community server: deleting it there deletes it for everyone.
+    if (community) {
+      if (confirm("Delete this message for everyone in the channel?")) void api.deleteCommunityMessage(community, m.id).catch((e) => alert(errorMessage(e)));
+      return;
+    }
     if (confirm(ask)) void api.deleteMessage(m.id, forEveryone).catch((e) => alert(errorMessage(e)));
+  };
+  // A channel message lives on its community server: deleting it there is for everyone.
+  const inCommunity = !!communityOfMessage(m);
+  /** What you can do with this message: the More menu, and right-click. */
+  const messageItems = (): MenuItem[] => {
+    if (local) return m.body ? [{ label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) }] : [];
+    if (m.deleted) return inCommunity ? [] : [{ label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true }];
+    const items: (MenuItem | false | "" | undefined | null)[] = [
+      m.mine && m.body !== undefined && { label: "Edit", icon: <Pencil />, run: () => onEdit(true) },
+      { label: "Reply", icon: <CornerUpLeft />, run: onReply },
+      { label: "Forward", icon: <Forward />, run: onForward },
+      onInfo && { label: "Message info", icon: <Info />, run: onInfo },
+      onPin &&
+        (m.pinned
+          ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }
+          : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
+      m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
+      !inCommunity && { label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true },
+      (m.mine || moderator) && { label: "Delete for everyone", icon: <Trash2 />, run: () => remove(true), danger: true },
+      !m.mine &&
+        (author.ignored
+          ? { label: `Stop ignoring ${author.name}`, icon: <Eye />, run: () => void actions.ignore(them, false) }
+          : { label: `Ignore ${author.name}`, icon: <EyeOff />, run: () => void actions.ignore(them, true) }),
+      !m.mine && { label: `Block ${author.name}`, icon: <Ban />, run: () => void actions.block(them), danger: true },
+    ];
+    return items.filter((it): it is MenuItem => !!it);
+  };
+  /** Right-click: the message's actions, after copying what you selected or the link you clicked. */
+  const openMenu = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    // From an open menu (it renders elsewhere in the page): not this message's.
+    if (!e.currentTarget.contains(target)) return;
+    // Editing, a field, or a video or recording: their own menu (cut, copy, paste; play, speed).
+    if (editing || target.closest("input, textarea, video, audio")) return;
+    const first: MenuItem[] = [];
+    const selected = window.getSelection()?.toString().trim();
+    if (selected && window.getSelection()?.containsNode(e.currentTarget, true))
+      first.push({ label: "Copy", icon: <Copy />, run: () => void navigator.clipboard.writeText(selected) });
+    const link = target.closest<HTMLAnchorElement>("a[href]")?.href;
+    if (link)
+      first.push(
+        { label: "Open link", icon: <ExternalLink />, run: () => openLink(link) },
+        { label: "Copy link", icon: <Link2 />, run: () => void navigator.clipboard.writeText(link) },
+      );
+    const reacting: MenuItem[] =
+      !local && !m.deleted
+        ? [
+            {
+              label: "Add reaction",
+              icon: <SmilePlus />,
+              run: () => {},
+              items: recentReactions().map((emoji) => ({ label: emoji, icon: null, run: () => react(emoji, true) })),
+            },
+          ]
+        : [];
+    rightClick.open(e, [...first, ...reacting, ...messageItems()]);
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
@@ -246,11 +312,7 @@ function ChatMessageRow({
       id={`msg-${m.id}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      onContextMenu={(e) => {
-        if (!ownMenu(e.target)) return;
-        e.preventDefault();
-        setMenu(true);
-      }}
+      onContextMenu={openMenu}
       onPointerDown={(e) => {
         if (e.pointerType !== "touch" || !ownMenu(e.target)) return;
         stopHold();
@@ -460,24 +522,7 @@ function ChatMessageRow({
             {menu && (
               <MoreMenu
                 onClose={() => setMenu(false)}
-                items={[
-                  m.mine && m.body !== undefined && { label: "Edit", icon: <Pencil />, run: () => onEdit(true) },
-                  { label: "Reply", icon: <CornerUpLeft />, run: onReply },
-                  { label: "Forward", icon: <Forward />, run: onForward },
-                  onInfo && !local && { label: "Message info", icon: <Info />, run: onInfo },
-                  onPin &&
-                    (m.pinned
-                      ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }
-                      : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
-                  m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
-                  { label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true },
-                  (m.mine || moderator) && { label: "Delete for everyone", icon: <Trash2 />, run: () => remove(true), danger: true },
-                  !m.mine &&
-                    (author.ignored
-                      ? { label: `Stop ignoring ${author.name}`, icon: <Eye />, run: () => void actions.ignore(them, false) }
-                      : { label: `Ignore ${author.name}`, icon: <EyeOff />, run: () => void actions.ignore(them, true) }),
-                  !m.mine && { label: `Block ${author.name}`, icon: <Ban />, run: () => void actions.block(them), danger: true },
-                ]}
+                items={messageItems()}
               />
             )}
             </AnimatePresence>
@@ -485,6 +530,7 @@ function ChatMessageRow({
         </motion.div>
       )}
       </AnimatePresence>
+      {rightClick.menu}
     </motion.div>
   );
 }
@@ -635,7 +681,9 @@ function EditBox({ m, people, onDone }: { m: Message; people: Map<string, Person
   const save = async () => {
     if (text.trim() === m.body) return onDone();
     try {
-      await api.editMessage(m.id, text, mentionsIn(text, people));
+      const community = communityOfMessage(m);
+      if (community) await api.editCommunityMessage(community, m.id, text);
+      else await api.editMessage(m.id, text, mentionsIn(text, people));
       onDone();
     } catch (e) {
       setError(errorMessage(e));

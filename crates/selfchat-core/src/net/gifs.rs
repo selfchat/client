@@ -1,8 +1,9 @@
-//! GIF search through a mailbox server, so the GIF service never learns
-//! who's searching (see selfchat-mailbox's `gifs`): one of yours set up with a
+//! GIF search through a server, so the GIF service never learns who's
+//! searching (see selfchat-gifs): a mailbox server of yours set up with a
 //! GIF service, or else a friend's that holds mail for you and shares GIF
-//! search. The built-in mailbox never offers it. Searching directly, for
-//! people who choose that, is the app shell's job (it holds the key).
+//! search, or else a GIF relay (selfchat's, or your own). The built-in
+//! mailbox never offers it. Searching directly, for people who choose that,
+//! is the app shell's job (it holds the key).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -23,6 +24,10 @@ const MAX_GIF_BYTES: u64 = 15 * 1024 * 1024;
 static CHECKED: Mutex<Option<Instant>> = Mutex::new(None);
 /// Friends' mailboxes: whether each shares GIF search, and when we asked.
 static FRIENDS: Mutex<Option<HashMap<String, (bool, Instant)>>> = Mutex::new(None);
+/// GIF relays: whether each answered, and when we asked.
+static RELAYS: Mutex<Option<HashMap<String, (bool, Instant)>>> = Mutex::new(None);
+/// How long a GIF relay that didn't answer is left before asking again.
+const RELAY_RETRY: Duration = Duration::from_secs(60);
 
 /// Where GIF searches go.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +37,8 @@ pub enum GifRoute {
     /// A friend's mailbox server that holds mail for you, with your inbox
     /// key there and the friend's name.
     Friend { node: String, key: String, friend: String },
+    /// A GIF relay, by its address.
+    Relay { node: String },
 }
 
 impl Net {
@@ -103,11 +110,53 @@ impl Net {
         None
     }
 
+    /// The GIF relay at `address`, if it answers. Asked again every few
+    /// minutes, and a minute after it didn't answer.
+    pub async fn gif_relay_route(&self, address: &str) -> Option<GifRoute> {
+        let known = RELAYS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .get(address)
+            .filter(|(ok, at)| at.elapsed() < if *ok { RECHECK } else { RELAY_RETRY })
+            .map(|(ok, _)| *ok);
+        let ok = match known {
+            Some(ok) => ok,
+            None => {
+                let ok = self.check_gif_relay(address).await.is_ok();
+                RELAYS.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).insert(address.to_owned(), (ok, Instant::now()));
+                ok
+            }
+        };
+        ok.then(|| GifRoute::Relay { node: address.to_owned() })
+    }
+
+    /// Checks `address` is a GIF relay (or a server) that searches GIFs,
+    /// for Settings › Files › Your own GIF relay.
+    pub async fn check_gif_relay(&self, address: &str) -> Result<()> {
+        let address = address.trim();
+        if super::endpoint_id(address).is_err() {
+            return Err(Error::Protocol("That isn't a GIF relay address. Copy it from `selfchat-gif-relay address`.".into()));
+        }
+        match self.node_call(address, &NodeRequest::Info).await {
+            Ok(NodeResponse::Info { features, .. }) if features.iter().any(|f| f == "gifs") => {
+                RELAYS
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get_or_insert_with(HashMap::new)
+                    .insert(address.to_owned(), (true, Instant::now()));
+                Ok(())
+            }
+            Ok(_) => Err(Error::Protocol("That server doesn't search GIFs.".into())),
+            Err(_) => Err(Error::Network("That GIF relay didn't answer. Check the address, and that it's running.".into())),
+        }
+    }
+
     /// GIFs matching `query`, or trending ones when it's empty.
     pub async fn gif_search(&self, route: &GifRoute, query: &str, page: u32) -> Result<GifPage> {
         let query = query.to_owned();
         let (node, req) = match route {
-            GifRoute::Own { node } => (node, NodeRequest::GifSearch { cert: self.core.net_identity()?.cert, query, page }),
+            GifRoute::Own { node } | GifRoute::Relay { node } => (node, NodeRequest::GifSearch { cert: self.core.net_identity()?.cert, query, page }),
             GifRoute::Friend { node, key, .. } => (node, NodeRequest::GifSearchFor { key: key.clone(), query, page }),
         };
         match self.node_call(node, &req).await? {
@@ -123,14 +172,14 @@ impl Net {
     /// to send.
     pub async fn gif_bytes(&self, route: &GifRoute, id: &str, preview: bool) -> Result<Vec<u8>> {
         let cert = match route {
-            GifRoute::Own { .. } => Some(self.core.net_identity()?.cert),
+            GifRoute::Own { .. } | GifRoute::Relay { .. } => Some(self.core.net_identity()?.cert),
             GifRoute::Friend { .. } => None,
         };
         let mut bytes = Vec::new();
         loop {
             let offset = bytes.len() as u64;
             let (node, req) = match route {
-                GifRoute::Own { node } => {
+                GifRoute::Own { node } | GifRoute::Relay { node } => {
                     (node, NodeRequest::GifGet { cert: cert.clone().expect("own route has a cert"), id: id.to_owned(), preview, offset })
                 }
                 GifRoute::Friend { node, key, .. } => (node, NodeRequest::GifGetFor { key: key.clone(), id: id.to_owned(), preview, offset }),
@@ -158,6 +207,6 @@ impl Net {
 fn answer_error(r: NodeResponse) -> Error {
     match r {
         NodeResponse::Error { message, .. } => Error::Network(message),
-        _ => Error::Network("The mailbox server gave an answer selfchat didn't expect.".into()),
+        _ => Error::Network("The server gave an answer selfchat didn't expect.".into()),
     }
 }
