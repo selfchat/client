@@ -41,7 +41,7 @@ import {
   X,
   Upload,
   ChevronLeft,
-} from "lucide-react";
+} from "@selfchat/ui/icons";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
 import {
   api,

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Search } from "lucide-react";
+import { Search } from "@selfchat/ui/icons";
 import { Dialog } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
 import { useChats } from "../core/queries";

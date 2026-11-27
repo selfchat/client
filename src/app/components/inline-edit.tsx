@@ -4,7 +4,7 @@
  * your mailboxes' names.
  */
 import { useState, type ReactNode } from "react";
-import { Check, Pencil, X } from "lucide-react";
+import { Check, Pencil, X } from "@selfchat/ui/icons";
 import { Button, Input, cn } from "@selfchat/ui";
 
 export function InlineEdit({

@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, Bell, BellOff, CheckCheck, Eraser, Eye, EyeOff, LogOut, MailOpen, Trash2, X } from "lucide-react";
+import { Ban, Bell, BellOff, CheckCheck, Eraser, Eye, EyeOff, LogOut, MailOpen, Trash2, X } from "@selfchat/ui/icons";
 import { Button, Dialog, toast } from "@selfchat/ui";
 import { api, errorMessage, type ChatSummary } from "../core/api";
 import { qk, useChats, useMarkRead, useMarkUnread } from "../core/queries";

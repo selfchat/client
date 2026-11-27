@@ -4,7 +4,7 @@
  * swatch shows the colour as it will look on the theme you're using.
  * Native radio buttons underneath, so arrow keys and screen readers work.
  */
-import { Ban, Check } from "lucide-react";
+import { Ban, Check } from "@selfchat/ui/icons";
 import { cn } from "@selfchat/ui";
 import { PALETTE, PALETTE_NAMES, pickVars } from "../lib/readable-colors";
 

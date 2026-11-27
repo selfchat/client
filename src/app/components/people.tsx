@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type Rea
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, ChevronRight, EyeOff, Eye, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "lucide-react";
+import { Ban, ChevronRight, EyeOff, Eye, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown } from "@selfchat/ui";
 import { api, errorMessage, type Contact } from "../core/api";

@@ -1,5 +1,5 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { LayoutGrid, MessageCircle, Search } from "lucide-react";
+import { LayoutGrid, MessageCircle, Search } from "@selfchat/ui/icons";
 import { cn, Kbd, LivePill, LogoMark, CommunityTab } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall, useChats } from "../core/queries";

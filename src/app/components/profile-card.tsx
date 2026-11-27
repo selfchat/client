@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { Check, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserPlus, Users } from "@selfchat/ui/icons";
 import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
 import { NAME_CLASS, isHex, pickVars } from "../lib/readable-colors";
 import type { Contact, Presence, UserStatus } from "../core/api";

@@ -13,7 +13,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, ArrowRight, ChevronRight, Clock, Eye, Laptop, LogIn, Plus, Server, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronRight, Clock, Eye, Laptop, LogIn, Plus, Server, Users } from "@selfchat/ui/icons";
 import { Button, Dialog, Field, Input, Spinner, cn, collapse, slide, spring } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import type { CommunityInvitePreview, CommunityView } from "../core/bindings";

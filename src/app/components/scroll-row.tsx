@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "@selfchat/ui/icons";
 import { cn, fade } from "@selfchat/ui";
 
 /** How far the mouse moves before a press becomes a drag (so clicks still click). */

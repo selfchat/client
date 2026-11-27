@@ -2,7 +2,7 @@ import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react
 import { useState } from "react";
 import { CallDock, JoinCall } from "../../components/call";
 import { AnimatePresence, motion } from "motion/react";
-import { BellOff, ChevronDown, ChevronLeft, MessageCircle, Phone, Plus, Users } from "lucide-react";
+import { BellOff, ChevronDown, ChevronLeft, MessageCircle, Phone, Plus, Users } from "@selfchat/ui/icons";
 import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
 import { useChats, useProfile, useTyping } from "../../core/queries";

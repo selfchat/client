@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Copy, Hash, Server, Volume2 } from "lucide-react";
+import { Check, Copy, Hash, Server, Volume2 } from "@selfchat/ui/icons";
 import { create } from "zustand";
 import { Button, Dialog, Field, Input, Select, Spinner, Switch, cn } from "@selfchat/ui";
 import { LIVE, roleOf, useCommunities, type Community } from "../core/communities";

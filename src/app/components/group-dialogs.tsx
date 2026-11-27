@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Search } from "lucide-react";
+import { Check, Search } from "@selfchat/ui/icons";
 import { Avatar, Button, Dialog, Field, Input, cn } from "@selfchat/ui";
 import { errorMessage, type Contact } from "../core/api";
 import { useAddToGroup, useChats, useContacts, useCreateGroup } from "../core/queries";

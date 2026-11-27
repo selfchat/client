@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, ChevronRight, KeyRound, Laptop, Lock, MessageCircle, ServerOff, ShieldCheck, Smartphone, UserPlus } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronRight, KeyRound, Laptop, Lock, MessageCircle, ServerOff, ShieldCheck, Smartphone, UserPlus } from "@selfchat/ui/icons";
 import { Avatar, Button, Field, Input, Wordmark, cn, slide } from "@selfchat/ui";
 import { api, errorMessage, randomAvatarColor } from "../core/api";
 import { qk, stateQuery } from "../core/queries";

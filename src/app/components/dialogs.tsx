@@ -17,7 +17,7 @@ import {
   Sun,
   UserPlus,
   Users,
-} from "lucide-react";
+} from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, spring } from "@selfchat/ui";
 import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";

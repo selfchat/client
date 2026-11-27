@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRight, HeadphoneOff, Headphones, LogOut, Mic, MicOff, Pencil, Settings as SettingsIcon, Smile } from "lucide-react";
+import { ChevronRight, HeadphoneOff, Headphones, LogOut, Mic, MicOff, Pencil, Settings as SettingsIcon, Smile } from "@selfchat/ui/icons";
 import { RemoveDeviceDialog } from "./remove-device";
 import { Avatar, Button, cn, ease, popUp, Shimmer } from "@selfchat/ui";
 import { api, type Presence, type UserStatus } from "../core/api";

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Download, EyeOff, FileText, Loader2 } from "lucide-react";
+import { Download, EyeOff, FileText, Loader2 } from "@selfchat/ui/icons";
 import { Button } from "@selfchat/ui";
 import { api, type AttachmentInfo, type Message } from "../core/api";
 import { albumLayout } from "../lib/album";

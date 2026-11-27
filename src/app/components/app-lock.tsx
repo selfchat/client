@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useAnimationControls } from "motion/react";
-import { Fingerprint, Lock, Wifi } from "lucide-react";
+import { Fingerprint, Lock, Wifi } from "@selfchat/ui/icons";
 import { Avatar, Button, Wordmark, cn, collapse, fade, pop, spring, useFocusTrap } from "@selfchat/ui";
 import { create } from "zustand";
 import { api, errorMessage } from "../core/api";

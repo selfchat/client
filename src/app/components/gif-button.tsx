@@ -8,7 +8,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, Star } from "lucide-react";
+import { Search, Star } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Spinner, cn, popDown, popUp } from "@selfchat/ui";
 import { useNavigate } from "@tanstack/react-router";

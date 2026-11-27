@@ -115,9 +115,9 @@ the naming skill ("space" for a community), the naming skill wins.
   in a message share an album (`lib/album.ts`).
 - **Empty states:** a quiet icon or the logo, one heading, one sentence,
   at most one button.
-- **Icons:** lucide-react, `size-4` (16px) in buttons and rows, `size-3.5`
-  in dense text. Icon-only buttons always get `aria-label` and
-  `data-tooltip`.
+- **Icons:** selfchat's own, from `@selfchat/ui/icons` (see Icons below),
+  `size-4` (16px) in buttons and rows, `size-3.5` in dense text.
+  Icon-only buttons always get `aria-label` and `data-tooltip`.
 - **Tooltips:** `data-tooltip="…"` (the app's tooltip layer), never
   `title`.
 
@@ -125,6 +125,64 @@ the naming skill ("space" for a community), the naming skill wins.
   in the Mac's menu bar (`src/app/components/mac-menu.ts`). Adding,
   renaming or removing one, or changing a shortcut, means changing its
   menu item in the same change. Rules in AGENTS.md › Mac menu bar.
+
+## Icons
+
+selfchat draws its own icons, one set for the whole app:
+`packages/ui/src/icons.tsx`, imported from `@selfchat/ui/icons` (inside
+the ui package, from `./icons`). Never `lucide-react` or another set,
+never a one-off inline `<svg>`, never emoji as an icon (emoji are only
+what people write).
+
+**Using one**
+- Pick by what it means, not how it looks: the same idea gets the same
+  icon everywhere (Hang up is always `PhoneOff`, Settings is always
+  `Settings`).
+- Size with a class: `size-4` in buttons and rows, `size-3.5` in dense
+  text, `size-[18px]` in a toolbar over video, `size-8` in empty states.
+  Colour comes from the text colour (`text-muted`, `text-faint`, and
+  `volt-text` only for the one active thing); never a raw colour.
+- Icons are hidden from screen readers unless given `aria-label`; an
+  icon-only button needs `aria-label` and `data-tooltip` on the button.
+
+**Drawing a new one** (the brand's rules, `brand/design-system/brand-book.md`
+› Iconography)
+1. **Grid:** `viewBox="0 0 24 24"`; keep the drawing between 3 and 21
+   (about 3 px clear on every side), centred.
+2. **Line:** one stroke of 1.75 in `currentColor`, round caps and round
+   joins, no fills. Don't vary the width, except dots (below).
+3. **Shapes:** frames are rounded rectangles (`rx` 2 to 2.5; 1 to 1.5 for
+   small parts inside); round things are circles (`r="9"` for a full-size
+   one); curves are arcs, not wobbly paths. Prefer few, simple strokes.
+4. **Dots** (the dots of "more", status lights, the dot of "!"): a
+   zero-length line, `M12 16.5h.01`, with `stroke-width` 2.25 to 3.
+5. **Families share parts:** reuse the shapes already in `icons.tsx`
+   (the phone, file, screen, shield, server, head) and add a small mark:
+   a plus or minus at the top right, a tick or "!" inside.
+6. **Off and not allowed:** the slash `m3 3 18 18` over the icon, drawn
+   last. Where a slash reads badly, draw the "off" state instead (Hang up
+   is the handset lying flat).
+7. **Arrows and chevrons:** arrows are a 14 long shaft with a head 6 each
+   way (`M5 12h14M13 6l6 6-6 6`); chevrons have 6-unit legs.
+8. **Our own glyphs:** messages are the logo's bubble with one sharp
+   corner (`MessageCircle`), voice is a waveform, a forum is three
+   stacked layers. Keep those; don't swap in generic ones.
+9. **Name it** for what it shows, in PascalCase; where a common icon
+   library has the same idea, use its name, so it reads as expected
+   (`Trash2`, `ChevronDown`).
+
+**Adding it**
+- Add a line to `icons.tsx`, in its group:
+  ```tsx
+  export const Name = icon("Name", `<path d="…"/>`);
+  ```
+- Run `pnpm icons`: it redraws `brand/icons/sheet.html` (both themes, at
+  24 and 16 px) and writes `brand/icons/<name>.svg` for the brand kit.
+  Open the sheet and check the new icon sits with its neighbours at
+  16 px in both themes: same weight, same size, nothing touching the
+  edge. Commit the sheet and the SVG with it.
+- A shadcn component copied in imports `lucide-react`; change those
+  imports to `./icons` (draw any icon it needs that we don't have).
 
 ## Motion and sound
 

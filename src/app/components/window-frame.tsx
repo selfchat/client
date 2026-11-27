@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Minus, Square, X } from "lucide-react";
+import { Minus, Square, X } from "@selfchat/ui/icons";
 import { cn } from "@selfchat/ui";
 import { isMacDesktop, isMobileDevice } from "../lib/platform";
 

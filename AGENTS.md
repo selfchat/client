@@ -114,6 +114,10 @@ has one.
   `popDown`/`popUp` for menus and dropdowns, `pop` for dialogs, `fade` for
   overlays. Where a primitive unmounts without warning, animating it in
   is enough.
+- **Icons are our own:** `@selfchat/ui/icons`, never `lucide-react`
+  (which shadcn components import: change those imports to `./icons`).
+  To draw a new icon, follow the ui-design skill › Icons and run
+  `pnpm icons`.
 - **Keep the accessibility shadcn gives you** (roles, keyboard, focus);
   don't replace a primitive's behaviour with your own.
 - **Adding one:** `pnpm dlx shadcn@latest add <name>` in `packages/ui`,

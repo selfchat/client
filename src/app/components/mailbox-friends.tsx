@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, ChevronDown, Inbox, Monitor, Server } from "lucide-react";
+import { ArrowUp, ChevronDown, Inbox, Monitor, Server } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Switch, cn, collapse, spring, Select } from "@selfchat/ui";
 import { api, errorMessage, type Contact, type HoldSettings, type Settings } from "../core/api";
