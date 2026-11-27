@@ -715,6 +715,11 @@ impl Core {
         self.with(|s| {
             let me = s.me();
             let chat = s.store.chats()?.into_iter().find(|c| c.id == chat_id).ok_or(Error::UnknownChat)?;
+            // The chat may have been left or deleted while the key packages
+            // were on their way: it never gets a new group then.
+            if s.store.chat_left_at(chat_id)?.is_some() {
+                return Ok(());
+            }
             let group = match s.store.active_group(chat_id)? {
                 Some(g) => g,
                 None => {
@@ -2026,6 +2031,30 @@ pub(crate) mod tests {
         alice.core.share_mailbox_gifs("home-server", true).unwrap();
         let m = alice.core.mailboxes().unwrap().into_iter().find(|m| m.id == "home-server").unwrap();
         assert_eq!(m.name.as_deref(), Some("Home"), "never Unnamed mailbox for a server you named");
+    }
+
+    /// Key packages for a group arrive after its owner deleted it (the
+    /// request for them was on the network meanwhile): no new group starts.
+    #[test]
+    fn key_packages_arriving_after_a_group_was_deleted_start_nothing() {
+        let (alice, bob, carol) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Carol"));
+        befriend(&alice, &bob);
+        befriend(&alice, &carol);
+        let chat = alice.core.create_group_chat("Trip", &[bob.id(), carol.id()]).unwrap();
+        let plan = alice.core.add_plans().unwrap().into_iter().find(|p| p.chat_id == chat.id).expect("alice plans to set the group up");
+        let kps: Vec<Vec<u8>> = [&bob, &carol]
+            .iter()
+            .filter(|d| plan.devices.contains(&d.device()))
+            .map(|d| match d.core.handle_request(&alice.device(), Request::KeyPackage { from: alice.cert(), first: None }) {
+                Response::KeyPackage { key_package } => dm::decode_bytes(&key_package).unwrap(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert!(!kps.is_empty());
+        alice.core.delete_group(&chat.id).unwrap();
+        alice.core.apply_key_packages(&chat.id, &kps).unwrap();
+        assert!(alice.core.with(|s| s.store.active_group(&chat.id)).unwrap().is_none());
+        assert!(alice.core.with(|s| s.store.outbox_devices()).unwrap().is_empty());
     }
 
     #[test]
