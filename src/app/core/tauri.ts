@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { schemeUrl } from "../lib/scheme-url";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -50,8 +51,7 @@ export const tauriApi: CoreApi = {
   },
   attachmentUrl: (messageId, attachmentId) => {
     const path = `${encodeURIComponent(messageId)}/${encodeURIComponent(attachmentId)}`;
-    // WebView2 serves custom schemes as http://<scheme>.localhost.
-    return /Windows/i.test(navigator.userAgent) ? `http://attachment.localhost/${path}` : `attachment://localhost/${path}`;
+    return schemeUrl("attachment", path);
   },
   async saveAttachmentAs(messageId, attachmentId, name) {
     const path = await un(commands.pickSavePath({ kind: "attachment", name }));
@@ -109,7 +109,7 @@ export const tauriApi: CoreApi = {
   helpWords: () => commands.helpWords(),
   stopHelp: () => commands.stopHelp(),
   localFileUrl: (token) =>
-    /Windows/i.test(navigator.userAgent) ? `http://localfile.localhost/${token}` : `localfile://localhost/${token}`,
+    schemeUrl("localfile", token),
   storageInfo: () => un(commands.storageInfo()),
   clearReceivedFiles: () => un(commands.clearReceivedFiles()),
   removeFiles: (ids) => un(commands.removeFiles(ids)),
@@ -141,7 +141,7 @@ export const tauriApi: CoreApi = {
   gifUrl: (kind, id) => {
     const path = `${kind}/${encodeURIComponent(id)}`;
     // WebView2 serves custom schemes as http://<scheme>.localhost.
-    return /Windows/i.test(navigator.userAgent) ? `http://gif.localhost/${path}` : `gif://localhost/${path}`;
+    return schemeUrl("gif", path);
   },
   async pickFiles() {
     return un(commands.pickOpenPaths(false));
@@ -312,6 +312,8 @@ export const tauriApi: CoreApi = {
   },
   listDevices: () => un(commands.listDevices()),
   removeDevice: (id) => un(commands.removeDevice(id)),
+  renameDevice: (id, name) => un(commands.renameDevice(id, name)),
+  filesLeft: () => un(commands.filesLeft()),
   setMailbox: (on) => un(commands.setMailbox(on)),
   setAvatar: (avatar) => un(commands.setAvatar(avatar)),
   appLock: () => un(commands.appLock()),

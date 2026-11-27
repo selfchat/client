@@ -576,6 +576,21 @@ pub async fn list_devices(core: CoreState<'_>) -> R<Vec<DeviceInfo>> {
     Ok(core.devices()?)
 }
 
+/// How many files in messages are still on their way to this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn files_left(core: CoreState<'_>) -> R<u32> {
+    Ok(core.files_left())
+}
+
+/// Renames one of your devices, on all of them. An empty name gives this
+/// device back the system's name.
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_device(core: CoreState<'_>, id: String, name: String) -> R<Vec<DeviceInfo>> {
+    Ok(core.rename_device(&id, &name)?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_device(app: AppHandle, id: String) -> R<Vec<DeviceInfo>> {

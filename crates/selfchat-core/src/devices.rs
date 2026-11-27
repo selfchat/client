@@ -43,8 +43,19 @@ pub struct AddDeviceSetup {
     pub key_packages: Vec<String>,
 }
 
-/// A name for this device, shown on your other devices.
+/// Where this device's own name is kept, when you've given it one.
+const NAME_KEY: &str = "device_name";
+/// Longest name a device can have.
+pub const MAX_DEVICE_NAME: usize = 64;
+
+/// A name for this device from the system, shown on your other devices
+/// until you give it one: the phone's name from its settings ("Alice's
+/// phone"), else its model, or the computer's name.
 pub fn this_device_name() -> String {
+    #[cfg(target_os = "android")]
+    if let Some(name) = android::device_name() {
+        return name;
+    }
     let host = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok()
@@ -65,14 +76,62 @@ pub fn this_device_name() -> String {
     }
 }
 
+/// This device's name: the one you gave it, or the system's.
+pub(crate) fn my_device_name(s: &Session) -> String {
+    s.store.meta(NAME_KEY).ok().flatten().filter(|n| !n.trim().is_empty()).unwrap_or_else(this_device_name)
+}
+
+/// A name someone typed for a device: trimmed and not too long. None when empty.
+fn clean_name(name: &str) -> Option<String> {
+    let name: String = name.trim().chars().filter(|c| !c.is_control()).take(MAX_DEVICE_NAME).collect();
+    (!name.is_empty()).then_some(name)
+}
+
 impl Core {
+    /// Renames one of your devices (this one or another), on every device
+    /// of yours. An empty name gives this device back the system's name.
+    pub fn rename_device(&self, device: &str, name: &str) -> Result<Vec<DeviceInfo>> {
+        self.with(|s| {
+            let name = clean_name(name);
+            let mine = s.my_device();
+            if device == mine {
+                s.store.set_meta(NAME_KEY, name.as_deref().unwrap_or(""))?;
+            } else {
+                if !s.store.is_my_device(device)? {
+                    return Err(Error::Protocol("That device isn't on your account.".into()));
+                }
+                let Some(name) = &name else {
+                    return Err(Error::Protocol("Give it a name.".into()));
+                };
+                s.store.put_my_device(device, name, now_ms())?;
+            }
+            let shown = if device == mine { my_device_name(s) } else { name.unwrap_or_default() };
+            self.tell_own(s, &OwnNote::DeviceName { device: device.to_owned(), name: shown })?;
+            Ok(())
+        })?;
+        self.emit(CoreEvent::Devices);
+        self.devices()
+    }
+
+    /// Another of your devices renamed `device`.
+    pub(crate) fn apply_device_name(&self, s: &Session, device: &str, name: &str) -> Result<()> {
+        let Some(name) = clean_name(name) else { return Ok(()) };
+        if device == s.my_device() {
+            s.store.set_meta(NAME_KEY, &name)
+        } else if s.store.is_my_device(device)? {
+            s.store.put_my_device(device, &name, now_ms())
+        } else {
+            Ok(())
+        }
+    }
+
     /// Every device on this account, this one first.
     pub fn devices(&self) -> Result<Vec<DeviceInfo>> {
         let now = now_ms();
         self.with(|s| {
             let mut out = vec![DeviceInfo {
                 id: s.my_device(),
-                name: this_device_name(),
+                name: my_device_name(s),
                 this_device: true,
                 added_at: s.cert.created_at,
                 last_seen: Some(now),
@@ -99,7 +158,7 @@ impl Core {
             let backup = backup::BackupData::collect(&s.store)?;
             let mut names: HashMap<String, String> =
                 s.store.my_devices()?.into_iter().map(|d| (d.device, d.name)).collect();
-            names.insert(s.my_device(), this_device_name());
+            names.insert(s.my_device(), my_device_name(s));
             let mut devices: Vec<String> = names.keys().cloned().collect();
             devices.sort();
             let mut creators = HashMap::new();
@@ -118,7 +177,7 @@ impl Core {
     /// On the new device: sets up the account from a link, with `device`
     /// as this device's key (the one the link connection used).
     pub fn complete_link(&self, device: &DeviceKey, account: LinkAccount, key_packages: u32) -> Result<AddDeviceSetup> {
-        self.ensure_no_account()?;
+        let _setup = self.begin_setup()?;
         let words = RecoveryWords::parse(&account.words)?;
         let data: LinkData = serde_json::from_str(&account.data)?;
         if data.backup.profile.identity_id != words.identity().id().encode() {
@@ -257,5 +316,70 @@ impl Core {
         std::fs::create_dir_all(&self.data_dir)?;
         self.emit(CoreEvent::Profile);
         Ok(())
+    }
+}
+
+/// The phone's name, from Android's settings (Settings › About phone ›
+/// Device name), else "Android phone (model)".
+#[cfg(target_os = "android")]
+mod android {
+    use std::sync::OnceLock;
+
+    use jni::objects::{JObject, JString, JValue};
+    use jni::JNIEnv;
+
+    pub(super) fn device_name() -> Option<String> {
+        static NAME: OnceLock<Option<String>> = OnceLock::new();
+        NAME.get_or_init(|| {
+            // No Android context yet (tests, or very early): use the fallback.
+            std::panic::catch_unwind(read).ok().flatten()
+        })
+        .clone()
+    }
+
+    fn read() -> Option<String> {
+        let ctx = ndk_context::android_context();
+        // SAFETY: the pointers come from the Android runtime, which keeps
+        // them alive for the life of the app.
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let resolver = env
+            .call_method(&context, "getContentResolver", "()Landroid/content/ContentResolver;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let setting = |env: &mut JNIEnv, class: &str, key: &str| -> Option<String> {
+            let key = env.new_string(key).ok()?;
+            let v = env
+                .call_static_method(
+                    class,
+                    "getString",
+                    "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;",
+                    &[JValue::Object(&resolver), JValue::Object(&key)],
+                )
+                .ok()?
+                .l()
+                .ok()?;
+            text(env, v)
+        };
+        let named = setting(&mut env, "android/provider/Settings$Global", "device_name")
+            .or_else(|| setting(&mut env, "android/provider/Settings$Secure", "bluetooth_name"));
+        let _ = env.exception_clear();
+        if let Some(n) = named {
+            return Some(n);
+        }
+        let model = env.get_static_field("android/os/Build", "MODEL", "Ljava/lang/String;").ok()?.l().ok()?;
+        let _ = env.exception_clear();
+        text(&mut env, model).map(|m| format!("Android phone ({m})"))
+    }
+
+    fn text(env: &mut JNIEnv, v: JObject) -> Option<String> {
+        if v.is_null() {
+            return None;
+        }
+        let s: String = env.get_string(&JString::from(v)).ok()?.into();
+        let s = s.trim().to_owned();
+        (!s.is_empty()).then_some(s)
     }
 }

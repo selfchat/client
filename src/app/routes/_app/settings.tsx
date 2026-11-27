@@ -69,6 +69,7 @@ import {
   useMailboxes,
   useMailboxesConnections,
   useRemoveDevice,
+  useRenameDevice,
   useRemoveMailbox,
   useSetAvatar,
   useSetNameColor,
@@ -901,9 +902,10 @@ function DevicesSection() {
           <Row
             key={d.id}
             title={
-              <span className="flex items-center gap-2">
-                <DeviceIcon name={d.name} /> {d.name}
-                {d.thisDevice && <span className="text-[12px] font-normal text-faint">This device</span>}
+              <span className="flex min-w-0 items-center gap-2">
+                <DeviceIcon name={d.name} />
+                <DeviceName id={d.id} name={d.name} thisDevice={d.thisDevice} />
+                {d.thisDevice && <span className="shrink-0 text-[12px] font-normal text-faint">This device</span>}
               </span>
             }
             detail={
@@ -970,6 +972,23 @@ function DevicesSection() {
       <ReplaceWordsDialog open={replacing} onClose={() => setReplacing(false)} />
       <TailscaleNote />
     </Section>
+  );
+}
+
+/** A device's name, with a pencil to change it on all your devices. */
+function DeviceName({ id, name, thisDevice }: { id: string; name: string; thisDevice: boolean }) {
+  const rename = useRenameDevice();
+  return (
+    <InlineEdit
+      value={name}
+      label="device name"
+      placeholder={thisDevice ? "This device's own name" : "Device name"}
+      maxLength={64}
+      allowEmpty={thisDevice}
+      compact
+      error={rename.error ? errorMessage(rename.error) : undefined}
+      onSave={(next) => rename.mutateAsync({ id, name: next })}
+    />
   );
 }
 

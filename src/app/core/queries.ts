@@ -359,6 +359,8 @@ export function useCoreEvents() {
         void qc.invalidateQueries({ queryKey: ["backup-storages"] });
       } else if (e.kind === "gifFavorites") {
         void qc.invalidateQueries({ queryKey: ["gifFavorites"] });
+      } else if (e.kind === "filesLeft") {
+        void qc.invalidateQueries({ queryKey: ["files-left"] });
       } else if (e.kind === "community") {
         // A channel's messages changed, or the community itself did.
         if (e.channel) void qc.invalidateQueries({ queryKey: ["community-messages", e.channel] });
@@ -481,6 +483,11 @@ export function useSetStatus() {
 
 // Your devices --------------------------------------------------------------------
 
+/** How many files in messages are still on their way to this device. */
+export function useFilesLeft() {
+  return useQuery({ queryKey: ["files-left"], queryFn: () => api.filesLeft(), refetchInterval: 30_000 });
+}
+
 export function useDevices() {
   return useQuery({ queryKey: ["devices"], queryFn: () => api.listDevices(), refetchInterval: 60_000 });
 }
@@ -500,6 +507,15 @@ export function useRemoveDevice() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.removeDevice(id),
+    onSuccess: (devices) => qc.setQueryData(["devices"], devices),
+  });
+}
+
+/** Renames one of your devices, on all of them. */
+export function useRenameDevice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => api.renameDevice(id, name),
     onSuccess: (devices) => qc.setQueryData(["devices"], devices),
   });
 }

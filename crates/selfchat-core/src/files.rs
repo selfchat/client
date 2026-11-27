@@ -36,6 +36,10 @@ const OVERHEAD: u64 = 24 + 16;
 pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 /// Pictures and videos up to this size download by themselves.
 const AUTO_MEDIA_BYTES: u64 = 50 * 1024 * 1024;
+/// A file in a message older than this is fetched from your own devices
+/// first: they've had time to get it, and they're the ones that have it
+/// when this device was just added (its history came without the files).
+const OWN_DEVICES_FIRST_AFTER_MS: i64 = 2 * 60 * 1000;
 
 /// A file to fetch: its id, sizes, and where it may be.
 #[derive(Debug, Clone)]
@@ -301,6 +305,19 @@ impl Core {
         Ok(())
     }
 
+    /// How many files in messages should be here and aren't yet: pictures,
+    /// videos and small files on their way to this device.
+    pub fn files_left(&self) -> u32 {
+        self.files_left.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_files_left(&self, n: usize) {
+        let n = u32::try_from(n).unwrap_or(u32::MAX);
+        if self.files_left.swap(n, std::sync::atomic::Ordering::Relaxed) != n {
+            self.emit(CoreEvent::FilesLeft);
+        }
+    }
+
     /// Asks for a large file that doesn't download by itself.
     pub fn download_attachment(&self, attachment_id: &str) {
         let _ = self.with(|s| s.store.set_cleared(attachment_id, false));
@@ -322,6 +339,7 @@ impl Core {
             let cleared: HashSet<String> = s.store.cleared_blobs()?.into_iter().collect();
             let mut seen = HashSet::new();
             let mut out = Vec::new();
+            let now = crate::now_ms();
             // Nothing downloads from someone you haven't accepted.
             let mut quiet = std::collections::HashMap::new();
             for row in s.store.messages_with_files(500)? {
@@ -368,6 +386,10 @@ impl Core {
                         s.store.contact_nodes(&row.author_id)?
                     };
                     sources.extend(mine.iter().cloned());
+                    // An older file: your own devices first (see the constant).
+                    if now - row.sent_at > OWN_DEVICES_FIRST_AFTER_MS {
+                        sources.sort_by_key(|d| !mine.contains(d));
+                    }
                     let mut uniq = HashSet::new();
                     sources.retain(|d| *d != s.my_device() && uniq.insert(d.clone()));
                     out.push(BlobWant {

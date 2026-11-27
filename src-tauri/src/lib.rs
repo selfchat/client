@@ -113,6 +113,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             cancel_device_offer,
             list_devices,
             remove_device,
+            rename_device,
+            files_left,
             set_mailbox,
             set_typing,
             set_avatar,

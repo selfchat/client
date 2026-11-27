@@ -458,6 +458,10 @@ export interface CoreApi {
   cancelDeviceOffer(): Promise<void>;
   listDevices(): Promise<DeviceInfo[]>;
   removeDevice(id: string): Promise<DeviceInfo[]>;
+  /** Renames one of your devices, on all of them. Empty gives this device back the system's name. */
+  renameDevice(id: string, name: string): Promise<DeviceInfo[]>;
+  /** How many files in messages are still on their way to this device. */
+  filesLeft(): Promise<number>;
   /** Turns the built-in mailbox on or off. */
   setMailbox(on: boolean): Promise<Settings>;
   /** Sets or removes your profile picture (a small data URL). */

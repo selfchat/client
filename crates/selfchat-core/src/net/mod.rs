@@ -98,7 +98,7 @@ const PRESENCE_TTL_SECS: u32 = 6 * 60;
 /// Checking for at most this long.
 const CHECKING_FOR_AT_MOST: Duration = Duration::from_secs(15);
 /// Files fetched at once.
-const BLOB_PARALLEL: usize = 2;
+const BLOB_PARALLEL: usize = 4;
 /// After failing to fetch a file from any device, wait this long.
 const BLOB_RETRY_MS: i64 = 60 * 1000;
 const MAIL_EVERY: Duration = Duration::from_secs(20);
@@ -1015,6 +1015,7 @@ impl Net {
         loop {
             let Some(n) = net.upgrade() else { return };
             let wants = n.core.blob_wants().unwrap_or_default();
+            n.core.set_files_left(wants.len());
             let now = now_ms();
             for want in wants {
                 let start = {

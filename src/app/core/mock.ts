@@ -1112,6 +1112,10 @@ export const mockApi: CoreApi = {
     { id: "preview", name: "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true },
   ],
   removeDevice: async () => [],
+  filesLeft: async () => 0,
+  renameDevice: async (id, name) => [
+    { id, name: name.trim() || "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true },
+  ],
   setTyping: async () => {},
   async editMessage(id, body, mentions) {
     const m = db.messages.find((x) => x.id === id);

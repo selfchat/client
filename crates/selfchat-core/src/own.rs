@@ -72,6 +72,8 @@ pub(crate) enum OwnNote {
     GifFavorite { gif: crate::GifInfo, blob: String, size: u64, at: i64 },
     /// A GIF unstarred.
     GifFavoriteRemoved { id: String },
+    /// You renamed one of your devices (possibly the one receiving this).
+    DeviceName { device: String, name: String },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -217,6 +219,10 @@ impl Core {
             OwnNote::GifFavoriteRemoved { id } => {
                 self.apply_gif_favorite_removed(s, &id)?;
                 events.push(CoreEvent::GifFavorites);
+            }
+            OwnNote::DeviceName { device, name } => {
+                self.apply_device_name(s, &device, &name)?;
+                events.push(CoreEvent::Devices);
             }
             OwnNote::Unknown => {}
         }

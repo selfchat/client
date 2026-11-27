@@ -1540,6 +1540,8 @@ pub enum CoreEvent {
     /// Your favourite GIFs changed on another of your devices, or one of
     /// them arrived here.
     GifFavorites,
+    /// How many files are still on their way to this device changed.
+    FilesLeft,
 }
 
 /// How messages reach the others in a chat right now.

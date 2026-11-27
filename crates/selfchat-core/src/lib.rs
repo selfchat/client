@@ -135,6 +135,10 @@ pub struct Core {
     data_dir: PathBuf,
     secrets: Box<dyn SecretStore>,
     session: Mutex<Option<Session>>,
+    /// Held from checking that there's no account until the new one is in
+    /// place, so two setups (create, restore, link) cannot overlap: the second
+    /// would delete the first's database and overwrite its keys.
+    setup: Mutex<()>,
     events: Mutex<Option<EventSink>>,
     wake: Mutex<Option<WakeHook>>,
     network: Mutex<NetworkStatus>,
@@ -172,6 +176,9 @@ pub struct Core {
     pending_switch: Mutex<Option<(RecoveryWords, selfchat_proto::key_change::KeyChange)>>,
     /// Large files you asked to download.
     wanted: Mutex<std::collections::HashSet<String>>,
+    /// Files that should be here and aren't yet, as the fetching last
+    /// counted them (for "Bringing your files to this device").
+    files_left: std::sync::atomic::AtomicU32,
 }
 
 /// A friend counts as typing for this long after their last signal.
@@ -271,6 +278,7 @@ impl Core {
             data_dir,
             secrets,
             session: Mutex::new(None),
+            setup: Mutex::new(()),
             events: Mutex::new(None),
             wake: Mutex::new(None),
             network: Mutex::new(NetworkStatus::default()),
@@ -290,6 +298,7 @@ impl Core {
             fetching: Mutex::new(std::collections::HashSet::new()),
             pending_switch: Mutex::new(None),
             wanted: Mutex::new(std::collections::HashSet::new()),
+            files_left: std::sync::atomic::AtomicU32::new(0),
         };
         if let Some(raw) = core.secrets.get()? {
             let s: DeviceSecrets = serde_json::from_str(&raw)?;
@@ -408,6 +417,14 @@ impl Core {
         Ok(session)
     }
 
+    /// Starts an account setup: one at a time, and only while there is no
+    /// account. Keep the guard until the session is installed.
+    fn begin_setup(&self) -> Result<MutexGuard<'_, ()>> {
+        let guard = self.setup.lock().unwrap_or_else(|p| p.into_inner());
+        self.ensure_no_account()?;
+        Ok(guard)
+    }
+
     fn ensure_no_account(&self) -> Result<()> {
         if let Some(s) = self.lock().as_ref() {
             if s.store.profile()?.is_some() {
@@ -443,7 +460,7 @@ impl Core {
 
     /// First run: makes keys and recovery words.
     pub fn create_account(&self, name: &str, color: &str) -> Result<NewAccount> {
-        self.ensure_no_account()?;
+        let _setup = self.begin_setup()?;
         let words = RecoveryWords::generate();
         let session = self.start_session(words)?;
         let profile = Profile {
@@ -493,6 +510,7 @@ impl Core {
     }
 
     fn restore_with(&self, words: RecoveryWords, data: Option<backup::BackupData>, name: &str, color: &str) -> Result<Profile> {
+        let _setup = self.begin_setup()?;
         if data.as_ref().is_some_and(|d| d.profile.identity_id != words.identity().id().encode()) {
             return Err(Error::BackupLocked);
         }
@@ -1417,6 +1435,33 @@ mod tests {
         }
     }
 
+
+    /// Two setups at once (a double click, or a restore while a link
+    /// finishes) must not both run: the second would delete the first's
+    /// database and overwrite its keys, so the app couldn't open next time.
+    #[test]
+    fn two_account_setups_at_once_leave_one_working_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let (c, secrets) = core(dir.path());
+        let barrier = std::sync::Barrier::new(2);
+        let results: Vec<Result<NewAccount>> = std::thread::scope(|sc| {
+            let run = |name: &'static str| {
+                let (c, barrier) = (&c, &barrier);
+                sc.spawn(move || {
+                    barrier.wait();
+                    c.create_account(name, "#c8f542")
+                })
+            };
+            let (a, b) = (run("Alice"), run("Bob"));
+            vec![a.join().unwrap(), b.join().unwrap()]
+        });
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert!(results.iter().any(|r| matches!(r, Err(Error::AccountExists))));
+        let kept = results.into_iter().find_map(|r| r.ok()).unwrap();
+        drop(c);
+        let reopened = Core::open(dir.path(), Box::new(secrets)).unwrap();
+        assert_eq!(reopened.state().unwrap().profile.unwrap().identity_id, kept.profile.identity_id);
+    }
     #[test]
     fn restore_without_backup_gives_same_identity() {
         let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

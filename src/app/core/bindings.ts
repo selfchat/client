@@ -666,6 +666,29 @@ async removeDevice(id: string) : Promise<Result<DeviceInfo[], CommandError>> {
 }
 },
 /**
+ * Renames one of your devices, on all of them. An empty name gives this
+ * device back the system's name.
+ */
+async renameDevice(id: string, name: string) : Promise<Result<DeviceInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_device", { id, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How many files in messages are still on their way to this device.
+ */
+async filesLeft() : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("files_left") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Turns the built-in mailbox on or off.
  */
 async setMailbox(on: boolean) : Promise<Result<Settings, CommandError>> {
@@ -2881,7 +2904,11 @@ export type CoreEvent =
  * Your favourite GIFs changed on another of your devices, or one of
  * them arrived here.
  */
-{ kind: "gifFavorites" }
+{ kind: "gifFavorites" } | 
+/**
+ * How many files are still on their way to this device changed.
+ */
+{ kind: "filesLeft" }
 /**
  * A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
  * friends as selfchat-proto's `dm::CustomStatus`.
