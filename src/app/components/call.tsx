@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, WifiOff } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff, WifiOff } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,6 +37,9 @@ import { looksProcessed, micInUse } from "../lib/mic-hint";
 import { findChannel } from "../core/communities";
 import { useCallKeys, useShortcutLabel, useVoiceSettings } from "../core/voice";
 import { CallVolume, LevelMeter, SignalBars } from "./audio-controls";
+import { SelfView } from "./camera";
+import { setCamera, useCallVideo, useMyVideo, useShowingCameras, videoHub } from "../core/video";
+import { CAN_DO_VIDEO, VideoHub } from "../lib/video-codec";
 import { CallDetailsDialog } from "./call-details-dialog";
 import { PersonVolume, type VolumeTarget } from "./person-volume";
 import { processingOff, processingOn } from "./voice-settings";
@@ -51,10 +54,12 @@ const useNotice = create<{ text: string | null; set: (text: string | null) => vo
 const NOTICE_FOR_MS = 6000;
 
 /** Calls the friend in a direct chat, or everyone in a group. Problems show in the call bar. */
-export async function startCall(chatId: string) {
+export async function startCall(chatId: string, video = false) {
   useNotice.getState().set(null);
   try {
     await api.startCall(chatId);
+    // A video call: your camera starts once they answer.
+    if (video) await setCamera(true);
   } catch (e) {
     useNotice.getState().set(errorMessage(e));
   }
@@ -97,6 +102,7 @@ export function CallBar() {
   useCallSounds(call);
   useCallKeys(call);
   useCallSampling(call?.state === "active" ? call.id : null);
+  useCallVideo(call);
 
   useEffect(() => {
     if (!notice) return;
@@ -173,8 +179,20 @@ function CallPanel({ call }: { call: CallInfo }) {
       soundOff: p.deafened,
       quality: p.quality,
       reconnecting: p.reconnecting || call.reconnecting,
+      camera: !!p.camera,
     };
   });
+  // Video: the first person whose camera shows fills the view; yours is small
+  // in its corner.
+  const showing = useShowingCameras(tiles.filter((t) => t.camera).map((t) => t.identity));
+  const stage = tiles.find((t) => showing.includes(t.identity)) ?? null;
+  const myCamera = useMyVideo((s) => s.camera);
+  const videoError = useMyVideo((s) => s.error);
+  const stageBox = useRef<HTMLDivElement>(null);
+  // Someone's video starting opens the big view, so it can be seen.
+  useEffect(() => {
+    if (stage && !ringingMe) useCallOpen.setState({ open: true });
+  }, [stage?.identity, ringingMe]); // eslint-disable-line react-hooks/exhaustive-deps
   const [volume, setVolume] = useState<VolumeTarget | null>(null);
   const closeVolume = useCallback(() => setVolume(null), []);
   useEffect(() => {
@@ -237,6 +255,19 @@ function CallPanel({ call }: { call: CallInfo }) {
         )}
       </div>
       <AnimatePresence initial={false}>
+        {videoError && (
+          <motion.div key="video-error" {...collapse} className="overflow-hidden">
+            <p role="alert" className="flex items-center gap-2 border-t border-danger/25 px-4 py-1.5 text-[12.5px]">
+              <VideoOff aria-hidden className="size-3.5 shrink-0 text-danger" />
+              <span className="flex-1">{videoError}</span>
+              <button type="button" className="text-muted hover:text-fg" onClick={() => useMyVideo.getState().set({ error: null })}>
+                OK
+              </button>
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
         {notice && (
           <motion.div key="quality" {...collapse} className="overflow-hidden">
             <p role="status" className="flex items-center gap-2 border-t border-warning/25 px-4 py-1.5 text-[12.5px]">
@@ -251,8 +282,37 @@ function CallPanel({ call }: { call: CallInfo }) {
         {open && (
           <motion.div key="big" {...collapse} className="overflow-hidden">
             <div className="flex flex-col items-center gap-5 px-4 pt-3 pb-5">
+              {stage && (
+                <div
+                  ref={stageBox}
+                  className="relative aspect-video h-[min(44vh,440px)] max-w-full overflow-hidden rounded-xl bg-black"
+                >
+                  <PersonVideo identity={stage.identity} name={stage.name} />
+                  <span className="absolute bottom-2 left-2 rounded-md bg-black/55 px-2 py-0.5 text-[12px] text-white">{stage.name}</span>
+                  {myCamera && (
+                    // Your own picture: small, and you can move it out of the way.
+                    <motion.div
+                      drag
+                      dragConstraints={stageBox}
+                      dragMomentum={false}
+                      dragElastic={0}
+                      aria-label="Your camera"
+                      className="absolute right-3 bottom-3 aspect-video w-[22%] min-w-28 cursor-grab overflow-hidden rounded-lg border border-white/20 bg-black shadow-pane active:cursor-grabbing"
+                    >
+                      <SelfView stream={myCamera} />
+                    </motion.div>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap items-start justify-center gap-3">
-                {me && (
+                {me && myCamera && !stage ? (
+                  <div className="flex flex-col items-center gap-2">
+                    <div className="aspect-video w-56 overflow-hidden rounded-xl bg-black">
+                      <SelfView stream={myCamera} />
+                    </div>
+                    <span className="text-[13px] font-medium">You</span>
+                  </div>
+                ) : me && !myCamera && !stage && (
                   <CallPerson
                     name={me.name}
                     color={me.color}
@@ -263,7 +323,7 @@ function CallPanel({ call }: { call: CallInfo }) {
                     soundOff={call.deafened}
                   />
                 )}
-                {tiles.map((t) => (
+                {tiles.filter((t) => t.identity !== stage?.identity).map((t) => (
                   <CallPerson
                     key={t.identity}
                     name={t.name}
@@ -301,6 +361,15 @@ interface Tile {
   soundOff: boolean;
   quality: CallPerson["quality"];
   reconnecting: boolean;
+  /** Their camera is on (their video may not have arrived yet). */
+  camera: boolean;
+}
+
+/** Someone's camera, drawn as it arrives from the call. */
+function PersonVideo({ identity, name }: { identity: string; name: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => (canvas.current ? videoHub.show(VideoHub.key(identity, "camera"), canvas.current) : undefined), [identity]);
+  return <canvas ref={canvas} role="img" aria-label={`${name}'s camera`} className="h-full w-full object-contain" />;
 }
 
 /** The unstable connection notice, once it has lasted; it stays a moment after things recover. */
@@ -522,6 +591,25 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
         </Button>
         <AudioMenu call={call} kind="speaker" above={!big} big={big} />
       </span>
+      {/* Video in direct calls for now; group calls come later. */}
+      {CAN_DO_VIDEO && !call.group && (
+        <Button
+          variant={big ? "secondary" : "ghost"}
+          size={size}
+          aria-pressed={!!call.camera}
+          aria-label={call.camera ? "Turn off camera" : "Turn on camera"}
+          data-tooltip={call.camera ? "Turn off camera" : "Turn on camera"}
+          disabled={call.state !== "active"}
+          className={cn(call.camera && "bg-volt-soft text-volt-text")}
+          onClick={() => void setCamera(!call.camera)}
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span key={call.camera ? "on" : "off"} {...fade} className="inline-flex">
+              {call.camera ? <Video /> : <VideoOff />}
+            </motion.span>
+          </AnimatePresence>
+        </Button>
+      )}
       <Button
         size={size}
         variant="danger"

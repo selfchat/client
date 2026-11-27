@@ -43,6 +43,7 @@ import { groupEnd, useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
 import { JoinCall, startCall } from "../../../components/call";
+import { CAN_DO_VIDEO } from "../../../lib/video-codec";
 import { MessageList, jumpTo } from "../../../components/message-list";
 
 /** How messages reach the others in a chat, for its header. */
@@ -477,9 +478,19 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         >
           <Phone />
         </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Video call" data-tooltip="Video calls arrive in a later update" data-tooltip-side="bottom" disabled>
-          <Video />
-        </Button>
+        {!group && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Video call"
+            data-tooltip={!CAN_DO_VIDEO ? "Video calls need a newer system" : inCall ? "You're already in a call" : "Video call"}
+            data-tooltip-side="bottom"
+            disabled={!CAN_DO_VIDEO || !canCall || inCall}
+            onClick={() => void startCall(chat.id, true)}
+          >
+            <Video />
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"

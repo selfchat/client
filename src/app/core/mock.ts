@@ -22,6 +22,8 @@ import type {
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
+import { CAN_DO_VIDEO, VideoSender } from "../lib/video-codec";
+import { withSender } from "../lib/video-frame";
 import { backupMocks, demoBackups } from "./mock-backups";
 import { personId, sampleChannelMessages, voiceChannelLabel } from "./mock-communities";
 
@@ -81,8 +83,58 @@ function changeMockCall(id: string, change: (call: import("./bindings").CallInfo
   emitMock({ kind: "call" });
 }
 
+/** The preview's video watchers, and the sample camera sending to them. */
+const mockVideoWatchers = new Set<(bytes: Uint8Array) => void>();
+let mockCamera: (() => void) | null = null;
+
+/**
+ * Someone in the preview's call turns their camera on: a moving test
+ * picture in their colour, through the real encoder and decoder, so video
+ * calls can be tried without a camera.
+ */
+function startMockCamera(id: string) {
+  const who = mockCall?.people[0]?.identity ?? mockCall?.friendId;
+  if (!CAN_DO_VIDEO || mockCamera || !who || mockCall?.id !== id) return;
+  const person = db.contacts.find((c) => c.identityId === who);
+  const canvas = document.createElement("canvas");
+  canvas.width = 640;
+  canvas.height = 360;
+  const ctx = canvas.getContext("2d")!;
+  const sender = new VideoSender("camera", { maxHeight: 360, maxFps: 24 }, async (bytes) => {
+    const m = withSender(who, bytes);
+    for (const w of mockVideoWatchers) w(m);
+    return false;
+  });
+  const t0 = performance.now();
+  const timer = setInterval(() => {
+    // However the call ended, the camera goes with it.
+    if (mockCall?.id !== id) return mockCamera?.();
+    const t = (performance.now() - t0) / 1000;
+    ctx.fillStyle = "#1b1d1a";
+    ctx.fillRect(0, 0, 640, 360);
+    ctx.fillStyle = person?.color ?? "#c8f542";
+    ctx.beginPath();
+    ctx.arc(320 + Math.sin(t) * 200, 180 + Math.cos(t * 1.3) * 90, 46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f2f2ee";
+    ctx.font = "600 22px system-ui, sans-serif";
+    ctx.fillText(`${person?.name ?? "Someone"}'s camera (sample)`, 24, 40);
+    ctx.font = "16px system-ui, sans-serif";
+    ctx.fillText(new Date().toLocaleTimeString(), 24, 336);
+    sender.encode(new VideoFrame(canvas, { timestamp: Math.round(t * 1_000_000) }));
+  }, 1000 / 24);
+  changeMockCall(id, (c) => ({ ...c, people: c.people.map((p) => (p.identity === who ? { ...p, camera: true } : p)) }));
+  mockCamera = () => {
+    clearInterval(timer);
+    sender.close();
+    mockCamera = null;
+  };
+}
+
 /** What the chosen scenario does to a call once it's talking. */
 function playMockScenario(id: string) {
+  // A moment in, the other person turns their camera on.
+  setTimeout(() => startMockCamera(id), 1500);
   const everyone = (patch: Partial<import("./bindings").CallPerson>, first = false) => (call: import("./bindings").CallInfo) => ({
     ...call,
     people: call.people.map((p, i) => (!first || i === 0 ? { ...p, ...patch } : p)),
@@ -1372,6 +1424,7 @@ export const mockApi: CoreApi = {
   async hangUp() {
     const left = mockCall;
     mockCall = null;
+    mockCamera?.();
     // A group call goes on for the others.
     if (left?.group && left.state === "active") {
       const me = db.profile!.identityId;
@@ -1387,6 +1440,17 @@ export const mockApi: CoreApi = {
     Object.assign(mockSwitches, { microphone: on, deafened: on ? false : mockSwitches.deafened });
     if (mockCall) mockCall = { ...mockCall, ...mockSwitches };
     emitMock({ kind: "call" });
+  },
+  async setCallVideo(video, on) {
+    if (!mockCall) return;
+    mockCall = { ...mockCall, [video]: on };
+    emitMock({ kind: "call" });
+  },
+  // Your own video goes nowhere in the preview: there's no one to send it to.
+  sendVideoFrame: async () => false,
+  async watchVideo(onFrame) {
+    mockVideoWatchers.add(onFrame);
+    return () => mockVideoWatchers.delete(onFrame);
   },
   async setDeafened(on) {
     if (mockSwitches.deafened !== on) {

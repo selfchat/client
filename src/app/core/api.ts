@@ -10,6 +10,7 @@ import type {
   CallSwitches,
   VoiceSettings,
   VideoSettings,
+  CallVideo,
   TalkKey,
   MicTestLevels,
   HeldFor,
@@ -81,6 +82,7 @@ export type {
   GroupCallInfo,
   VoiceSettings,
   VideoSettings,
+  CallVideo,
   Processing,
   NoiseStrength,
   InputMode,
@@ -443,6 +445,12 @@ export interface CoreApi {
   setMicrophone(on: boolean): Promise<void>;
   /** Stops you hearing the call, and turns your microphone off; or undoes it. */
   setDeafened(on: boolean): Promise<void>;
+  /** Turns your camera, or sharing your screen, on or off in the call. */
+  setCallVideo(video: CallVideo, on: boolean): Promise<void>;
+  /** One encoded frame of yours for the call (see lib/video-frame.ts). Whether the next should be a keyframe. */
+  sendVideoFrame(bytes: Uint8Array): Promise<boolean>;
+  /** Frames from the call, each with who sent it, until the returned function is called. */
+  watchVideo(onFrame: (bytes: Uint8Array) => void): Promise<() => void>;
   /** The call on this device right now, if any. */
   currentCall(): Promise<CallInfo | null>;
   /** Your microphone and sound: the call's, or what the next call starts with. Set them with `setMicrophone` and `setDeafened`, in a call or not. */
