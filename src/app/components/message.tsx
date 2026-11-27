@@ -209,22 +209,20 @@ function ChatMessageRow({
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
-  // Your message's ticks: on every one of your messages, always, in the
-  // same place (the right-hand edge, level with the message's first line of
-  // text, under the name and time when they show), so they never move or
-  // come and go with the pointer.
+  // Your message's ticks, on every one of your messages, always: next to
+  // the time on a message that shows it, and right after the text on the
+  // ones under it (or under their files when there's no text).
   const headed = !continued || !!m.replyTo;
-  const ticksTop = (m.replyTo ? 16 : 0) + (headed ? 22 : 0);
   const ticks =
     m.mine && m.status !== "failed" && !m.deleted ? (
       <span
         data-tooltip={m.status === "waiting" ? waitingText(people, me) : STATUS_TEXT[m.status]}
-        style={{ top: ticksTop }}
-        className="absolute right-0 flex h-[26px] items-center text-faint"
+        className="inline-flex text-faint"
       >
         <StatusIcon status={m.status} />
       </span>
     ) : null;
+  const textShown = !m.deleted && !editing && !!m.body && !(m.embed && !quiet && linkOnly(m.body, m.embed.url));
 
   const tinted = m.mine && isHex(mineColor);
 
@@ -278,8 +276,7 @@ function ChatMessageRow({
           </span>
         ) : null}
       </div>
-      <div className={cn("relative min-w-0 flex-1", m.replyTo && "pt-4", ticks && "pr-6")}>
-        {ticks}
+      <div className={cn("min-w-0 flex-1", m.replyTo && "pt-4")}>
         {(!continued || m.replyTo) && (
           <div className="flex items-baseline gap-2">
             <span
@@ -292,6 +289,7 @@ function ChatMessageRow({
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
               {clockTime(m.sentAt)}
             </span>
+            {ticks && <span className="flex self-center">{ticks}</span>}
             {m.pinned && (
               <span className="flex items-center gap-0.5 self-center text-[11px] text-faint" data-tooltip="Pinned in this chat">
                 <Pin className="size-3" /> Pinned
@@ -328,11 +326,13 @@ function ChatMessageRow({
                   (edited)
                 </span>
               )}
+              {!headed && ticks && <span className="ml-1.5 inline-flex align-[-2px]">{ticks}</span>}
             </p>
           )
         )}
         {m.attachments.length > 0 && (quiet ? <HeldFiles m={m} /> : <Attachments m={m} />)}
         {m.embed && !quiet && <EmbedCard embed={m.embed} />}
+        {!headed && !textShown && ticks && <div className="flex pt-0.5">{ticks}</div>}
         <AnimatePresence initial={false}>
           {m.reactions.length > 0 && (
             // The row opens when the first reaction lands.
