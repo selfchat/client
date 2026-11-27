@@ -49,6 +49,7 @@ let mockMicTest: { hear: boolean } | null = null;
 /**
  * `?demo=call-reconnect`, `call-dropped` and `call-unstable`: what happens
  * to the connection a few seconds into a call.
+ * `?demo=call-screen`: the other person shares their screen, camera off.
  */
 let mockScenario: string | null = null;
 /** Group calls going on in the preview, by chat: when they started and who's in them (you too, once you've joined). */
@@ -187,7 +188,10 @@ function playMockScenario(id: string) {
   // and a little later shares their screen for a while. (A group call's
   // people do theirs as they join.)
   const other = mockCall?.group ? null : (mockCall?.people[0]?.identity ?? mockCall?.friendId);
-  if (other) {
+  if (other && mockScenario === "call-screen") {
+    // `?demo=call-screen`: only their screen, from the start, for a long while.
+    setTimeout(() => startMockScreen(id, other, 0, 10 * 60_000), 1500);
+  } else if (other) {
     setTimeout(() => startMockCamera(id, other), 1500);
     setTimeout(() => startMockScreen(id, other), 8000);
   }
