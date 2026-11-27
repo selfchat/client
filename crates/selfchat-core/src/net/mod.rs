@@ -179,8 +179,9 @@ pub struct Net {
     conns: Mutex<HashMap<EndpointId, Connection>>,
     /// Connections to mailbox servers (a different ALPN).
     node_conns: Mutex<HashMap<EndpointId, Connection>>,
-    /// Connections to community servers, signed in.
-    community_conns: tokio::sync::Mutex<HashMap<EndpointId, Connection>>,
+    /// Connections to community servers, signed in: a slot per server, so
+    /// connecting to one that's offline never holds up the others.
+    community_conns: Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<Option<Connection>>>>>,
     /// Community servers with a live subscription running.
     community_subs: Mutex<HashSet<String>>,
     /// When each of your nodes last got fresh key packages.
@@ -312,7 +313,7 @@ impl Net {
             hello_wake: Notify::new(),
             conns: Mutex::new(HashMap::new()),
             node_conns: Mutex::new(HashMap::new()),
-            community_conns: tokio::sync::Mutex::new(HashMap::new()),
+            community_conns: Mutex::new(HashMap::new()),
             community_subs: Mutex::new(HashSet::new()),
             restocked: Mutex::new(HashMap::new()),
             unreachable: Mutex::new(HashMap::new()),

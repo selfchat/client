@@ -20,6 +20,9 @@ use crate::{Error, Message, Result};
 
 /// How often to look for servers whose subscription isn't running.
 const SYNC_EVERY: Duration = Duration::from_secs(15);
+/// How long the list of your communities waits for one server. A slower
+/// one shows offline, and its subscription reads it again once it answers.
+const LIST_WAIT: Duration = Duration::from_secs(8);
 
 fn unexpected() -> Error {
     Error::Protocol("The community server gave an unexpected answer.".into())
@@ -43,9 +46,10 @@ impl Net {
     /// A signed-in connection to a community server, reusing an open one.
     async fn community_conn(&self, server: &str) -> Result<Connection> {
         let id = endpoint_id(server)?;
+        let slot = self.community_conns.lock().expect("community conns lock").entry(id).or_default().clone();
         // Held while connecting, so two requests don't sign in twice.
-        let mut conns = self.community_conns.lock().await;
-        if let Some(c) = conns.get(&id).filter(|c| c.close_reason().is_none()) {
+        let mut slot = slot.lock().await;
+        if let Some(c) = slot.as_ref().filter(|c| c.close_reason().is_none()) {
             return Ok(c.clone());
         }
         let conn = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(id, proto::ALPN))
@@ -62,7 +66,7 @@ impl Net {
             _ => return Err(unexpected()),
         }
         self.remember_addr(server, &conn);
-        conns.insert(id, conn.clone());
+        *slot = Some(conn.clone());
         Ok(conn)
     }
 
@@ -87,15 +91,22 @@ impl Net {
             match res {
                 // The connection dropped, or the server forgot us: sign in again once.
                 Err(_) | Ok(CommunityResponse::Error { code: CommunityErrorCode::SignInFirst, .. }) if attempt == 0 => {
-                    if let Ok(id) = endpoint_id(server) {
-                        self.community_conns.lock().await.remove(&id);
-                    }
+                    self.drop_community_conn(server).await;
                 }
                 Ok(CommunityResponse::Error { message, .. }) => return Err(Error::Protocol(message)),
                 other => return other,
             }
         }
         Err(Error::Network("Couldn't reach the community server.".into()))
+    }
+
+    /// Forgets a server's connection, so the next request connects again.
+    async fn drop_community_conn(&self, server: &str) {
+        let Ok(id) = endpoint_id(server) else { return };
+        let slot = self.community_conns.lock().expect("community conns lock").get(&id).cloned();
+        if let Some(slot) = slot {
+            *slot.lock().await = None;
+        }
     }
 
     /// Asks a server without signing in, for what works before that.
@@ -237,11 +248,14 @@ impl Net {
             let id = c.id.clone();
             reads.spawn(async move {
                 let Some(n) = weak.upgrade() else { return (i, None) };
-                let res = n.community(&id).await;
-                if let Err(e) = &res {
-                    tracing::debug!(community = %id, error = %e, "couldn't read a community");
+                match tokio::time::timeout(LIST_WAIT, n.community(&id)).await {
+                    Ok(Ok(view)) => (i, Some(view)),
+                    Ok(Err(e)) => {
+                        tracing::debug!(community = %id, error = %e, "couldn't read a community");
+                        (i, None)
+                    }
+                    Err(_) => (i, None),
                 }
-                (i, res.ok())
             });
         }
         let mut views: Vec<CommunityView> = known.iter().map(communities::offline_view).collect();
