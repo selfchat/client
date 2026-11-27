@@ -46,7 +46,7 @@ pub mod help;
 pub use help::{HelpSession, HelpStatus};
 pub use gifs::GifRoute;
 pub use add_device::{DeviceCodeBoard, DeviceCodeListener, DeviceCodeState};
-pub use restore::fetch_backup;
+pub use restore::{fetch_backup, FetchedBackup};
 
 use crate::messaging::Delivery;
 use crate::{now_ms, ChatPath, Core, Error, Result};

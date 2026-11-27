@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { playSound } from "./sounds";
 import { useCommunities } from "./communities";
-import { api, type AppState, type ChatSummary, type GroupGrant, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
+import { api, type AppState, type ChatSummary, type GroupGrant, type MailboxDetails, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
 
 export const qk = {
   state: ["state"] as const,
@@ -317,6 +317,7 @@ export function useCoreEvents() {
       if (e.kind === "messages") {
         void qc.invalidateQueries({ queryKey: qk.messages(e.chatId) });
         later(["pinned", e.chatId]);
+        later(["message-info"]);
         later(qk.chats);
       } else if (e.kind === "chats") {
         later(qk.chats);
@@ -389,9 +390,20 @@ export function useMailboxes() {
   return useQuery({ queryKey: ["mailbox-servers"], queryFn: () => api.listMailboxes(), refetchInterval: 30_000 });
 }
 
+/**
+ * How often to ask a mailbox again. Right after starting, a connection
+ * often goes through a relay for a moment before it finds the direct way
+ * (a server on your own network): ask every 2 seconds while it's through
+ * a relay, for the first half minute, so "Direct" shows as soon as it is.
+ */
+function mailboxRefetch(every: number) {
+  return (q: { state: { data?: MailboxDetails; dataUpdateCount: number } }) =>
+    q.state.data?.connection && !q.state.data.connection.direct && q.state.dataUpdateCount < 15 ? 2_000 : every;
+}
+
 /** One mailbox: how it's reached and what it holds. Asked of the mailbox itself, so only while it's online. */
 export function useMailboxDetails(id: string, enabled = true) {
-  return useQuery({ queryKey: ["mailbox-details", id], queryFn: () => api.mailboxDetails(id), refetchInterval: 15_000, enabled });
+  return useQuery({ queryKey: ["mailbox-details", id], queryFn: () => api.mailboxDetails(id), refetchInterval: mailboxRefetch(15_000), enabled });
 }
 
 /** How each of your mailboxes is reached, for the overview. Offline ones aren't asked. */
@@ -400,8 +412,8 @@ export function useMailboxesConnections(nodes: { id: string; online: boolean }[]
     queries: nodes.map((n) => ({
       queryKey: ["mailbox-details", n.id],
       queryFn: () => api.mailboxDetails(n.id),
-      refetchInterval: 30_000,
-      staleTime: 10_000,
+      refetchInterval: mailboxRefetch(30_000),
+      staleTime: 1_000,
       enabled: n.online,
     })),
   });

@@ -375,6 +375,7 @@ export function memberContact(m: Member, meIdentity?: string): Contact {
     blocked: false,
     ignored: false,
     keyChangedAt: null,
+    otherKeyChangeAt: null,
     friendsInCommon: [],
   };
 }

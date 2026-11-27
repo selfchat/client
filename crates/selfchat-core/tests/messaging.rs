@@ -191,6 +191,47 @@ async fn group_chat_add_and_remove() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn message_info_shows_who_has_it_and_who_read_it() {
+    logs();
+    let lookup = MemoryLookup::new();
+    let mut a = Device::new("Alice");
+    let mut b = Device::new("Bob");
+    let mut c = Device::new("Carol");
+    for d in [&mut a, &mut b, &mut c] {
+        d.go_online(&lookup).await;
+    }
+    let b_id = befriend(&a, &b).await.members[0].identity_id.clone();
+    let c_id = befriend(&a, &c).await.members[0].identity_id.clone();
+    let group = a.core.create_group_chat("Book club", &[b_id.clone(), c_id.clone()]).unwrap();
+    let id = group.id.clone();
+    let sent = a.core.send_message(&id, "chapter one tonight").unwrap();
+
+    let info = a.core.message_info(&sent.id).unwrap();
+    let mut people: Vec<_> = info.people.iter().map(|p| p.identity.clone()).collect();
+    people.sort();
+    let mut want = vec![b_id.clone(), c_id.clone()];
+    want.sort();
+    assert_eq!(people, want, "one row for each person it went to, not you");
+    assert!(b.core.message_info(&sent.id).is_err(), "only for your own messages");
+
+    let receipt = |who: &str| a.core.message_info(&sent.id).unwrap().people.into_iter().find(|p| p.identity == who).unwrap();
+    eventually("both have it", || receipt(&b_id).delivered_at.is_some() && receipt(&c_id).delivered_at.is_some()).await;
+    assert!(receipt(&b_id).read_at.is_none());
+
+    // Bob reads it: his time shows, but the ticks wait for Carol too.
+    eventually("Bob has it", || b.bodies(&id).len() == 1).await;
+    b.core.mark_read(&id).unwrap();
+    eventually("Bob's read shows", || receipt(&b_id).read_at.is_some()).await;
+    assert!(receipt(&c_id).read_at.is_none());
+    assert_eq!(a.core.message_info(&sent.id).unwrap().status, MessageStatus::Delivered);
+
+    eventually("Carol has it", || c.bodies(&id).len() == 1).await;
+    c.core.mark_read(&id).unwrap();
+    eventually("read by everyone", || a.core.message_info(&sent.id).unwrap().status == MessageStatus::Read).await;
+    assert!(receipt(&c_id).read_at.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn status_reaches_friends() {
     use selfchat_core::{Presence, UserStatus};
     let lookup = MemoryLookup::new();

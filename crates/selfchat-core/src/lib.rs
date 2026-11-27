@@ -990,6 +990,7 @@ impl Core {
                     c.banner = s.store.banner(&c.identity_id)?;
                     c.name_color = s.store.name_color(&c.identity_id)?;
                     c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
+                    c.other_key_change_at = s.store.other_key_change_at(&c.identity_id)?;
                     c.friends_in_common = s.store.in_common(&c.identity_id)?;
                     Ok(c)
                 })
@@ -1178,6 +1179,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         name_color: None,
         added_at: c.added_at,
         key_changed_at: None,
+        other_key_change_at: None,
         friends_in_common: Vec::new(),
     }
 }

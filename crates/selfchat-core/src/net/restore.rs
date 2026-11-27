@@ -21,10 +21,20 @@ const NODE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The biggest backup a restore downloads; a mailbox saying more is refused.
 const MAX_BACKUP_BYTES: u64 = 1024 * 1024 * 1024;
 
+/// A backup fetched from your mailbox servers.
+pub struct FetchedBackup {
+    pub bytes: Vec<u8>,
+    /// When it was made (ms); 0 for a backup from before this was kept.
+    pub made_at: i64,
+    /// Another of your mailbox servers handed back an older one.
+    pub older_elsewhere: bool,
+}
+
 /// Finds your backup on your mailbox servers with just your recovery words:
 /// looks up the nodes in your identity record on the DHT (or uses
-/// `known_nodes`), and fetches it as a new device of yours.
-pub async fn fetch_backup(words: &RecoveryWords, cfg: NetConfig, known_nodes: Vec<String>) -> Result<Vec<u8>> {
+/// `known_nodes`), and fetches it as a new device of yours. Asks each of
+/// them and keeps the newest, so one server can't hold you to an older one.
+pub async fn fetch_backup(words: &RecoveryWords, cfg: NetConfig, known_nodes: Vec<String>) -> Result<FetchedBackup> {
     let identity = words.identity();
     let device = DeviceKey::generate();
     let cert = identity.certify(&device, now_ms());
@@ -63,17 +73,20 @@ pub async fn fetch_backup(words: &RecoveryWords, cfg: NetConfig, known_nodes: Ve
     }
 
     let mut last_err = Error::Protocol("Your mailbox has no backup yet.".into());
+    let mut found: Vec<(i64, Vec<u8>)> = Vec::new();
     for node_id in nodes {
         match fetch_from(&endpoint, &node_id, &cert).await {
-            Ok(bytes) => {
-                endpoint.close().await;
-                return Ok(bytes);
-            }
+            Ok(bytes) => match crate::backup::made_at(&bytes, words) {
+                Some(at) => found.push((at, bytes)),
+                None => last_err = Error::BackupLocked,
+            },
             Err(e) => last_err = e,
         }
     }
     endpoint.close().await;
-    Err(last_err)
+    let oldest = found.iter().map(|(at, _)| *at).min();
+    let Some((made_at, bytes)) = found.into_iter().max_by_key(|(at, _)| *at) else { return Err(last_err) };
+    Ok(FetchedBackup { bytes, made_at, older_elsewhere: oldest.is_some_and(|o| o < made_at) })
 }
 
 async fn fetch_from(endpoint: &Endpoint, node_id: &str, cert: &selfchat_proto::identity::DeviceCert) -> Result<Vec<u8>> {

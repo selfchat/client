@@ -203,7 +203,16 @@ impl Core {
         if !change.verify() || change.old == s.me() || change.new == s.me() {
             return Ok(false);
         }
-        if s.store.retired_key(&change.old)?.is_some() || s.store.contact(&change.old)?.is_none() {
+        if let Some(moved_to) = s.store.retired_key(&change.old)? {
+            // The first change seen wins. A different one, properly signed
+            // with the old words, means someone else has them too: warn.
+            if moved_to != change.new && moved_to != s.me() {
+                tracing::warn!(old = %change.old, "a second, different change of recovery words");
+                return s.store.note_other_key_change(&change.old, now_ms());
+            }
+            return Ok(false);
+        }
+        if s.store.contact(&change.old)?.is_none() {
             return Ok(false);
         }
         s.store.retire_key(&change.old, &change.new, now_ms())?;
@@ -333,6 +342,20 @@ mod tests {
         let contacts = bob.contacts().unwrap();
         assert!(contacts.iter().any(|c| c.identity_id == new && c.key_changed_at.is_some()));
         assert!(!contacts.iter().any(|c| c.identity_id == old));
+
+        // Someone else with Alice's old words moves her to a key of theirs:
+        // Bob keeps the first change, and is warned.
+        let thief_change = alice
+            .with(|s| {
+                let old_words = Core::retired_words(s).expect("kept a while").identity();
+                Ok(KeyChange::sign(&old_words, &RecoveryWords::generate().identity(), now_ms()))
+            })
+            .unwrap();
+        assert!(bob.with(|s| bob.apply_key_change(s, &thief_change)).unwrap());
+        assert!(!bob.with(|s| bob.apply_key_change(s, &thief_change)).unwrap(), "warned once");
+        let contacts = bob.contacts().unwrap();
+        let alice_now = contacts.iter().find(|c| c.identity_id == new).expect("still the first new key");
+        assert!(alice_now.other_key_change_at.is_some());
 
         // The old key: only from a device Bob already knew as Alice's.
         bob.with(|s| {

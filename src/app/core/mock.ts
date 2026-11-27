@@ -333,6 +333,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     ignored: false,
     friendsInCommon: [],
     keyChangedAt: null,
+    otherKeyChangeAt: null,
     banner: null,
     nameColor: null,
   };
@@ -495,6 +496,7 @@ function demo(scenario: string | null = null): Db {
     ignored: false,
     friendsInCommon: [],
     keyChangedAt: null,
+    otherKeyChangeAt: null,
     banner: null,
     nameColor: null,
     });
@@ -990,6 +992,23 @@ export const mockApi: CoreApi = {
     const sent = await mockApi.sendMessage(to, m.body);
     sent.forwarded = true;
     return sent;
+  },
+  async messageInfo(id) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m || m.authorId !== me()) throw new CoreError("You can only see this for your own messages.");
+    const chat = db.chats.find((c) => c.id === m.chatId);
+    // Sample times: the first person has read it, the next has it, the rest wait.
+    const people = (chat?.members ?? []).filter((p) => p !== me()).map((identity, i) => {
+      const read = m.status === "read" || i === 0;
+      const delivered = read || m.status === "delivered" || i === 1;
+      return {
+        identity,
+        storedAt: !delivered && i === 2 ? m.sentAt + 2_000 : null,
+        deliveredAt: delivered ? m.sentAt + 1_500 + i * 4_000 : null,
+        readAt: read ? m.sentAt + 60_000 + i * 90_000 : null,
+      };
+    });
+    return { messageId: m.id, status: m.status, people };
   },
   linkPreview: async () => null,
   downloadLinkVideo: async () => null,
