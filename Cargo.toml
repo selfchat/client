@@ -32,3 +32,9 @@ strip = true
 
 
 
+
+# TEMPORARY while selfchat/proto#5 and #6 are in review: the local protocol
+# checkout, for the app and selfchat-mailbox alike. Replace with the v0.27.0
+# tag (and a selfchat/server tag built on it) before this branch is merged.
+[patch."https://github.com/selfchat/proto"]
+selfchat-proto = { path = "../split-proto/crates/selfchat-proto" }
