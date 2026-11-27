@@ -88,6 +88,14 @@ const call = (patch: Partial<CallMoment> = {}): CallMoment => ({
 const direct = { room: () => false, settled: true };
 const group = { room: () => true, settled: true };
 
+test("someone starting and stopping a screen share has a sound each", () => {
+  const sharing = call({ people: [{ identity: "bob", screen: true }] });
+  assert.deepEqual(callSounds(call(), sharing, direct), ["shareStarted"]);
+  assert.deepEqual(callSounds(sharing, call(), direct), ["shareStopped"]);
+  assert.deepEqual(callSounds(sharing, sharing, direct), []);
+  assert.deepEqual(callSounds(sharing, call({ people: [] }), group).includes("shareStopped"), false, "leaving isn't stopping");
+});
+
 test("a direct call connects and ends; a group call you join and leave", () => {
   const ringing = call({ state: "ringing", people: [] });
   assert.deepEqual(callSounds(ringing, call(), direct), ["callConnected"]);

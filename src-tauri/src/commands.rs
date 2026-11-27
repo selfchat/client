@@ -1658,6 +1658,24 @@ pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
     Ok(())
 }
 
+/// The video codec families this device can decode ("av1", "hevc", "vp9",
+/// "h264", "vp8"), as the window found them, to tell the others in calls.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_video_decodes(app: AppHandle, codecs: Vec<String>) -> R<()> {
+    let codecs = codecs.iter().filter_map(|c| selfchat_core::codec_named(c)).collect();
+    call_net(&app).await?.set_video_decodes(codecs);
+    Ok(())
+}
+
+/// Turns your camera, or sharing your screen, on or off in the call.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_call_video(app: AppHandle, video: selfchat_core::CallVideo, on: bool) -> R<()> {
+    call_net(&app).await?.set_video_track(video.into(), on);
+    Ok(())
+}
+
 /// Stops you hearing the call (and turns your microphone off), or undoes it.
 #[tauri::command]
 #[specta::specta]
@@ -1698,6 +1716,23 @@ pub async fn voice_settings(app: AppHandle) -> R<selfchat_core::VoiceSettings> {
 pub async fn set_voice_settings(app: AppHandle, settings: selfchat_core::VoiceSettings) -> R<()> {
     let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
     tauri::async_runtime::spawn_blocking(move || audio.set_voice_settings(settings))
+        .await
+        .map_err(|_| CommandError { message: "Couldn't change that.".into() })
+}
+
+/// Your camera for video calls on this computer, and how much video to send.
+#[tauri::command]
+#[specta::specta]
+pub async fn video_settings(app: AppHandle) -> R<selfchat_core::VideoSettings> {
+    Ok(app.state::<Arc<crate::audio::SystemAudio>>().video_settings())
+}
+
+/// Changes your camera or video limits.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_video_settings(app: AppHandle, settings: selfchat_core::VideoSettings) -> R<()> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.set_video_settings(settings))
         .await
         .map_err(|_| CommandError { message: "Couldn't change that.".into() })
 }

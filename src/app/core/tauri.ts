@@ -1,3 +1,4 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -306,6 +307,23 @@ export const tauriApi: CoreApi = {
   setDeafened: async (on) => {
     await un(commands.setDeafened(on));
   },
+  setCallVideo: async (video, on) => {
+    await un(commands.setCallVideo(video, on));
+  },
+  // Raw bytes both ways: these two aren't typed commands (src-tauri/src/video.rs).
+  sendVideoFrame: (bytes) => invoke<{ keyframe: boolean; skipped: boolean }>("send_video", bytes),
+  setVideoDecodes: async (codecs) => {
+    await un(commands.setVideoDecodes(codecs));
+  },
+  watchVideo: async (onFrame) => {
+    let on = true;
+    const channel = new Channel<ArrayBuffer>();
+    channel.onmessage = (m) => on && onFrame(new Uint8Array(m));
+    await invoke("watch_video", { channel });
+    return () => {
+      on = false;
+    };
+  },
   currentCall: () => commands.currentCall(),
   callSwitches: () => commands.callSwitches(),
   chatPath: (chatId) => un(commands.chatPath(chatId)),
@@ -329,6 +347,10 @@ export const tauriApi: CoreApi = {
     };
   },
   voiceSettings: () => un(commands.voiceSettings()),
+  videoSettings: () => un(commands.videoSettings()),
+  setVideoSettings: async (settings) => {
+    await un(commands.setVideoSettings(settings));
+  },
   setVoiceSettings: async (settings) => {
     await un(commands.setVoiceSettings(settings));
   },
