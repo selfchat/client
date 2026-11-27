@@ -6690,7 +6690,7 @@ dependencies = [
  "objc2-local-authentication",
  "selfchat-core",
  "selfchat-mailbox",
- "selfchat-proto",
+ "selfchat-proto 0.26.0",
  "serde",
  "serde_json",
  "specta",
@@ -6747,7 +6747,8 @@ dependencies = [
  "rustls",
  "rusty-s3",
  "selfchat-mailbox",
- "selfchat-proto",
+ "selfchat-proto 0.26.0",
+ "selfchat-proto 0.27.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6782,7 +6783,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "rand 0.8.8",
  "reqwest",
- "selfchat-proto",
+ "selfchat-proto 0.26.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -6797,6 +6798,27 @@ dependencies = [
 name = "selfchat-proto"
 version = "0.26.0"
 source = "git+https://github.com/selfchat/proto?tag=v0.26.0#cfb264551e3e2024ada8633d8fa0625d36cfef6c"
+dependencies = [
+ "base64 0.22.1",
+ "bip39",
+ "blake3",
+ "chacha20poly1305",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "hkdf 0.12.4",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "x25519-dalek 2.0.1",
+ "zeroize",
+]
+
+[[package]]
+name = "selfchat-proto"
+version = "0.27.0"
+source = "git+https://github.com/selfchat/proto?branch=community-protocol#3f7170a69f998d9ea3386d3f1b59534c46d648d6"
 dependencies = [
  "base64 0.22.1",
  "bip39",

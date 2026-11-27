@@ -1,0 +1,449 @@
+//! Talking to community servers (`selfchat_proto::community`): one
+//! connection per server, signed in with this device's certificate, a
+//! request per stream, and a live subscription per server that catches up
+//! on what was missed and then streams changes.
+
+use std::sync::Weak;
+use std::time::Duration;
+
+use iroh::endpoint::{Connection, RecvStream};
+use selfchat_proto::dm;
+use selfchat_proto::identity::DeviceKey;
+use selfchat_proto_community::community::{
+    self as proto, CommunityErrorCode, CommunityRequest, CommunityResponse, EventKind, InviteLink, LiveEvent, OwnerLink,
+};
+
+use super::{endpoint_id, net_err, Net, CONNECT_TIMEOUT, REQUEST_TIMEOUT};
+use crate::communities::{self, CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunityView};
+use crate::store::StoredCommunity;
+use crate::{Error, Message, Result};
+
+/// How often to look for servers whose subscription isn't running.
+const SYNC_EVERY: Duration = Duration::from_secs(15);
+
+fn unexpected() -> Error {
+    Error::Protocol("The community server gave an unexpected answer.".into())
+}
+
+/// Reads one length-prefixed frame from a stream that stays open.
+async fn read_one(recv: &mut RecvStream) -> Result<Vec<u8>> {
+    let mut header = [0u8; 4];
+    recv.read_exact(&mut header).await.map_err(net_err)?;
+    let len = dm::frame_len(header)?;
+    let mut body = vec![0u8; len];
+    recv.read_exact(&mut body).await.map_err(net_err)?;
+    Ok(body)
+}
+
+fn decode<T: for<'de> serde::Deserialize<'de>>(body: &[u8]) -> Result<T> {
+    serde_json::from_slice(body).map_err(|_| unexpected())
+}
+
+impl Net {
+    /// A signed-in connection to a community server, reusing an open one.
+    async fn community_conn(&self, server: &str) -> Result<Connection> {
+        let id = endpoint_id(server)?;
+        // Held while connecting, so two requests don't sign in twice.
+        let mut conns = self.community_conns.lock().await;
+        if let Some(c) = conns.get(&id).filter(|c| c.close_reason().is_none()) {
+            return Ok(c.clone());
+        }
+        let conn = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(id, proto::ALPN))
+            .await
+            .map_err(|_| Error::Network("Couldn't reach the community server: it took too long.".into()))?
+            .map_err(net_err)?;
+        // The protocol's certificate is the same shape as ours, from a newer
+        // copy of the protocol crate.
+        let cert = serde_json::from_value(serde_json::to_value(self.core.net_identity()?.cert).map_err(|_| unexpected())?)
+            .map_err(|_| unexpected())?;
+        match Self::ask(&conn, &CommunityRequest::Hello { cert }).await? {
+            CommunityResponse::Welcome { .. } => {}
+            CommunityResponse::Error { message, .. } => return Err(Error::Protocol(message)),
+            _ => return Err(unexpected()),
+        }
+        self.remember_addr(server, &conn);
+        conns.insert(id, conn.clone());
+        Ok(conn)
+    }
+
+    /// One request on its own stream, and its answer.
+    async fn ask(conn: &Connection, req: &CommunityRequest) -> Result<CommunityResponse> {
+        let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
+        send.write_all(&dm::encode_frame(req)?).await.map_err(net_err)?;
+        send.finish().map_err(net_err)?;
+        let body = tokio::time::timeout(REQUEST_TIMEOUT, read_one(&mut recv))
+            .await
+            .map_err(|_| Error::Network("The community server took too long to answer.".into()))??;
+        decode(&body)
+    }
+
+    /// Sends one request to a community server, signed in, and returns its
+    /// answer. A server's error comes back as an [`Error::Protocol`] with
+    /// its words.
+    pub async fn community_call(&self, server: &str, req: &CommunityRequest) -> Result<CommunityResponse> {
+        for attempt in 0..2 {
+            let conn = self.community_conn(server).await?;
+            let res = Self::ask(&conn, req).await;
+            match res {
+                // The connection dropped, or the server forgot us: sign in again once.
+                Err(_) | Ok(CommunityResponse::Error { code: CommunityErrorCode::SignInFirst, .. }) if attempt == 0 => {
+                    if let Ok(id) = endpoint_id(server) {
+                        self.community_conns.lock().await.remove(&id);
+                    }
+                }
+                Ok(CommunityResponse::Error { message, .. }) => return Err(Error::Protocol(message)),
+                other => return other,
+            }
+        }
+        Err(Error::Network("Couldn't reach the community server.".into()))
+    }
+
+    /// Asks a server without signing in, for what works before that.
+    async fn community_call_anonymous(&self, server: &str, req: &CommunityRequest) -> Result<CommunityResponse> {
+        let id = endpoint_id(server)?;
+        let conn = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(id, proto::ALPN))
+            .await
+            .map_err(|_| Error::Network("Couldn't reach the community server: it took too long.".into()))?
+            .map_err(net_err)?;
+        let res = Self::ask(&conn, req).await;
+        conn.close(0u32.into(), b"done");
+        match res? {
+            CommunityResponse::Error { message, .. } => Err(Error::Protocol(message)),
+            other => Ok(other),
+        }
+    }
+
+    fn stored(&self, community: &str) -> Result<StoredCommunity> {
+        self.core
+            .known_communities()?
+            .into_iter()
+            .find(|c| c.id == community)
+            .ok_or_else(|| Error::Protocol("You aren't in that community.".into()))
+    }
+
+    // Joining ---------------------------------------------------------------
+
+    /// What an invite link leads to, before joining.
+    pub async fn preview_community_invite(&self, link: &str) -> Result<CommunityInvitePreview> {
+        let invite = InviteLink::decode(link).ok_or_else(|| Error::Protocol("That isn't a community invite link.".into()))?;
+        self.add_hint(&invite.server, invite.relay.as_deref());
+        // Signed in, the server can say whether you're in it already.
+        let req = CommunityRequest::PreviewInvite { code: invite.code.clone() };
+        let res = match self.community_call(&invite.server, &req).await {
+            Ok(r) => r,
+            Err(Error::Protocol(m)) => return Err(Error::Protocol(m)),
+            Err(_) => self.community_call_anonymous(&invite.server, &req).await?,
+        };
+        let CommunityResponse::Invite { preview } = res else { return Err(unexpected()) };
+        Ok(CommunityInvitePreview {
+            name: preview.community.name,
+            description: preview.community.description,
+            members: preview.community.members,
+            server: invite.server,
+            joined: preview.joined,
+        })
+    }
+
+    /// Joins a community with an invite link.
+    pub async fn join_community(&self, link: &str) -> Result<CommunityView> {
+        let invite = InviteLink::decode(link).ok_or_else(|| Error::Protocol("That isn't a community invite link.".into()))?;
+        self.add_hint(&invite.server, invite.relay.as_deref());
+        let res = self.community_call(&invite.server, &CommunityRequest::Join { code: invite.code }).await?;
+        let CommunityResponse::Community { community } = res else { return Err(unexpected()) };
+        self.joined(community, &invite.server, invite.relay.as_deref(), None)
+    }
+
+    /// Creates a community with an owner link and becomes its owner. The
+    /// community's key is made here: a community is its key, not its server.
+    pub async fn create_community(&self, owner_link: &str, name: &str) -> Result<CommunityView> {
+        let link = OwnerLink::decode(owner_link).ok_or_else(|| Error::Protocol("That isn't an owner link.".into()))?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Protocol("Give the community a name.".into()));
+        }
+        self.add_hint(&link.server, link.relay.as_deref());
+        let key = DeviceKey::generate();
+        let req = CommunityRequest::CreateCommunity { token: link.token, key: key.public().encode(), name: name.into() };
+        let res = self.community_call(&link.server, &req).await?;
+        let CommunityResponse::Community { community } = res else { return Err(unexpected()) };
+        self.joined(community, &link.server, link.relay.as_deref(), Some(&key.to_bytes()[..]))
+    }
+
+    fn joined(
+        &self,
+        state: proto::CommunityState,
+        server: &str,
+        relay: Option<&str>,
+        secret: Option<&[u8]>,
+    ) -> Result<CommunityView> {
+        let stored = StoredCommunity {
+            id: state.summary.id.clone(),
+            server: server.into(),
+            name: state.summary.name.clone(),
+            relay: relay.map(String::from),
+            last_event: state.latest as i64,
+        };
+        self.core.remember_community(&stored, secret)?;
+        self.sync_communities();
+        Ok(communities::view(state, server))
+    }
+
+    /// Leaves a community. Owners can't.
+    pub async fn leave_community(&self, community: &str) -> Result<()> {
+        let c = self.stored(community)?;
+        match self.community_call(&c.server, &CommunityRequest::Leave { community: c.id.clone() }).await {
+            Ok(_) => {}
+            // Removed already, or the community is gone: forget it anyway.
+            Err(Error::Protocol(_)) if self.community_gone(&c).await => {}
+            Err(e) => return Err(e),
+        }
+        self.core.forget_community(&c.id)
+    }
+
+    async fn community_gone(&self, c: &StoredCommunity) -> bool {
+        matches!(
+            self.community_call(&c.server, &CommunityRequest::MyCommunities).await,
+            Ok(CommunityResponse::Communities { communities }) if !communities.iter().any(|x| x.id == c.id)
+        )
+    }
+
+    // Reading ---------------------------------------------------------------
+
+    /// One community, read from its server; offline when it can't be reached.
+    pub async fn community(&self, community: &str) -> Result<CommunityView> {
+        let c = self.stored(community)?;
+        match self.community_call(&c.server, &CommunityRequest::Community { community: c.id.clone() }).await {
+            Ok(CommunityResponse::Community { community }) => {
+                if community.summary.name != c.name {
+                    let _ = self.core.community_renamed(&c.id, &community.summary.name);
+                }
+                Ok(communities::view(community, &c.server))
+            }
+            Ok(_) => Err(unexpected()),
+            Err(Error::Network(e)) => {
+                tracing::debug!(community, error = %e, "community server unreachable");
+                Ok(communities::offline_view(&c))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Every community you're in, each read from its server at once.
+    pub async fn communities(&self) -> Result<Vec<CommunityView>> {
+        let known = self.core.known_communities()?;
+        let mut reads = tokio::task::JoinSet::new();
+        for (i, c) in known.iter().enumerate() {
+            let weak = self.weak();
+            let id = c.id.clone();
+            reads.spawn(async move {
+                let Some(n) = weak.upgrade() else { return (i, None) };
+                let res = n.community(&id).await;
+                if let Err(e) = &res {
+                    tracing::debug!(community = %id, error = %e, "couldn't read a community");
+                }
+                (i, res.ok())
+            });
+        }
+        let mut views: Vec<CommunityView> = known.iter().map(communities::offline_view).collect();
+        while let Some(Ok((i, view))) = reads.join_next().await {
+            if let Some(view) = view {
+                views[i] = view;
+            }
+        }
+        Ok(views)
+    }
+
+    /// A page of a channel's messages, oldest first, older than `before`.
+    pub async fn community_messages(&self, community: &str, channel: &str, before: Option<String>) -> Result<CommunityMessagePage> {
+        let c = self.stored(community)?;
+        let req = CommunityRequest::Messages { channel: channel.into(), before, limit: proto::limits::PAGE };
+        let CommunityResponse::Messages { mut messages, more } = self.community_call(&c.server, &req).await? else {
+            return Err(unexpected());
+        };
+        messages.reverse();
+        let me = self.core.my_identity()?;
+        let page = messages.iter().map(|m| communities::message(m.clone(), &me, &messages)).collect();
+        Ok(CommunityMessagePage { messages: page, more })
+    }
+
+    // Writing ---------------------------------------------------------------
+
+    /// Sends a message to a channel. `nonce` is the app's own id for it, so
+    /// sending again after a lost answer doesn't post it twice.
+    pub async fn send_community_message(
+        &self,
+        community: &str,
+        channel: &str,
+        text: &str,
+        nonce: &str,
+        reply_to: Option<String>,
+    ) -> Result<Message> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(Error::EmptyMessage);
+        }
+        let c = self.stored(community)?;
+        let req = CommunityRequest::Send { channel: channel.into(), text: text.into(), nonce: nonce.into(), reply_to };
+        let CommunityResponse::Message { message } = self.community_call(&c.server, &req).await? else {
+            return Err(unexpected());
+        };
+        Ok(communities::message(message, &self.core.my_identity()?, &[]))
+    }
+
+    /// Sends a request that's answered with `Ok` or an error.
+    async fn community_do(&self, community: &str, req: CommunityRequest) -> Result<()> {
+        let c = self.stored(community)?;
+        self.community_call(&c.server, &req).await.map(|_| ())
+    }
+
+    pub async fn edit_community_message(&self, community: &str, message: &str, text: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::Edit { message: message.into(), text: text.trim().into() }).await
+    }
+
+    pub async fn delete_community_message(&self, community: &str, message: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::Delete { message: message.into() }).await
+    }
+
+    pub async fn react_community_message(&self, community: &str, message: &str, emoji: &str, on: bool) -> Result<()> {
+        self.community_do(community, CommunityRequest::React { message: message.into(), emoji: emoji.into(), on }).await
+    }
+
+    pub async fn community_typing(&self, community: &str, channel: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::Typing { channel: channel.into() }).await
+    }
+
+    /// Adds a channel or voice channel at the end of `category`, or above
+    /// every category.
+    pub async fn create_community_channel(&self, community: &str, name: &str, voice: bool, category: Option<String>) -> Result<String> {
+        let c = self.stored(community)?;
+        let kind = if voice { proto::ChannelKind::Voice } else { proto::ChannelKind::Text };
+        let req = CommunityRequest::CreateChannel { community: c.id.clone(), name: name.trim().into(), kind, category };
+        let CommunityResponse::Channel { channel } = self.community_call(&c.server, &req).await? else { return Err(unexpected()) };
+        Ok(channel.id)
+    }
+
+    /// Puts the community's channels and categories in this order.
+    pub async fn set_community_layout(&self, community: &str, loose: Vec<String>, categories: Vec<(String, Vec<String>)>) -> Result<()> {
+        let layout = proto::Layout {
+            loose,
+            categories: categories.into_iter().map(|(id, channels)| proto::LayoutCategory { id, channels }).collect(),
+        };
+        self.community_do(community, CommunityRequest::SetLayout { community: community.into(), layout }).await
+    }
+
+    /// Makes an invite link for a community.
+    pub async fn create_community_invite(&self, community: &str, max_uses: Option<u32>, expires_at: Option<i64>) -> Result<CommunityInviteView> {
+        let c = self.stored(community)?;
+        let req = CommunityRequest::CreateInvite { community: c.id.clone(), max_uses, expires_at };
+        let CommunityResponse::CreatedInvite { invite } = self.community_call(&c.server, &req).await? else {
+            return Err(unexpected());
+        };
+        Ok(invite.into())
+    }
+
+    // Live updates ----------------------------------------------------------
+
+    /// Starts keeping a live subscription to every community server you're in.
+    pub(crate) fn start_community_sync(&self) {
+        let weak = self.weak();
+        let task = tokio::spawn(async move {
+            loop {
+                let Some(n) = weak.upgrade() else { return };
+                n.sync_communities();
+                drop(n);
+                tokio::time::sleep(SYNC_EVERY).await;
+            }
+        });
+        self.tasks.lock().expect("tasks lock").push(task);
+    }
+
+    /// Subscribes to each community server you're in that has no
+    /// subscription running.
+    fn sync_communities(&self) {
+        let Ok(known) = self.core.known_communities() else { return };
+        let mut servers: Vec<(String, Option<String>)> = known.iter().map(|c| (c.server.clone(), c.relay.clone())).collect();
+        servers.sort();
+        servers.dedup_by(|a, b| a.0 == b.0);
+        for (server, relay) in servers {
+            if !self.community_subs.lock().expect("community subs lock").insert(server.clone()) {
+                continue;
+            }
+            self.add_hint(&server, relay.as_deref());
+            let weak = self.weak();
+            tokio::spawn(async move {
+                if let Err(e) = Self::subscribe(weak.clone(), &server).await {
+                    tracing::debug!(%server, error = %e, "community subscription ended");
+                }
+                if let Some(n) = weak.upgrade() {
+                    n.community_subs.lock().expect("community subs lock").remove(&server);
+                }
+            });
+        }
+    }
+
+    /// Catches up on a server's events since the last one seen, then
+    /// streams new ones until the connection ends.
+    async fn subscribe(net: Weak<Net>, server: &str) -> Result<()> {
+        // The send side stays open with it: closing it ends the subscription.
+        let (_send, mut recv) = {
+            let Some(n) = net.upgrade() else { return Ok(()) };
+            let after = n
+                .core
+                .known_communities()?
+                .iter()
+                .filter(|c| c.server == server)
+                .map(|c| c.last_event.max(0) as u64)
+                .min()
+                .unwrap_or(0);
+            let conn = n.community_conn(server).await?;
+            let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
+            send.write_all(&dm::encode_frame(&CommunityRequest::Subscribe { after })?).await.map_err(net_err)?;
+            let first = tokio::time::timeout(REQUEST_TIMEOUT, read_one(&mut recv))
+                .await
+                .map_err(|_| Error::Network("The community server took too long to answer.".into()))??;
+            match decode::<CommunityResponse>(&first)? {
+                CommunityResponse::Subscribed { .. } => {}
+                CommunityResponse::Error { message, .. } => return Err(Error::Protocol(message)),
+                _ => return Err(unexpected()),
+            }
+            // Whatever changed while it wasn't subscribed: read it again.
+            for c in n.core.known_communities()?.iter().filter(|c| c.server == server) {
+                n.core.community_changed(&c.id, None);
+            }
+            (send, recv)
+        };
+        loop {
+            let body = read_one(&mut recv).await?;
+            let Some(n) = net.upgrade() else { return Ok(()) };
+            let Ok(event) = decode::<LiveEvent>(&body) else { continue };
+            n.live_event(event);
+        }
+    }
+
+    fn live_event(&self, e: LiveEvent) {
+        let community = e.community.as_str();
+        match &e.event {
+            EventKind::Typing { channel, by } => self.core.community_typing(community, channel, by),
+            EventKind::MessageNew { message } | EventKind::MessageEdited { message } => {
+                self.core.community_changed(community, Some(&message.channel))
+            }
+            EventKind::MessageDeleted { channel, .. } | EventKind::Reaction { channel, .. } => {
+                self.core.community_changed(community, Some(channel))
+            }
+            EventKind::MemberLeft { identity } if self.core.my_identity().is_ok_and(|me| &me == identity) => {
+                // Removed or banned: it's no longer yours.
+                let _ = self.core.forget_community(community);
+                self.core.community_changed(community, None);
+            }
+            EventKind::CommunityUpdated { summary } => {
+                let _ = self.core.community_renamed(community, &summary.name);
+                self.core.community_changed(community, None);
+            }
+            EventKind::Unknown => {}
+            _ => self.core.community_changed(community, None),
+        }
+        if e.id > 0 {
+            let _ = self.core.community_event_seen(community, e.id as i64);
+        }
+    }
+}

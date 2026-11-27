@@ -1332,6 +1332,14 @@ pub enum CoreEvent {
     /// Someone started or stopped typing in a chat.
     #[serde(rename_all = "camelCase")]
     Typing { chat_id: String },
+    /// Something changed in a community on a community server: read it
+    /// again. `channel` names the channel whose messages changed, if any.
+    #[serde(rename_all = "camelCase")]
+    Community { community_id: String, channel: Option<String> },
+    /// Someone is typing in a community's channel. Live only: it stops
+    /// showing after a few seconds without another.
+    #[serde(rename_all = "camelCase")]
+    CommunityTyping { community_id: String, channel: String, identity: String },
     /// Your devices changed (one linked, removed or seen).
     Devices,
     /// The call on this device started, changed or ended.

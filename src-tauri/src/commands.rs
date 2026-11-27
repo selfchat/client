@@ -1910,3 +1910,135 @@ pub async fn stop_help(app: AppHandle) {
 pub async fn call_levels(app: AppHandle) -> Option<selfchat_core::CallLevels> {
     app.state::<NetState>().0.lock().await.as_ref().and_then(|n| n.call_levels())
 }
+
+// Communities -----------------------------------------------------------------
+
+use selfchat_core::communities::{CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunityView};
+
+/// The communities you're in, each read from its community server. One
+/// that can't be reached comes back offline, with only its name.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_communities(app: AppHandle) -> R<Vec<CommunityView>> {
+    Ok(running_net(&app).await?.communities().await?)
+}
+
+/// One community, read again from its server.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_community(app: AppHandle, community_id: String) -> R<CommunityView> {
+    Ok(running_net(&app).await?.community(&community_id).await?)
+}
+
+/// What an invite link leads to, before joining.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_community_invite(app: AppHandle, link: String) -> R<CommunityInvitePreview> {
+    Ok(running_net(&app).await?.preview_community_invite(&link).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn join_community(app: AppHandle, link: String) -> R<CommunityView> {
+    Ok(running_net(&app).await?.join_community(&link).await?)
+}
+
+/// Creates a community with the owner link a community server showed.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_community(app: AppHandle, owner_link: String, name: String) -> R<CommunityView> {
+    Ok(running_net(&app).await?.create_community(&owner_link, &name).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn leave_community(app: AppHandle, community_id: String) -> R<()> {
+    Ok(running_net(&app).await?.leave_community(&community_id).await?)
+}
+
+/// A page of a channel's messages, oldest first, older than `before`.
+#[tauri::command]
+#[specta::specta]
+pub async fn community_messages(
+    app: AppHandle,
+    community_id: String,
+    channel_id: String,
+    before: Option<String>,
+) -> R<CommunityMessagePage> {
+    Ok(running_net(&app).await?.community_messages(&community_id, &channel_id, before).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn send_community_message(
+    app: AppHandle,
+    community_id: String,
+    channel_id: String,
+    text: String,
+    nonce: String,
+    reply_to: Option<String>,
+) -> R<Message> {
+    Ok(running_net(&app).await?.send_community_message(&community_id, &channel_id, &text, &nonce, reply_to).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn edit_community_message(app: AppHandle, community_id: String, message_id: String, text: String) -> R<()> {
+    Ok(running_net(&app).await?.edit_community_message(&community_id, &message_id, &text).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_community_message(app: AppHandle, community_id: String, message_id: String) -> R<()> {
+    Ok(running_net(&app).await?.delete_community_message(&community_id, &message_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn react_community_message(app: AppHandle, community_id: String, message_id: String, emoji: String, on: bool) -> R<()> {
+    Ok(running_net(&app).await?.react_community_message(&community_id, &message_id, &emoji, on).await?)
+}
+
+/// "I'm typing in this channel." Send again every few seconds.
+#[tauri::command]
+#[specta::specta]
+pub async fn community_typing(app: AppHandle, community_id: String, channel_id: String) -> R<()> {
+    Ok(running_net(&app).await?.community_typing(&community_id, &channel_id).await?)
+}
+
+/// Adds a channel (or voice channel), returning its id.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_community_channel(
+    app: AppHandle,
+    community_id: String,
+    name: String,
+    voice: bool,
+    category_id: Option<String>,
+) -> R<String> {
+    Ok(running_net(&app).await?.create_community_channel(&community_id, &name, voice, category_id).await?)
+}
+
+/// Puts a community's channels and categories in this order: every
+/// channel and category exactly once.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_community_layout(
+    app: AppHandle,
+    community_id: String,
+    loose: Vec<String>,
+    categories: Vec<(String, Vec<String>)>,
+) -> R<()> {
+    Ok(running_net(&app).await?.set_community_layout(&community_id, loose, categories).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_community_invite(
+    app: AppHandle,
+    community_id: String,
+    max_uses: Option<u32>,
+    expires_at: Option<i64>,
+) -> R<CommunityInviteView> {
+    Ok(running_net(&app).await?.create_community_invite(&community_id, max_uses, expires_at).await?)
+}

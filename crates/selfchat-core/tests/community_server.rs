@@ -1,0 +1,104 @@
+//! Two people on a real community server (selfchat/community): Alice creates
+//! a community with its owner link, invites Bob, and they talk in a channel
+//! with live updates. Needs a running server, so it's ignored by default:
+//!
+//!     selfchat-community run   # prints an owner link on first start
+//!     SELFCHAT_TEST_OWNER_LINK='selfchat://community-owner/…' \
+//!       cargo test -p selfchat-core --test community_server -- --ignored --nocapture
+//!
+//! Each run uses up one owner link (`selfchat-community owner-link` makes another).
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use selfchat_core::net::{Net, NetConfig};
+use selfchat_core::secrets::MemorySecrets;
+use selfchat_core::{Core, CoreEvent};
+
+fn device(name: &str) -> (Arc<Core>, tempfile::TempDir, Arc<Mutex<Vec<CoreEvent>>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Arc::new(Core::open(dir.path(), Box::<MemorySecrets>::default()).unwrap());
+    core.create_account(name, "#c8f542").unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    core.set_event_sink(move |e| sink.lock().unwrap().push(e));
+    (core, dir, events)
+}
+
+/// Waits until `f` finds what it wants among the events so far.
+async fn wait_for(events: &Mutex<Vec<CoreEvent>>, what: &str, f: impl Fn(&CoreEvent) -> bool) {
+    let started = Instant::now();
+    while !events.lock().unwrap().iter().any(&f) {
+        assert!(started.elapsed() < Duration::from_secs(30), "no event within 30 s: {what}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a running community server: set SELFCHAT_TEST_OWNER_LINK"]
+async fn create_invite_join_and_talk() {
+    let _ = tracing_subscriber::fmt().with_env_filter("selfchat_core=debug").with_test_writer().try_init();
+    let owner_link = std::env::var("SELFCHAT_TEST_OWNER_LINK").expect("SELFCHAT_TEST_OWNER_LINK");
+    let cfg = NetConfig { mdns: false, ..NetConfig::default() };
+    let (alice, _a, alice_events) = device("Alice");
+    let (bob, _b, bob_events) = device("Bob");
+    let na = Net::start(alice.clone(), cfg.clone()).await.unwrap();
+    let nb = Net::start(bob.clone(), cfg).await.unwrap();
+
+    // Alice creates it, and is its owner with a first channel.
+    let made = na.create_community(&owner_link, "Book club").await.unwrap();
+    assert_eq!((made.name.as_str(), made.role.as_str(), made.offline), ("Book club", "owner", false));
+    let general = made.channels.iter().find(|c| c.kind == "text").expect("a first channel").id.clone();
+    assert_eq!(na.communities().await.unwrap().len(), 1);
+    assert!(na.create_community(&owner_link, "Again").await.is_err(), "an owner link works once");
+
+    // Bob sees where an invite leads, then joins.
+    let invite = na.create_community_invite(&made.id, None, None).await.unwrap();
+    let preview = nb.preview_community_invite(&invite.link).await.unwrap();
+    assert_eq!((preview.name.as_str(), preview.members, preview.joined), ("Book club", 1, false));
+    let joined = nb.join_community(&invite.link).await.unwrap();
+    assert_eq!((joined.id.as_str(), joined.role.as_str(), joined.members.len()), (made.id.as_str(), "member", 2));
+    assert!(nb.preview_community_invite(&invite.link).await.unwrap().joined);
+
+    // Bob types and writes; Alice hears both live.
+    nb.community_typing(&made.id, &general).await.unwrap();
+    wait_for(&alice_events, "Bob typing", |e| matches!(e, CoreEvent::CommunityTyping { channel, .. } if *channel == general)).await;
+    let sent = nb.send_community_message(&made.id, &general, " Hi Alice ", "n1", None).await.unwrap();
+    assert!(sent.mine);
+    assert_eq!(sent.body, "Hi Alice");
+    let again = nb.send_community_message(&made.id, &general, "Hi Alice", "n1", None).await.unwrap();
+    assert_eq!(again.id, sent.id, "the same nonce doesn't post twice");
+    wait_for(&alice_events, "Bob's message", |e| matches!(e, CoreEvent::Community { channel: Some(c), .. } if *c == general)).await;
+    let page = na.community_messages(&made.id, &general, None).await.unwrap();
+    let got = page.messages.iter().find(|m| m.id == sent.id).expect("Alice reads Bob's message");
+    assert!(!got.mine);
+    assert_eq!(got.author_id, bob.state().unwrap().profile.unwrap().identity_id);
+
+    // Alice replies; reactions, an edit and a delete reach Bob.
+    let reply = na.send_community_message(&made.id, &general, "Welcome", "n2", Some(sent.id.clone())).await.unwrap();
+    bob_events.lock().unwrap().clear();
+    na.react_community_message(&made.id, &sent.id, "👋", true).await.unwrap();
+    wait_for(&bob_events, "Alice's reaction", |e| matches!(e, CoreEvent::Community { channel: Some(c), .. } if *c == general)).await;
+    nb.edit_community_message(&made.id, &sent.id, "Hi Alice!").await.unwrap();
+    let page = nb.community_messages(&made.id, &general, None).await.unwrap();
+    let mine = page.messages.iter().find(|m| m.id == sent.id).unwrap();
+    assert_eq!((mine.body.as_str(), mine.edited_at.is_some()), ("Hi Alice!", true));
+    assert_eq!((mine.reactions.len(), mine.reactions[0].mine), (1, false));
+    let theirs = page.messages.iter().find(|m| m.id == reply.id).unwrap();
+    assert_eq!(theirs.reply_to.as_ref().map(|r| r.snippet.as_str()), Some("Hi Alice!"));
+    na.delete_community_message(&made.id, &sent.id).await.unwrap();
+    let page = nb.community_messages(&made.id, &general, None).await.unwrap();
+    assert!(page.messages.iter().all(|m| m.id != sent.id), "a moderator's delete removes it");
+
+    // A new channel reaches Bob as a change to the community.
+    bob_events.lock().unwrap().clear();
+    let books = na.create_community_channel(&made.id, "books", false, None).await.unwrap();
+    wait_for(&bob_events, "the new channel", |e| matches!(e, CoreEvent::Community { channel: None, .. })).await;
+    assert!(nb.community(&made.id).await.unwrap().channels.iter().any(|c| c.id == books));
+
+    // Bob leaves; the owner can't.
+    nb.leave_community(&made.id).await.unwrap();
+    assert!(nb.communities().await.unwrap().is_empty());
+    assert!(na.leave_community(&made.id).await.is_err());
+    assert_eq!(na.community(&made.id).await.unwrap().members.len(), 1);
+}
