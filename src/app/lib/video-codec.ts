@@ -86,6 +86,20 @@ export type Capabilities = {
 
 let probed: Promise<Capabilities> | null = null;
 
+/** Whether video may use the graphics card (Settings › Voice and video). */
+let hardwareOn = true;
+const liveSenders = new Set<VideoSender>();
+
+/**
+ * Turns the graphics card on or off for video. Video already going starts
+ * again on the new choice: encoders at once, decoders with the next frame.
+ */
+export function setHardwareAcceleration(on: boolean) {
+  if (on === hardwareOn) return;
+  hardwareOn = on;
+  for (const s of liveSenders) s.rebuild();
+}
+
 /** What this device can encode and decode, found once and kept. */
 export function capabilities(): Promise<Capabilities> {
   probed ??= (async () => {
@@ -121,23 +135,26 @@ function annexB(family: CodecFamily): Partial<VideoEncoderConfig> {
 
 /**
  * The encoder to use for a size: the best codec every receiver can decode,
- * on the graphics card first, then in software.
+ * on the graphics card first (unless that's turned off), then in software.
  */
 export async function pickEncoder(
   width: number,
   height: number,
   fps: number,
-  opts: { screen: boolean; receivers: CodecFamily[]; motion?: boolean },
+  opts: { screen: boolean; receivers: CodecFamily[]; motion?: boolean; hardware?: boolean },
 ): Promise<VideoEncoderConfig | null> {
   if (!CAN_DO_VIDEO) return null;
   const caps = await capabilities();
   const allowed = opts.receivers.length > 0 ? opts.receivers : SAFE_CODECS;
   const tries: VideoEncoderConfig[] = [];
-  for (const family of BEST_FIRST.filter((f) => allowed.includes(f) && caps.hardware.includes(f))) {
-    tries.push(config(family, width, height, fps, opts.screen, "prefer-hardware", opts.motion));
+  const hardware = opts.hardware ?? hardwareOn;
+  if (hardware) {
+    for (const family of BEST_FIRST.filter((f) => allowed.includes(f) && caps.hardware.includes(f))) {
+      tries.push(config(family, width, height, fps, opts.screen, "prefer-hardware", opts.motion));
+    }
   }
   for (const family of SOFTWARE.filter((f) => allowed.includes(f))) {
-    tries.push(config(family, width, height, fps, opts.screen, "no-preference", opts.motion));
+    tries.push(config(family, width, height, fps, opts.screen, hardware ? "no-preference" : "prefer-software", opts.motion));
   }
   for (const c of tries) {
     try {
@@ -245,6 +262,12 @@ export class VideoSender {
     this.send = send;
     this.onError = onError;
     this.adaptTimer = setInterval(() => this.adapt(), ADAPT_EVERY_MS);
+    liveSenders.add(this);
+  }
+
+  /** Picks the encoder again, for the next frame (hardware acceleration changed). */
+  rebuild() {
+    this.restart();
   }
 
   /** Asks for the next frame to be a keyframe. */
@@ -439,6 +462,7 @@ export class VideoSender {
 
   close() {
     this.closed = true;
+    liveSenders.delete(this);
     clearInterval(this.adaptTimer);
     try {
       this.encoder?.close();
@@ -497,7 +521,7 @@ export function pumpTrack(track: MediaStreamTrack, sender: VideoSender): () => v
   };
 }
 
-type Incoming = { decoder: VideoDecoder; codec: string; waitingForKey: boolean };
+type Incoming = { decoder: VideoDecoder; codec: string; waitingForKey: boolean; hardware: boolean };
 
 /** A track that drew nothing for this long has stopped: their picture shows again. */
 export const STALE_AFTER_MS = 3000;
@@ -546,7 +570,7 @@ export class VideoHub {
     this.staleTimer ??= setInterval(() => this.dropStale(), 1000);
     const key = VideoHub.key(frame.identity, frame.track);
     let inc = this.incoming.get(key);
-    if (!inc || inc.codec !== frame.codec || inc.decoder.state === "closed") {
+    if (!inc || inc.codec !== frame.codec || inc.hardware !== hardwareOn || inc.decoder.state === "closed") {
       if (inc && inc.decoder.state !== "closed") inc.decoder.close();
       const decoder = new VideoDecoder({
         output: (picture) => this.draw(key, picture),
@@ -556,17 +580,17 @@ export class VideoHub {
         },
       });
       try {
-        decoder.configure({ codec: frame.codec, optimizeForLatency: true, hardwareAcceleration: "no-preference" });
+        decoder.configure({ codec: frame.codec, optimizeForLatency: true, hardwareAcceleration: hardwareOn ? "no-preference" : "prefer-software" });
       } catch {
         return;
       }
-      inc = { decoder, codec: frame.codec, waitingForKey: true };
+      inc = { decoder, codec: frame.codec, waitingForKey: true, hardware: hardwareOn };
       this.incoming.set(key, inc);
     }
     this.sizes.set(key, { width: frame.width, height: frame.height, codec: frame.codec });
     if (inc.waitingForKey && !frame.keyframe) return;
     try {
-      if (inc.decoder.state === "unconfigured") inc.decoder.configure({ codec: frame.codec, optimizeForLatency: true });
+      if (inc.decoder.state === "unconfigured") inc.decoder.configure({ codec: frame.codec, optimizeForLatency: true, hardwareAcceleration: inc.hardware ? "no-preference" : "prefer-software" });
       // Far behind: drop to the next keyframe rather than show old frames.
       if (inc.decoder.decodeQueueSize > 4 && !frame.keyframe) {
         inc.waitingForKey = true;

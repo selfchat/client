@@ -2491,7 +2491,6 @@ function CameraRows() {
             options={FRAME_RATES.map((f) => ({ value: f, label: f === 0 ? "Automatic" : `${f} frames a second` }))}
           />
         </Row>
-        <EncodingRow />
         <Row
           title="Preview"
           detail={
@@ -2526,25 +2525,43 @@ function CameraRows() {
 
 const CODEC_NAMES = { av1: "AV1", hevc: "HEVC", vp9: "VP9", h264: "H.264", vp8: "VP8" } as const;
 
-/** Which codecs this device encodes on its graphics card, which video uses first. */
-function EncodingRow() {
+/**
+ * Hardware acceleration: your camera and shared screen (and everyone
+ * else's video) on the graphics card, and which codecs it can do there.
+ */
+function HardwareRows() {
+  const { settings: v, change } = useVideoSettings();
   const [caps, setCaps] = useState<Capabilities | null>(null);
   useEffect(() => {
     if (CAN_DO_VIDEO) void capabilities().then(setCaps);
   }, []);
-  if (!caps) return null;
+  if (!v || !caps) return null;
   const names = (l: string[]) => l.map((c) => CODEC_NAMES[c as keyof typeof CODEC_NAMES]).join(", ");
+  const hasCard = caps.hardware.length > 0;
+  const on = hasCard && v.hardwareAcceleration;
   return (
-    <Row
-      title="Video encoding"
-      detail={
-        caps.hardware.length > 0
-          ? `Your graphics card encodes ${names(caps.hardware)}. Video uses the best one the other side can play, and adjusts to your connection.`
-          : caps.software.length > 0
-            ? `No graphics card encoder was found, so video is encoded in software (${names(caps.software)}). It uses more of your processor.`
-            : "This device can't encode video."
-      }
-    />
+    <>
+      <h4 className={groupLabel}>Video encoding</h4>
+      <div className={card}>
+        <Row
+          title="Hardware acceleration"
+          detail={
+            !hasCard
+              ? caps.software.length > 0
+                ? `No graphics card encoder was found, so video is encoded in software (${names(caps.software)}). It uses more of your processor.`
+                : "This device can't encode video."
+              : on
+                ? `Your camera and shared screen are encoded on your graphics card (${names(caps.hardware)}), which uses less of your processor.`
+                : `Video is encoded in software (${names(caps.software)}), which uses more of your processor. Turn this on to use your graphics card.`
+          }
+        >
+          <Switch label="Hardware acceleration" checked={on} disabled={!hasCard} onCheckedChange={(x) => change({ hardwareAcceleration: x })} />
+        </Row>
+        <Row title="Codec" detail="Video uses the best codec the other side can play, newest first, and adjusts to your connection on its own.">
+          <span className="text-[13px] text-muted">{on ? names(caps.hardware) : names(caps.software)}</span>
+        </Row>
+      </div>
+    </>
   );
 }
 
@@ -2556,6 +2573,7 @@ function VoiceSection() {
       <h4 className={groupLabel}>Microphone and speaker</h4>
       <CallSoundRows />
       <CameraRows />
+      {CAN_DO_VIDEO && <HardwareRows />}
       {v && <ProcessedHint voice={v} change={change} />}
       {v && <TalkRows voice={v} change={change} />}
       {v && <ProcessingRows voice={v} change={change} />}

@@ -37,7 +37,7 @@ let mockMicBeforeDeaf = true;
 const mockSwitches = { microphone: true, deafened: false };
 /** Push to talk held, in the preview. */
 let mockTalking = false;
-let mockVideo: import("./bindings").VideoSettings = { camera: null, cameraName: null, maxHeight: 0, maxFps: 0 };
+let mockVideo: import("./bindings").VideoSettings = { camera: null, cameraName: null, maxHeight: 0, maxFps: 0, hardwareAcceleration: true };
 let mockVoice: import("./bindings").VoiceSettings = {
   inputMode: "voiceActivity",
   automaticSensitivity: true,

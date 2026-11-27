@@ -3722,7 +3722,8 @@ export type UserStatus = "online" | "away" |
 "invisible"
 /**
  * Your camera for video calls, on this device. By default: the system's
- * camera, at the best it and the connection allow.
+ * camera, at the best it and the connection allow, encoded on the graphics
+ * card where it can be.
  */
 export type VideoSettings = { 
 /**
@@ -3743,7 +3744,13 @@ maxHeight: number;
  * The most frames a second to send: 15, 24, 30 or 60, or 0 for
  * automatic.
  */
-maxFps: number }
+maxFps: number; 
+/**
+ * Encode and decode your camera and shared screen on the graphics card
+ * (NVENC, Quick Sync, AMF, VideoToolbox, MediaCodec) when it can.
+ * Off: in software only.
+ */
+hardwareAcceleration: boolean }
 /**
  * How you talk on calls, on this device.
  */
