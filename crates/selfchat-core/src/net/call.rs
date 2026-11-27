@@ -45,7 +45,7 @@ use tokio::sync::Notify;
 
 use super::{device_of, endpoint_id, is_tailscale, net_err, read_frame, Net, CONNECT_TIMEOUT};
 use crate::audio::{
-    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, JitterBuffer, JitterMeter, MicTest, Next, NullAudio, QualityControl,
+    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, JitterBuffer, JitterMeter, LinkSecond, LinkWindow, MicTest, Next, NullAudio, QualityControl,
     Speaker, Tuning, VoiceDecoder, VoiceEncoder, VoiceGate, VoiceProcessor, FRAME_10MS, VOICE_BITRATE,
 };
 use crate::calls::CallTarget;
@@ -221,7 +221,7 @@ impl Default for TrackOut {
 /// Frames of one track allowed on their way to one device at once. More
 /// than this, and the connection can't keep up: frames are skipped until
 /// the next keyframe, so the video gets choppy but never falls behind.
-const VIDEO_IN_FLIGHT: usize = 3;
+const VIDEO_IN_FLIGHT: usize = 6;
 
 fn track_index(t: VideoTrack) -> usize {
     match t {
@@ -272,9 +272,11 @@ struct PeerWatch {
     /// When last looked at, and the bytes sent and received then.
     last: (Instant, u64, u64),
     control: QualityControl,
-    /// (network packets lost, audio sent, audio missing, audio expected) so
-    /// far, to measure the last second's loss against.
-    before: (u32, u32, u32, u32),
+    /// (network packets lost, network packets sent, audio missing, audio
+    /// expected) so far, to measure the last second's against.
+    before: (u64, u64, u32, u32),
+    /// The last few seconds, which the quality is judged on.
+    window: LinkWindow,
     speaker: Level,
 }
 
@@ -301,6 +303,7 @@ impl Peer {
                 last: (Instant::now(), 0, 0),
                 control: QualityControl::default(),
                 before: (0, 0, 0, 0),
+                window: LinkWindow::default(),
                 speaker: Level::default(),
             }),
         }
@@ -2159,7 +2162,6 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
     let id = session.id.as_str();
     let mut tuned = starting_tuning();
     let mut last_stats = Instant::now() - PATH_EVERY;
-    let mut audio_sent_before = 0u32;
     let mut alone_since: Option<Instant> = None;
     // Who the group was last told is in the call, and a change not yet told.
     let mut told: Option<(Vec<String>, Instant)> = None;
@@ -2281,9 +2283,6 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
         // Once a second: Call details, the path, and the voice's tuning.
         if last_stats.elapsed() >= PATH_EVERY && !peers.is_empty() {
             last_stats = Instant::now();
-            let sent_now = lock(&meter).sent.min(u64::from(u32::MAX)) as u32;
-            let sent_delta = sent_now.saturating_sub(audio_sent_before);
-            audio_sent_before = sent_now;
             let mut rows: Vec<ConnectionStats> = Vec::new();
             let mut worst: Option<CallQuality> = None;
             let mut best: Option<Tuning> = None;
@@ -2298,13 +2297,24 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
                 stats.relay_reason = relay_reason(stats.direct, mine, *lock(&p.network));
                 // How well the connection did this second, both ways: our audio
                 // getting through (the network's losses), and theirs reaching us.
+                // The network's loss is all the connection's packets lost
+                // (video's too) against all it sent; measuring it against
+                // the voice's packets alone made one lost video packet look
+                // like a lot.
                 let missing = stats.audio_lost + stats.audio_late;
                 let expected = missing + stats.audio_received;
-                let pct = |part: u32, whole: u32| if whole == 0 { 0.0 } else { part as f32 * 100.0 / whole as f32 };
-                let out_loss = pct(stats.network_lost.saturating_sub(w.before.0), sent_delta);
-                let in_loss = pct(missing.saturating_sub(w.before.2), expected.saturating_sub(w.before.3));
-                w.before = (stats.network_lost, sent_now, missing, expected);
-                let quality = w.control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, out_loss.max(in_loss)));
+                let totals = p.conn.stats();
+                let (net_lost, net_sent) = (totals.lost_packets, totals.udp_tx.datagrams);
+                let second = LinkSecond {
+                    network_lost: u32::try_from(net_lost.saturating_sub(w.before.0)).unwrap_or(u32::MAX),
+                    network_sent: u32::try_from(net_sent.saturating_sub(w.before.1)).unwrap_or(u32::MAX),
+                    voice_missing: missing.saturating_sub(w.before.2),
+                    voice_expected: expected.saturating_sub(w.before.3),
+                };
+                w.window.push(second);
+                w.before = (net_lost, net_sent, missing, expected);
+                let loss = w.window.loss_percent();
+                let quality = w.control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, loss));
                 stats.quality = Some(quality);
                 *lock(&p.quality) = Some(quality);
                 worst = Some(worst.map_or(quality, |q| q.min(quality)));
