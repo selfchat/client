@@ -17,7 +17,7 @@ selfchat-core = { path = "crates/selfchat-core" }
 # selfchat/server tag built on the same protocol for selfchat-mailbox (see
 # CONTRIBUTING.md). To work on both at once, temporarily use:
 # { path = "../proto/crates/selfchat-proto" }
-selfchat-proto = { git = "https://github.com/selfchat/proto", tag = "v0.26.0" }
+selfchat-proto = { git = "https://github.com/selfchat/proto", tag = "v0.27.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -29,12 +29,3 @@ specta = { version = "=2.0.0-rc.22", features = ["derive"] }
 # with one unit, for a binary that is barely larger or slower.
 lto = "thin"
 strip = true
-
-
-
-
-# TEMPORARY while selfchat/proto#5 and #6 are in review: the local protocol
-# checkout, for the app and selfchat-mailbox alike. Replace with the v0.27.0
-# tag (and a selfchat/server tag built on it) before this branch is merged.
-[patch."https://github.com/selfchat/proto"]
-selfchat-proto = { path = "../split-proto/crates/selfchat-proto" }

@@ -3721,7 +3721,8 @@ export type UserStatus = "online" | "away" |
  */
 "invisible"
 /**
- * Your camera for video calls, on this device.
+ * Your camera for video calls, on this device. By default: the system's
+ * camera, at the best it and the connection allow.
  */
 export type VideoSettings = { 
 /**
@@ -3734,11 +3735,13 @@ camera: string | null;
  */
 cameraName: string | null; 
 /**
- * The most lines of picture to send: 360, 720 or 1080.
+ * The most lines of picture to send: 360, 720, 1080, 1440 or 2160,
+ * or 0 for automatic: the best the camera and the connection allow.
  */
 maxHeight: number; 
 /**
- * The most frames a second to send: 15, 24 or 30.
+ * The most frames a second to send: 15, 24, 30 or 60, or 0 for
+ * automatic.
  */
 maxFps: number }
 /**
