@@ -413,38 +413,87 @@ pub fn tuning_for(q: crate::CallQuality) -> Tuning {
     match q {
         Excellent => Tuning { bitrate: 128_000, loss_percent: 2, fullband: true },
         Good => Tuning { bitrate: 64_000, loss_percent: 5, fullband: true },
-        Fair => Tuning { bitrate: 24_000, loss_percent: 10, fullband: false },
-        Poor => Tuning { bitrate: 16_000, loss_percent: 20, fullband: false },
+        // Still a full, clear voice: Opus does well at 40 kbps with
+        // protection for the odd lost packet.
+        Fair => Tuning { bitrate: 40_000, loss_percent: 10, fullband: true },
+        Poor => Tuning { bitrate: 24_000, loss_percent: 20, fullband: false },
     }
 }
 
-/// How well a connection is doing, from one second of it: the round trip,
-/// how unevenly packets arrive, and the worse of the loss either way.
+/// How well a connection is doing, from the last few seconds of it (see
+/// [`LinkWindow`]): the round trip, how unevenly packets arrive, and the
+/// worse of the loss either way. Opus with in-band protection carries a
+/// voice through a couple of percent of loss unharmed, so that much still
+/// counts as excellent.
 pub fn quality_for(rtt_ms: Option<u32>, jitter_ms: f32, loss_percent: f32) -> crate::CallQuality {
     use crate::CallQuality::*;
     let rtt = rtt_ms.unwrap_or(150);
-    if loss_percent >= 8.0 || rtt > 400 || jitter_ms > 60.0 {
+    if loss_percent >= 10.0 || rtt > 400 || jitter_ms > 80.0 {
         Poor
-    } else if loss_percent >= 3.0 || rtt > 250 || jitter_ms > 30.0 {
+    } else if loss_percent >= 5.0 || rtt > 250 || jitter_ms > 40.0 {
         Fair
-    } else if loss_percent >= 1.0 || rtt > 120 || jitter_ms > 15.0 {
+    } else if loss_percent >= 2.0 || rtt > 150 || jitter_ms > 20.0 {
         Good
     } else {
         Excellent
     }
 }
 
-/// Settles on a quality: down at once when the connection gets worse, up
-/// one step at a time after [`Self::UP_AFTER`] good seconds, so the voice
-/// doesn't flap between rates.
+/// One second of a connection's packets: all of them (the network's loss),
+/// and the voice's (what the jitter buffer missed).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LinkSecond {
+    pub network_lost: u32,
+    pub network_sent: u32,
+    pub voice_missing: u32,
+    pub voice_expected: u32,
+}
+
+/// The last few seconds of a connection, so its loss is judged on hundreds
+/// of packets rather than one second's fifty, where a single lost packet
+/// looks like two percent.
+#[derive(Debug, Default)]
+pub struct LinkWindow {
+    seconds: std::collections::VecDeque<LinkSecond>,
+}
+
+impl LinkWindow {
+    pub const SECONDS: usize = 5;
+    /// The fewest packets loss is judged on; with fewer, it counts as none.
+    pub const ENOUGH: u32 = 100;
+
+    pub fn push(&mut self, s: LinkSecond) {
+        if self.seconds.len() == Self::SECONDS {
+            self.seconds.pop_front();
+        }
+        self.seconds.push_back(s);
+    }
+
+    /// The worse of the network's loss and the voice's, over the window, in percent.
+    pub fn loss_percent(&self) -> f32 {
+        let sum = |f: fn(&LinkSecond) -> u32| self.seconds.iter().map(f).fold(0u32, u32::saturating_add);
+        let pct = |part: u32, whole: u32| if whole < Self::ENOUGH { 0.0 } else { part.min(whole) as f32 * 100.0 / whole as f32 };
+        let network = pct(sum(|s| s.network_lost), sum(|s| s.network_sent));
+        let voice = pct(sum(|s| s.voice_missing), sum(|s| s.voice_expected));
+        network.max(voice)
+    }
+}
+
+/// Settles on a quality: down after [`Self::DOWN_AFTER`] worse readings in a
+/// row (to the better of them), up one step at a time after
+/// [`Self::UP_AFTER`] good ones, so the voice and video don't flap between
+/// rates over a moment's hiccup.
 #[derive(Debug, Default)]
 pub struct QualityControl {
     now: Option<crate::CallQuality>,
     better_for: u32,
+    /// Worse readings in a row, and the best of them.
+    worse: Option<(u32, crate::CallQuality)>,
 }
 
 impl QualityControl {
-    pub const UP_AFTER: u32 = 5;
+    pub const UP_AFTER: u32 = 8;
+    pub const DOWN_AFTER: u32 = 2;
 
     /// One second's reading in; the quality to use out.
     pub fn observe(&mut self, seen: crate::CallQuality) -> crate::CallQuality {
@@ -457,9 +506,20 @@ impl QualityControl {
             },
             Some(cur) if seen < cur => {
                 self.better_for = 0;
-                seen
+                let (n, best) = match self.worse {
+                    Some((n, best)) => (n + 1, best.max(seen)),
+                    None => (1, seen),
+                };
+                if n >= Self::DOWN_AFTER {
+                    self.worse = None;
+                    best
+                } else {
+                    self.worse = Some((n, best));
+                    cur
+                }
             }
             Some(cur) if seen > cur => {
+                self.worse = None;
                 self.better_for += 1;
                 if self.better_for >= Self::UP_AFTER {
                     self.better_for = 0;
@@ -474,6 +534,7 @@ impl QualityControl {
             }
             Some(cur) => {
                 self.better_for = 0;
+                self.worse = None;
                 cur
             }
         };
@@ -1049,11 +1110,31 @@ mod tests {
         use crate::CallQuality::*;
         // Two people in one city on fibre: a few ms, no loss.
         assert_eq!(quality_for(Some(8), 1.0, 0.0), Excellent);
+        assert_eq!(quality_for(Some(8), 12.0, 1.5), Excellent, "a little jitter and a lost packet or two are normal");
         assert_eq!(tuning_for(Excellent).bitrate, 128_000);
         assert_eq!(quality_for(Some(180), 5.0, 0.5), Good);
-        assert_eq!(quality_for(Some(90), 40.0, 0.0), Fair);
+        assert_eq!(quality_for(Some(90), 50.0, 0.0), Fair);
         assert_eq!(quality_for(Some(90), 5.0, 12.0), Poor);
+        assert!(tuning_for(Fair).fullband, "a fair connection still gets a full voice");
         assert!(tuning_for(Poor).loss_percent > tuning_for(Excellent).loss_percent);
+    }
+
+    #[test]
+    fn loss_is_judged_on_enough_packets() {
+        let mut w = LinkWindow::default();
+        // One quiet second with a lost packet isn't 50% loss.
+        w.push(LinkSecond { network_lost: 1, network_sent: 2, voice_missing: 0, voice_expected: 0 });
+        assert_eq!(w.loss_percent(), 0.0);
+        // A steady call: 50 voice packets and ~120 network packets a second, one lost now and then.
+        for i in 0..LinkWindow::SECONDS {
+            w.push(LinkSecond { network_lost: u32::from(i == 2), network_sent: 120, voice_missing: u32::from(i == 3), voice_expected: 50 });
+        }
+        assert!(w.loss_percent() < 1.0, "{}", w.loss_percent());
+        // Real trouble shows: 10 of 50 voice packets missing every second.
+        for _ in 0..LinkWindow::SECONDS {
+            w.push(LinkSecond { network_lost: 0, network_sent: 120, voice_missing: 10, voice_expected: 50 });
+        }
+        assert_eq!(w.loss_percent(), 20.0);
     }
 
     #[test]
@@ -1065,11 +1146,14 @@ mod tests {
             assert_eq!(c.observe(Excellent), Good);
         }
         assert_eq!(c.observe(Excellent), Excellent);
-        assert_eq!(c.observe(Poor), Poor, "a bad second drops it at once");
-        for _ in 0..QualityControl::UP_AFTER {
-            c.observe(Excellent);
+        assert_eq!(c.observe(Poor), Excellent, "one bad reading is a hiccup");
+        assert_eq!(c.observe(Excellent), Excellent, "and it passed");
+        assert_eq!(c.observe(Poor), Excellent);
+        assert_eq!(c.observe(Fair), Fair, "two in a row drop it, to the better of them");
+        for _ in 0..QualityControl::UP_AFTER - 1 {
+            assert_eq!(c.observe(Excellent), Fair);
         }
-        assert_eq!(c.observe(Excellent), Fair, "back up one step at a time");
+        assert_eq!(c.observe(Excellent), Good, "back up one step at a time");
     }
 
 }
