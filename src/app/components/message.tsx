@@ -253,8 +253,8 @@ function ChatMessageRow({
     const target = e.target as HTMLElement;
     // From an open menu (it renders elsewhere in the page): not this message's.
     if (!e.currentTarget.contains(target)) return;
-    // Editing, or a field: the system's own text menu (cut, copy, paste).
-    if (editing || target.closest("input, textarea")) return;
+    // Editing, a field, or a video or recording: their own menu (cut, copy, paste; play, speed).
+    if (editing || target.closest("input, textarea, video, audio")) return;
     const first: MenuItem[] = [];
     const selected = window.getSelection()?.toString().trim();
     if (selected && window.getSelection()?.containsNode(e.currentTarget, true))
