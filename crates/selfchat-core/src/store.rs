@@ -430,11 +430,16 @@ const MIGRATION_36: &str = r#"
 ALTER TABLE retired_keys ADD COLUMN other_change_at INTEGER;
 "#;
 
+/// Who deleted a group you were in, so it says so instead of vanishing.
+const MIGRATION_37: &str = r#"
+ALTER TABLE chats ADD COLUMN deleted_by TEXT;
+"#;
+
 /// The communities you're in, on community servers: which server each is
 /// on, its name (to show while the server is offline), a relay it was
 /// reachable through, the community's own secret key if you made it, and
 /// the last event you saw (for catching up).
-const MIGRATION_37: &str = r#"
+const MIGRATION_38: &str = r#"
 CREATE TABLE communities (
     id          TEXT PRIMARY KEY,
     server      TEXT NOT NULL,
@@ -444,11 +449,6 @@ CREATE TABLE communities (
     last_event  INTEGER NOT NULL DEFAULT 0,
     joined_at   INTEGER NOT NULL
 );
-"#;
-
-/// Who deleted a group you were in, so it says so instead of vanishing.
-const MIGRATION_38: &str = r#"
-ALTER TABLE chats ADD COLUMN deleted_by TEXT;
 "#;
 
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
