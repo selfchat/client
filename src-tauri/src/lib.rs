@@ -142,6 +142,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             screen_locked,
             pinned_messages,
             forward_message,
+            message_info,
             link_preview,
             set_embed,
             save_attachment,

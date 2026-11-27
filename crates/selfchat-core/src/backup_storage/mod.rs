@@ -781,7 +781,9 @@ impl Core {
         if looked.is_some_and(|(at, count)| count == total || (!now_too && now - at < WATCH_EVERY_MS)) {
             return Ok(saved.at);
         }
-        let data = self.with(|s| backup::BackupData::collect(&s.store))?;
+        let mut data = self.with(|s| backup::BackupData::collect(&s.store))?;
+        // When it was made changes every time; only what's in it counts.
+        data.made_at = 0;
         let fingerprint = blake3::hash(&Zeroizing::new(serde_json::to_vec(&data)?)).to_hex().to_string();
         let changes = if fingerprint == saved.fingerprint { saved } else { Changes { fingerprint, at: now } };
         let total = self.with(|s| {

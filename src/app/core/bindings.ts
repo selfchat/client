@@ -1017,6 +1017,17 @@ async forwardMessage(messageId: string, toChat: string) : Promise<Result<Message
 }
 },
 /**
+ * Who one of your messages has reached and who has read it.
+ */
+async messageInfo(messageId: string) : Promise<Result<MessageInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("message_info", { messageId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Fetches a preview of a link (from this device only). None if the page
  * has nothing to show.
  */
@@ -1532,9 +1543,10 @@ async restoreFromSignedIn(words: string, signIn: string, backup: string) : Promi
 }
 },
 /**
- * Restores with only the recovery words, from the backup on your mailbox.
+ * Restores with only the recovery words, from the newest backup on your
+ * mailbox servers.
  */
-async restoreFromMailbox(words: string) : Promise<Result<Profile, CommandError>> {
+async restoreFromMailbox(words: string) : Promise<Result<MailboxRestore, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("restore_from_mailbox", { words }) };
 } catch (e) {
@@ -2413,6 +2425,11 @@ ignored: boolean;
  */
 keyChangedAt: number | null; 
 /**
+ * When a second, different change of their recovery words was seen
+ * (ms): someone else may have their old words and be pretending.
+ */
+otherKeyChangeAt: number | null; 
+/**
  * Friends of yours who vouched for them, when they sent you a friend
  * request: who you both know.
  */
@@ -2916,6 +2933,18 @@ outgoing: boolean;
  */
 state: string; at: number }
 /**
+ * What a restore from your mailbox servers brought back.
+ */
+export type MailboxRestore = { 
+/**
+ * When the backup was made (ms), if it says.
+ */
+madeAt: number | null; 
+/**
+ * Another of your mailbox servers had an older backup; the newest was used.
+ */
+olderElsewhere: boolean }
+/**
  * Setting up a server with a command to paste: what to put in it.
  */
 export type MailboxSetup = { 
@@ -2990,6 +3019,35 @@ call: CallRecord | null;
  * sent it.
  */
 media: MediaRule }
+/**
+ * Who one of your messages has reached and who has read it.
+ */
+export type MessageInfo = { messageId: string; 
+/**
+ * The message's own ticks.
+ */
+status: MessageStatus; 
+/**
+ * Each person it was sent to. Empty for messages sent before this was
+ * kept, which only have `status`.
+ */
+people: MessageReceipt[] }
+/**
+ * Where one of your messages is for one person. Times in milliseconds.
+ */
+export type MessageReceipt = { identity: string; 
+/**
+ * When it reached their mailbox server, if it went there first.
+ */
+storedAt: number | null; 
+/**
+ * When one of their devices had it.
+ */
+deliveredAt: number | null; 
+/**
+ * When they read it.
+ */
+readAt: number | null }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's mailbox server.

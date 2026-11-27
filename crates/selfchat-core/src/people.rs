@@ -193,6 +193,7 @@ impl Core {
         c.banner = s.store.banner(&c.identity_id)?;
         c.name_color = s.store.name_color(&c.identity_id)?;
         c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
+        c.other_key_change_at = s.store.other_key_change_at(&c.identity_id)?;
         c.friends_in_common = s.store.in_common(&c.identity_id)?;
         if !c.friend && !s.store.settings()?.privacy.pictures_from_anyone {
             c.avatar = None;

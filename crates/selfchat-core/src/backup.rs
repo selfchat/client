@@ -56,6 +56,11 @@ pub(crate) struct BackupData {
     /// Backup storage you removed, and when, so it stays removed.
     #[serde(default)]
     pub removed_backup_storage: Vec<(String, i64)>,
+    /// When it was made (ms), sealed in with the rest, so a mailbox server
+    /// can't pass an older backup off as the latest. 0 for backups made
+    /// before this was kept.
+    #[serde(default)]
+    pub made_at: i64,
 }
 
 /// One of your mailboxes, in a backup or a new device's link.
@@ -101,6 +106,7 @@ impl BackupData {
             retired_keys: store.retired_keys()?,
             backup_storage: crate::backup_storage::raw_records(store)?,
             removed_backup_storage: crate::backup_storage::removed_records(store)?,
+            made_at: crate::now_ms(),
         })
     }
 
@@ -172,6 +178,12 @@ pub(crate) fn seal(words: &RecoveryWords, data: &BackupData) -> Result<Vec<u8>> 
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&sealed);
     Ok(out)
+}
+
+/// When a sealed backup was made (0 if it doesn't say), or None if these
+/// words don't open it.
+pub(crate) fn made_at(raw: &[u8], words: &RecoveryWords) -> Option<i64> {
+    open(raw, words).ok().map(|d| d.made_at)
 }
 
 /// Opens backup bytes with the recovery words.

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
 
-const SCHEMA_VERSION: i64 = 34;
+const SCHEMA_VERSION: i64 = 36;
 
 /// Where a device was last reached: (device, relay, direct addresses).
 pub type KnownAddr = (String, Option<String>, Vec<String>);
@@ -394,8 +394,32 @@ ALTER TABLE gif_favorites ADD COLUMN blob TEXT;
 ALTER TABLE gif_favorites ADD COLUMN blob_size INTEGER;
 "#;
 
+/// Who each of your messages has reached and who has read it, person by
+/// person: one row per person it was sent to, from when it was sent.
+/// `stored_at` is when it reached their mailbox server, `delivered_at` one
+/// of their devices, `read_at` their read receipt. Messages sent before
+/// this step have no rows.
+const MIGRATION_35: &str = r#"
+CREATE TABLE message_receipts (
+    message_id    TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    chat_id       TEXT NOT NULL,
+    identity      TEXT NOT NULL,
+    stored_at     INTEGER,
+    delivered_at  INTEGER,
+    read_at       INTEGER,
+    PRIMARY KEY (message_id, identity)
+);
+CREATE INDEX message_receipts_unread ON message_receipts (chat_id, identity) WHERE read_at IS NULL;
+"#;
+
+/// When a second, different change of recovery words was seen for a key
+/// that had already moved: someone with the old words may be pretending.
+const MIGRATION_36: &str = r#"
+ALTER TABLE retired_keys ADD COLUMN other_change_at INTEGER;
+"#;
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36];
 
 /// Whether a step failed because what it adds is already there.
 fn already_applied(e: &rusqlite::Error) -> bool {
@@ -567,6 +591,15 @@ pub struct PersonState {
     pub blocked_at: Option<i64>,
     pub declined_at: Option<i64>,
     pub ignored_at: Option<i64>,
+}
+
+/// Where one of your messages is for one person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptRow {
+    pub identity: String,
+    pub stored_at: Option<i64>,
+    pub delivered_at: Option<i64>,
+    pub read_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1346,6 +1379,25 @@ impl Store {
             params![identity, moved_to, at],
         )?;
         Ok(())
+    }
+
+    /// A different change for a key that has already moved was seen. True
+    /// the first time.
+    pub fn note_other_key_change(&self, identity: &str, at: i64) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE retired_keys SET other_change_at = ?2 WHERE identity = ?1 AND other_change_at IS NULL",
+            params![identity, at],
+        )? > 0)
+    }
+
+    /// When a second, different change of recovery words was seen for an
+    /// old key that moved to `identity`, if one was.
+    pub fn other_key_change_at(&self, identity: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT MAX(other_change_at) FROM retired_keys WHERE moved_to = ?1", [identity], |r| r.get(0))
+            .optional()?
+            .flatten())
     }
 
     /// Where a retired key moved to, if it's retired.
@@ -2443,13 +2495,62 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// Marks your messages up to `up_to` as read. Returns how many changed.
-    pub fn mark_mine_read(&self, chat_id: &str, me: &str, up_to: i64) -> Result<usize> {
-        Ok(self.conn.execute(
+    /// `reader` has read your messages up to `up_to`: records it for each
+    /// of them, and marks read the ones everyone has now read (or, for
+    /// messages from before receipts were kept per person, any of them).
+    /// Returns how many receipts or messages changed.
+    pub fn mark_mine_read(&self, chat_id: &str, me: &str, reader: &str, up_to: i64, at: i64) -> Result<usize> {
+        let receipts = self.conn.execute(
+            "UPDATE message_receipts SET read_at = ?4, delivered_at = COALESCE(delivered_at, ?4)
+             WHERE chat_id = ?1 AND identity = ?2 AND read_at IS NULL
+               AND EXISTS (SELECT 1 FROM messages m
+                           WHERE m.id = message_receipts.message_id AND m.author_id = ?5 AND m.sent_at <= ?3)",
+            params![chat_id, reader, up_to, at, me],
+        )?;
+        let messages = self.conn.execute(
             "UPDATE messages SET status = 'read'
-             WHERE chat_id = ?1 AND author_id = ?2 AND sent_at <= ?3 AND status IN ('waiting', 'stored', 'delivered')",
+             WHERE chat_id = ?1 AND author_id = ?2 AND sent_at <= ?3 AND status IN ('waiting', 'stored', 'delivered')
+               AND NOT EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.read_at IS NULL)",
             params![chat_id, me, up_to],
-        )?)
+        )?;
+        Ok(receipts + messages)
+    }
+
+    /// Starts keeping who one of your messages reached: one row for each
+    /// person it's going to.
+    pub fn add_receipts(&self, message_id: &str, chat_id: &str, people: &[String]) -> Result<()> {
+        let mut stmt = self.conn.prepare(
+            "INSERT OR IGNORE INTO message_receipts (message_id, chat_id, identity) VALUES (?1, ?2, ?3)",
+        )?;
+        for p in people {
+            stmt.execute(params![message_id, chat_id, p])?;
+        }
+        Ok(())
+    }
+
+    /// One of `identity`'s devices has the message (`stored`: it's on their
+    /// mailbox server). Only the first time counts. True if it changed.
+    pub fn mark_receipt(&self, message_id: &str, identity: &str, stored: bool, at: i64) -> Result<bool> {
+        let sql = if stored {
+            "UPDATE message_receipts SET stored_at = ?3
+             WHERE message_id = ?1 AND identity = ?2 AND stored_at IS NULL AND delivered_at IS NULL"
+        } else {
+            "UPDATE message_receipts SET delivered_at = ?3
+             WHERE message_id = ?1 AND identity = ?2 AND delivered_at IS NULL"
+        };
+        Ok(self.conn.execute(sql, params![message_id, identity, at])? > 0)
+    }
+
+    /// Who one of your messages has reached and read, person by person.
+    /// Empty for messages from before this was kept.
+    pub fn receipts(&self, message_id: &str) -> Result<Vec<ReceiptRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT identity, stored_at, delivered_at, read_at FROM message_receipts WHERE message_id = ?1",
+        )?;
+        let rows = stmt.query_map([message_id], |r| {
+            Ok(ReceiptRow { identity: r.get(0)?, stored_at: r.get(1)?, delivered_at: r.get(2)?, read_at: r.get(3)? })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     pub fn message_chat(&self, id: &str) -> Result<Option<String>> {
@@ -2959,6 +3060,43 @@ mod tests {
         assert_eq!(known, vec![("home-server".to_owned(), Some("https://relay.example/".to_owned()), vec!["10.0.0.5:4433".to_owned()])]);
         // Old addresses aren't handed out.
         assert!(s.device_addrs(4_000 + hour).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_message_is_read_once_everyone_has_read_it() {
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        s.ensure_chat("g", ChatKind::Group, &["me", "bob", "carol"], 0).unwrap();
+        let mine = |id: &str, at: i64| MessageRow {
+            id: id.into(),
+            chat_id: "g".into(),
+            author_id: "me".into(),
+            body: "hi".into(),
+            sent_at: at,
+            status: "delivered".into(),
+            ..Default::default()
+        };
+        // From before receipts were kept: anyone's read receipt marks it read.
+        s.put_message(&mine("old", 1)).unwrap();
+        s.put_message(&mine("new", 2)).unwrap();
+        s.add_receipts("new", "g", &["bob".into(), "carol".into()]).unwrap();
+        assert!(s.mark_receipt("new", "bob", true, 5).unwrap());
+        assert!(s.mark_receipt("new", "bob", false, 6).unwrap(), "on their device after their mailbox server");
+        assert!(!s.mark_receipt("new", "bob", false, 7).unwrap(), "only the first device counts");
+        assert!(!s.mark_receipt("new", "bob", true, 8).unwrap());
+
+        s.mark_mine_read("g", "me", "bob", 2, 10).unwrap();
+        assert_eq!(s.message_status("old").unwrap().as_deref(), Some("read"));
+        assert_eq!(s.message_status("new").unwrap().as_deref(), Some("delivered"), "Carol hasn't read it");
+        let bob = s.receipts("new").unwrap().into_iter().find(|r| r.identity == "bob").unwrap();
+        assert_eq!((bob.stored_at, bob.delivered_at, bob.read_at), (Some(5), Some(6), Some(10)));
+
+        s.mark_mine_read("g", "me", "carol", 2, 11).unwrap();
+        assert_eq!(s.message_status("new").unwrap().as_deref(), Some("read"));
+        let carol = s.receipts("new").unwrap().into_iter().find(|r| r.identity == "carol").unwrap();
+        assert_eq!((carol.delivered_at, carol.read_at), (Some(11), Some(11)), "reading it means it arrived");
+        // A later receipt doesn't move the time.
+        s.mark_mine_read("g", "me", "carol", 3, 20).unwrap();
+        assert_eq!(s.receipts("new").unwrap().into_iter().find(|r| r.identity == "carol").unwrap().read_at, Some(11));
     }
 
     #[test]
