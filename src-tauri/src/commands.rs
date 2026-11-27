@@ -2080,6 +2080,13 @@ pub async fn create_community_channel(
     Ok(running_net(&app).await?.create_community_channel(&community_id, &name, voice, category_id).await?)
 }
 
+/// Joins a voice channel in a community, as this device's call.
+#[tauri::command]
+#[specta::specta]
+pub async fn join_voice_channel(app: AppHandle, community_id: String, channel_id: String, name: String) -> R<selfchat_core::CallInfo> {
+    Ok(running_net(&app).await?.join_voice_channel(&community_id, &channel_id, &name).await?)
+}
+
 /// Adds a category after the others, returning its id.
 #[tauri::command]
 #[specta::specta]

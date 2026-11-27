@@ -233,6 +233,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             community_typing,
             create_community_channel,
             create_community_category,
+            join_voice_channel,
             set_community_layout,
             create_community_invite,
         ])

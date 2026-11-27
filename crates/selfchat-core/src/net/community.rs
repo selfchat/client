@@ -44,7 +44,7 @@ fn decode<T: for<'de> serde::Deserialize<'de>>(body: &[u8]) -> Result<T> {
 
 impl Net {
     /// A signed-in connection to a community server, reusing an open one.
-    async fn community_conn(&self, server: &str) -> Result<Connection> {
+    pub(super) async fn community_conn(&self, server: &str) -> Result<Connection> {
         let id = endpoint_id(server)?;
         let slot = self.community_conns.lock().expect("community conns lock").entry(id).or_default().clone();
         // Held while connecting, so two requests don't sign in twice.
@@ -124,7 +124,7 @@ impl Net {
         }
     }
 
-    fn stored(&self, community: &str) -> Result<StoredCommunity> {
+    pub(super) fn stored(&self, community: &str) -> Result<StoredCommunity> {
         self.core
             .known_communities()?
             .into_iter()
@@ -459,6 +459,14 @@ impl Net {
             }
             EventKind::CommunityUpdated { summary } => {
                 let _ = self.core.community_renamed(community, &summary.name);
+                self.core.community_changed(community, None);
+            }
+            EventKind::VoiceJoined { member } | EventKind::VoiceUpdated { member } => {
+                self.voice_changed(community, Some(member), None);
+                self.core.community_changed(community, None);
+            }
+            EventKind::VoiceLeft { channel, identity } => {
+                self.voice_changed(community, None, Some((channel, identity)));
                 self.core.community_changed(community, None);
             }
             EventKind::Unknown => {}

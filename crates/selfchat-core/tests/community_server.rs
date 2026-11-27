@@ -8,12 +8,75 @@
 //!
 //! Each run uses up one owner link (`selfchat-community owner-link` makes another).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use selfchat_core::net::{Net, NetConfig};
 use selfchat_core::secrets::MemorySecrets;
-use selfchat_core::{Core, CoreEvent};
+use selfchat_core::audio::{rms, AudioDevice, AudioPorts, Speaker, FRAME_10MS};
+use selfchat_core::{CallState, Core, CoreEvent};
+
+/// A microphone that hums a tone that comes and goes, like speech, and
+/// speakers that record what they play. Both run in real time.
+#[derive(Clone, Default)]
+struct FakeAudio {
+    heard: Arc<Mutex<Vec<f32>>>,
+}
+
+struct Stop(Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl AudioDevice for FakeAudio {
+    fn open(&self) -> Result<AudioPorts, String> {
+        let (tx, mic) = tokio::sync::mpsc::channel(64);
+        let speaker = Arc::new(Speaker::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (heard, out, done) = (self.heard.clone(), speaker.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut n = 0usize;
+            let start = std::time::Instant::now();
+            for tick in 1u32.. {
+                if done.load(Ordering::Relaxed) {
+                    return;
+                }
+                let frame: Vec<f32> = (0..FRAME_10MS)
+                    .map(|_| {
+                        n += 1;
+                        let t = n as f32 / 48_000.0;
+                        // 150 ms on, 100 ms off, gliding between 300 and 500 Hz.
+                        let on = (n / 7200) % 5 < 3;
+                        let f = 400.0 + 100.0 * (t * 3.0).sin();
+                        if on { 0.3 * (2.0 * std::f32::consts::PI * f * t).sin() } else { 0.0 }
+                    })
+                    .collect();
+                let _ = tx.try_send(frame);
+                let mut played = vec![0.0; FRAME_10MS];
+                out.pull(&mut played);
+                heard.lock().unwrap().extend(played);
+                let next = start + Duration::from_millis(10 * tick as u64);
+                std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
+            }
+        });
+        Ok(AudioPorts { mic, speaker, guard: Box::new(Stop(stop)) })
+    }
+}
+
+impl FakeAudio {
+    /// Loudness of the last `ms` the speakers played.
+    fn loudness(&self, ms: usize) -> f32 {
+        let heard = self.heard.lock().unwrap();
+        let n = (48 * ms).min(heard.len());
+        rms(&heard[heard.len() - n..])
+    }
+}
+
+
 
 fn device(name: &str) -> (Arc<Core>, tempfile::TempDir, Arc<Mutex<Vec<CoreEvent>>>) {
     let dir = tempfile::tempdir().unwrap();
@@ -100,6 +163,51 @@ async fn create_invite_join_and_talk() {
     let category = seen.categories.iter().find(|k| k.id == shelf).expect("Bob sees the category");
     assert_eq!((category.name.as_str(), category.channels.as_slice()), ("Shelf", [books.clone()].as_slice()));
     assert!(nb.create_community_category(&made.id, "Mine").await.is_err(), "members can't add categories");
+
+    // Voice: Alice and Bob join a voice channel, and Bob hears Alice.
+    let (alice_audio, bob_audio) = (FakeAudio::default(), FakeAudio::default());
+    na.set_audio_device(Arc::new(alice_audio.clone()));
+    nb.set_audio_device(Arc::new(bob_audio.clone()));
+    assert!(na.join_voice_channel(&made.id, &general, "general").await.is_err(), "a text channel");
+    let lounge = na.create_community_channel(&made.id, "Lounge", true, None).await.unwrap();
+    let call = na.join_voice_channel(&made.id, &lounge, "Lounge").await.unwrap();
+    assert_eq!((call.chat_id.as_str(), call.state, call.group), (lounge.as_str(), CallState::Active, true));
+    let call = nb.join_voice_channel(&made.id, &lounge, "Lounge").await.unwrap();
+    let alice_id = alice.state().unwrap().profile.unwrap().identity_id;
+    let bob_id = bob.state().unwrap().profile.unwrap().identity_id;
+    assert_eq!(call.people.iter().map(|p| p.identity.as_str()).collect::<Vec<_>>(), [alice_id.as_str()]);
+    let until = |what: &'static str, f: Box<dyn Fn() -> bool + Send>| async move {
+        let started = Instant::now();
+        while !f() {
+            assert!(started.elapsed() < Duration::from_secs(20), "not within 20 s: {what}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let (na2, bob2) = (na.clone(), bob_id.clone());
+    until("Alice sees Bob in the channel", Box::new(move || na2.current_call().is_some_and(|c| c.people.iter().any(|p| p.identity == bob2)))).await;
+    let heard = bob_audio.clone();
+    until("Bob hears Alice", Box::new(move || heard.loudness(500) > 0.02)).await;
+    let (nb2, alice2) = (nb.clone(), alice_id.clone());
+    until("Bob sees Alice talking", Box::new(move || nb2.call_levels().is_some_and(|l| l.talking.contains(&alice2)))).await;
+    assert!(nb.community(&made.id).await.unwrap().voice.iter().any(|v| v.channel == lounge && v.identity == alice_id));
+
+    // Bob mutes: Alice sees it, and hears nothing from him.
+    nb.set_microphone(false);
+    let (na3, bob3) = (na.clone(), bob_id.clone());
+    until("Alice sees Bob muted", Box::new(move || na3.current_call().is_some_and(|c| c.people.iter().any(|p| p.identity == bob3 && p.muted)))).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(alice_audio.loudness(400) < 0.001, "nothing from a muted Bob");
+    nb.set_microphone(true);
+
+    // Bob leaves the voice channel; Alice sees him go.
+    nb.hang_up();
+    let nb4 = nb.clone();
+    until("Bob's call ends", Box::new(move || nb4.current_call().is_none())).await;
+    let na4 = na.clone();
+    until("Alice sees Bob leave", Box::new(move || na4.current_call().is_some_and(|c| c.people.is_empty()))).await;
+    na.hang_up();
+    let na5 = na.clone();
+    until("Alice's call ends", Box::new(move || na5.current_call().is_none())).await;
 
     // Bob leaves; the owner can't.
     nb.leave_community(&made.id).await.unwrap();

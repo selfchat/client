@@ -1981,6 +1981,17 @@ async createCommunityCategory(communityId: string, name: string) : Promise<Resul
 }
 },
 /**
+ * Joins a voice channel in a community, as this device's call.
+ */
+async joinVoiceChannel(communityId: string, channelId: string, name: string) : Promise<Result<CallInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("join_voice_channel", { communityId, channelId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Puts a community's channels and categories in this order: every
  * channel and category exactly once.
  */
@@ -2591,9 +2602,25 @@ role: string; members: CommunityMemberView[]; channels: CommunityChannelView[];
  */
 loose: string[]; categories: CommunityCategoryView[]; 
 /**
+ * Who's in its voice channels right now.
+ */
+voice: CommunityVoiceView[]; 
+/**
  * Its server couldn't be reached: only the name is known.
  */
 offline: boolean }
+/**
+ * Someone in a voice channel.
+ */
+export type CommunityVoiceView = { channel: string; identity: string; 
+/**
+ * Their microphone is off.
+ */
+muted: boolean; 
+/**
+ * Their sound is off.
+ */
+deafened: boolean }
 /**
  * The numbers behind one connection of a call, for Call details.
  */

@@ -35,8 +35,23 @@ pub struct CommunityView {
     /// Channels above every category, in order.
     pub loose: Vec<String>,
     pub categories: Vec<CommunityCategoryView>,
+    /// Who's in its voice channels right now.
+    pub voice: Vec<CommunityVoiceView>,
     /// Its server couldn't be reached: only the name is known.
     pub offline: bool,
+}
+
+/// Someone in a voice channel.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityVoiceView {
+    pub channel: String,
+    pub identity: String,
+    /// Their microphone is off.
+    pub muted: bool,
+    /// Their sound is off.
+    pub deafened: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -149,6 +164,11 @@ pub(crate) fn view(state: proto::CommunityState, server: &str) -> CommunityView 
                 CommunityCategoryView { id: lc.id, name, channels: lc.channels }
             })
             .collect(),
+        voice: state
+            .voice
+            .into_iter()
+            .map(|m| CommunityVoiceView { channel: m.channel, identity: m.identity, muted: m.muted, deafened: m.sound_off })
+            .collect(),
         offline: false,
     }
 }
@@ -165,6 +185,7 @@ pub(crate) fn offline_view(c: &StoredCommunity) -> CommunityView {
         channels: vec![],
         loose: vec![],
         categories: vec![],
+        voice: vec![],
         offline: true,
     }
 }
