@@ -14,7 +14,7 @@ use selfchat_proto::dm::{self, AppMessage, Attachment};
 
 use crate::store::MessageRow;
 use crate::{
-    now_ms, AttachmentInfo, Core, CoreEvent, EmbedInfo, Error, Message, MessageStatus, PinnedMessage,
+    now_ms, AttachmentInfo, Core, CoreEvent, EmbedInfo, Error, Message, MessageInfo, MessageReceipt, MessageStatus, PinnedMessage,
     ReactionInfo, ReplyPreview, Result, SendOptions, Session, MAX_MESSAGE_CHARS,
 };
 
@@ -205,6 +205,8 @@ impl Core {
                 ..Default::default()
             };
             s.store.put_message(&row)?;
+            let others: Vec<String> = members.into_iter().filter(|m| *m != me).collect();
+            s.store.add_receipts(&row.id, chat_id, &others)?;
             s.store.mark_read(chat_id, row.sent_at)?;
             self.flush_unqueued(s, chat_id)?;
             self.enrich(s, vec![row]).map(|mut v| v.remove(0))
@@ -234,6 +236,24 @@ impl Core {
             return Err(Error::Protocol("That message's files haven't finished downloading yet.".into()));
         }
         self.send_row(to_chat, &row.body, None, Vec::new(), row.attachments, true)
+    }
+
+    /// Who one of your messages has reached and who has read it, person by
+    /// person.
+    pub fn message_info(&self, message_id: &str) -> Result<MessageInfo> {
+        self.with(|s| {
+            let row = s.store.message(message_id)?.ok_or(Error::UnknownChat)?;
+            if row.author_id != s.me() {
+                return Err(Error::Protocol("You can only see this for your own messages.".into()));
+            }
+            let people = s
+                .store
+                .receipts(message_id)?
+                .into_iter()
+                .map(|r| MessageReceipt { identity: r.identity, stored_at: r.stored_at, delivered_at: r.delivered_at, read_at: r.read_at })
+                .collect();
+            Ok(MessageInfo { message_id: row.id, status: MessageStatus::parse(&row.status), people })
+        })
     }
 
     /// Changes the text of one of your messages, everywhere.

@@ -42,6 +42,7 @@ export const tauriApi: CoreApi = {
     await un(commands.react(id, emoji, on));
   },
   forwardMessage: (id, to) => un(commands.forwardMessage(id, to)),
+  messageInfo: (id) => un(commands.messageInfo(id)),
   linkPreview: (url) => un(commands.linkPreview(url)),
   downloadLinkVideo: (url) => un(commands.downloadLinkVideo(url)),
   setEmbed: async (id, embed) => {
@@ -233,6 +234,7 @@ export const tauriApi: CoreApi = {
   createGroupChat: (title, members) => un(commands.createGroupChat(title, members)),
   addToGroup: (chatId, identity) => un(commands.addToGroup(chatId, identity)),
   removeFromGroup: (chatId, identity) => un(commands.removeFromGroup(chatId, identity)),
+  transferGroup: (chatId, identity) => un(commands.transferGroup(chatId, identity)),
   deleteGroup: async (chatId) => {
     await un(commands.deleteGroup(chatId));
   },

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
-import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, Info, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, popDown, reactionPop, spring } from "@selfchat/ui";
@@ -122,9 +122,9 @@ export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMes
   a.me === b.me &&
   a.people === b.people &&
   a.continued === b.continued &&
-  a.showStatus === b.showStatus &&
   a.editing === b.editing &&
   !!a.onPin === !!b.onPin &&
+  !!a.onInfo === !!b.onInfo &&
   a.fresh === b.fresh &&
   a.moderator === b.moderator &&
   a.quiet === b.quiet &&
@@ -137,11 +137,11 @@ function ChatMessageRow({
   me,
   people,
   continued,
-  showStatus,
   editing,
   onEdit,
   onReply,
   onForward,
+  onInfo,
   onJump,
   onPin,
   fresh,
@@ -154,11 +154,12 @@ function ChatMessageRow({
   me: string;
   people: Map<string, Person>;
   continued: boolean;
-  showStatus: boolean;
   editing: boolean;
   onEdit: (on: boolean) => void;
   onReply: () => void;
   onForward: () => void;
+  /** Opens Message info; only for your own messages, where it's shown. */
+  onInfo?: () => void;
   onJump: (id: string) => void;
   /** Pins or unpins; missing when you may not pin here. */
   onPin?: (on: boolean) => void;
@@ -174,6 +175,7 @@ function ChatMessageRow({
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState(false);
   const [picker, setPicker] = useState(false);
+  const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const local = m.id.startsWith("local-");
   const failed = m.mine && m.status === "failed";
   const resend = useResend(m.chatId);
@@ -212,19 +214,31 @@ function ChatMessageRow({
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
-  // Your message's ticks, next to the time: the last of a run always, the
-  // others on hover.
+  // Your message's ticks, on every one of your messages, always: next to
+  // the time on a message that shows it, and right after the text on the
+  // ones under it (or under their files when there's no text).
+  const headed = !continued || !!m.replyTo;
   const ticks =
-    m.mine && m.status !== "failed" && (showStatus || hover) ? (
+    m.mine && m.status !== "failed" && !m.deleted ? (
       <span
         data-tooltip={m.status === "waiting" ? waitingText(people, me) : STATUS_TEXT[m.status]}
-        className={cn("flex text-faint", !showStatus && "opacity-60")}
+        className="inline-flex text-faint"
       >
         <StatusIcon status={m.status} />
       </span>
     ) : null;
+  const textShown = !m.deleted && !editing && !!m.body && !(m.embed && !quiet && linkOnly(m.body, m.embed.url));
 
   const tinted = m.mine && isHex(mineColor);
+  // Right-click, or press and hold on a touch screen, opens the menu. Not
+  // on links, files or selected text, which keep the system's own menu.
+  const menuHere = !local && !editing && !m.deleted;
+  const ownMenu = (target: EventTarget | null) =>
+    menuHere && !(target as Element | null)?.closest?.("a, video, audio, input, textarea") && !window.getSelection()?.toString();
+  const stopHold = () => {
+    if (hold.current) clearTimeout(hold.current);
+    hold.current = undefined;
+  };
 
   return (
     <motion.div
@@ -232,6 +246,19 @@ function ChatMessageRow({
       id={`msg-${m.id}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
+      onContextMenu={(e) => {
+        if (!ownMenu(e.target)) return;
+        e.preventDefault();
+        setMenu(true);
+      }}
+      onPointerDown={(e) => {
+        if (e.pointerType !== "touch" || !ownMenu(e.target)) return;
+        stopHold();
+        hold.current = setTimeout(() => setMenu(true), 500);
+      }}
+      onPointerUp={stopHold}
+      onPointerCancel={stopHold}
+      onPointerMove={stopHold}
       style={tinted ? tintVars(mineColor) : undefined}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
@@ -274,11 +301,7 @@ function ChatMessageRow({
           <span {...profile} aria-label={`${author.name}'s profile`} className="block rounded-[12px] transition-[filter] hover:brightness-110">
             <Avatar name={author.name} color={author.color} src={author.avatar} />
           </span>
-        ) : (
-          // A message under another of yours: its ticks sit where the
-          // picture would be, level with its first line.
-          ticks && <span className="flex h-[22px] items-center justify-end pr-0.5">{ticks}</span>
-        )}
+        ) : null}
       </div>
       <div className={cn("min-w-0 flex-1", m.replyTo && "pt-4")}>
         {(!continued || m.replyTo) && (
@@ -293,7 +316,7 @@ function ChatMessageRow({
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
               {clockTime(m.sentAt)}
             </span>
-            {ticks && <span className="self-center">{ticks}</span>}
+            {ticks && <span className="flex self-center">{ticks}</span>}
             {m.pinned && (
               <span className="flex items-center gap-0.5 self-center text-[11px] text-faint" data-tooltip="Pinned in this chat">
                 <Pin className="size-3" /> Pinned
@@ -330,11 +353,13 @@ function ChatMessageRow({
                   (edited)
                 </span>
               )}
+              {!headed && ticks && <span className="ml-1.5 inline-flex align-[-2px]">{ticks}</span>}
             </p>
           )
         )}
         {m.attachments.length > 0 && (quiet ? <HeldFiles m={m} /> : <Attachments m={m} />)}
         {m.embed && !quiet && <EmbedCard embed={m.embed} />}
+        {!headed && !textShown && ticks && <div className="flex pt-0.5">{ticks}</div>}
         <AnimatePresence initial={false}>
           {m.reactions.length > 0 && (
             // The row opens when the first reaction lands.
@@ -439,6 +464,7 @@ function ChatMessageRow({
                   m.mine && m.body !== undefined && { label: "Edit", icon: <Pencil />, run: () => onEdit(true) },
                   { label: "Reply", icon: <CornerUpLeft />, run: onReply },
                   { label: "Forward", icon: <Forward />, run: onForward },
+                  onInfo && !local && { label: "Message info", icon: <Info />, run: onInfo },
                   onPin &&
                     (m.pinned
                       ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }

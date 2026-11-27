@@ -2,9 +2,10 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Cloud, FileArchive, HardDrive, Server, Smartphone, Users } from "lucide-react";
+import { ArrowLeft, Cloud, FileArchive, HardDrive, Server, Smartphone, TriangleAlert, Users } from "lucide-react";
 import { Button, Field, Input, Textarea, cn, collapse } from "@selfchat/ui";
-import { api, errorMessage, randomAvatarColor } from "../core/api";
+import { api, errorMessage, randomAvatarColor, type MailboxRestore } from "../core/api";
+import { dateTime } from "../lib/format";
 import { qk, stateQuery } from "../core/queries";
 import { WindowFrame } from "../components/window-frame";
 import { AskFriendsDialog } from "../components/friend-recovery";
@@ -30,6 +31,8 @@ function Restore() {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [picked, setPicked] = useState<PickedBackup | null>(null);
+  // A backup from your mailbox servers says when it was made: shown before going on.
+  const [back, setBack] = useState<(MailboxRestore & { madeAt: number }) | null>(null);
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -42,8 +45,13 @@ function Restore() {
     setBusy(true);
     setError(null);
     try {
-      if (source === "mailbox") await api.restoreFromMailbox(words);
-      else if (source === "storage" && picked) {
+      if (source === "mailbox") {
+        const r = await api.restoreFromMailbox(words);
+        if (r.madeAt !== null) {
+          setBack({ ...r, madeAt: r.madeAt });
+          return;
+        }
+      } else if (source === "storage" && picked) {
         if (picked.from === "s3") await api.restoreFromStorage(words, picked.location, picked.keys, picked.backup);
         else await api.restoreFromSignedIn(words, picked.signIn, picked.backup);
       } else await api.restoreAccount(words, name, randomAvatarColor(), source === "file" ? file : null);
@@ -55,6 +63,40 @@ function Restore() {
       setBusy(false);
     }
   };
+
+  const goOn = async () => {
+    await qc.invalidateQueries({ queryKey: qk.state });
+    await navigate({ to: "/direct" });
+  };
+
+  if (back) {
+    return (
+      <WindowFrame>
+        <div className="flex flex-1 justify-center overflow-y-auto p-8">
+          <div className="my-auto flex w-full max-w-xl flex-col gap-6">
+            <div>
+              <h1 className="font-display text-3xl font-semibold tracking-tight">Your chats are back</h1>
+              <p className="mt-2 text-muted">
+                From the backup made {dateTime(back.madeAt)}. Anything after that isn't in it.
+              </p>
+            </div>
+            {back.olderElsewhere && (
+              <div className="flex gap-3 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-[13px]">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
+                <p className="text-fg">
+                  One of your mailbox servers had an older backup than another, so the newest one was used. If that's
+                  unexpected, check that server is working.
+                </p>
+              </div>
+            )}
+            <Button variant="primary" size="lg" autoFocus onClick={() => void goOn()}>
+              Continue
+            </Button>
+          </div>
+        </div>
+      </WindowFrame>
+    );
+  }
 
   return (
     <WindowFrame>

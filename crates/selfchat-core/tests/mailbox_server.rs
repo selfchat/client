@@ -169,8 +169,10 @@ async fn backup_on_the_mailbox_restores_a_new_device() {
     let dir = tempfile::tempdir().unwrap();
     let fresh = Core::open(dir.path(), Box::<MemorySecrets>::default()).unwrap();
     let parsed = selfchat_proto::identity::RecoveryWords::parse(&words).unwrap();
-    let bytes = selfchat_core::net::fetch_backup(&parsed, NetConfig::local(lookup.clone()), vec![node_id.clone()]).await.unwrap();
-    let profile = fresh.restore_from_backup_bytes(&words, &bytes).unwrap();
+    let fetched = selfchat_core::net::fetch_backup(&parsed, NetConfig::local(lookup.clone()), vec![node_id.clone()]).await.unwrap();
+    assert!(fetched.made_at > 0, "the backup says when it was made");
+    assert!(!fetched.older_elsewhere);
+    let profile = fresh.restore_from_backup_bytes(&words, &fetched.bytes).unwrap();
     assert_eq!(profile.name, "Alice");
     assert!(fresh.messages(&chat.id, None, 10).unwrap().iter().any(|m| m.body == "kept in the backup"));
 

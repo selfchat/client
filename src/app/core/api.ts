@@ -18,6 +18,8 @@ import type {
   FoundFriend,
   FriendCode,
   PinnedMessage,
+  MessageInfo,
+  MailboxRestore,
   AppState,
   ChatSummary,
   CheckItem,
@@ -94,6 +96,9 @@ export type {
   FoundFriend,
   FriendCode,
   PinnedMessage,
+  MessageInfo,
+  MessageReceipt,
+  MailboxRestore,
   AppState,
   ChatSummary,
   CheckItem,
@@ -183,6 +188,8 @@ export interface CoreApi {
   /** A chat's pinned messages, newest pin first. */
   pinnedMessages(chatId: string): Promise<PinnedMessage[]>;
   forwardMessage(messageId: string, toChat: string): Promise<Message>;
+  /** Who one of your messages has reached and who has read it, person by person. */
+  messageInfo(messageId: string): Promise<MessageInfo>;
   /** A preview of a link, fetched by this device. Null if there's nothing to show. */
   linkPreview(url: string): Promise<LinkPreview | null>;
   /** Downloads a video link to send as a file; its path, or null when it isn't a video file. */
@@ -233,7 +240,8 @@ export interface CoreApi {
   findSignedInBackups(words: string, signIn: string): Promise<FoundBackup[]>;
   restoreFromSignedIn(words: string, signIn: string, backup: string): Promise<Profile>;
   /** Restores with only the recovery words, from your mailbox. */
-  restoreFromMailbox(words: string): Promise<Profile>;
+  /** Restores from the newest backup on your mailbox servers; says when it was made. */
+  restoreFromMailbox(words: string): Promise<MailboxRestore>;
   /** Makes new recovery words and moves your account to them. Returns the new words, to save. */
   /** New recovery words. `keep` is your other devices you still trust; the rest are removed first. */
   replaceRecoveryWords(keep: string[]): Promise<string[]>;
@@ -364,6 +372,8 @@ export interface CoreApi {
   createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
   addToGroup(chatId: string, identity: string): Promise<ChatSummary>;
   removeFromGroup(chatId: string, identity: string): Promise<ChatSummary>;
+  /** Hands a group to another member, who becomes its owner. Only the owner can. */
+  transferGroup(chatId: string, identity: string): Promise<ChatSummary>;
   /** Deletes a group for everyone in it (the owner, or someone they allow). */
   deleteGroup(chatId: string): Promise<void>;
   /** Leaves a group on all your devices. */

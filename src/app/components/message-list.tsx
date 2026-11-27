@@ -19,6 +19,7 @@ export function MessageList({
   onEdit,
   onReply,
   onForward,
+  onInfo,
   onJump,
   onPin,
   moderator,
@@ -34,6 +35,8 @@ export function MessageList({
   onEdit: (id: string, on: boolean) => void;
   onReply: (m: Message) => void;
   onForward: (m: Message) => void;
+  /** Opens Message info for one of your messages; missing where it isn't shown. */
+  onInfo?: (m: Message) => void;
   onJump: (id: string) => void;
   /** Missing when you may not pin here. */
   onPin?: (id: string, on: boolean) => void;
@@ -58,9 +61,6 @@ export function MessageList({
         const continued =
           !newDay && prev?.authorId === m.authorId && prev.mine === m.mine && m.sentAt - prev.sentAt < GROUP_MS;
         const author = people.get(m.mine ? me : m.authorId) ?? { name: "Someone", color: "#6c7168", avatar: null };
-        // Only the last of your messages in a run shows its status.
-        const next = messages[i + 1];
-        const showStatus = m.mine && (!next || !next.mine || next.status !== m.status);
         return (
           // The key it had while sending, so the row stays put when it's confirmed.
           <Fragment key={messageKey(m.id)}>
@@ -87,11 +87,11 @@ export function MessageList({
               me={me}
               people={people}
               continued={continued}
-              showStatus={showStatus}
               editing={editing === m.id}
               onEdit={(on) => onEdit(m.id, on)}
               onReply={() => onReply(m)}
               onForward={() => onForward(m)}
+              onInfo={onInfo && m.mine ? () => onInfo(m) : undefined}
               onJump={onJump}
               onPin={onPin && ((on) => onPin(m.id, on))}
               // Yours fade in from the moment you send; the real message

@@ -99,6 +99,8 @@ export function useMacMenu() {
               await MenuItem.new({ text: "Communities", accelerator: "CmdOrCtrl+2", action: () => void navigate({ to: "/communities" }) }),
               await sep(),
               details,
+              // Only scrolls down, so the window seeing the same key too is harmless.
+              await MenuItem.new({ text: "Jump to latest", accelerator: "CmdOrCtrl+J", action: () => ui().jumpToLatest() }),
               await sep(),
               await MenuItem.new({ text: "Larger text", accelerator: "CmdOrCtrl+=", action: () => stepTextSize(1) }),
               await MenuItem.new({ text: "Smaller text", accelerator: "CmdOrCtrl+-", action: () => stepTextSize(-1) }),
