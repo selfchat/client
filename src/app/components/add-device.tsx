@@ -6,7 +6,6 @@ import { Camera } from "@selfchat/ui/icons";
 import { Button, CodeBlocks, CodeInput, Field, Shimmer, codeChars, collapse, formatCode } from "@selfchat/ui";
 import { api, errorMessage, type DeviceOfferStatus } from "../core/api";
 import { qk, useAddDevice } from "../core/queries";
-import { isMobileDevice } from "../lib/platform";
 import { QrScanner, isCodeText } from "./qr-scanner";
 
 /**
@@ -14,7 +13,7 @@ import { QrScanner, isCodeText } from "./qr-scanner";
  * - this device shows a code and QR code; the new device scans it (a phone)
  *   or types it, and the account goes across;
  * - the new device shows its code; type it here, or scan it with this
- *   device's camera on a phone or tablet.
+ *   device's camera (a phone's, or a computer's webcam).
  */
 export function AddDevicePanel({ onAdded, onClose }: { onAdded: (name: string) => void; onClose: () => void }) {
   const qc = useQueryClient();
@@ -141,11 +140,9 @@ export function AddDevicePanel({ onAdded, onClose }: { onAdded: (name: string) =
                   <Button variant="primary" type="submit" disabled={codeChars(code).length !== 8 || busy}>
                     {busy ? "Adding…" : "Add"}
                   </Button>
-                  {isMobileDevice && (
-                    <Button type="button" onClick={() => setScanning(true)} disabled={busy}>
-                      <Camera /> Scan its code
-                    </Button>
-                  )}
+                  <Button type="button" onClick={() => setScanning(true)} disabled={busy}>
+                    <Camera /> Scan its code
+                  </Button>
                 </div>
               </Field>
             </motion.form>

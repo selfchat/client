@@ -5,6 +5,7 @@ import { Toaster, TooltipLayer } from "@selfchat/ui";
 import { MotionConfig } from "motion/react";
 import { useAppState } from "../core/queries";
 import type { Theme } from "../core/api";
+import { handleBackButton } from "../lib/back-button";
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Root,
@@ -37,6 +38,9 @@ function Root() {
     window.addEventListener("contextmenu", block);
     return () => window.removeEventListener("contextmenu", block);
   }, []);
+
+  // Android's back button closes what's on top, then goes back a screen.
+  useEffect(() => handleBackButton(), []);
 
   return (
     // Movement follows the system's reduced-motion setting everywhere.

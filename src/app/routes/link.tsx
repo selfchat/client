@@ -21,7 +21,8 @@ export const Route = createFileRoute("/link")({
 });
 
 /**
- * How this device gets the code:
+ * How this device gets the code (every way works on every device; a
+ * computer scans with its webcam):
  * - "scan": scan the QR code your other device shows (Settings › Your
  *   devices › Add a device). The first choice on phones and tablets.
  * - "type": type the code your other device shows.
@@ -224,7 +225,7 @@ function LinkScreen() {
                 )}
 
                 <div className="flex flex-wrap gap-2">
-                  {way !== "scan" && isMobileDevice && (
+                  {way !== "scan" && (
                     <Button variant="ghost" onClick={() => void switchTo("scan")}>
                       <Camera /> Scan a QR code instead
                     </Button>
