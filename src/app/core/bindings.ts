@@ -1092,6 +1092,17 @@ async setGroupGrant(chatId: string, grant: GroupGrant) : Promise<Result<ChatSumm
 }
 },
 /**
+ * Hands a group to another member, who becomes its owner. Only the owner can.
+ */
+async transferGroup(chatId: string, identity: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transfer_group", { chatId, identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Registers files you picked or dropped so the UI can preview them
  * (localfile://localhost/<token>).
  */
@@ -1116,7 +1127,8 @@ async pickSavePath(what: SaveFor) : Promise<Result<string | null, CommandError>>
 },
 /**
  * Asks for files to send, or (`backup`) one backup file to restore from,
- * and remembers the answer.
+ * and remembers the answer. The window gets the keyboard back afterwards:
+ * some systems leave it with nothing focused once the dialog closes.
  */
 async pickOpenPaths(backup: boolean) : Promise<Result<string[], CommandError>> {
     try {
@@ -2448,9 +2460,14 @@ readUpTo: number;
  */
 ready: boolean; 
 /**
- * You were removed from this group.
+ * You were removed from this group, or it was deleted.
  */
 left: boolean; 
+/**
+ * Groups: who deleted it, when someone else did. It stays in your
+ * list, with its messages, until you remove it.
+ */
+deletedBy: string | null; 
 /**
  * Groups: who owns it (may do everything). None for chats with one
  * person, and groups from before owners.

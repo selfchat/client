@@ -3,7 +3,8 @@
 //! The person who starts a group owns it and may do everything: add and
 //! remove people, rename it, and give others permission to do those
 //! things, and delete the group for everyone. Everyone else may only talk
-//! (and leave) unless the owner allowed more.
+//! (and leave) unless the owner allowed more. The owner can hand the group
+//! to another member, and is then a member like the rest.
 //!
 //! There's no server to enforce this, so every member's app checks every
 //! change it receives (renames and member lists in chat updates, and the
@@ -113,9 +114,38 @@ impl Core {
         Ok(summary)
     }
 
+    /// Hands the group to another member, who becomes its owner with every
+    /// right the owner has. You become a member, and may then leave. Only
+    /// the owner can. Everyone's app follows it because it comes from the
+    /// current owner; older apps keep the old owner until they update.
+    pub fn transfer_group(&self, chat_id: &str, to: &str) -> Result<ChatSummary> {
+        let summary = self.with(|s| {
+            Self::require_group(s, chat_id)?;
+            let me = s.me();
+            if s.store.chat_creator(chat_id)?.as_deref() != Some(me.as_str()) {
+                return Err(Error::Protocol("Only the group's owner can hand it to someone else.".into()));
+            }
+            if to == me || !s.store.chat_members(chat_id)?.iter().any(|m| m == to) {
+                return Err(Error::Protocol("They aren't in this group.".into()));
+            }
+            s.store.set_chat_owner(chat_id, to)?;
+            // The owner may do everything already.
+            let mut grants = s.store.chat_grants(chat_id)?;
+            grants.retain(|g| g.identity != to);
+            s.store.set_chat_grants(chat_id, &grants)?;
+            let info = self.chat_info(s, chat_id)?;
+            self.send_app(s, chat_id, &AppMessage::Chat { info }, None)?;
+            self.summary(s, chat_id)
+        })?;
+        self.emit(CoreEvent::Chats);
+        self.wake();
+        Ok(summary)
+    }
+
     /// Deletes a group for everyone in it: the owner, or someone they
-    /// allowed to. Every member's devices remove it and everything in it,
-    /// and so do yours. Members on older apps keep it until they update.
+    /// allowed to. It goes from all your devices with everything in it. The
+    /// others keep it, ended, with a note saying who deleted it, until they
+    /// remove it. Members on older apps keep it until they update.
     pub fn delete_group(&self, chat_id: &str) -> Result<()> {
         let files = self.with(|s| {
             Self::require_group(s, chat_id)?;
@@ -135,7 +165,9 @@ impl Core {
         let files = self.with(|s| {
             Self::require_group(s, chat_id)?;
             if s.store.chat_creator(chat_id)?.as_deref() == Some(s.me().as_str()) {
-                return Err(Error::Protocol("You own this group, so you can't leave it. You can delete it instead.".into()));
+                return Err(Error::Protocol(
+                    "You own this group, so you can't leave it. Transfer ownership to someone else first, or delete it.".into(),
+                ));
             }
             self.send_app(s, chat_id, &AppMessage::Left { at: crate::now_ms() }, None)?;
             self.drop_group(s, chat_id)
@@ -197,7 +229,24 @@ impl Core {
                 if !rights(s, chat_id, sender)?.delete_group {
                     return Ok(Vec::new());
                 }
-                self.drop_group(s, chat_id)
+                if sender == s.me() {
+                    // You deleted it from another of your devices.
+                    return self.drop_group(s, chat_id);
+                }
+                // Someone else did: it ends here too, but stays in the list
+                // with its messages and who deleted it, as when you're
+                // removed, until you remove it.
+                if s.store.chat_left_at(chat_id)?.is_none() {
+                    s.store.set_chat_left(chat_id, Some(crate::now_ms()))?;
+                }
+                s.store.set_chat_deleted_by(chat_id, Some(sender))?;
+                for group_id in s.store.deactivate_groups(chat_id)? {
+                    if let Ok(gid) = crate::messaging::gid_bytes(&group_id) {
+                        let _ = s.mls.discard(&gid);
+                    }
+                }
+                s.save_mls()?;
+                Ok(Vec::new())
             }
             AppMessage::Left { .. } if sender == s.me() => {
                 // You left from another of your devices.

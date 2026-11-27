@@ -1678,8 +1678,18 @@ impl Core {
                             s.store.set_chat_creator(chat_id, o)?;
                         }
                     }
+                    // The owner handing the group to another member. Only the
+                    // current owner can, so a stale update from an old owner
+                    // can't take it back.
+                    let to = info.owner.as_ref().filter(|o| owner.as_ref() == Some(&sender.identity) && Some(*o) != owner.as_ref());
+                    if let Some(to) = to.filter(|o| current.contains(o) || **o == me) {
+                        s.store.set_chat_owner(chat_id, to)?;
+                    }
                     let everyone: Vec<String> = info.members.iter().map(|m| m.identity.clone()).collect();
-                    s.store.set_chat_grants(chat_id, &clean_grants(&info.grants, &everyone))?;
+                    let mut grants = clean_grants(&info.grants, &everyone);
+                    let owner_now = s.store.chat_creator(chat_id)?;
+                    grants.retain(|g| Some(&g.identity) != owner_now.as_ref());
+                    s.store.set_chat_grants(chat_id, &grants)?;
                 }
                 let listed: Vec<&str> = info.members.iter().map(|m| m.identity.as_str()).collect();
                 for m in &info.members {

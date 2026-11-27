@@ -132,6 +132,10 @@ interface Db {
     /** A group invite from someone who isn't your friend. */
     invitedBy?: string;
     inviteDeclined?: boolean;
+    /** Groups: who owns it, when it isn't you. */
+    owner?: string;
+    /** Groups: who deleted it, if someone else did. */
+    deletedBy?: string;
   }[];
   messages: Message[];
   /** Friend requests you declined. */
@@ -222,6 +226,39 @@ const delay = <T>(v: T, ms = 60) => new Promise<T>((r) => setTimeout(() => r(str
 const rid = () => crypto.randomUUID();
 const me = () => db.profile?.identityId ?? "";
 
+/**
+ * Files picked with the paperclip in the browser preview. There are no
+ * paths in a browser, so each gets a made-up one, and a blob URL to read it
+ * back by, as the app reads a picked file through `localfile:`.
+ */
+const pickedFiles = new Map<string, { file: File; url: string }>();
+
+function pickInBrowser(): Promise<string[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    // On the page while it's open: some browsers only show a picker for an
+    // input that's in the document.
+    input.hidden = true;
+    document.body.append(input);
+    const done = (paths: string[]) => {
+      input.remove();
+      resolve(paths);
+    };
+    input.addEventListener("change", () => {
+      const paths = [...(input.files ?? [])].map((file) => {
+        const path = `browser-file:${crypto.randomUUID()}`;
+        pickedFiles.set(path, { file, url: URL.createObjectURL(file) });
+        return path;
+      });
+      done(paths);
+    });
+    input.addEventListener("cancel", () => done([]));
+    input.click();
+  });
+}
+
 function requireProfile(): Profile {
   if (!db.profile) throw new CoreError("Set up your account first.");
   return db.profile;
@@ -291,6 +328,8 @@ function summary(chatId: string): ChatSummary {
     msgs.some((m) => !m.mine) &&
     !msgs.some((m) => m.mine);
   const quiet = request || !!chat.invitedBy;
+  const owner = chat.group ? (chat.owner ?? me()) : null;
+  const mine = !chat.group || owner === me();
   return {
     id: chat.id,
     kind: chat.group ? "group" : "direct",
@@ -300,10 +339,11 @@ function summary(chatId: string): ChatSummary {
     unread: quiet ? 0 : msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
     readUpTo: chat.readUpTo,
     ready: true,
-    left: false,
-    owner: null,
+    left: !!chat.deletedBy,
+    deletedBy: chat.deletedBy ?? null,
+    owner,
     grants: [],
-    rights: { addPeople: true, removePeople: true, editGroup: true, deleteGroup: true, manage: true },
+    rights: { addPeople: mine, removePeople: mine, editGroup: mine, deleteGroup: mine, manage: mine },
     request,
     invitedBy: chat.invitedBy ?? null,
     closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
@@ -1016,8 +1056,12 @@ export const mockApi: CoreApi = {
   attachmentUrl: (_m, id) => previewFiles.get(id) ?? (id.startsWith("demo-photo-") ? demoPhoto(id) : ""),
   saveAttachmentAs: async () => false,
   downloadAttachment: async () => {},
-  pickFiles: async () => [],
-  stageFiles: async () => [],
+  pickFiles: pickInBrowser,
+  stageFiles: async (paths) =>
+    paths.flatMap((path) => {
+      const picked = pickedFiles.get(path);
+      return picked ? [{ token: path, path, name: picked.file.name, size: picked.file.size }] : [];
+    }),
   ...backupMocks({
     mailboxes: () => demoNodes,
     emit: emitMock,
@@ -1071,7 +1115,7 @@ export const mockApi: CoreApi = {
   stopHelp: async () => {
     mockHelp = null;
   },
-  localFileUrl: () => "",
+  localFileUrl: (token) => pickedFiles.get(token)?.url ?? "",
   storageInfo: async () => ({ sentBytes: 0, receivedBytes: 0, chats: [] }),
   clearReceivedFiles: async () => 0,
   async removeFiles(ids) {
@@ -1247,6 +1291,14 @@ export const mockApi: CoreApi = {
     persist();
   },
   async setGroupGrant(chatId) {
+    return delay(summary(chatId));
+  },
+  async transferGroup(chatId, identity) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (!chat?.group || (chat.owner ?? me()) !== me()) throw new CoreError("Only the group's owner can hand it to someone else.");
+    if (!chat.members.includes(identity)) throw new CoreError("They aren't in this group.");
+    chat.owner = identity;
+    persist();
     return delay(summary(chatId));
   },
   async setAvatar(avatar) {

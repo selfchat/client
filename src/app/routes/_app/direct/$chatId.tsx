@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, PanelRightClose, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Trash2, Upload, UserMinus, UserPlus, Video, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Checkbox, Composer, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
 import { GifButton, gifFull, useGifsAvailable } from "../../../components/gif-button";
 import { mentionsIn, type Person } from "../../../components/message";
@@ -32,14 +32,16 @@ import {
   useRenameGroup,
   useSendMessage,
   useSetGroupGrant,
+  useTransferGroup,
   useTyping,
   useCall,
   useChatPath,
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { useDraft, useDrafts } from "../../../core/drafts";
+import { isMacDesktop } from "../../../lib/platform";
 import { dayLabel, longDate } from "../../../lib/format";
-import { ChatAvatar } from "../direct";
+import { ChatAvatar, endedText } from "../direct";
 import { groupEnd, useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
@@ -200,7 +202,25 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     [chat.id],
   );
 
-  const addFiles = (more: Pending[]) => setFiles((f) => [...f, ...more].slice(0, 10));
+  // Files you picked, dropped or pasted: the cursor goes to the message box,
+  // so Enter sends them (the file dialog leaves focus on the paperclip).
+  const addFiles = (more: Pending[]) => {
+    setFiles((f) => [...f, ...more].slice(0, 10));
+    if (more.length) requestAnimationFrame(() => composer.current?.focus());
+  };
+  // Back to the window with files waiting to send: the cursor goes to the
+  // message box, unless you were typing somewhere else.
+  const filesWaiting = files.length > 0;
+  useEffect(() => {
+    if (!filesWaiting) return;
+    const back = () => {
+      const at = document.activeElement;
+      const typing = at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || (at as HTMLElement | null)?.isContentEditable;
+      if (!typing && !document.querySelector("[role='dialog']")) composer.current?.focus();
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [filesWaiting]);
 
   const pasted = (list: File[]) => addFiles(fromBlobs(list.filter((f) => f.size <= 100 * 1024 * 1024)));
 
@@ -257,7 +277,13 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     if (last) setEditing(last.id);
   };
 
-  const jump = jumpTo;
+  // Going to an older message (a reply, a pin, search) offers the way back
+  // to the newest, even when it's less than a screen up.
+  const jumpedBack = useRef(false);
+  const jump = (id: string) => {
+    jumpedBack.current = true;
+    jumpTo(id);
+  };
   const actions = usePeopleActions();
   // The other person in a direct chat.
   const other = chat.kind === "direct" ? chat.members[0] : undefined;
@@ -288,7 +314,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   // Scrolling: open at the divider (or the bottom), follow new messages
   // while you're at the bottom, load older ones near the top, and offer a
-  // way back down when new ones arrive while you're scrolled up.
+  // way back down once you've scrolled up a screen or new ones arrive.
   const loadOlder = useLoadOlder(chat.id);
   const atBottom = useRef(true);
   const opened = useRef<string | null>(null);
@@ -296,6 +322,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const keep = useRef<{ height: number; top: number } | null>(null);
   const loadingOlder = useRef(false);
   const [newBelow, setNewBelow] = useState(0);
+  const [readingBack, setReadingBack] = useState(false);
   const list = messages.data;
   const lastId = list?.at(-1)?.id;
   useLayoutEffect(() => {
@@ -309,7 +336,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       const divider = el.querySelector<HTMLElement>("[data-unread-divider]");
       el.scrollTop = divider ? divider.offsetTop - 12 : el.scrollHeight;
       atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      jumpedBack.current = false;
       setNewBelow(0);
+      setReadingBack(false);
     } else if (lastId !== lastSeen.current) {
       if (atBottom.current || list.at(-1)?.mine) {
         el.scrollTop = el.scrollHeight;
@@ -321,11 +350,33 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     lastSeen.current = lastId;
   }, [list, lastId, chat.id]);
 
+  // Pictures, GIFs, videos and link previews load after the chat opens and
+  // make it taller. While you're at the bottom, stay there as they do, and
+  // when the chat itself gets shorter (the message box grows): otherwise
+  // the newest messages end up below the window.
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    const inner = content.current;
+    if (!el || !inner) return;
+    const stay = new ResizeObserver(() => {
+      if (atBottom.current && !keep.current) el.scrollTop = el.scrollHeight;
+    });
+    stay.observe(inner);
+    stay.observe(el);
+    return () => stay.disconnect();
+  }, [chat.id]);
+
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    if (atBottom.current) setNewBelow(0);
+    const below = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atBottom.current = below < 80;
+    if (atBottom.current) {
+      jumpedBack.current = false;
+      setNewBelow(0);
+    }
+    setReadingBack(!atBottom.current && (below > el.clientHeight || jumpedBack.current));
     if (el.scrollTop < 400 && hasOlder(chat.id) && !loadingOlder.current) {
       loadingOlder.current = true;
       keep.current = { height: el.scrollHeight, top: el.scrollTop };
@@ -349,7 +400,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     clearJump(null);
     void (async () => {
       if (!list.some((m) => m.id === target.id) && hasOlder(chat.id)) await loadOlder(target.sentAt);
-      requestAnimationFrame(() => jumpTo(target.id));
+      requestAnimationFrame(() => jump(target.id));
     })();
   }, [jumpTarget, chat.id, list]); // eslint-disable-line react-hooks/exhaustive-deps
   // Edit › Find in the Mac's menu bar.
@@ -375,8 +426,39 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const toLatest = () => {
     const el = scroller.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    jumpedBack.current = false;
     setNewBelow(0);
+    setReadingBack(false);
   };
+  // View › Jump to latest, ⌘J / Ctrl+J, and End while the message box is
+  // empty (or nothing you can type in has the cursor).
+  const latestAsked = useUi((s) => s.latestAsked);
+  const latestSeen = useRef(latestAsked);
+  useEffect(() => {
+    if (latestAsked === latestSeen.current) return;
+    latestSeen.current = latestAsked;
+    toLatest();
+  }, [latestAsked]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        useUi.getState().jumpToLatest();
+        return;
+      }
+      if (e.key !== "End" || mod || e.shiftKey || e.altKey) return;
+      const at = document.activeElement as HTMLElement | null;
+      const box = composer.current;
+      const typing = at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || !!at?.isContentEditable;
+      if (typing && !(at === box && box?.value === "")) return;
+      if (document.querySelector("[role='dialog'], [role='menu']")) return;
+      e.preventDefault();
+      useUi.getState().jumpToLatest();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // "Waiting for … to come online" only once a message has waited a while:
   // every message waits a moment while it's delivered, and a notice that
@@ -527,6 +609,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       {!group && chat.members[0] && <KeyChangedBar contact={chat.members[0]} />}
 
       <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
+        <div ref={content}>
         {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
         {list && hasOlder(chat.id) && (
           <div className="flex justify-center py-2">
@@ -554,20 +637,25 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             quiet={chat.request}
           />
         )}
+        </div>
       </div>
 
       <div className="relative">
         <AnimatePresence>
-          {newBelow > 0 && (
+          {(newBelow > 0 || readingBack) && (
             <motion.button
               key="latest"
               type="button"
               {...popUp}
               style={{ transformOrigin: "bottom center" }}
               onClick={toLatest}
-              className="absolute -top-11 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium shadow-pane hover:border-line-strong"
+              title={`Jump to latest (${isMacDesktop ? "⌘J" : "Ctrl+J"})`}
+              className="absolute -top-11 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full max-w-[calc(100%-1.5rem)] border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium shadow-pane hover:border-line-strong"
             >
-              <ArrowDown className="size-3.5" /> {newBelow === 1 ? "New message" : "New messages"} · Jump to latest
+              <ArrowDown className="size-3.5 shrink-0" />
+              <span className="truncate">
+                {newBelow === 0 ? "You're viewing older messages" : newBelow === 1 ? "New message" : "New messages"} · Jump to latest
+              </span>
             </motion.button>
           )}
         </AnimatePresence>
@@ -583,7 +671,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         </div>
       ) : chat.left ? (
         <div className="m-4 flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-muted">
-          <LogOut className="size-4" /> You were removed from this group. You can still read what was said.
+          <LogOut className="size-4" /> {endedText(chat)} You can still read what was said.
         </div>
       ) : (
         <>
@@ -623,6 +711,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
               type="button"
               aria-label="Attach files"
               data-tooltip="Attach files"
+              // A click leaves the cursor in the message box, so Enter after
+              // choosing files sends them instead of opening this again.
+              onMouseDown={(e) => e.preventDefault()}
               onClick={async () => {
                 const paths = await api.pickFiles();
                 if (paths.length) addFiles(await fromPaths(paths));
@@ -885,10 +976,20 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
   const menu = useContextMenu();
   const ownerName =
     chat.owner === profile?.identityId ? "you" : (chat.members.find((m) => m.identityId === chat.owner)?.name ?? "the owner");
+  // Who the owner is about to hand the group to, while they confirm.
+  const [handTo, setHandTo] = useState<Contact | null>(null);
+  const memberItems = (m: Contact) => {
+    const items = personItems(m, people);
+    if (live && can.manage && m.identityId !== chat.owner) {
+      items.push({ label: "Transfer ownership…", icon: <Crown />, run: () => setHandTo(m) });
+    }
+    return items;
+  };
 
   return (
     <Pane className="relative w-[300px] shrink-0">
       {menu.menu}
+      <TransferDialog chat={chat} to={handTo} onClose={() => setHandTo(null)} />
       <CloseDetails />
       <div className="flex flex-col items-center border-b border-line px-5 pt-8 pb-6 text-center">
         <ChatAvatar chat={chat} size="xl" />
@@ -948,7 +1049,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
             return (
               <div
                 key={m.identityId}
-                onContextMenu={(e) => menu.open(e, personItems(m, people))}
+                onContextMenu={(e) => menu.open(e, memberItems(m))}
                 className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover"
               >
                 <ProfileOpener identity={m.identityId} label={m.name}>
@@ -958,7 +1059,9 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
                     {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
                   </span>
                 </ProfileOpener>
-                {live && can.manage && !isOwner && <PermissionsButton chat={chat} identity={m.identityId} name={m.name} />}
+                {live && can.manage && !isOwner && (
+                  <PermissionsButton chat={chat} identity={m.identityId} name={m.name} onTransfer={() => setHandTo(m)} />
+                )}
                 {live && can.removePeople && !isOwner && (
                   <button
                     type="button"
@@ -1038,7 +1141,7 @@ function RoleBadge({ chat, identity }: { chat: ChatSummary; identity: string }) 
   if (chat.kind !== "group") return null;
   if (identity === chat.owner) {
     return (
-      <span className="flex items-center gap-1 rounded-md bg-volt-soft px-1.5 py-0.5 text-[11px] font-medium text-volt-text" data-tooltip="Started the group, and can do everything">
+      <span className="flex items-center gap-1 rounded-md bg-volt-soft px-1.5 py-0.5 text-[11px] font-medium text-volt-text" data-tooltip="Owns the group, and can do everything">
         <Crown className="size-3" /> Owner
       </span>
     );
@@ -1052,8 +1155,44 @@ function RoleBadge({ chat, identity }: { chat: ChatSummary; identity: string }) 
   );
 }
 
+/** Asks before handing the group to another member. */
+function TransferDialog({ chat, to, onClose }: { chat: ChatSummary; to: Contact | null; onClose: () => void }) {
+  const transfer = useTransferGroup();
+  // Keep the name while the dialog closes.
+  const [shown, setShown] = useState<Contact | null>(null);
+  if (to && to !== shown) setShown(to);
+  const name = (to ?? shown)?.name ?? "";
+  const close = () => {
+    transfer.reset();
+    onClose();
+  };
+  return (
+    <Dialog
+      open={!!to}
+      onClose={close}
+      title={`Make ${name} the owner?`}
+      description={`${name} gets every right you have in ${chat.title}. You become a member, and can then leave.`}
+      className="max-w-md"
+    >
+      {transfer.error && <p className="text-[12.5px] text-danger">{errorMessage(transfer.error)}</p>}
+      <div className="mt-2 flex justify-end gap-2">
+        <Button variant="ghost" onClick={close}>
+          Cancel
+        </Button>
+        <Button
+          variant="primary"
+          disabled={transfer.isPending || !to}
+          onClick={() => to && transfer.mutate({ chatId: chat.id, identity: to.identityId }, { onSuccess: close })}
+        >
+          Transfer ownership
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
 /** The owner's menu for what one member may do. */
-function PermissionsButton({ chat, identity, name }: { chat: ChatSummary; identity: string; name: string }) {
+function PermissionsButton({ chat, identity, name, onTransfer }: { chat: ChatSummary; identity: string; name: string; onTransfer: () => void }) {
   const [open, setOpen] = useState(false);
   const set = useSetGroupGrant();
   const box = useRef<HTMLDivElement>(null);
@@ -1110,6 +1249,16 @@ function PermissionsButton({ chat, identity, name }: { chat: ChatSummary; identi
               </label>
             ))}
             {set.error && <p className="mt-1 text-[12px] text-danger">{errorMessage(set.error)}</p>}
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onTransfer();
+              }}
+              className="mt-2 flex w-full items-center gap-2.5 rounded-lg border-t border-line px-1 pt-2.5 pb-1 text-left text-[13.5px] hover:text-volt-text"
+            >
+              <Crown className="size-4 text-faint" /> Transfer ownership…
+            </button>
           </motion.div>
         )}
       </AnimatePresence>

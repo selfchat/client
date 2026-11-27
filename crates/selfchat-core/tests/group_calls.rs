@@ -135,13 +135,24 @@ impl Device {
 }
 
 async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
-    for _ in 0..300 {
+    // Up to a minute: a ceiling, not a wait, so fast machines don't notice it,
+    // and the slow CI runner has room.
+    for _ in 0..600 {
         if f() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("timed out waiting for: {what}");
+}
+
+/// Each of these tests runs up to five devices sending audio. Run together
+/// on a slow machine they starve each other until calls drop for silence, so
+/// they take turns: hold the guard for the whole test.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn take_turn() -> tokio::sync::MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().await
 }
 
 fn logs() {
@@ -177,6 +188,7 @@ fn by_name<'a>(devices: &'a [Device], name: &str) -> &'a Device {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn group_call_rings_everyone_and_the_last_to_leave_ends_it() {
+    let _turn = take_turn().await;
     logs();
     let (devices, group) = group_of(&["Alice", "Bob", "Carol"], 30).await;
     let (alice, bob, carol) = (by_name(&devices, "Alice"), by_name(&devices, "Bob"), by_name(&devices, "Carol"));
@@ -272,6 +284,7 @@ async fn group_call_rings_everyone_and_the_last_to_leave_ends_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn group_call_gets_a_dropped_person_back() {
+    let _turn = take_turn().await;
     logs();
     let (mut devices, group) = group_of(&["Alice", "Bob", "Carol"], 30).await;
     {
@@ -316,6 +329,7 @@ async fn group_call_gets_a_dropped_person_back() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn group_call_late_join_and_a_full_call_of_five() {
+    let _turn = take_turn().await;
     logs();
     let (devices, group) = group_of(&["Alice", "Bob", "Carol", "Dave", "Erin", "Frank"], 60).await;
     let by = |n: &str| by_name(&devices, n);
@@ -374,6 +388,7 @@ async fn group_call_late_join_and_a_full_call_of_five() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn group_call_nobody_answers_and_four_people_talk() {
+    let _turn = take_turn().await;
     logs();
     let (devices, group) = group_of(&["Alice", "Bob", "Carol", "Dave"], 4).await;
     let (alice, bob, carol, dave) = (by_name(&devices, "Alice"), by_name(&devices, "Bob"), by_name(&devices, "Carol"), by_name(&devices, "Dave"));
