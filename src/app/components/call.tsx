@@ -33,6 +33,7 @@ import { useCallSampling } from "../lib/call-history";
 import { canNotify, isDnd } from "../core/presence";
 import { QUALITY_TEXT } from "../lib/call-details";
 import { peopleInCall, whoText } from "../lib/group-call";
+import { callVideoText } from "../lib/call-video-text";
 import { callSounds, type CallTrouble } from "../lib/sound-rules";
 import { NOTICE_AFTER_MS, NOTICE_GONE_AFTER_MS, qualityNotice } from "../lib/call-quality";
 import { looksProcessed, micInUse } from "../lib/mic-hint";
@@ -297,6 +298,7 @@ function CallPanel({ call }: { call: CallInfo }) {
                 </div>
   );
   const notice = useQualityNotice(call, (id) => find(id)?.name ?? "Someone");
+  const videoNews = !open && !ringingMe && call.state === "active" ? callVideoText(tiles, !!myCamera) : null;
   const callerName = !call.outgoing ? find(call.friendId)?.name : undefined;
   return (
     <div className="mx-2 mb-2 rounded-xl border border-volt/30 bg-volt-soft">
@@ -352,6 +354,20 @@ function CallPanel({ call }: { call: CallInfo }) {
           )
         )}
       </div>
+      <AnimatePresence initial={false}>
+        {videoNews && (
+          // While the call is small: whose screen or camera is on, so nothing shows unnoticed.
+          <motion.div key="video-news" {...collapse} className="overflow-hidden">
+            <p role="status" className="flex items-center gap-2 border-t border-volt/25 px-4 py-1.5 text-[12.5px]">
+              {tiles.some((t) => t.screen) ? <MonitorUp aria-hidden className="size-3.5 shrink-0 text-volt-text" /> : <Video aria-hidden className="size-3.5 shrink-0 text-volt-text" />}
+              <span className="min-w-0 flex-1 truncate">{videoNews}</span>
+              <button type="button" className="font-medium text-volt-text hover:underline" onClick={toggle}>
+                Show
+              </button>
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <AnimatePresence initial={false}>
         {sharing && (
           <motion.div key="sharing" {...collapse} className="overflow-hidden">
