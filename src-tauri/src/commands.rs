@@ -747,6 +747,13 @@ pub async fn remove_friend(core: CoreState<'_>, identity: String) -> R<Vec<Conta
     Ok(core.contacts()?)
 }
 
+/// Hands a group to another member, who becomes its owner. Only the owner can.
+#[tauri::command]
+#[specta::specta]
+pub async fn transfer_group(core: CoreState<'_>, chat_id: String, identity: String) -> R<ChatSummary> {
+    Ok(core.transfer_group(&chat_id, &identity)?)
+}
+
 /// Changes what a member of a group may do. Only the owner can.
 #[tauri::command]
 #[specta::specta]

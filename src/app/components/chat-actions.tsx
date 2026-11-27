@@ -7,7 +7,7 @@ import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Ban, Bell, BellOff, CheckCheck, Eraser, Eye, EyeOff, LogOut, MailOpen, Trash2, X } from "lucide-react";
-import { Button, Dialog } from "@selfchat/ui";
+import { Button, Dialog, toast } from "@selfchat/ui";
 import { api, errorMessage, type ChatSummary } from "../core/api";
 import { qk, useChats, useMarkRead, useMarkUnread } from "../core/queries";
 import { useUi } from "../core/ui-store";
@@ -121,11 +121,18 @@ export function EndGroupDialog({ open, onClose }: { open: boolean; onClose: () =
   const words = end ?? shown;
   const run = async () => {
     if (!chat || !end) return;
+    if (!chat.left && chat.rights.deleteGroup) {
+      // Deleting carries on in the background: the dialog closes and the
+      // group leaves the list at once, and a toast says how it went.
+      onClose();
+      void navigate({ to: "/direct" });
+      deleteInBackground(qc, chat);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       if (chat.left) await api.forgetGroup(chat.id);
-      else if (chat.rights.deleteGroup) await api.deleteGroup(chat.id);
       else await api.leaveGroup(chat.id);
       void navigate({ to: "/direct" });
       void qc.invalidateQueries({ queryKey: qk.chats });
@@ -149,6 +156,21 @@ export function EndGroupDialog({ open, onClose }: { open: boolean; onClose: () =
       </div>
     </Dialog>
   );
+}
+
+/** Deletes a group for everyone, with a toast for how it's going, and Try again if it fails. */
+function deleteInBackground(qc: ReturnType<typeof useQueryClient>, chat: ChatSummary) {
+  const id = `delete-group-${chat.id}`;
+  const name = chat.title;
+  toast({ id, text: `Deleting ${name}…`, kind: "busy" });
+  qc.setQueryData<ChatSummary[]>(qk.chats, (list) => list?.filter((c) => c.id !== chat.id));
+  api
+    .deleteGroup(chat.id)
+    .then(() => toast({ id, text: `${name} deleted`, kind: "done" }))
+    .catch((e) =>
+      toast({ id, text: `Couldn't delete ${name}: ${errorMessage(e)}`, kind: "error", action: { label: "Try again", run: () => deleteInBackground(qc, chat) } }),
+    )
+    .finally(() => void qc.invalidateQueries({ queryKey: qk.chats }));
 }
 
 /** "Until I unmute it": the year 9999 (MUTED_FOREVER in the core). */

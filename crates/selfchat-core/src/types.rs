@@ -142,8 +142,11 @@ pub struct ChatSummary {
     pub read_up_to: i64,
     /// End-to-end encryption is set up with at least one other device.
     pub ready: bool,
-    /// You were removed from this group.
+    /// You were removed from this group, or it was deleted.
     pub left: bool,
+    /// Groups: who deleted it, when someone else did. It stays in your
+    /// list, with its messages, until you remove it.
+    pub deleted_by: Option<String>,
     /// Groups: who owns it (may do everything). None for chats with one
     /// person, and groups from before owners.
     pub owner: Option<String>,
