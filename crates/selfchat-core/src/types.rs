@@ -1055,6 +1055,14 @@ pub struct Settings {
     /// "My messages colour": a `#rrggbb` your own messages are tinted with,
     /// on this device. None: no tint.
     pub my_messages_color: Option<String>,
+    /// On a phone: keep a connection open in the background, so messages
+    /// arrive and notify while the app is closed. On by default; needs no
+    /// one else's servers. Skipped when a push service wakes the phone.
+    pub background_connection: bool,
+    /// On an Android phone: also let Google's push service wake the phone.
+    /// Off by default; Google then sees that this phone gets a message
+    /// (never who from or what).
+    pub push_via_google: bool,
 }
 
 impl Settings {
@@ -1450,6 +1458,8 @@ impl Default for Settings {
             hold: HoldSettings::default(),
             privacy: PrivacySettings::default(),
             my_messages_color: None,
+            background_connection: true,
+            push_via_google: false,
         }
     }
 }

@@ -109,6 +109,16 @@ export function useMessageNotifications(currentChatId: string | null) {
     return () => void listener.then((l) => l.unregister()).catch(() => {});
   }, [navigate]);
 
+  // Android: tapping a notification the phone showed while the app was
+  // closed asks the app to open that chat (see MainActivity.kt).
+  useEffect(() => {
+    const w = window as unknown as { __selfchatOpenChat?: (chatId: string) => void };
+    w.__selfchatOpenChat = (chatId) => void navigate({ to: "/direct/$chatId", params: { chatId } });
+    return () => {
+      delete w.__selfchatOpenChat;
+    };
+  }, [navigate]);
+
   useEffect(() => {
     const onFocus = () => {
       const n = notified.current;

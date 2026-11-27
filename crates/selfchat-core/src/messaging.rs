@@ -517,7 +517,9 @@ impl Core {
 
     /// What a mailbox said about itself: its name (None: it has none).
     pub fn set_mailbox_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
-        self.with(|s| s.store.set_node_info(id, name, features))
+        self.with(|s| s.store.set_node_info(id, name, features))?;
+        self.sync_wake();
+        Ok(())
     }
 
     /// The name a mailbox server just reported. The name this device
@@ -540,7 +542,10 @@ impl Core {
 
     /// What a mailbox can do, keeping the name this device remembers.
     pub fn set_mailbox_features(&self, id: &str, features: &[String]) -> Result<()> {
-        self.with(|s| s.store.set_node_features(id, features))
+        self.with(|s| s.store.set_node_features(id, features))?;
+        // A mailbox that now takes wake-ups is told where to wake this device.
+        self.sync_wake();
+        Ok(())
     }
 
     /// The server setup waiting for a server to connect, if any (still valid).

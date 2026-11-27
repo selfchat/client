@@ -68,6 +68,12 @@ block2 = "0.6"
 objc2-avf-audio = { version = "0.3", features = ["std", "AVAudioSession", "AVAudioSessionRoute", "AVAudioSessionTypes", "block2"] }
 objc2-foundation = { version = "0.3", features = ["std", "NSArray", "NSString"] }
 
+# Android: the background job that collects mail after a wake-up calls in
+# through JNI (see src/wake.rs).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
 [target.'cfg(windows)'.dependencies]
 # Telling whether the computer is locked or going to sleep, for Away.
 windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }

@@ -300,6 +300,8 @@ const defaultSettings: Settings = {
     hideAddresses: true,
   },
   myMessagesColor: null,
+  backgroundConnection: true,
+  pushViaGoogle: false,
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,

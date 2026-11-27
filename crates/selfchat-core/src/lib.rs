@@ -34,6 +34,7 @@ mod people;
 mod recovery;
 mod keys;
 mod vouches;
+pub mod wake;
 pub use recovery::{FriendRecovery, HelpCheck, RecoveryFriend};
 pub use backup_storage::{
     find_storage_backups, BackupSchedule, BackupSignIn, BackupStorage, BackupStorageKind, FoundBackup, S3Keys, S3Location,
@@ -179,6 +180,9 @@ pub struct Core {
     /// Files that should be here and aren't yet, as the fetching last
     /// counted them (for "Bringing your files to this device").
     files_left: std::sync::atomic::AtomicU32,
+    /// While a woken app collects mail without a screen: the incoming
+    /// messages so far, for its notifications (see [`wake`]).
+    incoming_tap: Mutex<Option<Vec<CoreEvent>>>,
 }
 
 /// A friend counts as typing for this long after their last signal.
@@ -299,6 +303,7 @@ impl Core {
             pending_switch: Mutex::new(None),
             wanted: Mutex::new(std::collections::HashSet::new()),
             files_left: std::sync::atomic::AtomicU32::new(0),
+            incoming_tap: Mutex::new(None),
         };
         if let Some(raw) = core.secrets.get()? {
             let s: DeviceSecrets = serde_json::from_str(&raw)?;
@@ -323,6 +328,11 @@ impl Core {
     }
 
     fn emit(&self, event: CoreEvent) {
+        if matches!(event, CoreEvent::Incoming { .. }) {
+            if let Some(tap) = self.incoming_tap.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+                tap.push(event.clone());
+            }
+        }
         let sink = self.events.lock().unwrap_or_else(|p| p.into_inner()).clone();
         if let Some(sink) = sink {
             sink(event);
@@ -332,6 +342,11 @@ impl Core {
     /// Lets the network layer know there is something new to send.
     pub(crate) fn set_wake_hook(&self, hook: impl Fn() + Send + Sync + 'static) {
         *self.wake.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(hook));
+    }
+
+    /// Asks the network, if it's running, to look for mail and work to do now.
+    pub fn nudge(&self) {
+        self.wake();
     }
 
     fn wake(&self) {

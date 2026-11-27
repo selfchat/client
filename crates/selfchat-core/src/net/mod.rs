@@ -704,6 +704,28 @@ impl Net {
         }
     }
 
+    /// One full round of collecting mail, for a phone woken without a
+    /// screen: your mailbox servers, then the inboxes you hold at others,
+    /// then the owner commands waiting (such as where to wake this device).
+    pub async fn collect_once(&self) {
+        let nodes = self.core.mailbox_addresses().unwrap_or_default();
+        let me = self.weak();
+        let collecting: Vec<_> = nodes
+            .into_iter()
+            .filter_map(|(node_id, _)| {
+                let n = me.upgrade()?;
+                Some(tokio::spawn(async move { n.collect_from(&node_id).await }))
+            })
+            .collect();
+        for c in collecting {
+            let _ = c.await;
+        }
+        for (mailbox, key) in self.core.inboxes_to_collect().unwrap_or_default() {
+            self.collect_inbox(&mailbox, &key).await;
+        }
+        self.send_commands(None).await;
+    }
+
     /// Collects mail from your mailbox servers every few seconds.
     async fn mail_loop(net: Weak<Net>) {
         loop {

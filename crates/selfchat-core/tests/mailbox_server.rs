@@ -207,6 +207,8 @@ async fn a_server_started_with_a_setup_token_pairs_and_shows_its_details() {
     laptop.add_endpoint_info(net.addr());
     endpoint.endpoint().address_lookup().unwrap().add(laptop);
     let node_id = id_string(&endpoint.id());
+    // selfchat-mailbox is built on the older protocol until its next release: same JSON.
+    let token = serde_json::from_value(serde_json::to_value(&token).unwrap()).unwrap();
     endpoint.start_setup(token).await.unwrap();
 
     eventually("the laptop pairs with the server", 30, || alice.mailboxes().unwrap().iter().any(|n| n.id == node_id)).await;

@@ -28,7 +28,16 @@ src-tauri/gen/android/app/src/main/java/*
 src-tauri/gen/android/app/src/main/java/app/*
 !src-tauri/gen/android/app/src/main/java/app/selfchat/
 src-tauri/gen/android/app/src/main/java/app/selfchat/*
-!src-tauri/gen/android/app/src/main/java/app/selfchat/MainActivity.kt
+!src-tauri/gen/android/app/src/main/java/app/selfchat/*.kt
+# ...the wake-up and background connection code, the build files that pull
+# it in, and Google's push (compiled only with a google-services.json,
+# which is never committed).
+!src-tauri/gen/android/build.gradle.kts
+!src-tauri/gen/android/app/build.gradle.kts
+!src-tauri/gen/android/app/proguard-selfchat.pro
+!src-tauri/gen/android/app/src/fcm/
+!src-tauri/gen/android/app/src/fcm/**
+src-tauri/gen/android/app/google-services.json
 *.log
 .DS_Store
 .vite/
