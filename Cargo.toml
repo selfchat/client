@@ -3,7 +3,7 @@ resolver = "2"
 members = ["src-tauri", "crates/selfchat-core"]
 
 [workspace.package]
-version = "0.10.3"
+version = "0.11.0"
 edition = "2021"
 rust-version = "1.94"
 license = "AGPL-3.0-or-later"
@@ -17,11 +17,11 @@ selfchat-core = { path = "crates/selfchat-core" }
 # selfchat/server tag built on the same protocol for selfchat-mailbox (see
 # CONTRIBUTING.md). To work on both at once, temporarily use:
 # { path = "../proto/crates/selfchat-proto" }
-selfchat-proto = { git = "https://github.com/selfchat/proto", tag = "v0.26.0" }
+selfchat-proto = { git = "https://github.com/selfchat/proto", tag = "v0.27.0" }
 # Communities, for testing before release: the community protocol from
-# selfchat/proto#4 with voice channels (#7), as a second copy under its own name, so
-# selfchat-mailbox keeps the v0.26.0 one it's built on. Before merging:
-# move to the v0.27.0 tag (which has both) and drop this line.
+# selfchat/proto#4 with voice channels (#7), as a second copy under its own
+# name, since v0.27.0 doesn't have it yet. Before merging: once #4 and #7 are
+# merged and tagged (v0.28.0), move selfchat-proto to that tag and drop this.
 selfchat-proto-community = { package = "selfchat-proto", git = "https://github.com/selfchat/proto", branch = "voice-channels" }
 
 serde = { version = "1", features = ["derive"] }
@@ -34,6 +34,3 @@ specta = { version = "=2.0.0-rc.22", features = ["derive"] }
 # with one unit, for a binary that is barely larger or slower.
 lto = "thin"
 strip = true
-
-
-

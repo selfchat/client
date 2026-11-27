@@ -22,6 +22,8 @@ import type {
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
+import { CAN_DO_VIDEO, VideoSender } from "../lib/video-codec";
+import { withSender } from "../lib/video-frame";
 import { backupMocks, demoBackups } from "./mock-backups";
 import { personId, sampleChannelMessages, voiceChannelLabel } from "./mock-communities";
 
@@ -35,6 +37,7 @@ let mockMicBeforeDeaf = true;
 const mockSwitches = { microphone: true, deafened: false };
 /** Push to talk held, in the preview. */
 let mockTalking = false;
+let mockVideo: import("./bindings").VideoSettings = { camera: null, cameraName: null, maxHeight: 0, maxFps: 0 };
 let mockVoice: import("./bindings").VoiceSettings = {
   inputMode: "voiceActivity",
   automaticSensitivity: true,
@@ -80,8 +83,114 @@ function changeMockCall(id: string, change: (call: import("./bindings").CallInfo
   emitMock({ kind: "call" });
 }
 
+/** The preview's video watchers, and the sample cameras and screens sending to them. */
+const mockVideoWatchers = new Set<(bytes: Uint8Array) => void>();
+/** Sample tracks running, by person and track, each with its stop. */
+const mockTracks = new Map<string, () => void>();
+
+/** Stops every sample track: the call is over. */
+function stopMockVideo() {
+  for (const stop of [...mockTracks.values()]) stop();
+}
+
+/** Sets one person's camera or screen flag in the preview's call. */
+function setMockTrack(id: string, who: string, track: "camera" | "screen", on: boolean) {
+  changeMockCall(id, (c) => ({ ...c, people: c.people.map((p) => (p.identity === who ? { ...p, [track]: on } : p)) }));
+}
+
+/**
+ * Runs a sample track for someone in the preview's call: a canvas drawn
+ * `fps` times a second, sent through the real encoder and decoder, so video
+ * calls can be tried without a camera. Stops when the call does, or after
+ * `forMs`.
+ */
+function runMockTrack(id: string, who: string, track: "camera" | "screen", size: [number, number], fps: number, draw: (ctx: CanvasRenderingContext2D, t: number) => void, forMs?: number) {
+  const key = `${who}:${track}`;
+  if (!CAN_DO_VIDEO || mockTracks.has(key) || mockCall?.id !== id) return;
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = size;
+  const ctx = canvas.getContext("2d")!;
+  const sender = new VideoSender(track, { maxHeight: size[1], maxFps: fps }, async (bytes) => {
+    const m = withSender(who, bytes);
+    for (const w of mockVideoWatchers) w(m);
+    return { keyframe: false, skipped: false };
+  });
+  const t0 = performance.now();
+  const stop = () => {
+    clearInterval(timer);
+    clearTimeout(ending);
+    sender.close();
+    mockTracks.delete(key);
+    setMockTrack(id, who, track, false);
+  };
+  const timer = setInterval(() => {
+    if (mockCall?.id !== id) return stop();
+    const t = (performance.now() - t0) / 1000;
+    draw(ctx, t);
+    sender.encode(new VideoFrame(canvas, { timestamp: Math.round(t * 1_000_000) }));
+  }, 1000 / fps);
+  const ending = forMs ? setTimeout(stop, forMs) : undefined;
+  mockTracks.set(key, stop);
+  setMockTrack(id, who, track, true);
+}
+
+/** Someone's sample camera: a ball in their colour moving about, with their name and the time. */
+function startMockCamera(id: string, who: string) {
+  const person = db.contacts.find((c) => c.identityId === who);
+  const phase = (who.charCodeAt(0) % 7) / 2;
+  runMockTrack(id, who, "camera", [640, 360], 24, (ctx, t) => {
+    ctx.fillStyle = "#1b1d1a";
+    ctx.fillRect(0, 0, 640, 360);
+    ctx.fillStyle = person?.color ?? "#c8f542";
+    ctx.beginPath();
+    ctx.arc(320 + Math.sin(t + phase) * 200, 180 + Math.cos((t + phase) * 1.3) * 90, 46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f2f2ee";
+    ctx.font = "600 22px system-ui, sans-serif";
+    ctx.fillText(`${person?.name ?? "Someone"}'s camera (sample)`, 24, 40);
+    ctx.font = "16px system-ui, sans-serif";
+    ctx.fillText(new Date().toLocaleTimeString(), 24, 336);
+  });
+}
+
+/** Sample pages someone might share. */
+const MOCK_PAGES = [
+  ["Packing list", "", "• Tent and pegs", "• Stove and gas", "• Torches (charged)", "• Sunscreen", "• Warm jackets", "• Cards and snacks", "", "Leaving Saturday at 8, fuel stop at the bridge."],
+  ["Route", "", "1. Ring road to the bridge", "2. Fuel stop, 20 minutes", "3. Mountain pass (slow)", "4. Campsite gate closes at 6", "", "About 3 hours with stops."],
+];
+
+/** Someone shares a sample screen (a page of text that scrolls) for a while, then stops. */
+function startMockScreen(id: string, who: string, page = 0, forMs = 20_000) {
+  const lines = MOCK_PAGES[page % MOCK_PAGES.length]!;
+  runMockTrack(
+    id,
+    who,
+    "screen",
+    [1280, 720],
+    15,
+    (ctx, t) => {
+      ctx.fillStyle = page % 2 ? "#eef3fb" : "#f6f5f0";
+      ctx.fillRect(0, 0, 1280, 720);
+      ctx.fillStyle = "#1b1d1a";
+      lines.forEach((line, i) => {
+        ctx.font = i === 0 ? "600 40px system-ui, sans-serif" : "28px system-ui, sans-serif";
+        ctx.fillText(line, 96, 120 + i * 52 - ((t * 12) % 40));
+      });
+    },
+    forMs,
+  );
+}
+
 /** What the chosen scenario does to a call once it's talking. */
 function playMockScenario(id: string) {
+  // A direct call: a moment in, the other person turns their camera on,
+  // and a little later shares their screen for a while. (A group call's
+  // people do theirs as they join.)
+  const other = mockCall?.group ? null : (mockCall?.people[0]?.identity ?? mockCall?.friendId);
+  if (other) {
+    setTimeout(() => startMockCamera(id, other), 1500);
+    setTimeout(() => startMockScreen(id, other), 8000);
+  }
   const everyone = (patch: Partial<import("./bindings").CallPerson>, first = false) => (call: import("./bindings").CallInfo) => ({
     ...call,
     people: call.people.map((p, i) => (!first || i === 0 ? { ...p, ...patch } : p)),
@@ -712,6 +821,11 @@ function startMockGroupCall(chatId: string) {
       const people = [...mockCall.people, mockPerson(identity, i === 1)];
       if (i === 0) playMockScenario(id);
       mockCall = { ...mockCall, state: "active", answeredAt: startedAt, direct: true, rttMs: 18, quality: "good", people };
+      // Video in the group: everyone but the third turns their camera on,
+      // and the first two share screens at the same time for a while.
+      if (i !== 2) setTimeout(() => startMockCamera(id, identity), 1200);
+      if (i === 0) setTimeout(() => startMockScreen(id, identity, 0, 30_000), 9000);
+      if (i === 1) setTimeout(() => startMockScreen(id, identity, 1, 24_000), 8000);
       mockGroupCalls.set(chatId, { call: id, startedAt, people: [me, ...people.map((p) => p.identity)] });
       emitMock({ kind: "call" });
       emitMock({ kind: "chats" });
@@ -1454,6 +1568,7 @@ export const mockApi: CoreApi = {
   async hangUp() {
     const left = mockCall;
     mockCall = null;
+    stopMockVideo();
     // A group call goes on for the others.
     if (left?.group && left.state === "active") {
       const me = db.profile!.identityId;
@@ -1469,6 +1584,18 @@ export const mockApi: CoreApi = {
     Object.assign(mockSwitches, { microphone: on, deafened: on ? false : mockSwitches.deafened });
     if (mockCall) mockCall = { ...mockCall, ...mockSwitches };
     emitMock({ kind: "call" });
+  },
+  async setCallVideo(video, on) {
+    if (!mockCall) return;
+    mockCall = { ...mockCall, [video]: on };
+    emitMock({ kind: "call" });
+  },
+  // Your own video goes nowhere in the preview: there's no one to send it to.
+  sendVideoFrame: async () => ({ keyframe: false, skipped: false }),
+  setVideoDecodes: async () => {},
+  async watchVideo(onFrame) {
+    mockVideoWatchers.add(onFrame);
+    return () => mockVideoWatchers.delete(onFrame);
   },
   async setDeafened(on) {
     if (mockSwitches.deafened !== on) {
@@ -1506,6 +1633,10 @@ export const mockApi: CoreApi = {
   async setTalkKeyAnywhere() {},
   onTalkKey: () => () => {},
   voiceSettings: async () => structuredClone(mockVoice),
+  videoSettings: async () => structuredClone(mockVideo),
+  async setVideoSettings(settings) {
+    mockVideo = structuredClone(settings);
+  },
   async setVoiceSettings(settings) {
     mockVoice = structuredClone(settings);
   },

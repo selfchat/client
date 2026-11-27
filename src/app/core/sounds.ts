@@ -80,6 +80,9 @@ const SOUNDS: Record<SoundName, Note[]> = {
   youJoin: [...bell(Cs5, 0, 0.1, 0.45), ...bell(A5, 0.09, 0.2, 0.45)],
   youLeave: [...bell(A5, 0, 0.1, 0.45), ...bell(Cs5, 0.09, 0.2, 0.45)],
   join: [...bell(Cs5, 0, 0.08, 0.25), ...bell(A5, 0.07, 0.14, 0.25)],
+  // Someone shares their screen: three notes up; stopping, the same down.
+  shareStarted: [...bell(A5, 0, 0.07, 0.25), ...bell(Cs6, 0.07, 0.07, 0.25), ...bell(E6, 0.14, 0.16, 0.25)],
+  shareStopped: [...bell(E6, 0, 0.07, 0.25), ...bell(Cs6, 0.07, 0.07, 0.25), ...bell(A5, 0.14, 0.16, 0.25)],
   leave: [...bell(A5, 0, 0.08, 0.25), ...bell(Cs5, 0.07, 0.14, 0.25)],
   mute: [{ freq: [E4, A3], at: 0, length: 0.07, wave: "triangle", gain: 0.35 }],
   unmute: [{ freq: [A3, E4], at: 0, length: 0.07, wave: "triangle", gain: 0.35 }],

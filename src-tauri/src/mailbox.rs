@@ -110,8 +110,8 @@ async fn start(
         .unwrap_or_default()
         .into_iter()
         .map(|(service, key)| match service {
-            selfchat_core::GifKeyService::Klipy => selfchat_gifs::GifService::klipy(key.as_str()),
-            selfchat_core::GifKeyService::Giphy => selfchat_gifs::GifService::giphy(key.as_str()),
+            selfchat_core::GifKeyService::Klipy => selfchat_mailbox::GifService::klipy(key.as_str()),
+            selfchat_core::GifKeyService::Giphy => selfchat_mailbox::GifService::giphy(key.as_str()),
         })
         .collect();
     let node = Node::open(config).await.map_err(|e| e.to_string())?;

@@ -9,6 +9,8 @@ import type {
   CallInfo,
   CallSwitches,
   VoiceSettings,
+  VideoSettings,
+  CallVideo,
   TalkKey,
   MicTestLevels,
   HeldFor,
@@ -85,6 +87,8 @@ export type {
   ConnectionStats,
   GroupCallInfo,
   VoiceSettings,
+  VideoSettings,
+  CallVideo,
   Processing,
   NoiseStrength,
   InputMode,
@@ -485,6 +489,14 @@ export interface CoreApi {
   setMicrophone(on: boolean): Promise<void>;
   /** Stops you hearing the call, and turns your microphone off; or undoes it. */
   setDeafened(on: boolean): Promise<void>;
+  /** Turns your camera, or sharing your screen, on or off in the call. */
+  setCallVideo(video: CallVideo, on: boolean): Promise<void>;
+  /** One encoded frame of yours for the call (see lib/video-frame.ts): whether to make a keyframe next, and whether it was skipped. */
+  sendVideoFrame(bytes: Uint8Array): Promise<{ keyframe: boolean; skipped: boolean }>;
+  /** The codec families this device can decode, to tell the others in calls. */
+  setVideoDecodes(codecs: string[]): Promise<void>;
+  /** Frames from the call, each with who sent it, until the returned function is called. */
+  watchVideo(onFrame: (bytes: Uint8Array) => void): Promise<() => void>;
   /** The call on this device right now, if any. */
   currentCall(): Promise<CallInfo | null>;
   /** Your microphone and sound: the call's, or what the next call starts with. Set them with `setMicrophone` and `setDeafened`, in a call or not. */
@@ -511,6 +523,9 @@ export interface CoreApi {
   voiceSettings(): Promise<VoiceSettings>;
   /** Changes how you talk. A call that's on follows at once. */
   setVoiceSettings(settings: VoiceSettings): Promise<void>;
+  /** Your camera for video calls on this device, and how much video to send. */
+  videoSettings(): Promise<VideoSettings>;
+  setVideoSettings(settings: VideoSettings): Promise<void>;
   /** How loud you play people you changed in group calls, by identity, in percent. */
   personVolumes(): Promise<Record<string, number>>;
   /** Sets how loud one person plays in group calls, in percent (up to 200). */

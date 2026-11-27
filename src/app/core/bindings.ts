@@ -1669,6 +1669,29 @@ async setDeafened(on: boolean) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Turns your camera, or sharing your screen, on or off in the call.
+ */
+async setCallVideo(video: CallVideo, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_call_video", { video, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The video codec families this device can decode ("av1", "hevc", "vp9",
+ * "h264", "vp8"), as the window found them, to tell the others in calls.
+ */
+async setVideoDecodes(codecs: string[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_video_decodes", { codecs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The call on this device right now, if any.
  */
 async currentCall() : Promise<CallInfo | null> {
@@ -1782,6 +1805,28 @@ async voiceSettings() : Promise<Result<VoiceSettings, CommandError>> {
 async setVoiceSettings(settings: VoiceSettings) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_voice_settings", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Your camera for video calls on this computer, and how much video to send.
+ */
+async videoSettings() : Promise<Result<VideoSettings, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("video_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Changes your camera or video limits.
+ */
+async setVideoSettings(settings: VideoSettings) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_video_settings", { settings }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2236,7 +2281,15 @@ group: boolean;
 /**
  * Everyone else in the call right now, once it's on.
  */
-people: CallPerson[] }
+people: CallPerson[]; 
+/**
+ * Your camera is on in this call.
+ */
+camera?: boolean; 
+/**
+ * You're sharing your screen in this call.
+ */
+screen?: boolean }
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */
@@ -2299,7 +2352,21 @@ quality: CallQuality | null;
 /**
  * The connection to them was lost and is being got back.
  */
-reconnecting: boolean }
+reconnecting: boolean; 
+/**
+ * Their camera is on: their video shows instead of their picture.
+ */
+camera?: boolean; 
+/**
+ * They're sharing their screen.
+ */
+screen?: boolean; 
+/**
+ * The video codec families their device can decode ("av1", "hevc",
+ * "vp9", "h264", "vp8"). Empty until they say, or from apps before
+ * 0.27: send them H.264 or VP8.
+ */
+videoCodecs?: string[] }
 /**
  * How well a call's connection is doing, from its latency, jitter and
  * packet loss. The voice's bitrate follows it.
@@ -2447,6 +2514,10 @@ export type CallTrouble =
  * The connection was lost during the call.
  */
 "dropped"
+/**
+ * Your camera or your shared screen in a call.
+ */
+export type CallVideo = "camera" | "screen"
 export type ChatKind = "direct" | "group"
 /**
  * How messages reach the others in a chat right now.
@@ -3951,6 +4022,30 @@ export type UserStatus = "online" | "away" |
  * You look offline but still get messages.
  */
 "invisible"
+/**
+ * Your camera for video calls, on this device. By default: the system's
+ * camera, at the best it and the connection allow.
+ */
+export type VideoSettings = { 
+/**
+ * The camera's id as the app's web view knows it; none follows the
+ * system's.
+ */
+camera: string | null; 
+/**
+ * Its name when it was chosen, to find it again if the id changes.
+ */
+cameraName: string | null; 
+/**
+ * The most lines of picture to send: 360, 720, 1080, 1440 or 2160,
+ * or 0 for automatic: the best the camera and the connection allow.
+ */
+maxHeight: number; 
+/**
+ * The most frames a second to send: 15, 24, 30 or 60, or 0 for
+ * automatic.
+ */
+maxFps: number }
 /**
  * How you talk on calls, on this device.
  */

@@ -220,6 +220,10 @@ pub struct Net {
     call_switches: Mutex<call::Switches>,
     /// The microphone and speakers calls use.
     audio: call::CallAudio,
+    /// Where video from the call goes (the window that shows it).
+    video_sink: call::VideoSink,
+    /// The video codecs this device can decode, as the window found them.
+    video_decodes: Mutex<Vec<selfchat_proto::call::VideoCodec>>,
     /// How long a call rings before giving up.
     ring_for: Duration,
     /// When a call connection counts as lost, and how long to get it back.
@@ -334,6 +338,8 @@ impl Net {
             call: Mutex::new(None),
             call_switches: Mutex::new(call::Switches::default()),
             audio: call::CallAudio::default(),
+            video_sink: call::VideoSink::default(),
+            video_decodes: Mutex::new(Vec::new()),
             ring_for: cfg.ring_for,
             silent_for: cfg.silent_for,
             reconnect_for: cfg.reconnect_for,

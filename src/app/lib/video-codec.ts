@@ -1,0 +1,626 @@
+/**
+ * Encoding your camera or screen, and decoding everyone else's, with the
+ * window's own video codecs (WebCodecs). Hardware encoders come first: the
+ * graphics card's (NVENC on NVIDIA, Quick Sync on Intel, AMF on AMD,
+ * VideoToolbox on Apple, MediaCodec on Android), in the best codec the
+ * other side can decode: AV1, then HEVC, VP9 and H.264, with software
+ * H.264 or VP8 as the fallback. Quality adapts to the connection on its
+ * own. The bytes go through `video-frame.ts`; the call itself is the
+ * core's. No app imports, so the browser preview's sample calls can use it.
+ */
+import { encodeVideoFrame, type VideoTrackName } from "./video-frame.ts";
+
+/** Whether this window can encode and decode video at all. */
+export const CAN_DO_VIDEO = typeof VideoEncoder !== "undefined" && typeof VideoDecoder !== "undefined";
+
+export type CodecFamily = "av1" | "hevc" | "vp9" | "h264" | "vp8";
+
+/** The order to try codecs in: newest and most efficient first. */
+export const BEST_FIRST: CodecFamily[] = ["av1", "hevc", "vp9", "h264", "vp8"];
+/** What to send someone who hasn't said what they can decode (an older app). */
+export const SAFE_CODECS: CodecFamily[] = ["h264", "vp8"];
+/** Codecs fast enough to encode in software in real time. */
+const SOFTWARE: CodecFamily[] = ["h264", "vp8"];
+
+/** The family of a WebCodecs codec string. */
+export function familyOf(codec: string): CodecFamily | null {
+  const prefix = codec.split(".")[0];
+  if (prefix === "avc1" || prefix === "avc3") return "h264";
+  if (prefix === "vp8") return "vp8";
+  if (prefix === "vp09" || prefix === "vp9") return "vp9";
+  if (prefix === "av01") return "av1";
+  if (prefix === "hvc1" || prefix === "hev1") return "hevc";
+  return null;
+}
+
+/**
+ * The codec string for a family at a size and frame rate: the profile and
+ * level that cover it (High profile H.264, Main AV1, HEVC and VP9).
+ */
+export function codecString(family: CodecFamily, width: number, height: number, fps: number): string {
+  const rate = width * height * fps;
+  const tier = rate <= 1920 * 1080 * 30 ? 0 : rate <= 1920 * 1080 * 60 ? 1 : rate <= 3840 * 2160 * 30 ? 2 : 3;
+  switch (family) {
+    case "av1":
+      return ["av01.0.08M.08", "av01.0.09M.08", "av01.0.12M.08", "av01.0.13M.08"][tier]!;
+    case "hevc":
+      return ["hvc1.1.6.L120.B0", "hvc1.1.6.L123.B0", "hvc1.1.6.L150.B0", "hvc1.1.6.L153.B0"][tier]!;
+    case "vp9":
+      return ["vp09.00.40.08", "vp09.00.41.08", "vp09.00.50.08", "vp09.00.51.08"][tier]!;
+    case "h264":
+      return ["avc1.640028", "avc1.64002a", "avc1.640033", "avc1.640034"][tier]!;
+    case "vp8":
+      return "vp8";
+  }
+}
+
+/**
+ * Bits a second for a size and frame rate. Newer codecs need fewer for the
+ * same picture; a screen needs more per pixel, for sharp text.
+ */
+export function videoBitrate(width: number, height: number, fps: number, opts: { screen?: boolean; family?: CodecFamily } = {}): number {
+  const efficiency = { av1: 0.6, hevc: 0.65, vp9: 0.7, h264: 1, vp8: 1.1 }[opts.family ?? "h264"];
+  const perPixel = (opts.screen ? 0.12 : 0.08) * efficiency;
+  const ceiling = opts.screen ? 16_000_000 : 10_000_000;
+  return Math.round(Math.min(ceiling, Math.max(200_000, width * height * fps * perPixel)));
+}
+
+/** Even sizes, which encoders need, scaled down to at most `maxHeight` lines (0: as it comes). */
+export function encodeSize(width: number, height: number, maxHeight: number): { width: number; height: number } {
+  const scale = maxHeight > 0 ? Math.min(1, maxHeight / Math.max(1, height)) : 1;
+  const even = (n: number) => Math.max(2, Math.round((n * scale) / 2) * 2);
+  return { width: even(width), height: even(height) };
+}
+
+/** Heights quality steps through, best first. */
+export const LADDER = [2160, 1440, 1080, 720, 540, 360, 240];
+
+export type Capabilities = {
+  /** Codecs this window can decode. */
+  decodes: CodecFamily[];
+  /** Codecs the graphics card (or other hardware) can encode. */
+  hardware: CodecFamily[];
+  /** Codecs that encode in software here. */
+  software: CodecFamily[];
+};
+
+let probed: Promise<Capabilities> | null = null;
+
+/** What this device can encode and decode, found once and kept. */
+export function capabilities(): Promise<Capabilities> {
+  probed ??= (async () => {
+    const none: Capabilities = { decodes: [], hardware: [], software: [] };
+    if (!CAN_DO_VIDEO) return none;
+    const caps = none;
+    for (const family of BEST_FIRST) {
+      const codec = codecString(family, 1920, 1080, 30);
+      const base = { codec, width: 1920, height: 1080, framerate: 30, bitrate: 4_000_000, latencyMode: "realtime" as const, ...annexB(family) };
+      const ok = async (f: () => Promise<{ supported?: boolean }>) => {
+        try {
+          return !!(await f()).supported;
+        } catch {
+          return false;
+        }
+      };
+      if (await ok(() => VideoDecoder.isConfigSupported({ codec }))) caps.decodes.push(family);
+      if (await ok(() => VideoEncoder.isConfigSupported({ ...base, hardwareAcceleration: "prefer-hardware" }))) caps.hardware.push(family);
+      if (SOFTWARE.includes(family) && (await ok(() => VideoEncoder.isConfigSupported({ ...base, hardwareAcceleration: "prefer-software" }))))
+        caps.software.push(family);
+    }
+    return caps;
+  })();
+  return probed;
+}
+
+/** H.264 and HEVC as plain Annex B, so the decoder needs nothing more. */
+function annexB(family: CodecFamily): Partial<VideoEncoderConfig> {
+  if (family === "h264") return { avc: { format: "annexb" } };
+  if (family === "hevc") return { hevc: { format: "annexb" } } as Partial<VideoEncoderConfig>;
+  return {};
+}
+
+/**
+ * The encoder to use for a size: the best codec every receiver can decode,
+ * on the graphics card first, then in software.
+ */
+export async function pickEncoder(
+  width: number,
+  height: number,
+  fps: number,
+  opts: { screen: boolean; receivers: CodecFamily[]; motion?: boolean },
+): Promise<VideoEncoderConfig | null> {
+  if (!CAN_DO_VIDEO) return null;
+  const caps = await capabilities();
+  const allowed = opts.receivers.length > 0 ? opts.receivers : SAFE_CODECS;
+  const tries: VideoEncoderConfig[] = [];
+  for (const family of BEST_FIRST.filter((f) => allowed.includes(f) && caps.hardware.includes(f))) {
+    tries.push(config(family, width, height, fps, opts.screen, "prefer-hardware", opts.motion));
+  }
+  for (const family of SOFTWARE.filter((f) => allowed.includes(f))) {
+    tries.push(config(family, width, height, fps, opts.screen, "no-preference", opts.motion));
+  }
+  for (const c of tries) {
+    try {
+      if ((await VideoEncoder.isConfigSupported(c)).supported) return c;
+    } catch {
+      // Not this one.
+    }
+  }
+  return null;
+}
+
+function config(family: CodecFamily, width: number, height: number, fps: number, screen: boolean, hw: HardwareAcceleration, motion = false): VideoEncoderConfig {
+  return {
+    codec: codecString(family, width, height, fps),
+    width,
+    height,
+    framerate: fps,
+    bitrate: videoBitrate(width, height, fps, { screen, family }),
+    bitrateMode: "variable",
+    latencyMode: "realtime",
+    hardwareAcceleration: hw,
+    // A shared screen keeps text sharp (the encoder may drop frames for
+    // it), unless it's shared for motion, like a video or a game.
+    contentHint: screen && !motion ? "detail" : "motion",
+    ...annexB(family),
+  } as VideoEncoderConfig;
+}
+
+/** How the call's connection is doing, as the core says. */
+export type Quality = "excellent" | "good" | "fair" | "poor" | null;
+
+/** The best height a call's connection quality allows. */
+export function qualityCap(q: Quality, screen: boolean): number {
+  if (q === "poor") return screen ? 720 : 360;
+  if (q === "fair") return screen ? 1080 : 720;
+  return Infinity;
+}
+
+export type SenderInfo = {
+  codec: string;
+  family: CodecFamily;
+  hardware: boolean;
+  width: number;
+  height: number;
+  fps: number;
+  bitrate: number;
+};
+
+/** What the core says about each frame sent. */
+export type Sent = { keyframe: boolean; skipped: boolean };
+
+/** How often the sender looks at how sending went. */
+const ADAPT_EVERY_MS = 1000;
+/** Skips in a second that mean "send less". */
+const TOO_MANY_SKIPS = 2;
+/** A clean stretch, in seconds, before trying more. */
+const CLEAN_TO_GROW = 6;
+
+/**
+ * One of your tracks, encoded and handed to `send` frame by frame. It
+ * starts at the best your source and limits allow and adapts on its own:
+ * frames skipped because a connection couldn't keep up lower the bitrate,
+ * then the resolution; a clean stretch raises them again, up to the limits
+ * and what the call's connection quality allows. Feed it frames with
+ * `encode`; it closes each one.
+ */
+export class VideoSender {
+  private encoder: VideoEncoder | null = null;
+  private config: VideoEncoderConfig | null = null;
+  private configuring: Promise<void> | null = null;
+  private seq = 0;
+  private lastKey = 0;
+  private wantKey = true;
+  private lastFrameAt = -Infinity;
+  private closed = false;
+  /** The source's own size, from its frames. */
+  private source = { width: 0, height: 0 };
+  /** Where on the ladder (an index into LADDER, after the limit), and the bitrate there. */
+  private step = 0;
+  private bitrate = 0;
+  private skips = 0;
+  private clean = 0;
+  private adaptTimer: ReturnType<typeof setInterval>;
+  private quality: Quality = null;
+  private receivers: CodecFamily[] = [];
+  info: SenderInfo | null = null;
+
+  private readonly track: VideoTrackName;
+  private limits: { maxHeight: number; maxFps: number };
+  private readonly send: (bytes: Uint8Array) => Promise<Sent>;
+  private readonly onError?: (message: string) => void;
+  /** A screen shared for motion (a video, a game) rather than sharp text. */
+  private readonly motion: boolean;
+
+  constructor(
+    track: VideoTrackName,
+    limits: { maxHeight: number; maxFps: number },
+    send: (bytes: Uint8Array) => Promise<Sent>,
+    onError?: (message: string) => void,
+    opts: { motion?: boolean } = {},
+  ) {
+    this.motion = !!opts.motion;
+    this.track = track;
+    this.limits = limits;
+    this.send = send;
+    this.onError = onError;
+    this.adaptTimer = setInterval(() => this.adapt(), ADAPT_EVERY_MS);
+  }
+
+  /** Asks for the next frame to be a keyframe. */
+  keyframe() {
+    this.wantKey = true;
+  }
+
+  /** The codecs everyone it sends to can decode; a change picks the encoder again. */
+  setReceivers(codecs: CodecFamily[]) {
+    const same = codecs.length === this.receivers.length && codecs.every((c) => this.receivers.includes(c));
+    if (same) return;
+    this.receivers = codecs;
+    this.restart();
+  }
+
+  /** How the call's connection is doing: a poor one caps the resolution. */
+  setQuality(q: Quality) {
+    if (q === this.quality) return;
+    this.quality = q;
+    if (this.height() > qualityCap(q, this.track === "screen")) this.restart();
+  }
+
+  /** New limits (from settings or the share dialog). */
+  setLimits(limits: { maxHeight: number; maxFps: number }) {
+    if (limits.maxHeight === this.limits.maxHeight && limits.maxFps === this.limits.maxFps) return;
+    this.limits = limits;
+    this.step = 0;
+    this.restart();
+  }
+
+  private fps() {
+    return this.limits.maxFps > 0 ? this.limits.maxFps : 30;
+  }
+
+  /** The best height allowed: the source, your limit and the connection. */
+  private ceiling() {
+    const limit = this.limits.maxHeight > 0 ? this.limits.maxHeight : Infinity;
+    return Math.min(this.source.height || 720, limit, qualityCap(this.quality, this.track === "screen"));
+  }
+
+  /** The heights it can step through for this source and limits, best first. */
+  private ladder() {
+    const top = this.ceiling();
+    const rungs = LADDER.filter((h) => h < top);
+    return [top, ...rungs];
+  }
+
+  private height() {
+    const l = this.ladder();
+    return l[Math.min(this.step, l.length - 1)]!;
+  }
+
+  private restart() {
+    this.encoder?.close();
+    this.encoder = null;
+    this.config = null;
+  }
+
+  /** Once a second: less after skips, more after a clean stretch. */
+  private adapt() {
+    if (!this.config || this.closed) return;
+    const family = familyOf(this.config.codec) ?? "h264";
+    const size = { width: this.config.width, height: this.config.height };
+    const full = videoBitrate(size.width, size.height, this.fps(), { screen: this.track === "screen", family });
+    if (this.skips >= TOO_MANY_SKIPS) {
+      this.clean = 0;
+      this.bitrate = Math.round(this.bitrate * 0.7);
+      if (this.bitrate < full * 0.45 && this.step < this.ladder().length - 1) {
+        // Fewer bits can't keep this size sharp: a size down.
+        this.step++;
+        this.restart();
+      } else {
+        this.retune();
+      }
+    } else if (this.skips === 0 && ++this.clean >= CLEAN_TO_GROW) {
+      this.clean = 0;
+      if (this.bitrate < full) {
+        this.bitrate = Math.min(full, Math.round(this.bitrate * 1.15));
+        this.retune();
+      } else if (this.step > 0) {
+        this.step--;
+        this.restart();
+      }
+    }
+    this.skips = 0;
+  }
+
+  private retune() {
+    if (!this.encoder || !this.config) return;
+    try {
+      this.config = { ...this.config, bitrate: this.bitrate };
+      this.encoder.configure(this.config);
+      if (this.info) this.info = { ...this.info, bitrate: this.bitrate };
+    } catch {
+      this.restart();
+    }
+  }
+
+  /** Encodes one frame (closing it), unless it comes too soon or the encoder is behind. */
+  encode(frame: VideoFrame) {
+    const now = performance.now();
+    const due = 1000 / this.fps();
+    this.source = { width: frame.displayWidth, height: frame.displayHeight };
+    if (this.closed || now - this.lastFrameAt < due * 0.9 || (this.encoder && this.encoder.encodeQueueSize > 2)) {
+      frame.close();
+      return;
+    }
+    const size = encodeSize(frame.displayWidth, frame.displayHeight, this.height());
+    if (!this.encoder || this.config?.width !== size.width || this.config?.height !== size.height) {
+      // A new size (or the first frame): set up an encoder for it first.
+      if (!this.configuring) this.configuring = this.setUp(size.width, size.height).finally(() => (this.configuring = null));
+      frame.close();
+      return;
+    }
+    this.lastFrameAt = now;
+    const keyFrame = this.wantKey || now - this.lastKey > 2000;
+    if (keyFrame) {
+      this.wantKey = false;
+      this.lastKey = now;
+    }
+    try {
+      this.encoder.encode(frame, { keyFrame });
+    } catch {
+      this.wantKey = true;
+    }
+    frame.close();
+  }
+
+  private async setUp(width: number, height: number) {
+    const config = await pickEncoder(width, height, this.fps(), { screen: this.track === "screen", receivers: this.receivers, motion: this.motion });
+    if (this.closed) return;
+    if (!config) {
+      this.onError?.("This device can't encode video for this call.");
+      return;
+    }
+    // Keep a bitrate learned on a slow connection, within this size's range.
+    if (this.bitrate > 0) config.bitrate = Math.min(config.bitrate ?? this.bitrate, Math.max(this.bitrate, (config.bitrate ?? 0) * 0.45));
+    this.bitrate = config.bitrate ?? 1_000_000;
+    this.encoder?.close();
+    const encoder = new VideoEncoder({
+      output: (chunk) => void this.output(chunk, config),
+      error: () => {
+        // Start again with the next frame.
+        this.encoder = null;
+        this.wantKey = true;
+      },
+    });
+    try {
+      encoder.configure(config);
+    } catch {
+      this.onError?.("This device can't encode video for this call.");
+      return;
+    }
+    this.encoder = encoder;
+    this.config = config;
+    this.wantKey = true;
+    this.info = {
+      codec: config.codec,
+      family: familyOf(config.codec) ?? "h264",
+      hardware: config.hardwareAcceleration === "prefer-hardware",
+      width,
+      height,
+      fps: this.fps(),
+      bitrate: this.bitrate,
+    };
+  }
+
+  private async output(chunk: EncodedVideoChunk, config: VideoEncoderConfig) {
+    const data = new Uint8Array(chunk.byteLength);
+    chunk.copyTo(data);
+    const bytes = encodeVideoFrame(
+      {
+        track: this.track,
+        keyframe: chunk.type === "key",
+        seq: this.seq++,
+        timestampUs: chunk.timestamp,
+        width: config.width,
+        height: config.height,
+        codec: config.codec,
+      },
+      data,
+    );
+    if (!bytes) return;
+    try {
+      const sent = await this.send(bytes);
+      if (sent.keyframe) this.wantKey = true;
+      if (sent.skipped) this.skips++;
+    } catch {
+      // The call is ending.
+    }
+  }
+
+  close() {
+    this.closed = true;
+    clearInterval(this.adaptTimer);
+    try {
+      this.encoder?.close();
+    } catch {
+      // Already closed.
+    }
+    this.encoder = null;
+  }
+}
+
+/**
+ * Feeds a camera or screen track to a sender until stopped. Uses the
+ * track's own frames where the window offers them, else takes frames from
+ * a hidden video element.
+ */
+export function pumpTrack(track: MediaStreamTrack, sender: VideoSender): () => void {
+  let stopped = false;
+  const Processor = (globalThis as { MediaStreamTrackProcessor?: new (o: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> } })
+    .MediaStreamTrackProcessor;
+  if (Processor) {
+    const reader = new Processor({ track }).readable.getReader();
+    void (async () => {
+      while (!stopped) {
+        const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
+        if (done || !value) break;
+        if (stopped) value.close();
+        else sender.encode(value);
+      }
+    })();
+    return () => {
+      stopped = true;
+      void reader.cancel().catch(() => {});
+    };
+  }
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = new MediaStream([track]);
+  void video.play().catch(() => {});
+  const take = () => {
+    if (stopped) return;
+    if (video.readyState >= 2 && video.videoWidth > 0) {
+      try {
+        sender.encode(new VideoFrame(video, { timestamp: Math.round(performance.now() * 1000) }));
+      } catch {
+        // Not ready yet.
+      }
+    }
+    if ("requestVideoFrameCallback" in video) video.requestVideoFrameCallback(take);
+    else setTimeout(take, 16);
+  };
+  take();
+  return () => {
+    stopped = true;
+    video.srcObject = null;
+  };
+}
+
+type Incoming = { decoder: VideoDecoder; codec: string; waitingForKey: boolean };
+
+/** A track that drew nothing for this long has stopped: their picture shows again. */
+export const STALE_AFTER_MS = 3000;
+
+/**
+ * Everyone's video coming in: one decoder for each person's track (hardware
+ * where the device has one), drawing onto whichever canvases show it. A
+ * track that missed a frame waits for the next keyframe; one that stops
+ * arriving counts as stopped after a few seconds.
+ */
+export class VideoHub {
+  private incoming = new Map<string, Incoming>();
+  private canvases = new Map<string, Set<HTMLCanvasElement>>();
+  /** When each track last drew a picture, for "is their video showing". */
+  readonly lastDrawn = new Map<string, number>();
+  /** The size each track arrives in, for Call details. */
+  readonly sizes = new Map<string, { width: number; height: number; codec: string }>();
+  private listeners = new Set<() => void>();
+  private staleTimer: ReturnType<typeof setInterval> | null = null;
+
+  static key(identity: string, track: VideoTrackName) {
+    return `${identity}:${track}`;
+  }
+
+  /** Shows a track on a canvas until the returned function is called. */
+  show(key: string, canvas: HTMLCanvasElement): () => void {
+    let set = this.canvases.get(key);
+    if (!set) this.canvases.set(key, (set = new Set()));
+    set.add(canvas);
+    return () => set!.delete(canvas);
+  }
+
+  /** Calls `f` when a track starts or stops drawing. */
+  subscribe(f: () => void): () => void {
+    this.listeners.add(f);
+    return () => this.listeners.delete(f);
+  }
+
+  private changed() {
+    for (const l of this.listeners) l();
+  }
+
+  /** One frame from the call. */
+  push(frame: { identity: string; track: VideoTrackName; keyframe: boolean; timestampUs: number; width: number; height: number; codec: string; data: Uint8Array }) {
+    if (!CAN_DO_VIDEO) return;
+    this.staleTimer ??= setInterval(() => this.dropStale(), 1000);
+    const key = VideoHub.key(frame.identity, frame.track);
+    let inc = this.incoming.get(key);
+    if (!inc || inc.codec !== frame.codec || inc.decoder.state === "closed") {
+      if (inc && inc.decoder.state !== "closed") inc.decoder.close();
+      const decoder = new VideoDecoder({
+        output: (picture) => this.draw(key, picture),
+        error: () => {
+          const now = this.incoming.get(key);
+          if (now) now.waitingForKey = true;
+        },
+      });
+      try {
+        decoder.configure({ codec: frame.codec, optimizeForLatency: true, hardwareAcceleration: "no-preference" });
+      } catch {
+        return;
+      }
+      inc = { decoder, codec: frame.codec, waitingForKey: true };
+      this.incoming.set(key, inc);
+    }
+    this.sizes.set(key, { width: frame.width, height: frame.height, codec: frame.codec });
+    if (inc.waitingForKey && !frame.keyframe) return;
+    try {
+      if (inc.decoder.state === "unconfigured") inc.decoder.configure({ codec: frame.codec, optimizeForLatency: true });
+      // Far behind: drop to the next keyframe rather than show old frames.
+      if (inc.decoder.decodeQueueSize > 4 && !frame.keyframe) {
+        inc.waitingForKey = true;
+        return;
+      }
+      inc.decoder.decode(new EncodedVideoChunk({ type: frame.keyframe ? "key" : "delta", timestamp: frame.timestampUs, data: frame.data }));
+      inc.waitingForKey = false;
+    } catch {
+      inc.waitingForKey = true;
+    }
+  }
+
+  private draw(key: string, picture: VideoFrame) {
+    for (const canvas of this.canvases.get(key) ?? []) {
+      if (canvas.width !== picture.displayWidth || canvas.height !== picture.displayHeight) {
+        canvas.width = picture.displayWidth;
+        canvas.height = picture.displayHeight;
+      }
+      canvas.getContext("2d")?.drawImage(picture, 0, 0);
+    }
+    picture.close();
+    const first = !this.lastDrawn.has(key);
+    this.lastDrawn.set(key, performance.now());
+    if (first) this.changed();
+  }
+
+  /** Tracks that stopped arriving (lost, not turned off) show the person's picture again. */
+  private dropStale() {
+    const now = performance.now();
+    let any = false;
+    for (const [key, at] of this.lastDrawn) {
+      if (now - at > STALE_AFTER_MS) {
+        this.lastDrawn.delete(key);
+        any = true;
+      }
+    }
+    if (any) this.changed();
+  }
+
+  /** Forgets a track that stopped, so it starts afresh. */
+  forget(key: string) {
+    const inc = this.incoming.get(key);
+    if (inc && inc.decoder.state !== "closed") inc.decoder.close();
+    this.incoming.delete(key);
+    this.sizes.delete(key);
+    if (this.lastDrawn.delete(key)) this.changed();
+  }
+
+  /** The call ended: everything goes. */
+  reset() {
+    for (const key of [...this.incoming.keys()]) this.forget(key);
+    this.lastDrawn.clear();
+    if (this.staleTimer) clearInterval(this.staleTimer);
+    this.staleTimer = null;
+    this.changed();
+  }
+}

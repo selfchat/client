@@ -36,6 +36,9 @@ export const SOUND_KINDS = {
   undeafen: "calls",
   pttOn: "calls",
   pttOff: "calls",
+  // Screen sharing
+  shareStarted: "calls",
+  shareStopped: "calls",
 } as const satisfies Record<string, SoundKind>;
 
 export type SoundName = keyof typeof SOUND_KINDS;
@@ -115,7 +118,7 @@ export interface CallMoment {
   deafened?: boolean;
   reconnecting: boolean;
   /** Everyone else in it. */
-  people: readonly { identity: string }[];
+  people: readonly { identity: string; screen?: boolean }[];
 }
 
 export interface CallSoundContext {
@@ -141,6 +144,12 @@ export function callSounds(was: CallMoment | null, now: CallMoment | null, ctx: 
     if (was.reconnecting && !now.reconnecting) out.push("reconnected");
     if (!!was.deafened !== !!now.deafened) out.push(now.deafened ? "deafen" : "undeafen");
     else if (!now.deafened && was.microphone !== now.microphone) out.push(now.microphone ? "unmute" : "mute");
+    // Someone starting or stopping sharing their screen.
+    const sharing = (m: CallMoment) => new Set(m.people.filter((p) => p.screen).map((p) => p.identity));
+    const sharedBefore = sharing(was);
+    const sharedNow = sharing(now);
+    if ([...sharedNow].some((id) => !sharedBefore.has(id))) out.push("shareStarted");
+    else if ([...sharedBefore].some((id) => !sharedNow.has(id) && now.people.some((p) => p.identity === id))) out.push("shareStopped");
     if (ctx.room(now) && ctx.settled && !was.reconnecting && !now.reconnecting && now.people.length + 1 <= CROWD) {
       const before = new Set(was.people.map((p) => p.identity));
       const after = new Set(now.people.map((p) => p.identity));

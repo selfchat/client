@@ -70,7 +70,17 @@ impl VoiceRoom {
         lock(&self.members)
             .iter()
             .filter(|m| m.identity != self.me)
-            .map(|m| CallPerson { identity: m.identity.clone(), muted: m.muted, deafened: m.sound_off, quality: None, reconnecting: false })
+            .map(|m| CallPerson {
+                identity: m.identity.clone(),
+                muted: m.muted,
+                deafened: m.sound_off,
+                quality: None,
+                reconnecting: false,
+                // Voice channels carry voice only.
+                camera: false,
+                screen: false,
+                video_codecs: Vec::new(),
+            })
             .collect()
     }
 
@@ -161,6 +171,8 @@ impl Net {
             reconnecting: false,
             group: true,
             people: Vec::new(),
+            camera: false,
+            screen: false,
         };
         let mut slot = CallSlot::new(info, switches);
         let room = Arc::new(VoiceRoom {
