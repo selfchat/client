@@ -479,7 +479,11 @@ pub fn run() {
             let core = wake::open_core(core_dir, Box::new(KeyringSecrets::new("selfchat", user)))?;
             wake::ui_started();
             let handle = app.handle().clone();
+            let sink_core = Arc::downgrade(&core);
             core.set_event_sink(move |event| {
+                if let Some(core) = sink_core.upgrade() {
+                    wake::after_event(&core, &event);
+                }
                 let _ = handle.emit("core", event);
             });
             app.manage(core);

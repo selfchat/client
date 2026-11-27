@@ -25,6 +25,8 @@ use selfchat_proto::push::{PushPlatform, WakeTarget, DEFAULT_RELAY};
 static CORE: Mutex<Option<(PathBuf, Arc<Core>)>> = Mutex::new(None);
 /// The app's own screens have started in this process.
 static UI_RUNNING: AtomicBool = AtomicBool::new(false);
+/// The app's screens are showing (Android: the activity is started).
+static UI_VISIBLE: AtomicBool = AtomicBool::new(false);
 /// A push token that came before there was an account to give it to.
 static PENDING: Mutex<Option<WakeTarget>> = Mutex::new(None);
 /// Held while a woken app collects mail without a screen: the app's own
@@ -60,6 +62,33 @@ pub fn data_location(data_dir: &Path) -> (PathBuf, String) {
 /// network that's running.
 pub fn ui_started() {
     UI_RUNNING.store(true, Ordering::SeqCst);
+}
+
+/// The app's screens appeared or went away.
+pub fn set_ui_visible(visible: bool) {
+    UI_VISIBLE.store(visible, Ordering::SeqCst);
+}
+
+/// An event from the engine while the app's screens own it. A new message
+/// that comes while they aren't showing (the phone's app is in the
+/// background, or swiped away with the background connection running) is
+/// shown natively; while they are showing, the app shows its own chime.
+/// The app's own system notifications are off on Android, so no message is
+/// ever shown twice.
+pub fn after_event(core: &Core, event: &selfchat_core::CoreEvent) {
+    if !matches!(event, selfchat_core::CoreEvent::Incoming { .. }) || UI_VISIBLE.load(Ordering::SeqCst) {
+        return;
+    }
+    #[cfg(target_os = "android")]
+    if let Ok(n) = core.notifications_for(vec![event.clone()]) {
+        if !n.is_empty() {
+            if let Ok(json) = serde_json::to_string(&n) {
+                jni_entry::notify_native(&json);
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = core;
 }
 
 /// The engine open in this process, if any.
@@ -273,6 +302,34 @@ mod jni_entry {
     use jni::sys::jstring;
     use jni::JNIEnv;
 
+    /// The JVM and `ConnectionService`, found on a Java thread (native
+    /// threads can't find app classes) for later calls from any thread.
+    static KOTLIN: std::sync::OnceLock<(jni::JavaVM, jni::objects::GlobalRef)> = std::sync::OnceLock::new();
+
+    fn remember(env: &mut JNIEnv) {
+        if KOTLIN.get().is_some() {
+            return;
+        }
+        let (Ok(vm), Ok(class)) = (env.get_java_vm(), env.find_class("app/selfchat/ConnectionService")) else {
+            let _ = env.exception_clear();
+            return;
+        };
+        if let Ok(global) = env.new_global_ref(class) {
+            let _ = KOTLIN.set((vm, global));
+        }
+    }
+
+    /// The app's screens appeared (true) or went away (false).
+    #[no_mangle]
+    pub extern "system" fn Java_app_selfchat_WakeWorker_uiVisible(mut env: JNIEnv, _class: JClass, visible: jni::sys::jboolean) {
+        remember(&mut env);
+        super::set_ui_visible(visible != 0);
+    }
+
+    pub(super) fn notify_native(json: &str) {
+        call_kotlin("notify", "(Ljava/lang/String;)V", json);
+    }
+
     fn text(env: &mut JNIEnv, s: &JString) -> Option<String> {
         env.get_string(s).ok().map(Into::into)
     }
@@ -315,6 +372,7 @@ mod jni_entry {
     #[no_mangle]
     pub extern "system" fn Java_app_selfchat_WakeWorker_startConnection(mut env: JNIEnv, _class: JClass, data_dir: JString) -> jni::sys::jboolean {
         let Some(dir) = text(&mut env, &data_dir) else { return 0 };
+        remember(&mut env);
         let ok = std::panic::catch_unwind(|| {
             super::start_connection(&PathBuf::from(dir), |n| {
                 if let Ok(json) = serde_json::to_string(&n) {
@@ -337,19 +395,11 @@ mod jni_entry {
     /// comes from the app's own class loader, which native threads can't search.
     fn call_kotlin(method: &str, sig: &str, arg: &str) {
         let _ = std::panic::catch_unwind(|| {
-            let ctx = ndk_context::android_context();
-            // SAFETY: the pointers come from the Android runtime, which keeps
-            // them alive for the life of the app.
-            let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else { return };
+            let Some((vm, global)) = KOTLIN.get() else { return };
             let Ok(mut env) = vm.attach_current_thread() else { return };
-            let context = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
             let result: jni::errors::Result<()> = (|| {
-                let loader = env.call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
-                let name = env.new_string("app.selfchat.ConnectionService")?;
-                let class = env
-                    .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[(&name).into()])?
-                    .l()?;
-                let class = JClass::from(class);
+                // SAFETY: the global reference lives as long as the process.
+                let class = JClass::from(unsafe { jni::objects::JObject::from_raw(global.as_obj().as_raw()) });
                 if sig.starts_with("()") {
                     env.call_static_method(&class, method, sig, &[])?;
                 } else {

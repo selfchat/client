@@ -6685,7 +6685,6 @@ dependencies = [
  "block2",
  "cpal",
  "jni 0.21.1",
- "ndk-context",
  "objc2",
  "objc2-avf-audio",
  "objc2-foundation",

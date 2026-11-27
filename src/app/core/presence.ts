@@ -146,6 +146,8 @@ export function useMessageNotifications(currentChatId: string | null) {
       else void playSound(messageSound(e.mentionsMe), { muted: e.muted, mention: e.mentionsMe });
       if (e.muted && !e.mentionsMe) return;
       if (document.hasFocus()) return;
+      // Android shows these itself, also when the app is closed (see wake.rs).
+      if (/Android/.test(navigator.userAgent)) return;
       void (async () => {
         if (await isDnd()) return;
         // The taskbar button flashes too (the Dock icon bounces on a Mac).

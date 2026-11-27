@@ -19,6 +19,27 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
+    // Back on the first screen: to the background, so the connection keeps running.
+    webView.addJavascriptInterface(object {
+      @android.webkit.JavascriptInterface
+      fun moveToBack() {
+        runOnUiThread { moveTaskToBack(true) }
+      }
+    }, "SelfchatAndroid")
+  }
+
+  // The app's screens showing or not decides who shows a new message's notification.
+  override fun onStart() {
+    super.onStart()
+    WakeWorker.uiVisible(true)
+  }
+
+  // Leaving the app: start or stop the background connection to match the
+  // settings (Settings › Running in the background may have just changed).
+  override fun onStop() {
+    WakeWorker.uiVisible(false)
+    super.onStop()
+    ConnectionService.sync(this)
   }
 
   override fun onNewIntent(intent: Intent) {

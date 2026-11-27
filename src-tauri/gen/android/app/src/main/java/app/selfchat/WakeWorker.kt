@@ -69,6 +69,9 @@ class WakeWorker(context: Context, params: WorkerParameters) : Worker(context, p
 
     @JvmStatic external fun stopConnection()
 
+    /** The app's screens are showing (true) or not. */
+    @JvmStatic external fun uiVisible(visible: Boolean)
+
     /** Collects mail now, once. A wake-up that comes while one runs is run after it. */
     fun enqueue(context: Context) {
       val request = OneTimeWorkRequestBuilder<WakeWorker>()

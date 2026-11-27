@@ -29,6 +29,17 @@ function pressEscape() {
   target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
 }
 
+/**
+ * Back on the first screen sends the app to the background, like other
+ * phone apps, so the background connection keeps running. Closes the app
+ * only where the phone's shell can't do that.
+ */
+function moveToBack() {
+  const shell = (window as unknown as { SelfchatAndroid?: { moveToBack?: () => void } }).SelfchatAndroid;
+  if (shell?.moveToBack) shell.moveToBack();
+  else void exit(0);
+}
+
 /** Starts handling the back button. Returns a function that stops it. Does nothing off Android. */
 export function handleBackButton(): () => void {
   if (!isTauri() || !/Android/.test(navigator.userAgent)) return () => {};
@@ -37,7 +48,7 @@ export function handleBackButton(): () => void {
   void onBackButtonPress(({ canGoBack }) => {
     if (somethingOnTop()) pressEscape();
     else if (canGoBack) history.back();
-    else void exit(0);
+    else moveToBack();
   }).then((listener) => {
     if (stopped) void listener.unregister();
     else stop = () => void listener.unregister();
