@@ -4,6 +4,12 @@
 //! endpoint, keyed with the device key it will keep, that answers only the
 //! link protocol and publishes where to find it under the code. An existing
 //! device runs [`Net::add_device`] with the code.
+//!
+//! The code can also start on the existing device: it shows the code (as a
+//! QR code, for a phone's camera) and keeps looking for it with
+//! [`Net::add_device_within`], while the new device scans it and listens
+//! under it with [`DeviceCodeListener::start_with`]. Same protocol either way:
+//! whoever made the code, both devices know it and nobody else does.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -70,7 +76,18 @@ struct Shared {
 
 impl DeviceCodeListener {
     pub async fn start(core: Arc<Core>, cfg: NetConfig) -> Result<Self> {
-        let code = link::new_code();
+        Self::start_with(core, cfg, None).await
+    }
+
+    /// Like [`start`](Self::start), but listens under `code` when it's given:
+    /// one the existing device made and showed, scanned or typed here.
+    pub async fn start_with(core: Arc<Core>, cfg: NetConfig, code: Option<&str>) -> Result<Self> {
+        let code = match code {
+            Some(c) => link::normalize(c).ok_or_else(|| {
+                Error::Protocol("That doesn't look like a code. It's 8 letters and numbers, like 7KQ2-M9XD.".into())
+            })?,
+            None => link::new_code(),
+        };
         let device = DeviceKey::generate();
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(SecretKey::from_bytes(&device.to_bytes()))
@@ -281,9 +298,20 @@ impl Net {
     /// On an existing device: finds the new device showing `code` and sends
     /// it the account. Returns the new device's name.
     pub async fn add_device(&self, code: &str) -> Result<String> {
+        self.add_device_inner(code, None).await
+    }
+
+    /// Like [`add_device`](Self::add_device), but keeps looking for the new
+    /// device for up to `find_for`: for a code this device made and shows,
+    /// which the new device may not scan for a few minutes.
+    pub async fn add_device_within(&self, code: &str, find_for: Duration) -> Result<String> {
+        self.add_device_inner(code, Some(find_for)).await
+    }
+
+    async fn add_device_inner(&self, code: &str, find_for: Option<Duration>) -> Result<String> {
         let code = link::normalize(code)
             .ok_or_else(|| Error::Protocol("That doesn't look like a code. It's 8 letters and numbers, like 7KQ2-M9XD.".into()))?;
-        let device = self.find_link(&code).await?;
+        let device = self.find_link(&code, find_for).await?;
         let id = endpoint_id(&device)?;
         let conn = tokio::time::timeout(LINK_TIMEOUT, self.endpoint.connect(id, link::ALPN))
             .await
@@ -324,15 +352,22 @@ impl Net {
         Ok(name)
     }
 
-    /// The device id waiting under `code`.
-    async fn find_link(&self, code: &str) -> Result<String> {
+    /// The device id waiting under `code`. With `find_for`, the new device
+    /// may not be there yet (this device made the code), so keep looking.
+    async fn find_link(&self, code: &str, wait: Option<Duration>) -> Result<String> {
+        let find_for = wait.unwrap_or(FIND_FOR);
         if let Some(board) = &self.link_board {
-            return board
-                .lock()
-                .expect("board lock")
-                .get(code)
-                .cloned()
-                .ok_or_else(|| Error::Protocol("No device is showing that code.".into()));
+            let find_for = wait.unwrap_or_default();
+            let started = std::time::Instant::now();
+            loop {
+                if let Some(id) = board.lock().expect("board lock").get(code).cloned() {
+                    return Ok(id);
+                }
+                if started.elapsed() >= find_for {
+                    return Err(Error::Protocol("No device is showing that code.".into()));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
         let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding devices online is turned off.".into()))?;
         let key = SecretKey::from_bytes(&link::rendezvous_secret(code)).public();
@@ -353,7 +388,7 @@ impl Net {
                     return Ok(id);
                 }
             }
-            if started.elapsed() > FIND_FOR {
+            if started.elapsed() > find_for {
                 return Err(Error::Protocol(
                     "Couldn't find a device showing that code. Check the code, and that the new device is online.".into(),
                 ));

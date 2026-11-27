@@ -63,7 +63,6 @@ import {
   useIgnored,
   useConnectionCheck,
   useDevices,
-  useAddDevice,
   useCall,
   useNetworkStatus,
   useMailboxDetails,
@@ -95,6 +94,7 @@ import { HoldForFriends } from "../../components/mailbox-friends";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { GIF_HEADS_UP, GIF_RELAY_DETAIL, GIF_SEARCH_CHOICES, gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
+import { AddDevicePanel } from "../../components/add-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
 import { DocsLink, ExternalLink } from "../../components/docs-link";
 import { SETTINGS_DOCS } from "../../lib/docs";
@@ -885,10 +885,8 @@ function FriendRecoveryCards() {
 
 function DevicesSection() {
   const devices = useDevices().data ?? [];
-  const link = useAddDevice();
   const remove = useRemoveDevice();
   const [adding, setAdding] = useState(false);
-  const [code, setCode] = useState("");
   const [added, setAdded] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [replacing, setReplacing] = useState(false);
@@ -947,48 +945,15 @@ function DevicesSection() {
       )}
 
       {adding ? (
-        <form
-          className="mt-3 flex flex-col gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              const name = await link.mutateAsync(code.trim());
-              setAdded(name);
-              setCode("");
-              setAdding(false);
-            } catch {
-              // Shown below.
-            }
+        <AddDevicePanel
+          onAdded={(name) => {
+            setAdded(name);
+            setAdding(false);
           }}
-        >
-          <Field
-            label="Code from the new device"
-            hint={'On the new device, install selfchat and choose "Sign in with your phone or computer". Type the code it shows.'}
-            error={link.error ? errorMessage(link.error) : undefined}
-          >
-            <div className="flex gap-2">
-              <Input
-                autoFocus
-                placeholder="7KQ2-M9XD"
-                maxLength={11}
-                className="font-mono tracking-widest uppercase"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
-              <Button variant="primary" type="submit" disabled={code.replace(/[\s-]/g, "").length !== 8 || link.isPending}>
-                {link.isPending ? "Adding…" : "Add"}
-              </Button>
-              <Button type="button" variant="ghost" onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-            </div>
-          </Field>
-          {link.isPending && (
-            <p className="text-[13px] text-faint">Finding the new device and sending your chats. This can take up to a minute.</p>
-          )}
-        </form>
+          onClose={() => setAdding(false)}
+        />
       ) : (
-        <Button className="mt-3" onClick={() => { setAdded(null); link.reset(); setAdding(true); }}>
+        <Button className="mt-3" onClick={() => { setAdded(null); setAdding(true); }}>
           <Smartphone /> Add a device
         </Button>
       )}

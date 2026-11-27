@@ -225,3 +225,42 @@ async fn add_a_friend_with_a_code_that_works_once() {
     assert!(err.contains("update selfchat"), "{err}");
     assert!(bob_net.find_friend_code("1234").await.is_err());
 }
+
+/// The other way round: the phone that has the account shows a code (as a QR
+/// code) and waits; the new device scans it a moment later and listens under it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn link_a_device_that_scans_your_code() {
+    let lookup = MemoryLookup::new();
+    let board = DeviceCodeBoard::default();
+    let mut phone = Device::new("Alice");
+    phone.go_online(&lookup, &board).await;
+
+    let code = selfchat_proto::link::new_code();
+    let net = phone.net.clone().unwrap();
+    let waiting = {
+        let code = code.clone();
+        tokio::spawn(async move { net.add_device_within(&code, Duration::from_secs(30)).await })
+    };
+    // Nobody has scanned it yet.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished());
+
+    let laptop = Device::blank();
+    // Scanned as it reads, in whatever case.
+    let listener = DeviceCodeListener::start_with(laptop.core.clone(), cfg(&lookup, &board), Some(&code.to_lowercase()))
+        .await
+        .unwrap();
+    assert_eq!(listener.code, code);
+    lookup.set_endpoint_info(listener.addr());
+
+    let name = waiting.await.unwrap().unwrap();
+    assert!(!name.is_empty());
+    assert_eq!(listener.finished().await, DeviceCodeState::Done);
+    listener.stop().await;
+    assert_eq!(laptop.core.state().unwrap().profile.unwrap().name, "Alice");
+    assert_eq!(phone.core.devices().unwrap().len(), 2);
+
+    // Something that isn't a code is refused before anything starts.
+    let other = Device::blank();
+    assert!(DeviceCodeListener::start_with(other.core.clone(), cfg(&lookup, &board), Some("not a code")).await.is_err());
+}

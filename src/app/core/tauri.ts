@@ -299,12 +299,17 @@ export const tauriApi: CoreApi = {
     await un(commands.setIdle(idle));
   },
   connectionCheck: () => un(commands.connectionCheck()),
-  startDeviceCode: () => un(commands.startDeviceCode()),
+  startDeviceCode: (code) => un(commands.startDeviceCode(code ?? null)),
   deviceCodeStatus: () => un(commands.deviceCodeStatus()),
   cancelDeviceCode: async () => {
     await un(commands.cancelDeviceCode());
   },
   addDevice: (code) => un(commands.addDevice(code)),
+  offerDeviceCode: () => un(commands.offerDeviceCode()),
+  deviceOfferStatus: () => un(commands.deviceOfferStatus()),
+  cancelDeviceOffer: async () => {
+    await un(commands.cancelDeviceOffer());
+  },
   listDevices: () => un(commands.listDevices()),
   removeDevice: (id) => un(commands.removeDevice(id)),
   setMailbox: (on) => un(commands.setMailbox(on)),

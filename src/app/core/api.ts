@@ -32,6 +32,7 @@ import type {
   GroupGrant,
   LinkPreview,
   DeviceCodeStatus,
+  DeviceOfferStatus,
   SendOptions,
   Message,
   NetworkStatus,
@@ -116,6 +117,7 @@ export type {
   GroupRights,
   LinkPreview,
   DeviceCodeStatus,
+  DeviceOfferStatus,
   Message,
   OutgoingFile,
   ReactionInfo,
@@ -440,12 +442,20 @@ export interface CoreApi {
   /** Whether the computer is locked (Windows; false elsewhere). */
   screenLocked(): Promise<boolean>;
   connectionCheck(): Promise<CheckItem[]>;
-  /** New device: shows a code and waits for another device to send the account. */
-  startDeviceCode(): Promise<DeviceCodeStatus>;
+  /**
+   * New device: shows a code and waits for another device to send the account.
+   * With `code` (scanned or typed from the other device), waits under that one.
+   */
+  startDeviceCode(code?: string): Promise<DeviceCodeStatus>;
   deviceCodeStatus(): Promise<DeviceCodeStatus>;
   cancelDeviceCode(): Promise<void>;
   /** Device with the account: sends it to the new device showing `code`. Returns its name. */
   addDevice(code: string): Promise<string>;
+  /** Device with the account: makes a code to show (as a QR code) and waits for a new device to scan it. */
+  offerDeviceCode(): Promise<DeviceOfferStatus>;
+  deviceOfferStatus(): Promise<DeviceOfferStatus>;
+  /** Stops showing the code. */
+  cancelDeviceOffer(): Promise<void>;
   listDevices(): Promise<DeviceInfo[]>;
   removeDevice(id: string): Promise<DeviceInfo[]>;
   /** Turns the built-in mailbox on or off. */

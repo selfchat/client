@@ -1099,12 +1099,15 @@ export const mockApi: CoreApi = {
   networkStatus: () =>
     delay<NetworkStatus>({ started: true, online: true, relay: "preview", published: false, outbox: 0, tailscale: false, networkId: "preview" }),
 
-  startDeviceCode: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
+  startDeviceCode: async (code) => ({ state: "waiting", code: code ?? "7KQ2-M9XD", message: null }),
   deviceCodeStatus: async () => ({ state: "waiting", code: "7KQ2-M9XD", message: null }),
   cancelDeviceCode: async () => {},
   async addDevice() {
     throw new CoreError("Linking devices needs the desktop app.");
   },
+  offerDeviceCode: async () => ({ state: "waiting", code: "H4TP-8WQN", name: null, message: null }),
+  deviceOfferStatus: async () => ({ state: "waiting", code: "H4TP-8WQN", name: null, message: null }),
+  cancelDeviceOffer: async () => {},
   listDevices: async () => [
     { id: "preview", name: "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true },
   ],

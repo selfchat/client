@@ -10,7 +10,7 @@ import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "../components/recovery";
 import { DocsLink } from "../components/docs-link";
 import { WindowFrame } from "../components/window-frame";
-import { isIpad } from "../lib/platform";
+import { isIpad, isMobileDevice } from "../lib/platform";
 
 export const Route = createFileRoute("/welcome")({
   beforeLoad: async ({ context }) => {
@@ -112,7 +112,11 @@ function Welcome() {
                       <Choice
                         icon={<Smartphone />}
                         title="Sign in with your phone or computer"
-                        detail="Have selfchat on another device? This one shows a code; type it there and your chats come over."
+                        detail={
+                          isMobileDevice
+                            ? "Have selfchat on another device? Scan the QR code it shows and your chats come over."
+                            : "Have selfchat on another device? Share a code between them and your chats come over."
+                        }
                         onClick={() => navigate({ to: "/link" })}
                       />
                       <Choice

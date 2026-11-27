@@ -578,11 +578,12 @@ async exportBackup(path: string) : Promise<Result<null, CommandError>> {
 },
 /**
  * On a new device: shows a code and waits for one of your other devices
- * to send the account.
+ * to send the account. With `code` (scanned from your other device's
+ * screen), waits under that code instead of making one.
  */
-async startDeviceCode() : Promise<Result<DeviceCodeStatus, CommandError>> {
+async startDeviceCode(code: string | null) : Promise<Result<DeviceCodeStatus, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("start_device_code") };
+    return { status: "ok", data: await TAURI_INVOKE("start_device_code", { code }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -611,6 +612,38 @@ async cancelDeviceCode() : Promise<Result<null, CommandError>> {
 async addDevice(code: string) : Promise<Result<string, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("add_device", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * On a device with the account: makes a code to show (as a QR code) and
+ * keeps looking for a new device that scans it, for as long as a code
+ * lasts. Replaces any code showing before.
+ */
+async offerDeviceCode() : Promise<Result<DeviceOfferStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("offer_device_code") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deviceOfferStatus() : Promise<Result<DeviceOfferStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("device_offer_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops showing the code: a new device scanning it now finds nobody.
+ */
+async cancelDeviceOffer() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_device_offer") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2886,6 +2919,26 @@ id: string; name: string;
  * The device you're using.
  */
 thisDevice: boolean; addedAt: number; lastSeen: number | null; online: boolean }
+/**
+ * Where adding a device by its scanning your code is up to.
+ */
+export type DeviceOfferStatus = { 
+/**
+ * "waiting", "done", "failed" or "idle" (no code showing).
+ */
+state: string; 
+/**
+ * The code to show, as text and as a QR code.
+ */
+code: string | null; 
+/**
+ * The new device's name, once it's added.
+ */
+name: string | null; 
+/**
+ * Why it failed.
+ */
+message: string | null }
 /**
  * A link preview under a message.
  */

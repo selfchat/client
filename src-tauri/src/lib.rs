@@ -30,6 +30,11 @@ pub struct NetState(pub Mutex<Option<Arc<Net>>>);
 #[derive(Default)]
 pub struct LinkSession(pub Mutex<Option<DeviceCodeListener>>);
 
+/// On a device with the account: a code it showed, waiting for a new
+/// device to scan it.
+#[derive(Default)]
+pub struct OfferSession(pub Mutex<Option<commands::DeviceOffer>>);
+
 /// On a new device: waiting for friends to help you back in.
 #[derive(Default)]
 pub struct HelpState(pub Mutex<Option<Arc<selfchat_core::net::HelpSession>>>);
@@ -103,6 +108,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             device_code_status,
             cancel_device_code,
             add_device,
+            offer_device_code,
+            device_offer_status,
+            cancel_device_offer,
             list_devices,
             remove_device,
             set_mailbox,
@@ -426,6 +434,7 @@ pub fn run() {
         })
         .manage(NetState::default())
         .manage(LinkSession::default())
+        .manage(OfferSession::default())
         .manage(HelpState::default())
         .manage(files::Staged::default())
         .manage(files::Picked::default())
