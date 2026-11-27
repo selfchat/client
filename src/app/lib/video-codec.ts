@@ -94,7 +94,7 @@ const liveSenders = new Set<VideoSender>();
 
 /**
  * Turns the graphics card on or off for video. Video already going starts
- * again on the new choice: encoders at once, decoders with the next frame.
+ * again on the new choice: encoders at once, decoders at the next full picture.
  */
 export function setHardwareAcceleration(on: boolean) {
   if (on === hardwareOn) return;
@@ -226,8 +226,17 @@ export type Sent = { keyframe: boolean; skipped: boolean };
 const ADAPT_EVERY_MS = 1000;
 /** Skips in a second that mean "send less". */
 const TOO_MANY_SKIPS = 2;
-/** A clean stretch, in seconds, before trying more. */
+/** A clean stretch, in seconds, before trying more. Each recent step down doubles it (up to 8 times), so it settles instead of see-sawing. */
 const CLEAN_TO_GROW = 6;
+/** After this long without a step down, it tries more as readily as at the start. */
+const CALM_AFTER_MS = 60_000;
+/**
+ * A full picture at least this often, for anyone who missed one. Otherwise
+ * only when asked (someone new, or frames skipped): each one is large and
+ * briefly softer at the same bitrate, so frequent ones made the picture
+ * pulse and crowded the voice.
+ */
+const KEYFRAME_EVERY_MS = 10_000;
 
 /**
  * One of your tracks, encoded and handed to `send` frame by frame. It
@@ -253,6 +262,9 @@ export class VideoSender {
   private bitrate = 0;
   private skips = 0;
   private clean = 0;
+  /** Recent steps down, and when the last was. */
+  private drops = 0;
+  private lastDrop = 0;
   private adaptTimer: ReturnType<typeof setInterval>;
   private quality: Quality = null;
   private receivers: CodecFamily[] = [];
@@ -348,8 +360,11 @@ export class VideoSender {
     const family = familyOf(this.config.codec) ?? "h264";
     const size = { width: this.config.width, height: this.config.height };
     const full = videoBitrate(size.width, size.height, this.fps(), { screen: this.track === "screen", family });
+    if (this.drops > 0 && performance.now() - this.lastDrop > CALM_AFTER_MS) this.drops = 0;
     if (this.skips >= TOO_MANY_SKIPS) {
       this.clean = 0;
+      this.drops = Math.min(this.drops + 1, 3);
+      this.lastDrop = performance.now();
       this.bitrate = Math.round(this.bitrate * 0.7);
       if (this.bitrate < full * 0.45 && this.step < this.ladder().length - 1) {
         // Fewer bits can't keep this size sharp: a size down.
@@ -358,7 +373,7 @@ export class VideoSender {
       } else {
         this.retune();
       }
-    } else if (this.skips === 0 && ++this.clean >= CLEAN_TO_GROW) {
+    } else if (this.skips === 0 && ++this.clean >= CLEAN_TO_GROW * 2 ** this.drops) {
       this.clean = 0;
       if (this.bitrate < full) {
         this.bitrate = Math.min(full, Math.round(this.bitrate * 1.15));
@@ -399,7 +414,7 @@ export class VideoSender {
       return;
     }
     this.lastFrameAt = now;
-    const keyFrame = this.wantKey || now - this.lastKey > 2000;
+    const keyFrame = this.wantKey || now - this.lastKey > KEYFRAME_EVERY_MS;
     if (keyFrame) {
       this.wantKey = false;
       this.lastKey = now;
@@ -586,7 +601,8 @@ export class VideoHub {
     this.staleTimer ??= setInterval(() => this.dropStale(), 1000);
     const key = VideoHub.key(frame.identity, frame.track);
     let inc = this.incoming.get(key);
-    if (!inc || inc.codec !== frame.codec || inc.hardware !== hardwareOn || inc.decoder.state === "closed") {
+    // A change to hardware acceleration waits for the next full picture, so the video doesn't stop until one comes.
+    if (!inc || inc.codec !== frame.codec || (inc.hardware !== hardwareOn && frame.keyframe) || inc.decoder.state === "closed") {
       if (inc && inc.decoder.state !== "closed") inc.decoder.close();
       const decoder = new VideoDecoder({
         output: (picture) => this.draw(key, picture),
