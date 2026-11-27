@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, Server } from "lucide-react";
-import { Button, Field, Input, Spinner, StatusDot, cn, collapse, fade, spring } from "@selfchat/ui";
+import { Button, Field, Input, Spinner, StatusDot, cn, collapse, fade, spring, Shimmer } from "@selfchat/ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorMessage } from "../core/api";
 import { SETUP_GUIDE_URL, setupCommand, type SetupWay } from "../lib/mailbox-setup-commands";
@@ -109,7 +109,9 @@ export function AddServer({ onClose }: { onClose: () => void }) {
                 <div className="flex items-center gap-3 rounded-xl border border-line px-4 py-3">
                   <Spinner />
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium">Waiting for your server…</div>
+                    <div className="font-medium">
+                      <Shimmer>Waiting for your server…</Shimmer>
+                    </div>
                     <div className="text-[13px] text-faint">
                       It connects to this device by itself once it starts. The command works until{" "}
                       {new Date(start.data.expires).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}, and only once.

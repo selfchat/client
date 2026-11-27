@@ -14,7 +14,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Loader2, ShieldCheck, Users } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { Avatar, Button, Checkbox, Dialog, Field, Select, Textarea, cn, slide } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Dialog, Field, Select, Textarea, cn, slide, Shimmer } from "@selfchat/ui";
 import { api, errorMessage, type HelpCheck, type HelpStatus } from "../core/api";
 import { useContacts } from "../core/queries";
 import { DocsLink } from "./docs-link";
@@ -375,11 +375,13 @@ export function AskFriendsDialog({ open, onClose, onWords }: { open: boolean; on
             </div>
             <p className="mt-4 flex items-center gap-2 rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-[13px] text-fg">
               {status.done ? <ShieldCheck className="size-4 text-success" /> : <Users className="size-4 text-muted" />}
-              {status.done
-                ? "Enough friends helped. Your recovery words are back."
-                : status.helped === 0
-                  ? "Waiting for your friends…"
-                  : `${status.helped} of ${status.needed ?? "?"} friends have helped.`}
+              <Shimmer active={!status.done}>
+                {status.done
+                  ? "Enough friends helped. Your recovery words are back."
+                  : status.helped === 0
+                    ? "Waiting for your friends…"
+                    : `${status.helped} of ${status.needed ?? "?"} friends have helped.`}
+              </Shimmer>
             </p>
           </>
         )}

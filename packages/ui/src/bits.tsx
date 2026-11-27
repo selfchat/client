@@ -67,6 +67,15 @@ export function PaneHeader({ children, className }: { children: ReactNode; class
   );
 }
 
+/**
+ * Text for something still being checked or waited on ("Connecting…",
+ * "Checking"): a light band sweeps across it until it's done. With
+ * `active` false it's plain text, so a status can switch without moving.
+ */
+export function Shimmer({ children, active = true, className }: { children: ReactNode; active?: boolean; className?: string }) {
+  return <span className={cn(active && "sc-shimmer", className)}>{children}</span>;
+}
+
 export function Spinner({ className }: { className?: string }) {
   return (
     <span

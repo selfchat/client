@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronRight, Copy, ShieldCheck } from "lucide-react";
-import { Button, Dialog, cn, collapse, fade } from "@selfchat/ui";
+import { Button, Dialog, Shimmer, cn, collapse, fade } from "@selfchat/ui";
 import type { CallInfo, ConnectionStats, Contact } from "../core/api";
 import { useCallHistory, useLatestCallStats } from "../lib/call-history";
 import { useNavigate } from "@tanstack/react-router";
@@ -46,13 +46,17 @@ export function CallDetailsDialog({
   return (
     <Dialog open={open} onClose={onClose} title="Call details" description={description} className="max-w-3xl">
       {!s ? (
-        <p className="text-[13px] text-muted">Gathering call details…</p>
+        <p className="text-[13px] text-muted">
+          <Shimmer>Gathering call details…</Shimmer>
+        </p>
       ) : (
         <div className="flex flex-col gap-5 text-left">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3">
             <span className="flex items-center gap-2">
               <SignalBars quality={call.reconnecting ? null : s.quality} />
-              <span className="font-medium">{call.reconnecting ? "Reconnecting…" : s.quality ? QUALITY_TEXT[s.quality] : "Checking"}</span>
+              <Shimmer active={call.reconnecting || !s.quality} className="font-medium">
+                {call.reconnecting ? "Reconnecting…" : s.quality ? QUALITY_TEXT[s.quality] : "Checking"}
+              </Shimmer>
             </span>
             <span className="text-[13px] text-muted">
               {s.direct == null ? "Connecting…" : s.direct ? "Direct" : "Through a relay"}

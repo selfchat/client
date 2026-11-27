@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, HeadphoneOff, Headphones, LogOut, Mic, MicOff, Pencil, Settings as SettingsIcon, Smile } from "lucide-react";
 import { RemoveDeviceDialog } from "./remove-device";
-import { Avatar, Button, cn, ease, popUp } from "@selfchat/ui";
+import { Avatar, Button, cn, ease, popUp, Shimmer } from "@selfchat/ui";
 import { api, type Presence, type UserStatus } from "../core/api";
 import { useAppState, useCallSwitches, useNetworkStatus, useSetStatus } from "../core/queries";
 import { useIdle } from "../core/presence";
@@ -254,7 +254,9 @@ export function MeCard() {
         />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{state.profile.name}</span>
-          <span className="block truncate text-[11.5px] text-faint">{net?.online && custom ? custom : line}</span>
+          <span className="block truncate text-[11.5px] text-faint">
+            <Shimmer active={!net?.started}>{net?.online && custom ? custom : line}</Shimmer>
+          </span>
         </span>
       </button>
       <div className="absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-0.5">
