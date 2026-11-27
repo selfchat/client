@@ -110,7 +110,7 @@ function LinkScreen() {
   return (
     <WindowFrame>
       <div className="flex flex-1 justify-center overflow-y-auto p-6 sm:p-8">
-        <div className="my-auto flex w-full max-w-xl flex-col gap-6">
+        <div className="flex w-full max-w-xl flex-col gap-6 sm:my-auto">
           <button
             type="button"
             onClick={() => void leave("/welcome")}
@@ -270,14 +270,14 @@ function TypeTheirCode({ onCode }: { onCode: (code: string) => void }) {
   const [code, setCode] = useState("");
   return (
     <form
-      className="rounded-2xl border border-line bg-surface px-5 py-5"
+      className="rounded-2xl border border-line bg-surface px-4 py-5 sm:px-5"
       onSubmit={(e) => {
         e.preventDefault();
         if (codeChars(code).length === 8) onCode(code);
       }}
     >
       <Field label="Code from your other device">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
           <CodeInput autoFocus label="Code from your other device" value={code} onChange={setCode} />
           <Button variant="primary" type="submit" disabled={codeChars(code).length !== 8}>
             Continue

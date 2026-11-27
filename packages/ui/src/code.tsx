@@ -98,7 +98,9 @@ export function CodeBlocks({ code, size = "lg", className }: { code: string | nu
   const chars = code ? codeChars(code).padEnd(LENGTH, " ") : " ".repeat(LENGTH);
   const box = cn(
     "flex items-center justify-center border-y border-r border-line bg-surface font-mono font-semibold text-fg first:rounded-l-[10px] first:border-l last:rounded-r-[10px]",
-    size === "lg" ? "h-14 w-11 text-[28px] max-[380px]:h-12 max-[380px]:w-9 max-[380px]:text-[22px]" : "size-10 text-[18px]",
+    size === "lg"
+      ? "h-[clamp(2.75rem,11vw,3.5rem)] w-[clamp(1.75rem,7.5vw,2.75rem)] text-[clamp(18px,5.5vw,28px)]"
+      : "h-11 w-[clamp(1.75rem,8.5vw,2.5rem)] text-[clamp(15px,4.5vw,18px)]",
   );
   const half = (from: number) => (
     <span className="flex" aria-hidden>
@@ -114,7 +116,7 @@ export function CodeBlocks({ code, size = "lg", className }: { code: string | nu
   );
   return (
     <span
-      className={cn("inline-flex items-center gap-2", className)}
+      className={cn("inline-flex items-center gap-1.5 sm:gap-2", className)}
       role="img"
       aria-label={code ? `Code ${formatCode(code).split("").join(" ")}` : "Making the code"}
       onCopy={(e) => {

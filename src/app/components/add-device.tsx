@@ -127,7 +127,7 @@ export function AddDevicePanel({ onAdded, onClose }: { onAdded: (name: string) =
                 hint="If the new device shows a code instead, type it here."
                 error={link.error ? errorMessage(link.error) : undefined}
               >
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
                   <CodeInput
                     label="Code from the new device"
                     value={code}

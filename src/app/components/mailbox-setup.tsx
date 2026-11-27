@@ -145,28 +145,32 @@ export function AddServer({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** A command with a Copy button. Also used to set up a community server. */
+/**
+ * A command with a Copy button. Also used to set up a community server.
+ * Lines are kept as they are (a YAML file or a command broken in the
+ * middle stops working), and scroll sideways on a narrow screen; Copy sits
+ * in its own bar above, never over the text.
+ */
 export function CopyBlock({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="relative">
-      <pre
-        data-selectable
-        className="max-h-56 overflow-auto rounded-xl border border-line bg-ground px-4 py-3 pr-24 font-mono text-[12px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-fg"
-      >
+    <div className="overflow-hidden rounded-xl border border-line bg-ground">
+      <div className="flex justify-end border-b border-line px-1.5 py-1">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={async () => {
+            await navigator.clipboard.writeText(text);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          }}
+        >
+          {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      <pre data-selectable className="max-h-56 overflow-auto px-4 py-3 font-mono text-[12px] leading-relaxed whitespace-pre text-fg">
         {text}
       </pre>
-      <Button
-        size="sm"
-        className="absolute top-2 right-2"
-        onClick={async () => {
-          await navigator.clipboard.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
-      >
-        {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy"}
-      </Button>
     </div>
   );
 }

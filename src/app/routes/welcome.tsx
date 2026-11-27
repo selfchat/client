@@ -85,7 +85,7 @@ function Welcome() {
           </p>
         </aside>
 
-        <main className="flex flex-1 items-center justify-center p-8">
+        <main className="flex flex-1 items-start justify-center overflow-y-auto px-5 pt-6 pb-8 sm:items-center sm:p-8">
           <div className={cn("w-full", wide ? "max-w-2xl" : "max-w-md")}>
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={step} {...slide}>

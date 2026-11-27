@@ -466,7 +466,7 @@ function Section({
     <section id={id}>
       <header className="mb-7 flex items-start gap-4">
         {Icon && (
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">
+          <span className="flex size-11 shrink-0 max-sm:hidden items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">
             <Icon className="size-5" />
           </span>
         )}
@@ -501,8 +501,10 @@ const groupLabel = "mt-6 mb-2 px-1 text-[12px] font-medium uppercase tracking-wi
 
 function Row({ title, detail, children, className }: { title: ReactNode; detail?: ReactNode; children?: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex items-center gap-4 border-b border-line py-3.5 last:border-b-0", className)}>
-      <div className="min-w-0 flex-1">
+    // The words keep at least 13rem: on a phone a button goes under them
+    // rather than squeezing them; a switch still fits beside them.
+    <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line py-3.5 last:border-b-0", className)}>
+      <div className="min-w-0 flex-1 basis-52">
         <div className="font-medium">{title}</div>
         {detail && <div className="mt-0.5 text-[13px] leading-relaxed text-faint">{detail}</div>}
       </div>

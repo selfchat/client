@@ -15,7 +15,7 @@ function InputOTP({
   return (
     <OTPInput
       data-slot="input-otp"
-      containerClassName={cn("flex items-center gap-2 has-disabled:opacity-50", containerClassName)}
+      containerClassName={cn("flex items-center gap-1.5 sm:gap-2 has-disabled:opacity-50", containerClassName)}
       className={cn("disabled:cursor-not-allowed", className)}
       {...props}
     />
@@ -34,7 +34,7 @@ function InputOTPSlot({ index, className, ...props }: React.ComponentProps<"div"
       data-slot="input-otp-slot"
       data-active={isActive}
       className={cn(
-        "relative flex size-10 items-center justify-center border-y border-r border-line bg-surface font-mono text-[18px] font-semibold text-fg uppercase",
+        "relative flex h-11 w-[clamp(1.75rem,8.5vw,2.5rem)] items-center justify-center border-y border-r border-line bg-surface font-mono text-[clamp(15px,4.5vw,18px)] font-semibold text-fg uppercase",
         "first:rounded-l-[10px] first:border-l last:rounded-r-[10px]",
         "data-[active=true]:z-10 data-[active=true]:border-volt/70 data-[active=true]:ring-2 data-[active=true]:ring-volt/25",
         className,

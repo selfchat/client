@@ -150,7 +150,7 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
         }}
       >
         <Field label={byLink ? "Their link" : "Their code"} error={error ?? undefined}>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className={cn("flex flex-wrap items-center gap-2", !byLink && "justify-center sm:justify-start")}>
             {byLink ? (
               <Input
                 autoFocus
@@ -263,8 +263,8 @@ export function MyCode() {
 
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-line bg-surface px-5 py-4">
-        <div className="min-w-max flex-1">
+      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface px-4 py-4 sm:px-5">
+        <div className="min-w-0">
           <div className="text-[12.5px] font-medium text-muted">Your code</div>
           <CodeBlocks code={code && !error ? code.code : null} className="mt-1.5" />
           <div className={cn("mt-0.5 text-[12px]", code?.used ? "text-success" : "text-faint")}>
