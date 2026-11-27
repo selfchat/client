@@ -1,12 +1,15 @@
 /**
  * A community's members, grouped by their highest role (in role order),
  * then Online and Offline. A role's colour shows on the names; click
- * someone for their profile card.
+ * someone for their profile card, or right-click for what you can do.
  */
+import { UserRound } from "lucide-react";
 import { Avatar, Pane, PaneHeader, cn } from "@selfchat/ui";
-import { useProfile } from "../core/queries";
-import { ME, roleOf, type Community, type Member, type RoleColor } from "../core/communities";
+import { useChats, useContacts, useProfile } from "../core/queries";
+import { ME, memberContact, roleOf, type Community, type Member, type RoleColor } from "../core/communities";
+import { useUi } from "../core/ui-store";
 import { useProfileTrigger } from "./profile-card";
+import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
 
 /** Names in a role's colour. Spelled out so the styles are generated. */
 export const ROLE_TEXT: Record<RoleColor, string> = {
@@ -68,13 +71,33 @@ export function MembersPane({ community, className }: { community: Community; cl
 
 function MemberRow({ community, member: m }: { community: Community; member: Member }) {
   const profile = useProfile();
-  const trigger = useProfileTrigger(m.id === ME ? profile?.identityId : m.id);
+  const identity = m.id === ME ? profile?.identityId : m.id;
+  const trigger = useProfileTrigger(identity);
+  const openProfile = useUi((s) => s.openProfile);
+  const contacts = useContacts().data ?? [];
+  const chats = useChats().data ?? [];
+  const actions = usePeopleActions();
+  const menu = useContextMenu();
+  // Right-click: their profile, then what you can do with them (as anywhere else in the app).
+  const onContextMenu = (e: React.MouseEvent<HTMLElement>) => {
+    if (!identity) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const items: MenuItem[] = [{ label: "View profile", icon: <UserRound />, run: () => openProfile(identity, rect) }];
+    if (m.id !== ME) {
+      const contact = contacts.find((c) => c.identityId === m.id) ?? memberContact(m);
+      const chat = chats.find((x) => x.kind === "direct" && x.members.some((p) => p.identityId === m.id));
+      items.push(...personItems(contact, actions, { chatId: chat?.id }));
+    }
+    menu.open(e, items);
+  };
   const role = roleOf(community, m);
   const offline = m.status === "offline";
   return (
     <li>
+      {menu.menu}
       <span
         {...trigger}
+        onContextMenu={onContextMenu}
         className={cn("flex items-center gap-2.5 rounded-[10px] px-2 py-1 hover:bg-hover", trigger.className, offline && "opacity-60")}
         aria-label={`${m.name}${role ? `, ${role.name.replace(/s$/, "")}` : ""}, ${m.status === "busy" ? "do not disturb" : m.status}`}
       >

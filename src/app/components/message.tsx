@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
-import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
+import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Forward, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
 import { communityOfMessage } from "../core/community-queries";
 import { AnimatePresence, motion } from "motion/react";
@@ -13,7 +13,7 @@ import { EmojiButton } from "./emoji-button";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
-import { usePeopleActions } from "./people";
+import { useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import type { Contact } from "../core/api";
 import { MINE_CLASS, NAME_CLASS, isHex, pickVars, tintVars } from "../lib/readable-colors";
 
@@ -181,6 +181,7 @@ function ChatMessageRow({
   const mentionsMe = !m.mine && m.mentions.includes(me);
   const profile = useProfileTrigger(m.authorId);
   const actions = usePeopleActions();
+  const rightClick = useContextMenu();
   // Ignore and Block from a message: the actions only need who it is.
   const them = { identityId: m.authorId, name: author.name } as Contact;
   const [shown, setShown] = useState(false);
@@ -219,6 +220,61 @@ function ChatMessageRow({
     }
     if (confirm(ask)) void api.deleteMessage(m.id, forEveryone).catch((e) => alert(errorMessage(e)));
   };
+  // A channel message lives on its community server: deleting it there is for everyone.
+  const inCommunity = !!communityOfMessage(m);
+  /** What you can do with this message: the More menu, and right-click. */
+  const messageItems = (): MenuItem[] => {
+    if (local) return m.body ? [{ label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) }] : [];
+    if (m.deleted) return inCommunity ? [] : [{ label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true }];
+    const items: (MenuItem | false | "" | undefined | null)[] = [
+      m.mine && m.body !== undefined && { label: "Edit", icon: <Pencil />, run: () => onEdit(true) },
+      { label: "Reply", icon: <CornerUpLeft />, run: onReply },
+      { label: "Forward", icon: <Forward />, run: onForward },
+      onPin &&
+        (m.pinned
+          ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }
+          : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
+      m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
+      !inCommunity && { label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true },
+      (m.mine || moderator) && { label: "Delete for everyone", icon: <Trash2 />, run: () => remove(true), danger: true },
+      !m.mine &&
+        (author.ignored
+          ? { label: `Stop ignoring ${author.name}`, icon: <Eye />, run: () => void actions.ignore(them, false) }
+          : { label: `Ignore ${author.name}`, icon: <EyeOff />, run: () => void actions.ignore(them, true) }),
+      !m.mine && { label: `Block ${author.name}`, icon: <Ban />, run: () => void actions.block(them), danger: true },
+    ];
+    return items.filter((it): it is MenuItem => !!it);
+  };
+  /** Right-click: the message's actions, after copying what you selected or the link you clicked. */
+  const openMenu = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    // From an open menu (it renders elsewhere in the page): not this message's.
+    if (!e.currentTarget.contains(target)) return;
+    // Editing, or a field: the system's own text menu (cut, copy, paste).
+    if (editing || target.closest("input, textarea")) return;
+    const first: MenuItem[] = [];
+    const selected = window.getSelection()?.toString().trim();
+    if (selected && window.getSelection()?.containsNode(e.currentTarget, true))
+      first.push({ label: "Copy", icon: <Copy />, run: () => void navigator.clipboard.writeText(selected) });
+    const link = target.closest<HTMLAnchorElement>("a[href]")?.href;
+    if (link)
+      first.push(
+        { label: "Open link", icon: <ExternalLink />, run: () => openLink(link) },
+        { label: "Copy link", icon: <Link2 />, run: () => void navigator.clipboard.writeText(link) },
+      );
+    const reacting: MenuItem[] =
+      !local && !m.deleted
+        ? [
+            {
+              label: "Add reaction",
+              icon: <SmilePlus />,
+              run: () => {},
+              items: recentReactions().map((emoji) => ({ label: emoji, icon: null, run: () => react(emoji, true) })),
+            },
+          ]
+        : [];
+    rightClick.open(e, [...first, ...reacting, ...messageItems()]);
+  };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
   // Your message's ticks, next to the time: the last of a run always, the
@@ -241,6 +297,7 @@ function ChatMessageRow({
       id={`msg-${m.id}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
+      onContextMenu={openMenu}
       style={tinted ? tintVars(mineColor) : undefined}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
@@ -444,23 +501,7 @@ function ChatMessageRow({
             {menu && (
               <MoreMenu
                 onClose={() => setMenu(false)}
-                items={[
-                  m.mine && m.body !== undefined && { label: "Edit", icon: <Pencil />, run: () => onEdit(true) },
-                  { label: "Reply", icon: <CornerUpLeft />, run: onReply },
-                  { label: "Forward", icon: <Forward />, run: onForward },
-                  onPin &&
-                    (m.pinned
-                      ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }
-                      : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
-                  m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
-                  { label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true },
-                  (m.mine || moderator) && { label: "Delete for everyone", icon: <Trash2 />, run: () => remove(true), danger: true },
-                  !m.mine &&
-                    (author.ignored
-                      ? { label: `Stop ignoring ${author.name}`, icon: <Eye />, run: () => void actions.ignore(them, false) }
-                      : { label: `Ignore ${author.name}`, icon: <EyeOff />, run: () => void actions.ignore(them, true) }),
-                  !m.mine && { label: `Block ${author.name}`, icon: <Ban />, run: () => void actions.block(them), danger: true },
-                ]}
+                items={messageItems()}
               />
             )}
             </AnimatePresence>
@@ -468,6 +509,7 @@ function ChatMessageRow({
         </motion.div>
       )}
       </AnimatePresence>
+      {rightClick.menu}
     </motion.div>
   );
 }

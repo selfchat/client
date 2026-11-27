@@ -170,7 +170,25 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
       </PaneHeader>
 
       {/* `relative` and `layoutScroll`: dragging measures rows against this list, and they glide right when it's scrolled. */}
-      <motion.div ref={scroller} layoutScroll className="relative flex-1 overflow-x-hidden overflow-y-auto p-2">
+      <motion.div
+        ref={scroller}
+        layoutScroll
+        className="relative flex-1 overflow-x-hidden overflow-y-auto p-2"
+        // Right-click between channels: what you can add or do here. A row's own menu comes first.
+        onContextMenu={(e) => {
+          if (e.defaultPrevented) return;
+          menu.open(e, [
+            ...(manage
+              ? [
+                  { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, null) },
+                  { label: "Add a category", icon: <FolderPlus />, run: () => show("addCategory", community.id) },
+                ]
+              : []),
+            { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
+            { label: "Mark all as read", icon: <CheckCheck />, run: () => readCommunity(community.id) },
+          ]);
+        }}
+      >
         <LayoutGroup key={community.id}>
           <ChannelList {...list} category={null} ids={shown.loose} />
           {shown.categories.map((k) =>
