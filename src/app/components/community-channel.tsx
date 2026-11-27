@@ -7,10 +7,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CornerUpLeft, Hash, LogIn, LogOut, MicOff, PanelLeft, Search, Users, Volume2, X } from "lucide-react";
-import { Button, Composer, Pane, PaneHeader, Spinner, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
-import type { ChatSummary, Message } from "../core/api";
+import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
+import { api, type ChatSummary, type Message } from "../core/api";
 import { useMessages, useProfile, useSendMessage } from "../core/queries";
-import { ME, memberContact, roleOf, useCommunities, type Community, type Channel } from "../core/communities";
+import { useCommunityMessages, useSendCommunityMessage } from "../core/community-queries";
+import { LIVE, ME, memberContact, roleOf, useCommunities, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WIDE_FOR_MEMBERS, WIDE_FOR_CHANNELS, useMediaQuery } from "../lib/media-query";
 import { EmojiButton } from "./emoji-button";
@@ -23,6 +24,51 @@ import { MembersPane } from "./community-members";
 import { TalkingAvatar, joinVoiceChannel, leaveVoiceChannel, useInChannel, useVoiceChannel, type VoicePerson } from "./community-voice";
 
 const members = sidePanel(240);
+
+/** A channel's messages and how to send one, wherever the channel lives. */
+interface ChannelMessages {
+  list: Message[] | undefined;
+  send: (text: string, replyTo: string | null, mentions: string[]) => void;
+}
+
+/** On a community server. */
+function useServerChannel(community: Community, channel: Channel): ChannelMessages {
+  const messages = useCommunityMessages(community.id, channel.id);
+  const send = useSendCommunityMessage(community.id, channel.id);
+  return {
+    list: messages.data,
+    send: (text, replyTo) => send.mutate({ text, replyTo, nonce: crypto.randomUUID() }),
+  };
+}
+
+/** The browser preview's sample channels, kept like chats. */
+function useSampleChannel(_community: Community, channel: Channel): ChannelMessages {
+  const messages = useMessages(channel.id);
+  const send = useSendMessage(channel.id);
+  return {
+    list: messages.data,
+    send: (body, replyTo, mentions) => send.mutate({ body, options: { replyTo, mentions, files: [] } }),
+  };
+}
+
+// Chosen once: the app never switches between the two while it runs.
+const useChannelMessages = LIVE ? useServerChannel : useSampleChannel;
+
+/** The names of people typing in a channel right now, not counting you. */
+function useTypingNames(community: Community, channelId: string): string[] {
+  const typing = useCommunities((s) => s.typing[channelId]);
+  const [now, setNow] = useState(() => Date.now());
+  const until = Math.max(0, ...Object.values(typing ?? {}));
+  // Look again when the last one should stop showing.
+  useEffect(() => {
+    if (until <= Date.now()) return;
+    const t = setTimeout(() => setNow(Date.now()), until - Date.now() + 50);
+    return () => clearTimeout(t);
+  }, [until]);
+  return Object.entries(typing ?? {})
+    .filter(([, end]) => end > now)
+    .map(([id]) => community.members.find((m) => m.id === id)?.name ?? "Someone");
+}
 const sheet = drawer("right");
 
 export function CommunityChannel({ community, channel }: { community: Community; channel: Channel }) {
@@ -143,8 +189,8 @@ interface ChannelProps {
 
 function TextChannel({ community, channel, membersShown, onToggleMembers }: ChannelProps) {
   const profile = useProfile();
-  const messages = useMessages(channel.id);
-  const send = useSendMessage(channel.id);
+  const { list, send } = useChannelMessages(community, channel);
+  const typingNames = useTypingNames(community, channel.id);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -196,7 +242,6 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
   }, [channel.id]);
 
   // Stay at the bottom as messages arrive.
-  const list = messages.data;
   const last = list?.at(-1)?.id;
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -215,7 +260,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
   const submit = (text: string) => {
     const replying = replyTo;
     setReplyTo(null);
-    send.mutate({ body: text, options: { replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: [] } });
+    send(text, replying?.id ?? null, mentionsIn(text, people));
   };
   const editLast = () => {
     const mine = [...(list ?? [])].reverse().find((m) => m.mine && !m.id.startsWith("local-") && m.body);
@@ -266,8 +311,11 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
         )}
       </div>
 
+      <TypingLine names={typingNames} />
       <Composer
         key={channel.id}
+        onTyping={LIVE ? (on) => on && void api.communityTyping(community.id, channel.id).catch(() => {}) : undefined}
+        disabled={community.offline}
         ref={composer}
         placeholder={`Message #${channel.name}`}
         onSend={submit}

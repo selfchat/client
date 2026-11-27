@@ -58,6 +58,10 @@ import type {
   S3Keys,
   S3Location,
   SignInClient,
+  CommunityView,
+  CommunityInvitePreview,
+  CommunityInviteView,
+  CommunityMessagePage,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -369,6 +373,29 @@ export interface CoreApi {
   renameGroup(chatId: string, title: string): Promise<ChatSummary>;
   networkStatus(): Promise<NetworkStatus>;
   listMailboxes(): Promise<Mailbox[]>;
+  /** The communities you're in, each read from its community server (offline when it can't be reached). */
+  listCommunities(): Promise<CommunityView[]>;
+  getCommunity(communityId: string): Promise<CommunityView>;
+  /** What an invite link leads to, before joining. */
+  previewCommunityInvite(link: string): Promise<CommunityInvitePreview>;
+  joinCommunity(link: string): Promise<CommunityView>;
+  /** Creates a community with the owner link a community server showed, and makes you its owner. */
+  createCommunity(ownerLink: string, name: string): Promise<CommunityView>;
+  leaveCommunity(communityId: string): Promise<void>;
+  /** A page of a channel's messages, oldest first, older than `before` (a message id). */
+  communityMessages(communityId: string, channelId: string, before: string | null): Promise<CommunityMessagePage>;
+  /** Sends to a channel. `nonce` is your own id for it, so sending again never posts it twice. */
+  sendCommunityMessage(communityId: string, channelId: string, text: string, nonce: string, replyTo: string | null): Promise<Message>;
+  editCommunityMessage(communityId: string, messageId: string, text: string): Promise<void>;
+  deleteCommunityMessage(communityId: string, messageId: string): Promise<void>;
+  reactCommunityMessage(communityId: string, messageId: string, emoji: string, on: boolean): Promise<void>;
+  /** "I'm typing in this channel"; send again every few seconds. */
+  communityTyping(communityId: string, channelId: string): Promise<void>;
+  /** Adds a channel or voice channel; returns its id. */
+  createCommunityChannel(communityId: string, name: string, voice: boolean, categoryId: string | null): Promise<string>;
+  /** Puts the channels and categories in this order: every one exactly once. */
+  setCommunityLayout(communityId: string, loose: string[], categories: [string, string[]][]): Promise<void>;
+  createCommunityInvite(communityId: string, maxUses: number | null, expiresAt: number | null): Promise<CommunityInviteView>;
   /** Pairs with a node using the link `selfchat-server pair` shows. */
   pairMailboxServer(link: string): Promise<Mailbox[]>;
   removeMailbox(id: string): Promise<Mailbox[]>;

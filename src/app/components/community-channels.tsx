@@ -13,6 +13,7 @@ import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
 import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
+import { errorMessage } from "../core/errors";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
 import { CallDock } from "./call";
@@ -147,8 +148,9 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
                 danger: true,
                 run: () => {
                   if (!confirm(`Leave ${community.name}? You can join again with a new invite.`)) return;
-                  leave(community.id);
-                  void navigate({ to: "/communities" });
+                  leave(community.id)
+                    .then(() => navigate({ to: "/communities" }))
+                    .catch((e) => alert(errorMessage(e)));
                 },
               },
             ]);

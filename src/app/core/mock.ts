@@ -1540,6 +1540,40 @@ export const mockApi: CoreApi = {
   },
 
   listMailboxes: async () => delay(demoNodes, 0),
+  // The sample communities live in communities.ts; real ones need a community server.
+  async listCommunities() {
+    return [];
+  },
+  async getCommunity() {
+    throw new CoreError("Communities need the desktop app.");
+  },
+  async previewCommunityInvite() {
+    throw new CoreError("Joining a community needs the desktop app.");
+  },
+  async joinCommunity() {
+    throw new CoreError("Joining a community needs the desktop app.");
+  },
+  async createCommunity() {
+    throw new CoreError("Creating a community needs the desktop app.");
+  },
+  async leaveCommunity() {},
+  async communityMessages() {
+    return { messages: [], more: false };
+  },
+  async sendCommunityMessage() {
+    throw new CoreError("Communities need the desktop app.");
+  },
+  async editCommunityMessage() {},
+  async deleteCommunityMessage() {},
+  async reactCommunityMessage() {},
+  async communityTyping() {},
+  async createCommunityChannel() {
+    throw new CoreError("Communities need the desktop app.");
+  },
+  async setCommunityLayout() {},
+  async createCommunityInvite() {
+    throw new CoreError("Communities need the desktop app.");
+  },
   async pairMailboxServer() {
     throw new CoreError("Adding a mailbox needs the desktop app.");
   },

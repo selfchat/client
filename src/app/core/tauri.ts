@@ -244,6 +244,34 @@ export const tauriApi: CoreApi = {
   renameGroup: (chatId, title) => un(commands.renameGroup(chatId, title)),
   networkStatus: () => un(commands.networkStatus()),
   listMailboxes: () => un(commands.listMailboxes()),
+  listCommunities: () => un(commands.listCommunities()),
+  getCommunity: (id) => un(commands.getCommunity(id)),
+  previewCommunityInvite: (link) => un(commands.previewCommunityInvite(link)),
+  joinCommunity: (link) => un(commands.joinCommunity(link)),
+  createCommunity: (ownerLink, name) => un(commands.createCommunity(ownerLink, name)),
+  leaveCommunity: async (id) => {
+    await un(commands.leaveCommunity(id));
+  },
+  communityMessages: (communityId, channelId, before) => un(commands.communityMessages(communityId, channelId, before)),
+  sendCommunityMessage: (communityId, channelId, text, nonce, replyTo) =>
+    un(commands.sendCommunityMessage(communityId, channelId, text, nonce, replyTo)),
+  editCommunityMessage: async (communityId, messageId, text) => {
+    await un(commands.editCommunityMessage(communityId, messageId, text));
+  },
+  deleteCommunityMessage: async (communityId, messageId) => {
+    await un(commands.deleteCommunityMessage(communityId, messageId));
+  },
+  reactCommunityMessage: async (communityId, messageId, emoji, on) => {
+    await un(commands.reactCommunityMessage(communityId, messageId, emoji, on));
+  },
+  communityTyping: async (communityId, channelId) => {
+    await un(commands.communityTyping(communityId, channelId));
+  },
+  createCommunityChannel: (communityId, name, voice, categoryId) => un(commands.createCommunityChannel(communityId, name, voice, categoryId)),
+  setCommunityLayout: async (communityId, loose, categories) => {
+    await un(commands.setCommunityLayout(communityId, loose, categories));
+  },
+  createCommunityInvite: (communityId, maxUses, expiresAt) => un(commands.createCommunityInvite(communityId, maxUses, expiresAt)),
   pairMailboxServer: (link) => un(commands.pairMailboxServer(link)),
   removeMailbox: (id) => un(commands.removeMailbox(id)),
   startMailboxSetup: () => un(commands.startMailboxSetup()),

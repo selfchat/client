@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
 import { Ban, Copy, CornerUpLeft, Eye, EyeOff, FileLock2, Forward, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "lucide-react";
 import { useResend } from "../core/queries";
+import { communityOfMessage } from "../core/community-queries";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, popDown, reactionPop, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
@@ -201,13 +202,21 @@ function ChatMessageRow({
   const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
   const react = (emoji: string, on: boolean) => {
     if (on) rememberReaction(emoji);
-    void api.react(m.id, emoji, on);
+    const community = communityOfMessage(m);
+    if (community) void api.reactCommunityMessage(community, m.id, emoji, on).catch((e) => alert(errorMessage(e)));
+    else void api.react(m.id, emoji, on);
   };
   const toggle = (emoji: string) => react(emoji, !m.reactions.find((r) => r.emoji === emoji)?.mine);
   const remove = (forEveryone: boolean) => {
     const ask = forEveryone
       ? "Delete this message for everyone? They'll see that a message was deleted."
       : "Delete this message from your devices? The others keep their copy.";
+    const community = communityOfMessage(m);
+    // A channel message is on its community server: deleting it there deletes it for everyone.
+    if (community) {
+      if (confirm("Delete this message for everyone in the channel?")) void api.deleteCommunityMessage(community, m.id).catch((e) => alert(errorMessage(e)));
+      return;
+    }
     if (confirm(ask)) void api.deleteMessage(m.id, forEveryone).catch((e) => alert(errorMessage(e)));
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
@@ -609,7 +618,9 @@ function EditBox({ m, people, onDone }: { m: Message; people: Map<string, Person
   const save = async () => {
     if (text.trim() === m.body) return onDone();
     try {
-      await api.editMessage(m.id, text, mentionsIn(text, people));
+      const community = communityOfMessage(m);
+      if (community) await api.editCommunityMessage(community, m.id, text);
+      else await api.editMessage(m.id, text, mentionsIn(text, people));
       onDone();
     } catch (e) {
       setError(errorMessage(e));

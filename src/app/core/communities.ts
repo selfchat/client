@@ -1,13 +1,18 @@
 /**
  * Communities in the app: your communities, their channels, categories, roles
- * and members. Until communities run on a community server, the browser
- * preview fills this from sample data (`mock-communities.ts`) and the
- * desktop app starts with none.
+ * and members. The desktop app reads them from their community servers and
+ * keeps them up to date from the core's events; the browser preview fills
+ * this from sample data (`mock-communities.ts`).
  */
 import { create } from "zustand";
 import { moveCategory, moveChannel, type Place } from "../lib/channel-order";
-import { api, type Contact } from "./api";
+import { AVATAR_COLORS, api, type Contact } from "./api";
+import type { CommunityView } from "./bindings";
+import { errorMessage } from "./errors";
 import { sampleCommunities } from "./mock-communities";
+
+/** Real communities, on community servers (not the preview's samples). */
+export const LIVE = api.kind === "tauri";
 
 /** The colours a role can have: the brand's role tokens. */
 export type RoleColor = "volt" | "aqua" | "sky" | "lilac" | "rose" | "amber";
@@ -72,6 +77,8 @@ export interface Community {
   /** Channels outside any category, in order. */
   loose: string[];
   categories: Category[];
+  /** Its community server can't be reached right now: only the name is known. */
+  offline?: boolean;
 }
 
 /** Your id in a community's members, whichever account you're signed in as. */
@@ -79,6 +86,17 @@ export const ME = "me";
 
 interface CommunitiesState {
   communities: Community[];
+  /** Read from their servers at least once (always true in the preview). */
+  loaded: boolean;
+  /** Who is typing in each channel: identity → when it stops showing (ms). */
+  typing: Record<string, Record<string, number>>;
+  /** Reads every community from its server. */
+  load: () => Promise<void>;
+  /** Reads one community again, after a change; drops it if you're no longer in it. */
+  reload: (id: string) => Promise<void>;
+  /** A community you just created or joined. */
+  added: (view: CommunityView) => Promise<Community>;
+  setTyping: (channelId: string, identity: string) => void;
   /** The channel you had open in each community, to come back to. */
   lastChannel: Record<string, string>;
   lastCommunity: string | null;
@@ -91,18 +109,54 @@ interface CommunitiesState {
   readChannel: (communityId: string, channelId: string) => void;
   setMuted: (id: string, on: boolean) => void;
   setChannelMuted: (communityId: string, channelId: string, on: boolean) => void;
-  leave: (id: string) => void;
+  /** Leaves on its server; throws with words to show when that fails. */
+  leave: (id: string) => Promise<void>;
   fold: (communityId: string, categoryId: string) => void;
   /** Move a channel within its list, to another category or into/out of the loose list (`category: null`). */
   moveChannel: (communityId: string, channelId: string, to: Place) => void;
   /** Move a category, with its channels, to a position among the categories. */
   moveCategory: (communityId: string, categoryId: string, index: number) => void;
-  addChannel: (communityId: string, channel: { name: string; kind: "text" | "voice"; categoryId: string | null }) => string;
+  addChannel: (communityId: string, channel: { name: string; kind: "text" | "voice"; categoryId: string | null }) => Promise<string>;
   request: (identity: string) => void;
 }
 
 export const useCommunities = create<CommunitiesState>((set, get) => ({
-  communities: api.kind === "preview" ? sampleCommunities() : [],
+  communities: LIVE ? [] : sampleCommunities(),
+  loaded: !LIVE,
+  typing: {},
+  load: async () => {
+    if (!LIVE) return;
+    const [views, who] = await Promise.all([api.listCommunities(), people()]);
+    set((s) => ({
+      loaded: true,
+      // Keep the order you arranged them in; new ones go at the end.
+      communities: views
+        .map((v) => fromView(v, who, s.communities.find((c) => c.id === v.id)))
+        .sort((a, b) => order(s.communities, a.id) - order(s.communities, b.id)),
+    }));
+  },
+  reload: async (id) => {
+    if (!LIVE) return;
+    try {
+      const [view, who] = await Promise.all([api.getCommunity(id), people()]);
+      set((s) => {
+        const old = s.communities.find((c) => c.id === id);
+        const next = fromView(view, who, old);
+        return { communities: old ? s.communities.map((c) => (c.id === id ? next : c)) : [...s.communities, next] };
+      });
+    } catch {
+      // Removed, banned or left on another device.
+      const still = await api.listCommunities().catch(() => null);
+      if (still && !still.some((v) => v.id === id)) set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
+    }
+  },
+  added: async (view) => {
+    const community = fromView(view, await people(), get().communities.find((c) => c.id === view.id));
+    set((s) => ({ communities: [...s.communities.filter((c) => c.id !== view.id), community] }));
+    return community;
+  },
+  setTyping: (channelId, identity) =>
+    set((s) => ({ typing: { ...s.typing, [channelId]: { ...s.typing[channelId], [identity]: Date.now() + TYPING_SHOWS_FOR } } })),
   lastChannel: {},
   lastCommunity: null,
   requested: [],
@@ -123,15 +177,29 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   setMuted: (id, on) => get().update(id, (c) => ({ ...c, muted: on })),
   setChannelMuted: (communityId, channelId, on) =>
     get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, muted: on } } })),
-  leave: (id) => set((s) => ({ communities: s.communities.filter((c) => c.id !== id) })),
+  leave: async (id) => {
+    if (LIVE) await api.leaveCommunity(id);
+    set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
+  },
   fold: (communityId, categoryId) =>
     get().update(communityId, (c) => ({
       ...c,
       categories: c.categories.map((k) => (k.id === categoryId ? { ...k, folded: !k.folded } : k)),
     })),
-  moveChannel: (communityId, channelId, to) => get().update(communityId, (c) => moveChannel(c, channelId, to)),
-  moveCategory: (communityId, categoryId, index) => get().update(communityId, (c) => moveCategory(c, categoryId, index)),
-  addChannel: (communityId, { name, kind, categoryId }) => {
+  moveChannel: (communityId, channelId, to) => {
+    get().update(communityId, (c) => moveChannel(c, channelId, to));
+    saveLayout(communityId);
+  },
+  moveCategory: (communityId, categoryId, index) => {
+    get().update(communityId, (c) => moveCategory(c, categoryId, index));
+    saveLayout(communityId);
+  },
+  addChannel: async (communityId, { name, kind, categoryId }) => {
+    if (LIVE) {
+      const id = await api.createCommunityChannel(communityId, name, kind === "voice", categoryId);
+      await get().reload(communityId);
+      return id;
+    }
     const id = `${communityId}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "channel"}-${Date.now().toString(36)}`;
     get().update(communityId, (c) => ({
       ...c,
@@ -143,6 +211,99 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   },
   request: (identity) => set((s) => ({ requested: [...new Set([...s.requested, identity])] })),
 }));
+
+/** How long someone shows as typing after they last said so. */
+const TYPING_SHOWS_FOR = 6000;
+
+/** The roles every community server has. Members have none. */
+const SERVER_ROLES: Role[] = [
+  { id: "owner", name: "Owner", color: "volt", owner: true, manageChannels: true, listed: true },
+  { id: "moderator", name: "Moderators", color: "aqua", manageChannels: true, listed: true },
+];
+
+/** The same colour for the same key, every time. */
+function colorFor(key: string): string {
+  let h = 0;
+  for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length]!;
+}
+
+/** Your identity, and your friends by identity: the names members show with. */
+async function people(): Promise<{ me: string; friends: Map<string, Contact> }> {
+  const [state, contacts] = await Promise.all([api.getState(), api.listContacts().catch(() => [])]);
+  return { me: state.profile?.identityId ?? "", friends: new Map(contacts.map((c) => [c.identityId, c])) };
+}
+
+function order(list: Community[], id: string): number {
+  const i = list.findIndex((c) => c.id === id);
+  return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+}
+
+/**
+ * A community as a server sent it, in the app's shape. What only this device
+ * knows (muted, folded categories, unread counts) carries over from `old`.
+ */
+export function fromView(v: CommunityView, who: { me: string; friends: Map<string, Contact> }, old?: Community): Community {
+  if (v.offline && old) return { ...old, name: v.name || old.name, offline: true };
+  const members: Member[] = v.members.map((m) => {
+    const you = m.identity === who.me;
+    const friend = who.friends.get(m.identity);
+    return {
+      id: you ? ME : m.identity,
+      // A community server only knows people by their key; friends show by name.
+      name: friend?.name ?? `Someone (${m.identity.slice(0, 6)})`,
+      color: friend?.color ?? colorFor(m.identity),
+      role: m.role === "owner" || m.role === "moderator" ? m.role : null,
+      status: m.online || you ? "online" : "offline",
+    };
+  });
+  const channels: Record<string, Channel> = {};
+  for (const ch of v.channels) {
+    const was = old?.channels[ch.id];
+    channels[ch.id] = {
+      id: ch.id,
+      name: ch.name,
+      kind: ch.kind === "voice" ? "voice" : "text",
+      topic: ch.topic || undefined,
+      unread: was?.unread ?? 0,
+      mentions: was?.mentions ?? 0,
+      muted: was?.muted ?? false,
+      voice: [],
+    };
+  }
+  return {
+    id: v.id,
+    name: v.name,
+    color: old?.color ?? colorFor(v.id),
+    address: v.server,
+    muted: old?.muted ?? false,
+    roles: SERVER_ROLES,
+    members,
+    me: ME,
+    channels,
+    loose: v.loose,
+    categories: v.categories.map((k) => ({
+      id: k.id,
+      name: k.name,
+      channels: k.channels,
+      folded: old?.categories.find((o) => o.id === k.id)?.folded ?? false,
+    })),
+    offline: v.offline,
+  };
+}
+
+/** Sends a community's channel order to its server; reads it back if that fails. */
+function saveLayout(communityId: string) {
+  if (!LIVE) return;
+  const c = useCommunities.getState().communities.find((x) => x.id === communityId);
+  if (!c) return;
+  api
+    .setCommunityLayout(c.id, c.loose, c.categories.map((k) => [k.id, k.channels]))
+    .catch((e) => {
+      alert(errorMessage(e));
+      void useCommunities.getState().reload(communityId);
+    });
+}
 
 /** The role with this id. */
 export function roleOf(c: Community, member: Member): Role | null {
