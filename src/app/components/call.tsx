@@ -300,7 +300,10 @@ function CallPanel({ call }: { call: CallInfo }) {
                   })}
                 </div>
   );
-  const notice = useQualityNotice(call, (id) => find(id)?.name ?? "Someone");
+  const voiceNotice = useQualityNotice(call, (id) => find(id)?.name ?? "Someone");
+  // The voice can be fine while the connection is too slow for your video: say that too.
+  const videoSlow = useMyVideo((s) => Object.values(s.sending).some((v) => v?.struggling));
+  const notice = voiceNotice ?? (videoSlow && call.state === "active" ? "Your connection is too slow for your video, so it's sent at a lower quality." : null);
   const videoNews = !open && !ringingMe && call.state === "active" ? callVideoText(tiles, !!myCamera) : null;
   const callerName = !call.outgoing ? find(call.friendId)?.name : undefined;
   return (

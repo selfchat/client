@@ -6,6 +6,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { api, type CallStats } from "../core/api";
+import { useMyVideo, videoHub } from "../core/video";
 
 /** How many seconds the graphs show. */
 export const HISTORY_SECONDS = 60;
@@ -14,6 +15,21 @@ export interface CallSample {
   /** When it was taken (ms). */
   at: number;
   stats: CallStats;
+  /** All video together: yours going out, and everyone's coming in. */
+  video: { sendKbps: number; sendFps: number; receiveKbps: number; receiveFps: number };
+}
+
+/** All the video going out and coming in right now. */
+function videoNow(): CallSample["video"] {
+  const mine = Object.values(useMyVideo.getState().sending);
+  const theirs = [...videoHub.rates.values()];
+  const sum = <T,>(list: T[], f: (x: T) => number) => list.reduce((n, x) => n + f(x), 0);
+  return {
+    sendKbps: sum(mine, (v) => v?.sentKbps ?? 0),
+    sendFps: sum(mine, (v) => v?.sentFps ?? 0),
+    receiveKbps: sum(theirs, (v) => v.kbps),
+    receiveFps: sum(theirs, (v) => v.fps),
+  };
 }
 
 export const useCallHistory = create<{ callId: string | null; samples: CallSample[] }>(() => ({ callId: null, samples: [] }));
@@ -29,7 +45,7 @@ export function useCallSampling(callId: string | null) {
       if (stop || !stats) return;
       const now = Date.now();
       useCallHistory.setState((s) => ({
-        samples: [...s.samples, { at: now, stats }].filter((x) => now - x.at <= HISTORY_SECONDS * 1000),
+        samples: [...s.samples, { at: now, stats, video: videoNow() }].filter((x) => now - x.at <= HISTORY_SECONDS * 1000),
       }));
     };
     void take();
