@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { isTauri } from "@tauri-apps/api/core";
-import { api, type CallInfo, type VoiceSettings } from "./api";
+import { api, type CallInfo, type VideoSettings, type VoiceSettings } from "./api";
 import { isMobileDevice } from "../lib/platform";
 import { playSound } from "./sounds";
 import {
@@ -26,6 +26,25 @@ import {
 export const PLATFORM = platformOf(typeof navigator === "undefined" ? "" : navigator.userAgent);
 
 const VOICE_KEY = ["voice-settings"] as const;
+const VIDEO_KEY = ["video-settings"] as const;
+
+/** Your camera and how much video to send, and a way to change part of it. */
+export function useVideoSettings() {
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: VIDEO_KEY, queryFn: () => api.videoSettings(), staleTime: Infinity });
+  const save = useMutation({
+    mutationFn: (next: VideoSettings) => api.setVideoSettings(next),
+    onError: () => void qc.invalidateQueries({ queryKey: VIDEO_KEY }),
+  });
+  const change = (patch: Partial<VideoSettings>) => {
+    const now = qc.getQueryData<VideoSettings>(VIDEO_KEY);
+    if (!now) return;
+    const next = { ...now, ...patch };
+    qc.setQueryData(VIDEO_KEY, next);
+    save.mutate(next);
+  };
+  return { settings: query.data, change, error: save.error ?? query.error };
+}
 const VOLUMES_KEY = ["person-volumes"] as const;
 
 /** How you talk on calls, and a way to change part of it. */

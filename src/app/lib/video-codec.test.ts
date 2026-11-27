@@ -1,0 +1,41 @@
+/**
+ * Choosing codecs, sizes and bitrates for video. Run with `pnpm test:ui`.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { codecString, encodeSize, familyOf, qualityCap, videoBitrate } from "./video-codec.ts";
+
+test("codec strings name their family, at a level that covers the size", () => {
+  assert.equal(codecString("h264", 1280, 720, 30), "avc1.640028");
+  assert.equal(codecString("h264", 1920, 1080, 60), "avc1.64002a");
+  assert.equal(codecString("av1", 3840, 2160, 30), "av01.0.12M.08");
+  assert.equal(codecString("hevc", 3840, 2160, 60), "hvc1.1.6.L153.B0");
+  assert.equal(codecString("vp9", 1920, 1080, 30), "vp09.00.40.08");
+  assert.equal(codecString("vp8", 3840, 2160, 60), "vp8");
+  for (const f of ["av1", "hevc", "vp9", "h264", "vp8"] as const) assert.equal(familyOf(codecString(f, 1280, 720, 30)), f);
+  assert.equal(familyOf("mp4a.40.2"), null);
+});
+
+test("sizes are even and scaled to the limit, keeping the shape", () => {
+  assert.deepEqual(encodeSize(1920, 1080, 720), { width: 1280, height: 720 });
+  assert.deepEqual(encodeSize(1281, 721, 0), { width: 1282, height: 722 }, "as it comes, made even");
+  assert.deepEqual(encodeSize(2560, 1600, 1080), { width: 1728, height: 1080 }, "a 16:10 screen stays 16:10");
+  assert.deepEqual(encodeSize(640, 360, 1080), { width: 640, height: 360 }, "never scaled up");
+});
+
+test("newer codecs and smaller pictures need fewer bits; screens need more", () => {
+  const h264 = videoBitrate(1920, 1080, 30, { family: "h264" });
+  assert.ok(videoBitrate(1920, 1080, 30, { family: "av1" }) < h264);
+  assert.ok(videoBitrate(1280, 720, 30, { family: "h264" }) < h264);
+  assert.ok(videoBitrate(1920, 1080, 30, { family: "h264", screen: true }) > h264);
+  assert.equal(videoBitrate(160, 90, 5), 200_000, "a floor");
+  assert.equal(videoBitrate(7680, 4320, 60), 10_000_000, "a ceiling");
+});
+
+test("a weak connection caps the picture, a screen less than a camera", () => {
+  assert.equal(qualityCap("poor", false), 360);
+  assert.equal(qualityCap("poor", true), 720);
+  assert.equal(qualityCap("fair", false), 720);
+  assert.equal(qualityCap("good", false), Infinity);
+  assert.equal(qualityCap(null, true), Infinity);
+});

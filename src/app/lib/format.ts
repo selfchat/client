@@ -17,6 +17,16 @@ export function shortTime(ms: number) {
   return day.format(d);
 }
 
+/** "Today 14:05", "Yesterday 09:30" or "12 Nov 18:00". */
+export function dateTime(ms: number) {
+  const d = new Date(ms);
+  const now = new Date();
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  const when = sameDay(d, now) ? "Today" : sameDay(d, y) ? "Yesterday" : day.format(d);
+  return `${when} ${time.format(d)}`;
+}
+
 export function clockTime(ms: number) {
   return time.format(new Date(ms));
 }

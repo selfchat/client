@@ -9,6 +9,8 @@ import type {
   CallInfo,
   CallSwitches,
   VoiceSettings,
+  VideoSettings,
+  CallVideo,
   TalkKey,
   MicTestLevels,
   HeldFor,
@@ -16,6 +18,8 @@ import type {
   FoundFriend,
   FriendCode,
   PinnedMessage,
+  MessageInfo,
+  MailboxRestore,
   AppState,
   ChatSummary,
   CheckItem,
@@ -79,6 +83,8 @@ export type {
   ConnectionStats,
   GroupCallInfo,
   VoiceSettings,
+  VideoSettings,
+  CallVideo,
   Processing,
   NoiseStrength,
   InputMode,
@@ -90,6 +96,9 @@ export type {
   FoundFriend,
   FriendCode,
   PinnedMessage,
+  MessageInfo,
+  MessageReceipt,
+  MailboxRestore,
   AppState,
   ChatSummary,
   CheckItem,
@@ -179,6 +188,8 @@ export interface CoreApi {
   /** A chat's pinned messages, newest pin first. */
   pinnedMessages(chatId: string): Promise<PinnedMessage[]>;
   forwardMessage(messageId: string, toChat: string): Promise<Message>;
+  /** Who one of your messages has reached and who has read it, person by person. */
+  messageInfo(messageId: string): Promise<MessageInfo>;
   /** A preview of a link, fetched by this device. Null if there's nothing to show. */
   linkPreview(url: string): Promise<LinkPreview | null>;
   /** Downloads a video link to send as a file; its path, or null when it isn't a video file. */
@@ -229,7 +240,8 @@ export interface CoreApi {
   findSignedInBackups(words: string, signIn: string): Promise<FoundBackup[]>;
   restoreFromSignedIn(words: string, signIn: string, backup: string): Promise<Profile>;
   /** Restores with only the recovery words, from your mailbox. */
-  restoreFromMailbox(words: string): Promise<Profile>;
+  /** Restores from the newest backup on your mailbox servers; says when it was made. */
+  restoreFromMailbox(words: string): Promise<MailboxRestore>;
   /** Makes new recovery words and moves your account to them. Returns the new words, to save. */
   /** New recovery words. `keep` is your other devices you still trust; the rest are removed first. */
   replaceRecoveryWords(keep: string[]): Promise<string[]>;
@@ -360,6 +372,8 @@ export interface CoreApi {
   createGroupChat(title: string, members: string[]): Promise<ChatSummary>;
   addToGroup(chatId: string, identity: string): Promise<ChatSummary>;
   removeFromGroup(chatId: string, identity: string): Promise<ChatSummary>;
+  /** Hands a group to another member, who becomes its owner. Only the owner can. */
+  transferGroup(chatId: string, identity: string): Promise<ChatSummary>;
   /** Deletes a group for everyone in it (the owner, or someone they allow). */
   deleteGroup(chatId: string): Promise<void>;
   /** Leaves a group on all your devices. */
@@ -441,6 +455,14 @@ export interface CoreApi {
   setMicrophone(on: boolean): Promise<void>;
   /** Stops you hearing the call, and turns your microphone off; or undoes it. */
   setDeafened(on: boolean): Promise<void>;
+  /** Turns your camera, or sharing your screen, on or off in the call. */
+  setCallVideo(video: CallVideo, on: boolean): Promise<void>;
+  /** One encoded frame of yours for the call (see lib/video-frame.ts): whether to make a keyframe next, and whether it was skipped. */
+  sendVideoFrame(bytes: Uint8Array): Promise<{ keyframe: boolean; skipped: boolean }>;
+  /** The codec families this device can decode, to tell the others in calls. */
+  setVideoDecodes(codecs: string[]): Promise<void>;
+  /** Frames from the call, each with who sent it, until the returned function is called. */
+  watchVideo(onFrame: (bytes: Uint8Array) => void): Promise<() => void>;
   /** The call on this device right now, if any. */
   currentCall(): Promise<CallInfo | null>;
   /** Your microphone and sound: the call's, or what the next call starts with. Set them with `setMicrophone` and `setDeafened`, in a call or not. */
@@ -467,6 +489,9 @@ export interface CoreApi {
   voiceSettings(): Promise<VoiceSettings>;
   /** Changes how you talk. A call that's on follows at once. */
   setVoiceSettings(settings: VoiceSettings): Promise<void>;
+  /** Your camera for video calls on this device, and how much video to send. */
+  videoSettings(): Promise<VideoSettings>;
+  setVideoSettings(settings: VideoSettings): Promise<void>;
   /** How loud you play people you changed in group calls, by identity, in percent. */
   personVolumes(): Promise<Record<string, number>>;
   /** Sets how loud one person plays in group calls, in percent (up to 200). */

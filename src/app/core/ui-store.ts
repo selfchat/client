@@ -26,6 +26,9 @@ interface UiState {
   /** Asks the open chat to start searching (the Mac's Edit › Find). Counts up on each ask. */
   findAsked: number;
   findInChat: () => void;
+  /** Asks the open chat to scroll to its newest message (View › Jump to latest). Counts up on each ask. */
+  latestAsked: number;
+  jumpToLatest: () => void;
   /** In a community: the members panel beside the channel, and the channels slide-over in a narrow window. */
   membersOpen: boolean;
   toggleMembers: () => void;
@@ -56,6 +59,8 @@ export const useUi = create<UiState>((set) => ({
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
   findAsked: 0,
   findInChat: () => set((s) => ({ findAsked: s.findAsked + 1 })),
+  latestAsked: 0,
+  jumpToLatest: () => set((s) => ({ latestAsked: s.latestAsked + 1 })),
   membersOpen: true,
   toggleMembers: () => set((s) => ({ membersOpen: !s.membersOpen })),
   channelsOpen: false,

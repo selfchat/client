@@ -1017,6 +1017,17 @@ async forwardMessage(messageId: string, toChat: string) : Promise<Result<Message
 }
 },
 /**
+ * Who one of your messages has reached and who has read it.
+ */
+async messageInfo(messageId: string) : Promise<Result<MessageInfo, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("message_info", { messageId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Fetches a preview of a link (from this device only). None if the page
  * has nothing to show.
  */
@@ -1081,6 +1092,17 @@ async setGroupGrant(chatId: string, grant: GroupGrant) : Promise<Result<ChatSumm
 }
 },
 /**
+ * Hands a group to another member, who becomes its owner. Only the owner can.
+ */
+async transferGroup(chatId: string, identity: string) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("transfer_group", { chatId, identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Registers files you picked or dropped so the UI can preview them
  * (localfile://localhost/<token>).
  */
@@ -1105,7 +1127,8 @@ async pickSavePath(what: SaveFor) : Promise<Result<string | null, CommandError>>
 },
 /**
  * Asks for files to send, or (`backup`) one backup file to restore from,
- * and remembers the answer.
+ * and remembers the answer. The window gets the keyboard back afterwards:
+ * some systems leave it with nothing focused once the dialog closes.
  */
 async pickOpenPaths(backup: boolean) : Promise<Result<string[], CommandError>> {
     try {
@@ -1532,9 +1555,10 @@ async restoreFromSignedIn(words: string, signIn: string, backup: string) : Promi
 }
 },
 /**
- * Restores with only the recovery words, from the backup on your mailbox.
+ * Restores with only the recovery words, from the newest backup on your
+ * mailbox servers.
  */
-async restoreFromMailbox(words: string) : Promise<Result<Profile, CommandError>> {
+async restoreFromMailbox(words: string) : Promise<Result<MailboxRestore, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("restore_from_mailbox", { words }) };
 } catch (e) {
@@ -1627,6 +1651,29 @@ async setMicrophone(on: boolean) : Promise<Result<null, CommandError>> {
 async setDeafened(on: boolean) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_deafened", { on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Turns your camera, or sharing your screen, on or off in the call.
+ */
+async setCallVideo(video: CallVideo, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_call_video", { video, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The video codec families this device can decode ("av1", "hevc", "vp9",
+ * "h264", "vp8"), as the window found them, to tell the others in calls.
+ */
+async setVideoDecodes(codecs: string[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_video_decodes", { codecs }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1746,6 +1793,28 @@ async voiceSettings() : Promise<Result<VoiceSettings, CommandError>> {
 async setVoiceSettings(settings: VoiceSettings) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_voice_settings", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Your camera for video calls on this computer, and how much video to send.
+ */
+async videoSettings() : Promise<Result<VideoSettings, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("video_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Changes your camera or video limits.
+ */
+async setVideoSettings(settings: VideoSettings) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_video_settings", { settings }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2032,7 +2101,15 @@ group: boolean;
 /**
  * Everyone else in the call right now, once it's on.
  */
-people: CallPerson[] }
+people: CallPerson[]; 
+/**
+ * Your camera is on in this call.
+ */
+camera?: boolean; 
+/**
+ * You're sharing your screen in this call.
+ */
+screen?: boolean }
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */
@@ -2095,7 +2172,21 @@ quality: CallQuality | null;
 /**
  * The connection to them was lost and is being got back.
  */
-reconnecting: boolean }
+reconnecting: boolean; 
+/**
+ * Their camera is on: their video shows instead of their picture.
+ */
+camera?: boolean; 
+/**
+ * They're sharing their screen.
+ */
+screen?: boolean; 
+/**
+ * The video codec families their device can decode ("av1", "hevc",
+ * "vp9", "h264", "vp8"). Empty until they say, or from apps before
+ * 0.27: send them H.264 or VP8.
+ */
+videoCodecs?: string[] }
 /**
  * How well a call's connection is doing, from its latency, jitter and
  * packet loss. The voice's bitrate follows it.
@@ -2243,6 +2334,10 @@ export type CallTrouble =
  * The connection was lost during the call.
  */
 "dropped"
+/**
+ * Your camera or your shared screen in a call.
+ */
+export type CallVideo = "camera" | "screen"
 export type ChatKind = "direct" | "group"
 /**
  * How messages reach the others in a chat right now.
@@ -2267,9 +2362,14 @@ readUpTo: number;
  */
 ready: boolean; 
 /**
- * You were removed from this group.
+ * You were removed from this group, or it was deleted.
  */
 left: boolean; 
+/**
+ * Groups: who deleted it, when someone else did. It stays in your
+ * list, with its messages, until you remove it.
+ */
+deletedBy: string | null; 
 /**
  * Groups: who owns it (may do everything). None for chats with one
  * person, and groups from before owners.
@@ -2412,6 +2512,11 @@ ignored: boolean;
  * identity key and safety code changed then.
  */
 keyChangedAt: number | null; 
+/**
+ * When a second, different change of their recovery words was seen
+ * (ms): someone else may have their old words and be pretending.
+ */
+otherKeyChangeAt: number | null; 
 /**
  * Friends of yours who vouched for them, when they sent you a friend
  * request: who you both know.
@@ -2916,6 +3021,18 @@ outgoing: boolean;
  */
 state: string; at: number }
 /**
+ * What a restore from your mailbox servers brought back.
+ */
+export type MailboxRestore = { 
+/**
+ * When the backup was made (ms), if it says.
+ */
+madeAt: number | null; 
+/**
+ * Another of your mailbox servers had an older backup; the newest was used.
+ */
+olderElsewhere: boolean }
+/**
  * Setting up a server with a command to paste: what to put in it.
  */
 export type MailboxSetup = { 
@@ -2990,6 +3107,35 @@ call: CallRecord | null;
  * sent it.
  */
 media: MediaRule }
+/**
+ * Who one of your messages has reached and who has read it.
+ */
+export type MessageInfo = { messageId: string; 
+/**
+ * The message's own ticks.
+ */
+status: MessageStatus; 
+/**
+ * Each person it was sent to. Empty for messages sent before this was
+ * kept, which only have `status`.
+ */
+people: MessageReceipt[] }
+/**
+ * Where one of your messages is for one person. Times in milliseconds.
+ */
+export type MessageReceipt = { identity: string; 
+/**
+ * When it reached their mailbox server, if it went there first.
+ */
+storedAt: number | null; 
+/**
+ * When one of their devices had it.
+ */
+deliveredAt: number | null; 
+/**
+ * When they read it.
+ */
+readAt: number | null }
 export type MessageStatus = 
 /**
  * In the outbox, or on the friend's mailbox server.
@@ -3574,6 +3720,30 @@ export type UserStatus = "online" | "away" |
  * You look offline but still get messages.
  */
 "invisible"
+/**
+ * Your camera for video calls, on this device. By default: the system's
+ * camera, at the best it and the connection allow.
+ */
+export type VideoSettings = { 
+/**
+ * The camera's id as the app's web view knows it; none follows the
+ * system's.
+ */
+camera: string | null; 
+/**
+ * Its name when it was chosen, to find it again if the id changes.
+ */
+cameraName: string | null; 
+/**
+ * The most lines of picture to send: 360, 720, 1080, 1440 or 2160,
+ * or 0 for automatic: the best the camera and the connection allow.
+ */
+maxHeight: number; 
+/**
+ * The most frames a second to send: 15, 24, 30 or 60, or 0 for
+ * automatic.
+ */
+maxFps: number }
 /**
  * How you talk on calls, on this device.
  */

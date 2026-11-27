@@ -29,13 +29,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::{Connection, ConnectionError, LocalTransportAddr};
 use iroh::{EndpointAddr, TransportAddr};
-use selfchat_proto::call::{self, Answer, Answered, AudioPacket, CallDevice, NetworkPacket, StatusPacket, FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL};
+use selfchat_proto::call::{
+    self, Answer, Answered, AudioPacket, CallDevice, NetworkPacket, StatusPacket, VideoCodec, VideoCodecsPacket, VideoFrame, VideoTrack,
+    FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL,
+};
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
 use selfchat_proto::identity::DeviceCert;
 use tokio::sync::Notify;
@@ -190,7 +193,65 @@ struct Peer {
     /// Where the device was last reached, to dial it again if it drops.
     addrs: Mutex<Vec<String>>,
     watch: Mutex<PeerWatch>,
+    /// Your video on its way to this device, for each track.
+    video_out: Mutex<[TrackOut; 2]>,
+    /// The video codecs this device can decode, once it says.
+    codecs: Mutex<Vec<VideoCodec>>,
 }
+
+/// Frames of one of your tracks on their way to one device.
+struct TrackOut {
+    /// Streams still being written.
+    in_flight: Arc<AtomicUsize>,
+    /// A frame was skipped (or none sent yet): the frames after it can't be
+    /// decoded, so wait for a keyframe.
+    need_key: bool,
+}
+
+impl Default for TrackOut {
+    fn default() -> Self {
+        Self { in_flight: Arc::new(AtomicUsize::new(0)), need_key: true }
+    }
+}
+
+/// Frames of one track allowed on their way to one device at once. More
+/// than this, and the connection can't keep up: frames are skipped until
+/// the next keyframe, so the video gets choppy but never falls behind.
+const VIDEO_IN_FLIGHT: usize = 3;
+
+fn track_index(t: VideoTrack) -> usize {
+    match t {
+        VideoTrack::Camera => 0,
+        VideoTrack::Screen => 1,
+    }
+}
+
+/// Your camera and screen in the current call: on or off, and the codecs
+/// this device can decode, to tell the others.
+#[derive(Default)]
+pub(crate) struct VideoSwitches {
+    camera: AtomicBool,
+    screen: AtomicBool,
+    decodes: Mutex<Vec<VideoCodec>>,
+}
+
+impl VideoSwitches {
+    fn on(&self, t: VideoTrack) -> bool {
+        match t {
+            VideoTrack::Camera => self.camera.load(Ordering::Relaxed),
+            VideoTrack::Screen => self.screen.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// Where video from the call goes: a function given each frame as bytes,
+/// the sender's identity first (one length byte, then the identity), then
+/// the whole [`VideoFrame`] stream as it arrived.
+#[derive(Default)]
+pub(crate) struct VideoSink(Mutex<Option<VideoSinkFn>>);
+
+/// What [`VideoSink`] calls with each frame.
+type VideoSinkFn = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
 /// A device whose connection dropped, while it's being got back.
 struct Lost {
@@ -230,6 +291,8 @@ impl Peer {
             quality: Mutex::new(None),
             tuning: Mutex::new(starting_tuning()),
             addrs: Mutex::new(Vec::new()),
+            video_out: Mutex::new([TrackOut::default(), TrackOut::default()]),
+            codecs: Mutex::new(Vec::new()),
             watch: Mutex::new(PeerWatch {
                 last: (Instant::now(), 0, 0),
                 control: QualityControl::default(),
@@ -277,11 +340,14 @@ pub(crate) struct Session {
     deaf: Arc<AtomicBool>,
     /// Your push to talk key is held.
     talk: Arc<AtomicBool>,
+    /// Your camera and screen.
+    video: Arc<VideoSwitches>,
 }
 
 impl Session {
-    fn new(id: &str, group: bool, mic: Arc<AtomicBool>, deaf: Arc<AtomicBool>, talk: Arc<AtomicBool>) -> Self {
+    fn new(id: &str, group: bool, mic: Arc<AtomicBool>, deaf: Arc<AtomicBool>, talk: Arc<AtomicBool>, video: Arc<VideoSwitches>) -> Self {
         Self {
+            video,
             dropped: Mutex::new(Vec::new()),
             talk,
             id: id.to_owned(),
@@ -383,6 +449,8 @@ pub(crate) struct CallSlot {
     mic_before_deaf: bool,
     /// Your push to talk key is held.
     talk: Arc<AtomicBool>,
+    /// Your camera and screen, off at the start of every call.
+    video: Arc<VideoSwitches>,
     /// Call details, once the call is on.
     stats: Option<CallStats>,
     /// Group calls: when the call started.
@@ -422,6 +490,7 @@ impl CallSlot {
             deaf: Arc::new(AtomicBool::new(switches.deafened)),
             mic_before_deaf: switches.mic_before_deaf,
             talk: Arc::new(AtomicBool::new(false)),
+            video: Arc::new(VideoSwitches::default()),
             stats: None,
             started_at: None,
             admitted: HashSet::new(),
@@ -455,6 +524,114 @@ enum Admit {
 impl Net {
     fn slot<T>(&self, f: impl FnOnce(&mut Option<CallSlot>) -> T) -> T {
         f(&mut self.call.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Turns your camera or your screen sharing on or off in the call. The
+    /// others are told in your next status, and see your picture again
+    /// when it's off. Off again at the start of every call.
+    pub fn set_video_track(&self, track: VideoTrack, on: bool) {
+        let changed = self.slot(|s| match s.as_mut() {
+            Some(s) => {
+                let (flag, shown) = match track {
+                    VideoTrack::Camera => (&s.video.camera, &mut s.info.camera),
+                    VideoTrack::Screen => (&s.video.screen, &mut s.info.screen),
+                };
+                let was = flag.swap(on, Ordering::Relaxed);
+                *shown = on;
+                if on && !was {
+                    // A track starting again starts with a keyframe.
+                    if let Some(session) = &s.session {
+                        for p in session.peers() {
+                            lock(&p.video_out)[track_index(track)].need_key = true;
+                        }
+                    }
+                }
+                was != on
+            }
+            None => false,
+        });
+        if changed {
+            self.call_changed();
+        }
+    }
+
+    /// One encoded frame of your camera or screen: a whole [`VideoFrame`]
+    /// stream, made by the window. It goes on a stream of its own to every
+    /// device in the call that can show video, behind the voice. Returns
+    /// whether the window should make the next frame a keyframe: someone
+    /// new needs one, or a frame was skipped because a connection couldn't
+    /// keep up.
+    pub fn send_video(&self, stream: Vec<u8>) -> Result<crate::VideoSent> {
+        let (frame, _) = VideoFrame::decode(&stream).ok_or_else(|| Error::Protocol("That isn't a video frame.".into()))?;
+        let Some(session) = self.slot(|s| s.as_ref().and_then(|s| s.session.clone())) else { return Ok(crate::VideoSent::default()) };
+        if !session.video.on(frame.track) {
+            return Ok(crate::VideoSent::default());
+        }
+        let bytes = Arc::new(stream);
+        let mut want_key = false;
+        let mut skipped = false;
+        for p in session.peers() {
+            if !lock(&p.status).video {
+                continue;
+            }
+            let in_flight = {
+                let mut out = lock(&p.video_out);
+                let t = &mut out[track_index(frame.track)];
+                if t.need_key && !frame.keyframe {
+                    want_key = true;
+                    continue;
+                }
+                if t.in_flight.load(Ordering::Relaxed) >= VIDEO_IN_FLIGHT {
+                    t.need_key = true;
+                    want_key = true;
+                    skipped = true;
+                    continue;
+                }
+                t.need_key = false;
+                t.in_flight.clone()
+            };
+            in_flight.fetch_add(1, Ordering::Relaxed);
+            let conn = p.conn.clone();
+            let bytes = bytes.clone();
+            tokio::spawn(async move {
+                let sent = async {
+                    let mut s = conn.open_uni().await.ok()?;
+                    // Behind the voice, which goes as datagrams, and any
+                    // other stream.
+                    let _ = s.set_priority(-1);
+                    s.write_all(&bytes).await.ok()?;
+                    s.finish().ok()
+                };
+                let _ = sent.await;
+                in_flight.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+        Ok(crate::VideoSent { keyframe: want_key, skipped })
+    }
+
+    /// The video codecs this device can decode, as the window found them,
+    /// to tell the others in every call from now on.
+    pub fn set_video_decodes(&self, codecs: Vec<VideoCodec>) {
+        *lock(&self.video_decodes) = codecs.clone();
+        self.slot(|s| {
+            if let Some(s) = s.as_ref() {
+                *lock(&s.video.decodes) = codecs;
+            }
+        });
+    }
+
+    /// Sends video from the call to `sink` from now on, replacing any
+    /// before it; `None` stops it.
+    pub fn set_video_sink(&self, sink: Option<Arc<dyn Fn(Vec<u8>) + Send + Sync>>) {
+        *lock(&self.video_sink.0) = sink;
+    }
+
+    /// A frame came from `identity` in the call.
+    fn video_arrived(&self, identity: &str, stream: Vec<u8>) {
+        let sink = lock(&self.video_sink.0).clone();
+        if let Some(sink) = sink {
+            sink(video_message(identity, &stream));
+        }
     }
 
     /// Your microphone and sound switches from the last call.
@@ -598,6 +775,8 @@ impl Net {
             reconnecting: false,
             group,
             people: Vec::new(),
+            camera: false,
+            screen: false,
         };
         self.slot(|s| {
             if s.is_some() {
@@ -761,6 +940,8 @@ impl Net {
                     reconnecting: false,
                     group,
                     people: Vec::new(),
+                    camera: false,
+                    screen: false,
                 }, self.switches());
                 slot.device = Some(remote.to_owned());
                 slot.caller = Some(from.clone());
@@ -902,6 +1083,8 @@ impl Net {
             reconnecting: false,
             group: true,
             people: Vec::new(),
+            camera: false,
+            screen: false,
         }, self.switches());
         slot.started_at = Some(going.started_at);
         self.slot(|s| {
@@ -1309,7 +1492,8 @@ impl Net {
             let session = match &s.session {
                 Some(x) => x.clone(),
                 None => {
-                    let x = Arc::new(Session::new(id, s.info.group, s.mic.clone(), s.deaf.clone(), s.talk.clone()));
+                    *lock(&s.video.decodes) = lock(&self.video_decodes).clone();
+                    let x = Arc::new(Session::new(id, s.info.group, s.mic.clone(), s.deaf.clone(), s.talk.clone(), s.video.clone()));
                     s.session = Some(x.clone());
                     s.info.state = CallState::Active;
                     let now = now_ms();
@@ -1362,6 +1546,7 @@ impl Net {
         if let Some(old) = old {
             old.conn.close(HANG_UP.into(), b"duplicate");
         }
+        tokio::spawn(run_video(self.weak(), peer.clone()));
         tokio::spawn(run_peer(self.weak(), session.clone(), peer));
         if first {
             tokio::spawn(run_call(self.weak(), session.clone()));
@@ -1558,7 +1743,7 @@ async fn run_call(net: Weak<Net>, session: Arc<Session>) {
     } else if session.group && !peers.is_empty() {
         // "I'm hanging up", so people who hang up at the same moment each
         // see whether they're the last.
-        let bye = StatusPacket { leaving: true, ..status_packet(false, false) }.encode();
+        let bye = StatusPacket { leaving: true, ..status_packet(false, false, &VideoSwitches::default()) }.encode();
         for _ in 0..3 {
             for p in &peers {
                 let _ = p.conn.send_datagram(bye.to_vec().into());
@@ -1668,6 +1853,11 @@ async fn run_peer(net: Weak<Net>, session: Arc<Session>, peer: Arc<Peer>) {
             if std::mem::replace(&mut *lock(&peer.status), status) != status {
                 session.changed.notify_one();
             }
+        } else if let Some(list) = VideoCodecsPacket::decode(&datagram) {
+            // What they can decode, for choosing what to send them.
+            if std::mem::replace(&mut *lock(&peer.codecs), list.codecs.clone()) != list.codecs {
+                session.changed.notify_one();
+            }
         } else if let Some(network) = NetworkPacket::decode(&datagram) {
             // Their network, for why the call is relayed.
             *lock(&peer.network) = Some(network);
@@ -1678,6 +1868,36 @@ async fn run_peer(net: Weak<Net>, session: Arc<Session>, peer: Arc<Peer>) {
     if let Some(n) = net.upgrade() {
         n.peer_gone(&session, &peer, lost);
     }
+}
+
+/// One connection's video: each unidirectional stream is one frame, read
+/// whole, checked, and handed to the window with who sent it. Streams that
+/// aren't a frame are dropped. Ends with the connection.
+async fn run_video(net: Weak<Net>, peer: Arc<Peer>) {
+    while let Ok(mut recv) = peer.conn.accept_uni().await {
+        let net = net.clone();
+        let identity = peer.cert.identity.clone();
+        tokio::spawn(async move {
+            let Ok(stream) = recv.read_to_end(VideoFrame::MAX_STREAM).await else { return };
+            if VideoFrame::decode(&stream).is_none() {
+                return;
+            }
+            if let Some(n) = net.upgrade() {
+                n.video_arrived(&identity, stream);
+            }
+        });
+    }
+}
+
+/// A frame as the window gets it: the sender's identity (one length byte,
+/// then the identity), then the frame's stream as it arrived.
+fn video_message(identity: &str, stream: &[u8]) -> Vec<u8> {
+    let id = &identity.as_bytes()[..identity.len().min(255)];
+    let mut out = Vec::with_capacity(1 + id.len() + stream.len());
+    out.push(id.len() as u8);
+    out.extend_from_slice(id);
+    out.extend_from_slice(stream);
+    out
 }
 
 /// What the audio tasks count for Call details.
@@ -1713,9 +1933,17 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// What the microphone and sound switches say, as a status datagram.
-fn status_packet(mic_on: bool, deaf: bool) -> StatusPacket {
-    StatusPacket { muted: !mic_on, sound_off: deaf, leaving: false }
+/// What the microphone, sound, camera and screen switches say, as a status
+/// datagram. This app can show video, so it always says so.
+fn status_packet(mic_on: bool, deaf: bool, video: &VideoSwitches) -> StatusPacket {
+    StatusPacket {
+        muted: !mic_on,
+        sound_off: deaf,
+        leaving: false,
+        video: true,
+        camera: video.on(VideoTrack::Camera),
+        screen: video.on(VideoTrack::Screen),
+    }
 }
 
 /// Microphone to datagrams, every 20 ms: encoded once for each way your
@@ -1813,11 +2041,13 @@ async fn send_audio(
         }
         // Tell the others how your microphone and sound are, when they change
         // and now and then for anyone who just joined.
-        let status = status_packet(session.mic.load(Ordering::Relaxed), session.deaf.load(Ordering::Relaxed));
+        let status = status_packet(session.mic.load(Ordering::Relaxed), session.deaf.load(Ordering::Relaxed), &session.video);
         if status != told.1 || told.0.elapsed() > Duration::from_secs(2) {
             told = (Instant::now(), status);
+            let codecs = VideoCodecsPacket { codecs: lock(&session.video.decodes).clone() }.encode();
             for p in &peers {
                 let _ = p.conn.send_datagram(status.encode().to_vec().into());
+                let _ = p.conn.send_datagram(codecs.to_vec().into());
             }
         }
     }
@@ -1969,6 +2199,9 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
                     deafened: status.sound_off,
                     quality: *lock(&p.quality),
                     reconnecting: false,
+                    camera: status.camera,
+                    screen: status.screen,
+                    video_codecs: lock(&p.codecs).iter().map(|c| crate::codec_name(*c).to_owned()).collect(),
                 });
             }
         }
@@ -1980,6 +2213,9 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
                     deafened: status.sound_off,
                     quality: None,
                     reconnecting: true,
+                    camera: false,
+                    screen: false,
+                    video_codecs: Vec::new(),
                 });
             }
         }
@@ -2333,8 +2569,13 @@ mod tests {
 
     #[test]
     fn the_status_says_what_is_off() {
-        assert_eq!(status_packet(true, false), StatusPacket::default());
-        assert_eq!(status_packet(false, false), StatusPacket { muted: true, ..Default::default() });
-        assert_eq!(status_packet(false, true), StatusPacket { muted: true, sound_off: true, leaving: false });
+        let off = VideoSwitches::default();
+        let can = StatusPacket { video: true, ..Default::default() };
+        assert_eq!(status_packet(true, false, &off), can);
+        assert_eq!(status_packet(false, false, &off), StatusPacket { muted: true, ..can });
+        assert_eq!(status_packet(false, true, &off), StatusPacket { muted: true, sound_off: true, ..can });
+        let camera = VideoSwitches::default();
+        camera.camera.store(true, Ordering::Relaxed);
+        assert_eq!(status_packet(true, false, &camera), StatusPacket { camera: true, ..can });
     }
 }

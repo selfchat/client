@@ -989,6 +989,7 @@ impl Core {
                     c.banner = s.store.banner(&c.identity_id)?;
                     c.name_color = s.store.name_color(&c.identity_id)?;
                     c.key_changed_at = s.store.key_changed_at(&c.identity_id)?;
+                    c.other_key_change_at = s.store.other_key_change_at(&c.identity_id)?;
                     c.friends_in_common = s.store.in_common(&c.identity_id)?;
                     Ok(c)
                 })
@@ -1041,6 +1042,7 @@ impl Core {
             read_up_to: chat.read_up_to,
             ready,
             left: s.store.chat_left_at(&chat.id)?.is_some(),
+            deleted_by: if kind == ChatKind::Group { s.store.chat_deleted_by(&chat.id)? } else { None },
             owner: if kind == ChatKind::Group { s.store.chat_creator(&chat.id)? } else { None },
             grants: s.store.chat_grants(&chat.id)?.into_iter().map(Into::into).collect(),
             rights: groups::rights(s, &chat.id, &me)?,
@@ -1177,6 +1179,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
         name_color: None,
         added_at: c.added_at,
         key_changed_at: None,
+        other_key_change_at: None,
         friends_in_common: Vec::new(),
     }
 }

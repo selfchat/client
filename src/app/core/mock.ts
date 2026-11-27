@@ -22,6 +22,8 @@ import type {
 } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
+import { CAN_DO_VIDEO, VideoSender } from "../lib/video-codec";
+import { withSender } from "../lib/video-frame";
 import { backupMocks, demoBackups } from "./mock-backups";
 import { personId, sampleChannelMessages, voiceChannelLabel } from "./mock-communities";
 
@@ -35,6 +37,7 @@ let mockMicBeforeDeaf = true;
 const mockSwitches = { microphone: true, deafened: false };
 /** Push to talk held, in the preview. */
 let mockTalking = false;
+let mockVideo: import("./bindings").VideoSettings = { camera: null, cameraName: null, maxHeight: 0, maxFps: 0 };
 let mockVoice: import("./bindings").VoiceSettings = {
   inputMode: "voiceActivity",
   automaticSensitivity: true,
@@ -80,8 +83,114 @@ function changeMockCall(id: string, change: (call: import("./bindings").CallInfo
   emitMock({ kind: "call" });
 }
 
+/** The preview's video watchers, and the sample cameras and screens sending to them. */
+const mockVideoWatchers = new Set<(bytes: Uint8Array) => void>();
+/** Sample tracks running, by person and track, each with its stop. */
+const mockTracks = new Map<string, () => void>();
+
+/** Stops every sample track: the call is over. */
+function stopMockVideo() {
+  for (const stop of [...mockTracks.values()]) stop();
+}
+
+/** Sets one person's camera or screen flag in the preview's call. */
+function setMockTrack(id: string, who: string, track: "camera" | "screen", on: boolean) {
+  changeMockCall(id, (c) => ({ ...c, people: c.people.map((p) => (p.identity === who ? { ...p, [track]: on } : p)) }));
+}
+
+/**
+ * Runs a sample track for someone in the preview's call: a canvas drawn
+ * `fps` times a second, sent through the real encoder and decoder, so video
+ * calls can be tried without a camera. Stops when the call does, or after
+ * `forMs`.
+ */
+function runMockTrack(id: string, who: string, track: "camera" | "screen", size: [number, number], fps: number, draw: (ctx: CanvasRenderingContext2D, t: number) => void, forMs?: number) {
+  const key = `${who}:${track}`;
+  if (!CAN_DO_VIDEO || mockTracks.has(key) || mockCall?.id !== id) return;
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = size;
+  const ctx = canvas.getContext("2d")!;
+  const sender = new VideoSender(track, { maxHeight: size[1], maxFps: fps }, async (bytes) => {
+    const m = withSender(who, bytes);
+    for (const w of mockVideoWatchers) w(m);
+    return { keyframe: false, skipped: false };
+  });
+  const t0 = performance.now();
+  const stop = () => {
+    clearInterval(timer);
+    clearTimeout(ending);
+    sender.close();
+    mockTracks.delete(key);
+    setMockTrack(id, who, track, false);
+  };
+  const timer = setInterval(() => {
+    if (mockCall?.id !== id) return stop();
+    const t = (performance.now() - t0) / 1000;
+    draw(ctx, t);
+    sender.encode(new VideoFrame(canvas, { timestamp: Math.round(t * 1_000_000) }));
+  }, 1000 / fps);
+  const ending = forMs ? setTimeout(stop, forMs) : undefined;
+  mockTracks.set(key, stop);
+  setMockTrack(id, who, track, true);
+}
+
+/** Someone's sample camera: a ball in their colour moving about, with their name and the time. */
+function startMockCamera(id: string, who: string) {
+  const person = db.contacts.find((c) => c.identityId === who);
+  const phase = (who.charCodeAt(0) % 7) / 2;
+  runMockTrack(id, who, "camera", [640, 360], 24, (ctx, t) => {
+    ctx.fillStyle = "#1b1d1a";
+    ctx.fillRect(0, 0, 640, 360);
+    ctx.fillStyle = person?.color ?? "#c8f542";
+    ctx.beginPath();
+    ctx.arc(320 + Math.sin(t + phase) * 200, 180 + Math.cos((t + phase) * 1.3) * 90, 46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f2f2ee";
+    ctx.font = "600 22px system-ui, sans-serif";
+    ctx.fillText(`${person?.name ?? "Someone"}'s camera (sample)`, 24, 40);
+    ctx.font = "16px system-ui, sans-serif";
+    ctx.fillText(new Date().toLocaleTimeString(), 24, 336);
+  });
+}
+
+/** Sample pages someone might share. */
+const MOCK_PAGES = [
+  ["Packing list", "", "• Tent and pegs", "• Stove and gas", "• Torches (charged)", "• Sunscreen", "• Warm jackets", "• Cards and snacks", "", "Leaving Saturday at 8, fuel stop at the bridge."],
+  ["Route", "", "1. Ring road to the bridge", "2. Fuel stop, 20 minutes", "3. Mountain pass (slow)", "4. Campsite gate closes at 6", "", "About 3 hours with stops."],
+];
+
+/** Someone shares a sample screen (a page of text that scrolls) for a while, then stops. */
+function startMockScreen(id: string, who: string, page = 0, forMs = 20_000) {
+  const lines = MOCK_PAGES[page % MOCK_PAGES.length]!;
+  runMockTrack(
+    id,
+    who,
+    "screen",
+    [1280, 720],
+    15,
+    (ctx, t) => {
+      ctx.fillStyle = page % 2 ? "#eef3fb" : "#f6f5f0";
+      ctx.fillRect(0, 0, 1280, 720);
+      ctx.fillStyle = "#1b1d1a";
+      lines.forEach((line, i) => {
+        ctx.font = i === 0 ? "600 40px system-ui, sans-serif" : "28px system-ui, sans-serif";
+        ctx.fillText(line, 96, 120 + i * 52 - ((t * 12) % 40));
+      });
+    },
+    forMs,
+  );
+}
+
 /** What the chosen scenario does to a call once it's talking. */
 function playMockScenario(id: string) {
+  // A direct call: a moment in, the other person turns their camera on,
+  // and a little later shares their screen for a while. (A group call's
+  // people do theirs as they join.)
+  const other = mockCall?.group ? null : (mockCall?.people[0]?.identity ?? mockCall?.friendId);
+  if (other) {
+    setTimeout(() => startMockCamera(id, other), 1500);
+    setTimeout(() => startMockScreen(id, other), 8000);
+  }
   const everyone = (patch: Partial<import("./bindings").CallPerson>, first = false) => (call: import("./bindings").CallInfo) => ({
     ...call,
     people: call.people.map((p, i) => (!first || i === 0 ? { ...p, ...patch } : p)),
@@ -132,6 +241,10 @@ interface Db {
     /** A group invite from someone who isn't your friend. */
     invitedBy?: string;
     inviteDeclined?: boolean;
+    /** Groups: who owns it, when it isn't you. */
+    owner?: string;
+    /** Groups: who deleted it, if someone else did. */
+    deletedBy?: string;
   }[];
   messages: Message[];
   /** Friend requests you declined. */
@@ -220,6 +333,39 @@ const delay = <T>(v: T, ms = 60) => new Promise<T>((r) => setTimeout(() => r(str
 const rid = () => crypto.randomUUID();
 const me = () => db.profile?.identityId ?? "";
 
+/**
+ * Files picked with the paperclip in the browser preview. There are no
+ * paths in a browser, so each gets a made-up one, and a blob URL to read it
+ * back by, as the app reads a picked file through `localfile:`.
+ */
+const pickedFiles = new Map<string, { file: File; url: string }>();
+
+function pickInBrowser(): Promise<string[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    // On the page while it's open: some browsers only show a picker for an
+    // input that's in the document.
+    input.hidden = true;
+    document.body.append(input);
+    const done = (paths: string[]) => {
+      input.remove();
+      resolve(paths);
+    };
+    input.addEventListener("change", () => {
+      const paths = [...(input.files ?? [])].map((file) => {
+        const path = `browser-file:${crypto.randomUUID()}`;
+        pickedFiles.set(path, { file, url: URL.createObjectURL(file) });
+        return path;
+      });
+      done(paths);
+    });
+    input.addEventListener("cancel", () => done([]));
+    input.click();
+  });
+}
+
 function requireProfile(): Profile {
   if (!db.profile) throw new CoreError("Set up your account first.");
   return db.profile;
@@ -289,6 +435,8 @@ function summary(chatId: string): ChatSummary {
     msgs.some((m) => !m.mine) &&
     !msgs.some((m) => m.mine);
   const quiet = request || !!chat.invitedBy;
+  const owner = chat.group ? (chat.owner ?? me()) : null;
+  const mine = !chat.group || owner === me();
   return {
     id: chat.id,
     kind: chat.group ? "group" : "direct",
@@ -298,10 +446,11 @@ function summary(chatId: string): ChatSummary {
     unread: quiet ? 0 : msgs.filter((m) => !m.mine && m.sentAt > chat.readUpTo).length,
     readUpTo: chat.readUpTo,
     ready: true,
-    left: false,
-    owner: null,
+    left: !!chat.deletedBy,
+    deletedBy: chat.deletedBy ?? null,
+    owner,
     grants: [],
-    rights: { addPeople: true, removePeople: true, editGroup: true, deleteGroup: true, manage: true },
+    rights: { addPeople: mine, removePeople: mine, editGroup: mine, deleteGroup: mine, manage: mine },
     request,
     invitedBy: chat.invitedBy ?? null,
     closed: chat.closedAt !== undefined && (msgs.at(-1)?.sentAt ?? 0) <= chat.closedAt,
@@ -331,6 +480,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     ignored: false,
     friendsInCommon: [],
     keyChangedAt: null,
+    otherKeyChangeAt: null,
     banner: null,
     nameColor: null,
   };
@@ -493,6 +643,7 @@ function demo(scenario: string | null = null): Db {
     ignored: false,
     friendsInCommon: [],
     keyChangedAt: null,
+    otherKeyChangeAt: null,
     banner: null,
     nameColor: null,
     });
@@ -668,6 +819,11 @@ function startMockGroupCall(chatId: string) {
       const people = [...mockCall.people, mockPerson(identity, i === 1)];
       if (i === 0) playMockScenario(id);
       mockCall = { ...mockCall, state: "active", answeredAt: startedAt, direct: true, rttMs: 18, quality: "good", people };
+      // Video in the group: everyone but the third turns their camera on,
+      // and the first two share screens at the same time for a while.
+      if (i !== 2) setTimeout(() => startMockCamera(id, identity), 1200);
+      if (i === 0) setTimeout(() => startMockScreen(id, identity, 0, 30_000), 9000);
+      if (i === 1) setTimeout(() => startMockScreen(id, identity, 1, 24_000), 8000);
       mockGroupCalls.set(chatId, { call: id, startedAt, people: [me, ...people.map((p) => p.identity)] });
       emitMock({ kind: "call" });
       emitMock({ kind: "chats" });
@@ -989,14 +1145,35 @@ export const mockApi: CoreApi = {
     sent.forwarded = true;
     return sent;
   },
+  async messageInfo(id) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m || m.authorId !== me()) throw new CoreError("You can only see this for your own messages.");
+    const chat = db.chats.find((c) => c.id === m.chatId);
+    // Sample times: the first person has read it, the next has it, the rest wait.
+    const people = (chat?.members ?? []).filter((p) => p !== me()).map((identity, i) => {
+      const read = m.status === "read" || i === 0;
+      const delivered = read || m.status === "delivered" || i === 1;
+      return {
+        identity,
+        storedAt: !delivered && i === 2 ? m.sentAt + 2_000 : null,
+        deliveredAt: delivered ? m.sentAt + 1_500 + i * 4_000 : null,
+        readAt: read ? m.sentAt + 60_000 + i * 90_000 : null,
+      };
+    });
+    return { messageId: m.id, status: m.status, people };
+  },
   linkPreview: async () => null,
   downloadLinkVideo: async () => null,
   setEmbed: async () => {},
   attachmentUrl: (_m, id) => previewFiles.get(id) ?? (id.startsWith("demo-photo-") ? demoPhoto(id) : ""),
   saveAttachmentAs: async () => false,
   downloadAttachment: async () => {},
-  pickFiles: async () => [],
-  stageFiles: async () => [],
+  pickFiles: pickInBrowser,
+  stageFiles: async (paths) =>
+    paths.flatMap((path) => {
+      const picked = pickedFiles.get(path);
+      return picked ? [{ token: path, path, name: picked.file.name, size: picked.file.size }] : [];
+    }),
   ...backupMocks({
     mailboxes: () => demoNodes,
     emit: emitMock,
@@ -1050,7 +1227,7 @@ export const mockApi: CoreApi = {
   stopHelp: async () => {
     mockHelp = null;
   },
-  localFileUrl: () => "",
+  localFileUrl: (token) => pickedFiles.get(token)?.url ?? "",
   storageInfo: async () => ({ sentBytes: 0, receivedBytes: 0, chats: [] }),
   clearReceivedFiles: async () => 0,
   async removeFiles(ids) {
@@ -1218,6 +1395,14 @@ export const mockApi: CoreApi = {
   async setGroupGrant(chatId) {
     return delay(summary(chatId));
   },
+  async transferGroup(chatId, identity) {
+    const chat = db.chats.find((c) => c.id === chatId);
+    if (!chat?.group || (chat.owner ?? me()) !== me()) throw new CoreError("Only the group's owner can hand it to someone else.");
+    if (!chat.members.includes(identity)) throw new CoreError("They aren't in this group.");
+    chat.owner = identity;
+    persist();
+    return delay(summary(chatId));
+  },
   async setAvatar(avatar) {
     if (db.profile) db.profile = { ...db.profile, avatar };
     persist();
@@ -1371,6 +1556,7 @@ export const mockApi: CoreApi = {
   async hangUp() {
     const left = mockCall;
     mockCall = null;
+    stopMockVideo();
     // A group call goes on for the others.
     if (left?.group && left.state === "active") {
       const me = db.profile!.identityId;
@@ -1386,6 +1572,18 @@ export const mockApi: CoreApi = {
     Object.assign(mockSwitches, { microphone: on, deafened: on ? false : mockSwitches.deafened });
     if (mockCall) mockCall = { ...mockCall, ...mockSwitches };
     emitMock({ kind: "call" });
+  },
+  async setCallVideo(video, on) {
+    if (!mockCall) return;
+    mockCall = { ...mockCall, [video]: on };
+    emitMock({ kind: "call" });
+  },
+  // Your own video goes nowhere in the preview: there's no one to send it to.
+  sendVideoFrame: async () => ({ keyframe: false, skipped: false }),
+  setVideoDecodes: async () => {},
+  async watchVideo(onFrame) {
+    mockVideoWatchers.add(onFrame);
+    return () => mockVideoWatchers.delete(onFrame);
   },
   async setDeafened(on) {
     if (mockSwitches.deafened !== on) {
@@ -1423,6 +1621,10 @@ export const mockApi: CoreApi = {
   async setTalkKeyAnywhere() {},
   onTalkKey: () => () => {},
   voiceSettings: async () => structuredClone(mockVoice),
+  videoSettings: async () => structuredClone(mockVideo),
+  async setVideoSettings(settings) {
+    mockVideo = structuredClone(settings);
+  },
   async setVoiceSettings(settings) {
     mockVoice = structuredClone(settings);
   },

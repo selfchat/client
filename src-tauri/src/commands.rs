@@ -5,7 +5,7 @@ use selfchat_core::net::{DeviceCodeListener, DeviceCodeState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
     AppState, BackupSchedule, BackupSignIn, BackupStorage, BackupStorageKind, ChatSummary, CheckItem, Contact, Core,
-    DeviceInfo, EmbedInfo, FoundBackup, FriendLinks, GroupGrant, Mailbox, Message, NetworkStatus, NewAccount,
+    DeviceInfo, EmbedInfo, FoundBackup, FriendLinks, GroupGrant, Mailbox, Message, MessageInfo, NetworkStatus, NewAccount,
     PinnedMessage, Profile, S3Keys, S3Location, SendOptions, Settings, SignInClient, UserStatus,
 };
 use serde::Serialize;
@@ -668,6 +668,13 @@ pub async fn pinned_messages(core: CoreState<'_>, chat_id: String) -> R<Vec<Pinn
     Ok(core.pinned(&chat_id)?)
 }
 
+/// Who one of your messages has reached and who has read it.
+#[tauri::command]
+#[specta::specta]
+pub async fn message_info(core: CoreState<'_>, message_id: String) -> R<MessageInfo> {
+    Ok(core.message_info(&message_id)?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn forward_message(core: CoreState<'_>, message_id: String, to_chat: String) -> R<Message> {
@@ -747,6 +754,13 @@ pub async fn remove_friend(core: CoreState<'_>, identity: String) -> R<Vec<Conta
     Ok(core.contacts()?)
 }
 
+/// Hands a group to another member, who becomes its owner. Only the owner can.
+#[tauri::command]
+#[specta::specta]
+pub async fn transfer_group(core: CoreState<'_>, chat_id: String, identity: String) -> R<ChatSummary> {
+    Ok(core.transfer_group(&chat_id, &identity)?)
+}
+
 /// Changes what a member of a group may do. Only the owner can.
 #[tauri::command]
 #[specta::specta]
@@ -807,10 +821,16 @@ pub async fn pick_save_path(app: AppHandle, picked: State<'_, crate::files::Pick
 }
 
 /// Asks for files to send, or (`backup`) one backup file to restore from,
-/// and remembers the answer.
+/// and remembers the answer. The window gets the keyboard back afterwards:
+/// some systems leave it with nothing focused once the dialog closes.
 #[tauri::command]
 #[specta::specta]
-pub async fn pick_open_paths(app: AppHandle, picked: State<'_, crate::files::Picked>, backup: bool) -> R<Vec<String>> {
+pub async fn pick_open_paths(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    picked: State<'_, crate::files::Picked>,
+    backup: bool,
+) -> R<Vec<String>> {
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = tokio::sync::oneshot::channel();
     if backup {
@@ -823,6 +843,7 @@ pub async fn pick_open_paths(app: AppHandle, picked: State<'_, crate::files::Pic
         });
     }
     let paths = rx.await.ok().flatten().unwrap_or_default();
+    let _ = window.set_focus();
     picked.add(paths.clone());
     Ok(paths)
 }
@@ -1372,16 +1393,27 @@ pub async fn restore_from_storage(
     Ok(profile)
 }
 
-/// Restores with only the recovery words, from the backup on your mailbox.
+/// What a restore from your mailbox servers brought back.
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MailboxRestore {
+    /// When the backup was made (ms), if it says.
+    pub made_at: Option<i64>,
+    /// Another of your mailbox servers had an older backup; the newest was used.
+    pub older_elsewhere: bool,
+}
+
+/// Restores with only the recovery words, from the newest backup on your
+/// mailbox servers.
 #[tauri::command]
 #[specta::specta]
-pub async fn restore_from_mailbox(app: AppHandle, words: String) -> R<Profile> {
+pub async fn restore_from_mailbox(app: AppHandle, words: String) -> R<MailboxRestore> {
     let parsed = selfchat_core::identity::RecoveryWords::parse(&words).map_err(|e| CommandError { message: e.to_string() })?;
-    let bytes = selfchat_core::net::fetch_backup(&parsed, NetConfig::default(), Vec::new()).await?;
+    let fetched = selfchat_core::net::fetch_backup(&parsed, NetConfig::default(), Vec::new()).await?;
     let core = app.state::<Arc<Core>>().inner().clone();
-    let profile = core.restore_from_backup_bytes(&words, &bytes)?;
+    core.restore_from_backup_bytes(&words, &fetched.bytes)?;
     ensure_network(&app).await;
-    Ok(profile)
+    Ok(MailboxRestore { made_at: (fetched.made_at > 0).then_some(fetched.made_at), older_elsewhere: fetched.older_elsewhere })
 }
 
 // People: friends from groups, blocking, resending ---------------------------------------
@@ -1626,6 +1658,24 @@ pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
     Ok(())
 }
 
+/// The video codec families this device can decode ("av1", "hevc", "vp9",
+/// "h264", "vp8"), as the window found them, to tell the others in calls.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_video_decodes(app: AppHandle, codecs: Vec<String>) -> R<()> {
+    let codecs = codecs.iter().filter_map(|c| selfchat_core::codec_named(c)).collect();
+    call_net(&app).await?.set_video_decodes(codecs);
+    Ok(())
+}
+
+/// Turns your camera, or sharing your screen, on or off in the call.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_call_video(app: AppHandle, video: selfchat_core::CallVideo, on: bool) -> R<()> {
+    call_net(&app).await?.set_video_track(video.into(), on);
+    Ok(())
+}
+
 /// Stops you hearing the call (and turns your microphone off), or undoes it.
 #[tauri::command]
 #[specta::specta]
@@ -1666,6 +1716,23 @@ pub async fn voice_settings(app: AppHandle) -> R<selfchat_core::VoiceSettings> {
 pub async fn set_voice_settings(app: AppHandle, settings: selfchat_core::VoiceSettings) -> R<()> {
     let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
     tauri::async_runtime::spawn_blocking(move || audio.set_voice_settings(settings))
+        .await
+        .map_err(|_| CommandError { message: "Couldn't change that.".into() })
+}
+
+/// Your camera for video calls on this computer, and how much video to send.
+#[tauri::command]
+#[specta::specta]
+pub async fn video_settings(app: AppHandle) -> R<selfchat_core::VideoSettings> {
+    Ok(app.state::<Arc<crate::audio::SystemAudio>>().video_settings())
+}
+
+/// Changes your camera or video limits.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_video_settings(app: AppHandle, settings: selfchat_core::VideoSettings) -> R<()> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.set_video_settings(settings))
         .await
         .map_err(|_| CommandError { message: "Couldn't change that.".into() })
 }

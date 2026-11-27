@@ -4,5 +4,7 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>selfchat uses the microphone for calls with your friends.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>selfchat uses the camera for video calls with your friends.</string>
 </dict>
 </plist>
