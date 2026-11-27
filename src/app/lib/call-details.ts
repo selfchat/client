@@ -3,6 +3,7 @@
  * Kept apart from the component so `pnpm test:ui` can check it.
  */
 import type { CallQuality, CallStats, ConnectionStats, IpVersion, NetworkKind, RelayReason } from "../core/bindings";
+import type { CodecFamily, ReceiverInfo, SenderInfo } from "./video-codec";
 
 const db = (v: number | null) => (v == null ? "Off" : `${v.toFixed(1)} dB`);
 
@@ -180,4 +181,60 @@ export function detailGroups(s: CallStats): { title: string; rows: [string, stri
       rows: [...pick("Microphone", "Speaker", "Sending", "Receiving"), ["Packets", `${s.audioSent} · ${s.audioReceived}`], ...pick("Buffer")],
     },
   ];
+}
+
+const CODEC_TEXT: Record<CodecFamily, string> = { av1: "AV1", hevc: "HEVC", vp9: "VP9", h264: "H.264", vp8: "VP8" };
+
+/** One video stream in Call details: yours going out, or someone's coming in. */
+export type VideoBox = { title: string; rows: [string, string][] };
+
+/** The numbers of your camera or screen going out. */
+export function sendingRows(v: SenderInfo): [string, string][] {
+  return [
+    ["Codec", CODEC_TEXT[v.family]],
+    ["Encoded", v.hardware ? "Graphics card" : "Software"],
+    ["Resolution", `${v.width}×${v.height}`],
+    ["Frame rate", `${v.sentFps} of ${v.fps} fps`],
+    ["Bitrate", `${v.sentKbps} kbps`],
+    ["Dropped", `${v.dropped} frames`],
+  ];
+}
+
+/** The numbers of someone's camera or screen coming in. */
+export function receivingRows(v: ReceiverInfo): [string, string][] {
+  return [
+    ["Codec", v.family ? CODEC_TEXT[v.family] : v.codec],
+    ["Resolution", `${v.width}×${v.height}`],
+    ["Frame rate", `${v.fps} fps`],
+    ["Bitrate", `${v.kbps} kbps`],
+    ["Dropped", `${v.dropped} frames`],
+  ];
+}
+
+/**
+ * Every video stream in the call, yours first, as Call details shows them.
+ * `incoming` is keyed "identity:track"; `name` finds whose it is.
+ */
+export function videoBoxes(
+  sending: Partial<Record<"camera" | "screen", SenderInfo>>,
+  incoming: [string, ReceiverInfo][],
+  name: (identity: string) => string,
+): VideoBox[] {
+  const out: VideoBox[] = [];
+  if (sending.camera) out.push({ title: "Your camera", rows: sendingRows(sending.camera) });
+  if (sending.screen) out.push({ title: "Your screen", rows: sendingRows(sending.screen) });
+  for (const [key, v] of incoming) {
+    const cut = key.lastIndexOf(":");
+    const who = name(key.slice(0, cut));
+    out.push({ title: key.slice(cut + 1) === "screen" ? `${who}'s screen` : `${who}'s camera`, rows: receivingRows(v) });
+  }
+  return out;
+}
+
+/** The video streams as text, for copying Call details into a bug report (no names). */
+export function videoText(boxes: VideoBox[]): string[] {
+  return boxes.flatMap((b, i) => [
+    `Video ${i + 1} (${b.title.startsWith("Your ") ? b.title.toLowerCase() : b.title.endsWith("screen") ? "their screen" : "their camera"}):`,
+    ...b.rows.map(([label, value]) => `  ${label}: ${value}`),
+  ]);
 }

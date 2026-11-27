@@ -10,7 +10,8 @@ import { Button, Dialog, cn, collapse, fade } from "@selfchat/ui";
 import type { CallInfo, ConnectionStats, Contact } from "../core/api";
 import { useCallHistory, useLatestCallStats } from "../lib/call-history";
 import { useNavigate } from "@tanstack/react-router";
-import { QUALITY_TEXT, connectionLine, connectionRows, detailGroups, reasonIsYours, relayReasonText, statsText } from "../lib/call-details";
+import { QUALITY_TEXT, connectionLine, connectionRows, detailGroups, reasonIsYours, relayReasonText, statsText, videoBoxes, videoText } from "../lib/call-details";
+import { useMyVideo, videoHub } from "../core/video";
 import { statsShown } from "../lib/addresses";
 import { useAppState } from "../core/queries";
 import { SignalBars } from "./audio-controls";
@@ -38,6 +39,10 @@ export function CallDetailsDialog({
   const description = call.group ? `Your call in ${call.friendName}, updated every second.` : `Your call with ${call.friendName}, updated every second.`;
   const name = (identity: string) => find(identity)?.name ?? "Someone";
   const others = call.group ? call.people.map((p) => p.identity) : [call.friendId];
+  // Video, yours and everyone's; the samples tick every second, so this stays fresh.
+  const sending = useMyVideo((v) => v.sending);
+  const video = videoBoxes(sending, [...videoHub.rates.entries()], name);
+  const hadVideo = samples.some((x) => x.video.sendKbps + x.video.receiveKbps > 0);
   return (
     <Dialog open={open} onClose={onClose} title="Call details" description={description} className="max-w-3xl">
       {!s ? (
@@ -72,6 +77,28 @@ export function CallDetailsDialog({
               ]}
             />
           </div>
+          {hadVideo && (
+            <div className="grid gap-5 sm:grid-cols-2">
+              <LineChart
+                title="Video"
+                unit="kbps"
+                times={times}
+                series={[
+                  { label: "Sending", values: samples.map((x) => x.video.sendKbps) },
+                  { label: "Receiving", values: samples.map((x) => x.video.receiveKbps) },
+                ]}
+              />
+              <LineChart
+                title="Frame rate"
+                unit="fps"
+                times={times}
+                series={[
+                  { label: "Sending", values: samples.map((x) => x.video.sendFps) },
+                  { label: "Receiving", values: samples.map((x) => x.video.receiveFps) },
+                ]}
+              />
+            </div>
+          )}
           {call.group && s.connections.length > 0 && <ConnectionList rows={s.connections} name={name} />}
           <div className="grid gap-3 sm:grid-cols-3">
             {detailGroups(s).map((g) => (
@@ -81,8 +108,18 @@ export function CallDetailsDialog({
               </section>
             ))}
           </div>
+          {video.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {video.map((g) => (
+                <section key={g.title} className="rounded-xl border border-line bg-surface px-3.5 py-3">
+                  <h4 className="mb-2 truncate text-[12px] font-medium tracking-wide text-muted uppercase">{g.title}</h4>
+                  <Numbers rows={g.rows} />
+                </section>
+              ))}
+            </div>
+          )}
           <Encryption others={others} find={find} />
-          <CopyText text={() => statsText(s, { group: call.group })} />
+          <CopyText text={() => [statsText(s, { group: call.group }), ...videoText(video)].join("\n")} />
         </div>
       )}
     </Dialog>

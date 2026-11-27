@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectionLine, detailGroups, detailRows, pathRows, reasonIsYours, relayReasonText, statsText } from "./call-details.ts";
+import { connectionLine, detailGroups, detailRows, pathRows, reasonIsYours, relayReasonText, statsText, videoBoxes, videoText } from "./call-details.ts";
 
 const STATS = {
   direct: true,
@@ -128,4 +128,25 @@ test("a relayed connection says why", () => {
   const text = statsText({ ...STATS, ...relayed, connections: [] } as never, { group: false });
   assert.match(text, /Why: Their network blocks UDP/);
   assert.ok(!text.includes("Bob"));
+});
+
+test("video in Call details: yours first, then everyone's, named", () => {
+  const mine = { codec: "av01.0.08M.08", family: "av1", hardware: true, width: 1920, height: 1080, fps: 30, bitrate: 3_000_000, sentFps: 29, sentKbps: 2800, dropped: 2, struggling: false } as const;
+  const theirs = { codec: "avc1.640028", family: "h264", width: 1280, height: 720, fps: 30, kbps: 1500, dropped: 0 } as const;
+  const boxes = videoBoxes({ screen: mine }, [["bob-id:camera", theirs]], (id) => (id === "bob-id" ? "Bob" : "Someone"));
+  assert.deepEqual(
+    boxes.map((b) => b.title),
+    ["Your screen", "Bob's camera"],
+  );
+  assert.deepEqual(boxes[0]!.rows.slice(0, 4), [
+    ["Codec", "AV1"],
+    ["Encoded", "Graphics card"],
+    ["Resolution", "1920×1080"],
+    ["Frame rate", "29 of 30 fps"],
+  ]);
+  assert.deepEqual(boxes[1]!.rows[0], ["Codec", "H.264"]);
+  // Copied text names nobody.
+  const text = videoText(boxes).join("\n");
+  assert.ok(!text.includes("Bob"), text);
+  assert.ok(text.includes("Video 2 (their camera):"), text);
 });

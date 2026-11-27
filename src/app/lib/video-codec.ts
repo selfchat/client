@@ -215,8 +215,29 @@ export type SenderInfo = {
   hardware: boolean;
   width: number;
   height: number;
+  /** The frame rate aimed for. */
   fps: number;
+  /** The bitrate aimed for, in bits a second. */
   bitrate: number;
+  /** What actually went out in the last second: frames, and kilobits. */
+  sentFps: number;
+  sentKbps: number;
+  /** Frames dropped since it started: the connection or the encoder couldn't keep up. */
+  dropped: number;
+  /** Dropping frames most seconds lately: the connection is too slow for this video. */
+  struggling: boolean;
+};
+
+/** One person's track coming in, over the last second, for Call details. */
+export type ReceiverInfo = {
+  codec: string;
+  family: CodecFamily | null;
+  width: number;
+  height: number;
+  fps: number;
+  kbps: number;
+  /** Frames dropped since it started: lost, or skipped to catch up. */
+  dropped: number;
 };
 
 /** What the core says about each frame sent. */
@@ -265,6 +286,11 @@ export class VideoSender {
   /** Recent steps down, and when the last was. */
   private drops = 0;
   private lastDrop = 0;
+  /** This second's frames and bytes sent, frames dropped in all, and the last few seconds' drops. */
+  private second = { frames: 0, bytes: 0 };
+  private dropped = 0;
+  private droppedBefore = 0;
+  private recentDrops: number[] = [];
   private adaptTimer: ReturnType<typeof setInterval>;
   private quality: Quality = null;
   private receivers: CodecFamily[] = [];
@@ -357,6 +383,7 @@ export class VideoSender {
   /** Once a second: less after skips, more after a clean stretch. */
   private adapt() {
     if (!this.config || this.closed) return;
+    this.report();
     const family = familyOf(this.config.codec) ?? "h264";
     const size = { width: this.config.width, height: this.config.height };
     const full = videoBitrate(size.width, size.height, this.fps(), { screen: this.track === "screen", family });
@@ -402,11 +429,17 @@ export class VideoSender {
     const now = performance.now();
     const due = 1000 / this.fps();
     this.source = { width: frame.displayWidth, height: frame.displayHeight };
-    if (this.closed || now - this.lastFrameAt < due * 0.9 || (this.encoder && this.encoder.encodeQueueSize > 2)) {
+    if (this.closed || now - this.lastFrameAt < due * 0.9) {
       frame.close();
       return;
     }
     const size = encodeSize(frame.displayWidth, frame.displayHeight, this.height());
+    if (this.encoder && this.encoder.encodeQueueSize > 2) {
+      // The encoder is behind: this frame is dropped.
+      this.dropped++;
+      frame.close();
+      return;
+    }
     if (!this.encoder || this.config?.width !== size.width || this.config?.height !== size.height) {
       // A new size (or the first frame): set up an encoder for it first.
       if (!this.configuring) this.configuring = this.setUp(size.width, size.height).finally(() => (this.configuring = null));
@@ -463,6 +496,10 @@ export class VideoSender {
       height,
       fps: this.fps(),
       bitrate: this.bitrate,
+      sentFps: this.info?.sentFps ?? 0,
+      sentKbps: this.info?.sentKbps ?? 0,
+      dropped: this.dropped,
+      struggling: this.info?.struggling ?? false,
     };
   }
 
@@ -485,10 +522,33 @@ export class VideoSender {
     try {
       const sent = await this.send(bytes);
       if (sent.keyframe) this.wantKey = true;
-      if (sent.skipped) this.skips++;
+      if (sent.skipped) {
+        this.skips++;
+        this.dropped++;
+      } else {
+        this.second.frames++;
+        this.second.bytes += bytes.length;
+      }
     } catch {
       // The call is ending.
     }
+  }
+
+  /** Once a second: what went out, for Call details. */
+  private report() {
+    const dropped = this.dropped - this.droppedBefore;
+    this.droppedBefore = this.dropped;
+    this.recentDrops = [...this.recentDrops, dropped].slice(-5);
+    if (this.info) {
+      this.info = {
+        ...this.info,
+        sentFps: this.second.frames,
+        sentKbps: Math.round((this.second.bytes * 8) / 1000),
+        dropped: this.dropped,
+        struggling: this.recentDrops.filter((d) => d > 0).length >= 3,
+      };
+    }
+    this.second = { frames: 0, bytes: 0 };
   }
 
   close() {
@@ -570,6 +630,14 @@ export class VideoHub {
   readonly lastDrawn = new Map<string, number>();
   /** The size each track arrives in, for Call details. */
   readonly sizes = new Map<string, { width: number; height: number; codec: string }>();
+  /** Each track over the last second, for Call details. */
+  readonly rates = new Map<string, ReceiverInfo>();
+  private counts = new Map<string, { frames: number; bytes: number; dropped: number }>();
+  private count(key: string) {
+    let c = this.counts.get(key);
+    if (!c) this.counts.set(key, (c = { frames: 0, bytes: 0, dropped: 0 }));
+    return c;
+  }
   private listeners = new Set<() => void>();
   private staleTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -620,12 +688,18 @@ export class VideoHub {
       this.incoming.set(key, inc);
     }
     this.sizes.set(key, { width: frame.width, height: frame.height, codec: frame.codec });
-    if (inc.waitingForKey && !frame.keyframe) return;
+    const counted = this.count(key);
+    counted.bytes += frame.data.length;
+    if (inc.waitingForKey && !frame.keyframe) {
+      counted.dropped++;
+      return;
+    }
     try {
       if (inc.decoder.state === "unconfigured") inc.decoder.configure({ codec: frame.codec, optimizeForLatency: true, hardwareAcceleration: inc.hardware ? "no-preference" : "prefer-software" });
       // Far behind: drop to the next keyframe rather than show old frames.
       if (inc.decoder.decodeQueueSize > 4 && !frame.keyframe) {
         inc.waitingForKey = true;
+        counted.dropped++;
         return;
       }
       inc.decoder.decode(new EncodedVideoChunk({ type: frame.keyframe ? "key" : "delta", timestamp: frame.timestampUs, data: frame.data }));
@@ -644,6 +718,7 @@ export class VideoHub {
       canvas.getContext("2d")?.drawImage(picture, 0, 0);
     }
     picture.close();
+    this.count(key).frames++;
     const first = !this.lastDrawn.has(key);
     this.lastDrawn.set(key, performance.now());
     if (first) this.changed();
@@ -651,6 +726,24 @@ export class VideoHub {
 
   /** Tracks that stopped arriving (lost, not turned off) show the person's picture again. */
   private dropStale() {
+    // Once a second: each track's numbers, for Call details.
+    for (const [key, c] of this.counts) {
+      const size = this.sizes.get(key);
+      if (!size) continue;
+      const before = this.rates.get(key);
+      this.rates.set(key, {
+        codec: size.codec,
+        family: familyOf(size.codec),
+        width: size.width,
+        height: size.height,
+        fps: c.frames,
+        kbps: Math.round((c.bytes * 8) / 1000),
+        dropped: (before?.dropped ?? 0) + c.dropped,
+      });
+      c.frames = 0;
+      c.bytes = 0;
+      c.dropped = 0;
+    }
     const now = performance.now();
     let any = false;
     for (const [key, at] of this.lastDrawn) {
@@ -668,6 +761,8 @@ export class VideoHub {
     if (inc && inc.decoder.state !== "closed") inc.decoder.close();
     this.incoming.delete(key);
     this.sizes.delete(key);
+    this.rates.delete(key);
+    this.counts.delete(key);
     if (this.lastDrawn.delete(key)) this.changed();
   }
 
