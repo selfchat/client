@@ -535,6 +535,40 @@ impl Default for VoiceSettings {
     }
 }
 
+/// Your camera for video calls, on this device.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoSettings {
+    /// The camera's id as the app's web view knows it; none follows the
+    /// system's.
+    pub camera: Option<String>,
+    /// Its name when it was chosen, to find it again if the id changes.
+    pub camera_name: Option<String>,
+    /// The most lines of picture to send: 360, 720 or 1080.
+    pub max_height: u16,
+    /// The most frames a second to send: 15, 24 or 30.
+    pub max_fps: u8,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        Self { camera: None, camera_name: None, max_height: 720, max_fps: 30 }
+    }
+}
+
+impl VideoSettings {
+    /// With the limits snapped to the choices there are, so a saved file
+    /// from elsewhere can't ask for something odd.
+    pub fn cleaned(mut self) -> Self {
+        self.max_height = [360u16, 720, 1080].into_iter().min_by_key(|h| h.abs_diff(self.max_height)).unwrap_or(720);
+        self.max_fps = [15u8, 24, 30].into_iter().min_by_key(|f| f.abs_diff(self.max_fps)).unwrap_or(30);
+        self.camera = self.camera.filter(|c| !c.is_empty() && c.len() <= 512);
+        self.camera_name = self.camera_name.filter(|_| self.camera.is_some()).map(|n| n.chars().take(200).collect());
+        self
+    }
+}
+
 /// A microphone test's level, for the meter.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -1607,6 +1641,17 @@ mod gif_search_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_limits_snap_to_the_choices_there_are() {
+        let odd = VideoSettings { camera: Some(String::new()), camera_name: Some("Old".into()), max_height: 2000, max_fps: 7 }.cleaned();
+        assert_eq!((odd.max_height, odd.max_fps), (1080, 15));
+        assert_eq!((odd.camera, odd.camera_name), (None, None), "no camera, no name");
+        let fine = VideoSettings { camera: Some("abc".into()), camera_name: Some("Desk camera".into()), max_height: 360, max_fps: 24 };
+        assert_eq!(fine.clone().cleaned(), fine);
+        let old: VideoSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old, VideoSettings::default(), "settings from before video read as the defaults");
+    }
 
     #[test]
     fn addresses_are_hidden_by_default_and_for_older_settings() {

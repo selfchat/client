@@ -327,6 +327,10 @@ export const tauriApi: CoreApi = {
     };
   },
   voiceSettings: () => un(commands.voiceSettings()),
+  videoSettings: () => un(commands.videoSettings()),
+  setVideoSettings: async (settings) => {
+    await un(commands.setVideoSettings(settings));
+  },
   setVoiceSettings: async (settings) => {
     await un(commands.setVoiceSettings(settings));
   },

@@ -92,7 +92,9 @@ import { NAME_CLASS, pickVars } from "../../lib/readable-colors";
 import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
 import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
 import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
-import { CAN_TALK_ANYWHERE, useCallShortcuts, useVoiceSettings } from "../../core/voice";
+import { CAN_TALK_ANYWHERE, useCallShortcuts, useVideoSettings, useVoiceSettings } from "../../core/voice";
+import { CAN_USE_CAMERA, SelfView, useCamera } from "../../components/camera";
+import { FRAME_RATES, RESOLUTIONS, cameraFor } from "../../lib/camera";
 import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
@@ -162,7 +164,7 @@ const groups: { label: string; pages: Page[] }[] = [
         label: "Voice and video",
         icon: Mic,
         keywords:
-          "microphone speaker headphones volume calls test hear yourself push to talk voice activity sensitivity noise suppression echo cancellation gain shortcuts keys mute turn off sound",
+          "microphone speaker headphones volume calls test hear yourself push to talk voice activity sensitivity noise suppression echo cancellation gain shortcuts keys mute turn off sound camera webcam video preview resolution frame rate",
         body: () => <VoiceSection />,
       },
       { id: "media", label: "Files", icon: Paperclip, keywords: "photos pictures images download size gif gifs", body: () => <MediaSection /> },
@@ -2434,13 +2436,99 @@ function CallSoundRows() {
   );
 }
 
+/**
+ * Your camera: which one, how much video to send, and a preview. The camera
+ * is only on while the preview shows, and stops when you leave the page.
+ */
+function CameraRows() {
+  const { settings: v, change } = useVideoSettings();
+  const [preview, setPreview] = useState(false);
+  const cam = useCamera(v, preview);
+  if (!v) return null;
+  if (!CAN_USE_CAMERA) {
+    return (
+      <>
+        <h4 className={groupLabel}>Camera</h4>
+        <div className={card}>
+          <Row title="Camera" detail="Video isn't available on this device yet." />
+        </div>
+      </>
+    );
+  }
+  const SYSTEM = "system";
+  const chosen = cameraFor(v, cam.cameras);
+  const away = !!v.camera && cam.cameras.length > 0 && !chosen;
+  return (
+    <>
+      <h4 className={groupLabel}>Camera</h4>
+      <div className={card}>
+        <Row
+          title="Camera"
+          detail={away || cam.fellBack ? "Your chosen camera isn't connected, so the system's is used." : "What others see on a video call."}
+        >
+          <Select
+            label="Camera"
+            className="max-w-56"
+            value={chosen?.id ?? SYSTEM}
+            onChange={(id) => {
+              const c = cam.cameras.find((x) => x.id === id);
+              change({ camera: c?.id ?? null, cameraName: c?.name ?? null });
+            }}
+            options={[{ value: SYSTEM, label: "Same as the system" }, ...cam.cameras.map((c) => ({ value: c.id, label: c.name }))]}
+          />
+        </Row>
+        <Row title="Resolution" detail="The sharpest video you send. Lower uses less data.">
+          <Select label="Resolution" className="max-w-56" value={v.maxHeight} onChange={(h) => change({ maxHeight: h })} options={RESOLUTIONS} />
+        </Row>
+        <Row title="Frame rate" detail="The smoothest video you send. Lower uses less data.">
+          <Select
+            label="Frame rate"
+            className="max-w-56"
+            value={v.maxFps}
+            onChange={(f) => change({ maxFps: f })}
+            options={FRAME_RATES.map((f) => ({ value: f, label: `${f} frames a second` }))}
+          />
+        </Row>
+        <Row
+          title="Preview"
+          detail={
+            cam.error ? (
+              <span className="text-danger">{cam.error}</span>
+            ) : preview && cam.opening ? (
+              "Waiting for your camera… Your system may ask you to allow it."
+            ) : preview && cam.size ? (
+              `Your camera sends ${cam.size.width}×${cam.size.height} at ${cam.size.fps} frames a second.`
+            ) : (
+              "See how you look. Your camera is only on while this shows."
+            )
+          }
+        >
+          <Button size="sm" onClick={() => setPreview((p) => !p)}>
+            {preview ? "Stop preview" : "Show preview"}
+          </Button>
+        </Row>
+        <AnimatePresence initial={false}>
+          {preview && cam.stream && (
+            <motion.div key="preview" {...collapse} className="overflow-hidden">
+              <div className="mb-3.5 aspect-video overflow-hidden rounded-xl bg-black">
+                <SelfView stream={cam.stream} />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </>
+  );
+}
+
 /** Settings › Voice and video: your devices, a microphone test, how you talk, processing and shortcuts. */
 function VoiceSection() {
   const { settings: v, change, error } = useVoiceSettings();
   return (
-    <Section id="voice" title="Voice and video" description="Choose your microphone and speaker, how you talk on calls, and call shortcuts.">
+    <Section id="voice" title="Voice and video" description="Choose your microphone, speaker and camera, how you talk on calls, and call shortcuts.">
       <h4 className={groupLabel}>Microphone and speaker</h4>
       <CallSoundRows />
+      <CameraRows />
       {v && <ProcessedHint voice={v} change={change} />}
       {v && <TalkRows voice={v} change={change} />}
       {v && <ProcessingRows voice={v} change={change} />}

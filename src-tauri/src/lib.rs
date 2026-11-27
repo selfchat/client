@@ -210,6 +210,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_talk_key_anywhere,
             voice_settings,
             set_voice_settings,
+            video_settings,
+            set_video_settings,
             person_volumes,
             set_person_volume,
             start_mic_test,
@@ -360,6 +362,15 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(builder.invoke_handler())
+        // Video calls open the camera and the screen in the window itself.
+        // The app's own pages are all there is: embedded players are framed
+        // without camera or screen capture in their `allow`, so the window
+        // refuses them before this is asked. The system still asks you once
+        // for each (camera access, screen recording) and shows its light.
+        .on_permission_request(|_, kind| match kind {
+            tauri::webview::PermissionKind::Camera | tauri::webview::PermissionKind::DisplayCapture => tauri::webview::PermissionResponse::Allow,
+            _ => tauri::webview::PermissionResponse::Default,
+        })
         // Files in messages, decrypted on the fly: attachment://localhost/<message>/<file>
         // (http://attachment.localhost/... on Windows). Supports ranges, so videos can seek.
         .register_asynchronous_uri_scheme_protocol("attachment", |ctx, request, responder| {

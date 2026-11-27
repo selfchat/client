@@ -27,7 +27,7 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream};
 use selfchat_core::audio::{AudioDevice, AudioPorts, MicChunker, Speaker, SpeakerFeed};
-use selfchat_core::VoiceSettings;
+use selfchat_core::{VideoSettings, VoiceSettings};
 use serde::{Deserialize, Serialize};
 
 /// How long to wait for the devices to start, including the microphone
@@ -99,6 +99,8 @@ struct Choice {
     voice: VoiceSettings,
     /// How loud to play each person you changed, by identity, in percent.
     person_volumes: BTreeMap<String, u16>,
+    /// Your camera and how much video to send.
+    video: VideoSettings,
 }
 
 impl Default for Choice {
@@ -110,6 +112,7 @@ impl Default for Choice {
             speaker_volume: 100,
             voice: VoiceSettings::default(),
             person_volumes: BTreeMap::new(),
+            video: VideoSettings::default(),
         }
     }
 }
@@ -260,6 +263,21 @@ impl SystemAudio {
         let saved = {
             let mut choice = self.choice.lock().unwrap_or_else(|p| p.into_inner());
             choice.voice = voice;
+            choice.clone()
+        };
+        self.save(&saved);
+    }
+
+    /// Your camera and how much video to send.
+    pub fn video_settings(&self) -> VideoSettings {
+        self.choice().video
+    }
+
+    /// Changes your camera or video limits, and saves them.
+    pub fn set_video_settings(&self, video: VideoSettings) {
+        let saved = {
+            let mut choice = self.choice.lock().unwrap_or_else(|p| p.into_inner());
+            choice.video = video.cleaned();
             choice.clone()
         };
         self.save(&saved);

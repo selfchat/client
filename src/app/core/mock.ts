@@ -35,6 +35,7 @@ let mockMicBeforeDeaf = true;
 const mockSwitches = { microphone: true, deafened: false };
 /** Push to talk held, in the preview. */
 let mockTalking = false;
+let mockVideo: import("./bindings").VideoSettings = { camera: null, cameraName: null, maxHeight: 720, maxFps: 30 };
 let mockVoice: import("./bindings").VoiceSettings = {
   inputMode: "voiceActivity",
   automaticSensitivity: true,
@@ -1423,6 +1424,10 @@ export const mockApi: CoreApi = {
   async setTalkKeyAnywhere() {},
   onTalkKey: () => () => {},
   voiceSettings: async () => structuredClone(mockVoice),
+  videoSettings: async () => structuredClone(mockVideo),
+  async setVideoSettings(settings) {
+    mockVideo = structuredClone(settings);
+  },
   async setVoiceSettings(settings) {
     mockVoice = structuredClone(settings);
   },

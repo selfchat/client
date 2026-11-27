@@ -1670,6 +1670,23 @@ pub async fn set_voice_settings(app: AppHandle, settings: selfchat_core::VoiceSe
         .map_err(|_| CommandError { message: "Couldn't change that.".into() })
 }
 
+/// Your camera for video calls on this computer, and how much video to send.
+#[tauri::command]
+#[specta::specta]
+pub async fn video_settings(app: AppHandle) -> R<selfchat_core::VideoSettings> {
+    Ok(app.state::<Arc<crate::audio::SystemAudio>>().video_settings())
+}
+
+/// Changes your camera or video limits.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_video_settings(app: AppHandle, settings: selfchat_core::VideoSettings) -> R<()> {
+    let audio = app.state::<Arc<crate::audio::SystemAudio>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || audio.set_video_settings(settings))
+        .await
+        .map_err(|_| CommandError { message: "Couldn't change that.".into() })
+}
+
 /// The people you play louder or quieter in group calls, by identity, in
 /// percent. Anyone not listed plays at 100.
 #[tauri::command]

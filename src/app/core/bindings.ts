@@ -1752,6 +1752,28 @@ async setVoiceSettings(settings: VoiceSettings) : Promise<Result<null, CommandEr
 }
 },
 /**
+ * Your camera for video calls on this computer, and how much video to send.
+ */
+async videoSettings() : Promise<Result<VideoSettings, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("video_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Changes your camera or video limits.
+ */
+async setVideoSettings(settings: VideoSettings) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_video_settings", { settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The people you play louder or quieter in group calls, by identity, in
  * percent. Anyone not listed plays at 100.
  */
@@ -3574,6 +3596,27 @@ export type UserStatus = "online" | "away" |
  * You look offline but still get messages.
  */
 "invisible"
+/**
+ * Your camera for video calls, on this device.
+ */
+export type VideoSettings = { 
+/**
+ * The camera's id as the app's web view knows it; none follows the
+ * system's.
+ */
+camera: string | null; 
+/**
+ * Its name when it was chosen, to find it again if the id changes.
+ */
+cameraName: string | null; 
+/**
+ * The most lines of picture to send: 360, 720 or 1080.
+ */
+maxHeight: number; 
+/**
+ * The most frames a second to send: 15, 24 or 30.
+ */
+maxFps: number }
 /**
  * How you talk on calls, on this device.
  */

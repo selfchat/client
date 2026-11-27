@@ -9,6 +9,7 @@ import type {
   CallInfo,
   CallSwitches,
   VoiceSettings,
+  VideoSettings,
   TalkKey,
   MicTestLevels,
   HeldFor,
@@ -79,6 +80,7 @@ export type {
   ConnectionStats,
   GroupCallInfo,
   VoiceSettings,
+  VideoSettings,
   Processing,
   NoiseStrength,
   InputMode,
@@ -467,6 +469,9 @@ export interface CoreApi {
   voiceSettings(): Promise<VoiceSettings>;
   /** Changes how you talk. A call that's on follows at once. */
   setVoiceSettings(settings: VoiceSettings): Promise<void>;
+  /** Your camera for video calls on this device, and how much video to send. */
+  videoSettings(): Promise<VideoSettings>;
+  setVideoSettings(settings: VideoSettings): Promise<void>;
   /** How loud you play people you changed in group calls, by identity, in percent. */
   personVolumes(): Promise<Record<string, number>>;
   /** Sets how loud one person plays in group calls, in percent (up to 200). */
