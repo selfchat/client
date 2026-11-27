@@ -69,8 +69,12 @@ sonora = "0.3"
 keyring = { version = "3", features = ["windows-native"] }
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(not(any(windows, target_os = "android")))'.dependencies]
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
+
+# Android has no OpenSSL for apps: built from source, as on Windows.
+[target.'cfg(target_os = "android")'.dependencies]
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

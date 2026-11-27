@@ -422,6 +422,10 @@ pub fn run() {
             builder.mount_events(app);
             tray::install(app.handle())?;
             let data_dir = app.path().app_data_dir()?;
+            // Android keeps secrets in the app's private storage for now (see
+            // selfchat_core::secrets).
+            #[cfg(target_os = "android")]
+            selfchat_core::secrets::set_android_dir(data_dir.join("secrets"));
             // Dev builds keep their own account so they never touch a real one.
             let profile = profile_suffix();
             let (user, folder) = if cfg!(debug_assertions) {
