@@ -13,7 +13,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import { Avatar, Button, GroupAvatar, Kbd, Spinner, arrive, cn, collapse, fade, pop, popDown, popUp } from "@selfchat/ui";
+import { Avatar, Button, GroupAvatar, Kbd, Shimmer, Spinner, arrive, cn, collapse, fade, pop, popDown, popUp } from "@selfchat/ui";
 import {
   api,
   errorMessage,
@@ -947,7 +947,9 @@ function CallPerson({
       )}
       <p className="w-full truncate text-center text-[13px] font-medium">{name}</p>
       {reconnecting ? (
-        <p className="-mt-1.5 text-[11.5px] text-warning">Reconnecting…</p>
+        <p className="-mt-1.5 text-[11.5px] text-warning">
+          <Shimmer>Reconnecting…</Shimmer>
+        </p>
       ) : (
         quality !== undefined && (
           <span className="-mt-1 flex" role="img" aria-label={quality ? `Connection: ${QUALITY_TEXT[quality]}` : "Checking the connection"} data-tooltip={quality ? QUALITY_TEXT[quality] : "Checking the connection"}>
@@ -1126,7 +1128,9 @@ export function CallDock() {
                   call.reconnecting ? "text-warning" : call.state === "active" ? "text-success" : "text-fg",
                 )}
               >
-                {call.reconnecting ? "Reconnecting…" : call.state === "active" ? "In a call" : call.state === "connecting" ? "Connecting…" : "Calling…"}
+                <Shimmer active={call.reconnecting || call.state !== "active"}>
+                  {call.reconnecting ? "Reconnecting…" : call.state === "active" ? "In a call" : call.state === "connecting" ? "Connecting…" : "Calling…"}
+                </Shimmer>
               </p>
               <DockLine call={call} />
             </div>
@@ -1174,13 +1178,22 @@ function CallLine({ call, callerName }: { call: CallInfo; callerName?: string })
   const now = useNow(call.state === "active");
   if (call.problem) return <p className="truncate text-[11.5px] text-danger">{call.problem}</p>;
   if (call.state === "ringing") {
-    return <p className="truncate text-[11.5px] text-muted">{call.outgoing ? "Ringing…" : call.group ? `${callerName ?? "Someone"} is calling` : "Calling you"}</p>;
+    return (
+      <p className="truncate text-[11.5px] text-muted">
+        <Shimmer active={call.outgoing}>{call.outgoing ? "Ringing…" : call.group ? `${callerName ?? "Someone"} is calling` : "Calling you"}</Shimmer>
+      </p>
+    );
   }
-  if (call.state === "connecting" || call.answeredAt == null) return <p className="text-[11.5px] text-muted">Connecting…</p>;
+  if (call.state === "connecting" || call.answeredAt == null)
+    return (
+      <p className="text-[11.5px] text-muted">
+        <Shimmer>Connecting…</Shimmer>
+      </p>
+    );
   if (call.reconnecting) {
     return (
       <p role="status" className="text-[11.5px] text-warning">
-        Reconnecting…
+        <Shimmer>Reconnecting…</Shimmer>
       </p>
     );
   }

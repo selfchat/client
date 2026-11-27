@@ -265,7 +265,36 @@
   }
 }
 
+/* Shimmer: a light band sweeping across text that's still checking. A
+   looping indicator, like a spinner, so plain CSS rather than Motion. The
+   text keeps its own colour; the band is the same colour, faded. */
+.sc-shimmer {
+  background-image: linear-gradient(
+    100deg,
+    currentColor 0%,
+    currentColor 40%,
+    color-mix(in oklab, currentColor 30%, transparent) 50%,
+    currentColor 60%,
+    currentColor 100%
+  );
+  background-size: 250% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: sc-shimmer 1.8s linear infinite;
+}
+@keyframes sc-shimmer {
+  to {
+    background-position: -150% 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .sc-shimmer {
+    animation: none;
+    -webkit-text-fill-color: currentColor;
+  }
   *,
   *::before,
   *::after {

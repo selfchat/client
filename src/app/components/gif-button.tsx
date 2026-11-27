@@ -15,6 +15,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
 import { api, errorMessage, type GifInfo, type GifSearch, type GifStatus } from "../core/api";
 import { usePickerPanel } from "./emoji-button";
+import { ScrollRow } from "./scroll-row";
 import { useAppState, useUpdateSettings } from "../core/queries";
 
 const PICKER_W = 380;
@@ -398,7 +399,7 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
           className="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-faint"
         />
       </label>
-      <div role="tablist" aria-label="GIF categories" className="flex shrink-0 gap-1 overflow-x-auto px-2 pt-2 pb-1 [scrollbar-width:none]">
+      <ScrollRow label="GIF categories">
         {[
           { id: "favorites", label: "Favourites" },
           { id: null, label: "Trending" },
@@ -426,7 +427,7 @@ function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>;
             </button>
           );
         })}
-      </div>
+      </ScrollRow>
       <p className="px-3 pt-1 pb-1 text-[11.5px] font-medium text-faint">
         {showingFavorites ? "Your favourites" : searchFor ? (text.trim() ? `GIFs for “${searchFor}”` : searchFor) : "Trending"}
       </p>

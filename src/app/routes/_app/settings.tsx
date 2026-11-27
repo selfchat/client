@@ -42,7 +42,7 @@ import {
   Upload,
   ChevronLeft,
 } from "lucide-react";
-import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
 import {
   api,
   errorMessage,
@@ -1224,7 +1224,11 @@ function MailboxListRow({
           {kind} · {n.online ? "Online" : `Offline${n.lastSeen ? `, last reached ${new Date(n.lastSeen).toLocaleString()}` : ", not reached yet"}`}
         </div>
       </div>
-      {how && <span className="shrink-0 text-[13px] text-muted">{how}</span>}
+      {how && (
+        <span className="shrink-0 text-[13px] text-muted">
+          <Shimmer active={how === "Checking…"}>{how}</Shimmer>
+        </span>
+      )}
       <ChevronRight className="size-4 shrink-0 text-faint" />
     </div>
   );
@@ -3437,7 +3441,10 @@ function AboutSection() {
       description="selfchat updates itself, and checks each update's signature first."
     >
       <div className={card}>
-        <Row title={`selfchat ${version ?? (api.kind === "preview" ? "browser preview" : "")}`} detail={status}>
+        <Row
+          title={`selfchat ${version ?? (api.kind === "preview" ? "browser preview" : "")}`}
+          detail={<Shimmer active={phase === "checking" || phase === "downloading"}>{status}</Shimmer>}
+        >
           {phase === "ready" ? (
             <Button size="sm" variant="primary" onClick={() => void installNow()}>
               <RefreshCw /> Restart to update
