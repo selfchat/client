@@ -11,7 +11,7 @@ import { create } from "zustand";
 import { api, errorMessage, type CallInfo } from "./api";
 import { useVideoSettings } from "./voice";
 import { useCamera } from "../components/camera";
-import { CAN_DO_VIDEO, SAFE_CODECS, VideoHub, VideoSender, capabilities, pumpTrack, setHardwareAcceleration, type CodecFamily, type SenderInfo } from "../lib/video-codec";
+import { CAN_DO_VIDEO, SAFE_CODECS, VideoHub, VideoSender, capabilities, pumpTrack, setChosenCodec, setHardwareAcceleration, type CodecFamily, type SenderInfo } from "../lib/video-codec";
 import { decodeVideoMessage, type VideoTrackName } from "../lib/video-frame";
 
 /** The sharpest camera picture sent in a group call of three or more. */
@@ -192,6 +192,8 @@ export function useCallVideo(call: CallInfo | null) {
   // Your camera and shared screen, and everyone else's video, on the graphics card or not.
   const hardware = settings?.hardwareAcceleration ?? true;
   useEffect(() => setHardwareAcceleration(hardware), [hardware]);
+  const codec = settings?.codec ?? null;
+  useEffect(() => setChosenCodec(codec), [codec]);
   const cameraOn = live && !!call?.camera && CAN_DO_VIDEO;
   const cam = useCamera(settings, cameraOn);
   const setMine = useMyVideo((s) => s.set);

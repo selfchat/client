@@ -95,7 +95,7 @@ import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../..
 import { CAN_TALK_ANYWHERE, useCallShortcuts, useVideoSettings, useVoiceSettings } from "../../core/voice";
 import { CAN_USE_CAMERA, SelfView, useCamera } from "../../components/camera";
 import { FRAME_RATES, RESOLUTIONS, cameraFor } from "../../lib/camera";
-import { CAN_DO_VIDEO, capabilities, type Capabilities } from "../../lib/video-codec";
+import { BEST_FIRST, CAN_DO_VIDEO, capabilities, type Capabilities } from "../../lib/video-codec";
 import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
@@ -2529,6 +2529,8 @@ const CODEC_NAMES = { av1: "AV1", hevc: "HEVC", vp9: "VP9", h264: "H.264", vp8: 
  * Hardware acceleration: your camera and shared screen (and everyone
  * else's video) on the graphics card, and which codecs it can do there.
  */
+const AUTOMATIC = "automatic";
+
 function HardwareRows() {
   const { settings: v, change } = useVideoSettings();
   const [caps, setCaps] = useState<Capabilities | null>(null);
@@ -2557,8 +2559,28 @@ function HardwareRows() {
         >
           <Switch label="Hardware acceleration" checked={on} disabled={!hasCard} onCheckedChange={(x) => change({ hardwareAcceleration: x })} />
         </Row>
-        <Row title="Codec" detail="Video uses the best codec the other side can play, newest first, and adjusts to your connection on its own.">
-          <span className="text-[13px] text-muted">{on ? names(caps.hardware) : names(caps.software)}</span>
+        <Row
+          title="Codec"
+          detail={
+            v.codec
+              ? "Video is sent in this codec when the other side can play it, and in the best one they can otherwise."
+              : "Video is sent in the best codec the other side can play, newest first."
+          }
+        >
+          <Select
+            label="Codec"
+            className="max-w-56"
+            value={v.codec ?? AUTOMATIC}
+            onChange={(c) => change({ codec: c === AUTOMATIC ? null : c })}
+            options={[
+              { value: AUTOMATIC, label: "Automatic" },
+              // What this device encodes: on the graphics card when that's on, and in software.
+              ...BEST_FIRST.filter((f) => (on && caps.hardware.includes(f)) || caps.software.includes(f) || f === v.codec).map((f) => ({
+                value: f,
+                label: on && caps.hardware.includes(f) ? `${CODEC_NAMES[f]} (graphics card)` : CODEC_NAMES[f],
+              })),
+            ]}
+          />
         </Row>
       </div>
     </>

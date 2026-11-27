@@ -88,6 +88,8 @@ let probed: Promise<Capabilities> | null = null;
 
 /** Whether video may use the graphics card (Settings › Voice and video). */
 let hardwareOn = true;
+/** The codec you chose to send in; null picks the best one. */
+let chosenCodec: CodecFamily | null = null;
 const liveSenders = new Set<VideoSender>();
 
 /**
@@ -97,6 +99,14 @@ const liveSenders = new Set<VideoSender>();
 export function setHardwareAcceleration(on: boolean) {
   if (on === hardwareOn) return;
   hardwareOn = on;
+  for (const s of liveSenders) s.rebuild();
+}
+
+/** Sends in this codec when the other side can play it (null: the best one). Video already going switches at once. */
+export function setChosenCodec(codec: string | null) {
+  const next = codec && (BEST_FIRST as string[]).includes(codec) ? (codec as CodecFamily) : null;
+  if (next === chosenCodec) return;
+  chosenCodec = next;
   for (const s of liveSenders) s.rebuild();
 }
 
@@ -141,13 +151,19 @@ export async function pickEncoder(
   width: number,
   height: number,
   fps: number,
-  opts: { screen: boolean; receivers: CodecFamily[]; motion?: boolean; hardware?: boolean },
+  opts: { screen: boolean; receivers: CodecFamily[]; motion?: boolean; hardware?: boolean; codec?: CodecFamily | null },
 ): Promise<VideoEncoderConfig | null> {
   if (!CAN_DO_VIDEO) return null;
   const caps = await capabilities();
   const allowed = opts.receivers.length > 0 ? opts.receivers : SAFE_CODECS;
   const tries: VideoEncoderConfig[] = [];
   const hardware = opts.hardware ?? hardwareOn;
+  // The codec you chose comes first, if everyone can play it.
+  const chosen = opts.codec === undefined ? chosenCodec : opts.codec;
+  if (chosen && allowed.includes(chosen)) {
+    if (hardware && caps.hardware.includes(chosen)) tries.push(config(chosen, width, height, fps, opts.screen, "prefer-hardware", opts.motion));
+    tries.push(config(chosen, width, height, fps, opts.screen, hardware ? "no-preference" : "prefer-software", opts.motion));
+  }
   if (hardware) {
     for (const family of BEST_FIRST.filter((f) => allowed.includes(f) && caps.hardware.includes(f))) {
       tries.push(config(family, width, height, fps, opts.screen, "prefer-hardware", opts.motion));

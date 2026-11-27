@@ -3750,7 +3750,13 @@ maxFps: number;
  * (NVENC, Quick Sync, AMF, VideoToolbox, MediaCodec) when it can.
  * Off: in software only.
  */
-hardwareAcceleration: boolean }
+hardwareAcceleration: boolean; 
+/**
+ * The codec to send in: "av1", "hevc", "vp9", "h264" or "vp8". None
+ * is automatic: the best one the other side can play. A codec the
+ * other side can't play falls back to automatic.
+ */
+codec: string | null }
 /**
  * How you talk on calls, on this device.
  */
