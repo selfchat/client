@@ -37,6 +37,7 @@ import {
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { useDraft, useDrafts } from "../../../core/drafts";
+import { isMacDesktop } from "../../../lib/platform";
 import { dayLabel, longDate } from "../../../lib/format";
 import { ChatAvatar } from "../direct";
 import { groupEnd, useChatItems } from "../../../components/chat-actions";
@@ -273,7 +274,13 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     if (last) setEditing(last.id);
   };
 
-  const jump = jumpTo;
+  // Going to an older message (a reply, a pin, search) offers the way back
+  // to the newest, even when it's less than a screen up.
+  const jumpedBack = useRef(false);
+  const jump = (id: string) => {
+    jumpedBack.current = true;
+    jumpTo(id);
+  };
   const actions = usePeopleActions();
   // The other person in a direct chat.
   const other = chat.kind === "direct" ? chat.members[0] : undefined;
@@ -304,7 +311,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   // Scrolling: open at the divider (or the bottom), follow new messages
   // while you're at the bottom, load older ones near the top, and offer a
-  // way back down when new ones arrive while you're scrolled up.
+  // way back down once you've scrolled up a screen or new ones arrive.
   const loadOlder = useLoadOlder(chat.id);
   const atBottom = useRef(true);
   const opened = useRef<string | null>(null);
@@ -312,6 +319,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const keep = useRef<{ height: number; top: number } | null>(null);
   const loadingOlder = useRef(false);
   const [newBelow, setNewBelow] = useState(0);
+  const [readingBack, setReadingBack] = useState(false);
   const list = messages.data;
   const lastId = list?.at(-1)?.id;
   useLayoutEffect(() => {
@@ -325,7 +333,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       const divider = el.querySelector<HTMLElement>("[data-unread-divider]");
       el.scrollTop = divider ? divider.offsetTop - 12 : el.scrollHeight;
       atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      jumpedBack.current = false;
       setNewBelow(0);
+      setReadingBack(false);
     } else if (lastId !== lastSeen.current) {
       if (atBottom.current || list.at(-1)?.mine) {
         el.scrollTop = el.scrollHeight;
@@ -357,8 +367,13 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    if (atBottom.current) setNewBelow(0);
+    const below = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atBottom.current = below < 80;
+    if (atBottom.current) {
+      jumpedBack.current = false;
+      setNewBelow(0);
+    }
+    setReadingBack(!atBottom.current && (below > el.clientHeight || jumpedBack.current));
     if (el.scrollTop < 400 && hasOlder(chat.id) && !loadingOlder.current) {
       loadingOlder.current = true;
       keep.current = { height: el.scrollHeight, top: el.scrollTop };
@@ -382,7 +397,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     clearJump(null);
     void (async () => {
       if (!list.some((m) => m.id === target.id) && hasOlder(chat.id)) await loadOlder(target.sentAt);
-      requestAnimationFrame(() => jumpTo(target.id));
+      requestAnimationFrame(() => jump(target.id));
     })();
   }, [jumpTarget, chat.id, list]); // eslint-disable-line react-hooks/exhaustive-deps
   // Edit › Find in the Mac's menu bar.
@@ -408,8 +423,39 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const toLatest = () => {
     const el = scroller.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    jumpedBack.current = false;
     setNewBelow(0);
+    setReadingBack(false);
   };
+  // View › Jump to latest, ⌘J / Ctrl+J, and End while the message box is
+  // empty (or nothing you can type in has the cursor).
+  const latestAsked = useUi((s) => s.latestAsked);
+  const latestSeen = useRef(latestAsked);
+  useEffect(() => {
+    if (latestAsked === latestSeen.current) return;
+    latestSeen.current = latestAsked;
+    toLatest();
+  }, [latestAsked]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        useUi.getState().jumpToLatest();
+        return;
+      }
+      if (e.key !== "End" || mod || e.shiftKey || e.altKey) return;
+      const at = document.activeElement as HTMLElement | null;
+      const box = composer.current;
+      const typing = at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || !!at?.isContentEditable;
+      if (typing && !(at === box && box?.value === "")) return;
+      if (document.querySelector("[role='dialog'], [role='menu']")) return;
+      e.preventDefault();
+      useUi.getState().jumpToLatest();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // "Waiting for … to come online" only once a message has waited a while:
   // every message waits a moment while it's delivered, and a notice that
@@ -591,16 +637,20 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
       <div className="relative">
         <AnimatePresence>
-          {newBelow > 0 && (
+          {(newBelow > 0 || readingBack) && (
             <motion.button
               key="latest"
               type="button"
               {...popUp}
               style={{ transformOrigin: "bottom center" }}
               onClick={toLatest}
-              className="absolute -top-11 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium shadow-pane hover:border-line-strong"
+              title={`Jump to latest (${isMacDesktop ? "⌘J" : "Ctrl+J"})`}
+              className="absolute -top-11 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full max-w-[calc(100%-1.5rem)] border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium shadow-pane hover:border-line-strong"
             >
-              <ArrowDown className="size-3.5" /> {newBelow === 1 ? "New message" : "New messages"} · Jump to latest
+              <ArrowDown className="size-3.5 shrink-0" />
+              <span className="truncate">
+                {newBelow === 0 ? "You're viewing older messages" : newBelow === 1 ? "New message" : "New messages"} · Jump to latest
+              </span>
             </motion.button>
           )}
         </AnimatePresence>
