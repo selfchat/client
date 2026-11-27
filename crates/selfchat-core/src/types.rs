@@ -569,8 +569,9 @@ impl Default for VoiceSettings {
 }
 
 /// Your camera for video calls, on this device. By default: the system's
-/// camera, at the best it and the connection allow.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+/// camera, at the best it and the connection allow, encoded on the graphics
+/// card where it can be.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoSettings {
@@ -585,6 +586,20 @@ pub struct VideoSettings {
     /// The most frames a second to send: 15, 24, 30 or 60, or 0 for
     /// automatic.
     pub max_fps: u8,
+    /// Encode and decode your camera and shared screen on the graphics card
+    /// (NVENC, Quick Sync, AMF, VideoToolbox, MediaCodec) when it can.
+    /// Off: in software only.
+    pub hardware_acceleration: bool,
+    /// The codec to send in: "av1", "hevc", "vp9", "h264" or "vp8". None
+    /// is automatic: the best one the other side can play. A codec the
+    /// other side can't play falls back to automatic.
+    pub codec: Option<String>,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        Self { camera: None, camera_name: None, max_height: 0, max_fps: 0, hardware_acceleration: true, codec: None }
+    }
 }
 
 impl VideoSettings {
@@ -595,6 +610,7 @@ impl VideoSettings {
         self.max_fps = [0u8, 15, 24, 30, 60].into_iter().min_by_key(|f| f.abs_diff(self.max_fps)).unwrap_or(0);
         self.camera = self.camera.filter(|c| !c.is_empty() && c.len() <= 512);
         self.camera_name = self.camera_name.filter(|_| self.camera.is_some()).map(|n| n.chars().take(200).collect());
+        self.codec = self.codec.filter(|c| ["av1", "hevc", "vp9", "h264", "vp8"].contains(&c.as_str()));
         self
     }
 }
@@ -1809,14 +1825,19 @@ mod tests {
 
     #[test]
     fn video_limits_snap_to_the_choices_there_are() {
-        let odd = VideoSettings { camera: Some(String::new()), camera_name: Some("Old".into()), max_height: 2000, max_fps: 50 }.cleaned();
+        let odd = VideoSettings { camera: Some(String::new()), camera_name: Some("Old".into()), max_height: 2000, max_fps: 50, ..Default::default() }.cleaned();
         assert_eq!((odd.max_height, odd.max_fps), (2160, 60));
         assert_eq!(VideoSettings { max_height: 100, max_fps: 5, ..Default::default() }.cleaned().max_height, 0, "near nothing is automatic");
         assert_eq!((odd.camera, odd.camera_name), (None, None), "no camera, no name");
-        let fine = VideoSettings { camera: Some("abc".into()), camera_name: Some("Desk camera".into()), max_height: 360, max_fps: 24 };
+        let fine = VideoSettings { camera: Some("abc".into()), camera_name: Some("Desk camera".into()), max_height: 360, max_fps: 24, hardware_acceleration: false, codec: Some("av1".into()) };
         assert_eq!(fine.clone().cleaned(), fine);
         let old: VideoSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(old, VideoSettings::default(), "settings from before video read as the defaults");
+        let before: VideoSettings = serde_json::from_str(r#"{"maxHeight":720,"maxFps":30}"#).unwrap();
+        assert!(before.hardware_acceleration, "settings saved before the switch keep the graphics card on");
+        assert_eq!(before.codec, None, "and pick the codec automatically");
+        let odd_codec = VideoSettings { codec: Some("mpeg2".into()), ..Default::default() }.cleaned();
+        assert_eq!(odd_codec.codec, None, "an unknown codec is automatic");
     }
 
     #[test]

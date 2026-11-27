@@ -523,6 +523,14 @@ export interface CoreApi {
   voiceSettings(): Promise<VoiceSettings>;
   /** Changes how you talk. A call that's on follows at once. */
   setVoiceSettings(settings: VoiceSettings): Promise<void>;
+  /**
+   * The screens and app windows you could share, with thumbnails, for
+   * selfchat's own picker. `null` where selfchat can't list them yet: the
+   * system's own picker asks instead.
+   */
+  captureSources(): Promise<CaptureSource[] | null>;
+  /** One of `captureSources` as a live video stream, at up to `maxHeight` lines (0: as it is) and `maxFps`. */
+  captureSource(id: string, maxHeight: number, maxFps: number): Promise<MediaStream>;
   /** Your camera for video calls on this device, and how much video to send. */
   videoSettings(): Promise<VideoSettings>;
   setVideoSettings(settings: VideoSettings): Promise<void>;
@@ -564,4 +572,23 @@ export function randomAvatarColor(): string {
 }
 
 /** The real core in the desktop app; sample data in the browser, and in `pnpm demo`. */
+/** A screen or an app's window you could share. */
+export type CaptureSource = {
+  id: string;
+  /** A whole screen, one app's window, or a video device such as a capture card. */
+  kind: "screen" | "window" | "device";
+  /** The screen's name ("Screen 1"), the window's title, or the device's name. */
+  name: string;
+  /** The app a window belongs to. */
+  app: string | null;
+  width: number;
+  height: number;
+  /** The main screen. */
+  primary: boolean;
+  /** A small picture of it now, as a data URL. Devices have none until shared. */
+  thumbnail: string | null;
+  /** The app's icon, as a data URL, for a window. */
+  icon: string | null;
+};
+
 export const api: CoreApi = isTauri() && import.meta.env.VITE_SELFCHAT_DEMO !== "1" ? tauriApi : mockApi;
