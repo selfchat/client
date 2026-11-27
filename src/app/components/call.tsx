@@ -3,7 +3,7 @@
  * the ringtone and notification for a call ringing this device, and the
  * call records in a chat.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
@@ -187,19 +187,30 @@ function CallPanel({ call }: { call: CallInfo }) {
   });
   // Video: the first person whose camera shows fills the view; yours is small
   // in its corner.
-  // A shared screen takes the stage before anyone's camera.
+  // What's showing: shared screens, then cameras.
   const screens = useShowingTracks(tiles.filter((t) => t.screen).map((t) => t.identity), "screen");
   const showing = useShowingTracks(tiles.filter((t) => t.camera).map((t) => t.identity), "camera");
-  const onStage = tiles.find((t) => screens.includes(t.identity)) ?? tiles.find((t) => showing.includes(t.identity)) ?? null;
-  const stage = onStage ? { ...onStage, track: (screens.includes(onStage.identity) ? "screen" : "camera") as VideoTrackName } : null;
-  const sharing = useScreenShare((s) => s.stream);
   const myCamera = useMyVideo((s) => s.camera);
+  // Something you clicked to see big, while it shows.
+  const [pinned, setPinned] = useState<{ identity: string; track: VideoTrackName } | null>(null);
+  const isShowing = (x: { identity: string; track: VideoTrackName }) => (x.track === "screen" ? screens : showing).includes(x.identity);
+  const pin = pinned && isShowing(pinned) ? pinned : null;
+  // A shared screen takes the stage; in a direct call, so does their camera.
+  // A group with cameras and no screen gets a grid of everyone instead.
+  const firstScreen = tiles.find((t) => screens.includes(t.identity));
+  const stagePick: { identity: string; track: VideoTrackName } | null =
+    pin ?? (firstScreen ? { identity: firstScreen.identity, track: "screen" } : !call.group && showing[0] ? { identity: showing[0], track: "camera" } : null);
+  const stageTile = stagePick ? tiles.find((t) => t.identity === stagePick.identity) : undefined;
+  const stage = stagePick && stageTile ? { ...stageTile, track: stagePick.track } : null;
+  const grid = !stage && call.group && (showing.length > 0 || !!myCamera);
+  const sharing = useScreenShare((s) => s.stream);
   const videoError = useMyVideo((s) => s.error);
   const stageBox = useRef<HTMLDivElement>(null);
   // Someone's video starting opens the big view, so it can be seen.
+  const anyVideo = screens.length + showing.length;
   useEffect(() => {
-    if (stage && !ringingMe) useCallOpen.setState({ open: true });
-  }, [stage?.identity, stage?.track, ringingMe]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (anyVideo > 0 && !ringingMe) useCallOpen.setState({ open: true });
+  }, [anyVideo > 0, ringingMe]); // eslint-disable-line react-hooks/exhaustive-deps
   const [volume, setVolume] = useState<VolumeTarget | null>(null);
   const closeVolume = useCallback(() => setVolume(null), []);
   useEffect(() => {
@@ -321,12 +332,12 @@ function CallPanel({ call }: { call: CallInfo }) {
                   >
                     <Maximize2 className="size-4" />
                   </button>
-                  {stage.track === "screen" && showing.includes(stage.identity) && (
+                  {stage.track === "screen" && showing.includes(stage.identity) && !pin && (
                     <div className="absolute top-2 right-12 aspect-video w-[18%] min-w-24 overflow-hidden rounded-lg border border-white/20 bg-black">
                       <PersonVideo identity={stage.identity} name={stage.name} track="camera" />
                     </div>
                   )}
-                  {myCamera && (
+                  {myCamera && !call.group && (
                     // Your own picture: small, and you can move it out of the way.
                     <motion.div
                       drag
@@ -341,6 +352,83 @@ function CallPanel({ call }: { call: CallInfo }) {
                   )}
                 </div>
               )}
+              {stage && (call.group || screens.length > 1 || (stage.track === "screen" && showing.length > 0)) && (
+                // Everyone else under the stage, small: click one with video to see it big.
+                <div className="flex max-w-full gap-2 overflow-x-auto pb-1">
+                  {me && (
+                    <VideoTile
+                      className="w-36 shrink-0"
+                      name={me.name}
+                      label="You"
+                      color={me.color}
+                      src={me.avatar ?? null}
+                      speaking={!!levels?.me}
+                      muted={!call.microphone}
+                      video={myCamera ? <SelfView stream={myCamera} /> : null}
+                    />
+                  )}
+                  {tiles.flatMap((t) => {
+                    const out: { key: string; track: VideoTrackName }[] = [];
+                    if (screens.includes(t.identity)) out.push({ key: `${t.identity}:screen`, track: "screen" });
+                    out.push({ key: `${t.identity}:camera`, track: "camera" });
+                    return out
+                      .filter((x) => !(stage.identity === t.identity && stage.track === x.track))
+                      .map((x) => {
+                        const has = x.track === "screen" || showing.includes(t.identity);
+                        return (
+                          <VideoTile
+                            key={x.key}
+                            className="w-36 shrink-0"
+                            name={x.track === "screen" ? `${t.name}'s screen` : t.name}
+                            color={t.color}
+                            src={t.src}
+                            speaking={x.track === "camera" && t.speaking}
+                            muted={x.track === "camera" && t.muted}
+                            video={has ? <PersonVideo identity={t.identity} name={t.name} track={x.track} /> : null}
+                            onPick={has ? () => setPinned({ identity: t.identity, track: x.track }) : undefined}
+                          />
+                        );
+                      });
+                  })}
+                </div>
+              )}
+              {grid && (
+                // A group with cameras on: everyone, in a grid.
+                <PeopleGrid
+                  count={tiles.length + (me ? 1 : 0)}
+                  tiles={[
+                    ...(me
+                      ? [
+                          <VideoTile
+                            key="me"
+                            name={me.name}
+                            label="You"
+                            color={me.color}
+                            src={me.avatar ?? null}
+                            speaking={!!levels?.me}
+                            muted={!call.microphone}
+                            video={myCamera ? <SelfView stream={myCamera} /> : null}
+                          />,
+                        ]
+                      : []),
+                    ...tiles.map((t) => (
+                      <VideoTile
+                        key={t.identity}
+                        name={t.name}
+                        color={t.color}
+                        src={t.src}
+                        speaking={t.speaking}
+                        muted={t.muted}
+                        reconnecting={t.reconnecting}
+                        video={showing.includes(t.identity) ? <PersonVideo identity={t.identity} name={t.name} /> : null}
+                        onPick={showing.includes(t.identity) ? () => setPinned({ identity: t.identity, track: "camera" }) : undefined}
+                        onVolume={(x, y) => setVolume({ identity: t.identity, name: t.name, x, y })}
+                      />
+                    )),
+                  ]}
+                />
+              )}
+              {!grid && !(stage && (call.group || screens.length > 1 || (stage.track === "screen" && showing.length > 0))) && (
               <div className="flex flex-wrap items-start justify-center gap-3">
                 {me && myCamera && !stage ? (
                   <div className="flex flex-col items-center gap-2">
@@ -377,6 +465,12 @@ function CallPanel({ call }: { call: CallInfo }) {
                   />
                 ))}
               </div>
+              )}
+              {pin && (
+                <button type="button" className="-mt-2 text-[12.5px] text-muted hover:text-fg" onClick={() => setPinned(null)}>
+                  Back to the usual view
+                </button>
+              )}
               <CallControls call={call} big />
               <TalkHint />
             </div>
@@ -402,6 +496,85 @@ interface Tile {
   camera: boolean;
   /** They're sharing their screen. */
   screen: boolean;
+}
+
+/**
+ * One person (or one shared screen) in the grid or under the stage: their
+ * video, or their picture when there's none, with a green ring while they
+ * talk. Clicking one with video shows it big; right-clicking sets their
+ * volume in a group call.
+ */
+function VideoTile({
+  name,
+  label,
+  color,
+  src,
+  speaking,
+  muted = false,
+  reconnecting = false,
+  video,
+  onPick,
+  onVolume,
+  className,
+}: {
+  name: string;
+  /** What the tile says, when it isn't their name ("You"). */
+  label?: string;
+  color: string;
+  src: string | null;
+  speaking: boolean;
+  muted?: boolean;
+  reconnecting?: boolean;
+  video: ReactNode | null;
+  onPick?: () => void;
+  onVolume?: (x: number, y: number) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role={onPick ? "button" : undefined}
+      tabIndex={onPick ? 0 : undefined}
+      aria-label={onPick ? `Show ${label ?? name} big` : (label ?? name)}
+      onClick={onPick}
+      onKeyDown={(e) => onPick && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onPick())}
+      onContextMenu={
+        onVolume
+          ? (e) => {
+              e.preventDefault();
+              onVolume(e.clientX, e.clientY);
+            }
+          : undefined
+      }
+      className={cn("relative aspect-video overflow-hidden rounded-xl bg-black/30", onPick && "cursor-pointer", reconnecting && "opacity-60", className)}
+    >
+      {video ?? (
+        <span className="flex h-full items-center justify-center">
+          <Avatar name={name} color={color} src={src} size="lg" />
+        </span>
+      )}
+      <AnimatePresence>
+        {speaking && <motion.span key="talking" {...fade} aria-hidden className="pointer-events-none absolute inset-0 rounded-xl ring-2 ring-success ring-inset" />}
+      </AnimatePresence>
+      <span className="absolute bottom-1.5 left-1.5 flex max-w-[calc(100%-12px)] items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11.5px] text-white">
+        {muted && <MicOff aria-label="Muted" className="size-3 shrink-0" />}
+        <span className="truncate">{label ?? name}</span>
+      </span>
+    </div>
+  );
+}
+
+/** A grid of tiles sized to fit the view: 2 across up to 4 people, then 3. */
+function PeopleGrid({ count, tiles }: { count: number; tiles: ReactNode[] }) {
+  const cols = count <= 1 ? 1 : count <= 4 ? 2 : 3;
+  const rows = Math.ceil(count / cols);
+  return (
+    <div
+      className="grid w-full gap-2"
+      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, maxWidth: `calc(min(46vh, 460px) * ${(16 * cols) / (9 * rows)})` }}
+    >
+      {tiles}
+    </div>
+  );
 }
 
 /** Someone's camera or shared screen, drawn as it arrives from the call. */
@@ -630,8 +803,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
         </Button>
         <AudioMenu call={call} kind="speaker" above={!big} big={big} />
       </span>
-      {/* Video in direct calls for now; group calls come later. */}
-      {CAN_DO_VIDEO && !call.group && (
+      {CAN_DO_VIDEO && (
         <Button
           variant={big ? "secondary" : "ghost"}
           size={size}
@@ -650,7 +822,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
         </Button>
       )}
       {/* In the big view; the small dock has no room, and the sharing bar stops it. */}
-      {CAN_DO_VIDEO && CAN_SHARE_SCREEN && !call.group && big && <ShareControl call={call} big={big} above={!big} />}
+      {CAN_DO_VIDEO && CAN_SHARE_SCREEN && big && <ShareControl call={call} big={big} above={!big} />}
       <Button
         size={size}
         variant="danger"

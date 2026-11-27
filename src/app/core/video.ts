@@ -14,6 +14,9 @@ import { useCamera } from "../components/camera";
 import { CAN_DO_VIDEO, SAFE_CODECS, VideoHub, VideoSender, capabilities, pumpTrack, type CodecFamily, type SenderInfo } from "../lib/video-codec";
 import { decodeVideoMessage, type VideoTrackName } from "../lib/video-frame";
 
+/** The sharpest camera picture sent in a group call of three or more. */
+const GROUP_MAX_HEIGHT = 720;
+
 /** Everyone's video coming in. */
 export const videoHub = new VideoHub();
 
@@ -199,7 +202,12 @@ export function useCallVideo(call: CallInfo | null) {
   useEffect(() => {
     if (!live) setMine({ error: null });
   }, [live, setMine]);
-  const cameraLimits = settings ? { maxHeight: settings.maxHeight, maxFps: settings.maxFps } : null;
+  // In a group call your camera goes to everyone separately: at most 720p,
+  // so several at once fit most connections.
+  const crowded = !!call?.group && call.people.length >= 2;
+  const cameraLimits = settings
+    ? { maxHeight: crowded ? Math.min(settings.maxHeight || GROUP_MAX_HEIGHT, GROUP_MAX_HEIGHT) : settings.maxHeight, maxFps: settings.maxFps }
+    : null;
   useSender("camera", cam.stream?.getVideoTracks()[0], cameraOn, cameraLimits, call);
 
   // Your shared screen, while it's on in the call. A call that ends stops it.
