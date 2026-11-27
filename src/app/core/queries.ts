@@ -241,12 +241,32 @@ export function useAddFriend() {
   });
 }
 
+/**
+ * Settings saves, one after another: two changes made quickly reach the app
+ * in the order they were made, so the second (which includes the first)
+ * always wins.
+ */
+let settingsWrites: Promise<unknown> = Promise.resolve();
+const SAVE_SETTINGS = ["saveSettings"];
+
 export function useUpdateSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (s: Settings) => api.updateSettings(s),
-    onMutate: (s) => qc.setQueryData(qk.state, (old: Awaited<ReturnType<typeof api.getState>> | undefined) => old && { ...old, settings: s }),
+    mutationKey: SAVE_SETTINGS,
+    mutationFn: (s: Settings) => {
+      const write = settingsWrites.then(() => api.updateSettings(s));
+      settingsWrites = write.catch(() => {});
+      return write;
+    },
+    onMutate: async (s) => {
+      // A refresh already on its way would bring back the old settings.
+      await qc.cancelQueries({ queryKey: qk.state });
+      qc.setQueryData(qk.state, (old: Awaited<ReturnType<typeof api.getState>> | undefined) => old && { ...old, settings: s });
+    },
     onSettled: () => {
+      // Refresh once the last save is in, not between two: that would
+      // flip a switch back for a moment.
+      if (qc.isMutating({ mutationKey: SAVE_SETTINGS }) > 1) return;
       qc.invalidateQueries({ queryKey: qk.state });
       qc.invalidateQueries({ queryKey: qk.check });
       qc.invalidateQueries({ queryKey: ["gifStatus"] });

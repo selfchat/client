@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -80,9 +80,12 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
   const [found, setFound] = useState<FoundFriend | null>(null);
   const [finding, setFinding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The code being looked up: an answer for an older one is dropped.
+  const looking = useRef<string | null>(null);
 
   useEffect(() => {
     if (!open) {
+      looking.current = null;
       setInput("");
       setByLink(false);
       setFound(null);
@@ -108,19 +111,24 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
     setError(null);
     if (looksLikeCode(value)) {
       // A code: find whose it is, and show them before adding.
+      const code = formatCode(value);
+      looking.current = code;
       setFinding(true);
       try {
-        setFound(await api.findFriendCode(formatCode(value)));
+        const who = await api.findFriendCode(code);
+        if (looking.current === code) setFound(who);
       } catch (e) {
-        setError(errorMessage(e));
+        if (looking.current === code) setError(errorMessage(e));
       } finally {
-        setFinding(false);
+        if (looking.current === code) setFinding(false);
       }
     } else {
       await addLink(value.trim());
     }
   };
   const changed = (value: string) => {
+    looking.current = null;
+    setFinding(false);
     setInput(value);
     setFound(null);
     setError(null);
