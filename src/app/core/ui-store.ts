@@ -26,6 +26,9 @@ interface UiState {
   /** Asks the open chat to start searching (the Mac's Edit › Find). Counts up on each ask. */
   findAsked: number;
   findInChat: () => void;
+  /** On a phone: Friends is open over the chat list. */
+  friendsOpen: boolean;
+  setFriendsOpen: (on: boolean) => void;
   /** Asks the open chat to scroll to its newest message (View › Jump to latest). Counts up on each ask. */
   latestAsked: number;
   jumpToLatest: () => void;
@@ -59,6 +62,8 @@ export const useUi = create<UiState>((set) => ({
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
   findAsked: 0,
   findInChat: () => set((s) => ({ findAsked: s.findAsked + 1 })),
+  friendsOpen: false,
+  setFriendsOpen: (friendsOpen) => set({ friendsOpen }),
   latestAsked: 0,
   jumpToLatest: () => set((s) => ({ latestAsked: s.latestAsked + 1 })),
   membersOpen: true,

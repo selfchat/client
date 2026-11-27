@@ -25,13 +25,15 @@ export function CommunityTab({
       type="button"
       onClick={onClick}
       aria-current={active ? "page" : undefined}
+      aria-label={label}
       className={cn(
-        "relative inline-flex h-8 items-center gap-2 rounded-[10px] px-3 text-[13px] transition-colors",
+        "relative inline-flex h-8 items-center gap-2 rounded-[10px] px-3 text-[13px] transition-colors max-md:px-2.5",
         active ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg",
       )}
     >
       {icon}
-      <span className="max-w-36 truncate">{label}</span>
+      {/* A phone shows the icon only. */}
+      <span className="max-w-36 truncate max-md:hidden">{label}</span>
       {unread && !active && <span className="size-1.5 rounded-full bg-volt" aria-label="Unread" />}
     </button>
   );

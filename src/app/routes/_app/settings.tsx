@@ -3,6 +3,7 @@ import { formatSize } from "../../lib/images";
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { useNarrow } from "../../lib/narrow";
 import {
   Activity,
   ArrowLeft,
@@ -39,6 +40,7 @@ import {
   Volume2,
   X,
   Upload,
+  ChevronLeft,
 } from "lucide-react";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState } from "@selfchat/ui";
 import { api, errorMessage, type CheckState, type CustomStatus, type Mailbox, type MailboxDetails, type NoiseStrength, type Settings, type Theme, type VoiceSettings } from "../../core/api";
@@ -213,6 +215,10 @@ function SettingsScreen() {
   const [pageId, sub] = hash.split(/\/(.*)/s);
   const current = pages.find((p) => p.id === pageId) ?? pages[0];
   const go = (id: string) => void navigate({ to: "/settings", hash: id, replace: true });
+  // A phone shows the list of pages until you pick one, then that page.
+  const narrow = useNarrow();
+  const showList = !narrow || !hash;
+  const showPage = !narrow || !!hash;
 
   const found = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -236,7 +242,8 @@ function SettingsScreen() {
 
   return (
     <>
-      <Pane className="w-[260px] shrink-0">
+      {showList && (
+      <Pane className="w-[260px] shrink-0 max-md:w-full">
         <div className="flex flex-col gap-3 px-3 pt-4 pb-2">
           <div className="flex items-center gap-1">
             <Button
@@ -291,15 +298,25 @@ function SettingsScreen() {
           )}
         </nav>
       </Pane>
+      )}
+      {showPage && (
       <Pane className="min-w-0 flex-1">
+        {narrow && (
+          <div className="flex items-center gap-1 px-2 pt-2">
+            <Button variant="ghost" size="sm" onClick={() => void navigate({ to: "/settings", hash: "", replace: true })}>
+              <ChevronLeft /> Settings
+            </Button>
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto">
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={hash || current.id} {...fade} className="mx-auto flex max-w-[680px] flex-col px-10 py-9">
+            <motion.div key={hash || current.id} {...fade} className="mx-auto flex max-w-[680px] flex-col px-10 py-9 max-md:px-4 max-md:py-4">
               {current.body(sub || undefined)}
             </motion.div>
           </AnimatePresence>
         </div>
       </Pane>
+      )}
     </>
   );
 }

@@ -2,7 +2,7 @@ import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react
 import { useState } from "react";
 import { CallDock, JoinCall } from "../../components/call";
 import { AnimatePresence, motion } from "motion/react";
-import { BellOff, ChevronDown, MessageCircle, Phone, Plus, Users } from "lucide-react";
+import { BellOff, ChevronDown, ChevronLeft, MessageCircle, Phone, Plus, Users } from "lucide-react";
 import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
 import { useChats, useProfile, useTyping } from "../../core/queries";
@@ -10,6 +10,7 @@ import { MeCard } from "../../components/status-menu";
 import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
 import { mutedText, useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
+import { useNarrow } from "../../lib/narrow";
 import { hasDraft, useDrafts } from "../../core/drafts";
 import { requestsLabel, shortTime } from "../../lib/format";
 import { callRowText } from "../../lib/group-call";
@@ -19,11 +20,38 @@ export const Route = createFileRoute("/_app/direct")({
 });
 
 function DirectLayout() {
+  const narrow = useNarrow();
+  const chatId = useParams({ strict: false }).chatId;
+  const friends = useUi((s) => s.friendsOpen);
+  // A phone shows one screen at a time: your chats, or the one you opened.
+  if (narrow) return chatId || friends ? <Outlet /> : <ChatList />;
   return (
     <>
       <ChatList />
       <Outlet />
     </>
+  );
+}
+
+/** On a phone: back to your chats from a chat or Friends. */
+export function BackToChats() {
+  const narrow = useNarrow();
+  const navigate = useNavigate();
+  const setFriendsOpen = useUi((s) => s.setFriendsOpen);
+  if (!narrow) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label="Back to your chats"
+      className="-ml-1 shrink-0"
+      onClick={() => {
+        setFriendsOpen(false);
+        void navigate({ to: "/direct" });
+      }}
+    >
+      <ChevronLeft />
+    </Button>
   );
 }
 
@@ -173,6 +201,7 @@ function save(key: string, value: unknown) {
 function ChatList() {
   const chats = useChats();
   const navigate = useNavigate();
+  const setFriendsOpen = useUi((s) => s.setFriendsOpen);
   const open = useUi((s) => s.open);
   const active = useParams({ strict: false }).chatId;
   const [filter, setFilterState] = useState<Filter>(() => load(FILTER_KEY, "all"));
@@ -206,7 +235,7 @@ function ChatList() {
   );
 
   return (
-    <Pane className="w-[280px] shrink-0">
+    <Pane className="w-[280px] shrink-0 max-md:w-full">
       {/* The title bar already says Direct messages; this row is for starting things. */}
       {/* px-2 like the list below, so the button lines up with its rows. */}
       <PaneHeader className="px-2">
@@ -219,7 +248,10 @@ function ChatList() {
           unread={waiting}
           leading={<span className="flex size-9 items-center justify-center rounded-[12px] bg-surface-2 text-muted"><Users className="size-4" /></span>}
           active={!active}
-          onClick={() => navigate({ to: "/direct" })}
+          onClick={() => {
+            setFriendsOpen(true);
+            void navigate({ to: "/direct" });
+          }}
         />
 
         {all.length > 0 && (
