@@ -1633,6 +1633,17 @@ async setDeafened(on: boolean) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Turns your camera, or sharing your screen, on or off in the call.
+ */
+async setCallVideo(video: CallVideo, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_call_video", { video, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The call on this device right now, if any.
  */
 async currentCall() : Promise<CallInfo | null> {
@@ -2054,7 +2065,15 @@ group: boolean;
 /**
  * Everyone else in the call right now, once it's on.
  */
-people: CallPerson[] }
+people: CallPerson[]; 
+/**
+ * Your camera is on in this call.
+ */
+camera?: boolean; 
+/**
+ * You're sharing your screen in this call.
+ */
+screen?: boolean }
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */
@@ -2117,7 +2136,15 @@ quality: CallQuality | null;
 /**
  * The connection to them was lost and is being got back.
  */
-reconnecting: boolean }
+reconnecting: boolean; 
+/**
+ * Their camera is on: their video shows instead of their picture.
+ */
+camera?: boolean; 
+/**
+ * They're sharing their screen.
+ */
+screen?: boolean }
 /**
  * How well a call's connection is doing, from its latency, jitter and
  * packet loss. The voice's bitrate follows it.
@@ -2265,6 +2292,10 @@ export type CallTrouble =
  * The connection was lost during the call.
  */
 "dropped"
+/**
+ * Your camera or your shared screen in a call.
+ */
+export type CallVideo = "camera" | "screen"
 export type ChatKind = "direct" | "group"
 /**
  * How messages reach the others in a chat right now.

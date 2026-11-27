@@ -1626,6 +1626,14 @@ pub async fn set_microphone(app: AppHandle, on: bool) -> R<()> {
     Ok(())
 }
 
+/// Turns your camera, or sharing your screen, on or off in the call.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_call_video(app: AppHandle, video: selfchat_core::CallVideo, on: bool) -> R<()> {
+    call_net(&app).await?.set_video_track(video.into(), on);
+    Ok(())
+}
+
 /// Stops you hearing the call (and turns your microphone off), or undoes it.
 #[tauri::command]
 #[specta::specta]

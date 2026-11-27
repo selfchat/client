@@ -8,6 +8,7 @@ mod hello;
 mod mailbox;
 mod power;
 mod talk_key;
+mod video;
 #[cfg(desktop)]
 mod tray;
 #[cfg(mobile)]
@@ -198,6 +199,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             hang_up,
             set_microphone,
             set_deafened,
+            set_call_video,
             current_call,
             call_switches,
             chat_path,
@@ -361,7 +363,19 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(builder.invoke_handler())
+        .invoke_handler({
+            // Video frames go as raw bytes, which the typed commands can't
+            // describe, so those two are dispatched here (see video.rs).
+            let typed = builder.invoke_handler();
+            let raw: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![video::send_video, video::watch_video];
+            move |invoke: tauri::ipc::Invoke| {
+                if video::COMMANDS.contains(&invoke.message.command()) {
+                    raw(invoke)
+                } else {
+                    typed(invoke)
+                }
+            }
+        })
         // Video calls open the camera and the screen in the window itself.
         // The app's own pages are all there is: embedded players are framed
         // without camera or screen capture in their `allow`, so the window

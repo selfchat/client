@@ -273,6 +273,68 @@ async fn call_answer_talk_and_hang_up() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn video_goes_to_the_other_side_with_who_sent_it() {
+    use selfchat_proto::call::{VideoFrame, VideoTrack};
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+    let got: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+    let sink = got.clone();
+    bob.net().set_video_sink(Some(Arc::new(move |m| sink.lock().unwrap().push(m))));
+
+    alice.net().start_call(&chat).await.unwrap();
+    eventually("Bob's device rings", || bob.state() == Some(CallState::Ringing)).await;
+    bob.net().answer_call().await.unwrap();
+    eventually("Alice sees it answered", || alice.state() == Some(CallState::Active)).await;
+
+    let frame = |keyframe: bool, seq: u32| {
+        VideoFrame { track: VideoTrack::Camera, keyframe, seq, timestamp_us: u64::from(seq) * 33_000, width: 640, height: 360, codec: "vp8".into() }
+            .encode(&[seq as u8; 2000])
+            .unwrap()
+    };
+    // Nothing goes while the camera is off, or isn't a frame.
+    assert!(!alice.net().send_video(frame(true, 0)).unwrap());
+    assert!(alice.net().send_video(vec![1, 2, 3]).is_err());
+
+    alice.net().set_video_track(VideoTrack::Camera, true);
+    assert!(alice.net().current_call().unwrap().camera);
+    let me = alice.core.state().unwrap().profile.unwrap().identity_id;
+    eventually("Bob sees Alice's camera is on", || {
+        bob.net().current_call().is_some_and(|c| c.people.iter().any(|p| p.identity == me && p.camera))
+    })
+    .await;
+    // Bob's app said it can show video, so Alice's frames go. As the window
+    // does, she makes a keyframe whenever she's asked for one: the first
+    // frame to anyone has to be one.
+    assert!(alice.net().send_video(frame(false, 1)).unwrap() || got.lock().unwrap().is_empty());
+    let (mut seq, mut key) = (2, true);
+    eventually("Bob gets Alice's frames", || {
+        key = alice.net().send_video(frame(key, seq)).unwrap();
+        seq += 1;
+        got.lock().unwrap().len() >= 3
+    })
+    .await;
+    let first_message = got.lock().unwrap()[0].clone();
+    let first = VideoFrame::decode(&first_message[1 + first_message[0] as usize..]).unwrap().0;
+    assert!(first.keyframe, "a keyframe first");
+    let first = got.lock().unwrap()[0].clone();
+    let id_len = first[0] as usize;
+    assert_eq!(std::str::from_utf8(&first[1..1 + id_len]).unwrap(), me, "with who sent it");
+    let (f, data) = VideoFrame::decode(&first[1 + id_len..]).unwrap();
+    assert_eq!((f.track, f.width, f.height, f.codec.as_str(), data.len()), (VideoTrack::Camera, 640, 360, "vp8", 2000));
+
+    // Off again: Bob sees her picture again, and nothing more is sent.
+    alice.net().set_video_track(VideoTrack::Camera, false);
+    eventually("Bob sees Alice's camera is off", || {
+        bob.net().current_call().is_some_and(|c| c.people.iter().any(|p| p.identity == me && !p.camera))
+    })
+    .await;
+    assert!(!alice.net().send_video(frame(true, 999)).unwrap());
+    alice.net().hang_up();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn muted_stays_muted_after_you_leave() {
     logs();
     let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());

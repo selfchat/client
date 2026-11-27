@@ -657,6 +657,30 @@ pub struct CallInfo {
     pub group: bool,
     /// Everyone else in the call right now, once it's on.
     pub people: Vec<CallPerson>,
+    /// Your camera is on in this call.
+    #[serde(default)]
+    pub camera: bool,
+    /// You're sharing your screen in this call.
+    #[serde(default)]
+    pub screen: bool,
+}
+
+/// Your camera or your shared screen in a call.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum CallVideo {
+    Camera,
+    Screen,
+}
+
+impl From<CallVideo> for selfchat_proto::call::VideoTrack {
+    fn from(v: CallVideo) -> Self {
+        match v {
+            CallVideo::Camera => Self::Camera,
+            CallVideo::Screen => Self::Screen,
+        }
+    }
 }
 
 /// Someone else in a call, as far as this device can tell.
@@ -673,6 +697,12 @@ pub struct CallPerson {
     pub quality: Option<CallQuality>,
     /// The connection to them was lost and is being got back.
     pub reconnecting: bool,
+    /// Their camera is on: their video shows instead of their picture.
+    #[serde(default)]
+    pub camera: bool,
+    /// They're sharing their screen.
+    #[serde(default)]
+    pub screen: bool,
 }
 
 /// A group call going on in a group, from the group's own messages: who's
