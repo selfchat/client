@@ -733,7 +733,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           ref={composer}
           initialText={draft.text}
           onTextChange={(text) => text !== draft.text && updateDraft(chat.id, { text })}
-          placeholder={`Message ${name}`}
+          placeholder={narrow ? "Message" : `Message ${name}`}
           onSend={(t) => void submit(t)}
           canSendEmpty={files.length > 0}
           people={mentionable}
