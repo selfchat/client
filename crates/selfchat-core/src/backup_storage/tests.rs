@@ -254,7 +254,9 @@ fn devices_take_turns_on_a_mailbox() {
 async fn failures_wait_longer_each_time_and_back_up_now_does_not_wait() {
     let a = alice();
     let id = a.core.add_backup_storage(somewhere("chats"), keys(), BackupSchedule::Hours { hours: 1 }, 7).unwrap();
-    let other = a.core.add_backup_storage(somewhere("second"), keys(), DAILY, 7).unwrap();
+    // Every 24 hours rather than at 03:00, so the time of day the test runs at
+    // can't make it due.
+    let other = a.core.add_backup_storage(somewhere("second"), keys(), BackupSchedule::Hours { hours: 24 }, 7).unwrap();
     let now = now_ms();
     let first = due_ids(&a, now);
     assert!(first.len() == 2 && first.contains(&id) && first.contains(&other), "new storage is due right away: {first:?}");

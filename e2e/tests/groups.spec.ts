@@ -33,10 +33,10 @@ test("a group of three, with permissions", async ({}, info) => {
   // Both have read Alice's message: right-click it, Message info.
   await message(alice, "Welcome to the trip").click({ button: "right" });
   await alice.page.getByRole("menuitem", { name: "Message info" }).click();
-  const info = alice.page.getByRole("dialog");
-  await expect(info.getByText("Read by")).toBeVisible();
-  await expect(info.getByRole("listitem").filter({ hasText: "Bob" })).toBeVisible();
-  await expect(info.getByRole("listitem").filter({ hasText: "Carol" })).toBeVisible();
+  const panel = alice.page.getByRole("dialog");
+  await expect(panel.getByText("Read by")).toBeVisible();
+  await expect(panel.getByRole("listitem").filter({ hasText: "Bob" })).toBeVisible();
+  await expect(panel.getByRole("listitem").filter({ hasText: "Carol" })).toBeVisible();
   await alice.page.keyboard.press("Escape");
   // Not on other people's messages.
   await message(alice, "Count me in").click({ button: "right" });
