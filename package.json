@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tauri dev",
     "dev:browser": "pnpm --filter @selfchat/app dev",
+    "dev:android": "bash scripts/android-dev.sh",
     "demo": "node scripts/demo.mjs",
     "build": "tauri build",
     "tauri": "tauri",
