@@ -2,6 +2,7 @@
 //! everything sensitive runs here, in Rust.
 
 mod audio;
+mod capture;
 mod commands;
 mod files;
 mod hello;
@@ -422,11 +423,19 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler({
             // Video frames go as raw bytes, which the typed commands can't
-            // describe, so those two are dispatched here (see video.rs).
+            // describe, so those are dispatched here (see video.rs and
+            // capture.rs).
             let typed = builder.invoke_handler();
-            let raw: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![video::send_video, video::watch_video];
+            let raw: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+                video::send_video,
+                video::watch_video,
+                capture::capture_sources,
+                capture::start_capture,
+                capture::stop_capture
+            ];
             move |invoke: tauri::ipc::Invoke| {
-                if video::COMMANDS.contains(&invoke.message.command()) {
+                let command = invoke.message.command();
+                if video::COMMANDS.contains(&command) || capture::COMMANDS.contains(&command) {
                     raw(invoke)
                 } else {
                     typed(invoke)

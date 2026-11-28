@@ -6682,6 +6682,7 @@ dependencies = [
 name = "selfchat-app"
 version = "0.13.1"
 dependencies = [
+ "base64 0.22.1",
  "block2",
  "cpal",
  "jni 0.21.1",

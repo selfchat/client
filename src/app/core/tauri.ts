@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands, type CommandError, type CoreEvent, type Result } from "./bindings";
 import type { CoreApi } from "./api";
 import { CoreError } from "./errors";
+import { nativeCapture, nativeSources } from "./native-capture";
 
 async function un<T>(p: Promise<Result<T, CommandError>>): Promise<T> {
   const r = await p;
@@ -389,11 +390,10 @@ export const tauriApi: CoreApi = {
     };
   },
   voiceSettings: () => un(commands.voiceSettings()),
-  // Not yet listed natively: the system's own picker asks what to share.
-  captureSources: async () => null,
-  captureSource: async () => {
-    throw new Error("Sharing a chosen screen isn't available here yet.");
-  },
+  // Listed and captured natively where the app can (Windows); elsewhere
+  // null, and the system's own picker asks what to share.
+  captureSources: () => nativeSources(),
+  captureSource: (id, maxHeight, maxFps) => nativeCapture(id, maxHeight, maxFps),
   videoSettings: () => un(commands.videoSettings()),
   setVideoSettings: async (settings) => {
     await un(commands.setVideoSettings(settings));

@@ -32,6 +32,7 @@ selfchat-mailbox = { git = "https://github.com/selfchat/server", tag = "v0.29.0"
 # GIF search from selfchat/gif-relay, for searching directly.
 selfchat-gifs = { git = "https://github.com/selfchat/gif-relay", tag = "v0.1.0" }
 serde.workspace = true
+base64 = "0.22"
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
 specta.workspace = true
@@ -76,8 +77,34 @@ jni = "0.21"
 [target.'cfg(windows)'.dependencies]
 # Telling whether the computer is locked or going to sleep, for Away.
 windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
-# Windows Hello for the app lock.
-windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+# Windows Hello for the app lock, and sharing a chosen screen or window
+# (Windows Graphics Capture, with Windows' own JPEG encoder: capture.rs).
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Security_Credentials_UI",
+  "Graphics",
+  "Graphics_Capture",
+  "Graphics_DirectX",
+  "Graphics_DirectX_Direct3D11",
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Imaging",
+  "Win32_Storage_FileSystem",
+  "Win32_Storage_Xps",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Memory",
+  "Win32_System_Threading",
+  "Win32_System_WinRT",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+  "Win32_UI_WindowsAndMessaging",
+] }
 windows-future = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
