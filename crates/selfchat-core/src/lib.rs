@@ -44,6 +44,7 @@ mod tidy;
 mod mail;
 mod mailboxes;
 mod mailbox_sync;
+mod siblings;
 pub use mailboxes::{HeldFor, MailboxOfferInfo};
 mod own;
 pub use people::SEND_TIMEOUT_MS;
@@ -1159,7 +1160,7 @@ impl Core {
         let net = self.network_status();
         self.with(|s| {
             let mailboxes = s.store.nodes()?;
-            let builtin = s.store.settings()?.builtin_mailbox;
+            let builtin = crate::types::BUILTIN_MAILBOX_HERE && s.store.settings()?.builtin_mailbox;
             Ok(crate::connection_check::check_items(&net, &mailboxes, builtin, now_ms()))
         })
     }

@@ -50,6 +50,8 @@ impl Core {
             s.store.mark_node_removed(id, at)?;
             self.tell_own(s, &OwnNote::MailboxRemoved { id: id.to_owned(), at })
         })?;
+        // The servers left stop copying the one that's gone.
+        self.sync_siblings();
         self.republish_soon();
         self.resync_offers_soon();
         self.emit(CoreEvent::Network);
@@ -70,6 +72,8 @@ impl Core {
             let relay = known.and_then(|n| n.relay);
             self.tell_own(s, &OwnNote::MailboxAdded { id: id.to_owned(), relay, at: now_ms(), by: me, builtin: true })
         })?;
+        // A built-in mailbox doesn't copy your servers, nor they it.
+        self.sync_siblings();
         self.emit(CoreEvent::Network);
         Ok(())
     }

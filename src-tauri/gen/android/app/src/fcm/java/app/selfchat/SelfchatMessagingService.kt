@@ -17,6 +17,7 @@ class SelfchatMessagingService : FirebaseMessagingService() {
 
   override fun onMessageReceived(message: RemoteMessage) {
     val kind = message.data["kind"]
-    if (kind == "mail" || kind == "call") WakeWorker.enqueue(applicationContext)
+    if (kind == "call") WakeWorker.enqueueCall(applicationContext)
+    else if (kind == "mail") WakeWorker.enqueue(applicationContext)
   }
 }

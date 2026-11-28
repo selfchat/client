@@ -173,6 +173,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             gif_status,
             set_own_gif_relay,
             share_mailbox_gifs,
+            mailbox_copies,
+            set_mailbox_copies,
             gif_search,
             gif_data,
             file_cleanup,
@@ -286,6 +288,9 @@ pub async fn ensure_network(app: &AppHandle) {
     // A phone woken without its screens is collecting mail: wait for it.
     #[cfg(target_os = "android")]
     let _headless = wake::HEADLESS.lock().await;
+    // The background connection only listened to your mailbox server: the
+    // screens run the whole network now.
+    wake::stop_listening();
     wake::apply_pending(&core);
     wake::sync_connection();
     {
@@ -302,6 +307,7 @@ pub async fn ensure_network(app: &AppHandle) {
         match started {
             Ok(n) => {
                 n.set_audio_device(app.state::<Arc<audio::SystemAudio>>().inner().clone());
+                wake::set_call_net(&n);
                 *net = Some(n);
             }
             Err(e) => {

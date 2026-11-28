@@ -341,6 +341,8 @@ const persist = () => {
   }
 };
 
+/** Mailbox servers you turned copying off for, in the preview. */
+const copiesOff = new Set<string>();
 const delay = <T>(v: T, ms = 60) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
 const rid = () => crypto.randomUUID();
 const me = () => db.profile?.identityId ?? "";
@@ -625,7 +627,7 @@ function demo(scenario: string | null = null): Db {
   const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
   const dave = db.contacts[2]!.identityId;
   // Bob and Dave picked name colours; Carol didn't.
-  for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "#c9a2ff"]] as const) {
+  for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "gradient:#c9a2ff,#f57cd8,90"]] as const) {
     const c = db.contacts.find((x) => x.name === name);
     if (c) c.nameColor = nameColor;
   }
@@ -705,14 +707,16 @@ const DESKTOP_ID = "QWxpY2VzLWRlc2t0b3AtYnVpbHQtaW4tZGVtby1pZC0x";
 function demoMailboxes(scenario: string | null, now: number): Mailbox[] {
   const day = 864e5;
   const builtin: Mailbox = { id: BUILTIN_ID, name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now - 30 * day, lastSeen: now - 10_000, online: true };
-  const home: Mailbox = { id: HOME_ID, name: "Home server", builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: now - 9 * day, lastSeen: now - 20_000, online: true };
+  // What a current mailbox server says it can do.
+  const server = ["mailbox", "blobs", "backups", "sync", "name", "setup", "wake"];
+  const home: Mailbox = { id: HOME_ID, name: "Home server", builtin: false, builtinOn: null, features: server, addedAt: now - 9 * day, lastSeen: now - 20_000, online: true };
   if (scenario === "none") return [];
   if (scenario !== "servers") return [builtin, home];
   return [
     builtin,
     home,
-    { id: ATTIC_ID, name: "Attic server", builtin: false, builtinOn: null, features: ["name", "setup", "gifs"], addedAt: now - 20 * day, lastSeen: now - 5_000, online: true },
-    { id: OFFICE_ID, name: "Office NAS", builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: now - 40 * day, lastSeen: now - 2 * day, online: false },
+    { id: ATTIC_ID, name: "Attic server", builtin: false, builtinOn: null, features: [...server, "gifs", "relay=https://attic.example.net/"], addedAt: now - 20 * day, lastSeen: now - 5_000, online: true },
+    { id: OFFICE_ID, name: "Office NAS", builtin: false, builtinOn: null, features: ["mailbox", "name", "setup"], addedAt: now - 40 * day, lastSeen: now - 2 * day, online: false },
     { id: DESKTOP_ID, name: null, builtin: false, builtinOn: "Alice's desktop", features: [], addedAt: now - 12 * day, lastSeen: now - 3 * 3600 * 1000, online: false },
   ];
 }
@@ -1312,6 +1316,11 @@ export const mockApi: CoreApi = {
     db.settings = { ...db.settings, gifRelay: "own", gifRelayAddress: address.trim() };
   },
   shareMailboxGifs: async () => {},
+  mailboxCopies: async (id) => delay(!copiesOff.has(id)),
+  setMailboxCopies: async (id, on) => {
+    if (on) copiesOff.delete(id);
+    else copiesOff.add(id);
+  },
   async gifSearch(query, page) {
     await new Promise((r) => setTimeout(r, 250));
     const words = ["Wave", "Thumbs up", "Dance", "Laugh", "Wow", "Cheers", "Nope", "Party", "Clap", "High five", "Sleepy", "Hug"];

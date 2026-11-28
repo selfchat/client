@@ -43,6 +43,8 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
   const [details, setDetails] = useState(false);
   const held = useQuery({ queryKey: ["held-for"], queryFn: () => api.heldFor(), refetchInterval: 30_000, enabled: !!settings?.hold.on });
   const qc = useQueryClient();
+  // Servers whose config file sets these limits put them back when they restart.
+  const fromConfig = (useMailboxes().data ?? []).filter((n) => n.features.includes("limits-from-config"));
   if (!settings) return null;
   const hold = settings.hold;
   const set = (h: Partial<HoldSettings>) => setHold.mutate({ settings, hold: h });
@@ -85,6 +87,12 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
           {hold.on && details && (
             <motion.div key="details" {...collapse} className="overflow-hidden">
               <div className="flex flex-col gap-3 border-t border-line py-3 text-[13px]">
+                {fromConfig.length > 0 && (
+                  <p className="text-[12.5px] leading-relaxed text-faint">
+                    {fromConfig.map(mailboxName).join(", ")} {fromConfig.length === 1 ? "has" : "have"} space and time limits set in the server's config file.
+                    Those win there when the server restarts.
+                  </p>
+                )}
                 <div className="flex items-center justify-between gap-3">
                   Who may leave messages here
                   <Select

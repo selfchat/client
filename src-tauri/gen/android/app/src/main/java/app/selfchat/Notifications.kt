@@ -17,6 +17,9 @@ import java.util.concurrent.atomic.AtomicInteger
 object Notifications {
   const val MESSAGES_CHANNEL = "messages"
   const val CONNECTION_CHANNEL = "connection"
+  /** One channel per ringtone (a channel's sound can't change), and a quiet one. */
+  private val RINGTONES = listOf("chime", "bells", "pulse")
+  private const val RING_ID = 3
 
   /** The chat to open: put on the intent that tapping a notification sends to MainActivity. */
   const val EXTRA_CHAT_ID = "chatId"
@@ -29,6 +32,78 @@ object Notifications {
     manager.createNotificationChannel(
       NotificationChannel(CONNECTION_CHANNEL, "Background connection", NotificationManager.IMPORTANCE_MIN)
     )
+    // selfchat's own ringtones (made from the app's notes by scripts/android-ringtones.mts).
+    val ringing = android.media.AudioAttributes.Builder()
+      .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+      .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+      .build()
+    for (tone in RINGTONES) {
+      val calls = NotificationChannel(callChannel(tone), "Calls", NotificationManager.IMPORTANCE_HIGH)
+      val id = context.resources.getIdentifier("ring_$tone", "raw", context.packageName)
+      calls.setSound(android.net.Uri.parse("android.resource://${context.packageName}/$id"), ringing)
+      calls.enableVibration(true)
+      manager.createNotificationChannel(calls)
+    }
+    val quiet = NotificationChannel(callChannel("quiet"), "Calls on Do not disturb", NotificationManager.IMPORTANCE_HIGH)
+    quiet.setSound(null, null)
+    manager.createNotificationChannel(quiet)
+  }
+
+  private fun callChannel(tone: String) = "calls-$tone"
+
+  /**
+   * A call ringing while the app isn't showing (`{"callId","chatId","name","group"}`):
+   * rings, shows over the lock screen, and opens the app (where the call is
+   * answered) when tapped. Decline ends it from here.
+   */
+  fun ring(context: Context, json: String) {
+    if (!allowed(context)) return
+    createChannels(context)
+    val call = try { org.json.JSONObject(json) } catch (e: Exception) { return }
+    val open = PendingIntent.getActivity(
+      context,
+      RING_ID,
+      Intent(context, MainActivity::class.java)
+        .putExtra(EXTRA_CHAT_ID, call.optString("chatId"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val decline = PendingIntent.getBroadcast(
+      context,
+      RING_ID,
+      Intent(context, CallActionReceiver::class.java).setAction(CallActionReceiver.DECLINE),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val name = call.optString("name")
+    val tone = call.optString("ringtone").takeIf { it in RINGTONES || it == "quiet" } ?: "chime"
+    val notification = NotificationCompat.Builder(context, callChannel(tone))
+      .setSmallIcon(R.drawable.ic_stat_selfchat)
+      .setContentTitle(name)
+      .setContentText(if (call.optBoolean("group")) "Group call" else "Calling you")
+      .setCategory(NotificationCompat.CATEGORY_CALL)
+      // Its own group, so Android doesn't bundle it with "selfchat is connected".
+      .setGroup("call")
+      .setPriority(NotificationCompat.PRIORITY_MAX)
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .setContentIntent(open)
+      .setFullScreenIntent(open, true)
+      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", decline)
+      .addAction(android.R.drawable.sym_action_call, "Open", open)
+      // In case the ringing never hears that it stopped.
+      .setTimeoutAfter(2 * 60 * 1000L)
+      .build()
+    notification.flags = notification.flags or android.app.Notification.FLAG_INSISTENT
+    try {
+      NotificationManagerCompat.from(context).notify(RING_ID, notification)
+    } catch (e: SecurityException) {
+      return
+    }
+  }
+
+  /** No call rings here any more. */
+  fun stopRing(context: Context) {
+    NotificationManagerCompat.from(context).cancel(RING_ID)
   }
 
   private fun allowed(context: Context): Boolean =
@@ -53,7 +128,7 @@ object Notifications {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       )
       val message = NotificationCompat.Builder(context, MESSAGES_CHANNEL)
-        .setSmallIcon(android.R.drawable.stat_notify_chat)
+        .setSmallIcon(R.drawable.ic_stat_selfchat)
         .setContentTitle(item.getString("title"))
         .setContentText(item.getString("body"))
         .setStyle(NotificationCompat.BigTextStyle().bigText(item.getString("body")))
@@ -63,7 +138,7 @@ object Notifications {
         .setContentIntent(open)
         .build()
       val summary = NotificationCompat.Builder(context, MESSAGES_CHANNEL)
-        .setSmallIcon(android.R.drawable.stat_notify_chat)
+        .setSmallIcon(R.drawable.ic_stat_selfchat)
         .setContentTitle(item.getString("title"))
         .setGroup(chatId)
         .setGroupSummary(true)

@@ -24,9 +24,10 @@ class UnifiedPushReceiver : MessagingReceiver() {
     }
   }
 
-  // The message is empty: it only means "mail is waiting".
+  // `{"kind":"mail"}` or `{"kind":"call"}`: nothing else, never a message.
   override fun onMessage(context: Context, message: PushMessage, instance: String) {
-    WakeWorker.enqueue(context.applicationContext)
+    val kind = try { org.json.JSONObject(String(message.content)).optString("kind") } catch (e: Exception) { "" }
+    if (kind == "call") WakeWorker.enqueueCall(context.applicationContext) else WakeWorker.enqueue(context.applicationContext)
   }
 
   override fun onRegistrationFailed(context: Context, reason: FailedReason, instance: String) {}

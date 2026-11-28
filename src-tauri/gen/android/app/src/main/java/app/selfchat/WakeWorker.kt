@@ -19,6 +19,16 @@ import androidx.work.WorkerParameters
  */
 class WakeWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
   override fun doWork(): Result {
+    if (inputData.getString(KIND) == "call") {
+      // Someone is calling: ring here until the call stops (the ringing
+      // notification comes from Rust through ConnectionService).
+      ConnectionService.remember(applicationContext)
+      try {
+        ringOnce(applicationContext.dataDir.absolutePath)
+      } catch (e: Throwable) {
+      }
+      return Result.success()
+    }
     val json = try {
       syncOnce(applicationContext.dataDir.absolutePath)
     } catch (e: Throwable) {
@@ -32,7 +42,7 @@ class WakeWorker(context: Context, params: WorkerParameters) : Worker(context, p
   override fun getForegroundInfo(): ForegroundInfo {
     Notifications.createChannels(applicationContext)
     val notification = NotificationCompat.Builder(applicationContext, Notifications.CONNECTION_CHANNEL)
-      .setSmallIcon(android.R.drawable.stat_notify_sync)
+      .setSmallIcon(R.drawable.ic_stat_selfchat)
       .setContentTitle("Checking for messages")
       .setOngoing(true)
       .build()
@@ -45,6 +55,7 @@ class WakeWorker(context: Context, params: WorkerParameters) : Worker(context, p
 
   companion object {
     private const val WAKE_NOTIFICATION_ID = 2
+    private const val KIND = "kind"
 
     init {
       System.loadLibrary("selfchat_app_lib")
@@ -69,6 +80,12 @@ class WakeWorker(context: Context, params: WorkerParameters) : Worker(context, p
 
     @JvmStatic external fun stopConnection()
 
+    /** A call wake-up: rings here until the call stops. */
+    @JvmStatic external fun ringOnce(dataDir: String)
+
+    /** Declines the call ringing here. */
+    @JvmStatic external fun declineCall()
+
     /** The app's screens are showing (true) or not. */
     @JvmStatic external fun uiVisible(visible: Boolean)
 
@@ -78,6 +95,15 @@ class WakeWorker(context: Context, params: WorkerParameters) : Worker(context, p
         .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
         .build()
       WorkManager.getInstance(context).enqueueUniqueWork("selfchat-wake", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    /** Someone is calling: ring now, beside any collecting that's going on. */
+    fun enqueueCall(context: Context) {
+      val request = OneTimeWorkRequestBuilder<WakeWorker>()
+        .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        .setInputData(androidx.work.Data.Builder().putString(KIND, "call").build())
+        .build()
+      WorkManager.getInstance(context).enqueueUniqueWork("selfchat-call", ExistingWorkPolicy.KEEP, request)
     }
   }
 }
