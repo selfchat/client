@@ -41,6 +41,7 @@ import { findChannel } from "../core/communities";
 import { useCallKeys, useShortcutLabel, useVoiceSettings } from "../core/voice";
 import { CallVolume, LevelMeter, SignalBars } from "./audio-controls";
 import { SelfView } from "./camera";
+import { useInFront } from "../lib/in-front";
 import { setCamera, stopScreenShare, useCallVideo, useMyVideo, useScreenShare, useShowingTracks, videoHub } from "../core/video";
 import { CAN_SHARE_SCREEN, ScreenPicker, ShareControl } from "./share-screen";
 import type { VideoTrackName } from "../lib/video-frame";
@@ -218,7 +219,7 @@ function CallPanel({ call }: { call: CallInfo }) {
   }, [!!stage]); // eslint-disable-line react-hooks/exhaustive-deps
   const stageTitle = stage ? (stage.track === "screen" ? `${stage.name}'s screen` : stage.name) : "";
   // Your own shared screen shows small, so you can see what others see.
-  const myScreen = sharing ? <SelfView stream={sharing} className="scale-x-100 object-contain" /> : null;
+  const myScreen = sharing ? <MyScreenPreview stream={sharing} /> : null;
   const showStrip = !!stage && (call.group || screens.length > 1 || (stage.track === "screen" && showing.length > 0) || !!sharing);
   // Someone's video starting opens the big view, so it can be seen.
   const anyVideo = screens.length + showing.length;
@@ -485,7 +486,7 @@ function CallPanel({ call }: { call: CallInfo }) {
               <div className="flex flex-wrap items-start justify-center gap-3">
                 {myScreen && !stage && (
                   <div className="flex flex-col items-center gap-2">
-                    <div className="aspect-video w-72 overflow-hidden rounded-xl bg-black">{myScreen}</div>
+                    <ResizableScreen>{myScreen}</ResizableScreen>
                     <span className="text-[13px] font-medium">Your screen</span>
                   </div>
                 )}
@@ -758,6 +759,61 @@ interface Tile {
  * talk. Clicking one with video shows it big; right-clicking sets their
  * volume in a group call.
  */
+/**
+ * Your own shared screen, as others see it. It stops drawing while selfchat
+ * isn't the window in front (you're in the app you're sharing, say), which
+ * saves the work of showing it; others still see your screen.
+ */
+function MyScreenPreview({ stream }: { stream: MediaStream }) {
+  const front = useInFront();
+  return (
+    <div className="relative h-full w-full">
+      <SelfView stream={front ? stream : null} className="scale-x-100 object-contain" />
+      {!front && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/80 p-3 text-center text-[12.5px] leading-snug text-white/80">
+          Preview paused while you're in another app. Others still see your screen.
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SCREEN_WIDTH_KEY = "selfchat-my-screen-width";
+
+/** Your shared screen's preview, made bigger or smaller by dragging its corner; the size is kept on this device. */
+function ResizableScreen({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width] = useState(() => {
+    try {
+      return Number(localStorage.getItem(SCREEN_WIDTH_KEY)) || 288;
+    } catch {
+      return 288;
+    }
+  });
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const seen = new ResizeObserver(() => {
+      try {
+        localStorage.setItem(SCREEN_WIDTH_KEY, String(Math.round(el.offsetWidth)));
+      } catch {
+        // Not kept; it still applies now.
+      }
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  return (
+    <div
+      ref={box}
+      style={{ width }}
+      className="aspect-video min-w-48 max-w-[min(90vw,1400px)] resize-x overflow-hidden rounded-xl bg-black"
+    >
+      {children}
+    </div>
+  );
+}
+
 function VideoTile({
   name,
   label,
