@@ -227,7 +227,7 @@ const groups: { label: string; pages: Page[] }[] = [
             } satisfies Page,
           ]),
       { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free clean up delete old automatic", body: () => <StorageSection /> },
-      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom my messages colour color tint", body: () => <AppearanceSection /> },
+      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom my messages colour color tint layout tabs side column sidebar communities", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
     ],
   },
@@ -3413,6 +3413,26 @@ function AppearanceSection() {
         })}
       </div>
       <div className={card}>
+        {!isMobileDevice && (
+          <Row
+            title="Layout"
+            detail={
+              s.layout === "side"
+                ? "Direct messages and your communities in one column down the side of every screen."
+                : "Direct messages and Communities as tabs at the top."
+            }
+          >
+            <Select
+              label="Layout"
+              value={s.layout}
+              onChange={(v) => set({ layout: v })}
+              options={[
+                { value: "tabs", label: "Tabs at the top" },
+                { value: "side", label: "Down the side" },
+              ]}
+            />
+          </Row>
+        )}
         <TextSizeRow />
       </div>
       <ColorCard

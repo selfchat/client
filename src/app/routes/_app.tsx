@@ -1,4 +1,6 @@
 import { Outlet, createFileRoute, redirect, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { CommunityRail } from "../components/community-rail";
+import { useSideLayout } from "../components/layout";
 import { useNarrow } from "../lib/narrow";
 import { useEffect } from "react";
 import { KeyRound } from "@selfchat/ui/icons";
@@ -26,6 +28,7 @@ export const Route = createFileRoute("/_app")({
 });
 
 function AppLayout() {
+  const side = useSideLayout();
   useCoreEvents();
   useAutoUpdates();
   useIdleTracking();
@@ -39,6 +42,8 @@ function AppLayout() {
       <CallBar />
       <RecoveryReminder />
       <main className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
+        {/* Down the side: Direct messages and every community, on every screen. */}
+        {side && <CommunityRail home />}
         <Outlet />
       </main>
       <Dialogs />

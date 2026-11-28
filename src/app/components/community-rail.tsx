@@ -2,10 +2,13 @@
  * Your communities, as a narrow column of pictures in the order you
  * choose (drag). A dot says something's unread, a number says how many
  * mention you; + joins or creates one; right-click for the community's menu.
+ * With the layout down the side, it's on every screen with Direct messages
+ * at the top (`home`).
  */
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { motion, Reorder } from "motion/react";
-import { Bell, BellOff, CheckCheck, LogIn, LogOut, Plus, Settings } from "@selfchat/ui/icons";
+import { Bell, BellOff, CheckCheck, LogIn, LogOut, MessageCircle, Plus, Settings } from "@selfchat/ui/icons";
+import { useChats } from "../core/queries";
 import { Avatar, Pane, cn, spring } from "@selfchat/ui";
 import { firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
 import { errorMessage } from "../core/errors";
@@ -41,7 +44,7 @@ export function useCommunityItems() {
   ];
 }
 
-export function CommunityRail() {
+export function CommunityRail({ home = false }: { home?: boolean }) {
   const communities = useCommunities((s) => s.communities);
   const setOrder = useCommunities((s) => s.setOrder);
   const open = useUi((s) => s.open);
@@ -50,8 +53,14 @@ export function CommunityRail() {
   const active = useParams({ strict: false }).communityId;
 
   return (
-    <Pane className="w-[64px] shrink-0 items-center">
+    <Pane className={cn("w-[64px] shrink-0 items-center", home && "max-md:hidden")}>
       {menu.menu}
+      {home && (
+        <>
+          <HomeItem />
+          <div aria-hidden className="h-px w-8 shrink-0 bg-line" />
+        </>
+      )}
       <Reorder.Group
         as="ul"
         axis="y"
@@ -134,5 +143,39 @@ function RailItem({ community: c, active, onContextMenu }: { community: Communit
         )}
       </button>
     </Reorder.Item>
+  );
+}
+
+/** Direct messages: your chats and groups, at the top of the column. */
+function HomeItem() {
+  const navigate = useNavigate();
+  const here = useRouterState({ select: (s) => s.location.pathname.startsWith("/direct") });
+  const chats = useChats().data ?? [];
+  const unread = chats.reduce((n, c) => n + c.unread, 0);
+  const waiting = chats.filter((c) => c.request || c.invitedBy).length;
+  const count = unread + waiting;
+  return (
+    <div className="relative flex w-full justify-center pt-2.5 pb-2">
+      {here && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-4.5 bottom-4 -left-px w-[3px] rounded-r-full bg-volt" />}
+      <button
+        type="button"
+        onClick={() => void navigate({ to: "/direct" })}
+        aria-current={here ? "page" : undefined}
+        aria-label={`Direct messages${count ? `, ${count} unread` : ""}`}
+        data-tooltip="Direct messages"
+        data-tooltip-side="right"
+        className={cn(
+          "relative flex size-11 items-center justify-center rounded-[14px] transition-colors",
+          here ? "bg-volt text-on-volt" : "bg-surface-2 text-muted hover:bg-hover hover:text-fg",
+        )}
+      >
+        <MessageCircle className="size-5" />
+        {count > 0 && (
+          <span className="absolute -right-1 -bottom-1 min-w-[18px] rounded-full bg-volt px-1 text-center text-[11px] leading-[18px] font-semibold text-on-volt ring-2 ring-pane">
+            {count > 99 ? "99+" : count}
+          </span>
+        )}
+      </button>
+    </div>
   );
 }

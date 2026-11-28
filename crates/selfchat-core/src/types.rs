@@ -985,11 +985,27 @@ pub enum Theme {
     System,
 }
 
+/// Where Direct messages and your communities are, on a computer.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum AppLayout {
+    /// Tabs at the top, in the title bar; the communities' column only in
+    /// Communities.
+    #[default]
+    Tabs,
+    /// One column down the side of every screen: Direct messages, then
+    /// your communities.
+    Side,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: Theme,
+    /// Tabs at the top, or a column down the side.
+    pub layout: AppLayout,
     /// The built-in mailbox is on. Saved as `personalNode` before 0.3.
     #[serde(alias = "personalNode")]
     pub builtin_mailbox: bool,
@@ -1436,6 +1452,7 @@ impl Default for Settings {
         Self {
             // Light or dark with the computer, until you pick one.
             theme: Theme::System,
+            layout: AppLayout::Tabs,
             // On by default on computers: mail for your phone and for
             // friends waits there while it's on, with nothing to set up.
             // Phones have none (it would only work while the app is open).

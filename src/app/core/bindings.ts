@@ -2172,6 +2172,20 @@ async clearPushToken() : Promise<Result<null, CommandError>> {
 /** user-defined types **/
 
 /**
+ * Where Direct messages and your communities are, on a computer.
+ */
+export type AppLayout = 
+/**
+ * Tabs at the top, in the title bar; the communities' column only in
+ * Communities.
+ */
+"tabs" | 
+/**
+ * One column down the side of every screen: Direct messages, then
+ * your communities.
+ */
+"side"
+/**
  * How the app lock is set on this device.
  */
 export type AppLock = { 
@@ -3990,6 +4004,10 @@ export type SaveFor =
  */
 export type SendOptions = { replyTo: string | null; mentions: string[]; files: OutgoingFile[] }
 export type Settings = { theme: Theme; 
+/**
+ * Tabs at the top, or a column down the side.
+ */
+layout: AppLayout; 
 /**
  * The built-in mailbox is on. Saved as `personalNode` before 0.3.
  */

@@ -263,6 +263,7 @@ interface Db {
 
 const defaultSettings: Settings = {
   theme: "system",
+  layout: "tabs",
   builtinMailbox: false,
   stayAwake: true,
   autoDownloadMb: 50,
