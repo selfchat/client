@@ -241,23 +241,97 @@ fn service_running() -> bool {
     SERVICE_NET.lock().unwrap_or_else(|p| p.into_inner()).is_some()
 }
 
-/// The background connection: starts the engine without a screen and keeps
-/// it running, telling `notify` about each message to show. False when
-/// there's no account (or nothing to start). When the app's screens have
-/// the engine already, it's theirs and nothing starts.
-pub fn start_connection(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) + Send + Sync + 'static) -> bool {
-    if UI_RUNNING.load(Ordering::SeqCst) || service_running() {
-        return true;
+/// Stops the background connection's quiet listening, when that's what it
+/// runs instead of the network.
+static SERVICE_LISTEN: Mutex<Option<tokio::sync::watch::Sender<bool>>> = Mutex::new(None);
+
+/// Failed attempts to listen in a row before the background connection
+/// runs the whole network instead, as it does without a mailbox server.
+const LISTEN_FAILURES_BEFORE_NETWORK: u32 = 3;
+
+fn listening() -> bool {
+    SERVICE_LISTEN.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+}
+
+/// Stops listening (the app's screens are taking over, or the background
+/// connection is stopping).
+pub fn stop_listening() {
+    if let Some(stop) = SERVICE_LISTEN.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = stop.send(true);
     }
-    #[cfg(target_os = "android")]
-    selfchat_core::secrets::set_android_dir(data_dir.join("secrets"));
-    let (dir, user) = data_location(data_dir);
-    let Ok(core) = open_core(dir, Box::new(KeyringSecrets::new("selfchat", user))) else { return false };
-    if !core.has_account() {
-        return false;
+}
+
+type Notify = Arc<dyn Fn(Vec<WakeNotification>) + Send + Sync>;
+
+/// The background connection with a mailbox server that can wake this
+/// phone: one quiet connection to it, collecting each time it says so.
+/// Mail from before (the phone was off) is collected first.
+fn start_listening(core: Arc<Core>, notify: Notify) {
+    let (stop_tx, mut stop) = tokio::sync::watch::channel(false);
+    *SERVICE_LISTEN.lock().unwrap_or_else(|p| p.into_inner()) = Some(stop_tx);
+    tauri::async_runtime::spawn(async move {
+        use selfchat_core::net::listen::{listen_until_woken, retry_after};
+        collect_now(&core, &notify).await;
+        let cfg = NetConfig::default();
+        let mut failures = 0;
+        loop {
+            let woken = tokio::select! {
+                w = listen_until_woken(&core, &cfg) => w,
+                _ = stop.changed() => return,
+            };
+            match woken {
+                Ok(_) => {
+                    failures = 0;
+                    collect_now(&core, &notify).await;
+                }
+                Err(e) if failures + 1 >= LISTEN_FAILURES_BEFORE_NETWORK => {
+                    tracing::info!(error = %e, "can't listen to your mailbox server; keeping the whole network up instead");
+                    run_network(core, notify, &mut stop).await;
+                    return;
+                }
+                Err(e) => {
+                    failures += 1;
+                    tracing::debug!(error = %e, "couldn't listen to your mailbox server; trying again");
+                    tokio::select! {
+                        _ = tokio::time::sleep(retry_after(failures)) => {}
+                        _ = stop.changed() => return,
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Collects what's waiting, the way a push wake-up does, and shows it.
+async fn collect_now(core: &Arc<Core>, notify: &Notify) {
+    let _headless = HEADLESS.lock().await;
+    if UI_RUNNING.load(Ordering::SeqCst) {
+        return;
     }
-    apply_pending(&core);
-    let sink_core = Arc::downgrade(&core);
+    match wake_and_collect(core.clone(), NetConfig::default(), COLLECT_FOR).await {
+        Ok(n) if !n.is_empty() => notify(n),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "couldn't collect mail after a wake-up"),
+    }
+}
+
+/// The whole network, for when listening isn't possible.
+async fn run_network(core: Arc<Core>, notify: Notify, stop: &mut tokio::sync::watch::Receiver<bool>) {
+    let _headless = HEADLESS.lock().await;
+    if UI_RUNNING.load(Ordering::SeqCst) || *stop.borrow() {
+        return;
+    }
+    set_notify_sink(&core, notify);
+    match selfchat_core::net::Net::start(core, NetConfig::default()).await {
+        Ok(net) => *SERVICE_NET.lock().unwrap_or_else(|p| p.into_inner()) = Some(net),
+        Err(e) => tracing::warn!(error = %e, "couldn't start the background connection"),
+    }
+    *SERVICE_LISTEN.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// Shows a notification for each new message the engine gets.
+fn set_notify_sink(core: &Arc<Core>, notify: Notify) {
+    let sink_core = Arc::downgrade(core);
     core.set_event_sink(move |event| {
         let Some(core) = sink_core.upgrade() else { return };
         if matches!(event, selfchat_core::CoreEvent::Incoming { .. }) {
@@ -268,6 +342,31 @@ pub fn start_connection(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) 
             }
         }
     });
+}
+
+/// The background connection: starts the engine without a screen and keeps
+/// it running, telling `notify` about each message to show. False when
+/// there's no account (or nothing to start). When the app's screens have
+/// the engine already, it's theirs and nothing starts.
+pub fn start_connection(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) + Send + Sync + 'static) -> bool {
+    if UI_RUNNING.load(Ordering::SeqCst) || service_running() || listening() {
+        return true;
+    }
+    #[cfg(target_os = "android")]
+    selfchat_core::secrets::set_android_dir(data_dir.join("secrets"));
+    let (dir, user) = data_location(data_dir);
+    let Ok(core) = open_core(dir, Box::new(KeyringSecrets::new("selfchat", user))) else { return false };
+    if !core.has_account() {
+        return false;
+    }
+    apply_pending(&core);
+    let notify: Notify = Arc::new(notify);
+    // A mailbox server that can wake this phone: just listen to it.
+    if core.listen_servers().is_ok_and(|s| !s.is_empty()) {
+        start_listening(core, notify);
+        return true;
+    }
+    set_notify_sink(&core, notify);
     tauri::async_runtime::block_on(async move {
         let _headless = HEADLESS.lock().await;
         if UI_RUNNING.load(Ordering::SeqCst) {
@@ -288,6 +387,7 @@ pub fn start_connection(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) 
 
 /// Stops the background connection (unless the app's screens took it over).
 pub fn stop_connection() {
+    stop_listening();
     if let Some(net) = take_service_net() {
         tauri::async_runtime::block_on(net.shutdown());
     }

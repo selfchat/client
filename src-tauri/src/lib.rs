@@ -288,6 +288,9 @@ pub async fn ensure_network(app: &AppHandle) {
     // A phone woken without its screens is collecting mail: wait for it.
     #[cfg(target_os = "android")]
     let _headless = wake::HEADLESS.lock().await;
+    // The background connection only listened to your mailbox server: the
+    // screens run the whole network now.
+    wake::stop_listening();
     wake::apply_pending(&core);
     wake::sync_connection();
     {

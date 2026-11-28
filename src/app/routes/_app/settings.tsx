@@ -2369,7 +2369,7 @@ function PhoneBackground() {
           title="Stay connected in the background"
           detail={
             s.backgroundConnection
-              ? "selfchat keeps its own connection open, so messages arrive straight away. Your phone shows that it's connected."
+              ? "selfchat keeps a connection open, so messages arrive straight away. With a mailbox server, it's one quiet connection to it, which uses less battery."
               : "Messages arrive when you open selfchat, or when a push service wakes it."
           }
         >

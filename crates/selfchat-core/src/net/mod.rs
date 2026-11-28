@@ -42,6 +42,7 @@ mod backups;
 mod restore;
 mod setup;
 mod gifs;
+pub mod listen;
 pub mod help;
 pub use help::{HelpSession, HelpStatus};
 pub use gifs::GifRoute;
