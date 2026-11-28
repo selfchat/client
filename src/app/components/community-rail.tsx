@@ -1,8 +1,9 @@
 /**
- * Direct messages, then your communities, as a narrow column of pictures
- * down the left of every screen, in the order you choose (drag). A dot says
- * something's unread, a number says how many mention you; + joins or
- * creates one; right-click for the community's menu.
+ * Your communities, as a narrow column of pictures in the order you
+ * choose (drag). A dot says something's unread, a number says how many
+ * mention you; + joins or creates one; right-click for the community's menu.
+ * With the layout down the side, it's on every screen with Direct messages
+ * at the top (`home`).
  */
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { motion, Reorder } from "motion/react";
@@ -43,7 +44,7 @@ export function useCommunityItems() {
   ];
 }
 
-export function CommunityRail() {
+export function CommunityRail({ home = false }: { home?: boolean }) {
   const communities = useCommunities((s) => s.communities);
   const setOrder = useCommunities((s) => s.setOrder);
   const open = useUi((s) => s.open);
@@ -52,10 +53,14 @@ export function CommunityRail() {
   const active = useParams({ strict: false }).communityId;
 
   return (
-    <Pane className="w-[64px] shrink-0 items-center max-md:hidden">
+    <Pane className={cn("w-[64px] shrink-0 items-center", home && "max-md:hidden")}>
       {menu.menu}
-      <HomeItem />
-      <div aria-hidden className="h-px w-8 shrink-0 bg-line" />
+      {home && (
+        <>
+          <HomeItem />
+          <div aria-hidden className="h-px w-8 shrink-0 bg-line" />
+        </>
+      )}
       <Reorder.Group
         as="ul"
         axis="y"
