@@ -1656,7 +1656,14 @@ function WhatItDoes({ node, holds }: { node: Mailbox; holds: MailboxHolds | null
     <div>
       <h4 className={cn(labelClass, "mb-2 px-1")}>What it does</h4>
       <div className={card}>
-        <Row title="Holds your messages" detail="Messages wait here while your devices are off.">
+        <Row
+          title="Holds your messages"
+          detail={
+            has("limits-from-config")
+              ? "Messages wait here while your devices are off. How much it holds and for how long are set in the server's config file."
+              : "Messages wait here while your devices are off."
+          }
+        >
           {on}
         </Row>
         <Row
