@@ -9,7 +9,7 @@ use std::time::Duration;
 use iroh::endpoint::{Connection, RecvStream};
 use selfchat_proto::dm;
 use selfchat_proto::identity::DeviceKey;
-use selfchat_proto_community::community::{
+use selfchat_proto::community::{
     self as proto, CommunityErrorCode, CommunityRequest, CommunityResponse, EventKind, InviteLink, LiveEvent, OwnerLink,
 };
 

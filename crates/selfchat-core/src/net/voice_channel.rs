@@ -12,7 +12,7 @@
 //! This is a child of [`super`] (the call module), so it shares the call's
 //! audio pieces and its slot.
 
-use selfchat_proto_community::community::{CommunityRequest, CommunityResponse, VoiceAudio, VoiceMember};
+use selfchat_proto::community::{CommunityRequest, CommunityResponse, VoiceAudio, VoiceMember};
 
 use super::*;
 
