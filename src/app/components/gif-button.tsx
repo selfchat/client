@@ -5,18 +5,18 @@
  * who's searching), directly with your own key, or a server first and then
  * directly. The button can be turned off in Settings.
  */
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, Star } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Spinner, cn, popDown, popUp } from "@selfchat/ui";
 import { useNavigate } from "@tanstack/react-router";
+import { GifSourceChoice } from "./gif-source";
 import { create } from "zustand";
-import { api, errorMessage, type GifInfo, type GifSearch, type GifStatus } from "../core/api";
+import { api, errorMessage, type GifInfo, type GifStatus } from "../core/api";
 import { usePickerPanel } from "./emoji-button";
 import { ScrollRow } from "./scroll-row";
-import { useAppState, useUpdateSettings } from "../core/queries";
 
 const PICKER_W = 380;
 /** Favourites show in the picker under ids with this in front, so sending one reads it from this device. */
@@ -117,28 +117,6 @@ export function isTooManyGifSearches(message: string): boolean {
 export const GIF_RELAY_DETAIL =
   "Searches GIFs when no mailbox server can. It sees what you search, never your name, friends or chats, and the GIF service never sees you.";
 
-/** The three ways to search GIFs, for Settings › Files and the picker's setup step. */
-export const GIF_SEARCH_CHOICES: { value: GifSearch; label: string; detail: string; direct: boolean }[] = [
-  {
-    value: "mailbox",
-    label: "Through a server",
-    detail: "Your mailbox server, a friend's that shares GIF search, or a GIF relay. The GIF service never sees your address.",
-    direct: false,
-  },
-  {
-    value: "mailboxFirst",
-    label: "Through a server first, then directly",
-    detail: "Private when a mailbox server or GIF relay can search for you, direct when none can.",
-    direct: true,
-  },
-  {
-    value: "direct",
-    label: "Directly from this device",
-    detail: "Fastest, and works without any mailbox server.",
-    direct: true,
-  },
-];
-
 export function GifButton({
   onPick,
   ready,
@@ -211,107 +189,30 @@ export function GifButton({
 const NEEDS_H = 460;
 
 /**
- * Turning GIFs on, for people who haven't: selfchat's GIF relay, your own,
- * a mailbox server, or your own key, as in Settings › Files. Picking one
- * saves it, or goes on to setting it up.
+ * Turning GIFs on, for people who haven't: the same choice as Settings ›
+ * Files. The picker opens by itself once the choice can search.
  */
-function GifSetup({ onClose, status }: { onClose: () => void; status: GifStatus | undefined }) {
-  const directAvailable = !!status?.directAvailable;
+function GifSetup({ onClose }: { onClose: () => void; status: GifStatus | undefined }) {
   const navigate = useNavigate();
-  const qc = useQueryClient();
-  const update = useUpdateSettings();
-  const settings = useAppState().data?.settings;
-  const [busy, setBusy] = useState(false);
-  const toSettings = () => {
-    onClose();
-    void navigate({ to: "/settings", hash: "media" });
-  };
-  const useSelfchatRelay = async () => {
-    setBusy(true);
-    try {
-      // Through a server, so the GIF relay is asked; directly stays a fallback if you'd chosen it.
-      if (settings) {
-        const gifsSearch = settings.gifsSearch === "direct" ? "mailboxFirst" : settings.gifsSearch;
-        await update.mutateAsync({ ...settings, gifRelay: "selfchat", gifsSearch });
-      }
-      await qc.invalidateQueries({ queryKey: ["gifStatus"] });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const choose = async (value: GifSearch) => {
-    setBusy(true);
-    try {
-      if (settings) await update.mutateAsync({ ...settings, gifsSearch: value });
-      await qc.invalidateQueries({ queryKey: ["gifStatus"] });
-      if (value === "mailbox") {
-        onClose();
-        void navigate({ to: "/settings", hash: "node" });
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <div className="flex flex-col gap-2 overflow-y-auto px-4 py-4" style={{ maxHeight: NEEDS_H }}>
-      <div className="mb-1">
+      <div>
         <p className="font-medium">Turn on GIFs</p>
-        <p className="mt-0.5 text-[13px] text-muted">Pick how selfchat finds GIFs. You can change it later in Settings › Files.</p>
+        <p className="mt-0.5 text-[13px] text-muted">
+          Your mailbox server searches GIFs when it can. Pick what searches otherwise; you can change it in Settings › Files.
+        </p>
       </div>
-      {status?.selfchatRelay && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void useSelfchatRelay()}
-          className="rounded-xl border border-line px-3.5 py-2.5 text-left hover:border-line-strong hover:bg-hover disabled:opacity-50"
-        >
-          <span className="block text-[13.5px] font-medium">selfchat's GIF relay</span>
-          <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{GIF_RELAY_DETAIL}</span>
-        </button>
-      )}
+      <GifSourceChoice />
       <button
         type="button"
-        onClick={toSettings}
-        className="rounded-xl border border-line px-3.5 py-2.5 text-left hover:border-line-strong hover:bg-hover"
+        onClick={() => {
+          onClose();
+          void navigate({ to: "/settings", hash: "node" });
+        }}
+        className="self-start text-[12.5px] font-medium text-volt-text hover:underline"
       >
-        <span className="block text-[13.5px] font-medium">Your own GIF relay</span>
-        <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">One you run yourself, by its address.</span>
-        <span className="mt-1 block text-[12.5px] font-medium text-volt-text">Add its address</span>
+        Set up a mailbox server instead
       </button>
-      {GIF_SEARCH_CHOICES.filter((c) => directAvailable || !c.direct).map((c) => (
-        <Fragment key={c.value}>
-          {/* The heads-up sits right above the choices it's about. */}
-          {c.value === "mailboxFirst" && (
-            <p className="mt-1 rounded-lg bg-surface-2 px-3 py-2 text-[12.5px] leading-relaxed text-muted">{GIF_HEADS_UP}</p>
-          )}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void choose(c.value)}
-            className="rounded-xl border border-line px-3.5 py-2.5 text-left hover:border-line-strong hover:bg-hover disabled:opacity-50"
-          >
-            <span className="block text-[13.5px] font-medium">{c.label}</span>
-            <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{c.detail}</span>
-            {c.value === "mailbox" && (
-              <span className="mt-1 block text-[12.5px] font-medium text-volt-text">Set up a mailbox server</span>
-            )}
-          </button>
-        </Fragment>
-      ))}
-      {!directAvailable && (
-        // No mailbox server needed: a free key on this device works too.
-        <button
-          type="button"
-          onClick={toSettings}
-          className="rounded-xl border border-line px-3.5 py-2.5 text-left hover:border-line-strong hover:bg-hover"
-        >
-          <span className="block text-[13.5px] font-medium">Your own GIF key</span>
-          <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted">
-            Add a free KLIPY or GIPHY key on this device. GIFs are searched through its built-in mailbox, or straight from here.
-          </span>
-          <span className="mt-1 block text-[12.5px] font-medium text-volt-text">Add a key</span>
-        </button>
-      )}
     </div>
   );
 }
