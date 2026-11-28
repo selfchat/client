@@ -655,7 +655,7 @@ function ColorCard({ title, detail, preview, children }: { title: string; detail
       <AnimatePresence initial={false}>
         {open && (
           <motion.div key="colors" {...collapse} className="overflow-hidden">
-            <div className="border-t border-line pt-3 pb-3.5">{children}</div>
+            <div className="border-t border-line px-1.5 pt-3 pb-3.5">{children}</div>
           </motion.div>
         )}
       </AnimatePresence>
