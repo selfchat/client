@@ -26,6 +26,8 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.selfchat_app"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- The launcher opens it, so it must be exported (it only shows the app). -->
+        <!-- nosemgrep: java.android.security.exported_activity.exported_activity -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"

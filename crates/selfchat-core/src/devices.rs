@@ -341,8 +341,10 @@ mod android {
         let ctx = ndk_context::android_context();
         // SAFETY: the pointers come from the Android runtime, which keeps
         // them alive for the life of the app.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- JNI needs it; see SAFETY above.
         let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
         let mut env = vm.attach_current_thread().ok()?;
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- the app's Context, alive as long as the app.
         let context = unsafe { JObject::from_raw(ctx.context().cast()) };
         let resolver = env
             .call_method(&context, "getContentResolver", "()Landroid/content/ContentResolver;", &[])

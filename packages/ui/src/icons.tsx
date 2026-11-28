@@ -39,6 +39,7 @@ function icon(name: string, body: string) {
       className={cn("sc-icon shrink-0", className)}
       {...rest}
       // Fixed drawings from this file, never anything from outside.
+      // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- `body` is one of the fixed icon drawings in this file, never anything someone sent.
       dangerouslySetInnerHTML={{ __html: body }}
     />
   ));

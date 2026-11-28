@@ -660,6 +660,7 @@ mod jni_entry {
             let Ok(mut env) = vm.attach_current_thread() else { return };
             let result: jni::errors::Result<()> = (|| {
                 // SAFETY: the global reference lives as long as the process.
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- JNI needs it; see SAFETY above.
                 let class = JClass::from(unsafe { jni::objects::JObject::from_raw(global.as_obj().as_raw()) });
                 if sig.starts_with("()") {
                     env.call_static_method(&class, method, sig, &[])?;
