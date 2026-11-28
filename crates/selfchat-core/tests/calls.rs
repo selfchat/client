@@ -528,6 +528,52 @@ async fn calling_someone_offline_leaves_a_missed_call() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_closed_phone_with_a_mailbox_server_rings_when_it_wakes() {
+    use selfchat_mailbox::iroh_api::{id_string, IrohConfig, NodeEndpoint};
+    use selfchat_mailbox::{Node, NodeConfig};
+    use selfchat_proto::pairing::PairingLink;
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (mut alice, mut bob, chat) = friends(&lookup, &board).await;
+
+    // Bob's mailbox server, paired, and known to Alice.
+    let node_dir = tempfile::tempdir().unwrap();
+    let node = Node::open(NodeConfig::new(node_dir.path())).await.unwrap();
+    let endpoint = NodeEndpoint::start(node.clone(), IrohConfig { relays: false, own_relay: None, dht: false, mdns: false, localhost_only: true })
+        .await
+        .unwrap();
+    lookup.set_endpoint_info(endpoint.addr());
+    let node_id = id_string(&endpoint.id());
+    let link = PairingLink { v: 1, code: node.new_pairing_code().await.unwrap(), node: Some(node_id.clone()), relay: None, url: None };
+    bob.net().pair_mailbox_server(&link.encode()).await.unwrap();
+    let bob_id = bob.core.state().unwrap().profile.unwrap().identity_id;
+    alice.core.set_contact_nodes(&bob_id, std::slice::from_ref(&node_id)).unwrap();
+
+    // Alice's calls ring long enough for a phone to wake.
+    alice.net.take().unwrap().shutdown().await;
+    let net = Net::start(alice.core.clone(), NetConfig { ring_for: Duration::from_secs(20), ..cfg(&lookup, &board) }).await.unwrap();
+    net.set_audio_device(Arc::new(alice.audio.clone()));
+    lookup.set_endpoint_info(net.addr());
+    alice.net = Some(net);
+
+    // Bob's phone is closed: the call doesn't give up, it keeps ringing.
+    bob.net.take().unwrap().shutdown().await;
+    alice.net().start_call(&chat).await.expect("rings while Bob's phone wakes");
+    assert_eq!(alice.state(), Some(CallState::Ringing));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(alice.state(), Some(CallState::Ringing), "still ringing while nothing answers");
+
+    // His phone wakes, and the call rings there.
+    bob.go_online(&lookup, &board).await;
+    eventually("Bob's phone rings", || bob.state() == Some(CallState::Ringing)).await;
+    bob.net().answer_call().await.unwrap();
+    eventually("they're talking", || alice.state() == Some(CallState::Active) && bob.state() == Some(CallState::Active)).await;
+    alice.net().hang_up();
+    endpoint.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_friends_ring() {
     let _one_at_a_time = ONE_AT_A_TIME.lock().await;
     logs();

@@ -17,7 +17,7 @@ selfchat-core = { path = "crates/selfchat-core" }
 # selfchat/server tag built on the same protocol for selfchat-mailbox (see
 # CONTRIBUTING.md). To work on both at once, temporarily use:
 # { path = "../proto/crates/selfchat-proto" }
-selfchat-proto = { git = "https://github.com/selfchat/proto", rev = "6b08abbab6d1f7269f5c003789e1fd7647ee2270" } # moves to tag v0.30.0
+selfchat-proto = { git = "https://github.com/selfchat/proto", rev = "41f7914588b9abba36297057e56f5b5a59a9ea97" } # moves to tag v0.30.0
 # Communities and voice channels: the community protocol, new in v0.28.0.
 # A second copy under its own name, because selfchat-mailbox (v0.28.0) is
 # built on v0.27.0. Once a selfchat/server release uses v0.28.0, move
