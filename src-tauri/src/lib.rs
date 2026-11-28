@@ -173,6 +173,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             gif_status,
             set_own_gif_relay,
             share_mailbox_gifs,
+            mailbox_copies,
+            set_mailbox_copies,
             gif_search,
             gif_data,
             file_cleanup,

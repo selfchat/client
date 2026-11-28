@@ -51,6 +51,7 @@ import {
   type GifRelayChoice,
   type Mailbox,
   type MailboxDetails,
+  type MailboxHolds,
   type NoiseStrength,
   type Settings,
   type Theme,
@@ -91,7 +92,8 @@ import { CustomStatusDialog, statusText } from "../../components/custom-status";
 import { MyCode } from "../../components/dialogs";
 import { InlineEdit } from "../../components/inline-edit";
 import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
-import { HoldForFriends } from "../../components/mailbox-friends";
+import { HoldForFriends, useMailboxOffers, offersKey } from "../../components/mailbox-friends";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { GIF_HEADS_UP, GIF_RELAY_DETAIL, GIF_SEARCH_CHOICES, gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
 import { RemoveDeviceDialog } from "../../components/remove-device";
@@ -1017,19 +1019,20 @@ function MailboxSection() {
   const nodes = list.data;
   const connections = useMailboxesConnections(nodes ?? []);
   const mailbox = useSetMailbox();
-  const gif = useGifStatus().data;
   const backups = useBackupStorages().data;
   const [adding, setAdding] = useState(false);
   if (!s || !nodes) return null;
+  // Computers can run a built-in mailbox; phones and tablets can't.
+  const canHaveBuiltIn = !isMobileDevice;
 
   const open = (sub?: string) => void navigate({ to: "/settings", hash: sub ? `node/${sub}` : "node", replace: true });
   const hasMailbox = s.builtinMailbox || nodes.length > 0;
   const online = nodes.filter((n) => n.online).length;
-  const servers = nodes.filter((n) => !isBuiltIn(n));
+  // This computer's built-in mailbox has its own row with its switch, on or off.
+  const here = nodes.find((n) => n.builtin);
+  const others = nodes.filter((n) => !n.builtin);
   const lastBackup = Math.max(0, ...(backups ?? []).map((b) => b.lastBackupAt ?? 0));
   const schedules = [...new Set((backups ?? []).map((b) => scheduleSummary(b.schedule)))];
-  // GIF search is set up on a mailbox server: open the one that has it, or the first.
-  const gifServer = servers.find((n) => n.online && n.features.includes("gifs")) ?? servers[0];
 
   return (
     <Section id="node" title="Mailbox" description="Holds your messages while your devices are off, so nothing gets missed.">
@@ -1042,7 +1045,7 @@ function MailboxSection() {
             </span>
           )}
           <AnimatePresence initial={false}>
-            {nodes.length > 0 && !adding && (
+            {(nodes.length > 0 || canHaveBuiltIn) && !adding && (
               <motion.div key="add" {...fade} className="ml-auto">
                 <Button size="sm" onClick={() => setAdding(true)}>
                   <Server /> Add a mailbox server
@@ -1062,11 +1065,24 @@ function MailboxSection() {
           )}
         </AnimatePresence>
 
-        {nodes.length > 0 ? (
+        {others.length > 0 || canHaveBuiltIn ? (
           <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-            {nodes.map((n, i) => (
-              <MailboxListRow key={n.id} n={n} connection={connections[i]?.data} checking={!!connections[i]?.isLoading} onOpen={() => open(n.id)} />
-            ))}
+            {others.map((n) => {
+              const i = nodes.indexOf(n);
+              return <MailboxListRow key={n.id} n={n} connection={connections[i]?.data} checking={!!connections[i]?.isLoading} onOpen={() => open(n.id)} />;
+            })}
+            {canHaveBuiltIn &&
+              (here ? (
+                <MailboxListRow
+                  n={here}
+                  connection={connections[nodes.indexOf(here)]?.data}
+                  checking={!!connections[nodes.indexOf(here)]?.isLoading}
+                  onOpen={() => open(here.id)}
+                  control={<BuiltInSwitch on disabled={mailbox.isPending} onChange={(v) => mailbox.mutate(v)} />}
+                />
+              ) : (
+                <BuiltInOffRow on={s.builtinMailbox} disabled={mailbox.isPending} onChange={(v) => mailbox.mutate(v)} />
+              ))}
           </div>
         ) : (
           !adding && (
@@ -1076,7 +1092,7 @@ function MailboxSection() {
               </span>
               <div className="mt-3 font-medium">No mailbox yet</div>
               <p className="mt-1 max-w-[44ch] text-[13px] leading-relaxed text-muted">
-                Add a mailbox server, or turn on the built-in mailbox below, so messages wait for you while your devices are off.
+                Add a mailbox server so messages wait for you while your devices are off. A computer with selfchat can hold them too, while it's on.
               </p>
               <Button variant="primary" className="mt-4" onClick={() => setAdding(true)}>
                 <Server /> Add a mailbox server
@@ -1086,16 +1102,11 @@ function MailboxSection() {
         )}
       </div>
 
+      <HeldByFriends />
+
       <div>
         <h4 className={cn(labelClass, "mb-2 px-1")}>Common tasks</h4>
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <Row
-            className="px-4"
-            title={<TaskTitle icon={<Monitor className="size-4" />}>Built-in mailbox</TaskTitle>}
-            detail="Hold messages on this computer while it's on. It can't read them."
-          >
-            <Switch label="Built-in mailbox" checked={s.builtinMailbox} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
-          </Row>
           <LinkRow
             icon={<Users className="size-4" />}
             title="Hold messages for my friends"
@@ -1106,13 +1117,6 @@ function MailboxSection() {
             }
             value={s.hold.on ? "On" : "Off"}
             onClick={() => open("friends")}
-          />
-          <LinkRow
-            icon={<Smile className="size-4" />}
-            title="GIF search"
-            detail={gifRouteText(gif)}
-            value={gif ? (gif.route === "none" ? "Off" : "On") : undefined}
-            onClick={() => (gifServer ? open(gifServer.id) : void navigate({ to: "/settings", hash: "media", replace: true }))}
           />
           <LinkRow
             icon={<Archive className="size-4" />}
@@ -1178,11 +1182,14 @@ function MailboxListRow({
   connection,
   checking,
   onOpen,
+  control,
 }: {
   n: Mailbox;
   connection: MailboxDetails | undefined;
   checking: boolean;
   onOpen: () => void;
+  /** A switch at the end of the row (the built-in mailbox's). */
+  control?: ReactNode;
 }) {
   const how = !n.online ? null : connection?.connection ? (connection.connection.direct ? "Direct" : "Through a relay") : checking ? "Checking…" : null;
   const kind = isBuiltIn(n) ? "Built-in mailbox" : "Mailbox server";
@@ -1215,7 +1222,71 @@ function MailboxListRow({
           <Shimmer active={how === "Checking…"}>{how}</Shimmer>
         </span>
       )}
+      {control && (
+        <span onClick={(e) => e.stopPropagation()} className="shrink-0">
+          {control}
+        </span>
+      )}
       <ChevronRight className="size-4 shrink-0 text-faint" />
+    </div>
+  );
+}
+
+/** The built-in mailbox's one switch, at the end of its row in "Your mailboxes". */
+function BuiltInSwitch({ on, disabled, onChange }: { on: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+  return <Switch label="Built-in mailbox" checked={on} disabled={disabled} onCheckedChange={onChange} />;
+}
+
+/** This computer's built-in mailbox while it's off (or starting): what it does, and its switch. */
+function BuiltInOffRow({ on, disabled, onChange }: { on: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="flex items-center gap-3 border-b border-line px-4 py-3.5 last:border-b-0">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
+        <Monitor className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">This device</div>
+        <div className="mt-0.5 text-[13px] leading-relaxed text-faint">
+          {on ? "Built-in mailbox · Starting…" : "Built-in mailbox · Off. Turn it on to hold messages on this computer while it's on. It can't read them."}
+        </div>
+      </div>
+      <BuiltInSwitch on={on} disabled={disabled} onChange={onChange} />
+    </div>
+  );
+}
+
+/** Friends' mailboxes that hold your messages, under your own; each can be stopped. */
+function HeldByFriends() {
+  const qc = useQueryClient();
+  const offers = useMailboxOffers().data ?? [];
+  const [stopping, setStopping] = useState<{ identity: string; name: string } | null>(null);
+  // One row per friend, however many of their mailboxes hold yours.
+  const friends = [...new Map(offers.filter((o) => !o.outgoing && o.state === "accepted").map((o) => [o.identity, o.name])).entries()];
+  if (friends.length === 0) return null;
+  return (
+    <div>
+      <h4 className={cn(labelClass, "mb-2 px-1")}>Held by friends</h4>
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+        {friends.map(([identity, name]) => (
+          <Row key={identity} className="px-4" title={`${name}'s mailbox`} detail="Holds your messages while your devices are off. It can't read them.">
+            <Button size="sm" variant="ghost" onClick={() => setStopping({ identity, name })}>
+              Stop
+            </Button>
+          </Row>
+        ))}
+      </div>
+      <ConfirmDialog
+        open={!!stopping}
+        onClose={() => setStopping(null)}
+        title={`Stop ${stopping?.name ?? ""} holding your messages?`}
+        description="Your friends stop leaving your messages there, and your devices stop collecting from it."
+        action="Stop"
+        onConfirm={async () => {
+          if (!stopping) return;
+          await api.stopFriendHoldingMine(stopping.identity);
+          await qc.invalidateQueries({ queryKey: offersKey });
+        }}
+      />
     </div>
   );
 }
@@ -1362,8 +1433,9 @@ function MailboxDetailsSection({ id }: { id: string }) {
   const details = useMailboxDetails(id, !!node?.online);
   const hideIps = useAppState().data?.settings.privacy.hideAddresses ?? true;
   const remove = useRemoveMailbox();
-  const mailbox = useSetMailbox();
   const [forgotten, setForgotten] = useState<string[]>([]);
+  const [forgetting, setForgetting] = useState<{ id: string; name: string } | null>(null);
+  const [removing, setRemoving] = useState(false);
   const back = () => void navigate({ to: "/settings", hash: "node", replace: true });
 
   if (!node) {
@@ -1453,22 +1525,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
           </div>
         </div>
 
-        {node.builtin && (
-          <div>
-            <h4 className={cn(labelClass, "mb-2 px-1")}>Settings</h4>
-            <div className={card}>
-              <Row title="Built-in mailbox" detail="Hold messages on this computer while it's on. It can't read them.">
-                <Switch
-                  label="Built-in mailbox"
-                  checked
-                  disabled={mailbox.isPending}
-                  onCheckedChange={(v) => !v && mailbox.mutate(false, { onSuccess: back })}
-                />
-              </Row>
-            </div>
-            {mailbox.error && <p className="mt-2 px-1 text-[12.5px] text-danger">{errorMessage(mailbox.error)}</p>}
-          </div>
-        )}
+        {ownServer && <WhatItDoes node={node} holds={h} />}
 
         {ownServer && <MailboxGifs id={id} features={node.features} />}
 
@@ -1514,12 +1571,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={async () => {
-                          if (!confirm(`Make this mailbox forget ${dev.name}? It stops holding messages and backups for it.`)) return;
-                          await api.forgetMailboxDevice(id, dev.id);
-                          setForgotten((f) => [...f, dev.id]);
-                          void qc.invalidateQueries({ queryKey: ["mailbox-details", id] });
-                        }}
+                        onClick={() => setForgetting({ id: dev.id, name: dev.name })}
                       >
                         Forget
                       </Button>
@@ -1547,11 +1599,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
                 variant="ghost"
                 className="text-danger"
                 disabled={remove.isPending}
-                onClick={async () => {
-                  if (!confirm(`Remove ${mailboxName(node)} from all your devices? They stop collecting messages from it.`)) return;
-                  await remove.mutateAsync(id);
-                  back();
-                }}
+                onClick={() => setRemoving(true)}
               >
                 Remove
               </Button>
@@ -1559,7 +1607,128 @@ function MailboxDetailsSection({ id }: { id: string }) {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={!!forgetting}
+        onClose={() => setForgetting(null)}
+        title={`Forget ${forgetting?.name ?? "this device"}?`}
+        description="This mailbox stops holding messages and backups for it."
+        action="Forget"
+        danger
+        onConfirm={async () => {
+          if (!forgetting) return;
+          await api.forgetMailboxDevice(id, forgetting.id);
+          setForgotten((f) => [...f, forgetting.id]);
+          void qc.invalidateQueries({ queryKey: ["mailbox-details", id] });
+        }}
+      />
+      <ConfirmDialog
+        open={removing}
+        onClose={() => setRemoving(false)}
+        title={`Remove ${mailboxName(node)}?`}
+        description="All your devices stop collecting messages from it. What it holds stays on the server."
+        action="Remove"
+        danger
+        onConfirm={async () => {
+          await remove.mutateAsync(id);
+          back();
+        }}
+      />
     </section>
+  );
+}
+
+/**
+ * What one of your mailbox servers does for you: each job, whether it's on,
+ * and in one line how to get it when it isn't. Copying your other servers
+ * has its switch here.
+ */
+function WhatItDoes({ node, holds }: { node: Mailbox; holds: MailboxHolds | null | undefined }) {
+  const qc = useQueryClient();
+  const nodes = useMailboxes().data ?? [];
+  const has = (f: string) => node.features.includes(f);
+  const otherServers = nodes.filter((n) => n.id !== node.id && !isBuiltIn(n));
+  const copies = useQuery({ queryKey: ["mailbox-copies", node.id], queryFn: () => api.mailboxCopies(node.id), enabled: has("sync") });
+  const [error, setError] = useState<string | null>(null);
+  const relay = node.features.some((f) => f.startsWith("relay="));
+  const on = <span className="text-[13px] text-muted">On</span>;
+  return (
+    <div>
+      <h4 className={cn(labelClass, "mb-2 px-1")}>What it does</h4>
+      <div className={card}>
+        <Row title="Holds your messages" detail="Messages wait here while your devices are off.">
+          {on}
+        </Row>
+        <Row
+          title="Wakes your phones"
+          detail={
+            has("wake")
+              ? "Your phones hear about new messages straight away, even with selfchat closed."
+              : "Update selfchat-server to wake your phones when a message arrives."
+          }
+        >
+          {has("wake") && on}
+        </Row>
+        <Row
+          title="Keeps your files"
+          detail={
+            has("blobs")
+              ? "Pictures and files you send wait here, so friends and your new devices get them while you're offline."
+              : "Update selfchat-server to keep your files."
+          }
+        >
+          {has("blobs") && <span className="text-[13px] text-muted">{holds ? formatSize(holds.fileBytes) : "On"}</span>}
+        </Row>
+        <Row
+          title="Keeps your backups"
+          detail={
+            has("backups")
+              ? "A copy of your chats and friends, locked with your recovery words. Choose how often in Backups."
+              : "Update selfchat-server to keep backups."
+          }
+        >
+          {has("backups") && <span className="text-[13px] text-muted">{holds ? `${holds.backups} kept` : "On"}</span>}
+        </Row>
+        <Row
+          title="Copies your other mailbox servers"
+          detail={
+            !has("sync")
+              ? "Update selfchat-server so it can copy your other servers."
+              : otherServers.length === 0
+                ? "Add another mailbox server and they copy each other, so losing one loses nothing."
+                : "Your messages, files and backups are on each of your servers, so losing one loses nothing."
+          }
+        >
+          {has("sync") && otherServers.length > 0 && (
+            <Switch
+              label="Copies your other mailbox servers"
+              checked={copies.data ?? true}
+              disabled={copies.isLoading}
+              onCheckedChange={async (v) => {
+                setError(null);
+                try {
+                  await api.setMailboxCopies(node.id, v);
+                  void qc.invalidateQueries({ queryKey: ["mailbox-copies", node.id] });
+                } catch (e) {
+                  setError(errorMessage(e));
+                }
+              }}
+            />
+          )}
+        </Row>
+        <Row
+          title="Your relay"
+          detail={
+            relay
+              ? "When your devices can't connect directly, their traffic goes through this server. It can't read anything."
+              : "Give the server a web address and it can pass traffic between your devices when they can't connect directly."
+          }
+        >
+          {relay ? on : <span className="text-[13px] text-faint">Not set up</span>}
+        </Row>
+      </div>
+      {error && <p className="mt-2 px-1 text-[12.5px] text-danger">{error}</p>}
+    </div>
   );
 }
 

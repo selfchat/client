@@ -1290,6 +1290,28 @@ async shareMailboxGifs(id: string, on: boolean) : Promise<Result<null, CommandEr
 }
 },
 /**
+ * Whether one of your mailbox servers copies your other servers (and they it).
+ */
+async mailboxCopies(id: string) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mailbox_copies", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Turns copying between one mailbox server and your others on or off.
+ */
+async setMailboxCopies(id: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mailbox_copies", { id, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * GIFs matching `query`, or trending ones when it's empty.
  */
 async gifSearch(query: string, page: number) : Promise<Result<GifPage, CommandError>> {

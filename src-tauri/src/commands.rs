@@ -1376,6 +1376,20 @@ pub async fn share_mailbox_gifs(core: CoreState<'_>, id: String, on: bool) -> R<
     Ok(core.share_mailbox_gifs(&id, on)?)
 }
 
+/// Whether one of your mailbox servers copies your other servers (and they it).
+#[tauri::command]
+#[specta::specta]
+pub async fn mailbox_copies(core: CoreState<'_>, id: String) -> R<bool> {
+    Ok(core.mailbox_copies(&id)?)
+}
+
+/// Turns copying between one mailbox server and your others on or off.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_mailbox_copies(core: CoreState<'_>, id: String, on: bool) -> R<()> {
+    Ok(core.set_mailbox_copies(&id, on)?)
+}
+
 // Backups: your mailboxes, and storage you add ------------------------------------------
 
 /// Your backup storage, and how each is doing.
