@@ -1427,12 +1427,19 @@ pub enum Presence {
     Checking,
 }
 
+/// Whether this kind of device can run a built-in mailbox: computers can,
+/// phones and tablets can't (it would only hold mail while the app is open).
+pub const BUILTIN_MAILBOX_HERE: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             // Light or dark with the computer, until you pick one.
             theme: Theme::System,
-            builtin_mailbox: false,
+            // On by default on computers: mail for your phone and for
+            // friends waits there while it's on, with nothing to set up.
+            // Phones have none (it would only work while the app is open).
+            builtin_mailbox: BUILTIN_MAILBOX_HERE,
             stay_awake: true,
             auto_download_mb: 50,
             photo_max_px: 2560,
