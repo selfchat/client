@@ -44,6 +44,7 @@ mod tidy;
 mod mail;
 mod mailboxes;
 mod mailbox_sync;
+mod siblings;
 pub use mailboxes::{HeldFor, MailboxOfferInfo};
 mod own;
 pub use people::SEND_TIMEOUT_MS;

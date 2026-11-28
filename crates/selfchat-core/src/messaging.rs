@@ -519,6 +519,7 @@ impl Core {
     pub fn set_mailbox_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
         self.with(|s| s.store.set_node_info(id, name, features))?;
         self.sync_wake();
+        self.sync_siblings();
         Ok(())
     }
 
@@ -543,8 +544,10 @@ impl Core {
     /// What a mailbox can do, keeping the name this device remembers.
     pub fn set_mailbox_features(&self, id: &str, features: &[String]) -> Result<()> {
         self.with(|s| s.store.set_node_features(id, features))?;
-        // A mailbox that now takes wake-ups is told where to wake this device.
+        // A mailbox that now takes wake-ups is told where to wake this device,
+        // and one that can copy others is told about them.
         self.sync_wake();
+        self.sync_siblings();
         Ok(())
     }
 
