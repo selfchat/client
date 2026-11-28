@@ -263,20 +263,6 @@ fn relay_step(answers: bool, off: bool) -> RelayStep {
     }
 }
 
-#[cfg(test)]
-mod relay_tests {
-    use super::*;
-
-    #[test]
-    fn public_relays_step_aside_only_while_your_own_answers() {
-        assert_eq!(relay_step(true, false), RelayStep::SetPublicAside);
-        assert_eq!(relay_step(true, true), RelayStep::Stay);
-        assert_eq!(relay_step(false, true), RelayStep::BringPublicBack);
-        // No relay of your own (or it never answered): nothing changes.
-        assert_eq!(relay_step(false, false), RelayStep::Stay);
-    }
-}
-
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
     Error::Network(format!("Couldn't connect: {e}"))
 }
@@ -1805,5 +1791,19 @@ impl Net {
         )
         .map_err(net_err)?;
         Ok(IdentityRecord::from_txt(&packet.txt_records(RECORD_NAME)).ok())
+    }
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+
+    #[test]
+    fn public_relays_step_aside_only_while_your_own_answers() {
+        assert_eq!(relay_step(true, false), RelayStep::SetPublicAside);
+        assert_eq!(relay_step(true, true), RelayStep::Stay);
+        assert_eq!(relay_step(false, true), RelayStep::BringPublicBack);
+        // No relay of your own (or it never answered): nothing changes.
+        assert_eq!(relay_step(false, false), RelayStep::Stay);
     }
 }
