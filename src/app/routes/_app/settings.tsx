@@ -105,7 +105,7 @@ import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, us
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
 import { ColorChoice } from "../../components/color-choice";
-import { NAME_CLASS, pickVars } from "../../lib/readable-colors";
+import { nameStyle } from "../../lib/readable-colors";
 import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
 import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
 import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
@@ -631,7 +631,7 @@ function NameColor({ name, color }: { name: string; color: string | null }) {
   return (
     <div className={card}>
       <Row title="Name colour" detail="Friends see your username in this colour, in groups too. It's adjusted to stay readable on each theme.">
-        <span style={pickVars(color, "--name")} className={cn("max-w-40 truncate font-medium", color ? NAME_CLASS : "text-fg")}>
+        <span style={nameStyle(color).style} className={cn("max-w-40 truncate font-medium", nameStyle(color).className)}>
           {name}
         </span>
       </Row>

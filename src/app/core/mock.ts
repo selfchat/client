@@ -627,7 +627,7 @@ function demo(scenario: string | null = null): Db {
   const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
   const dave = db.contacts[2]!.identityId;
   // Bob and Dave picked name colours; Carol didn't.
-  for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "#c9a2ff"]] as const) {
+  for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "gradient:#c9a2ff,#f57cd8,90"]] as const) {
     const c = db.contacts.find((x) => x.name === name);
     if (c) c.nameColor = nameColor;
   }
