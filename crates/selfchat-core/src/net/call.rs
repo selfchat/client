@@ -2382,9 +2382,11 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
                 *lock(&p.quality) = Some(quality);
                 worst = Some(worst.map_or(quality, |q| q.min(quality)));
                 // Each connection's own quality sets how your voice is sent
-                // to it. Through a relay it stays at Good's bitrate at most:
-                // relays limit how fast each device may send.
-                let want = tuning_for(relay_cap(quality, stats.direct != Some(true)));
+                // to it. Through a shared public relay it stays at Good's
+                // bitrate at most: those limit how fast each device may
+                // send. A mailbox server's own relay doesn't (#159).
+                let throttled = stats.direct != Some(true) && public_relay(stats.relay.as_deref());
+                let want = tuning_for(relay_cap(quality, throttled));
                 *lock(&p.tuning) = want;
                 best = Some(best.map_or(want, |b: Tuning| if want.bitrate > b.bitrate { want } else { b }));
                 rows.push(stats);
@@ -2426,8 +2428,20 @@ fn starting_tuning() -> Tuning {
     Tuning { bitrate: VOICE_BITRATE, ..tuning_for(CallQuality::Good) }
 }
 
+/// Whether a connection through `relay` (its host; None: not known) goes
+/// through one of the shared public relays, which limit each device.
+fn public_relay(relay: Option<&str>) -> bool {
+    let Some(host) = relay.map(|h| h.trim_end_matches('.').to_ascii_lowercase()) else { return true };
+    host.ends_with(".iroh.link")
+        || iroh::endpoint::default_relay_mode()
+            .relay_map()
+            .urls::<Vec<iroh::RelayUrl>>()
+            .iter()
+            .any(|u| u.host_str().is_some_and(|h| h.trim_end_matches('.').eq_ignore_ascii_case(&host)))
+}
+
 /// The quality the voice is tuned for: Excellent drops to Good through a
-/// relay, which limits how fast each device may send.
+/// relay that limits how fast each device may send.
 fn relay_cap(quality: CallQuality, relayed: bool) -> CallQuality {
     if relayed && quality == CallQuality::Excellent {
         CallQuality::Good
@@ -2635,6 +2649,13 @@ mod tests {
         assert_eq!(relay_reason(Some(false), open, Some(NetworkPacket::default())), Some(Unknown));
     }
     use super::*;
+
+    #[test]
+    fn only_the_shared_public_relays_cap_calls() {
+        assert!(public_relay(Some("euc1-1.relay.n0.iroh.link.")));
+        assert!(public_relay(None), "an unknown relay is treated as limited");
+        assert!(!public_relay(Some("relay.example.com")), "a mailbox server's own relay");
+    }
 
     #[test]
     fn a_relay_caps_the_voice_at_good() {
