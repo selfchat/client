@@ -60,26 +60,43 @@ pub async fn listen_until_woken(core: &Core, cfg: &NetConfig) -> Result<Woken> {
         return Err(Error::Network("None of your mailbox servers can wake this phone.".into()));
     }
     let ids = core.net_identity()?;
-    let endpoint = bind(&ids.device_secret, cfg, &servers).await?;
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Woken>>(servers.len());
+    let endpoint = Closing(bind(&ids.device_secret, cfg, &servers).await?);
+    // Dropped with this future (the app's screens opening stop it), which
+    // stops every listener: this device's key is then free for the network.
+    let mut listeners = tokio::task::JoinSet::new();
     for (id, _) in &servers {
-        let (endpoint, cert, id, tx) = (endpoint.clone(), ids.cert.clone(), id.clone(), tx.clone());
-        tokio::spawn(async move {
-            let _ = tx.send(listen_to(&endpoint, &id, cert).await).await;
-        });
+        let (endpoint, cert, id) = (endpoint.0.clone(), ids.cert.clone(), id.clone());
+        listeners.spawn(async move { listen_to(&endpoint, &id, cert).await });
     }
-    drop(tx);
     let mut last_err = None;
     let woken = loop {
-        match rx.recv().await {
-            Some(Ok(w)) => break Ok(w),
+        match listeners.join_next().await {
+            Some(Ok(Ok(w))) => break Ok(w),
             // One server failed: the others may still wake us.
-            Some(Err(e)) => last_err = Some(e),
+            Some(Ok(Err(e))) => last_err = Some(e),
+            Some(Err(_)) => {}
             None => break Err(last_err.unwrap_or_else(|| Error::Network("Your mailbox servers stopped answering.".into()))),
         }
     };
-    endpoint.close().await;
+    listeners.shutdown().await;
+    endpoint.0.close().await;
     woken
+}
+
+/// Closes the endpoint when dropped, also when the listening is stopped
+/// half-way, so it never lingers next to the network's own endpoint under
+/// the same key (the relay would then cut one of them off).
+struct Closing(Endpoint);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if !self.0.is_closed() {
+            let endpoint = self.0.clone();
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn(async move { endpoint.close().await });
+            }
+        }
+    }
 }
 
 /// An endpoint for this device that takes no connections of its own: only
@@ -164,10 +181,12 @@ mod tests {
     use super::*;
     use crate::messaging::tests::Dev;
     use selfchat_proto::dm::encode_frame;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     /// A stand-in mailbox server: answers Listen with Ok, Fetch with
     /// `waiting` items, then sends `wake` (if any) on the listen stream.
-    async fn fake_server(waiting: usize, wake: Option<WakeKind>, refuse: bool) -> (Endpoint, MemoryLookup) {
+    async fn fake_server(waiting: usize, wake: Option<WakeKind>, refuse: bool) -> (Endpoint, MemoryLookup, Arc<AtomicUsize>) {
         let ep = Endpoint::builder(presets::Minimal)
             .secret_key(SecretKey::generate())
             .alpns(vec![node::ALPN.to_vec()])
@@ -181,11 +200,16 @@ mod tests {
         let lookup = MemoryLookup::new();
         lookup.add_endpoint_info(ep.addr());
         let server = ep.clone();
+        // Listen streams that ended: the phone stopped listening.
+        let ended = Arc::new(AtomicUsize::new(0));
+        let counter = ended.clone();
         tokio::spawn(async move {
             while let Some(incoming) = server.accept().await {
                 let Ok(conn) = incoming.await else { continue };
+                let counter = counter.clone();
                 tokio::spawn(async move {
                     while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                        let counter = counter.clone();
                         tokio::spawn(async move {
                             let buf = recv.read_to_end(dm::MAX_FRAME + 4).await.unwrap();
                             let req: NodeRequest = dm::decode_frame_body(&buf[4..]).unwrap();
@@ -202,6 +226,7 @@ mod tests {
                                         send.write_all(&encode_frame(&NodeResponse::Wake { kind }).unwrap()).await.unwrap();
                                     }
                                     let _ = send.stopped().await;
+                                    counter.fetch_add(1, Ordering::SeqCst);
                                 }
                                 NodeRequest::Fetch { .. } => {
                                     let items = (0..waiting)
@@ -226,7 +251,7 @@ mod tests {
                 });
             }
         });
-        (ep, lookup)
+        (ep, lookup, ended)
     }
 
     fn phone_with(server: &Endpoint, features: &[&str]) -> Dev {
@@ -244,19 +269,19 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_phone_wakes_when_its_server_says_so() {
-        let (server, lookup) = fake_server(0, Some(WakeKind::Mail), false).await;
+        let (server, lookup, _) = fake_server(0, Some(WakeKind::Mail), false).await;
         let phone = phone_with(&server, &["mailbox", LISTEN_FEATURE]);
         let woken = tokio::time::timeout(Duration::from_secs(10), listen_until_woken(&phone.core, &NetConfig::local(lookup))).await;
         assert_eq!(woken.unwrap().unwrap(), Woken::Mail);
 
-        let (server, lookup) = fake_server(0, Some(WakeKind::Call), false).await;
+        let (server, lookup, _) = fake_server(0, Some(WakeKind::Call), false).await;
         let phone = phone_with(&server, &["mailbox", LISTEN_FEATURE]);
         assert_eq!(listen_until_woken(&phone.core, &NetConfig::local(lookup)).await.unwrap(), Woken::Call);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn mail_already_waiting_wakes_it_at_once() {
-        let (server, lookup) = fake_server(1, None, false).await;
+        let (server, lookup, _) = fake_server(1, None, false).await;
         let phone = phone_with(&server, &["mailbox", LISTEN_FEATURE]);
         let woken = tokio::time::timeout(Duration::from_secs(10), listen_until_woken(&phone.core, &NetConfig::local(lookup))).await;
         assert_eq!(woken.unwrap().unwrap(), Woken::Mail);
@@ -265,14 +290,31 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn nothing_to_listen_to_is_an_error() {
         // A server without the feature, or one that refuses.
-        let (server, lookup) = fake_server(0, None, false).await;
+        let (server, lookup, _) = fake_server(0, None, false).await;
         let phone = phone_with(&server, &["mailbox"]);
         assert!(phone.core.listen_servers().unwrap().is_empty());
         assert!(listen_until_woken(&phone.core, &NetConfig::local(lookup)).await.is_err());
 
-        let (server, lookup) = fake_server(0, None, true).await;
+        let (server, lookup, _) = fake_server(0, None, true).await;
         let phone = phone_with(&server, &["mailbox", LISTEN_FEATURE]);
         assert!(listen_until_woken(&phone.core, &NetConfig::local(lookup)).await.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stopping_half_way_lets_go_of_the_server() {
+        // A server that never wakes us: stop listening, and its connection
+        // closes (the listener and its endpoint don't linger).
+        let (server, lookup, ended) = fake_server(0, None, false).await;
+        let phone = phone_with(&server, &["mailbox", LISTEN_FEATURE]);
+        let cfg = NetConfig::local(lookup);
+        let stopped = tokio::time::timeout(Duration::from_secs(2), listen_until_woken(&phone.core, &cfg)).await;
+        assert!(stopped.is_err(), "nothing woke it");
+        let gone = tokio::time::timeout(Duration::from_secs(5), async {
+            while ended.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        assert!(gone.await.is_ok(), "the server still has a listener");
     }
 
     #[test]
