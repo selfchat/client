@@ -41,6 +41,7 @@ import {
   X,
   Upload,
   ChevronLeft,
+  ChevronDown,
 } from "@selfchat/ui/icons";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
 import {
@@ -105,7 +106,7 @@ import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, us
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
 import { ColorChoice } from "../../components/color-choice";
-import { nameStyle } from "../../lib/readable-colors";
+import { nameStyle, parseGradient, readable } from "../../lib/readable-colors";
 import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
 import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
 import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
@@ -625,21 +626,66 @@ function ProfileSection() {
   );
 }
 
+/**
+ * A card for picking a colour that opens when you ask: the row shows the
+ * colour now (`preview`), and the button beside it opens the palette and
+ * picker below. Closed to begin with.
+ */
+function ColorCard({ title, detail, preview, children }: { title: string; detail: string; preview: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={card}>
+      <Row title={title} detail={detail}>
+        <div className="flex items-center gap-2">
+          {preview}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={open}
+            aria-label={open ? `Hide ${title.toLowerCase()} choices` : `Change ${title.toLowerCase()}`}
+            data-tooltip={open ? "Hide" : "Change"}
+            onClick={() => setOpen((o) => !o)}
+          >
+            <motion.span animate={{ rotate: open ? 180 : 0 }} transition={spring.snappy} className="flex">
+              <ChevronDown className="size-4" />
+            </motion.span>
+          </Button>
+        </div>
+      </Row>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div key="colors" {...collapse} className="overflow-hidden">
+            <div className="border-t border-line pt-3 pb-3.5">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** A small swatch of a picked colour (or gradient), as it looks on Graphite. */
+function colorSwatch(c: string | null): Record<string, string> {
+  const g = parseGradient(c);
+  if (g) return { background: `linear-gradient(${g.angle}deg, ${readable(g.from, "graphite")}, ${readable(g.to, "graphite")})` };
+  return c ? { background: readable(c, "graphite") } : {};
+}
+
 /** Name colour: friends see your username in it, in groups too. */
 function NameColor({ name, color }: { name: string; color: string | null }) {
   const set = useSetNameColor();
   return (
-    <div className={card}>
-      <Row title="Name colour" detail="Friends see your username in this colour, in groups too. It's adjusted to stay readable on each theme.">
+    <ColorCard
+      title="Name colour"
+      detail="Friends see your username in this colour, in groups too. It's adjusted to stay readable on each theme."
+      preview={
         <span style={nameStyle(color).style} className={cn("max-w-40 truncate font-medium", nameStyle(color).className)}>
           {name}
         </span>
-      </Row>
-      <div className="pt-3 pb-3.5">
-        <ColorChoice name="name-color" label="Name colour" none="Usual colour" value={color} onChange={(c) => set.mutate(c)} />
-        {set.error && <p className="mt-2 text-[12.5px] text-danger">{errorMessage(set.error)}</p>}
-      </div>
-    </div>
+      }
+    >
+      <ColorChoice name="name-color" label="Name colour" none="Usual colour" value={color} onChange={(c) => set.mutate(c)} />
+      {set.error && <p className="mt-2 text-[12.5px] text-danger">{errorMessage(set.error)}</p>}
+    </ColorCard>
   );
 }
 
@@ -3613,18 +3659,25 @@ function AppearanceSection() {
       <div className={card}>
         <TextSizeRow />
       </div>
-      <div className={card}>
-        <Row title="My messages colour" detail="Tints your own messages in chats. Only on this device." />
-        <div className="pt-3 pb-3.5">
-          <ColorChoice
-            name="my-messages-color"
-            label="My messages colour"
-            none="No colour"
-            value={s.myMessagesColor}
-            onChange={(c) => set({ myMessagesColor: c })}
-          />
-        </div>
-      </div>
+      <ColorCard
+        title="My messages colour"
+        detail="Tints your own messages in chats. Only on this device."
+        preview={
+          s.myMessagesColor ? (
+            <span aria-hidden className="size-5 rounded-full border border-line" style={colorSwatch(s.myMessagesColor)} />
+          ) : (
+            <span className="text-[13px] text-muted">No colour</span>
+          )
+        }
+      >
+        <ColorChoice
+          name="my-messages-color"
+          label="My messages colour"
+          none="No colour"
+          value={s.myMessagesColor}
+          onChange={(c) => set({ myMessagesColor: c })}
+        />
+      </ColorCard>
     </Section>
   );
 }
