@@ -195,7 +195,7 @@ const groups: { label: string; pages: Page[] }[] = [
         id: "node",
         label: "Mailbox",
         icon: Inbox,
-        keywords: "mailbox server offline docker raspberry pi always on pair setup",
+        keywords: "mailbox server offline docker raspberry pi always on pair setup built-in this device held by friends hold messages for friends copies copying wake phones relay gif"
         body: (sub) => (sub === "friends" ? <MailboxFriendsSection /> : sub ? <MailboxDetailsSection id={sub} /> : <MailboxSection />),
         useSubpages: () => [
           ...(useMailboxes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
