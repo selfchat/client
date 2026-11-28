@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
-import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useNarrow } from "../../lib/narrow";
@@ -41,6 +41,7 @@ import {
   X,
   Upload,
   ChevronLeft,
+  ChevronDown,
 } from "@selfchat/ui/icons";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
 import {
@@ -48,7 +49,6 @@ import {
   errorMessage,
   type CheckState,
   type CustomStatus,
-  type GifRelayChoice,
   type Mailbox,
   type MailboxDetails,
   type MailboxHolds,
@@ -95,7 +95,8 @@ import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
 import { HoldForFriends, useMailboxOffers, offersKey } from "../../components/mailbox-friends";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
-import { GIF_HEADS_UP, GIF_RELAY_DETAIL, GIF_SEARCH_CHOICES, gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
+import { useGifButton } from "../../components/gif-button";
+import { GifSourceChoice, useServerSearches } from "../../components/gif-source";
 import { RemoveDeviceDialog } from "../../components/remove-device";
 import { AddDevicePanel } from "../../components/add-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
@@ -105,7 +106,7 @@ import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, us
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
 import { ColorChoice } from "../../components/color-choice";
-import { NAME_CLASS, pickVars } from "../../lib/readable-colors";
+import { nameStyle, parseGradient, readable } from "../../lib/readable-colors";
 import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
 import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
 import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
@@ -117,7 +118,7 @@ import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
 import { HIDDEN, shownAddress } from "../../lib/addresses";
-import { isMobileDevice } from "../../lib/platform";
+import { isAndroid, isMobileDevice } from "../../lib/platform";
 import { forgetTrustedSites, trustedSites } from "../../lib/trusted-links";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -209,10 +210,22 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: "This device",
     pages: [
-      // Starting with the computer and the tray: there's neither on an iPad.
-      ...(isMobileDevice
+      // On a computer: the tray and starting with it. On Android: how
+      // messages and calls reach the phone while selfchat is closed. Neither
+      // on an iPhone or iPad.
+      ...(isMobileDevice && !isAndroid
         ? []
-        : [{ id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> } satisfies Page]),
+        : [
+            {
+              id: "background",
+              label: "Running in the background",
+              icon: Power,
+              keywords: isAndroid
+                ? "background connection connected closed notifications calls ring battery push google unifiedpush ntfy"
+                : "tray start login startup minimised away close quit",
+              body: () => <BackgroundSection />,
+            } satisfies Page,
+          ]),
       { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free clean up delete old automatic", body: () => <StorageSection /> },
       { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom my messages colour color tint", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
@@ -613,21 +626,66 @@ function ProfileSection() {
   );
 }
 
+/**
+ * A card for picking a colour that opens when you ask: the row shows the
+ * colour now (`preview`), and the button beside it opens the palette and
+ * picker below. Closed to begin with.
+ */
+function ColorCard({ title, detail, preview, children }: { title: string; detail: string; preview: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={card}>
+      <Row title={title} detail={detail}>
+        <div className="flex items-center gap-2">
+          {preview}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={open}
+            aria-label={open ? `Hide ${title.toLowerCase()} choices` : `Change ${title.toLowerCase()}`}
+            data-tooltip={open ? "Hide" : "Change"}
+            onClick={() => setOpen((o) => !o)}
+          >
+            <motion.span animate={{ rotate: open ? 180 : 0 }} transition={spring.snappy} className="flex">
+              <ChevronDown className="size-4" />
+            </motion.span>
+          </Button>
+        </div>
+      </Row>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div key="colors" {...collapse} className="overflow-hidden">
+            <div className="border-t border-line px-1.5 pt-3 pb-3.5">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** A small swatch of a picked colour (or gradient), as it looks on Graphite. */
+function colorSwatch(c: string | null): Record<string, string> {
+  const g = parseGradient(c);
+  if (g) return { background: `linear-gradient(${g.angle}deg, ${readable(g.from, "graphite")}, ${readable(g.to, "graphite")})` };
+  return c ? { background: readable(c, "graphite") } : {};
+}
+
 /** Name colour: friends see your username in it, in groups too. */
 function NameColor({ name, color }: { name: string; color: string | null }) {
   const set = useSetNameColor();
   return (
-    <div className={card}>
-      <Row title="Name colour" detail="Friends see your username in this colour, in groups too. It's adjusted to stay readable on each theme.">
-        <span style={pickVars(color, "--name")} className={cn("max-w-40 truncate font-medium", color ? NAME_CLASS : "text-fg")}>
+    <ColorCard
+      title="Name colour"
+      detail="Friends see your username in this colour, in groups too. It's adjusted to stay readable on each theme."
+      preview={
+        <span style={nameStyle(color).style} className={cn("max-w-40 truncate font-medium", nameStyle(color).className)}>
           {name}
         </span>
-      </Row>
-      <div className="pt-3 pb-3.5">
-        <ColorChoice name="name-color" label="Name colour" none="Usual colour" value={color} onChange={(c) => set.mutate(c)} />
-        {set.error && <p className="mt-2 text-[12.5px] text-danger">{errorMessage(set.error)}</p>}
-      </div>
-    </div>
+      }
+    >
+      <ColorChoice name="name-color" label="Name colour" none="Usual colour" value={color} onChange={(c) => set.mutate(c)} />
+      {set.error && <p className="mt-2 text-[12.5px] text-danger">{errorMessage(set.error)}</p>}
+    </ColorCard>
   );
 }
 
@@ -1586,7 +1644,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
           <div className={card}>
             <Row
               title="Turn it off"
-              detail={`It's ${node.builtinOn}'s built-in mailbox, so turn it off there: Settings › Mailbox › Built-in mailbox. Then it goes from all your devices.`}
+              detail={`It's ${node.builtinOn}'s built-in mailbox, so turn it off there with the switch on its This device row in Settings › Mailbox. Then it goes from all your devices.`}
             />
           </div>
         )}
@@ -2369,7 +2427,7 @@ function PhoneBackground() {
           title="Stay connected in the background"
           detail={
             s.backgroundConnection
-              ? "selfchat keeps its own connection open, so messages arrive straight away. Your phone shows that it's connected."
+              ? "selfchat keeps a connection open, so messages arrive straight away. With a mailbox server, it's one quiet connection to it, which uses less battery."
               : "Messages arrive when you open selfchat, or when a push service wakes it."
           }
         >
@@ -3213,13 +3271,11 @@ function CleanupRows() {
 
 function MediaSection() {
   const [s, set] = useSetting();
+  const gifs = useGifButton();
+  const server = useServerSearches();
   if (!s) return null;
   return (
-    <Section
-      id="media"
-      title="Files"
-      description="Send files up to 100 MB each, end-to-end encrypted."
-    >
+    <Section id="media" title="Files" description="Send files up to 100 MB each, end-to-end encrypted.">
       <div className={card}>
         <Row title="Photo size" detail="Photos are shrunk and their location removed. Tick Original quality to send one as it is.">
           <Select
@@ -3233,10 +3289,7 @@ function MediaSection() {
             ]}
           />
         </Row>
-        <Row
-          title="Download files automatically"
-          detail="Bigger files wait until you click Download."
-        >
+        <Row title="Download files automatically" detail="Bigger files wait until you click Download.">
           <Select
             label="Download files automatically"
             value={s.autoDownloadMb}
@@ -3249,266 +3302,28 @@ function MediaSection() {
             ]}
           />
         </Row>
-        <GifButtonRow />
       </div>
-    </Section>
-  );
-}
 
-function GifButtonRow() {
-  const { on, set } = useGifButton();
-  const [s, setSetting] = useSetting();
-  const status = useGifStatus().data;
-  return (
-    <>
-      <Row title="GIF button" detail={on ? gifRouteText(status) : "Search and send GIFs from the chat bar."}>
-        <Switch checked={on} onCheckedChange={set} label="GIF button" />
-      </Row>
-      {on && <GifRelayRow />}
-      {on && <GifKeyRow />}
-      {on && status?.directAvailable && s && (
-        <Row
-          title="Search GIFs"
-          detail={
-            <>
-              {GIF_SEARCH_CHOICES.find((c) => c.value === s.gifsSearch)?.detail}
-              {s.gifsSearch !== "mailbox" && ` ${GIF_HEADS_UP}`}
-            </>
-          }
-        >
-          <Select
-            label="How GIFs are searched"
-            value={s.gifsSearch}
-            onChange={(v) => setSetting({ gifsSearch: v })}
-            options={GIF_SEARCH_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
-          />
-        </Row>
-      )}
-    </>
-  );
-}
-
-/**
- * Which GIF relay searches GIFs when no mailbox server can: selfchat's,
- * your own (checked before it's saved), or none.
- */
-function GifRelayRow() {
-  const qc = useQueryClient();
-  const [s, setSetting] = useSetting();
-  const status = useGifStatus().data;
-  const [editing, setEditing] = useState(false);
-  const [address, setAddress] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (!s) return null;
-  const choice: GifRelayChoice = editing ? "own" : s.gifRelay;
-  const choose = (v: GifRelayChoice) => {
-    setError(null);
-    if (v === "own") {
-      // Your own needs its address first; one given before is used again.
-      setAddress(s.gifRelayAddress ?? "");
-      if (!s.gifRelayAddress) return setEditing(true);
-    }
-    setEditing(false);
-    setSetting({ gifRelay: v });
-  };
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.setOwnGifRelay(address);
-      setEditing(false);
-      await qc.invalidateQueries({ queryKey: ["state"] });
-      await qc.invalidateQueries({ queryKey: ["gifStatus"] });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const detail =
-    choice === "none"
-      ? "GIFs are searched only through a mailbox server, or with your own key."
-      : choice === "selfchat" && !status?.selfchatRelay
-        ? "selfchat's GIF relay isn't running yet. Until it is, use your own GIF relay or key."
-        : choice === "own" && s.gifRelayAddress && !editing
-          ? `Yours, at ${s.gifRelayAddress.slice(0, 10)}…. ${GIF_RELAY_DETAIL}`
-          : GIF_RELAY_DETAIL;
-  return (
-    <>
-      <Row title="GIF relay" detail={detail}>
-        <div className="flex items-center gap-1">
-          {choice === "own" && !editing && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setAddress(s.gifRelayAddress ?? "");
-                setEditing(true);
-              }}
-            >
-              Change
-            </Button>
-          )}
-          <Select
-            label="GIF relay"
-            value={choice}
-            onChange={choose}
-            options={[
-              { value: "selfchat", label: "selfchat's GIF relay" },
-              { value: "own", label: "Your own GIF relay" },
-              { value: "none", label: "None" },
-            ]}
-          />
+      <div>
+        <h4 className={cn(labelClass, "mb-2 px-1")}>GIFs</h4>
+        <div className={card}>
+          <Row title="GIF button" detail="Search and send GIFs from the chat bar. A GIF goes as a file, so it shows for everyone.">
+            <Switch checked={gifs.on} onCheckedChange={gifs.set} label="GIF button" />
+          </Row>
+          {gifs.on && <Row title="Your mailbox server" detail={server.text} />}
         </div>
-      </Row>
+      </div>
       <AnimatePresence initial={false}>
-        {editing && (
-          <motion.div key="gif-relay-address" {...collapse} className="overflow-hidden">
-            <form
-              className="flex flex-col gap-2 border-b border-line py-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void save();
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <Input
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="Your GIF relay's address"
-                  aria-label="Your GIF relay's address"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  className="h-8 flex-1 font-mono"
-                />
-                <Button size="sm" variant="ghost" type="button" onClick={() => {
-                    setEditing(false);
-                    setError(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button size="sm" variant="primary" type="submit" disabled={busy || !address.trim()}>
-                  {busy ? "Checking…" : "Save"}
-                </Button>
-              </div>
-              <p className="text-[12.5px] text-faint">
-                On the server, <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">selfchat-gif-relay address</code> prints it.
-                selfchat checks it answers before saving.
-              </p>
-              {error && <p className="text-[12.5px] text-danger">{error}</p>}
-            </form>
+        {gifs.on && (
+          <motion.div key="gif-source" {...collapse} className="overflow-hidden">
+            <h4 className={cn(labelClass, "mb-2 px-1")}>{server.searches ? "When your server can't" : "How GIFs are searched"}</h4>
+            <div className={card}>
+              <GifSourceChoice />
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
-    </>
-  );
-}
-
-const GIF_SERVICES = [
-  { value: "klipy", label: "KLIPY", where: "https://partner.klipy.com" },
-  { value: "giphy", label: "GIPHY", where: "https://developers.giphy.com" },
-] as const;
-
-/** Your own KLIPY and GIPHY keys, kept in this device's key store. With both, searches ask both. */
-function GifKeyRow() {
-  const qc = useQueryClient();
-  const have = useQuery({ queryKey: ["gifKeyServices"], queryFn: () => api.gifKeyServices() }).data ?? [];
-  const [adding, setAdding] = useState<"klipy" | "giphy" | null>(null);
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const done = () => {
-    void qc.invalidateQueries({ queryKey: ["gifKeyServices"] });
-    void qc.invalidateQueries({ queryKey: ["gifStatus"] });
-    void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
-    void qc.invalidateQueries({ queryKey: ["mailbox-details"] });
-  };
-  const save = async (service: "klipy" | "giphy") => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.setGifKey(service, key);
-      setKey("");
-      setAdding(null);
-      done();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      {GIF_SERVICES.map((x) => {
-        const on = have.includes(x.value);
-        return (
-          <Fragment key={x.value}>
-            <Row
-              title={`${x.label} key`}
-              detail={
-                on
-                  ? `On this device. GIFs are searched with it through your built-in mailbox, or straight from here${have.length > 1 ? ", together with your other key" : ""}.`
-                  : `Search ${x.label}'s GIFs with your own free key, through this device's built-in mailbox. Add both to search both.`
-              }
-            >
-              {on ? (
-                <Button size="sm" variant="ghost" onClick={() => void api.removeGifKey(x.value).then(done, (e) => setError(errorMessage(e)))}>
-                  Remove
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setKey("");
-                    setError(null);
-                    setAdding((a) => (a === x.value ? null : x.value));
-                  }}
-                >
-                  {adding === x.value ? "Cancel" : "Add key"}
-                </Button>
-              )}
-            </Row>
-            <AnimatePresence initial={false}>
-              {!on && adding === x.value && (
-                <motion.div key={`gif-key-${x.value}`} {...collapse} className="overflow-hidden">
-                  <form
-                    className="flex flex-col gap-2 border-b border-line py-3"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void save(x.value);
-                    }}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Input
-                        type="password"
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder={`Your ${x.label} API key`}
-                        aria-label={`Your ${x.label} API key`}
-                        value={key}
-                        onChange={(e) => setKey(e.target.value)}
-                        className="h-8 flex-1"
-                      />
-                      <Button size="sm" variant="primary" type="submit" disabled={busy || !key.trim()}>
-                        {busy ? "Checking…" : "Save"}
-                      </Button>
-                    </div>
-                    <p className="text-[12.5px] text-faint">
-                      Get a free key at <ExternalLink url={x.where} />. It stays in this device's key store and is never synced or
-                      backed up.
-                    </p>
-                  </form>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </Fragment>
-        );
-      })}
-      {error && <p className="px-1 pb-2 text-[12.5px] text-danger">{error}</p>}
-    </>
+    </Section>
   );
 }
 
@@ -3517,7 +3332,6 @@ const themePreview = {
   graphite: { ground: "#0a0c0b", pane: "#121615", surface: "#2a3330", line: "#262e2b", fg: "#eef2f0" },
   paper: { ground: "#e2e7e4", pane: "#f6f8f7", surface: "#eef2f0", line: "#dce3df", fg: "#0f1211" },
 };
-
 function ThemeMini({ t }: { t: (typeof themePreview)["paper"] }) {
   return (
     <div className="flex h-full gap-1 p-1.5" style={{ background: t.ground }}>
@@ -3601,18 +3415,25 @@ function AppearanceSection() {
       <div className={card}>
         <TextSizeRow />
       </div>
-      <div className={card}>
-        <Row title="My messages colour" detail="Tints your own messages in chats. Only on this device." />
-        <div className="pt-3 pb-3.5">
-          <ColorChoice
-            name="my-messages-color"
-            label="My messages colour"
-            none="No colour"
-            value={s.myMessagesColor}
-            onChange={(c) => set({ myMessagesColor: c })}
-          />
-        </div>
-      </div>
+      <ColorCard
+        title="My messages colour"
+        detail="Tints your own messages in chats. Only on this device."
+        preview={
+          s.myMessagesColor ? (
+            <span aria-hidden className="size-5 rounded-full border border-line" style={colorSwatch(s.myMessagesColor)} />
+          ) : (
+            <span className="text-[13px] text-muted">No colour</span>
+          )
+        }
+      >
+        <ColorChoice
+          name="my-messages-color"
+          label="My messages colour"
+          none="No colour"
+          value={s.myMessagesColor}
+          onChange={(c) => set({ myMessagesColor: c })}
+        />
+      </ColorCard>
     </Section>
   );
 }

@@ -127,6 +127,8 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// A ring stops on its own this long after the caller's limit, in case the
 /// caller never says it's over.
 const RING_GRACE: Duration = Duration::from_secs(15);
+/// How often a call rings devices it couldn't reach yet, while they wake.
+const RING_AGAIN: Duration = Duration::from_secs(3);
 /// A connection that has sent nothing for this long may be replaced by a new
 /// one from the same device: it dialled again because it lost us.
 const STALE_AFTER: Duration = Duration::from_secs(2);
@@ -822,9 +824,14 @@ impl Net {
             });
         }
         let mut busy_devices = 0;
+        // Devices that didn't answer at all (off, or a phone that's closed).
+        let mut unreached = Vec::new();
         while let Some(done) = rings.join_next().await {
             if let Ok((_, _, true)) = done {
                 busy_devices += 1;
+            }
+            if let Ok((d, false, false)) = &done {
+                unreached.push(d.clone());
             }
             if let Ok((d, true, _)) = done {
                 // Rang after the call moved on (answered elsewhere, or you
@@ -845,8 +852,14 @@ impl Net {
             }
         }
 
+        // A closed phone can still ring: its mailbox servers wake it, and it
+        // answers one of the rings that follow.
+        unreached.retain(|d| self.can_leave_mail_for(d));
+        if !unreached.is_empty() {
+            self.wake_to_ring(&id, req.clone(), unreached.clone(), whose.clone());
+        }
         let nobody = self.slot(|s| s.as_ref().is_some_and(|s| s.is(&id, true, CallState::Ringing) && s.rung.is_empty()));
-        if nobody {
+        if nobody && unreached.is_empty() {
             // Every device that answered at all was on another call: a busy tone.
             let trouble = (busy_devices > 0).then_some(CallTrouble::Busy);
             self.end_ringing(&id, CallOutcome::Missed, None, trouble);
@@ -866,6 +879,56 @@ impl Net {
             }
         });
         Ok(self.current_call().filter(|c| c.id == id).unwrap_or(info))
+    }
+
+    /// Leaves word on their mailboxes that `devices` are being called, so
+    /// their mailbox servers wake them to ring, then rings them again every
+    /// few seconds for as long as the call rings. Each one that answers
+    /// joins the devices that rang.
+    fn wake_to_ring(&self, id: &str, req: Request, devices: Vec<String>, whose: HashMap<String, String>) {
+        let weak = self.weak();
+        let id = id.to_owned();
+        tokio::spawn(async move {
+            {
+                let Some(n) = weak.upgrade() else { return };
+                for d in &devices {
+                    if !n.deposit_with(d, &req, true).await {
+                        tracing::debug!(device = %d, "no mailbox took word of the call");
+                    }
+                }
+            }
+            let mut left = devices;
+            while !left.is_empty() {
+                tokio::time::sleep(RING_AGAIN).await;
+                let Some(n) = weak.upgrade() else { return };
+                let ringing = n.slot(|s| s.as_ref().is_some_and(|s| s.info.id == id && s.info.outgoing && (s.info.state == CallState::Ringing || s.info.group)));
+                if !ringing {
+                    return;
+                }
+                let mut tries = tokio::task::JoinSet::new();
+                for d in left.clone() {
+                    let (n, req) = (n.clone(), req.clone());
+                    tries.spawn(async move { (matches!(n.request_within(&d, &req, RING_AGAIN).await, Ok(Response::Ok)), d) });
+                }
+                while let Some(Ok((rang, d))) = tries.join_next().await {
+                    if !rang {
+                        continue;
+                    }
+                    left.retain(|x| *x != d);
+                    let identity = whose.get(&d).cloned().unwrap_or_default();
+                    let late = n.slot(|s| match s.as_mut() {
+                        Some(s) if s.info.id == id && s.info.outgoing && (s.info.state == CallState::Ringing || s.info.group) => {
+                            s.rung.push((d.clone(), identity));
+                            false
+                        }
+                        _ => true,
+                    });
+                    if late {
+                        n.send_call_end(&id, vec![d], CallEndReason::Answered);
+                    }
+                }
+            }
+        });
     }
 
     /// Your call has rung for as long as it will. Unanswered, it ends as a
@@ -2319,9 +2382,11 @@ async fn watch_call(net: &Weak<Net>, session: &Arc<Session>, speaker: &Arc<Speak
                 *lock(&p.quality) = Some(quality);
                 worst = Some(worst.map_or(quality, |q| q.min(quality)));
                 // Each connection's own quality sets how your voice is sent
-                // to it. Through a relay it stays at Good's bitrate at most:
-                // relays limit how fast each device may send.
-                let want = tuning_for(relay_cap(quality, stats.direct != Some(true)));
+                // to it. Through a shared public relay it stays at Good's
+                // bitrate at most: those limit how fast each device may
+                // send. A mailbox server's own relay doesn't (#159).
+                let throttled = stats.direct != Some(true) && public_relay(stats.relay.as_deref());
+                let want = tuning_for(relay_cap(quality, throttled));
                 *lock(&p.tuning) = want;
                 best = Some(best.map_or(want, |b: Tuning| if want.bitrate > b.bitrate { want } else { b }));
                 rows.push(stats);
@@ -2363,8 +2428,20 @@ fn starting_tuning() -> Tuning {
     Tuning { bitrate: VOICE_BITRATE, ..tuning_for(CallQuality::Good) }
 }
 
+/// Whether a connection through `relay` (its host; None: not known) goes
+/// through one of the shared public relays, which limit each device.
+fn public_relay(relay: Option<&str>) -> bool {
+    let Some(host) = relay.map(|h| h.trim_end_matches('.').to_ascii_lowercase()) else { return true };
+    host.ends_with(".iroh.link")
+        || iroh::endpoint::default_relay_mode()
+            .relay_map()
+            .urls::<Vec<iroh::RelayUrl>>()
+            .iter()
+            .any(|u| u.host_str().is_some_and(|h| h.trim_end_matches('.').eq_ignore_ascii_case(&host)))
+}
+
 /// The quality the voice is tuned for: Excellent drops to Good through a
-/// relay, which limits how fast each device may send.
+/// relay that limits how fast each device may send.
 fn relay_cap(quality: CallQuality, relayed: bool) -> CallQuality {
     if relayed && quality == CallQuality::Excellent {
         CallQuality::Good
@@ -2572,6 +2649,13 @@ mod tests {
         assert_eq!(relay_reason(Some(false), open, Some(NetworkPacket::default())), Some(Unknown));
     }
     use super::*;
+
+    #[test]
+    fn only_the_shared_public_relays_cap_calls() {
+        assert!(public_relay(Some("euc1-1.relay.n0.iroh.link.")));
+        assert!(public_relay(None), "an unknown relay is treated as limited");
+        assert!(!public_relay(Some("relay.example.com")), "a mailbox server's own relay");
+    }
 
     #[test]
     fn a_relay_caps_the_voice_at_good() {

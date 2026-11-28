@@ -67,6 +67,71 @@ pub fn ui_started() {
 /// The app's screens appeared or went away.
 pub fn set_ui_visible(visible: bool) {
     UI_VISIBLE.store(visible, Ordering::SeqCst);
+    // The app's own screen shows a ringing call; the notification is for
+    // when it isn't showing.
+    ring_notice();
+}
+
+/// The network a call rings on: the app's, the background connection's,
+/// or the one a call wake-up started.
+static CALL_NET: Mutex<Option<std::sync::Weak<selfchat_core::net::Net>>> = Mutex::new(None);
+
+/// Calls ring on `net` from now on.
+pub fn set_call_net(net: &Arc<selfchat_core::net::Net>) {
+    *CALL_NET.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::downgrade(net));
+}
+
+fn call_net() -> Option<Arc<selfchat_core::net::Net>> {
+    CALL_NET.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|w| w.upgrade())
+}
+
+/// Shows a ringing call as a notification while the app's screens aren't
+/// showing (the phone is closed, or the app is in the background), and
+/// takes it away once the call stops ringing. Run whenever a call changes.
+pub fn ring_notice() {
+    let ringing = call_net()
+        .and_then(|n| n.current_call())
+        .filter(|c| !c.outgoing && c.state == selfchat_core::CallState::Ringing && !UI_VISIBLE.load(Ordering::SeqCst));
+    #[cfg(target_os = "android")]
+    match ringing {
+        Some(c) => {
+            let json = serde_json::json!({
+                "callId": c.id,
+                "chatId": c.chat_id,
+                "name": c.friend_name,
+                "group": c.group,
+                "ringtone": ringtone(),
+            });
+            jni_entry::ring(&json.to_string());
+        }
+        None => jni_entry::stop_ring(),
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = ringing;
+}
+
+/// Your ringtone (Settings › Sounds), or "quiet" on Do not disturb unless
+/// calls may ring through it: the same rule as the app's own ringing.
+fn ringtone() -> String {
+    let Some(s) = current_core().and_then(|c| c.state().ok()).map(|s| s.settings) else { return "chime".into() };
+    let now = selfchat_core::now_ms();
+    let dnd = s.status == selfchat_core::UserStatus::DoNotDisturb && s.status_until.is_none_or(|t| t > now);
+    if (dnd && !s.ring_on_dnd) || s.ring_volume == 0 {
+        "quiet".into()
+    } else if matches!(s.ringtone.as_str(), "chime" | "bells" | "pulse") {
+        s.ringtone
+    } else {
+        "chime".into()
+    }
+}
+
+/// Declines the call ringing here (the notification's Decline).
+/// Called from an Android thread: the decline is sent from the app's async
+/// runtime, which telling the caller needs.
+pub fn decline_ringing() {
+    if let Some(n) = call_net() {
+        tauri::async_runtime::block_on(async move { n.decline_call() });
+    }
 }
 
 /// An event from the engine while the app's screens own it. A new message
@@ -76,6 +141,10 @@ pub fn set_ui_visible(visible: bool) {
 /// The app's own system notifications are off on Android, so no message is
 /// ever shown twice.
 pub fn after_event(core: &Core, event: &selfchat_core::CoreEvent) {
+    if matches!(event, selfchat_core::CoreEvent::Call) {
+        ring_notice();
+        return;
+    }
     if !matches!(event, selfchat_core::CoreEvent::Incoming { .. }) || UI_VISIBLE.load(Ordering::SeqCst) {
         return;
     }
@@ -241,12 +310,206 @@ fn service_running() -> bool {
     SERVICE_NET.lock().unwrap_or_else(|p| p.into_inner()).is_some()
 }
 
+/// Stops the background connection's quiet listening, when that's what it
+/// runs instead of the network.
+static SERVICE_LISTEN: Mutex<Option<tokio::sync::watch::Sender<bool>>> = Mutex::new(None);
+
+/// Failed attempts to listen in a row before the background connection
+/// runs the whole network instead, as it does without a mailbox server.
+const LISTEN_FAILURES_BEFORE_NETWORK: u32 = 3;
+
+fn listening() -> bool {
+    SERVICE_LISTEN.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+}
+
+/// Stops listening (the app's screens are taking over, or the background
+/// connection is stopping).
+pub fn stop_listening() {
+    if let Some(stop) = SERVICE_LISTEN.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = stop.send(true);
+    }
+}
+
+type Notify = Arc<dyn Fn(Vec<WakeNotification>) + Send + Sync>;
+
+/// The background connection with a mailbox server that can wake this
+/// phone: one quiet connection to it, collecting each time it says so.
+/// Mail from before (the phone was off) is collected first.
+fn start_listening(core: Arc<Core>, notify: Notify) {
+    set_call_sink(&core);
+    let (stop_tx, mut stop) = tokio::sync::watch::channel(false);
+    *SERVICE_LISTEN.lock().unwrap_or_else(|p| p.into_inner()) = Some(stop_tx);
+    tauri::async_runtime::spawn(async move {
+        use selfchat_core::net::listen::{listen_until_woken, retry_after, Woken};
+        collect_now(&core, &notify).await;
+        let cfg = NetConfig::default();
+        let mut failures = 0;
+        loop {
+            let woken = tokio::select! {
+                w = listen_until_woken(&core, &cfg) => w,
+                _ = stop.changed() => return,
+            };
+            match woken {
+                Ok(Woken::Call) => {
+                    failures = 0;
+                    run_woken(&core, &notify, true).await;
+                    if UI_RUNNING.load(Ordering::SeqCst) {
+                        return;
+                    }
+                }
+                Ok(Woken::Mail) => {
+                    failures = 0;
+                    collect_now(&core, &notify).await;
+                }
+                Err(e) if failures + 1 >= LISTEN_FAILURES_BEFORE_NETWORK => {
+                    tracing::info!(error = %e, "can't listen to your mailbox server; keeping the whole network up instead");
+                    run_network(core, notify, &mut stop).await;
+                    return;
+                }
+                Err(e) => {
+                    failures += 1;
+                    tracing::debug!(error = %e, "couldn't listen to your mailbox server; trying again");
+                    tokio::select! {
+                        _ = tokio::time::sleep(retry_after(failures)) => {}
+                        _ = stop.changed() => return,
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// How long a call wake-up waits for the call to reach this device (the
+/// caller rings again every few seconds), and the longest it keeps the
+/// network for one call that's ringing.
+const CALL_ARRIVES_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+const CALL_RINGS_AT_MOST: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// A wake-up: runs the whole network for a moment. For mail, it collects
+/// and shows what's new; for a call, it waits for the call to reach this
+/// device. Either way a call that rings meanwhile keeps the network up, with
+/// a ringing notification, so it can be answered. Opening the app takes the
+/// network over (with the call); otherwise it stops once nothing rings.
+async fn run_woken(core: &Arc<Core>, notify: &Notify, call: bool) {
+    let net = {
+        let _headless = HEADLESS.lock().await;
+        if UI_RUNNING.load(Ordering::SeqCst) || service_running() {
+            return;
+        }
+        set_notify_sink(core, notify.clone());
+        match selfchat_core::net::Net::start(core.clone(), NetConfig::default()).await {
+            Ok(net) => net,
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't start the network for a call");
+                set_call_sink(core);
+                return;
+            }
+        }
+    };
+    set_call_net(&net);
+    *SERVICE_NET.lock().unwrap_or_else(|p| p.into_inner()) = Some(net.clone());
+    let started = std::time::Instant::now();
+    // A moment after collecting for friends' live devices to hand over what
+    // they hold; for a call, long enough for the caller's next ring.
+    let wait = if call {
+        CALL_ARRIVES_WITHIN
+    } else {
+        let _ = tokio::time::timeout(COLLECT_FOR, net.collect_once()).await;
+        started.elapsed() + std::time::Duration::from_secs(2)
+    };
+    let mut rang = false;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        // The app opened and has the network (and the call) now.
+        if !SERVICE_NET.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|n| Arc::ptr_eq(n, &net)) {
+            return;
+        }
+        let call = net.current_call();
+        rang |= call.is_some();
+        let waited = started.elapsed();
+        if (call.is_none() && (rang || waited >= wait)) || waited >= CALL_RINGS_AT_MOST {
+            break;
+        }
+    }
+    let ours = SERVICE_NET.lock().unwrap_or_else(|p| p.into_inner()).take_if(|n| Arc::ptr_eq(n, &net)).is_some();
+    if ours {
+        net.shutdown().await;
+        set_call_sink(core);
+        ring_notice();
+    }
+}
+
+/// A call wake-up from a push service: rings here until the call stops.
+pub fn ring_once(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) + Send + Sync + 'static) {
+    if UI_RUNNING.load(Ordering::SeqCst) || service_running() || listening() {
+        // Something already has the network; the call reaches it.
+        return;
+    }
+    #[cfg(target_os = "android")]
+    selfchat_core::secrets::set_android_dir(data_dir.join("secrets"));
+    let (dir, user) = data_location(data_dir);
+    let Ok(core) = open_core(dir, Box::new(KeyringSecrets::new("selfchat", user))) else { return };
+    if !core.has_account() {
+        return;
+    }
+    let notify: Notify = Arc::new(notify);
+    tauri::async_runtime::block_on(run_woken(&core, &notify, true));
+}
+
+/// Between call wake-ups the engine only needs to say when a call changes.
+fn set_call_sink(core: &Arc<Core>) {
+    core.set_event_sink(|event| {
+        if matches!(event, selfchat_core::CoreEvent::Call) {
+            ring_notice();
+        }
+    });
+}
+
+/// Collects what's waiting, the way a push wake-up does, and shows it.
+async fn collect_now(core: &Arc<Core>, notify: &Notify) {
+    run_woken(core, notify, false).await;
+}
+
+/// The whole network, for when listening isn't possible.
+async fn run_network(core: Arc<Core>, notify: Notify, stop: &mut tokio::sync::watch::Receiver<bool>) {
+    let _headless = HEADLESS.lock().await;
+    if UI_RUNNING.load(Ordering::SeqCst) || *stop.borrow() {
+        return;
+    }
+    set_notify_sink(&core, notify);
+    match selfchat_core::net::Net::start(core, NetConfig::default()).await {
+        Ok(net) => {
+            set_call_net(&net);
+            *SERVICE_NET.lock().unwrap_or_else(|p| p.into_inner()) = Some(net);
+        }
+        Err(e) => tracing::warn!(error = %e, "couldn't start the background connection"),
+    }
+    *SERVICE_LISTEN.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// Shows a notification for each new message the engine gets.
+fn set_notify_sink(core: &Arc<Core>, notify: Notify) {
+    let sink_core = Arc::downgrade(core);
+    core.set_event_sink(move |event| {
+        let Some(core) = sink_core.upgrade() else { return };
+        if matches!(event, selfchat_core::CoreEvent::Call) {
+            ring_notice();
+        } else if matches!(event, selfchat_core::CoreEvent::Incoming { .. }) {
+            if let Ok(n) = core.notifications_for(vec![event]) {
+                if !n.is_empty() {
+                    notify(n);
+                }
+            }
+        }
+    });
+}
+
 /// The background connection: starts the engine without a screen and keeps
 /// it running, telling `notify` about each message to show. False when
 /// there's no account (or nothing to start). When the app's screens have
 /// the engine already, it's theirs and nothing starts.
 pub fn start_connection(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) + Send + Sync + 'static) -> bool {
-    if UI_RUNNING.load(Ordering::SeqCst) || service_running() {
+    if UI_RUNNING.load(Ordering::SeqCst) || service_running() || listening() {
         return true;
     }
     #[cfg(target_os = "android")]
@@ -257,17 +520,13 @@ pub fn start_connection(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) 
         return false;
     }
     apply_pending(&core);
-    let sink_core = Arc::downgrade(&core);
-    core.set_event_sink(move |event| {
-        let Some(core) = sink_core.upgrade() else { return };
-        if matches!(event, selfchat_core::CoreEvent::Incoming { .. }) {
-            if let Ok(n) = core.notifications_for(vec![event]) {
-                if !n.is_empty() {
-                    notify(n);
-                }
-            }
-        }
-    });
+    let notify: Notify = Arc::new(notify);
+    // A mailbox server that can wake this phone: just listen to it.
+    if core.listen_servers().is_ok_and(|s| !s.is_empty()) {
+        start_listening(core, notify);
+        return true;
+    }
+    set_notify_sink(&core, notify);
     tauri::async_runtime::block_on(async move {
         let _headless = HEADLESS.lock().await;
         if UI_RUNNING.load(Ordering::SeqCst) {
@@ -275,6 +534,7 @@ pub fn start_connection(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) 
         }
         match selfchat_core::net::Net::start(core, NetConfig::default()).await {
             Ok(net) => {
+                set_call_net(&net);
                 *SERVICE_NET.lock().unwrap_or_else(|p| p.into_inner()) = Some(net);
                 true
             }
@@ -288,6 +548,7 @@ pub fn start_connection(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) 
 
 /// Stops the background connection (unless the app's screens took it over).
 pub fn stop_connection() {
+    stop_listening();
     if let Some(net) = take_service_net() {
         tauri::async_runtime::block_on(net.shutdown());
     }
@@ -411,6 +672,37 @@ mod jni_entry {
             if result.is_err() {
                 let _ = env.exception_clear();
             }
+        });
+    }
+
+    /// Shows the ringing call (`{"callId","chatId","name","group"}`).
+    pub fn ring(json: &str) {
+        call_kotlin("ring", "(Ljava/lang/String;)V", json);
+    }
+
+    /// No call rings here any more.
+    pub fn stop_ring() {
+        call_kotlin("stopRing", "()V", "");
+    }
+
+    /// The ringing notification's Decline.
+    #[no_mangle]
+    pub extern "system" fn Java_app_selfchat_WakeWorker_declineCall(mut env: JNIEnv, _class: JClass) {
+        remember(&mut env);
+        let _ = std::panic::catch_unwind(super::decline_ringing);
+    }
+
+    /// A call wake-up from a push service: rings until the call stops.
+    #[no_mangle]
+    pub extern "system" fn Java_app_selfchat_WakeWorker_ringOnce(mut env: JNIEnv, _class: JClass, data_dir: JString) {
+        let Some(dir) = text(&mut env, &data_dir) else { return };
+        remember(&mut env);
+        let _ = std::panic::catch_unwind(|| {
+            super::ring_once(&PathBuf::from(dir), |n| {
+                if let Ok(json) = serde_json::to_string(&n) {
+                    call_kotlin("notify", "(Ljava/lang/String;)V", &json);
+                }
+            })
         });
     }
 

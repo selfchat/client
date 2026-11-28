@@ -8,6 +8,9 @@ const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
 export const isIpad =
   /iPad/.test(ua) || (ua.includes("Macintosh") && typeof navigator !== "undefined" && navigator.maxTouchPoints > 1);
 
+/** An Android phone or tablet. */
+export const isAndroid = /Android/.test(ua);
+
 /** iPad, iPhone or Android: no windows to minimise, maximise or close. */
 export const isMobileDevice = isIpad || /iPhone|Android/.test(ua);
 

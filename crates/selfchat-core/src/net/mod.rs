@@ -42,6 +42,7 @@ mod backups;
 mod restore;
 mod setup;
 mod gifs;
+pub mod listen;
 pub mod help;
 pub use help::{HelpSession, HelpStatus};
 pub use gifs::GifRoute;
@@ -741,6 +742,9 @@ impl Net {
             _ => return Err(Error::Protocol("Your mailbox gave an unexpected answer.".into())),
         }
         self.core.add_mailbox(node_id, relay)?;
+        // What it can do, now rather than at the next hourly check: its page
+        // lists it, and a phone needs it to listen there.
+        self.learn_features(node_id).await;
         self.restock(node_id).await;
         if self.dht.is_some() {
             if let Err(e) = self.publish_record().await {
@@ -749,6 +753,13 @@ impl Net {
         }
         self.wake();
         Ok(())
+    }
+
+    /// Asks a mailbox what it can do and keeps the answer.
+    async fn learn_features(&self, id: &str) {
+        if let Ok(NodeResponse::Info { features, .. }) = self.node_call(id, &NodeRequest::Info).await {
+            let _ = self.core.set_mailbox_features(id, &features);
+        }
     }
 
     /// Sends owner commands waiting for your mailboxes (or only `only`).
@@ -832,15 +843,24 @@ impl Net {
     async fn mailbox_loop(net: Weak<Net>) {
         let mut last_sync: Option<std::time::Instant> = None;
         let mut last_info: Option<std::time::Instant> = None;
+        let mut last_unknown: Option<std::time::Instant> = None;
         loop {
             let Some(n) = net.upgrade() else { return };
             // What each of your mailbox servers can do (a relay of its own,
             // GIF search): on start, then hourly.
             if last_info.is_none_or(|t| t.elapsed() >= Duration::from_secs(60 * 60)) {
                 last_info = Some(std::time::Instant::now());
+                last_unknown = last_info;
                 for (id, _) in n.core.mailbox_addresses().unwrap_or_default() {
-                    if let Ok(NodeResponse::Info { features, .. }) = n.node_call(&id, &NodeRequest::Info).await {
-                        let _ = n.core.set_mailbox_features(&id, &features);
+                    n.learn_features(&id).await;
+                }
+            } else if last_unknown.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                // Ones added since (on another of your devices, say), or
+                // that didn't answer: every minute until they do.
+                last_unknown = Some(std::time::Instant::now());
+                for m in n.core.mailboxes().unwrap_or_default() {
+                    if m.features.is_empty() && !m.builtin {
+                        n.learn_features(&m.id).await;
                     }
                 }
             }
@@ -976,13 +996,26 @@ impl Net {
     /// for mailboxes from before inboxes, by identity on their mailbox
     /// servers. True if any took it.
     async fn deposit(&self, device: &str, req: &Request) -> bool {
+        self.deposit_with(device, req, false).await
+    }
+
+    /// Whether anything can hold mail for `device`: its person's inboxes or
+    /// mailbox servers. Only then can a call wake it.
+    pub(crate) fn can_leave_mail_for(&self, device: &str) -> bool {
+        !self.core.inboxes_for_device(device).unwrap_or_default().is_empty()
+            || !self.core.nodes_for_device(device).unwrap_or_default().is_empty()
+    }
+
+    /// [`Net::deposit`]; `ring`: it's a call, so the mailbox wakes the
+    /// device to ring rather than just to collect.
+    pub(crate) async fn deposit_with(&self, device: &str, req: &Request, ring: bool) -> bool {
         // Signed by this device, so the person's app knows who sent it.
         let Ok(json) = self.core.mail_for(device, req) else { return false };
         let inboxes = self.core.inboxes_for_device(device).unwrap_or_default();
         let sealed = if inboxes.is_empty() { None } else { self.core.seal_for_device(device, &json).ok() };
         for (inbox, mailbox) in sealed.as_ref().map(|_| inboxes).unwrap_or_default() {
             let Ok(envelope) = Envelope::for_inbox(&inbox, sealed.as_deref().unwrap_or_default(), now_ms()) else { continue };
-            match self.node_call(&mailbox, &NodeRequest::Deposit { envelope }).await {
+            match self.node_call(&mailbox, &NodeRequest::Deposit { envelope, ring }).await {
                 Ok(NodeResponse::Ok) => return true,
                 // Full, not held there, or unreachable: try the next one.
                 other => tracing::debug!(%mailbox, ?other, "a mailbox didn't take mail"),
@@ -995,7 +1028,7 @@ impl Net {
         let Ok(envelope) = Envelope::new(&identity, &json, now_ms()) else { return false };
         let mut stored = false;
         for node_id in nodes {
-            if let Ok(NodeResponse::Ok) = self.node_call(&node_id, &NodeRequest::Deposit { envelope: envelope.clone() }).await {
+            if let Ok(NodeResponse::Ok) = self.node_call(&node_id, &NodeRequest::Deposit { envelope: envelope.clone(), ring }).await {
                 stored = true;
             }
         }

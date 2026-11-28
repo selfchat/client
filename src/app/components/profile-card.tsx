@@ -10,7 +10,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserPlus, Users } from "@selfchat/ui/icons";
 import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
-import { NAME_CLASS, isHex, pickVars } from "../lib/readable-colors";
+import { nameStyle } from "../lib/readable-colors";
 import type { Contact, Presence, UserStatus } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
 import { findMember, memberContact, roleOf, useCommunities } from "../core/communities";
@@ -196,7 +196,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
           <Avatar name={name} color={color} src={avatar} size="xl" status={presence} />
         </div>
         <h3 className="mt-2 truncate font-display text-lg font-semibold tracking-tight">
-          <span style={pickVars(nameColor, "--name")} className={cn(isHex(nameColor) && NAME_CLASS)}>
+          <span style={nameStyle(nameColor).style} className={nameStyle(nameColor).className}>
             {name}
           </span>
           {isMe && <span className="ml-1.5 text-[13px] font-normal text-faint">(you)</span>}
