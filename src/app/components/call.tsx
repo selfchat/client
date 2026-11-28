@@ -218,8 +218,17 @@ function CallPanel({ call }: { call: CallInfo }) {
     if (!stage) setFocus(false);
   }, [!!stage]); // eslint-disable-line react-hooks/exhaustive-deps
   const stageTitle = stage ? (stage.track === "screen" ? `${stage.name}'s screen` : stage.name) : "";
-  // Your own shared screen shows small, so you can see what others see.
+  // Your own shared screen shows small, so you can see what others see;
+  // clicking it shows it nearly as big as the window.
   const myScreen = sharing ? <MyScreenPreview stream={sharing} /> : null;
+  const [myFocus, setMyFocus] = useState(false);
+  const showMine = useCallback(() => {
+    setFocus(false);
+    setMyFocus(true);
+  }, []);
+  useEffect(() => {
+    if (!sharing) setMyFocus(false);
+  }, [!!sharing]); // eslint-disable-line react-hooks/exhaustive-deps
   const showStrip = !!stage && (call.group || screens.length > 1 || (stage.track === "screen" && showing.length > 0) || !!sharing);
   // Someone's video starting opens the big view, so it can be seen.
   const anyVideo = screens.length + showing.length;
@@ -275,7 +284,7 @@ function CallPanel({ call }: { call: CallInfo }) {
                       video={myCamera ? <SelfView stream={myCamera} /> : null}
                     />
                   )}
-                  {me && myScreen && <VideoTile className="w-36 shrink-0" name={me.name} label="Your screen" color={me.color} src={me.avatar ?? null} speaking={false} video={myScreen} />}
+                  {me && myScreen && <VideoTile className="w-36 shrink-0" name={me.name} label="Your screen" color={me.color} src={me.avatar ?? null} speaking={false} video={myScreen} onPick={showMine} />}
                   {tiles.flatMap((t) => {
                     const out: { key: string; track: VideoTrackName }[] = [];
                     if (screens.includes(t.identity)) out.push({ key: `${t.identity}:screen`, track: "screen" });
@@ -464,7 +473,7 @@ function CallPanel({ call }: { call: CallInfo }) {
                             muted={!call.microphone}
                             video={myCamera ? <SelfView stream={myCamera} /> : null}
                           />,
-                          ...(myScreen ? [<VideoTile key="my-screen" name={me.name} label="Your screen" color={me.color} src={me.avatar ?? null} speaking={false} video={myScreen} />] : []),
+                          ...(myScreen ? [<VideoTile key="my-screen" name={me.name} label="Your screen" color={me.color} src={me.avatar ?? null} speaking={false} video={myScreen} onPick={showMine} />] : []),
                         ]
                       : []),
                     ...tiles.map((t) => (
@@ -488,7 +497,7 @@ function CallPanel({ call }: { call: CallInfo }) {
               <div className="flex flex-wrap items-start justify-center gap-3">
                 {myScreen && !stage && (
                   <div className="flex flex-col items-center gap-2">
-                    <ResizableScreen>{myScreen}</ResizableScreen>
+                    <OwnScreenTile onOpen={showMine}>{myScreen}</OwnScreenTile>
                     <span className="text-[13px] font-medium">Your screen</span>
                   </div>
                 )}
@@ -542,6 +551,9 @@ function CallPanel({ call }: { call: CallInfo }) {
         )}
       </AnimatePresence>
       {CAN_SHARE_SCREEN && <ScreenPicker />}
+      <FocusView open={myFocus && !!sharing} title="Your screen" onClose={() => setMyFocus(false)} strip={null} controls={<CallControls call={call} big />}>
+        <div className="h-full w-full">{myFocus && sharing && <MyScreenPreview stream={sharing} />}</div>
+      </FocusView>
       <FocusView open={focused} title={stageTitle} onClose={() => setFocus(false)} strip={showStrip ? strip : null} controls={<CallControls call={call} big />}>
         <div ref={stageBox} className="relative h-full w-full">
           {focused && stageVideo(true)}
@@ -782,39 +794,24 @@ function MyScreenPreview({ stream }: { stream: MediaStream }) {
   );
 }
 
-const SCREEN_WIDTH_KEY = "selfchat-my-screen-width";
-
-/** Your shared screen's preview, made bigger or smaller by dragging its corner; the size is kept on this device. */
-function ResizableScreen({ children }: { children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [width] = useState(() => {
-    try {
-      return Number(localStorage.getItem(SCREEN_WIDTH_KEY)) || 288;
-    } catch {
-      return 288;
-    }
-  });
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const seen = new ResizeObserver(() => {
-      try {
-        localStorage.setItem(SCREEN_WIDTH_KEY, String(Math.round(el.offsetWidth)));
-      } catch {
-        // Not kept; it still applies now.
-      }
-    });
-    seen.observe(el);
-    return () => seen.disconnect();
-  }, []);
+/** Your shared screen's preview in the call: click it to see it nearly as big as the window. */
+function OwnScreenTile({ children, onOpen }: { children: ReactNode; onOpen: () => void }) {
   return (
-    <div
-      ref={box}
-      style={{ width }}
-      className="aspect-video min-w-48 max-w-[min(90vw,1400px)] resize-x overflow-hidden rounded-xl bg-black"
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label="Show your screen large"
+      data-tooltip="Show it large"
+      className="group relative aspect-video w-80 max-w-full overflow-hidden rounded-xl border border-line bg-black"
     >
       {children}
-    </div>
+      <span
+        aria-hidden
+        className="absolute top-2 right-2 flex size-8 items-center justify-center rounded-lg bg-black/55 text-white/90 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+      >
+        <Maximize2 className="size-4" />
+      </span>
+    </button>
   );
 }
 
