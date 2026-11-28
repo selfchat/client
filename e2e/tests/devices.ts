@@ -144,9 +144,29 @@ export async function addFriend(a: Device, b: Device) {
   // Add friend lives on the Friends page.
   await a.page.getByRole("button", { name: /^Friends/ }).first().click();
   await a.page.getByRole("button", { name: "Add friend" }).first().click();
-  await a.page.getByPlaceholder("7KQ2-M9XD, or paste a link").fill(link);
+  await pasteFriendLink(a.page, link);
   await a.page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(a.page.getByPlaceholder(`Message ${b.name}`)).toBeVisible();
+}
+
+/** In the Add a friend dialog: switch from the code boxes to the link field and paste `link`. */
+export async function pasteFriendLink(page: Page, link: string) {
+  await page.getByRole("button", { name: "Have a link? Paste it instead" }).click();
+  await page.getByPlaceholder("Paste their link").fill(link);
+}
+
+/** A friend or device code shown in blocks (its label reads "Code H 4 T P - 8 W Q N"), as 7KQ2-M9XD. */
+export async function readCode(page: Page, timeout = 3 * 60 * 1000): Promise<string> {
+  const shown = page.getByRole("img", { name: /^Code [A-Z0-9 -]+$/ }).first();
+  await expect(shown).toBeVisible({ timeout });
+  const label = (await shown.getAttribute("aria-label")) ?? "";
+  const chars = label.replace(/^Code /, "").replace(/[^A-Z0-9]/g, "");
+  return `${chars.slice(0, 4)}-${chars.slice(4)}`;
+}
+
+/** Types a code into code boxes (one box per character; the dash isn't typed). */
+export async function typeCode(page: Page, label: string, code: string) {
+  await page.getByRole("textbox", { name: label }).fill(code.replace(/[^A-Za-z0-9]/g, ""));
 }
 
 /** Both add each other, so neither sees a request. */

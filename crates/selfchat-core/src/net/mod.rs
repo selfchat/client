@@ -42,6 +42,7 @@ mod backups;
 mod restore;
 mod setup;
 mod gifs;
+pub mod listen;
 pub mod help;
 pub use help::{HelpSession, HelpStatus};
 pub use gifs::GifRoute;
@@ -86,6 +87,8 @@ const KNOWN_ADDR_MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const UNREACHABLE_FOR_MS: i64 = 30 * 1000;
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_secs(3);
+/// How often to check that the relays your mailbox servers run still answer.
+const OWN_RELAY_CHECK: Duration = Duration::from_secs(60);
 const RECORD_TTL: u32 = 60 * 60;
 const REPUBLISH_EVERY: Duration = Duration::from_secs(30 * 60);
 const RESOLVE_EVERY: Duration = Duration::from_secs(15 * 60);
@@ -98,7 +101,7 @@ const PRESENCE_TTL_SECS: u32 = 6 * 60;
 /// Checking for at most this long.
 const CHECKING_FOR_AT_MOST: Duration = Duration::from_secs(15);
 /// Files fetched at once.
-const BLOB_PARALLEL: usize = 2;
+const BLOB_PARALLEL: usize = 4;
 /// After failing to fetch a file from any device, wait this long.
 const BLOB_RETRY_MS: i64 = 60 * 1000;
 const MAIL_EVERY: Duration = Duration::from_secs(20);
@@ -237,6 +240,28 @@ pub struct Net {
     rings: Mutex<HashMap<String, Vec<i64>>>,
     /// Relays your own mailbox servers run, already added to this device's.
     own_relays: Mutex<HashSet<String>>,
+    /// When the own relays were last checked, and whether the shared public
+    /// relays are set aside because one of them answers.
+    own_relay_check: Mutex<Option<std::time::Instant>>,
+    public_relays_off: std::sync::atomic::AtomicBool,
+}
+
+/// What to do with the shared public relays after checking your own.
+#[derive(Debug, PartialEq, Eq)]
+enum RelayStep {
+    SetPublicAside,
+    BringPublicBack,
+    Stay,
+}
+
+/// `answers`: one of your mailbox servers' relays answered just now.
+/// `off`: the public relays are set aside already.
+fn relay_step(answers: bool, off: bool) -> RelayStep {
+    match (answers, off) {
+        (true, false) => RelayStep::SetPublicAside,
+        (false, true) => RelayStep::BringPublicBack,
+        _ => RelayStep::Stay,
+    }
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -347,6 +372,8 @@ impl Net {
             held_swept: Mutex::new(None),
             rings: Mutex::new(HashMap::new()),
             own_relays: Mutex::new(HashSet::new()),
+            own_relay_check: Mutex::new(None),
+            public_relays_off: std::sync::atomic::AtomicBool::new(false),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -554,6 +581,55 @@ impl Net {
         }
     }
 
+    /// Uses only the relays your mailbox servers run while one of them
+    /// answers, and the shared public relays again when none does. The
+    /// public ones are shared by every app on them and limit each
+    /// connection (#159). Friends are unaffected: a device always dials the
+    /// other device's own relay, whichever that is.
+    fn prefer_own_relays(self: &Arc<Self>) {
+        {
+            let mut last = self.own_relay_check.lock().expect("relay check lock");
+            if last.is_some_and(|t| t.elapsed() < OWN_RELAY_CHECK) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        let own: Vec<String> = self.own_relays.lock().expect("relays lock").iter().cloned().collect();
+        let n = self.clone();
+        tokio::spawn(async move {
+            let mut answers = false;
+            if !own.is_empty() {
+                if let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+                    for url in &own {
+                        let ping = format!("{}/ping", url.trim_end_matches('/'));
+                        if http.get(&ping).send().await.is_ok_and(|r| r.status().is_success()) {
+                            answers = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            let off = n.public_relays_off.load(std::sync::atomic::Ordering::SeqCst);
+            match relay_step(answers, off) {
+                RelayStep::SetPublicAside => {
+                    for url in iroh::endpoint::default_relay_mode().relay_map().urls::<Vec<iroh::RelayUrl>>() {
+                        n.endpoint.remove_relay(&url).await;
+                    }
+                    n.public_relays_off.store(true, std::sync::atomic::Ordering::SeqCst);
+                    tracing::info!("your mailbox server's relay answers: using it instead of the public relays");
+                }
+                RelayStep::BringPublicBack => {
+                    for url in iroh::endpoint::default_relay_mode().relay_map().urls::<Vec<iroh::RelayUrl>>() {
+                        n.endpoint.insert_relay(url.clone(), std::sync::Arc::new(url.into())).await;
+                    }
+                    n.public_relays_off.store(false, std::sync::atomic::Ordering::SeqCst);
+                    tracing::info!("your mailbox server's relay isn't answering: using the public relays again");
+                }
+                RelayStep::Stay => {}
+            }
+        });
+    }
+
     /// Saves where a device was just reached: its relay and the direct
     /// addresses the connection used, so after a restart the app connects
     /// at once instead of waiting for a lookup.
@@ -666,6 +742,9 @@ impl Net {
             _ => return Err(Error::Protocol("Your mailbox gave an unexpected answer.".into())),
         }
         self.core.add_mailbox(node_id, relay)?;
+        // What it can do, now rather than at the next hourly check: its page
+        // lists it, and a phone needs it to listen there.
+        self.learn_features(node_id).await;
         self.restock(node_id).await;
         if self.dht.is_some() {
             if let Err(e) = self.publish_record().await {
@@ -674,6 +753,13 @@ impl Net {
         }
         self.wake();
         Ok(())
+    }
+
+    /// Asks a mailbox what it can do and keeps the answer.
+    async fn learn_features(&self, id: &str) {
+        if let Ok(NodeResponse::Info { features, .. }) = self.node_call(id, &NodeRequest::Info).await {
+            let _ = self.core.set_mailbox_features(id, &features);
+        }
     }
 
     /// Sends owner commands waiting for your mailboxes (or only `only`).
@@ -702,6 +788,28 @@ impl Net {
             }
             other => tracing::debug!(?other, "couldn't stock key packages"),
         }
+    }
+
+    /// One full round of collecting mail, for a phone woken without a
+    /// screen: your mailbox servers, then the inboxes you hold at others,
+    /// then the owner commands waiting (such as where to wake this device).
+    pub async fn collect_once(&self) {
+        let nodes = self.core.mailbox_addresses().unwrap_or_default();
+        let me = self.weak();
+        let collecting: Vec<_> = nodes
+            .into_iter()
+            .filter_map(|(node_id, _)| {
+                let n = me.upgrade()?;
+                Some(tokio::spawn(async move { n.collect_from(&node_id).await }))
+            })
+            .collect();
+        for c in collecting {
+            let _ = c.await;
+        }
+        for (mailbox, key) in self.core.inboxes_to_collect().unwrap_or_default() {
+            self.collect_inbox(&mailbox, &key).await;
+        }
+        self.send_commands(None).await;
     }
 
     /// Collects mail from your mailbox servers every few seconds.
@@ -735,15 +843,24 @@ impl Net {
     async fn mailbox_loop(net: Weak<Net>) {
         let mut last_sync: Option<std::time::Instant> = None;
         let mut last_info: Option<std::time::Instant> = None;
+        let mut last_unknown: Option<std::time::Instant> = None;
         loop {
             let Some(n) = net.upgrade() else { return };
             // What each of your mailbox servers can do (a relay of its own,
             // GIF search): on start, then hourly.
             if last_info.is_none_or(|t| t.elapsed() >= Duration::from_secs(60 * 60)) {
                 last_info = Some(std::time::Instant::now());
+                last_unknown = last_info;
                 for (id, _) in n.core.mailbox_addresses().unwrap_or_default() {
-                    if let Ok(NodeResponse::Info { features, .. }) = n.node_call(&id, &NodeRequest::Info).await {
-                        let _ = n.core.set_mailbox_features(&id, &features);
+                    n.learn_features(&id).await;
+                }
+            } else if last_unknown.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                // Ones added since (on another of your devices, say), or
+                // that didn't answer: every minute until they do.
+                last_unknown = Some(std::time::Instant::now());
+                for m in n.core.mailboxes().unwrap_or_default() {
+                    if m.features.is_empty() && !m.builtin {
+                        n.learn_features(&m.id).await;
                     }
                 }
             }
@@ -879,13 +996,26 @@ impl Net {
     /// for mailboxes from before inboxes, by identity on their mailbox
     /// servers. True if any took it.
     async fn deposit(&self, device: &str, req: &Request) -> bool {
+        self.deposit_with(device, req, false).await
+    }
+
+    /// Whether anything can hold mail for `device`: its person's inboxes or
+    /// mailbox servers. Only then can a call wake it.
+    pub(crate) fn can_leave_mail_for(&self, device: &str) -> bool {
+        !self.core.inboxes_for_device(device).unwrap_or_default().is_empty()
+            || !self.core.nodes_for_device(device).unwrap_or_default().is_empty()
+    }
+
+    /// [`Net::deposit`]; `ring`: it's a call, so the mailbox wakes the
+    /// device to ring rather than just to collect.
+    pub(crate) async fn deposit_with(&self, device: &str, req: &Request, ring: bool) -> bool {
         // Signed by this device, so the person's app knows who sent it.
         let Ok(json) = self.core.mail_for(device, req) else { return false };
         let inboxes = self.core.inboxes_for_device(device).unwrap_or_default();
         let sealed = if inboxes.is_empty() { None } else { self.core.seal_for_device(device, &json).ok() };
         for (inbox, mailbox) in sealed.as_ref().map(|_| inboxes).unwrap_or_default() {
             let Ok(envelope) = Envelope::for_inbox(&inbox, sealed.as_deref().unwrap_or_default(), now_ms()) else { continue };
-            match self.node_call(&mailbox, &NodeRequest::Deposit { envelope }).await {
+            match self.node_call(&mailbox, &NodeRequest::Deposit { envelope, ring }).await {
                 Ok(NodeResponse::Ok) => return true,
                 // Full, not held there, or unreachable: try the next one.
                 other => tracing::debug!(%mailbox, ?other, "a mailbox didn't take mail"),
@@ -898,7 +1028,7 @@ impl Net {
         let Ok(envelope) = Envelope::new(&identity, &json, now_ms()) else { return false };
         let mut stored = false;
         for node_id in nodes {
-            if let Ok(NodeResponse::Ok) = self.node_call(&node_id, &NodeRequest::Deposit { envelope: envelope.clone() }).await {
+            if let Ok(NodeResponse::Ok) = self.node_call(&node_id, &NodeRequest::Deposit { envelope: envelope.clone(), ring }).await {
                 stored = true;
             }
         }
@@ -1015,6 +1145,7 @@ impl Net {
         loop {
             let Some(n) = net.upgrade() else { return };
             let wants = n.core.blob_wants().unwrap_or_default();
+            n.core.set_files_left(wants.len());
             let now = now_ms();
             for want in wants {
                 let start = {
@@ -1212,6 +1343,7 @@ impl Net {
         // Messages nobody got in time show as not sent, with a way to resend.
         self.core.expire_unsent();
         self.use_mailbox_relays();
+        self.prefer_own_relays();
         // Messages held for groups that never arrived: on start, then hourly.
         {
             let mut last = self.held_swept.lock().expect("held lock");
@@ -1692,5 +1824,19 @@ impl Net {
         )
         .map_err(net_err)?;
         Ok(IdentityRecord::from_txt(&packet.txt_records(RECORD_NAME)).ok())
+    }
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+
+    #[test]
+    fn public_relays_step_aside_only_while_your_own_answers() {
+        assert_eq!(relay_step(true, false), RelayStep::SetPublicAside);
+        assert_eq!(relay_step(true, true), RelayStep::Stay);
+        assert_eq!(relay_step(false, true), RelayStep::BringPublicBack);
+        // No relay of your own (or it never answered): nothing changes.
+        assert_eq!(relay_step(false, false), RelayStep::Stay);
     }
 }

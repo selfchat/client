@@ -13,6 +13,7 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen",
     "opener:default",
+    "core:app:allow-exit",
     "process:allow-restart",
     "notification:default"
   ]

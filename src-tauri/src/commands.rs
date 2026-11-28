@@ -11,7 +11,7 @@ use selfchat_core::{
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use crate::{ensure_network, mailbox, HelpState, LinkSession, NetState};
+use crate::{ensure_network, mailbox, HelpState, LinkSession, NetState, OfferSession};
 
 /// What the UI gets when a command fails: a plain-words message it can show.
 #[derive(Debug, Serialize, specta::Type)]
@@ -92,7 +92,10 @@ pub async fn update_profile(core: CoreState<'_>, name: String, color: String) ->
 #[tauri::command]
 #[specta::specta]
 pub async fn update_settings(core: CoreState<'_>, settings: Settings) -> R<Settings> {
-    Ok(core.update_settings(settings)?)
+    let saved = core.update_settings(settings)?;
+    // A phone starts or stops its background connection, and Google's push.
+    crate::wake::sync_connection();
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -417,10 +420,11 @@ fn status_of(listener: Option<&DeviceCodeListener>) -> DeviceCodeStatus {
 }
 
 /// On a new device: shows a code and waits for one of your other devices
-/// to send the account.
+/// to send the account. With `code` (scanned from your other device's
+/// screen), waits under that code instead of making one.
 #[tauri::command]
 #[specta::specta]
-pub async fn start_device_code(app: AppHandle) -> R<DeviceCodeStatus> {
+pub async fn start_device_code(app: AppHandle, code: Option<String>) -> R<DeviceCodeStatus> {
     let core = app.state::<Arc<Core>>().inner().clone();
     if core.has_account() {
         return Err(CommandError { message: "This device already has an account.".into() });
@@ -430,7 +434,7 @@ pub async fn start_device_code(app: AppHandle) -> R<DeviceCodeStatus> {
     if let Some(old) = slot.take() {
         old.stop().await;
     }
-    let listener = DeviceCodeListener::start(core, NetConfig::default()).await?;
+    let listener = DeviceCodeListener::start_with(core, NetConfig::default(), code.as_deref()).await?;
     let status = status_of(Some(&listener));
     *slot = Some(listener);
     drop(slot);
@@ -458,12 +462,13 @@ pub async fn start_device_code(app: AppHandle) -> R<DeviceCodeStatus> {
 #[tauri::command]
 #[specta::specta]
 pub async fn device_code_status(app: AppHandle) -> R<DeviceCodeStatus> {
-    let core = app.state::<Arc<Core>>();
-    if core.has_account() {
-        return Ok(DeviceCodeStatus { state: "done".into(), code: None, message: None });
-    }
     let session = app.state::<LinkSession>();
     let slot = session.0.lock().await;
+    // While a code is showing, its listener says when it's done: the account
+    // arrives a moment before the other device has the answer.
+    if slot.is_none() && app.state::<Arc<Core>>().has_account() {
+        return Ok(DeviceCodeStatus { state: "done".into(), code: None, message: None });
+    }
     Ok(status_of(slot.as_ref()))
 }
 
@@ -487,10 +492,107 @@ pub async fn add_device(app: AppHandle, code: String) -> R<String> {
     Ok(net.add_device(&code).await?)
 }
 
+/// A code this device showed for a new device to scan, and the search for
+/// that device running in the background.
+pub struct DeviceOffer {
+    code: String,
+    task: tauri::async_runtime::JoinHandle<()>,
+    result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+}
+
+/// Where adding a device by its scanning your code is up to.
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceOfferStatus {
+    /// "waiting", "done", "failed" or "idle" (no code showing).
+    pub state: String,
+    /// The code to show, as text and as a QR code.
+    pub code: Option<String>,
+    /// The new device's name, once it's added.
+    pub name: Option<String>,
+    /// Why it failed.
+    pub message: Option<String>,
+}
+
+/// On a device with the account: makes a code to show (as a QR code) and
+/// keeps looking for a new device that scans it, for as long as a code
+/// lasts. Replaces any code showing before.
+#[tauri::command]
+#[specta::specta]
+pub async fn offer_device_code(app: AppHandle) -> R<DeviceOfferStatus> {
+    ensure_network(&app).await;
+    let net = app.state::<NetState>().0.lock().await.clone().ok_or_else(not_started)?;
+    let session = app.state::<OfferSession>();
+    let mut slot = session.0.lock().await;
+    if let Some(old) = slot.take() {
+        old.task.abort();
+    }
+    let code = selfchat_proto::link::new_code();
+    let result = Arc::new(std::sync::Mutex::new(None));
+    let task = {
+        let (code, result) = (code.clone(), result.clone());
+        tauri::async_runtime::spawn(async move {
+            let lasts = std::time::Duration::from_secs(selfchat_proto::link::CODE_TTL_SECS.into());
+            let r = net.add_device_within(&code, lasts).await.map_err(|e| match e {
+                selfchat_core::Error::Protocol(m) if m.starts_with("Couldn't find") => {
+                    "No new device scanned the code in time. Show a new one.".to_owned()
+                }
+                e => CommandError::from(e).message,
+            });
+            *result.lock().expect("offer lock") = Some(r);
+        })
+    };
+    let status = DeviceOfferStatus { state: "waiting".into(), code: Some(code.clone()), name: None, message: None };
+    *slot = Some(DeviceOffer { code, task, result });
+    Ok(status)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn device_offer_status(app: AppHandle) -> R<DeviceOfferStatus> {
+    let session = app.state::<OfferSession>();
+    let slot = session.0.lock().await;
+    let Some(offer) = slot.as_ref() else {
+        return Ok(DeviceOfferStatus { state: "idle".into(), code: None, name: None, message: None });
+    };
+    let code = Some(offer.code.clone());
+    let result = offer.result.lock().expect("offer lock").clone();
+    Ok(match result {
+        None => DeviceOfferStatus { state: "waiting".into(), code, name: None, message: None },
+        Some(Ok(name)) => DeviceOfferStatus { state: "done".into(), code, name: Some(name), message: None },
+        Some(Err(m)) => DeviceOfferStatus { state: "failed".into(), code, name: None, message: Some(m) },
+    })
+}
+
+/// Stops showing the code: a new device scanning it now finds nobody.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_device_offer(app: AppHandle) -> R<()> {
+    if let Some(offer) = app.state::<OfferSession>().0.lock().await.take() {
+        offer.task.abort();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn list_devices(core: CoreState<'_>) -> R<Vec<DeviceInfo>> {
     Ok(core.devices()?)
+}
+
+/// How many files in messages are still on their way to this device.
+#[tauri::command]
+#[specta::specta]
+pub async fn files_left(core: CoreState<'_>) -> R<u32> {
+    Ok(core.files_left())
+}
+
+/// Renames one of your devices, on all of them. An empty name gives this
+/// device back the system's name.
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_device(core: CoreState<'_>, id: String, name: String) -> R<Vec<DeviceInfo>> {
+    Ok(core.rename_device(&id, &name)?)
 }
 
 #[tauri::command]
@@ -1272,6 +1374,20 @@ pub async fn gif_data(app: AppHandle, id: String, preview: bool) -> R<String> {
 #[specta::specta]
 pub async fn share_mailbox_gifs(core: CoreState<'_>, id: String, on: bool) -> R<()> {
     Ok(core.share_mailbox_gifs(&id, on)?)
+}
+
+/// Whether one of your mailbox servers copies your other servers (and they it).
+#[tauri::command]
+#[specta::specta]
+pub async fn mailbox_copies(core: CoreState<'_>, id: String) -> R<bool> {
+    Ok(core.mailbox_copies(&id)?)
+}
+
+/// Turns copying between one mailbox server and your others on or off.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_mailbox_copies(core: CoreState<'_>, id: String, on: bool) -> R<()> {
+    Ok(core.set_mailbox_copies(&id, on)?)
 }
 
 // Backups: your mailboxes, and storage you add ------------------------------------------
@@ -2151,4 +2267,23 @@ pub async fn create_community_invite(
     expires_at: Option<i64>,
 ) -> R<CommunityInviteView> {
     Ok(running_net(&app).await?.create_community_invite(&community_id, max_uses, expires_at).await?)
+}
+
+/// This phone's push token from Google or Apple: your mailboxes wake the
+/// app with it when mail arrives while it's closed. `platform` is "fcm",
+/// "apns" or "apnsSandbox".
+#[tauri::command]
+#[specta::specta]
+pub async fn set_push_token(core: CoreState<'_>, platform: String, token: String) -> R<()> {
+    crate::wake::set_relay_token(&core, &platform, &token)?;
+    Ok(())
+}
+
+/// Stops your mailboxes waking this device (the phone's push token is gone,
+/// or notifications are off).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_push_token(core: CoreState<'_>) -> R<()> {
+    crate::wake::set_target(&core, None)?;
+    Ok(())
 }

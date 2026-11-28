@@ -578,11 +578,12 @@ async exportBackup(path: string) : Promise<Result<null, CommandError>> {
 },
 /**
  * On a new device: shows a code and waits for one of your other devices
- * to send the account.
+ * to send the account. With `code` (scanned from your other device's
+ * screen), waits under that code instead of making one.
  */
-async startDeviceCode() : Promise<Result<DeviceCodeStatus, CommandError>> {
+async startDeviceCode(code: string | null) : Promise<Result<DeviceCodeStatus, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("start_device_code") };
+    return { status: "ok", data: await TAURI_INVOKE("start_device_code", { code }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -616,6 +617,38 @@ async addDevice(code: string) : Promise<Result<string, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * On a device with the account: makes a code to show (as a QR code) and
+ * keeps looking for a new device that scans it, for as long as a code
+ * lasts. Replaces any code showing before.
+ */
+async offerDeviceCode() : Promise<Result<DeviceOfferStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("offer_device_code") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deviceOfferStatus() : Promise<Result<DeviceOfferStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("device_offer_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops showing the code: a new device scanning it now finds nobody.
+ */
+async cancelDeviceOffer() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_device_offer") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async listDevices() : Promise<Result<DeviceInfo[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("list_devices") };
@@ -627,6 +660,29 @@ async listDevices() : Promise<Result<DeviceInfo[], CommandError>> {
 async removeDevice(id: string) : Promise<Result<DeviceInfo[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("remove_device", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Renames one of your devices, on all of them. An empty name gives this
+ * device back the system's name.
+ */
+async renameDevice(id: string, name: string) : Promise<Result<DeviceInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_device", { id, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How many files in messages are still on their way to this device.
+ */
+async filesLeft() : Promise<Result<number, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("files_left") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1228,6 +1284,28 @@ async setOwnGifRelay(address: string) : Promise<Result<null, CommandError>> {
 async shareMailboxGifs(id: string, on: boolean) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("share_mailbox_gifs", { id, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether one of your mailbox servers copies your other servers (and they it).
+ */
+async mailboxCopies(id: string) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mailbox_copies", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Turns copying between one mailbox server and your others on or off.
+ */
+async setMailboxCopies(id: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mailbox_copies", { id, on }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2055,6 +2133,31 @@ async createCommunityInvite(communityId: string, maxUses: number | null, expires
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * This phone's push token from Google or Apple: your mailboxes wake the
+ * app with it when mail arrives while it's closed. `platform` is "fcm",
+ * "apns" or "apnsSandbox".
+ */
+async setPushToken(platform: string, token: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_push_token", { platform, token }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops your mailboxes waking this device (the phone's push token is gone,
+ * or notifications are off).
+ */
+async clearPushToken() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_push_token") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -2862,7 +2965,11 @@ export type CoreEvent =
  * Your favourite GIFs changed on another of your devices, or one of
  * them arrived here.
  */
-{ kind: "gifFavorites" }
+{ kind: "gifFavorites" } | 
+/**
+ * How many files are still on their way to this device changed.
+ */
+{ kind: "filesLeft" }
 /**
  * A custom status: "🏖️ On holiday until Monday", until it ends. Sent to
  * friends as selfchat-proto's `dm::CustomStatus`.
@@ -2900,6 +3007,26 @@ id: string; name: string;
  * The device you're using.
  */
 thisDevice: boolean; addedAt: number; lastSeen: number | null; online: boolean }
+/**
+ * Where adding a device by its scanning your code is up to.
+ */
+export type DeviceOfferStatus = { 
+/**
+ * "waiting", "done", "failed" or "idle" (no code showing).
+ */
+state: string; 
+/**
+ * The code to show, as text and as a QR code.
+ */
+code: string | null; 
+/**
+ * The new device's name, once it's added.
+ */
+name: string | null; 
+/**
+ * Why it failed.
+ */
+message: string | null }
 /**
  * A link preview under a message.
  */
@@ -3986,7 +4113,19 @@ privacy: PrivacySettings;
  * "My messages colour": a `#rrggbb` your own messages are tinted with,
  * on this device. None: no tint.
  */
-myMessagesColor: string | null }
+myMessagesColor: string | null; 
+/**
+ * On a phone: keep a connection open in the background, so messages
+ * arrive and notify while the app is closed. On by default; needs no
+ * one else's servers. Skipped when a push service wakes the phone.
+ */
+backgroundConnection: boolean; 
+/**
+ * On an Android phone: also let Google's push service wake the phone.
+ * Off by default; Google then sees that this phone gets a message
+ * (never who from or what).
+ */
+pushViaGoogle: boolean }
 /**
  * Your own app's client ID, and for Google its client secret (Google
  * doesn't treat a desktop app's as secret, but it stays in the key store

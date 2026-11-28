@@ -2,6 +2,8 @@ import { Outlet, createFileRoute } from "@tanstack/react-router";
 import { CommunityRail } from "../../components/community-rail";
 import { CommunityDialogs } from "../../components/community-dialogs";
 import { useSideLayout } from "../../components/layout";
+import { useCommunities } from "../../core/communities";
+import { useNarrow } from "../../lib/narrow";
 
 export const Route = createFileRoute("/_app/communities")({
   component: CommunitiesLayout,
@@ -14,9 +16,12 @@ export const Route = createFileRoute("/_app/communities")({
  */
 function CommunitiesLayout() {
   const side = useSideLayout();
+  // On a phone, an empty column next to "No communities yet" only squeezes it.
+  const none = useCommunities((c) => c.loaded && c.communities.length === 0);
+  const narrow = useNarrow();
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 gap-2">
-      {!side && <CommunityRail />}
+      {!side && !(narrow && none) && <CommunityRail />}
       <Outlet />
       <CommunityDialogs />
     </div>

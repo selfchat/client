@@ -9,7 +9,7 @@ import { GifButton, gifFull, useGifsAvailable } from "../../../components/gif-bu
 import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { MessageInfoDialog } from "../../../components/message-info";
-import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
+import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "../../../components/people";
 import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
@@ -38,6 +38,7 @@ import {
   useChatPath,
 } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
+import { useNarrow } from "../../../lib/narrow";
 import { useDraft, useDrafts } from "../../../core/drafts";
 import { isMacDesktop } from "../../../lib/platform";
 import { dayLabel, longDate } from "../../../lib/format";
@@ -148,6 +149,9 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const inspectorOpen = useUi((s) => s.inspectorOpen);
   const chatItems = useChatItems();
   const chatMenu = useContextMenu();
+  // On a phone the bar keeps the calls; search, pins and details move into More.
+  const narrow = useNarrow();
+  const showPins = useUi((s) => s.showPins);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const group = chat.kind === "group";
@@ -511,16 +515,22 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                 ) : (
                   <span>Not your friend yet</span>
                 )}
-                <span aria-hidden>·</span>
+                {!narrow && <span aria-hidden>·</span>}
               </>
             )}
-            <Lock className="size-3 shrink-0" />
-            <span className="truncate">
-              {chat.ready ? "End-to-end encrypted" : "Setting up encryption"}
-              {group && ` · ${chat.members.length + 1} people`}
-            </span>
+            {narrow ? (
+              group && <span className="truncate">{chat.members.length + 1} people</span>
+            ) : (
+              <>
+                <Lock className="size-3 shrink-0" />
+                <span className="truncate">
+                  {chat.ready ? "End-to-end encrypted" : "Setting up encryption"}
+                  {group && ` · ${chat.members.length + 1} people`}
+                </span>
+              </>
+            )}
             <AnimatePresence mode="wait" initial={false}>
-              {route && (
+              {route && !narrow && (
                 <motion.span key={route} {...fade} className="flex shrink-0 items-center gap-1">
                   <span aria-hidden>·</span>
                   <span
@@ -582,29 +592,33 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             <Video />
           </Button>
         )}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Search messages"
-          aria-pressed={searching}
-          data-tooltip="Search messages (Ctrl+F)"
-          data-tooltip-side="bottom"
-          onClick={() => setSearching((s) => !s)}
-        >
-          <Search />
-        </Button>
-        <PinsButton chatId={chat.id} />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={inspectorOpen ? "Hide details" : "Show details"}
-          aria-expanded={inspectorOpen}
-          data-tooltip={inspectorOpen ? "Hide details" : "Show details"}
-          data-tooltip-side="bottom"
-          onClick={toggleInspector}
-        >
-          {inspectorOpen ? <PanelRightClose /> : <PanelRight />}
-        </Button>
+        {!narrow && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Search messages"
+              aria-pressed={searching}
+              data-tooltip="Search messages (Ctrl+F)"
+              data-tooltip-side="bottom"
+              onClick={() => setSearching((s) => !s)}
+            >
+              <Search />
+            </Button>
+            <PinsButton chatId={chat.id} />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={inspectorOpen ? "Hide details" : "Show details"}
+              aria-expanded={inspectorOpen}
+              data-tooltip={inspectorOpen ? "Hide details" : "Show details"}
+              data-tooltip-side="bottom"
+              onClick={toggleInspector}
+            >
+              {inspectorOpen ? <PanelRightClose /> : <PanelRight />}
+            </Button>
+          </>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -613,7 +627,17 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           data-tooltip-side="bottom"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            chatMenu.open({ ...e, preventDefault: () => {}, clientX: r.right - 192, clientY: r.bottom + 4 }, chatItems(chat, true));
+            const phoneItems: MenuItem[] = narrow
+              ? [
+                  { label: "Search messages", icon: <Search />, run: () => setSearching(true) },
+                  { label: "Pinned messages", icon: <Pin />, run: showPins },
+                  { label: "Details", icon: <PanelRight />, run: toggleInspector },
+                ]
+              : [];
+            chatMenu.open(
+              { ...e, preventDefault: () => {}, clientX: r.right - 192, clientY: r.bottom + 4 },
+              [...phoneItems, ...chatItems(chat, true)],
+            );
           }}
         >
           <MoreHorizontal />
@@ -709,7 +733,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           ref={composer}
           initialText={draft.text}
           onTextChange={(text) => text !== draft.text && updateDraft(chat.id, { text })}
-          placeholder={`Message ${name}`}
+          placeholder={narrow ? "Message" : `Message ${name}`}
           onSend={(t) => void submit(t)}
           canSendEmpty={files.length > 0}
           people={mentionable}

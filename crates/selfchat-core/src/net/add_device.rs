@@ -4,6 +4,12 @@
 //! endpoint, keyed with the device key it will keep, that answers only the
 //! link protocol and publishes where to find it under the code. An existing
 //! device runs [`Net::add_device`] with the code.
+//!
+//! The code can also start on the existing device: it shows the code (as a
+//! QR code, for a phone's camera) and keeps looking for it with
+//! [`Net::add_device_within`], while the new device scans it and listens
+//! under it with [`DeviceCodeListener::start_with`]. Same protocol either way:
+//! whoever made the code, both devices know it and nobody else does.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -70,7 +76,18 @@ struct Shared {
 
 impl DeviceCodeListener {
     pub async fn start(core: Arc<Core>, cfg: NetConfig) -> Result<Self> {
-        let code = link::new_code();
+        Self::start_with(core, cfg, None).await
+    }
+
+    /// Like [`start`](Self::start), but listens under `code` when it's given:
+    /// one the existing device made and showed, scanned or typed here.
+    pub async fn start_with(core: Arc<Core>, cfg: NetConfig, code: Option<&str>) -> Result<Self> {
+        let code = match code {
+            Some(c) => link::normalize(c).ok_or_else(|| {
+                Error::Protocol("That doesn't look like a code. It's 8 letters and numbers, like 7KQ2-M9XD.".into())
+            })?,
+            None => link::new_code(),
+        };
         let device = DeviceKey::generate();
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(SecretKey::from_bytes(&device.to_bytes()))
@@ -136,8 +153,12 @@ impl DeviceCodeListener {
         for t in &self.tasks {
             t.abort();
         }
-        // Let the last answer reach the other device before closing.
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Let a last error answer reach the other device before closing.
+        // Done is only reported once the other device has the account's
+        // answer and has hung up, so there's nothing left to wait for then.
+        if self.state() != DeviceCodeState::Done {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
         self.endpoint.close().await;
     }
 }
@@ -206,31 +227,45 @@ async fn serve(conn: Connection, shared: Arc<Shared>) {
             break;
         }
         let body = tokio::time::timeout(READ_TIMEOUT, read_frame(&mut recv)).await.unwrap_or_else(|_| Err(crate::Error::Network("The request took too long.".into())));
-        let response = match body.and_then(|b| Ok(dm::decode_frame_body::<LinkRequest>(&b)?)) {
+        let (response, done) = match body.and_then(|b| Ok(dm::decode_frame_body::<LinkRequest>(&b)?)) {
             Ok(req) => {
                 let shared = shared.clone();
                 let remote = remote.clone();
                 tokio::task::spawn_blocking(move || answer(&shared, &remote, req))
                     .await
-                    .unwrap_or_else(|_| LinkResponse::Error { message: "internal error".into() })
+                    .unwrap_or_else(|_| (LinkResponse::Error { message: "internal error".into() }, false))
             }
-            Err(e) => LinkResponse::Error { message: e.to_string() },
+            Err(e) => (LinkResponse::Error { message: e.to_string() }, false),
         };
         if let Ok(frame) = dm::encode_frame(&response) {
             let _ = send.write_all(&frame).await;
             let _ = send.finish();
         }
+        if done {
+            // The account is here. Say so only once the other device has read
+            // the answer (it hangs up then): the app stops listening as soon
+            // as it hears "done", and closing sooner cut off the answer on a
+            // slow connection, so the other device never recorded this one.
+            let _ = tokio::time::timeout(DONE_WAIT, conn.closed()).await;
+            let _ = shared.state.send(DeviceCodeState::Done);
+            return;
+        }
     }
 }
 
-fn answer(shared: &Shared, remote: &str, req: LinkRequest) -> LinkResponse {
+/// How long the new device waits for the other one to hang up after the
+/// account arrives, before saying it's done anyway.
+const DONE_WAIT: Duration = Duration::from_secs(10);
+
+/// The answer to one request, and whether it finished adding this device.
+fn answer(shared: &Shared, remote: &str, req: LinkRequest) -> (LinkResponse, bool) {
     let me = shared.device.public().encode();
     match req {
         LinkRequest::Hello { from, proof } => {
             {
                 let bad = shared.bad.lock().expect("bad lock");
                 if bad.1 >= MAX_BAD_PROOFS_IN_ALL || bad.0.get(remote).is_some_and(|n| *n >= MAX_BAD_PROOFS) {
-                    return LinkResponse::Error { message: "This code has stopped working.".into() };
+                    return (LinkResponse::Error { message: "This code has stopped working.".into() }, false);
                 }
             }
             // Compared in constant time, so timing doesn't hint at the code.
@@ -244,24 +279,21 @@ fn answer(shared: &Shared, remote: &str, req: LinkRequest) -> LinkResponse {
                 if bad.1 >= MAX_BAD_PROOFS_IN_ALL {
                     let _ = shared.state.send(DeviceCodeState::Failed("Too many wrong codes. Start again.".into()));
                 }
-                return LinkResponse::Error { message: "That code doesn't match.".into() };
+                return (LinkResponse::Error { message: "That code doesn't match.".into() }, false);
             }
             *shared.proven.lock().expect("proven lock") = Some(remote.to_owned());
             let _ = shared.state.send(DeviceCodeState::Receiving);
-            LinkResponse::Device { name: this_device_name() }
+            (LinkResponse::Device { name: this_device_name() }, false)
         }
         LinkRequest::Account { sealed, key_packages_needed } => {
             if shared.proven.lock().expect("proven lock").as_deref() != Some(remote) {
-                return LinkResponse::Error { message: "Say hello first.".into() };
+                return (LinkResponse::Error { message: "Say hello first.".into() }, false);
             }
             match receive(shared, remote, &sealed, key_packages_needed) {
-                Ok(r) => {
-                    let _ = shared.state.send(DeviceCodeState::Done);
-                    r
-                }
+                Ok(r) => (r, true),
                 Err(e) => {
                     let _ = shared.state.send(DeviceCodeState::Failed(e.to_string()));
-                    LinkResponse::Error { message: e.to_string() }
+                    (LinkResponse::Error { message: e.to_string() }, false)
                 }
             }
         }
@@ -281,9 +313,20 @@ impl Net {
     /// On an existing device: finds the new device showing `code` and sends
     /// it the account. Returns the new device's name.
     pub async fn add_device(&self, code: &str) -> Result<String> {
+        self.add_device_inner(code, None).await
+    }
+
+    /// Like [`add_device`](Self::add_device), but keeps looking for the new
+    /// device for up to `find_for`: for a code this device made and shows,
+    /// which the new device may not scan for a few minutes.
+    pub async fn add_device_within(&self, code: &str, find_for: Duration) -> Result<String> {
+        self.add_device_inner(code, Some(find_for)).await
+    }
+
+    async fn add_device_inner(&self, code: &str, find_for: Option<Duration>) -> Result<String> {
         let code = link::normalize(code)
             .ok_or_else(|| Error::Protocol("That doesn't look like a code. It's 8 letters and numbers, like 7KQ2-M9XD.".into()))?;
-        let device = self.find_link(&code).await?;
+        let device = self.find_link(&code, find_for).await?;
         let id = endpoint_id(&device)?;
         let conn = tokio::time::timeout(LINK_TIMEOUT, self.endpoint.connect(id, link::ALPN))
             .await
@@ -324,15 +367,22 @@ impl Net {
         Ok(name)
     }
 
-    /// The device id waiting under `code`.
-    async fn find_link(&self, code: &str) -> Result<String> {
+    /// The device id waiting under `code`. With `find_for`, the new device
+    /// may not be there yet (this device made the code), so keep looking.
+    async fn find_link(&self, code: &str, wait: Option<Duration>) -> Result<String> {
+        let find_for = wait.unwrap_or(FIND_FOR);
         if let Some(board) = &self.link_board {
-            return board
-                .lock()
-                .expect("board lock")
-                .get(code)
-                .cloned()
-                .ok_or_else(|| Error::Protocol("No device is showing that code.".into()));
+            let find_for = wait.unwrap_or_default();
+            let started = std::time::Instant::now();
+            loop {
+                if let Some(id) = board.lock().expect("board lock").get(code).cloned() {
+                    return Ok(id);
+                }
+                if started.elapsed() >= find_for {
+                    return Err(Error::Protocol("No device is showing that code.".into()));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
         let dht = self.dht.as_ref().ok_or_else(|| Error::Network("Finding devices online is turned off.".into()))?;
         let key = SecretKey::from_bytes(&link::rendezvous_secret(code)).public();
@@ -353,7 +403,7 @@ impl Net {
                     return Ok(id);
                 }
             }
-            if started.elapsed() > FIND_FOR {
+            if started.elapsed() > find_for {
                 return Err(Error::Protocol(
                     "Couldn't find a device showing that code. Check the code, and that the new device is online.".into(),
                 ));

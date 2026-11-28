@@ -109,6 +109,16 @@ export function useMessageNotifications(currentChatId: string | null) {
     return () => void listener.then((l) => l.unregister()).catch(() => {});
   }, [navigate]);
 
+  // Android: tapping a notification the phone showed while the app was
+  // closed asks the app to open that chat (see MainActivity.kt).
+  useEffect(() => {
+    const w = window as unknown as { __selfchatOpenChat?: (chatId: string) => void };
+    w.__selfchatOpenChat = (chatId) => void navigate({ to: "/direct/$chatId", params: { chatId } });
+    return () => {
+      delete w.__selfchatOpenChat;
+    };
+  }, [navigate]);
+
   useEffect(() => {
     const onFocus = () => {
       const n = notified.current;
@@ -136,6 +146,8 @@ export function useMessageNotifications(currentChatId: string | null) {
       else void playSound(messageSound(e.mentionsMe), { muted: e.muted, mention: e.mentionsMe });
       if (e.muted && !e.mentionsMe) return;
       if (document.hasFocus()) return;
+      // Android shows these itself, also when the app is closed (see wake.rs).
+      if (/Android/.test(navigator.userAgent)) return;
       void (async () => {
         if (await isDnd()) return;
         // The taskbar button flashes too (the Dock icon bounces on a Mac).

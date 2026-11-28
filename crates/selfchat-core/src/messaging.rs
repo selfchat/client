@@ -517,7 +517,10 @@ impl Core {
 
     /// What a mailbox said about itself: its name (None: it has none).
     pub fn set_mailbox_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
-        self.with(|s| s.store.set_node_info(id, name, features))
+        self.with(|s| s.store.set_node_info(id, name, features))?;
+        self.sync_wake();
+        self.sync_siblings();
+        Ok(())
     }
 
     /// The name a mailbox server just reported. The name this device
@@ -540,7 +543,12 @@ impl Core {
 
     /// What a mailbox can do, keeping the name this device remembers.
     pub fn set_mailbox_features(&self, id: &str, features: &[String]) -> Result<()> {
-        self.with(|s| s.store.set_node_features(id, features))
+        self.with(|s| s.store.set_node_features(id, features))?;
+        // A mailbox that now takes wake-ups is told where to wake this device,
+        // and one that can copy others is told about them.
+        self.sync_wake();
+        self.sync_siblings();
+        Ok(())
     }
 
     /// The server setup waiting for a server to connect, if any (still valid).
@@ -715,6 +723,11 @@ impl Core {
         self.with(|s| {
             let me = s.me();
             let chat = s.store.chats()?.into_iter().find(|c| c.id == chat_id).ok_or(Error::UnknownChat)?;
+            // The chat may have been left or deleted while the key packages
+            // were on their way: it never gets a new group then.
+            if s.store.chat_left_at(chat_id)?.is_some() {
+                return Ok(());
+            }
             let group = match s.store.active_group(chat_id)? {
                 Some(g) => g,
                 None => {
@@ -2028,6 +2041,30 @@ pub(crate) mod tests {
         assert_eq!(m.name.as_deref(), Some("Home"), "never Unnamed mailbox for a server you named");
     }
 
+    /// Key packages for a group arrive after its owner deleted it (the
+    /// request for them was on the network meanwhile): no new group starts.
+    #[test]
+    fn key_packages_arriving_after_a_group_was_deleted_start_nothing() {
+        let (alice, bob, carol) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Carol"));
+        befriend(&alice, &bob);
+        befriend(&alice, &carol);
+        let chat = alice.core.create_group_chat("Trip", &[bob.id(), carol.id()]).unwrap();
+        let plan = alice.core.add_plans().unwrap().into_iter().find(|p| p.chat_id == chat.id).expect("alice plans to set the group up");
+        let kps: Vec<Vec<u8>> = [&bob, &carol]
+            .iter()
+            .filter(|d| plan.devices.contains(&d.device()))
+            .map(|d| match d.core.handle_request(&alice.device(), Request::KeyPackage { from: alice.cert(), first: None }) {
+                Response::KeyPackage { key_package } => dm::decode_bytes(&key_package).unwrap(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert!(!kps.is_empty());
+        alice.core.delete_group(&chat.id).unwrap();
+        alice.core.apply_key_packages(&chat.id, &kps).unwrap();
+        assert!(alice.core.with(|s| s.store.active_group(&chat.id)).unwrap().is_none());
+        assert!(alice.core.with(|s| s.store.outbox_devices()).unwrap().is_empty());
+    }
+
     #[test]
     fn a_deleted_message_stays_deleted() {
         let (alice, bob) = (Dev::new("Alice"), Dev::new("Bob"));
@@ -2244,5 +2281,14 @@ pub(crate) mod tests {
         // Linking it again brings it back.
         laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
         assert!(matches!(laptop.core.handle_request(&phone.device(), Request::Ping { from: phone.cert() }), Response::Ok));
+    }
+
+    #[test]
+    fn a_name_colour_can_be_a_gradient() {
+        let alice = Dev::new("Alice");
+        let p = alice.core.set_name_color(Some("gradient:#ff6b6b,#7cb8ff,90".into())).unwrap();
+        assert_eq!(p.name_color.as_deref(), Some("gradient:#ff6b6b,#7cb8ff,90"));
+        assert!(alice.core.set_name_color(Some("gradient:#ff6b6b,90".into())).is_err());
+        assert!(alice.core.set_name_color(Some("red".into())).is_err());
     }
 }

@@ -4,6 +4,7 @@
  * direct chats use), or, in a voice channel, a tile for each person in it.
  * The members panel sits beside it, or slides over it in a narrow window.
  */
+import { useNarrow } from "../lib/narrow";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CornerUpLeft, Hash, LogIn, LogOut, MicOff, PanelLeft, Search, Users, Volume2, X } from "@selfchat/ui/icons";
@@ -188,6 +189,7 @@ interface ChannelProps {
 }
 
 function TextChannel({ community, channel, membersShown, onToggleMembers }: ChannelProps) {
+  const narrow = useNarrow();
   const profile = useProfile();
   const { list, send } = useChannelMessages(community, channel);
   const typingNames = useTypingNames(community, channel.id);
@@ -318,7 +320,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
         onTyping={LIVE ? (on) => on && void api.communityTyping(community.id, channel.id).catch(() => {}) : undefined}
         disabled={community.offline}
         ref={composer}
-        placeholder={`Message #${channel.name}`}
+        placeholder={narrow ? `#${channel.name}` : `Message #${channel.name}`}
         onSend={submit}
         people={mentionable}
         onEditLast={editLast}

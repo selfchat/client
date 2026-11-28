@@ -15,7 +15,7 @@ import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
 import { useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import type { Contact } from "../core/api";
-import { MINE_CLASS, NAME_CLASS, isHex, pickVars, tintVars } from "../lib/readable-colors";
+import { MINE_CLASS, isPicked, nameStyle, tintVars } from "../lib/readable-colors";
 
 export interface Person {
   name: string;
@@ -131,6 +131,11 @@ export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMes
   a.quiet === b.quiet &&
   a.mineColor === b.mineColor,
 );
+
+/** A touch screen: messages swipe to the right to reply. */
+const TOUCH = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
+/** How far a message is swiped before letting go replies to it. */
+const SWIPE_TO_REPLY_PX = 56;
 
 function ChatMessageRow({
   m,
@@ -295,7 +300,7 @@ function ChatMessageRow({
     ) : null;
   const textShown = !m.deleted && !editing && !!m.body && !(m.embed && !quiet && linkOnly(m.body, m.embed.url));
 
-  const tinted = m.mine && isHex(mineColor);
+  const tinted = m.mine && isPicked(mineColor);
   // Right-click, or press and hold on a touch screen, opens the menu. Not
   // on links, files or selected text, which keep the system's own menu.
   const menuHere = !local && !editing && !m.deleted;
@@ -321,7 +326,16 @@ function ChatMessageRow({
       onPointerUp={stopHold}
       onPointerCancel={stopHold}
       onPointerMove={stopHold}
-      style={tinted ? tintVars(mineColor) : undefined}
+      // On a touch screen, swipe a message to the right to reply to it.
+      drag={TOUCH && !editing ? "x" : false}
+      dragDirectionLock
+      dragConstraints={{ left: 0, right: 0 }}
+      dragElastic={{ left: 0, right: 0.4 }}
+      dragSnapToOrigin
+      onDragEnd={(_, info) => {
+        if (info.offset.x > SWIPE_TO_REPLY_PX) onReply();
+      }}
+      style={{ ...(tinted ? tintVars(mineColor) : {}), touchAction: TOUCH ? "pan-y" : undefined }}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
         continued && !m.replyTo ? "py-0.5" : "mt-2 pt-1.5 pb-0.5",
@@ -370,8 +384,8 @@ function ChatMessageRow({
           <div className="flex items-baseline gap-2">
             <span
               {...profile}
-              style={pickVars(author.nameColor, "--name")}
-              className={cn("cursor-pointer font-medium hover:underline", isHex(author.nameColor) ? NAME_CLASS : "text-fg")}
+              style={nameStyle(author.nameColor).style}
+              className={cn("cursor-pointer font-medium hover:underline", nameStyle(author.nameColor).className)}
             >
               {author.name}
             </span>

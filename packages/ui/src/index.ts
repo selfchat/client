@@ -14,4 +14,6 @@ export { useFocusTrap } from "./focus";
 export { EmojiText, isEmojiOnly } from "./emoji-text";
 export { arrive, collapse, drawer, dropSlot, ease, fade, lift, pop, popDown, popUp, reactionPop, sidePanel, spring, slide } from "./motion";
 export { Checkbox } from "./shadcn/checkbox";
+export { InputOTP, InputOTPGroup, InputOTPSlot, InputOTPSeparator } from "./shadcn/input-otp";
+export { CodeInput, CodeBlocks, codeChars, formatCode } from "./code";
 export { Avatar as AvatarRoot, AvatarImage, AvatarFallback, AvatarBadge } from "./shadcn/avatar";
