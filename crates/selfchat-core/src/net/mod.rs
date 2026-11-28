@@ -86,6 +86,8 @@ const KNOWN_ADDR_MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const UNREACHABLE_FOR_MS: i64 = 30 * 1000;
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_secs(3);
+/// How often to check that the relays your mailbox servers run still answer.
+const OWN_RELAY_CHECK: Duration = Duration::from_secs(60);
 const RECORD_TTL: u32 = 60 * 60;
 const REPUBLISH_EVERY: Duration = Duration::from_secs(30 * 60);
 const RESOLVE_EVERY: Duration = Duration::from_secs(15 * 60);
@@ -237,6 +239,42 @@ pub struct Net {
     rings: Mutex<HashMap<String, Vec<i64>>>,
     /// Relays your own mailbox servers run, already added to this device's.
     own_relays: Mutex<HashSet<String>>,
+    /// When the own relays were last checked, and whether the shared public
+    /// relays are set aside because one of them answers.
+    own_relay_check: Mutex<Option<std::time::Instant>>,
+    public_relays_off: std::sync::atomic::AtomicBool,
+}
+
+/// What to do with the shared public relays after checking your own.
+#[derive(Debug, PartialEq, Eq)]
+enum RelayStep {
+    SetPublicAside,
+    BringPublicBack,
+    Stay,
+}
+
+/// `answers`: one of your mailbox servers' relays answered just now.
+/// `off`: the public relays are set aside already.
+fn relay_step(answers: bool, off: bool) -> RelayStep {
+    match (answers, off) {
+        (true, false) => RelayStep::SetPublicAside,
+        (false, true) => RelayStep::BringPublicBack,
+        _ => RelayStep::Stay,
+    }
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+
+    #[test]
+    fn public_relays_step_aside_only_while_your_own_answers() {
+        assert_eq!(relay_step(true, false), RelayStep::SetPublicAside);
+        assert_eq!(relay_step(true, true), RelayStep::Stay);
+        assert_eq!(relay_step(false, true), RelayStep::BringPublicBack);
+        // No relay of your own (or it never answered): nothing changes.
+        assert_eq!(relay_step(false, false), RelayStep::Stay);
+    }
 }
 
 fn net_err<E: std::fmt::Display>(e: E) -> Error {
@@ -347,6 +385,8 @@ impl Net {
             held_swept: Mutex::new(None),
             rings: Mutex::new(HashMap::new()),
             own_relays: Mutex::new(HashSet::new()),
+            own_relay_check: Mutex::new(None),
+            public_relays_off: std::sync::atomic::AtomicBool::new(false),
         });
         *net.me.lock().expect("self lock") = Arc::downgrade(&net);
         let weak = Arc::downgrade(&net);
@@ -552,6 +592,55 @@ impl Net {
                 n.endpoint.insert_relay(url.clone(), std::sync::Arc::new(url.into())).await;
             });
         }
+    }
+
+    /// Uses only the relays your mailbox servers run while one of them
+    /// answers, and the shared public relays again when none does. The
+    /// public ones are shared by every app on them and limit each
+    /// connection (#159). Friends are unaffected: a device always dials the
+    /// other device's own relay, whichever that is.
+    fn prefer_own_relays(self: &Arc<Self>) {
+        {
+            let mut last = self.own_relay_check.lock().expect("relay check lock");
+            if last.is_some_and(|t| t.elapsed() < OWN_RELAY_CHECK) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        let own: Vec<String> = self.own_relays.lock().expect("relays lock").iter().cloned().collect();
+        let n = self.clone();
+        tokio::spawn(async move {
+            let mut answers = false;
+            if !own.is_empty() {
+                if let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+                    for url in &own {
+                        let ping = format!("{}/ping", url.trim_end_matches('/'));
+                        if http.get(&ping).send().await.is_ok_and(|r| r.status().is_success()) {
+                            answers = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            let off = n.public_relays_off.load(std::sync::atomic::Ordering::SeqCst);
+            match relay_step(answers, off) {
+                RelayStep::SetPublicAside => {
+                    for url in iroh::endpoint::default_relay_mode().relay_map().urls::<Vec<iroh::RelayUrl>>() {
+                        n.endpoint.remove_relay(&url).await;
+                    }
+                    n.public_relays_off.store(true, std::sync::atomic::Ordering::SeqCst);
+                    tracing::info!("your mailbox server's relay answers: using it instead of the public relays");
+                }
+                RelayStep::BringPublicBack => {
+                    for url in iroh::endpoint::default_relay_mode().relay_map().urls::<Vec<iroh::RelayUrl>>() {
+                        n.endpoint.insert_relay(url.clone(), std::sync::Arc::new(url.into())).await;
+                    }
+                    n.public_relays_off.store(false, std::sync::atomic::Ordering::SeqCst);
+                    tracing::info!("your mailbox server's relay isn't answering: using the public relays again");
+                }
+                RelayStep::Stay => {}
+            }
+        });
     }
 
     /// Saves where a device was just reached: its relay and the direct
@@ -1235,6 +1324,7 @@ impl Net {
         // Messages nobody got in time show as not sent, with a way to resend.
         self.core.expire_unsent();
         self.use_mailbox_relays();
+        self.prefer_own_relays();
         // Messages held for groups that never arrived: on start, then hourly.
         {
             let mut last = self.held_swept.lock().expect("held lock");
