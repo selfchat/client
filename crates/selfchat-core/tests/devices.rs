@@ -225,3 +225,72 @@ async fn add_a_friend_with_a_code_that_works_once() {
     assert!(err.contains("update selfchat"), "{err}");
     assert!(bob_net.find_friend_code("1234").await.is_err());
 }
+
+/// The other way round: the phone that has the account shows a code (as a QR
+/// code) and waits; the new device scans it a moment later and listens under it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn link_a_device_that_scans_your_code() {
+    let lookup = MemoryLookup::new();
+    let board = DeviceCodeBoard::default();
+    let mut phone = Device::new("Alice");
+    phone.go_online(&lookup, &board).await;
+
+    let code = selfchat_proto::link::new_code();
+    let net = phone.net.clone().unwrap();
+    let waiting = {
+        let code = code.clone();
+        tokio::spawn(async move { net.add_device_within(&code, Duration::from_secs(30)).await })
+    };
+    // Nobody has scanned it yet.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished());
+
+    let laptop = Device::blank();
+    // Scanned as it reads, in whatever case.
+    let listener = DeviceCodeListener::start_with(laptop.core.clone(), cfg(&lookup, &board), Some(&code.to_lowercase()))
+        .await
+        .unwrap();
+    assert_eq!(listener.code, code);
+    lookup.set_endpoint_info(listener.addr());
+
+    let name = waiting.await.unwrap().unwrap();
+    assert!(!name.is_empty());
+    assert_eq!(listener.finished().await, DeviceCodeState::Done);
+    listener.stop().await;
+    assert_eq!(laptop.core.state().unwrap().profile.unwrap().name, "Alice");
+    assert_eq!(phone.core.devices().unwrap().len(), 2);
+
+    // Something that isn't a code is refused before anything starts.
+    let other = Device::blank();
+    assert!(DeviceCodeListener::start_with(other.core.clone(), cfg(&lookup, &board), Some("not a code")).await.is_err());
+}
+
+/// The app stops listening the moment the new device says it's done. That
+/// must not cut off the answer the other device is still reading: on a slow
+/// connection it did, so the device that sent the account reported an error
+/// and never recorded the new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sending_device_hears_back_when_the_new_one_stops_at_once() {
+    let lookup = MemoryLookup::new();
+    let board = DeviceCodeBoard::default();
+    let mut phone = Device::new("Alice");
+    phone.go_online(&lookup, &board).await;
+
+    let laptop = Device::blank();
+    let listener = DeviceCodeListener::start(laptop.core.clone(), cfg(&lookup, &board)).await.unwrap();
+    lookup.set_endpoint_info(listener.addr());
+    let net = phone.net.clone().unwrap();
+    let code = listener.code.clone();
+    let sending = tokio::spawn(async move { net.add_device(&code).await });
+
+    // As the app does: hear "done", then stop straight away.
+    assert_eq!(listener.finished().await, DeviceCodeState::Done);
+    listener.stop().await;
+
+    let name = sending.await.unwrap().expect("the sending device finishes without an error");
+    assert!(!name.is_empty());
+    let devices = phone.core.devices().unwrap();
+    assert_eq!(devices.len(), 2);
+    assert!(devices.iter().any(|d| d.name == name), "the new device is recorded by name: {devices:?}");
+    assert!(laptop.core.has_account());
+}

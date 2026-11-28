@@ -230,10 +230,15 @@ impl Core {
     /// someone joins or leaves, so every member's devices show it. `people`
     /// are identities; none means the call is over.
     pub(crate) fn send_group_call(&self, chat_id: &str, call: &str, started_at: i64, people: Vec<String>) -> Result<()> {
-        // Each update is newer than the last this device knows of.
-        let known = self.group_calls.lock().unwrap_or_else(|p| p.into_inner()).get(chat_id).map_or(0, |c| c.at);
-        let at = now_ms().max(known + 1);
-        self.note_group_call(chat_id, GroupCallState { call: call.to_owned(), started_at, at, people: people.clone() });
+        // Each update is newer than the last this device knows of. Picked and
+        // noted in one step: two updates at once (someone joins as someone
+        // leaves) must not share a time, or the second is taken for a repeat.
+        let at = {
+            let mut calls = self.group_calls.lock().unwrap_or_else(|p| p.into_inner());
+            let at = now_ms().max(calls.get(chat_id).map_or(0, |c| c.at) + 1);
+            calls.insert(chat_id.to_owned(), GroupCallState { call: call.to_owned(), started_at, at, people: people.clone() });
+            at
+        };
         self.with(|s| {
             let msg = AppMessage::GroupCall { call: call.to_owned(), started_at, at, people };
             self.send_app(s, chat_id, &msg, None)?;
@@ -374,6 +379,30 @@ impl Core {
 mod tests {
     use super::*;
 
+
+    /// Joins and leaves reported from several tasks at once each get their
+    /// own time: none is dropped as a repeat of another.
+    #[test]
+    fn group_call_updates_at_the_same_moment_each_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let (alice, _) = crate::tests::core(dir.path());
+        alice.create_account("Alice", "#c8f542").unwrap();
+        let start = now_ms();
+        let (threads, each) = (8, 50);
+        std::thread::scope(|sc| {
+            for t in 0..threads {
+                let alice = &alice;
+                sc.spawn(move || {
+                    for i in 0..each {
+                        alice.send_group_call("trip", "call1", start, vec![format!("p{t}-{i}")]).unwrap();
+                    }
+                });
+            }
+        });
+        // Every update moved the time on by at least one.
+        let at = alice.group_call_in("trip").expect("a call is going on").at;
+        assert!(at >= start + threads * each - 1, "{at} {start}");
+    }
     #[test]
     fn summaries_read_from_each_side() {
         let missed = CallRecord { outcome: CallOutcome::Missed, duration_ms: 0, group: false };

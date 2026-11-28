@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -19,7 +19,7 @@ import {
   Users,
 } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Dialog, Field, Input, Kbd, Spinner, cn, collapse, spring } from "@selfchat/ui";
+import { Avatar, Button, CodeBlocks, CodeInput, Dialog, Field, Input, Kbd, Spinner, codeChars, cn, collapse, formatCode, spring } from "@selfchat/ui";
 import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";
 import {
   useAddFriend,
@@ -71,17 +71,26 @@ export function Dialogs() {
   );
 }
 
+/** A touch screen: fields don't take focus by themselves (that opens the keyboard). */
+const TOUCH = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
+
 function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const add = useAddFriend();
   const navigate = useNavigate();
   const [input, setInput] = useState("");
+  // Typing a code in the boxes, or a link in a text field.
+  const [byLink, setByLink] = useState(false);
   const [found, setFound] = useState<FoundFriend | null>(null);
   const [finding, setFinding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The code being looked up: an answer for an older one is dropped.
+  const looking = useRef<string | null>(null);
 
   useEffect(() => {
     if (!open) {
+      looking.current = null;
       setInput("");
+      setByLink(false);
       setFound(null);
       setError(null);
       add.reset();
@@ -101,22 +110,33 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
     }
   };
 
-  const submit = async () => {
+  const submit = async (value = input) => {
     setError(null);
-    if (looksLikeCode(input)) {
+    if (looksLikeCode(value)) {
       // A code: find whose it is, and show them before adding.
+      const code = formatCode(value);
+      looking.current = code;
       setFinding(true);
       try {
-        setFound(await api.findFriendCode(input));
+        const who = await api.findFriendCode(code);
+        if (looking.current === code) setFound(who);
       } catch (e) {
-        setError(errorMessage(e));
+        if (looking.current === code) setError(errorMessage(e));
       } finally {
-        setFinding(false);
+        if (looking.current === code) setFinding(false);
       }
     } else {
-      await addLink(input.trim());
+      await addLink(value.trim());
     }
   };
+  const changed = (value: string) => {
+    looking.current = null;
+    setFinding(false);
+    setInput(value);
+    setFound(null);
+    setError(null);
+  };
+  const ready = byLink ? !!input.trim() : codeChars(input).length === 8;
 
   return (
     <Dialog open={open} onClose={onClose} title="Add a friend" description="Give them your code, or type theirs." className="max-w-lg">
@@ -129,46 +149,71 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
         className="mt-5 flex flex-col gap-3 border-t border-line pt-5"
         onSubmit={(e) => {
           e.preventDefault();
-          if (input.trim() && !found) void submit();
+          if (ready && !found) void submit();
         }}
       >
-        <Field label="Their code or link" error={error ?? undefined}>
-          <div className="flex gap-2">
-            <Input
-              autoFocus
-              placeholder="7KQ2-M9XD, or paste a link"
-              className="font-mono text-[14px] tracking-wide"
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                setFound(null);
-                setError(null);
-              }}
-            />
-            <Button variant="primary" type="submit" disabled={!input.trim() || finding || add.isPending || !!found}>
+        <Field label={byLink ? "Their link" : "Their code"} error={error ?? undefined}>
+          <div className={cn("flex flex-wrap items-center gap-2", !byLink && "justify-center sm:justify-start")}>
+            {byLink ? (
+              <Input
+                autoFocus
+                placeholder="Paste their link"
+                className="min-w-0 flex-1 text-[14px]"
+                value={input}
+                onChange={(e) => changed(e.target.value)}
+              />
+            ) : (
+              <CodeInput
+                // Not on a phone: the keyboard would cover your own code.
+                autoFocus={!TOUCH}
+                label="Their code"
+                value={input}
+                onChange={changed}
+                onComplete={(c) => void submit(c)}
+                // A link pasted into the boxes: take it as a link.
+                onPasteOther={(text) => {
+                  setByLink(true);
+                  changed(text);
+                }}
+              />
+            )}
+            <Button variant="primary" type="submit" disabled={!ready || finding || add.isPending || !!found}>
               {finding ? <Spinner className="size-4" /> : looksLikeCode(input) ? <Search /> : <UserPlus />}
               {finding ? "Finding…" : looksLikeCode(input) ? "Find" : "Add"}
             </Button>
           </div>
+          <button
+            type="button"
+            className="mt-2 w-fit text-[12.5px] text-muted underline-offset-2 hover:text-fg hover:underline"
+            onClick={() => {
+              setByLink((b) => !b);
+              changed("");
+            }}
+          >
+            {byLink ? "Type a code instead" : "Have a link? Paste it instead"}
+          </button>
         </Field>
         <AnimatePresence initial={false}>
           {found && (
             <motion.div {...collapse} className="overflow-hidden">
-              <div className="flex items-center gap-3 rounded-xl border border-volt/40 bg-volt-soft px-3.5 py-3">
+              {/* The words keep 12rem; on a phone the buttons go under them. */}
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-volt/40 bg-volt-soft px-3.5 py-3">
                 <Avatar name={found.name || "?"} color="#8a8f98" />
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 flex-1 basis-48">
                   <span className="block truncate font-medium">{found.name || "Someone"}</span>
                   <span className="block text-[12.5px] text-muted">
                     Is this who you meant? Your safety code with them starts{" "}
                     <span className="font-mono text-fg">{found.safety}</span>: check it's the same on their screen.
                   </span>
                 </span>
-                <Button variant="ghost" size="sm" onClick={() => setFound(null)}>
-                  Not them
-                </Button>
-                <Button variant="primary" size="sm" disabled={add.isPending} onClick={() => void addLink(found.link, found.code)}>
-                  <UserPlus /> Add {found.name ? found.name.split(" ")[0] : ""}
-                </Button>
+                <span className="ml-auto flex gap-2">
+                  <Button variant="ghost" size="sm" onClick={() => setFound(null)}>
+                    Not them
+                  </Button>
+                  <Button variant="primary" size="sm" disabled={add.isPending} onClick={() => void addLink(found.link, found.code)}>
+                    <UserPlus /> Add {found.name ? found.name.split(" ")[0] : ""}
+                  </Button>
+                </span>
               </div>
             </motion.div>
           )}
@@ -225,12 +270,10 @@ export function MyCode() {
 
   return (
     <div>
-      <div className="flex items-center gap-4 rounded-2xl border border-line bg-surface px-5 py-4">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface px-4 py-4 sm:px-5">
+        <div className="min-w-0">
           <div className="text-[12.5px] font-medium text-muted">Your code</div>
-          <div className="mt-0.5 font-mono text-[34px] leading-tight font-semibold tracking-[0.12em] text-fg" data-selectable>
-            {code ? code.code : error ? "—" : "····-····"}
-          </div>
+          <CodeBlocks code={code && !error ? code.code : null} className="mt-1.5" />
           <div className={cn("mt-0.5 text-[12px]", code?.used ? "text-success" : "text-faint")}>
             {error ??
               (code?.used
@@ -240,7 +283,7 @@ export function MyCode() {
                   : "Making your code…")}
           </div>
         </div>
-        <div className="flex flex-col gap-1.5">
+        <div className="flex gap-1.5">
           <Button size="sm" disabled={!code || code.used} onClick={() => code && void copy("code", code.code)}>
             {copied === "code" ? <Check /> : <Copy />} {copied === "code" ? "Copied" : "Copy"}
           </Button>

@@ -56,6 +56,8 @@ async fn messages_wait_on_the_mailbox_server() {
     net_thando.pair_mailbox_server(&link.encode()).await.unwrap();
     assert_eq!(bob.mailboxes().unwrap().len(), 1);
     assert_eq!(bob.identity_record().unwrap().nodes, vec![node_id.clone()]);
+    // What it can do is known at once, not at the next hourly check.
+    assert!(bob.mailboxes().unwrap()[0].features.iter().any(|f| f == "mailbox"));
 
     // Bob goes offline. Alice adds him; Alice's app would learn Bob's
     // node from his identity record on the DHT (no DHT in this test).
@@ -207,6 +209,8 @@ async fn a_server_started_with_a_setup_token_pairs_and_shows_its_details() {
     laptop.add_endpoint_info(net.addr());
     endpoint.endpoint().address_lookup().unwrap().add(laptop);
     let node_id = id_string(&endpoint.id());
+    // selfchat-mailbox is built on the older protocol until its next release: same JSON.
+    let token = serde_json::from_value(serde_json::to_value(&token).unwrap()).unwrap();
     endpoint.start_setup(token).await.unwrap();
 
     eventually("the laptop pairs with the server", 30, || alice.mailboxes().unwrap().iter().any(|n| n.id == node_id)).await;

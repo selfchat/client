@@ -28,7 +28,7 @@ tauri-build = { version = "2", features = [] }
 selfchat-core = { workspace = true, features = ["specta"] }
 selfchat-proto.workspace = true
 # The built-in mailbox: the same node as selfchat-server, in-process.
-selfchat-mailbox = { git = "https://github.com/selfchat/server", tag = "v0.28.0", default-features = false, features = ["iroh", "gifs"] }
+selfchat-mailbox = { git = "https://github.com/selfchat/server", tag = "v0.29.0", default-features = false, features = ["iroh", "gifs"] }
 # GIF search from selfchat/gif-relay, for searching directly.
 selfchat-gifs = { git = "https://github.com/selfchat/gif-relay", tag = "v0.1.0" }
 serde.workspace = true
@@ -67,6 +67,11 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-avf-audio = { version = "0.3", features = ["std", "AVAudioSession", "AVAudioSessionRoute", "AVAudioSessionTypes", "block2"] }
 objc2-foundation = { version = "0.3", features = ["std", "NSArray", "NSString"] }
+
+# Android: the background job that collects mail after a wake-up calls in
+# through JNI (see src/wake.rs).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 [target.'cfg(windows)'.dependencies]
 # Telling whether the computer is locked or going to sleep, for Away.

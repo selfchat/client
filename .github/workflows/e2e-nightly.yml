@@ -81,6 +81,15 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
+      # The deploy key is only used to fetch dependencies, and is gone
+      # before anything is built or run, as in ci.yml.
+      - run: cargo fetch --locked
+      - name: Delete the deploy key before building
+        shell: bash
+        run: |
+          tmp="$RUNNER_TEMP"
+          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
+          rm -rf "$tmp/server-ssh"
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
       - run: pnpm --filter @selfchat/e2e test tests/real-network.spec.ts

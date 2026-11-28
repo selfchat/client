@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
-import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useNarrow } from "../../lib/narrow";
@@ -41,6 +41,7 @@ import {
   X,
   Upload,
   ChevronLeft,
+  ChevronDown,
 } from "@selfchat/ui/icons";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
 import {
@@ -48,9 +49,9 @@ import {
   errorMessage,
   type CheckState,
   type CustomStatus,
-  type GifRelayChoice,
   type Mailbox,
   type MailboxDetails,
+  type MailboxHolds,
   type NoiseStrength,
   type Settings,
   type Theme,
@@ -63,13 +64,13 @@ import {
   useIgnored,
   useConnectionCheck,
   useDevices,
-  useAddDevice,
   useCall,
   useNetworkStatus,
   useMailboxDetails,
   useMailboxes,
   useMailboxesConnections,
   useRemoveDevice,
+  useRenameDevice,
   useRemoveMailbox,
   useSetAvatar,
   useSetNameColor,
@@ -91,10 +92,13 @@ import { CustomStatusDialog, statusText } from "../../components/custom-status";
 import { MyCode } from "../../components/dialogs";
 import { InlineEdit } from "../../components/inline-edit";
 import { isBuiltIn, mailboxName } from "../../lib/mailboxes";
-import { HoldForFriends } from "../../components/mailbox-friends";
+import { HoldForFriends, useMailboxOffers, offersKey } from "../../components/mailbox-friends";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
-import { GIF_HEADS_UP, GIF_RELAY_DETAIL, GIF_SEARCH_CHOICES, gifRouteText, useGifButton, useGifStatus } from "../../components/gif-button";
+import { useGifButton } from "../../components/gif-button";
+import { GifSourceChoice, useServerSearches } from "../../components/gif-source";
 import { RemoveDeviceDialog } from "../../components/remove-device";
+import { AddDevicePanel } from "../../components/add-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
 import { DocsLink, ExternalLink } from "../../components/docs-link";
 import { SETTINGS_DOCS } from "../../lib/docs";
@@ -102,7 +106,7 @@ import { ChooseFriendsDialog, HelpFriendDialog, namesList, useFriendRecovery, us
 import { bannerStyle } from "../../lib/banner";
 import { BannerPicker } from "../../components/banner-picker";
 import { ColorChoice } from "../../components/color-choice";
-import { NAME_CLASS, pickVars } from "../../lib/readable-colors";
+import { nameStyle, parseGradient, readable } from "../../lib/readable-colors";
 import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
 import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
 import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
@@ -114,7 +118,7 @@ import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
 import { HIDDEN, shownAddress } from "../../lib/addresses";
-import { isMobileDevice } from "../../lib/platform";
+import { isAndroid, isMobileDevice } from "../../lib/platform";
 import { forgetTrustedSites, trustedSites } from "../../lib/trusted-links";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -192,7 +196,7 @@ const groups: { label: string; pages: Page[] }[] = [
         id: "node",
         label: "Mailbox",
         icon: Inbox,
-        keywords: "mailbox server offline docker raspberry pi always on pair setup",
+        keywords: "mailbox server offline docker raspberry pi always on pair setup built-in this device held by friends hold messages for friends copies copying wake phones relay gif",
         body: (sub) => (sub === "friends" ? <MailboxFriendsSection /> : sub ? <MailboxDetailsSection id={sub} /> : <MailboxSection />),
         useSubpages: () => [
           ...(useMailboxes().data ?? []).map((n) => ({ id: n.id, label: mailboxName(n), dot: n.online ? "ok" : "warning" }) as const),
@@ -206,12 +210,24 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: "This device",
     pages: [
-      // Starting with the computer and the tray: there's neither on an iPad.
-      ...(isMobileDevice
+      // On a computer: the tray and starting with it. On Android: how
+      // messages and calls reach the phone while selfchat is closed. Neither
+      // on an iPhone or iPad.
+      ...(isMobileDevice && !isAndroid
         ? []
-        : [{ id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> } satisfies Page]),
+        : [
+            {
+              id: "background",
+              label: "Running in the background",
+              icon: Power,
+              keywords: isAndroid
+                ? "background connection connected closed notifications calls ring battery push google unifiedpush ntfy"
+                : "tray start login startup minimised away close quit",
+              body: () => <BackgroundSection />,
+            } satisfies Page,
+          ]),
       { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free clean up delete old automatic", body: () => <StorageSection /> },
-      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom my messages colour color tint", body: () => <AppearanceSection /> },
+      { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom my messages colour color tint layout tabs side column sidebar communities", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
     ],
   },
@@ -465,7 +481,7 @@ function Section({
     <section id={id}>
       <header className="mb-7 flex items-start gap-4">
         {Icon && (
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">
+          <span className="flex size-11 shrink-0 max-sm:hidden items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">
             <Icon className="size-5" />
           </span>
         )}
@@ -500,8 +516,10 @@ const groupLabel = "mt-6 mb-2 px-1 text-[12px] font-medium uppercase tracking-wi
 
 function Row({ title, detail, children, className }: { title: ReactNode; detail?: ReactNode; children?: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex items-center gap-4 border-b border-line py-3.5 last:border-b-0", className)}>
-      <div className="min-w-0 flex-1">
+    // The words keep at least 13rem: on a phone a button goes under them
+    // rather than squeezing them; a switch still fits beside them.
+    <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line py-3.5 last:border-b-0", className)}>
+      <div className="min-w-0 flex-1 basis-52">
         <div className="font-medium">{title}</div>
         {detail && <div className="mt-0.5 text-[13px] leading-relaxed text-faint">{detail}</div>}
       </div>
@@ -608,21 +626,66 @@ function ProfileSection() {
   );
 }
 
+/**
+ * A card for picking a colour that opens when you ask: the row shows the
+ * colour now (`preview`), and the button beside it opens the palette and
+ * picker below. Closed to begin with.
+ */
+function ColorCard({ title, detail, preview, children }: { title: string; detail: string; preview: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={card}>
+      <Row title={title} detail={detail}>
+        <div className="flex items-center gap-2">
+          {preview}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={open}
+            aria-label={open ? `Hide ${title.toLowerCase()} choices` : `Change ${title.toLowerCase()}`}
+            data-tooltip={open ? "Hide" : "Change"}
+            onClick={() => setOpen((o) => !o)}
+          >
+            <motion.span animate={{ rotate: open ? 180 : 0 }} transition={spring.snappy} className="flex">
+              <ChevronDown className="size-4" />
+            </motion.span>
+          </Button>
+        </div>
+      </Row>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div key="colors" {...collapse} className="overflow-hidden">
+            <div className="border-t border-line px-1.5 pt-3 pb-3.5">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** A small swatch of a picked colour (or gradient), as it looks on Graphite. */
+function colorSwatch(c: string | null): Record<string, string> {
+  const g = parseGradient(c);
+  if (g) return { background: `linear-gradient(${g.angle}deg, ${readable(g.from, "graphite")}, ${readable(g.to, "graphite")})` };
+  return c ? { background: readable(c, "graphite") } : {};
+}
+
 /** Name colour: friends see your username in it, in groups too. */
 function NameColor({ name, color }: { name: string; color: string | null }) {
   const set = useSetNameColor();
   return (
-    <div className={card}>
-      <Row title="Name colour" detail="Friends see your username in this colour, in groups too. It's adjusted to stay readable on each theme.">
-        <span style={pickVars(color, "--name")} className={cn("max-w-40 truncate font-medium", color ? NAME_CLASS : "text-fg")}>
+    <ColorCard
+      title="Name colour"
+      detail="Friends see your username in this colour, in groups too. It's adjusted to stay readable on each theme."
+      preview={
+        <span style={nameStyle(color).style} className={cn("max-w-40 truncate font-medium", nameStyle(color).className)}>
           {name}
         </span>
-      </Row>
-      <div className="pt-3 pb-3.5">
-        <ColorChoice name="name-color" label="Name colour" none="Usual colour" value={color} onChange={(c) => set.mutate(c)} />
-        {set.error && <p className="mt-2 text-[12.5px] text-danger">{errorMessage(set.error)}</p>}
-      </div>
-    </div>
+      }
+    >
+      <ColorChoice name="name-color" label="Name colour" none="Usual colour" value={color} onChange={(c) => set.mutate(c)} />
+      {set.error && <p className="mt-2 text-[12.5px] text-danger">{errorMessage(set.error)}</p>}
+    </ColorCard>
   );
 }
 
@@ -885,10 +948,8 @@ function FriendRecoveryCards() {
 
 function DevicesSection() {
   const devices = useDevices().data ?? [];
-  const link = useAddDevice();
   const remove = useRemoveDevice();
   const [adding, setAdding] = useState(false);
-  const [code, setCode] = useState("");
   const [added, setAdded] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [replacing, setReplacing] = useState(false);
@@ -903,9 +964,10 @@ function DevicesSection() {
           <Row
             key={d.id}
             title={
-              <span className="flex items-center gap-2">
-                <DeviceIcon name={d.name} /> {d.name}
-                {d.thisDevice && <span className="text-[12px] font-normal text-faint">This device</span>}
+              <span className="flex min-w-0 items-center gap-2">
+                <DeviceIcon name={d.name} />
+                <DeviceName id={d.id} name={d.name} thisDevice={d.thisDevice} />
+                {d.thisDevice && <span className="shrink-0 text-[12px] font-normal text-faint">This device</span>}
               </span>
             }
             detail={
@@ -947,48 +1009,15 @@ function DevicesSection() {
       )}
 
       {adding ? (
-        <form
-          className="mt-3 flex flex-col gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              const name = await link.mutateAsync(code.trim());
-              setAdded(name);
-              setCode("");
-              setAdding(false);
-            } catch {
-              // Shown below.
-            }
+        <AddDevicePanel
+          onAdded={(name) => {
+            setAdded(name);
+            setAdding(false);
           }}
-        >
-          <Field
-            label="Code from the new device"
-            hint={'On the new device, install selfchat and choose "Sign in with your phone or computer". Type the code it shows.'}
-            error={link.error ? errorMessage(link.error) : undefined}
-          >
-            <div className="flex gap-2">
-              <Input
-                autoFocus
-                placeholder="7KQ2-M9XD"
-                maxLength={11}
-                className="font-mono tracking-widest uppercase"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
-              <Button variant="primary" type="submit" disabled={code.replace(/[\s-]/g, "").length !== 8 || link.isPending}>
-                {link.isPending ? "Adding…" : "Add"}
-              </Button>
-              <Button type="button" variant="ghost" onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-            </div>
-          </Field>
-          {link.isPending && (
-            <p className="text-[13px] text-faint">Finding the new device and sending your chats. This can take up to a minute.</p>
-          )}
-        </form>
+          onClose={() => setAdding(false)}
+        />
       ) : (
-        <Button className="mt-3" onClick={() => { setAdded(null); link.reset(); setAdding(true); }}>
+        <Button className="mt-3" onClick={() => { setAdded(null); setAdding(true); }}>
           <Smartphone /> Add a device
         </Button>
       )}
@@ -1005,6 +1034,23 @@ function DevicesSection() {
       <ReplaceWordsDialog open={replacing} onClose={() => setReplacing(false)} />
       <TailscaleNote />
     </Section>
+  );
+}
+
+/** A device's name, with a pencil to change it on all your devices. */
+function DeviceName({ id, name, thisDevice }: { id: string; name: string; thisDevice: boolean }) {
+  const rename = useRenameDevice();
+  return (
+    <InlineEdit
+      value={name}
+      label="device name"
+      placeholder={thisDevice ? "This device's own name" : "Device name"}
+      maxLength={64}
+      allowEmpty={thisDevice}
+      compact
+      error={rename.error ? errorMessage(rename.error) : undefined}
+      onSave={(next) => rename.mutateAsync({ id, name: next })}
+    />
   );
 }
 
@@ -1031,19 +1077,20 @@ function MailboxSection() {
   const nodes = list.data;
   const connections = useMailboxesConnections(nodes ?? []);
   const mailbox = useSetMailbox();
-  const gif = useGifStatus().data;
   const backups = useBackupStorages().data;
   const [adding, setAdding] = useState(false);
   if (!s || !nodes) return null;
+  // Computers can run a built-in mailbox; phones and tablets can't.
+  const canHaveBuiltIn = !isMobileDevice;
 
   const open = (sub?: string) => void navigate({ to: "/settings", hash: sub ? `node/${sub}` : "node", replace: true });
   const hasMailbox = s.builtinMailbox || nodes.length > 0;
   const online = nodes.filter((n) => n.online).length;
-  const servers = nodes.filter((n) => !isBuiltIn(n));
+  // This computer's built-in mailbox has its own row with its switch, on or off.
+  const here = nodes.find((n) => n.builtin);
+  const others = nodes.filter((n) => !n.builtin);
   const lastBackup = Math.max(0, ...(backups ?? []).map((b) => b.lastBackupAt ?? 0));
   const schedules = [...new Set((backups ?? []).map((b) => scheduleSummary(b.schedule)))];
-  // GIF search is set up on a mailbox server: open the one that has it, or the first.
-  const gifServer = servers.find((n) => n.online && n.features.includes("gifs")) ?? servers[0];
 
   return (
     <Section id="node" title="Mailbox" description="Holds your messages while your devices are off, so nothing gets missed.">
@@ -1056,7 +1103,7 @@ function MailboxSection() {
             </span>
           )}
           <AnimatePresence initial={false}>
-            {nodes.length > 0 && !adding && (
+            {(nodes.length > 0 || canHaveBuiltIn) && !adding && (
               <motion.div key="add" {...fade} className="ml-auto">
                 <Button size="sm" onClick={() => setAdding(true)}>
                   <Server /> Add a mailbox server
@@ -1076,11 +1123,24 @@ function MailboxSection() {
           )}
         </AnimatePresence>
 
-        {nodes.length > 0 ? (
+        {others.length > 0 || canHaveBuiltIn ? (
           <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-            {nodes.map((n, i) => (
-              <MailboxListRow key={n.id} n={n} connection={connections[i]?.data} checking={!!connections[i]?.isLoading} onOpen={() => open(n.id)} />
-            ))}
+            {others.map((n) => {
+              const i = nodes.indexOf(n);
+              return <MailboxListRow key={n.id} n={n} connection={connections[i]?.data} checking={!!connections[i]?.isLoading} onOpen={() => open(n.id)} />;
+            })}
+            {canHaveBuiltIn &&
+              (here ? (
+                <MailboxListRow
+                  n={here}
+                  connection={connections[nodes.indexOf(here)]?.data}
+                  checking={!!connections[nodes.indexOf(here)]?.isLoading}
+                  onOpen={() => open(here.id)}
+                  control={<BuiltInSwitch on disabled={mailbox.isPending} onChange={(v) => mailbox.mutate(v)} />}
+                />
+              ) : (
+                <BuiltInOffRow on={s.builtinMailbox} disabled={mailbox.isPending} onChange={(v) => mailbox.mutate(v)} />
+              ))}
           </div>
         ) : (
           !adding && (
@@ -1090,7 +1150,7 @@ function MailboxSection() {
               </span>
               <div className="mt-3 font-medium">No mailbox yet</div>
               <p className="mt-1 max-w-[44ch] text-[13px] leading-relaxed text-muted">
-                Add a mailbox server, or turn on the built-in mailbox below, so messages wait for you while your devices are off.
+                Add a mailbox server so messages wait for you while your devices are off. A computer with selfchat can hold them too, while it's on.
               </p>
               <Button variant="primary" className="mt-4" onClick={() => setAdding(true)}>
                 <Server /> Add a mailbox server
@@ -1100,16 +1160,11 @@ function MailboxSection() {
         )}
       </div>
 
+      <HeldByFriends />
+
       <div>
         <h4 className={cn(labelClass, "mb-2 px-1")}>Common tasks</h4>
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <Row
-            className="px-4"
-            title={<TaskTitle icon={<Monitor className="size-4" />}>Built-in mailbox</TaskTitle>}
-            detail="Hold messages on this computer while it's on. It can't read them."
-          >
-            <Switch label="Built-in mailbox" checked={s.builtinMailbox} disabled={mailbox.isPending} onCheckedChange={(v) => mailbox.mutate(v)} />
-          </Row>
           <LinkRow
             icon={<Users className="size-4" />}
             title="Hold messages for my friends"
@@ -1120,13 +1175,6 @@ function MailboxSection() {
             }
             value={s.hold.on ? "On" : "Off"}
             onClick={() => open("friends")}
-          />
-          <LinkRow
-            icon={<Smile className="size-4" />}
-            title="GIF search"
-            detail={gifRouteText(gif)}
-            value={gif ? (gif.route === "none" ? "Off" : "On") : undefined}
-            onClick={() => (gifServer ? open(gifServer.id) : void navigate({ to: "/settings", hash: "media", replace: true }))}
           />
           <LinkRow
             icon={<Archive className="size-4" />}
@@ -1192,11 +1240,14 @@ function MailboxListRow({
   connection,
   checking,
   onOpen,
+  control,
 }: {
   n: Mailbox;
   connection: MailboxDetails | undefined;
   checking: boolean;
   onOpen: () => void;
+  /** A switch at the end of the row (the built-in mailbox's). */
+  control?: ReactNode;
 }) {
   const how = !n.online ? null : connection?.connection ? (connection.connection.direct ? "Direct" : "Through a relay") : checking ? "Checking…" : null;
   const kind = isBuiltIn(n) ? "Built-in mailbox" : "Mailbox server";
@@ -1229,7 +1280,71 @@ function MailboxListRow({
           <Shimmer active={how === "Checking…"}>{how}</Shimmer>
         </span>
       )}
+      {control && (
+        <span onClick={(e) => e.stopPropagation()} className="shrink-0">
+          {control}
+        </span>
+      )}
       <ChevronRight className="size-4 shrink-0 text-faint" />
+    </div>
+  );
+}
+
+/** The built-in mailbox's one switch, at the end of its row in "Your mailboxes". */
+function BuiltInSwitch({ on, disabled, onChange }: { on: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+  return <Switch label="Built-in mailbox" checked={on} disabled={disabled} onCheckedChange={onChange} />;
+}
+
+/** This computer's built-in mailbox while it's off (or starting): what it does, and its switch. */
+function BuiltInOffRow({ on, disabled, onChange }: { on: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="flex items-center gap-3 border-b border-line px-4 py-3.5 last:border-b-0">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
+        <Monitor className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">This device</div>
+        <div className="mt-0.5 text-[13px] leading-relaxed text-faint">
+          {on ? "Built-in mailbox · Starting…" : "Built-in mailbox · Off. Turn it on to hold messages on this computer while it's on. It can't read them."}
+        </div>
+      </div>
+      <BuiltInSwitch on={on} disabled={disabled} onChange={onChange} />
+    </div>
+  );
+}
+
+/** Friends' mailboxes that hold your messages, under your own; each can be stopped. */
+function HeldByFriends() {
+  const qc = useQueryClient();
+  const offers = useMailboxOffers().data ?? [];
+  const [stopping, setStopping] = useState<{ identity: string; name: string } | null>(null);
+  // One row per friend, however many of their mailboxes hold yours.
+  const friends = [...new Map(offers.filter((o) => !o.outgoing && o.state === "accepted").map((o) => [o.identity, o.name])).entries()];
+  if (friends.length === 0) return null;
+  return (
+    <div>
+      <h4 className={cn(labelClass, "mb-2 px-1")}>Held by friends</h4>
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+        {friends.map(([identity, name]) => (
+          <Row key={identity} className="px-4" title={`${name}'s mailbox`} detail="Holds your messages while your devices are off. It can't read them.">
+            <Button size="sm" variant="ghost" onClick={() => setStopping({ identity, name })}>
+              Stop
+            </Button>
+          </Row>
+        ))}
+      </div>
+      <ConfirmDialog
+        open={!!stopping}
+        onClose={() => setStopping(null)}
+        title={`Stop ${stopping?.name ?? ""} holding your messages?`}
+        description="Your friends stop leaving your messages there, and your devices stop collecting from it."
+        action="Stop"
+        onConfirm={async () => {
+          if (!stopping) return;
+          await api.stopFriendHoldingMine(stopping.identity);
+          await qc.invalidateQueries({ queryKey: offersKey });
+        }}
+      />
     </div>
   );
 }
@@ -1376,8 +1491,9 @@ function MailboxDetailsSection({ id }: { id: string }) {
   const details = useMailboxDetails(id, !!node?.online);
   const hideIps = useAppState().data?.settings.privacy.hideAddresses ?? true;
   const remove = useRemoveMailbox();
-  const mailbox = useSetMailbox();
   const [forgotten, setForgotten] = useState<string[]>([]);
+  const [forgetting, setForgetting] = useState<{ id: string; name: string } | null>(null);
+  const [removing, setRemoving] = useState(false);
   const back = () => void navigate({ to: "/settings", hash: "node", replace: true });
 
   if (!node) {
@@ -1467,22 +1583,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
           </div>
         </div>
 
-        {node.builtin && (
-          <div>
-            <h4 className={cn(labelClass, "mb-2 px-1")}>Settings</h4>
-            <div className={card}>
-              <Row title="Built-in mailbox" detail="Hold messages on this computer while it's on. It can't read them.">
-                <Switch
-                  label="Built-in mailbox"
-                  checked
-                  disabled={mailbox.isPending}
-                  onCheckedChange={(v) => !v && mailbox.mutate(false, { onSuccess: back })}
-                />
-              </Row>
-            </div>
-            {mailbox.error && <p className="mt-2 px-1 text-[12.5px] text-danger">{errorMessage(mailbox.error)}</p>}
-          </div>
-        )}
+        {ownServer && <WhatItDoes node={node} holds={h} />}
 
         {ownServer && <MailboxGifs id={id} features={node.features} />}
 
@@ -1528,12 +1629,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={async () => {
-                          if (!confirm(`Make this mailbox forget ${dev.name}? It stops holding messages and backups for it.`)) return;
-                          await api.forgetMailboxDevice(id, dev.id);
-                          setForgotten((f) => [...f, dev.id]);
-                          void qc.invalidateQueries({ queryKey: ["mailbox-details", id] });
-                        }}
+                        onClick={() => setForgetting({ id: dev.id, name: dev.name })}
                       >
                         Forget
                       </Button>
@@ -1548,7 +1644,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
           <div className={card}>
             <Row
               title="Turn it off"
-              detail={`It's ${node.builtinOn}'s built-in mailbox, so turn it off there: Settings › Mailbox › Built-in mailbox. Then it goes from all your devices.`}
+              detail={`It's ${node.builtinOn}'s built-in mailbox, so turn it off there with the switch on its This device row in Settings › Mailbox. Then it goes from all your devices.`}
             />
           </div>
         )}
@@ -1561,11 +1657,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
                 variant="ghost"
                 className="text-danger"
                 disabled={remove.isPending}
-                onClick={async () => {
-                  if (!confirm(`Remove ${mailboxName(node)} from all your devices? They stop collecting messages from it.`)) return;
-                  await remove.mutateAsync(id);
-                  back();
-                }}
+                onClick={() => setRemoving(true)}
               >
                 Remove
               </Button>
@@ -1573,7 +1665,135 @@ function MailboxDetailsSection({ id }: { id: string }) {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={!!forgetting}
+        onClose={() => setForgetting(null)}
+        title={`Forget ${forgetting?.name ?? "this device"}?`}
+        description="This mailbox stops holding messages and backups for it."
+        action="Forget"
+        danger
+        onConfirm={async () => {
+          if (!forgetting) return;
+          await api.forgetMailboxDevice(id, forgetting.id);
+          setForgotten((f) => [...f, forgetting.id]);
+          void qc.invalidateQueries({ queryKey: ["mailbox-details", id] });
+        }}
+      />
+      <ConfirmDialog
+        open={removing}
+        onClose={() => setRemoving(false)}
+        title={`Remove ${mailboxName(node)}?`}
+        description="All your devices stop collecting messages from it. What it holds stays on the server."
+        action="Remove"
+        danger
+        onConfirm={async () => {
+          await remove.mutateAsync(id);
+          back();
+        }}
+      />
     </section>
+  );
+}
+
+/**
+ * What one of your mailbox servers does for you: each job, whether it's on,
+ * and in one line how to get it when it isn't. Copying your other servers
+ * has its switch here.
+ */
+function WhatItDoes({ node, holds }: { node: Mailbox; holds: MailboxHolds | null | undefined }) {
+  const qc = useQueryClient();
+  const nodes = useMailboxes().data ?? [];
+  const has = (f: string) => node.features.includes(f);
+  const otherServers = nodes.filter((n) => n.id !== node.id && !isBuiltIn(n));
+  const copies = useQuery({ queryKey: ["mailbox-copies", node.id], queryFn: () => api.mailboxCopies(node.id), enabled: has("sync") });
+  const [error, setError] = useState<string | null>(null);
+  const relay = node.features.some((f) => f.startsWith("relay="));
+  const on = <span className="text-[13px] text-muted">On</span>;
+  return (
+    <div>
+      <h4 className={cn(labelClass, "mb-2 px-1")}>What it does</h4>
+      <div className={card}>
+        <Row
+          title="Holds your messages"
+          detail={
+            has("limits-from-config")
+              ? "Messages wait here while your devices are off. How much it holds and for how long are set in the server's config file."
+              : "Messages wait here while your devices are off."
+          }
+        >
+          {on}
+        </Row>
+        <Row
+          title="Wakes your phones"
+          detail={
+            has("wake")
+              ? "Your phones hear about new messages straight away, even with selfchat closed."
+              : "Update selfchat-server to wake your phones when a message arrives."
+          }
+        >
+          {has("wake") && on}
+        </Row>
+        <Row
+          title="Keeps your files"
+          detail={
+            has("blobs")
+              ? "Pictures and files you send wait here, so friends and your new devices get them while you're offline."
+              : "Update selfchat-server to keep your files."
+          }
+        >
+          {has("blobs") && <span className="text-[13px] text-muted">{holds ? formatSize(holds.fileBytes) : "On"}</span>}
+        </Row>
+        <Row
+          title="Keeps your backups"
+          detail={
+            has("backups")
+              ? "A copy of your chats and friends, locked with your recovery words. Choose how often in Backups."
+              : "Update selfchat-server to keep backups."
+          }
+        >
+          {has("backups") && <span className="text-[13px] text-muted">{holds ? `${holds.backups} kept` : "On"}</span>}
+        </Row>
+        <Row
+          title="Copies your other mailbox servers"
+          detail={
+            !has("sync")
+              ? "Update selfchat-server so it can copy your other servers."
+              : otherServers.length === 0
+                ? "Add another mailbox server and they copy each other, so losing one loses nothing."
+                : "Your messages, files and backups are on each of your servers, so losing one loses nothing."
+          }
+        >
+          {has("sync") && otherServers.length > 0 && (
+            <Switch
+              label="Copies your other mailbox servers"
+              checked={copies.data ?? true}
+              disabled={copies.isLoading}
+              onCheckedChange={async (v) => {
+                setError(null);
+                try {
+                  await api.setMailboxCopies(node.id, v);
+                  void qc.invalidateQueries({ queryKey: ["mailbox-copies", node.id] });
+                } catch (e) {
+                  setError(errorMessage(e));
+                }
+              }}
+            />
+          )}
+        </Row>
+        <Row
+          title="Your relay"
+          detail={
+            relay
+              ? "When your devices can't connect directly, their traffic goes through this server. It can't read anything."
+              : "Give the server a web address and it can pass traffic between your devices when they can't connect directly."
+          }
+        >
+          {relay ? on : <span className="text-[13px] text-faint">Not set up</span>}
+        </Row>
+      </div>
+      {error && <p className="mt-2 px-1 text-[12.5px] text-danger">{error}</p>}
+    </div>
   );
 }
 
@@ -2187,6 +2407,53 @@ function systemName() {
   return ua.includes("Windows") ? "Windows" : ua.includes("Mac") ? "your Mac" : "your computer";
 }
 
+/**
+ * Running in the background, on a phone: how messages reach it while the
+ * app is closed. A connection of its own by default, with no one else's
+ * servers; Google's push service only if you turn it on.
+ */
+function PhoneBackground() {
+  const [s, set] = useSetting();
+  if (!s) return null;
+  const android = /Android/.test(navigator.userAgent);
+  return (
+    <Section
+      id="background"
+      title="Running in the background"
+      description="Get messages and calls while selfchat is closed."
+    >
+      <div className={card}>
+        <Row
+          title="Stay connected in the background"
+          detail={
+            s.backgroundConnection
+              ? "selfchat keeps a connection open, so messages arrive straight away. With a mailbox server, it's one quiet connection to it, which uses less battery."
+              : "Messages arrive when you open selfchat, or when a push service wakes it."
+          }
+        >
+          <Switch
+            label="Stay connected in the background"
+            checked={s.backgroundConnection}
+            onCheckedChange={(v) => set({ backgroundConnection: v })}
+          />
+        </Row>
+        {android && (
+          <Row
+            title="Wake through Google's push service"
+            detail="Uses less battery than staying connected. Google then sees that this phone gets a message, never who from or what. Off unless you turn it on."
+          >
+            <Switch label="Wake through Google's push service" checked={s.pushViaGoogle} onCheckedChange={(v) => set({ pushViaGoogle: v })} />
+          </Row>
+        )}
+      </div>
+      <p className="mt-3 text-[13px] text-muted">
+        Have a UnifiedPush app, like ntfy? selfchat uses it by itself: your mailbox servers wake the phone through it, with no
+        connection kept open.
+      </p>
+    </Section>
+  );
+}
+
 function BackgroundSection() {
   const [s, set] = useSetting();
   const qc = useQueryClient();
@@ -2195,6 +2462,7 @@ function BackgroundSection() {
   const nodes = useMailboxes().data ?? [];
   const mailboxOn = s?.builtinMailbox || nodes.length > 0;
   if (!s) return null;
+  if (isMobileDevice) return <PhoneBackground />;
   const system = systemName();
   const startsWithSystem = login.data ?? false;
   return (
@@ -3003,13 +3271,11 @@ function CleanupRows() {
 
 function MediaSection() {
   const [s, set] = useSetting();
+  const gifs = useGifButton();
+  const server = useServerSearches();
   if (!s) return null;
   return (
-    <Section
-      id="media"
-      title="Files"
-      description="Send files up to 100 MB each, end-to-end encrypted."
-    >
+    <Section id="media" title="Files" description="Send files up to 100 MB each, end-to-end encrypted.">
       <div className={card}>
         <Row title="Photo size" detail="Photos are shrunk and their location removed. Tick Original quality to send one as it is.">
           <Select
@@ -3023,10 +3289,7 @@ function MediaSection() {
             ]}
           />
         </Row>
-        <Row
-          title="Download files automatically"
-          detail="Bigger files wait until you click Download."
-        >
+        <Row title="Download files automatically" detail="Bigger files wait until you click Download.">
           <Select
             label="Download files automatically"
             value={s.autoDownloadMb}
@@ -3039,266 +3302,28 @@ function MediaSection() {
             ]}
           />
         </Row>
-        <GifButtonRow />
       </div>
-    </Section>
-  );
-}
 
-function GifButtonRow() {
-  const { on, set } = useGifButton();
-  const [s, setSetting] = useSetting();
-  const status = useGifStatus().data;
-  return (
-    <>
-      <Row title="GIF button" detail={on ? gifRouteText(status) : "Search and send GIFs from the chat bar."}>
-        <Switch checked={on} onCheckedChange={set} label="GIF button" />
-      </Row>
-      {on && <GifRelayRow />}
-      {on && <GifKeyRow />}
-      {on && status?.directAvailable && s && (
-        <Row
-          title="Search GIFs"
-          detail={
-            <>
-              {GIF_SEARCH_CHOICES.find((c) => c.value === s.gifsSearch)?.detail}
-              {s.gifsSearch !== "mailbox" && ` ${GIF_HEADS_UP}`}
-            </>
-          }
-        >
-          <Select
-            label="How GIFs are searched"
-            value={s.gifsSearch}
-            onChange={(v) => setSetting({ gifsSearch: v })}
-            options={GIF_SEARCH_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
-          />
-        </Row>
-      )}
-    </>
-  );
-}
-
-/**
- * Which GIF relay searches GIFs when no mailbox server can: selfchat's,
- * your own (checked before it's saved), or none.
- */
-function GifRelayRow() {
-  const qc = useQueryClient();
-  const [s, setSetting] = useSetting();
-  const status = useGifStatus().data;
-  const [editing, setEditing] = useState(false);
-  const [address, setAddress] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (!s) return null;
-  const choice: GifRelayChoice = editing ? "own" : s.gifRelay;
-  const choose = (v: GifRelayChoice) => {
-    setError(null);
-    if (v === "own") {
-      // Your own needs its address first; one given before is used again.
-      setAddress(s.gifRelayAddress ?? "");
-      if (!s.gifRelayAddress) return setEditing(true);
-    }
-    setEditing(false);
-    setSetting({ gifRelay: v });
-  };
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.setOwnGifRelay(address);
-      setEditing(false);
-      await qc.invalidateQueries({ queryKey: ["state"] });
-      await qc.invalidateQueries({ queryKey: ["gifStatus"] });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const detail =
-    choice === "none"
-      ? "GIFs are searched only through a mailbox server, or with your own key."
-      : choice === "selfchat" && !status?.selfchatRelay
-        ? "selfchat's GIF relay isn't running yet. Until it is, use your own GIF relay or key."
-        : choice === "own" && s.gifRelayAddress && !editing
-          ? `Yours, at ${s.gifRelayAddress.slice(0, 10)}…. ${GIF_RELAY_DETAIL}`
-          : GIF_RELAY_DETAIL;
-  return (
-    <>
-      <Row title="GIF relay" detail={detail}>
-        <div className="flex items-center gap-1">
-          {choice === "own" && !editing && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setAddress(s.gifRelayAddress ?? "");
-                setEditing(true);
-              }}
-            >
-              Change
-            </Button>
-          )}
-          <Select
-            label="GIF relay"
-            value={choice}
-            onChange={choose}
-            options={[
-              { value: "selfchat", label: "selfchat's GIF relay" },
-              { value: "own", label: "Your own GIF relay" },
-              { value: "none", label: "None" },
-            ]}
-          />
+      <div>
+        <h4 className={cn(labelClass, "mb-2 px-1")}>GIFs</h4>
+        <div className={card}>
+          <Row title="GIF button" detail="Search and send GIFs from the chat bar. A GIF goes as a file, so it shows for everyone.">
+            <Switch checked={gifs.on} onCheckedChange={gifs.set} label="GIF button" />
+          </Row>
+          {gifs.on && <Row title="Your mailbox server" detail={server.text} />}
         </div>
-      </Row>
+      </div>
       <AnimatePresence initial={false}>
-        {editing && (
-          <motion.div key="gif-relay-address" {...collapse} className="overflow-hidden">
-            <form
-              className="flex flex-col gap-2 border-b border-line py-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void save();
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <Input
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="Your GIF relay's address"
-                  aria-label="Your GIF relay's address"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  className="h-8 flex-1 font-mono"
-                />
-                <Button size="sm" variant="ghost" type="button" onClick={() => {
-                    setEditing(false);
-                    setError(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button size="sm" variant="primary" type="submit" disabled={busy || !address.trim()}>
-                  {busy ? "Checking…" : "Save"}
-                </Button>
-              </div>
-              <p className="text-[12.5px] text-faint">
-                On the server, <code className="rounded bg-surface-2 px-1 font-mono text-[12px] text-fg">selfchat-gif-relay address</code> prints it.
-                selfchat checks it answers before saving.
-              </p>
-              {error && <p className="text-[12.5px] text-danger">{error}</p>}
-            </form>
+        {gifs.on && (
+          <motion.div key="gif-source" {...collapse} className="overflow-hidden">
+            <h4 className={cn(labelClass, "mb-2 px-1")}>{server.searches ? "When your server can't" : "How GIFs are searched"}</h4>
+            <div className={card}>
+              <GifSourceChoice />
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
-    </>
-  );
-}
-
-const GIF_SERVICES = [
-  { value: "klipy", label: "KLIPY", where: "https://partner.klipy.com" },
-  { value: "giphy", label: "GIPHY", where: "https://developers.giphy.com" },
-] as const;
-
-/** Your own KLIPY and GIPHY keys, kept in this device's key store. With both, searches ask both. */
-function GifKeyRow() {
-  const qc = useQueryClient();
-  const have = useQuery({ queryKey: ["gifKeyServices"], queryFn: () => api.gifKeyServices() }).data ?? [];
-  const [adding, setAdding] = useState<"klipy" | "giphy" | null>(null);
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const done = () => {
-    void qc.invalidateQueries({ queryKey: ["gifKeyServices"] });
-    void qc.invalidateQueries({ queryKey: ["gifStatus"] });
-    void qc.invalidateQueries({ queryKey: ["mailbox-servers"] });
-    void qc.invalidateQueries({ queryKey: ["mailbox-details"] });
-  };
-  const save = async (service: "klipy" | "giphy") => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.setGifKey(service, key);
-      setKey("");
-      setAdding(null);
-      done();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      {GIF_SERVICES.map((x) => {
-        const on = have.includes(x.value);
-        return (
-          <Fragment key={x.value}>
-            <Row
-              title={`${x.label} key`}
-              detail={
-                on
-                  ? `On this device. GIFs are searched with it through your built-in mailbox, or straight from here${have.length > 1 ? ", together with your other key" : ""}.`
-                  : `Search ${x.label}'s GIFs with your own free key, through this device's built-in mailbox. Add both to search both.`
-              }
-            >
-              {on ? (
-                <Button size="sm" variant="ghost" onClick={() => void api.removeGifKey(x.value).then(done, (e) => setError(errorMessage(e)))}>
-                  Remove
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setKey("");
-                    setError(null);
-                    setAdding((a) => (a === x.value ? null : x.value));
-                  }}
-                >
-                  {adding === x.value ? "Cancel" : "Add key"}
-                </Button>
-              )}
-            </Row>
-            <AnimatePresence initial={false}>
-              {!on && adding === x.value && (
-                <motion.div key={`gif-key-${x.value}`} {...collapse} className="overflow-hidden">
-                  <form
-                    className="flex flex-col gap-2 border-b border-line py-3"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void save(x.value);
-                    }}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Input
-                        type="password"
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder={`Your ${x.label} API key`}
-                        aria-label={`Your ${x.label} API key`}
-                        value={key}
-                        onChange={(e) => setKey(e.target.value)}
-                        className="h-8 flex-1"
-                      />
-                      <Button size="sm" variant="primary" type="submit" disabled={busy || !key.trim()}>
-                        {busy ? "Checking…" : "Save"}
-                      </Button>
-                    </div>
-                    <p className="text-[12.5px] text-faint">
-                      Get a free key at <ExternalLink url={x.where} />. It stays in this device's key store and is never synced or
-                      backed up.
-                    </p>
-                  </form>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </Fragment>
-        );
-      })}
-      {error && <p className="px-1 pb-2 text-[12.5px] text-danger">{error}</p>}
-    </>
+    </Section>
   );
 }
 
@@ -3307,7 +3332,6 @@ const themePreview = {
   graphite: { ground: "#0a0c0b", pane: "#121615", surface: "#2a3330", line: "#262e2b", fg: "#eef2f0" },
   paper: { ground: "#e2e7e4", pane: "#f6f8f7", surface: "#eef2f0", line: "#dce3df", fg: "#0f1211" },
 };
-
 function ThemeMini({ t }: { t: (typeof themePreview)["paper"] }) {
   return (
     <div className="flex h-full gap-1 p-1.5" style={{ background: t.ground }}>
@@ -3389,20 +3413,47 @@ function AppearanceSection() {
         })}
       </div>
       <div className={card}>
+        {!isMobileDevice && (
+          <Row
+            title="Layout"
+            detail={
+              s.layout === "side"
+                ? "Direct messages and your communities in one column down the side of every screen."
+                : "Direct messages and Communities as tabs at the top."
+            }
+          >
+            <Select
+              label="Layout"
+              value={s.layout}
+              onChange={(v) => set({ layout: v })}
+              options={[
+                { value: "tabs", label: "Tabs at the top" },
+                { value: "side", label: "Down the side" },
+              ]}
+            />
+          </Row>
+        )}
         <TextSizeRow />
       </div>
-      <div className={card}>
-        <Row title="My messages colour" detail="Tints your own messages in chats. Only on this device." />
-        <div className="pt-3 pb-3.5">
-          <ColorChoice
-            name="my-messages-color"
-            label="My messages colour"
-            none="No colour"
-            value={s.myMessagesColor}
-            onChange={(c) => set({ myMessagesColor: c })}
-          />
-        </div>
-      </div>
+      <ColorCard
+        title="My messages colour"
+        detail="Tints your own messages in chats. Only on this device."
+        preview={
+          s.myMessagesColor ? (
+            <span aria-hidden className="size-5 rounded-full border border-line" style={colorSwatch(s.myMessagesColor)} />
+          ) : (
+            <span className="text-[13px] text-muted">No colour</span>
+          )
+        }
+      >
+        <ColorChoice
+          name="my-messages-color"
+          label="My messages colour"
+          none="No colour"
+          value={s.myMessagesColor}
+          onChange={(c) => set({ myMessagesColor: c })}
+        />
+      </ColorCard>
     </Section>
   );
 }

@@ -32,6 +32,7 @@ import type {
   GroupGrant,
   LinkPreview,
   DeviceCodeStatus,
+  DeviceOfferStatus,
   SendOptions,
   Message,
   NetworkStatus,
@@ -116,6 +117,7 @@ export type {
   GroupRights,
   LinkPreview,
   DeviceCodeStatus,
+  DeviceOfferStatus,
   Message,
   OutgoingFile,
   ReactionInfo,
@@ -302,6 +304,10 @@ export interface CoreApi {
   gifFavoriteData(id: string): Promise<string>;
   /** Lets the friends one of your mailboxes holds mail for search GIFs through it, or stops it. */
   shareMailboxGifs(id: string, on: boolean): Promise<void>;
+  /** Whether one of your mailbox servers copies your other servers (and they it). */
+  mailboxCopies(id: string): Promise<boolean>;
+  /** Turns copying between one mailbox server and your others on or off. */
+  setMailboxCopies(id: string, on: boolean): Promise<void>;
   /** GIFs matching the words, or trending ones when empty; `page` from the last answer's `next`. */
   gifSearch(query: string, page: number): Promise<GifPage>;
   /** A GIF from the last searches as a data URL: the small preview, or the whole GIF to send. */
@@ -440,14 +446,26 @@ export interface CoreApi {
   /** Whether the computer is locked (Windows; false elsewhere). */
   screenLocked(): Promise<boolean>;
   connectionCheck(): Promise<CheckItem[]>;
-  /** New device: shows a code and waits for another device to send the account. */
-  startDeviceCode(): Promise<DeviceCodeStatus>;
+  /**
+   * New device: shows a code and waits for another device to send the account.
+   * With `code` (scanned or typed from the other device), waits under that one.
+   */
+  startDeviceCode(code?: string): Promise<DeviceCodeStatus>;
   deviceCodeStatus(): Promise<DeviceCodeStatus>;
   cancelDeviceCode(): Promise<void>;
   /** Device with the account: sends it to the new device showing `code`. Returns its name. */
   addDevice(code: string): Promise<string>;
+  /** Device with the account: makes a code to show (as a QR code) and waits for a new device to scan it. */
+  offerDeviceCode(): Promise<DeviceOfferStatus>;
+  deviceOfferStatus(): Promise<DeviceOfferStatus>;
+  /** Stops showing the code. */
+  cancelDeviceOffer(): Promise<void>;
   listDevices(): Promise<DeviceInfo[]>;
   removeDevice(id: string): Promise<DeviceInfo[]>;
+  /** Renames one of your devices, on all of them. Empty gives this device back the system's name. */
+  renameDevice(id: string, name: string): Promise<DeviceInfo[]>;
+  /** How many files in messages are still on their way to this device. */
+  filesLeft(): Promise<number>;
   /** Turns the built-in mailbox on or off. */
   setMailbox(on: boolean): Promise<Settings>;
   /** Sets or removes your profile picture (a small data URL). */

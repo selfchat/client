@@ -265,6 +265,16 @@
   }
 }
 
+/* The blinking caret in a code's box (Input OTP): a looping indicator. */
+.sc-caret {
+  animation: sc-caret 1s step-end infinite;
+}
+@keyframes sc-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
 /* Shimmer: a light band sweeping across text that's still checking. A
    looping indicator, like a spinner, so plain CSS rather than Motion. The
    text keeps its own colour; the band is the same colour, faded. */

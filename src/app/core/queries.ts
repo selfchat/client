@@ -241,12 +241,32 @@ export function useAddFriend() {
   });
 }
 
+/**
+ * Settings saves, one after another: two changes made quickly reach the app
+ * in the order they were made, so the second (which includes the first)
+ * always wins.
+ */
+let settingsWrites: Promise<unknown> = Promise.resolve();
+const SAVE_SETTINGS = ["saveSettings"];
+
 export function useUpdateSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (s: Settings) => api.updateSettings(s),
-    onMutate: (s) => qc.setQueryData(qk.state, (old: Awaited<ReturnType<typeof api.getState>> | undefined) => old && { ...old, settings: s }),
+    mutationKey: SAVE_SETTINGS,
+    mutationFn: (s: Settings) => {
+      const write = settingsWrites.then(() => api.updateSettings(s));
+      settingsWrites = write.catch(() => {});
+      return write;
+    },
+    onMutate: async (s) => {
+      // A refresh already on its way would bring back the old settings.
+      await qc.cancelQueries({ queryKey: qk.state });
+      qc.setQueryData(qk.state, (old: Awaited<ReturnType<typeof api.getState>> | undefined) => old && { ...old, settings: s });
+    },
     onSettled: () => {
+      // Refresh once the last save is in, not between two: that would
+      // flip a switch back for a moment.
+      if (qc.isMutating({ mutationKey: SAVE_SETTINGS }) > 1) return;
       qc.invalidateQueries({ queryKey: qk.state });
       qc.invalidateQueries({ queryKey: qk.check });
       qc.invalidateQueries({ queryKey: ["gifStatus"] });
@@ -339,6 +359,8 @@ export function useCoreEvents() {
         void qc.invalidateQueries({ queryKey: ["backup-storages"] });
       } else if (e.kind === "gifFavorites") {
         void qc.invalidateQueries({ queryKey: ["gifFavorites"] });
+      } else if (e.kind === "filesLeft") {
+        void qc.invalidateQueries({ queryKey: ["files-left"] });
       } else if (e.kind === "community") {
         // A channel's messages changed, or the community itself did.
         if (e.channel) void qc.invalidateQueries({ queryKey: ["community-messages", e.channel] });
@@ -461,6 +483,11 @@ export function useSetStatus() {
 
 // Your devices --------------------------------------------------------------------
 
+/** How many files in messages are still on their way to this device. */
+export function useFilesLeft() {
+  return useQuery({ queryKey: ["files-left"], queryFn: () => api.filesLeft(), refetchInterval: 30_000 });
+}
+
 export function useDevices() {
   return useQuery({ queryKey: ["devices"], queryFn: () => api.listDevices(), refetchInterval: 60_000 });
 }
@@ -480,6 +507,15 @@ export function useRemoveDevice() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.removeDevice(id),
+    onSuccess: (devices) => qc.setQueryData(["devices"], devices),
+  });
+}
+
+/** Renames one of your devices, on all of them. */
+export function useRenameDevice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => api.renameDevice(id, name),
     onSuccess: (devices) => qc.setQueryData(["devices"], devices),
   });
 }

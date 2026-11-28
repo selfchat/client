@@ -10,7 +10,7 @@ import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "../components/recovery";
 import { DocsLink } from "../components/docs-link";
 import { WindowFrame } from "../components/window-frame";
-import { isIpad } from "../lib/platform";
+import { isIpad, isMobileDevice } from "../lib/platform";
 
 export const Route = createFileRoute("/welcome")({
   beforeLoad: async ({ context }) => {
@@ -85,7 +85,7 @@ function Welcome() {
           </p>
         </aside>
 
-        <main className="flex flex-1 items-center justify-center p-8">
+        <main className="flex flex-1 items-start justify-center overflow-y-auto px-5 pt-6 pb-8 sm:items-center sm:p-8">
           <div className={cn("w-full", wide ? "max-w-2xl" : "max-w-md")}>
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={step} {...slide}>
@@ -112,7 +112,11 @@ function Welcome() {
                       <Choice
                         icon={<Smartphone />}
                         title="Sign in with your phone or computer"
-                        detail="Have selfchat on another device? This one shows a code; type it there and your chats come over."
+                        detail={
+                          isMobileDevice
+                            ? "Have selfchat on another device? Scan the QR code it shows and your chats come over."
+                            : "Have selfchat on another device? Share a code between them and your chats come over."
+                        }
                         onClick={() => navigate({ to: "/link" })}
                       />
                       <Choice

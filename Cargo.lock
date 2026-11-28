@@ -6684,6 +6684,7 @@ version = "0.12.0"
 dependencies = [
  "block2",
  "cpal",
+ "jni 0.21.1",
  "objc2",
  "objc2-avf-audio",
  "objc2-foundation",
@@ -6691,7 +6692,7 @@ dependencies = [
  "selfchat-core",
  "selfchat-gifs",
  "selfchat-mailbox",
- "selfchat-proto 0.27.0",
+ "selfchat-proto 0.30.0",
  "serde",
  "serde_json",
  "specta",
@@ -6733,9 +6734,11 @@ dependencies = [
  "iroh-dns",
  "iroh-mainline-address-lookup",
  "iroh-mdns-address-lookup",
+ "jni 0.21.1",
  "keyring",
  "libc",
  "n0-mainline",
+ "ndk-context",
  "openmls",
  "openmls_basic_credential",
  "openmls_memory_storage",
@@ -6748,8 +6751,7 @@ dependencies = [
  "rustls",
  "rusty-s3",
  "selfchat-mailbox",
- "selfchat-proto 0.27.0",
- "selfchat-proto 0.28.0",
+ "selfchat-proto 0.30.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6783,8 +6785,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-mailbox"
-version = "0.28.0"
-source = "git+https://github.com/selfchat/server?tag=v0.28.0#4381c4afcf942eb94f5b6840efabcbdd506fe7b6"
+version = "0.29.0"
+source = "git+https://github.com/selfchat/server?tag=v0.29.0#fe5c9f80f31b3f5e46ba4ecbd70a6a328efe4da4"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6799,7 +6801,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "rand 0.8.8",
  "reqwest",
- "selfchat-proto 0.27.0",
+ "selfchat-proto 0.30.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -6833,29 +6835,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-proto"
-version = "0.27.0"
-source = "git+https://github.com/selfchat/proto?tag=v0.27.0#8ae3d66b0fc5978fa9c8413a97c88100139cb641"
-dependencies = [
- "base64 0.22.1",
- "bip39",
- "blake3",
- "chacha20poly1305",
- "ed25519-dalek 2.2.0",
- "hex",
- "hkdf 0.12.4",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "x25519-dalek 2.0.1",
- "zeroize",
-]
-
-[[package]]
-name = "selfchat-proto"
-version = "0.28.0"
-source = "git+https://github.com/selfchat/proto?tag=v0.28.0#e7d0ce1b9ddf23425c4811092c18eb7ed546fb79"
+version = "0.30.0"
+source = "git+https://github.com/selfchat/proto?tag=v0.30.0#1937f6a623d5dff2fe5d0383c9c8a781c2047130"
 dependencies = [
  "base64 0.22.1",
  "bip39",

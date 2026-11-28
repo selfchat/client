@@ -33,7 +33,10 @@ export function Dialog({
     };
     window.addEventListener("keydown", onKey);
     requestAnimationFrame(() => {
-      const first = panel.current?.querySelector<HTMLElement>("[data-autofocus], input, textarea");
+      // On a touch screen, focusing a field opens the keyboard over the
+      // dialog before you've read it: focus the dialog itself instead.
+      const touch = matchMedia("(pointer: coarse)").matches;
+      const first = touch ? null : panel.current?.querySelector<HTMLElement>("[data-autofocus], input, textarea");
       (first ?? panel.current)?.focus();
     });
     return () => {
@@ -44,7 +47,7 @@ export function Dialog({
   return createPortal(
     <AnimatePresence>
       {open && (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
       <motion.div {...fade} className="absolute inset-0 bg-black/55" onClick={onClose} />
       <motion.div
         {...pop}
@@ -53,7 +56,7 @@ export function Dialog({
         aria-modal="true"
         tabIndex={-1}
         className={cn(
-          "relative max-h-full w-full max-w-md overflow-y-auto rounded-[18px] border border-line bg-pane p-6 shadow-pane outline-none",
+          "relative max-h-full w-full max-w-md overflow-x-hidden overflow-y-auto rounded-[18px] border border-line bg-pane p-5 shadow-pane outline-none sm:p-6",
           className,
         )}
       >

@@ -7,6 +7,7 @@ import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn,
 import type { ChatSummary } from "../../core/api";
 import { useChats, useProfile, useTyping } from "../../core/queries";
 import { MeCard } from "../../components/status-menu";
+import { FilesArriving } from "../../components/files-arriving";
 import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
 import { mutedText, useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
@@ -351,6 +352,7 @@ function ChatList() {
           </div>
         )}
       </div>
+      <FilesArriving />
       <CallDock />
       <MeCard />
     </Pane>

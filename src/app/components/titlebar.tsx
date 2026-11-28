@@ -8,9 +8,11 @@ import { useUi } from "../core/ui-store";
 import { WindowControls, macButtonsSpace } from "./window-frame";
 import { UpdatePill } from "./update-pill";
 import { LiveCallPill } from "./call";
+import { useSideLayout } from "./layout";
 
 /** The two places: Direct messages, and Communities (each community is in the column beside its channels). */
 export function Titlebar() {
+  const side = useSideLayout();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const open = useUi((s) => s.open);
@@ -44,7 +46,8 @@ export function Titlebar() {
       <div data-tauri-drag-region className="flex items-center pr-2 pl-1.5">
         <LogoMark className="size-5" small />
       </div>
-      <nav className="flex items-center gap-1" aria-label="Communities">
+      {/* Down the side, Direct messages and the communities are in the column instead. */}
+      <nav hidden={side} className="flex items-center gap-1" aria-label="Communities">
         <CommunityTab
           label="Direct messages"
           icon={<MessageCircle className="size-4" />}

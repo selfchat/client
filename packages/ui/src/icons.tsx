@@ -39,6 +39,7 @@ function icon(name: string, body: string) {
       className={cn("sc-icon shrink-0", className)}
       {...rest}
       // Fixed drawings from this file, never anything from outside.
+      // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- `body` is one of the fixed icon drawings in this file, never anything someone sent.
       dangerouslySetInnerHTML={{ __html: body }}
     />
   ));
@@ -155,6 +156,7 @@ export const UserPlus = icon("UserPlus", `<circle cx="9.5" cy="8" r="3.5"/><path
 export const UserMinus = icon("UserMinus", `<circle cx="9.5" cy="8" r="3.5"/><path d="M3 20a6.5 6.5 0 0 1 13 0"/><path d="M16.5 11h5"/>`);
 export const Lock = icon("Lock", `<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>`);
 export const KeyRound = icon("KeyRound", `<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>`);
+export const Keyboard = icon("Keyboard", `<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M10.33 10h.01M13.67 10h.01M17 10h.01M7 13.5h.01M17 13.5h.01" stroke-width="2.25"/><path d="M10 14.5h4"/>`);
 export const Fingerprint = icon("Fingerprint", `<path d="M12 11v3.5a6 6 0 0 1-1.6 4.1"/><path d="M8.5 11a3.5 3.5 0 0 1 7 0v2.5"/><path d="M15.4 16.8a13 13 0 0 1-1 3.7"/><path d="M5.5 15.5V11a6.5 6.5 0 0 1 11.7-3.9"/><path d="M18.5 10.8V13"/><path d="M7.4 19.2a9 9 0 0 0 1.1-3.2"/>`);
 export const Eye = icon("Eye", `<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>`);
 export const EyeOff = icon("EyeOff", `<path d="M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.4 3.2M6.6 6.6C4 8.3 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.9 0 3.5-.6 4.9-1.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/>`);

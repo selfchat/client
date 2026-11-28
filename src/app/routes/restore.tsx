@@ -73,7 +73,7 @@ function Restore() {
     return (
       <WindowFrame>
         <div className="flex flex-1 justify-center overflow-y-auto p-8">
-          <div className="my-auto flex w-full max-w-xl flex-col gap-6">
+          <div className="flex w-full max-w-xl flex-col gap-6 sm:my-auto">
             <div>
               <h1 className="font-display text-3xl font-semibold tracking-tight">Your chats are back</h1>
               <p className="mt-2 text-muted">
@@ -102,7 +102,7 @@ function Restore() {
     <WindowFrame>
       <div className="flex flex-1 justify-center overflow-y-auto p-8">
         <form
-          className="my-auto flex w-full max-w-xl flex-col gap-6"
+          className="flex w-full max-w-xl flex-col gap-6 sm:my-auto"
           onSubmit={(e) => {
             e.preventDefault();
             if (ready) void restore();

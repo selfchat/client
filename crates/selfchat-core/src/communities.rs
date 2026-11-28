@@ -12,7 +12,7 @@
 //! stores and reads them. Direct chats and groups never go there.
 
 use serde::{Deserialize, Serialize};
-use selfchat_proto_community::community as proto;
+use selfchat_proto::community as proto;
 
 use crate::store::StoredCommunity;
 use crate::{Core, Message, MessageStatus, ReactionInfo, ReplyPreview, Result};

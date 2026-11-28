@@ -985,11 +985,27 @@ pub enum Theme {
     System,
 }
 
+/// Where Direct messages and your communities are, on a computer.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum AppLayout {
+    /// Tabs at the top, in the title bar; the communities' column only in
+    /// Communities.
+    #[default]
+    Tabs,
+    /// One column down the side of every screen: Direct messages, then
+    /// your communities.
+    Side,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: Theme,
+    /// Tabs at the top, or a column down the side.
+    pub layout: AppLayout,
     /// The built-in mailbox is on. Saved as `personalNode` before 0.3.
     #[serde(alias = "personalNode")]
     pub builtin_mailbox: bool,
@@ -1055,6 +1071,14 @@ pub struct Settings {
     /// "My messages colour": a `#rrggbb` your own messages are tinted with,
     /// on this device. None: no tint.
     pub my_messages_color: Option<String>,
+    /// On a phone: keep a connection open in the background, so messages
+    /// arrive and notify while the app is closed. On by default; needs no
+    /// one else's servers. Skipped when a push service wakes the phone.
+    pub background_connection: bool,
+    /// On an Android phone: also let Google's push service wake the phone.
+    /// Off by default; Google then sees that this phone gets a message
+    /// (never who from or what).
+    pub push_via_google: bool,
 }
 
 impl Settings {
@@ -1419,12 +1443,20 @@ pub enum Presence {
     Checking,
 }
 
+/// Whether this kind of device can run a built-in mailbox: computers can,
+/// phones and tablets can't (it would only hold mail while the app is open).
+pub const BUILTIN_MAILBOX_HERE: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             // Light or dark with the computer, until you pick one.
             theme: Theme::System,
-            builtin_mailbox: false,
+            layout: AppLayout::Tabs,
+            // On by default on computers: mail for your phone and for
+            // friends waits there while it's on, with nothing to set up.
+            // Phones have none (it would only work while the app is open).
+            builtin_mailbox: BUILTIN_MAILBOX_HERE,
             stay_awake: true,
             auto_download_mb: 50,
             photo_max_px: 2560,
@@ -1450,6 +1482,8 @@ impl Default for Settings {
             hold: HoldSettings::default(),
             privacy: PrivacySettings::default(),
             my_messages_color: None,
+            background_connection: true,
+            push_via_google: false,
         }
     }
 }
@@ -1540,6 +1574,8 @@ pub enum CoreEvent {
     /// Your favourite GIFs changed on another of your devices, or one of
     /// them arrived here.
     GifFavorites,
+    /// How many files are still on their way to this device changed.
+    FilesLeft,
 }
 
 /// How messages reach the others in a chat right now.
