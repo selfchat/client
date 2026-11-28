@@ -2282,4 +2282,13 @@ pub(crate) mod tests {
         laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
         assert!(matches!(laptop.core.handle_request(&phone.device(), Request::Ping { from: phone.cert() }), Response::Ok));
     }
+
+    #[test]
+    fn a_name_colour_can_be_a_gradient() {
+        let alice = Dev::new("Alice");
+        let p = alice.core.set_name_color(Some("gradient:#ff6b6b,#7cb8ff,90".into())).unwrap();
+        assert_eq!(p.name_color.as_deref(), Some("gradient:#ff6b6b,#7cb8ff,90"));
+        assert!(alice.core.set_name_color(Some("gradient:#ff6b6b,90".into())).is_err());
+        assert!(alice.core.set_name_color(Some("red".into())).is_err());
+    }
 }
