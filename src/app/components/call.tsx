@@ -308,8 +308,8 @@ function CallPanel({ call }: { call: CallInfo }) {
   const videoNews = !open && !ringingMe && call.state === "active" ? callVideoText(tiles, !!myCamera) : null;
   const callerName = !call.outgoing ? find(call.friendId)?.name : undefined;
   return (
-    <div className="mx-2 mb-2 rounded-xl border border-volt/30 bg-volt-soft">
-      <div className="flex items-center gap-3 px-4 py-2">
+    <div className="relative mx-2 mb-2 overflow-hidden rounded-2xl border border-volt/25 bg-[linear-gradient(180deg,var(--color-volt-soft),color-mix(in_oklab,var(--color-volt-soft)_35%,var(--color-pane))_70%)]">
+      <div className="flex items-center gap-3 px-3 py-2">
         <button
           type="button"
           aria-expanded={ringingMe ? undefined : open}
@@ -351,21 +351,23 @@ function CallPanel({ call }: { call: CallInfo }) {
               Answer
             </Button>
           </>
-        ) : (
-          call.state === "ringing" &&
+        ) : call.state === "ringing" ? (
           !open && (
             <Button size="sm" variant="danger" onClick={() => void attempt(() => api.hangUp())}>
               <PhoneOff className="size-4" />
               Cancel
             </Button>
           )
+        ) : (
+          // Small: everything you'd reach for without opening it.
+          !open && <CallControls call={call} bar />
         )}
       </div>
       <AnimatePresence initial={false}>
         {videoNews && (
           // While the call is small: whose screen or camera is on, so nothing shows unnoticed.
           <motion.div key="video-news" {...collapse} className="overflow-hidden">
-            <p role="status" className="flex items-center gap-2 border-t border-volt/25 px-4 py-1.5 text-[12.5px]">
+            <p role="status" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-volt/10 px-3 py-1.5 text-[12.5px]">
               {tiles.some((t) => t.screen) ? <MonitorUp aria-hidden className="size-3.5 shrink-0 text-volt-text" /> : <Video aria-hidden className="size-3.5 shrink-0 text-volt-text" />}
               <span className="min-w-0 flex-1 truncate">{videoNews}</span>
               <button type="button" className="font-medium text-volt-text hover:underline" onClick={toggle}>
@@ -378,7 +380,7 @@ function CallPanel({ call }: { call: CallInfo }) {
       <AnimatePresence initial={false}>
         {sharing && (
           <motion.div key="sharing" {...collapse} className="overflow-hidden">
-            <p role="status" className="flex items-center gap-2 border-t border-volt/25 px-4 py-1.5 text-[12.5px]">
+            <p role="status" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-volt/10 px-3 py-1.5 text-[12.5px]">
               <MonitorUp aria-hidden className="size-3.5 shrink-0 text-volt-text" />
               <span className="flex-1">You're sharing your screen.</span>
               <button type="button" className="font-medium text-danger hover:underline" onClick={() => void stopScreenShare()}>
@@ -391,7 +393,7 @@ function CallPanel({ call }: { call: CallInfo }) {
       <AnimatePresence initial={false}>
         {videoError && (
           <motion.div key="video-error" {...collapse} className="overflow-hidden">
-            <p role="alert" className="flex items-center gap-2 border-t border-danger/25 px-4 py-1.5 text-[12.5px]">
+            <p role="alert" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-danger/10 px-3 py-1.5 text-[12.5px]">
               <VideoOff aria-hidden className="size-3.5 shrink-0 text-danger" />
               <span className="flex-1">{videoError}</span>
               <button type="button" className="text-muted hover:text-fg" onClick={() => useMyVideo.getState().set({ error: null })}>
@@ -404,7 +406,7 @@ function CallPanel({ call }: { call: CallInfo }) {
       <AnimatePresence initial={false}>
         {notice && (
           <motion.div key="quality" {...collapse} className="overflow-hidden">
-            <p role="status" className="flex items-center gap-2 border-t border-warning/25 px-4 py-1.5 text-[12.5px]">
+            <p role="status" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-1.5 text-[12.5px]">
               <WifiOff aria-hidden className="size-3.5 shrink-0 text-warning" />
               {notice}
             </p>
@@ -531,7 +533,9 @@ function CallPanel({ call }: { call: CallInfo }) {
                   Back to the usual view
                 </button>
               )}
-              <CallControls call={call} big />
+              <div className="rounded-2xl border border-line bg-surface/85 p-1.5 shadow-pane backdrop-blur">
+                <CallControls call={call} big />
+              </div>
               <TalkHint />
             </div>
           </motion.div>
@@ -952,28 +956,17 @@ function CallPerson({
       <motion.span initial={false} animate={{ opacity: reconnecting ? 0.45 : 1 }} className="inline-flex">
         <Avatar name={name} color={color} src={src} size="xl" />
       </motion.span>
-      <AnimatePresence>
-        {speaking && !reconnecting && (
-          <motion.span key="talking" {...fade} aria-hidden className="pointer-events-none absolute -inset-[4px] rounded-[30px] ring-[3px] ring-success" />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {(muted || soundOff) && (
-          <motion.span
-            key="muted"
-            {...pop}
-            aria-hidden
-            className="absolute -right-0.5 -bottom-0.5 flex size-7 items-center justify-center rounded-full bg-danger text-white ring-[3px] ring-[color-mix(in_oklab,var(--color-volt-soft),var(--color-pane))]"
-          >
-            {soundOff ? <HeadphoneOff className="size-3.5" /> : <MicOff className="size-3.5" />}
-          </motion.span>
-        )}
-      </AnimatePresence>
     </span>
   );
   return (
     <div
-      className="flex w-24 flex-col items-center gap-2"
+      style={{
+        background: `radial-gradient(120% 90% at 50% 35%, color-mix(in oklab, ${color} 26%, transparent), transparent 72%), var(--color-surface)`,
+      }}
+      className={cn(
+        "relative flex aspect-video w-56 max-w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border",
+        speaking && !reconnecting ? "border-success/70 shadow-[0_0_0_1px_var(--color-success),0_0_24px_-6px_var(--color-success)]" : "border-line",
+      )}
       onContextMenu={
         onVolume &&
         ((e) => {
@@ -1001,14 +994,29 @@ function CallPerson({
       ) : (
         picture
       )}
-      <p className="w-full truncate text-center text-[13px] font-medium">{name}</p>
+      {/* Their name and microphone at the bottom left, their connection at the bottom right. */}
+      <span className="absolute bottom-2 left-2 flex max-w-[70%] items-center gap-1.5 rounded-lg bg-black/45 px-2 py-0.5 text-[12px] font-medium text-white">
+        <AnimatePresence initial={false}>
+          {(muted || soundOff) && (
+            <motion.span key="muted" {...pop} aria-hidden className="flex text-danger">
+              {soundOff ? <HeadphoneOff className="size-3.5" /> : <MicOff className="size-3.5" />}
+            </motion.span>
+          )}
+        </AnimatePresence>
+        <span className="truncate">{name}</span>
+      </span>
       {reconnecting ? (
-        <p className="-mt-1.5 text-[11.5px] text-warning">
+        <span className="absolute right-2 bottom-2 rounded-lg bg-black/45 px-2 py-0.5 text-[11.5px] text-warning">
           <Shimmer>Reconnecting…</Shimmer>
-        </p>
+        </span>
       ) : (
         quality !== undefined && (
-          <span className="-mt-1 flex" role="img" aria-label={quality ? `Connection: ${QUALITY_TEXT[quality]}` : "Checking the connection"} data-tooltip={quality ? QUALITY_TEXT[quality] : "Checking the connection"}>
+          <span
+            className="absolute right-2 bottom-2 flex rounded-lg bg-black/45 px-1.5 py-1"
+            role="img"
+            aria-label={quality ? `Connection: ${QUALITY_TEXT[quality]}` : "Checking the connection"}
+            data-tooltip={quality ? QUALITY_TEXT[quality] : "Checking the connection"}
+          >
             <SignalBars quality={quality} />
           </span>
         )
@@ -1071,8 +1079,10 @@ function SpeakingAvatar({
  * arrow for its device and volume, and hanging up. Small in the corner,
  * `big` in the big call view (its menus open downwards there).
  */
-function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) {
+function CallControls({ call, big = false, bar = false }: { call: CallInfo; big?: boolean; bar?: boolean }) {
   const size = big ? "icon" : "icon-sm";
+  // Menus open above the corner dock, below everywhere else.
+  const above = !big && !bar;
   const off = "bg-danger/15 text-danger hover:bg-danger/25";
   const microphoneKey = useShortcutLabel("microphone");
   const soundKey = useShortcutLabel("sound");
@@ -1097,7 +1107,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
             </motion.span>
           </AnimatePresence>
         </Button>
-        <AudioMenu call={call} kind="microphone" above={!big} big={big} />
+        <AudioMenu call={call} kind="microphone" above={above} big={big} />
       </span>
       <span className="flex">
         <Button
@@ -1115,7 +1125,7 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
             </motion.span>
           </AnimatePresence>
         </Button>
-        <AudioMenu call={call} kind="speaker" above={!big} big={big} />
+        <AudioMenu call={call} kind="speaker" above={above} big={big} />
       </span>
       {CAN_DO_VIDEO && !voiceOnly && (
         <Button
@@ -1135,8 +1145,8 @@ function CallControls({ call, big = false }: { call: CallInfo; big?: boolean }) 
           </AnimatePresence>
         </Button>
       )}
-      {/* In the big view; the small dock has no room, and the sharing bar stops it. */}
-      {CAN_DO_VIDEO && CAN_SHARE_SCREEN && big && !voiceOnly && <ShareControl call={call} big={big} above={!big} />}
+      {/* In the big view and the small call at the top; the corner dock has no room, and the sharing bar stops it. */}
+      {CAN_DO_VIDEO && CAN_SHARE_SCREEN && (big || bar) && !voiceOnly && <ShareControl call={call} big={big} above={above} />}
       <Button
         size={size}
         variant="danger"
