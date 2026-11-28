@@ -28,7 +28,7 @@ class ConnectionService : Service() {
       this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
     val notification: Notification = NotificationCompat.Builder(this, Notifications.CONNECTION_CHANNEL)
-      .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+      .setSmallIcon(R.drawable.ic_stat_selfchat)
       .setContentTitle("selfchat is connected")
       .setOngoing(true)
       .setShowWhen(false)
@@ -62,6 +62,23 @@ class ConnectionService : Service() {
     @JvmStatic
     fun notify(json: String) {
       appContext?.let { Notifications.show(it, json) }
+    }
+
+    /** Where Rust's notifications go, for a wake-up that comes without this service. */
+    fun remember(context: Context) {
+      appContext = context.applicationContext
+    }
+
+    /** Rust: a call rings here while the app isn't showing. */
+    @JvmStatic
+    fun ring(json: String) {
+      appContext?.let { Notifications.ring(it, json) }
+    }
+
+    /** Rust: no call rings here any more. */
+    @JvmStatic
+    fun stopRing() {
+      appContext?.let { Notifications.stopRing(it) }
     }
 
     /** Rust says an account now exists or a setting changed. */

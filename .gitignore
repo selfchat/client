@@ -22,6 +22,11 @@ src-tauri/gen/android/app/src/main/res/*
 !src-tauri/gen/android/app/src/main/res/values/
 src-tauri/gen/android/app/src/main/res/values/*
 !src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
+# The notification icon, and the ringtones made by scripts/android-ringtones.mts.
+!src-tauri/gen/android/app/src/main/res/drawable/
+src-tauri/gen/android/app/src/main/res/drawable/*
+!src-tauri/gen/android/app/src/main/res/drawable/ic_stat_selfchat.xml
+!src-tauri/gen/android/app/src/main/res/raw/
 !src-tauri/gen/android/app/src/main/java/
 src-tauri/gen/android/app/src/main/java/*
 !src-tauri/gen/android/app/src/main/java/app/

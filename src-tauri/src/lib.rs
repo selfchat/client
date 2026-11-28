@@ -307,6 +307,7 @@ pub async fn ensure_network(app: &AppHandle) {
         match started {
             Ok(n) => {
                 n.set_audio_device(app.state::<Arc<audio::SystemAudio>>().inner().clone());
+                wake::set_call_net(&n);
                 *net = Some(n);
             }
             Err(e) => {
