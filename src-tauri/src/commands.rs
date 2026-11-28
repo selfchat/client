@@ -462,12 +462,13 @@ pub async fn start_device_code(app: AppHandle, code: Option<String>) -> R<Device
 #[tauri::command]
 #[specta::specta]
 pub async fn device_code_status(app: AppHandle) -> R<DeviceCodeStatus> {
-    let core = app.state::<Arc<Core>>();
-    if core.has_account() {
-        return Ok(DeviceCodeStatus { state: "done".into(), code: None, message: None });
-    }
     let session = app.state::<LinkSession>();
     let slot = session.0.lock().await;
+    // While a code is showing, its listener says when it's done: the account
+    // arrives a moment before the other device has the answer.
+    if slot.is_none() && app.state::<Arc<Core>>().has_account() {
+        return Ok(DeviceCodeStatus { state: "done".into(), code: None, message: None });
+    }
     Ok(status_of(slot.as_ref()))
 }
 

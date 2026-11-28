@@ -275,6 +275,13 @@ pub async fn ensure_network(app: &AppHandle) {
     if !core.has_account() {
         return;
     }
+    // A device being added has its account as soon as it arrives, but is
+    // still answering the other device under the same device key. Starting
+    // the network now would take that key's place on the relay and cut the
+    // answer off; the link session starts it once it's finished.
+    if app.state::<LinkSession>().0.lock().await.is_some() {
+        return;
+    }
     schedule_file_cleanup(core.clone());
     // A phone woken without its screens is collecting mail: wait for it.
     #[cfg(target_os = "android")]
