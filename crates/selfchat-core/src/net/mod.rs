@@ -742,6 +742,9 @@ impl Net {
             _ => return Err(Error::Protocol("Your mailbox gave an unexpected answer.".into())),
         }
         self.core.add_mailbox(node_id, relay)?;
+        // What it can do, now rather than at the next hourly check: its page
+        // lists it, and a phone needs it to listen there.
+        self.learn_features(node_id).await;
         self.restock(node_id).await;
         if self.dht.is_some() {
             if let Err(e) = self.publish_record().await {
@@ -750,6 +753,13 @@ impl Net {
         }
         self.wake();
         Ok(())
+    }
+
+    /// Asks a mailbox what it can do and keeps the answer.
+    async fn learn_features(&self, id: &str) {
+        if let Ok(NodeResponse::Info { features, .. }) = self.node_call(id, &NodeRequest::Info).await {
+            let _ = self.core.set_mailbox_features(id, &features);
+        }
     }
 
     /// Sends owner commands waiting for your mailboxes (or only `only`).
@@ -833,15 +843,24 @@ impl Net {
     async fn mailbox_loop(net: Weak<Net>) {
         let mut last_sync: Option<std::time::Instant> = None;
         let mut last_info: Option<std::time::Instant> = None;
+        let mut last_unknown: Option<std::time::Instant> = None;
         loop {
             let Some(n) = net.upgrade() else { return };
             // What each of your mailbox servers can do (a relay of its own,
             // GIF search): on start, then hourly.
             if last_info.is_none_or(|t| t.elapsed() >= Duration::from_secs(60 * 60)) {
                 last_info = Some(std::time::Instant::now());
+                last_unknown = last_info;
                 for (id, _) in n.core.mailbox_addresses().unwrap_or_default() {
-                    if let Ok(NodeResponse::Info { features, .. }) = n.node_call(&id, &NodeRequest::Info).await {
-                        let _ = n.core.set_mailbox_features(&id, &features);
+                    n.learn_features(&id).await;
+                }
+            } else if last_unknown.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                // Ones added since (on another of your devices, say), or
+                // that didn't answer: every minute until they do.
+                last_unknown = Some(std::time::Instant::now());
+                for m in n.core.mailboxes().unwrap_or_default() {
+                    if m.features.is_empty() && !m.builtin {
+                        n.learn_features(&m.id).await;
                     }
                 }
             }
