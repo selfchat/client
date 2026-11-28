@@ -242,10 +242,18 @@ function colorFor(key: string): string {
   return AVATAR_COLORS[h % AVATAR_COLORS.length]!;
 }
 
-/** Your identity, and your friends by identity: the names members show with. */
-async function people(): Promise<{ me: string; friends: Map<string, Contact> }> {
+/** Who's looking: your identity and how you look, and your friends by identity: the names members show with. */
+export type People = { me: string; myName?: string; myColor?: string; friends: Map<string, Contact> };
+
+async function people(): Promise<People> {
   const [state, contacts] = await Promise.all([api.getState(), api.listContacts().catch(() => [])]);
-  return { me: state.profile?.identityId ?? "", friends: new Map(contacts.map((c) => [c.identityId, c])) };
+  const profile = state.profile;
+  return {
+    me: profile?.identityId ?? "",
+    myName: profile?.name,
+    myColor: profile?.color,
+    friends: new Map(contacts.map((c) => [c.identityId, c])),
+  };
 }
 
 function order(list: Community[], id: string): number {
@@ -257,16 +265,17 @@ function order(list: Community[], id: string): number {
  * A community as a server sent it, in the app's shape. What only this device
  * knows (muted, folded categories, unread counts) carries over from `old`.
  */
-export function fromView(v: CommunityView, who: { me: string; friends: Map<string, Contact> }, old?: Community): Community {
+export function fromView(v: CommunityView, who: People, old?: Community): Community {
   if (v.offline && old) return { ...old, name: v.name || old.name, offline: true };
   const members: Member[] = v.members.map((m) => {
     const you = m.identity === who.me;
     const friend = who.friends.get(m.identity);
     return {
       id: you ? ME : m.identity,
-      // A community server only knows people by their key; friends show by name.
-      name: friend?.name ?? `Someone (${m.identity.slice(0, 6)})`,
-      color: friend?.color ?? colorFor(m.identity),
+      // A community server only knows people by their key: you and your
+      // friends show by name, everyone else by the start of their key.
+      name: (you ? who.myName : friend?.name) || `Someone (${m.identity.slice(0, 6)})`,
+      color: (you ? who.myColor : friend?.color) || colorFor(m.identity),
       role: m.role === "owner" || m.role === "moderator" ? m.role : null,
       status: m.online || you ? "online" : "offline",
     };
