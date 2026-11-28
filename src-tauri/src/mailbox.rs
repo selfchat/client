@@ -72,7 +72,8 @@ pub async fn sync(app: &AppHandle) {
     if !core.has_account() {
         return;
     }
-    let want = core.state().map(|s| s.settings.builtin_mailbox).unwrap_or(false);
+    // Phones and tablets have no built-in mailbox, whatever the setting says.
+    let want = selfchat_core::BUILTIN_MAILBOX_HERE && core.state().map(|s| s.settings.builtin_mailbox).unwrap_or(false);
     let net = app.state::<NetState>().0.lock().await.clone();
     let Some(net) = net else { return };
     let mailbox = app.state::<Mailbox>();

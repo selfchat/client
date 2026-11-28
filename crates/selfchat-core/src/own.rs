@@ -161,10 +161,13 @@ impl Core {
             }
             OwnNote::MailboxAdded { id, relay, at, by, builtin } => {
                 self.apply_mailbox_added(s, &id, relay.as_deref(), at, &by, builtin)?;
+                self.queue_sibling_commands(s)?;
                 events.push(CoreEvent::Network);
             }
             OwnNote::MailboxRemoved { id, at } => {
                 self.apply_mailbox_removed(s, &id, at)?;
+                // Here we're inside the session already: queue straight away.
+                self.queue_sibling_commands(s)?;
                 events.push(CoreEvent::Network);
             }
             OwnNote::Hold { hold, at } => {

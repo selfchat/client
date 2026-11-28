@@ -1290,6 +1290,28 @@ async shareMailboxGifs(id: string, on: boolean) : Promise<Result<null, CommandEr
 }
 },
 /**
+ * Whether one of your mailbox servers copies your other servers (and they it).
+ */
+async mailboxCopies(id: string) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mailbox_copies", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Turns copying between one mailbox server and your others on or off.
+ */
+async setMailboxCopies(id: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_mailbox_copies", { id, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * GIFs matching `query`, or trending ones when it's empty.
  */
 async gifSearch(query: string, page: number) : Promise<Result<GifPage, CommandError>> {
@@ -2107,6 +2129,31 @@ async setCommunityLayout(communityId: string, loose: string[], categories: ([str
 async createCommunityInvite(communityId: string, maxUses: number | null, expiresAt: number | null) : Promise<Result<CommunityInviteView, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("create_community_invite", { communityId, maxUses, expiresAt }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * This phone's push token from Google or Apple: your mailboxes wake the
+ * app with it when mail arrives while it's closed. `platform` is "fcm",
+ * "apns" or "apnsSandbox".
+ */
+async setPushToken(platform: string, token: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_push_token", { platform, token }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops your mailboxes waking this device (the phone's push token is gone,
+ * or notifications are off).
+ */
+async clearPushToken() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_push_token") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -4048,7 +4095,19 @@ privacy: PrivacySettings;
  * "My messages colour": a `#rrggbb` your own messages are tinted with,
  * on this device. None: no tint.
  */
-myMessagesColor: string | null }
+myMessagesColor: string | null; 
+/**
+ * On a phone: keep a connection open in the background, so messages
+ * arrive and notify while the app is closed. On by default; needs no
+ * one else's servers. Skipped when a push service wakes the phone.
+ */
+backgroundConnection: boolean; 
+/**
+ * On an Android phone: also let Google's push service wake the phone.
+ * Off by default; Google then sees that this phone gets a message
+ * (never who from or what).
+ */
+pushViaGoogle: boolean }
 /**
  * Your own app's client ID, and for Google its client secret (Google
  * doesn't treat a desktop app's as secret, but it stays in the key store

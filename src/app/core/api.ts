@@ -304,6 +304,10 @@ export interface CoreApi {
   gifFavoriteData(id: string): Promise<string>;
   /** Lets the friends one of your mailboxes holds mail for search GIFs through it, or stops it. */
   shareMailboxGifs(id: string, on: boolean): Promise<void>;
+  /** Whether one of your mailbox servers copies your other servers (and they it). */
+  mailboxCopies(id: string): Promise<boolean>;
+  /** Turns copying between one mailbox server and your others on or off. */
+  setMailboxCopies(id: string, on: boolean): Promise<void>;
   /** GIFs matching the words, or trending ones when empty; `page` from the last answer's `next`. */
   gifSearch(query: string, page: number): Promise<GifPage>;
   /** A GIF from the last searches as a data URL: the small preview, or the whole GIF to send. */

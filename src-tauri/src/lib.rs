@@ -9,6 +9,7 @@ mod mailbox;
 mod power;
 mod talk_key;
 mod video;
+mod wake;
 #[cfg(desktop)]
 mod tray;
 #[cfg(mobile)]
@@ -172,6 +173,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             gif_status,
             set_own_gif_relay,
             share_mailbox_gifs,
+            mailbox_copies,
+            set_mailbox_copies,
             gif_search,
             gif_data,
             file_cleanup,
@@ -251,6 +254,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             join_voice_channel,
             set_community_layout,
             create_community_invite,
+            set_push_token,
+            clear_push_token,
         ])
         .typ::<CoreEvent>()
 }
@@ -272,16 +277,37 @@ pub async fn ensure_network(app: &AppHandle) {
     if !core.has_account() {
         return;
     }
+    // A device being added has its account as soon as it arrives, but is
+    // still answering the other device under the same device key. Starting
+    // the network now would take that key's place on the relay and cut the
+    // answer off; the link session starts it once it's finished.
+    if app.state::<LinkSession>().0.lock().await.is_some() {
+        return;
+    }
     schedule_file_cleanup(core.clone());
+    // A phone woken without its screens is collecting mail: wait for it.
+    #[cfg(target_os = "android")]
+    let _headless = wake::HEADLESS.lock().await;
+    // The background connection only listened to your mailbox server: the
+    // screens run the whole network now.
+    wake::stop_listening();
+    wake::apply_pending(&core);
+    wake::sync_connection();
     {
         let state = app.state::<NetState>();
         let mut net = state.0.lock().await;
         if net.is_some() {
             return;
         }
-        match Net::start(core, NetConfig::default()).await {
+        // The phone's background connection already runs the network.
+        let started = match wake::take_service_net() {
+            Some(n) => Ok(n),
+            None => Net::start(core, NetConfig::default()).await,
+        };
+        match started {
             Ok(n) => {
                 n.set_audio_device(app.state::<Arc<audio::SystemAudio>>().inner().clone());
+                wake::set_call_net(&n);
                 *net = Some(n);
             }
             Err(e) => {
@@ -351,7 +377,7 @@ fn main_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
 
 /// Lets two copies run on one computer for testing:
 /// `SELFCHAT_PROFILE=bob pnpm dev` keeps a separate account and data.
-fn profile_suffix() -> String {
+pub(crate) fn profile_suffix() -> String {
     std::env::var("SELFCHAT_PROFILE")
         .ok()
         .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
@@ -456,19 +482,21 @@ pub fn run() {
             #[cfg(target_os = "android")]
             selfchat_core::secrets::set_android_dir(data_dir.join("secrets"));
             // Dev builds keep their own account so they never touch a real one.
-            let profile = profile_suffix();
-            let (user, folder) = if cfg!(debug_assertions) {
-                (format!("device-dev{profile}"), format!("dev{profile}"))
-            } else {
-                (format!("device{profile}"), format!("data{profile}"))
-            };
+            let (core_dir, user) = wake::data_location(&data_dir);
+            let folder = core_dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
             app.manage(mailbox::Mailbox::new(
                 data_dir.join(format!("{folder}-mailbox")),
                 KeyringSecrets::new("selfchat", format!("mailbox-{user}")),
             ));
-            let core = Arc::new(Core::open(data_dir.join(&folder), Box::new(KeyringSecrets::new("selfchat", user)))?);
+            // One engine per process: a phone woken in the background may have it open already.
+            let core = wake::open_core(core_dir, Box::new(KeyringSecrets::new("selfchat", user)))?;
+            wake::ui_started();
             let handle = app.handle().clone();
+            let sink_core = Arc::downgrade(&core);
             core.set_event_sink(move |event| {
+                if let Some(core) = sink_core.upgrade() {
+                    wake::after_event(&core, &event);
+                }
                 let _ = handle.emit("core", event);
             });
             app.manage(core);

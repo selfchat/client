@@ -168,14 +168,70 @@ export function tint(c: string, theme: ThemeName): string {
   return fromHsl(h, s, lo);
 }
 
+/** A gradient from one colour to another, at an angle (degrees, 0 to 359). */
+export interface Gradient {
+  from: string;
+  to: string;
+  angle: number;
+}
+
+/**
+ * A gradient as it's saved and sent: `gradient:#rrggbb,#rrggbb,<angle>`,
+ * the form a banner's gradient uses.
+ */
+export function gradientText(g: Gradient): string {
+  return `gradient:${g.from.toLowerCase()},${g.to.toLowerCase()},${Math.round(((g.angle % 360) + 360) % 360)}`;
+}
+
+/** Reads a gradient colour, or null if `c` isn't one. */
+export function parseGradient(c: string | null | undefined): Gradient | null {
+  const m = /^gradient:(#[0-9a-f]{6}),(#[0-9a-f]{6}),(\d{1,3})$/i.exec(c ?? "");
+  if (!m) return null;
+  const angle = Number(m[3]);
+  return angle < 360 ? { from: m[1].toLowerCase(), to: m[2].toLowerCase(), angle } : null;
+}
+
+/** A colour someone picked: one colour, or a gradient. */
+export function isPicked(c: string | null | undefined): c is string {
+  return isHex(c) || !!parseGradient(c);
+}
+
+/** One colour to stand for a picked one (a gradient's first): bars, swatches. */
+export function mainColor(c: string | null | undefined): string | null {
+  return isHex(c) ? c : (parseGradient(c)?.from ?? null);
+}
+
 /**
  * CSS variables for a picked colour, one per theme, for
- * `text-(--pick) [[data-theme=paper]_&]:text-(--pick-paper)`. Nothing for
- * a colour that isn't `#rrggbb`, so the usual colour shows.
+ * `text-(--pick) [[data-theme=paper]_&]:text-(--pick-paper)`. A gradient
+ * gives its first colour here (see [`nameStyle`] for text in a gradient).
+ * Nothing for a colour that isn't one, so the usual colour shows.
  */
 export function pickVars(c: string | null | undefined, name = "--pick"): Record<string, string> {
-  if (!isHex(c)) return {};
-  return { [name]: readable(c, "graphite"), [`${name}-paper`]: readable(c, "paper") };
+  const main = mainColor(c);
+  if (!main) return {};
+  return { [name]: readable(main, "graphite"), [`${name}-paper`]: readable(main, "paper") };
+}
+
+/** A gradient with each colour made readable on `theme`, as CSS. */
+function cssGradient(g: Gradient, theme: ThemeName, color: (c: string, t: ThemeName) => string = readable): string {
+  return `linear-gradient(${g.angle}deg, ${color(g.from, theme)}, ${color(g.to, theme)})`;
+}
+
+/**
+ * How to show a name in its colour: a plain colour as text colour, a
+ * gradient painted through the letters. Each colour is made readable on
+ * the theme, so every part of the name is.
+ */
+export function nameStyle(c: string | null | undefined): { style: Record<string, string>; className: string } {
+  const g = parseGradient(c);
+  if (g) {
+    return {
+      style: { "--name-grad": cssGradient(g, "graphite"), "--name-grad-paper": cssGradient(g, "paper") },
+      className: NAME_GRADIENT_CLASS,
+    };
+  }
+  return isHex(c) ? { style: pickVars(c, "--name"), className: NAME_CLASS } : { style: {}, className: "text-fg" };
 }
 
 /**
@@ -184,17 +240,26 @@ export function pickVars(c: string | null | undefined, name = "--pick"): Record<
  * `-paper` twin. Nothing for no colour.
  */
 export function tintVars(c: string | null | undefined): Record<string, string> {
-  if (!isHex(c)) return {};
-  const bg = (theme: ThemeName) => {
-    const [r, g, b] = rgb(tint(c, theme));
+  const shade = (color: string, theme: ThemeName) => {
+    const [r, g, b] = rgb(tint(color, theme));
     return `rgb(${r} ${g} ${b} / ${TINT[theme]})`;
   };
-  return { "--mine": bg("graphite"), "--mine-paper": bg("paper"), ...pickVars(c, "--mine-bar") };
+  const g = parseGradient(c);
+  if (g) {
+    // The same tint as one colour, blending from the first to the second.
+    return { "--mine": cssGradient(g, "graphite", shade), "--mine-paper": cssGradient(g, "paper", shade), ...pickVars(c, "--mine-bar") };
+  }
+  if (!isHex(c)) return {};
+  return { "--mine": shade(c, "graphite"), "--mine-paper": shade(c, "paper"), ...pickVars(c, "--mine-bar") };
 }
 
-/** Text in a picked colour: use with `pickVars(c, "--name")`. */
+/** Text in a picked colour: use with `pickVars(c, "--name")`, or [`nameStyle`]. */
 export const NAME_CLASS = "text-(--name) [[data-theme=paper]_&]:text-(--name-paper)";
+
+/** Text in a gradient: use with [`nameStyle`]. */
+const NAME_GRADIENT_CLASS =
+  "bg-clip-text text-transparent [background-image:var(--name-grad)] [[data-theme=paper]_&]:[background-image:var(--name-grad-paper)]";
 
 /** One of your messages in My messages colour: use with `tintVars(c)`. */
 export const MINE_CLASS =
-  "bg-(--mine) shadow-[inset_2px_0_0_var(--mine-bar)] [[data-theme=paper]_&]:bg-(--mine-paper) [[data-theme=paper]_&]:shadow-[inset_2px_0_0_var(--mine-bar-paper)]";
+  "[background:var(--mine)] shadow-[inset_2px_0_0_var(--mine-bar)] [[data-theme=paper]_&]:[background:var(--mine-paper)] [[data-theme=paper]_&]:shadow-[inset_2px_0_0_var(--mine-bar-paper)]";

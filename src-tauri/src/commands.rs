@@ -92,7 +92,10 @@ pub async fn update_profile(core: CoreState<'_>, name: String, color: String) ->
 #[tauri::command]
 #[specta::specta]
 pub async fn update_settings(core: CoreState<'_>, settings: Settings) -> R<Settings> {
-    Ok(core.update_settings(settings)?)
+    let saved = core.update_settings(settings)?;
+    // A phone starts or stops its background connection, and Google's push.
+    crate::wake::sync_connection();
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -459,12 +462,13 @@ pub async fn start_device_code(app: AppHandle, code: Option<String>) -> R<Device
 #[tauri::command]
 #[specta::specta]
 pub async fn device_code_status(app: AppHandle) -> R<DeviceCodeStatus> {
-    let core = app.state::<Arc<Core>>();
-    if core.has_account() {
-        return Ok(DeviceCodeStatus { state: "done".into(), code: None, message: None });
-    }
     let session = app.state::<LinkSession>();
     let slot = session.0.lock().await;
+    // While a code is showing, its listener says when it's done: the account
+    // arrives a moment before the other device has the answer.
+    if slot.is_none() && app.state::<Arc<Core>>().has_account() {
+        return Ok(DeviceCodeStatus { state: "done".into(), code: None, message: None });
+    }
     Ok(status_of(slot.as_ref()))
 }
 
@@ -1372,6 +1376,20 @@ pub async fn share_mailbox_gifs(core: CoreState<'_>, id: String, on: bool) -> R<
     Ok(core.share_mailbox_gifs(&id, on)?)
 }
 
+/// Whether one of your mailbox servers copies your other servers (and they it).
+#[tauri::command]
+#[specta::specta]
+pub async fn mailbox_copies(core: CoreState<'_>, id: String) -> R<bool> {
+    Ok(core.mailbox_copies(&id)?)
+}
+
+/// Turns copying between one mailbox server and your others on or off.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_mailbox_copies(core: CoreState<'_>, id: String, on: bool) -> R<()> {
+    Ok(core.set_mailbox_copies(&id, on)?)
+}
+
 // Backups: your mailboxes, and storage you add ------------------------------------------
 
 /// Your backup storage, and how each is doing.
@@ -2249,4 +2267,23 @@ pub async fn create_community_invite(
     expires_at: Option<i64>,
 ) -> R<CommunityInviteView> {
     Ok(running_net(&app).await?.create_community_invite(&community_id, max_uses, expires_at).await?)
+}
+
+/// This phone's push token from Google or Apple: your mailboxes wake the
+/// app with it when mail arrives while it's closed. `platform` is "fcm",
+/// "apns" or "apnsSandbox".
+#[tauri::command]
+#[specta::specta]
+pub async fn set_push_token(core: CoreState<'_>, platform: String, token: String) -> R<()> {
+    crate::wake::set_relay_token(&core, &platform, &token)?;
+    Ok(())
+}
+
+/// Stops your mailboxes waking this device (the phone's push token is gone,
+/// or notifications are off).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_push_token(core: CoreState<'_>) -> R<()> {
+    crate::wake::set_target(&core, None)?;
+    Ok(())
 }

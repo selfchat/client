@@ -136,6 +136,8 @@ export const tauriApi: CoreApi = {
   },
   gifFavoriteData: (id) => un(commands.gifFavoriteData(id)),
   shareMailboxGifs: (id, on) => un(commands.shareMailboxGifs(id, on)).then(() => {}),
+  mailboxCopies: (id) => un(commands.mailboxCopies(id)),
+  setMailboxCopies: (id, on) => un(commands.setMailboxCopies(id, on)).then(() => {}),
   gifSearch: (query, page) => un(commands.gifSearch(query, page)),
   gifData: (id, preview) => un(commands.gifData(id, preview)),
   gifUrl: (kind, id) => {

@@ -517,7 +517,10 @@ impl Core {
 
     /// What a mailbox said about itself: its name (None: it has none).
     pub fn set_mailbox_info(&self, id: &str, name: Option<&str>, features: Option<&[String]>) -> Result<()> {
-        self.with(|s| s.store.set_node_info(id, name, features))
+        self.with(|s| s.store.set_node_info(id, name, features))?;
+        self.sync_wake();
+        self.sync_siblings();
+        Ok(())
     }
 
     /// The name a mailbox server just reported. The name this device
@@ -540,7 +543,12 @@ impl Core {
 
     /// What a mailbox can do, keeping the name this device remembers.
     pub fn set_mailbox_features(&self, id: &str, features: &[String]) -> Result<()> {
-        self.with(|s| s.store.set_node_features(id, features))
+        self.with(|s| s.store.set_node_features(id, features))?;
+        // A mailbox that now takes wake-ups is told where to wake this device,
+        // and one that can copy others is told about them.
+        self.sync_wake();
+        self.sync_siblings();
+        Ok(())
     }
 
     /// The server setup waiting for a server to connect, if any (still valid).
@@ -2273,5 +2281,14 @@ pub(crate) mod tests {
         // Linking it again brings it back.
         laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
         assert!(matches!(laptop.core.handle_request(&phone.device(), Request::Ping { from: phone.cert() }), Response::Ok));
+    }
+
+    #[test]
+    fn a_name_colour_can_be_a_gradient() {
+        let alice = Dev::new("Alice");
+        let p = alice.core.set_name_color(Some("gradient:#ff6b6b,#7cb8ff,90".into())).unwrap();
+        assert_eq!(p.name_color.as_deref(), Some("gradient:#ff6b6b,#7cb8ff,90"));
+        assert!(alice.core.set_name_color(Some("gradient:#ff6b6b,90".into())).is_err());
+        assert!(alice.core.set_name_color(Some("red".into())).is_err());
     }
 }
