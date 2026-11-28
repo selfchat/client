@@ -117,7 +117,7 @@ import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
 import { HIDDEN, shownAddress } from "../../lib/addresses";
-import { isMobileDevice } from "../../lib/platform";
+import { isAndroid, isMobileDevice } from "../../lib/platform";
 import { forgetTrustedSites, trustedSites } from "../../lib/trusted-links";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -209,10 +209,22 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: "This device",
     pages: [
-      // Starting with the computer and the tray: there's neither on an iPad.
-      ...(isMobileDevice
+      // On a computer: the tray and starting with it. On Android: how
+      // messages and calls reach the phone while selfchat is closed. Neither
+      // on an iPhone or iPad.
+      ...(isMobileDevice && !isAndroid
         ? []
-        : [{ id: "background", label: "Running in the background", icon: Power, keywords: "tray start login startup minimised away close quit", body: () => <BackgroundSection /> } satisfies Page]),
+        : [
+            {
+              id: "background",
+              label: "Running in the background",
+              icon: Power,
+              keywords: isAndroid
+                ? "background connection connected closed notifications calls ring battery push google unifiedpush ntfy"
+                : "tray start login startup minimised away close quit",
+              body: () => <BackgroundSection />,
+            } satisfies Page,
+          ]),
       { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free clean up delete old automatic", body: () => <StorageSection /> },
       { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom my messages colour color tint", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
@@ -1586,7 +1598,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
           <div className={card}>
             <Row
               title="Turn it off"
-              detail={`It's ${node.builtinOn}'s built-in mailbox, so turn it off there: Settings › Mailbox › Built-in mailbox. Then it goes from all your devices.`}
+              detail={`It's ${node.builtinOn}'s built-in mailbox, so turn it off there with the switch on its This device row in Settings › Mailbox. Then it goes from all your devices.`}
             />
           </div>
         )}
