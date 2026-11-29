@@ -9,6 +9,7 @@
  * core's. No app imports, so the browser preview's sample calls can use it.
  */
 import { encodeVideoFrame, type VideoTrackName } from "./video-frame.ts";
+import { STILL_AFTER, busyness, seemsMotion } from "./screen-motion.ts";
 
 /** Whether this window can encode and decode video at all. */
 export const CAN_DO_VIDEO = typeof VideoEncoder !== "undefined" && typeof VideoDecoder !== "undefined";
@@ -226,6 +227,8 @@ export type SenderInfo = {
   dropped: number;
   /** Dropping frames most seconds lately: the connection is too slow for this video. */
   struggling: boolean;
+  /** A shared screen: tuned for motion (a game, a video) rather than sharp text, as worked out from the picture. */
+  motion?: boolean;
 };
 
 /** One person's track coming in, over the last second, for Call details. */
@@ -287,7 +290,9 @@ export class VideoSender {
   private drops = 0;
   private lastDrop = 0;
   /** This second's frames and bytes sent, frames dropped in all, and the last few seconds' drops. */
-  private second = { frames: 0, bytes: 0 };
+  private second = { frames: 0, bytes: 0, deltaBytes: 0 };
+  /** A shared screen's last seconds of busyness (screen-motion.ts), oldest first. */
+  private busy: number[] = [];
   private dropped = 0;
   private droppedBefore = 0;
   private recentDrops: number[] = [];
@@ -300,17 +305,18 @@ export class VideoSender {
   private limits: { maxHeight: number; maxFps: number };
   private readonly send: (bytes: Uint8Array) => Promise<Sent>;
   private readonly onError?: (message: string) => void;
-  /** A screen shared for motion (a video, a game) rather than sharp text. */
-  private readonly motion: boolean;
+  /** A screen showing motion (a game, a video) rather than still things; worked out as it goes. */
+  private motion = false;
+  private readonly onMotion?: (motion: boolean) => void;
 
   constructor(
     track: VideoTrackName,
     limits: { maxHeight: number; maxFps: number },
     send: (bytes: Uint8Array) => Promise<Sent>,
     onError?: (message: string) => void,
-    opts: { motion?: boolean } = {},
+    opts: { onMotion?: (motion: boolean) => void } = {},
   ) {
-    this.motion = !!opts.motion;
+    this.onMotion = opts.onMotion;
     this.track = track;
     this.limits = limits;
     this.send = send;
@@ -383,6 +389,7 @@ export class VideoSender {
   /** Once a second: less after skips, more after a clean stretch. */
   private adapt() {
     if (!this.config || this.closed) return;
+    this.watchMotion();
     this.report();
     const family = familyOf(this.config.codec) ?? "h264";
     const size = { width: this.config.width, height: this.config.height };
@@ -411,6 +418,19 @@ export class VideoSender {
       }
     }
     this.skips = 0;
+  }
+
+  /** A shared screen: smooth frames for a game or a video, sharp text for the rest. */
+  private watchMotion() {
+    if (this.track !== "screen") return;
+    this.busy = [...this.busy, busyness(this.second.deltaBytes, this.bitrate)].slice(-STILL_AFTER);
+    const motion = seemsMotion(this.motion, this.busy);
+    if (motion === this.motion) return;
+    this.motion = motion;
+    this.busy = [];
+    this.onMotion?.(motion);
+    // The encoder is tuned for one or the other: set it up again.
+    this.restart();
   }
 
   private retune() {
@@ -500,6 +520,7 @@ export class VideoSender {
       sentKbps: this.info?.sentKbps ?? 0,
       dropped: this.dropped,
       struggling: this.info?.struggling ?? false,
+      ...(this.track === "screen" ? { motion: this.motion } : {}),
     };
   }
 
@@ -528,6 +549,7 @@ export class VideoSender {
       } else {
         this.second.frames++;
         this.second.bytes += bytes.length;
+        if (chunk.type !== "key") this.second.deltaBytes += bytes.length;
       }
     } catch {
       // The call is ending.
@@ -548,7 +570,7 @@ export class VideoSender {
         struggling: this.recentDrops.filter((d) => d > 0).length >= 3,
       };
     }
-    this.second = { frames: 0, bytes: 0 };
+    this.second = { frames: 0, bytes: 0, deltaBytes: 0 };
   }
 
   close() {
