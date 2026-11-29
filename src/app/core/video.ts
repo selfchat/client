@@ -36,12 +36,15 @@ export type ShareOptions = {
   /** The most lines to send; 0 sends it as it is. */
   maxHeight: number;
   maxFps: number;
-  /** Smooth motion (a video, a game) rather than sharp text. */
-  motion: boolean;
 };
 
 /** The screen, window or tab you're sharing, while you share it. */
-export const useScreenShare = create<{ stream: MediaStream | null; options: ShareOptions | null }>(() => ({ stream: null, options: null }));
+export const useScreenShare = create<{
+  stream: MediaStream | null;
+  options: ShareOptions | null;
+  /** What it is, in a word or two ("Screen 1", an app's name), where known. */
+  what: string | null;
+}>(() => ({ stream: null, options: null, what: null }));
 
 /**
  * Asks the system which screen, window or tab to share (its own picker),
@@ -60,17 +63,27 @@ export async function chooseScreen(options: ShareOptions): Promise<MediaStream> 
     surfaceSwitching: "include",
     monitorTypeSurfaces: "include",
   } as DisplayMediaStreamOptions);
+  // Sharp text to start; the sender switches to motion when a game or a video plays.
   const track = stream.getVideoTracks()[0];
-  if (track) track.contentHint = options.motion ? "motion" : "detail";
+  if (track) track.contentHint = "detail";
   return stream;
 }
 
-/** Shares a stream you chose in the call. */
-export async function startScreenShare(stream: MediaStream, options: ShareOptions) {
+/**
+ * Shares a stream you chose in the call. Already sharing, it takes the old
+ * one's place: the others see the new screen or app without the share
+ * stopping.
+ */
+export async function startScreenShare(stream: MediaStream, options: ShareOptions, what: string | null = null) {
   useMyVideo.getState().set({ error: null });
-  useScreenShare.setState({ stream, options });
-  // Stopping from the system's own "Stop sharing" ends it here too.
-  stream.getVideoTracks()[0]?.addEventListener("ended", () => void stopScreenShare());
+  const before = useScreenShare.getState().stream;
+  useScreenShare.setState({ stream, options, what });
+  before?.getTracks().forEach((t) => t.stop());
+  // Stopping from the system's own "Stop sharing" (or its window closing) ends it here too, unless it was already switched away from.
+  stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+    if (useScreenShare.getState().stream === stream) void stopScreenShare();
+  });
+  if (before) return;
   try {
     await api.setCallVideo("screen", true);
   } catch (e) {
@@ -83,7 +96,7 @@ export async function startScreenShare(stream: MediaStream, options: ShareOption
 export async function stopScreenShare() {
   const { stream } = useScreenShare.getState();
   stream?.getTracks().forEach((t) => t.stop());
-  useScreenShare.setState({ stream: null, options: null });
+  useScreenShare.setState({ stream: null, options: null, what: null });
   await api.setCallVideo("screen", false).catch(() => {});
 }
 
@@ -114,13 +127,15 @@ function useSender(
   on: boolean,
   limits: { maxHeight: number; maxFps: number } | null,
   call: CallInfo | null,
-  motion = false,
 ) {
   const setMine = useMyVideo((s) => s.set);
   const sender = useRef<VideoSender | null>(null);
   useEffect(() => {
     if (!on || !track || !limits) return;
-    const s = new VideoSender(name, limits, (bytes) => api.sendVideoFrame(bytes), (message) => setMine({ error: message }), { motion });
+    const s = new VideoSender(name, limits, (bytes) => api.sendVideoFrame(bytes), (message) => setMine({ error: message }), {
+      // A shared screen's capture follows what the sender worked out it's showing.
+      onMotion: (motion) => (track.contentHint = motion ? "motion" : "detail"),
+    });
     sender.current = s;
     const stop = pumpTrack(track, s);
     // Its codec, size and bitrate, for Call details.
@@ -139,7 +154,7 @@ function useSender(
     };
     // Limits change without starting again (setLimits below).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [on, track, !!limits, name, motion, setMine]);
+  }, [on, track, !!limits, name, setMine]);
   // What the others can decode, and how the connection is doing.
   const codecs = call ? receiverCodecs(call).join(",") : "";
   useEffect(() => sender.current?.setReceivers(codecs ? (codecs.split(",") as CodecFamily[]) : []), [codecs, sender.current]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -218,7 +233,7 @@ export function useCallVideo(call: CallInfo | null) {
   // Your shared screen, while it's on in the call. A call that ends stops it.
   const share = useScreenShare();
   const screenOn = live && !!call?.screen && !!share.stream && CAN_DO_VIDEO;
-  useSender("screen", share.stream?.getVideoTracks()[0], screenOn, share.options, call, share.options?.motion);
+  useSender("screen", share.stream?.getVideoTracks()[0], screenOn, share.options, call);
   useEffect(() => {
     if (!call && useScreenShare.getState().stream) void stopScreenShare();
   }, [call]);

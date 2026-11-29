@@ -31,6 +31,25 @@ function emojiData(): Plugin {
   };
 }
 
+/**
+ * App builds (Tauri sets TAURI_ENV_PLATFORM) leave out the browser
+ * preview's stand-in core, mock.ts and its sample data: the app always
+ * talks to the real core, so they'd only take time to load and memory to
+ * keep. `pnpm dev:browser` and demo builds keep them.
+ */
+function withoutPreviewCore(): Plugin | null {
+  if (!process.env.TAURI_ENV_PLATFORM || process.env.VITE_SELFCHAT_DEMO === "1") return null;
+  const stub = new URL("./app/core/no-mock.ts", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  return {
+    name: "without-preview-core",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (importer && /[\\/]app[\\/]core[\\/]/.test(importer) && /^\.\/mock(-communities)?$/.test(source)) return stub;
+      return null;
+    },
+  };
+}
+
 // https://v2.tauri.app/start/frontend/vite/
 export default defineConfig({
   plugins: [
@@ -43,6 +62,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     emojiData(),
+    withoutPreviewCore(),
   ],
   clearScreen: false,
   server: {

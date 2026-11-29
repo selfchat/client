@@ -150,3 +150,11 @@ test("video in Call details: yours first, then everyone's, named", () => {
   assert.ok(!text.includes("Bob"), text);
   assert.ok(text.includes("Video 2 (their camera):"), text);
 });
+
+test("your shared screen says what it's tuned for; a camera doesn't", () => {
+  const base = { codec: "av01.0.08M.08", family: "av1", hardware: true, width: 1920, height: 1080, fps: 30, bitrate: 3_000_000, sentFps: 29, sentKbps: 2800, dropped: 0, struggling: false } as const;
+  const [screen, camera] = videoBoxes({ screen: { ...base, motion: true }, camera: base }, [], () => "Someone").reverse();
+  assert.deepEqual(screen!.rows.at(-1), ["Tuned for", "Motion (a game or a video)"]);
+  assert.ok(!camera!.rows.some(([label]) => label === "Tuned for"));
+  assert.deepEqual(videoBoxes({ screen: { ...base, motion: false } }, [], () => "")[0]!.rows.at(-1), ["Tuned for", "Sharp text"]);
+});

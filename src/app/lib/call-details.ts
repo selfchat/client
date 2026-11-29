@@ -197,6 +197,7 @@ export function sendingRows(v: SenderInfo): [string, string][] {
     ["Frame rate", `${v.sentFps} of ${v.fps} fps`],
     ["Bitrate", `${v.sentKbps} kbps`],
     ["Dropped", `${v.dropped} frames`],
+    ...(v.motion === undefined ? [] : [["Tuned for", v.motion ? "Motion (a game or a video)" : "Sharp text"] as [string, string]]),
   ];
 }
 

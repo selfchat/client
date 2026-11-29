@@ -75,6 +75,8 @@ objc2-foundation = { version = "0.3", features = ["std", "NSArray", "NSString"] 
 jni = "0.21"
 
 [target.'cfg(windows)'.dependencies]
+# Asking the web view to keep its memory low while the window is hidden (memory.rs).
+webview2-com = "0.39"
 # Telling whether the computer is locked or going to sleep, for Away.
 windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
 # Windows Hello for the app lock, and sharing a chosen screen or window

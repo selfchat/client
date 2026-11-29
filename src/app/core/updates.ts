@@ -61,7 +61,7 @@ export const useUpdates = create<UpdateState>((set, get) => ({
   atLaunch: false,
 
   async check(manual = false, atLaunch = false) {
-    if (!isTauri() || ["checking", "downloading", "ready", "installing"].includes(get().phase)) return;
+    if (!isTauri() || import.meta.env.DEV ||["checking", "downloading", "ready", "installing"].includes(get().phase)) return;
     set({ phase: "checking", error: null });
     let update: Update | null;
     try {
@@ -127,8 +127,9 @@ export function useAutoUpdates() {
   useEffect(() => {
     if (!isTauri()) return;
     void getVersion().then((version) => useUpdates.setState({ version }));
-    // iPad and phones don't update themselves.
-    if (isMobileDevice) return;
+    // iPad and phones don't update themselves. Nor do dev builds: their
+    // installer would replace the installed app on this computer.
+    if (isMobileDevice || import.meta.env.DEV) return;
     void useUpdates.getState().check(false, true);
     const every = setInterval(() => void useUpdates.getState().check(), CHECK_EVERY_MS);
     return () => clearInterval(every);

@@ -27,7 +27,8 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw new Error("This window can't draw a shared screen.");
   const fps = Math.max(1, Math.min(60, maxFps || 30));
-  const stream = canvas.captureStream(fps);
+  // Up to 60 a second: frames go only when drawn, and the capture decides how often.
+  const stream = canvas.captureStream(60);
   const track = stream.getVideoTracks()[0];
   if (!track) throw new Error("This window can't share a screen.");
 
@@ -65,6 +66,14 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
     done = true;
     stopTrack();
     finish();
+  };
+
+  // New share options while sharing (resolution, frame rate) go to the capture itself, up or down.
+  track.applyConstraints = async (c?: MediaTrackConstraints) => {
+    const max = (v: ConstrainULong | ConstrainDouble | undefined) => (typeof v === "number" ? v : (v?.max ?? v?.ideal));
+    const height = Math.round(Number(max(c?.height) ?? 0));
+    const rate = Math.round(Number(max(c?.frameRate) ?? fps));
+    if (session && !done) await invoke("set_capture_limits", { session, maxHeight: height, maxFps: rate });
   };
 
   const draw = async (bytes: ArrayBuffer) => {

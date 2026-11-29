@@ -7,6 +7,7 @@ mod commands;
 mod files;
 mod hello;
 mod mailbox;
+mod memory;
 mod power;
 mod talk_key;
 mod video;
@@ -262,14 +263,24 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 }
 
 pub fn export_bindings(path: &str) {
+    // Written beside it and swapped in only when something changed: dev
+    // builds export on every start, and a dev server reading the file
+    // half-written (another test profile starting) leaves its windows blank.
+    let fresh = format!("{path}.{}.tmp", std::process::id());
     specta_builder()
         .export(
             specta_typescript::Typescript::default()
                 .bigint(specta_typescript::BigIntExportBehavior::Number)
                 .header("// @ts-nocheck\n// Generated from src-tauri by tauri-specta. Run `pnpm bindings`. Do not edit.\n/* eslint-disable */"),
-            path,
+            &fresh,
         )
         .expect("failed to export TypeScript bindings");
+    let same = matches!((std::fs::read(&fresh), std::fs::read(path)), (Ok(a), Ok(b)) if a == b);
+    if same {
+        let _ = std::fs::remove_file(&fresh);
+    } else {
+        std::fs::rename(&fresh, path).expect("failed to export TypeScript bindings");
+    }
 }
 
 /// Starts networking if there's an account and it isn't running yet.
@@ -370,7 +381,9 @@ fn main_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     if let Some(port) = std::env::var("SELFCHAT_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
         // Keep the arguments the web view gets by default, and add the port.
         builder = builder.additional_browser_args(&format!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port} {}",
+            // Engine flags to try out, for measuring memory and speed.
+            std::env::var("SELFCHAT_WEBVIEW_ARGS").unwrap_or_default()
         ));
     }
     builder.build()
@@ -415,8 +428,13 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::AUTOSTART_ARG]),
         ))
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(talk_key::plugin());
+    // Released builds only: a dev build's installer would replace the
+    // selfchat installed on this computer.
+    #[cfg(all(desktop, not(debug_assertions)))]
+    let app = app.plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(all(desktop, debug_assertions))]
+    use tauri_plugin_updater as _;
     app.plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
@@ -431,7 +449,8 @@ pub fn run() {
                 video::watch_video,
                 capture::capture_sources,
                 capture::start_capture,
-                capture::stop_capture
+                capture::stop_capture,
+                capture::set_capture_limits
             ];
             move |invoke: tauri::ipc::Invoke| {
                 let command = invoke.message.command();
@@ -480,6 +499,7 @@ pub fn run() {
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 window.state::<files::Picked>().add(paths.iter().map(|p| p.to_string_lossy().into_owned()));
             }
+            memory::on_window_event(window, event);
             tray::on_window_event(window, event)
         })
         .setup(move |app| {

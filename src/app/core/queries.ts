@@ -301,9 +301,17 @@ export function useNetworkStatus() {
   return useQuery({ queryKey: ["network"], queryFn: () => api.networkStatus(), refetchInterval: 30_000 });
 }
 
-/** How messages reach the others in a chat: directly or through a relay. Checked now and then, and when the network changes. */
+/**
+ * How messages reach the others in a chat: directly or through a relay.
+ * Checked every 15 seconds, and every 2 while a new connection is still
+ * finding its direct way, so "Direct" shows as soon as it's direct.
+ */
 export function useChatPath(chatId: string) {
-  return useQuery({ queryKey: ["chat-path", chatId], queryFn: () => api.chatPath(chatId), refetchInterval: 15_000 });
+  return useQuery({
+    queryKey: ["chat-path", chatId],
+    queryFn: () => api.chatPath(chatId),
+    refetchInterval: (q) => (q.state.data?.settling ? 2_000 : 15_000),
+  });
 }
 
 /** Forgets how far back a chat was scrolled, so leaving it lets go of the older messages loaded. */
