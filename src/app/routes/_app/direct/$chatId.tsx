@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, PanelRightClose, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Trash2, Upload, UserMinus, UserPlus, Video, X } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Shimmer, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
 import { GifButton, gifFull, useGifsAvailable } from "../../../components/gif-button";
 import { mentionsIn, type Person } from "../../../components/message";
@@ -51,16 +51,24 @@ import { CAN_DO_VIDEO } from "../../../lib/video-codec";
 import { MessageList, jumpTo } from "../../../components/message-list";
 
 /** How messages reach the others in a chat, for its header. */
-type MessageRoute = "direct" | "relay" | "mailbox";
+type MessageRoute = "direct" | "connecting" | "relay" | "mailbox";
 
-const ROUTE_LABEL: Record<MessageRoute, string> = { direct: "Direct", relay: "Through a relay", mailbox: "Through their mailbox" };
+const ROUTE_LABEL: Record<MessageRoute, string> = {
+  direct: "Direct",
+  connecting: "Connecting directly…",
+  relay: "Through a relay",
+  mailbox: "Through their mailbox",
+};
 
 /** The header's tooltip for how messages reach them. */
 function routeText(route: MessageRoute, path: ChatPath | null, group: boolean, name: string): string {
   const rtt = path?.rttMs != null ? ` Round trip ${path.rttMs} ms.` : "";
   const them = group ? "the others" : name;
   if (route === "direct") return `Messages go straight between your devices${group ? " and theirs" : ""}, with nothing in between.${rtt}`;
-  if (route === "relay") return `Messages go through a relay${group ? " to some of them" : ""}: it passes them on but can't read them.${rtt}`;
+  if (route === "connecting")
+    return `Finding the most direct way to ${them}. Messages already go through meanwhile, end-to-end encrypted, by way of a relay that can't read them.`;
+  if (route === "relay")
+    return `Your devices can't reach ${group ? "some of theirs" : `${name}'s`} directly on these networks (common on mobile data and some routers), so a relay passes messages on. They stay end-to-end encrypted: the relay can't read them.${rtt}`;
   return `Your device can't connect to ${them} right now, so messages wait on their mailbox until their app collects them.`;
 }
 
@@ -479,7 +487,17 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   // Through a relay; with none open, your newest message waiting on their
   // mailbox (Sent) says your devices can't connect right now.
   const newestMine = (messages.data ?? []).reduce<Message | null>((a, m) => (m.mine && (!a || m.sentAt > a.sentAt) ? m : a), null);
-  const route: MessageRoute | null = path ? (path.direct ? "direct" : "relay") : newestMine?.status === "stored" ? "mailbox" : null;
+  // A new connection starts through a relay and usually goes direct within
+  // seconds: until then it says it's still connecting, not "Through a relay".
+  const route: MessageRoute | null = path
+    ? path.direct
+      ? "direct"
+      : path.settling
+        ? "connecting"
+        : "relay"
+    : newestMine?.status === "stored"
+      ? "mailbox"
+      : null;
 
   return (
     <Pane className="relative min-w-0 flex-1">
@@ -538,7 +556,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                     data-tooltip-side="bottom"
                     className={cn(route === "direct" && "text-success", route === "mailbox" && "text-warning")}
                   >
-                    {ROUTE_LABEL[route]}
+                    {route === "connecting" ? <Shimmer>{ROUTE_LABEL[route]}</Shimmer> : ROUTE_LABEL[route]}
                   </span>
                 </motion.span>
               )}

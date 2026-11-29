@@ -1241,6 +1241,20 @@ function DockLine({ call }: { call: CallInfo }) {
   );
 }
 
+/**
+ * How long after answering a call through a relay still counts as finding
+ * its direct way: a new connection starts through a relay and usually goes
+ * direct within seconds.
+ */
+const CALL_SETTLING_MS = 20_000;
+
+/** How the call is connected, in a word or two: still settling says it's connecting, not "Through a relay". */
+function callRoute(call: CallInfo, now: number): string | null {
+  if (call.direct == null) return null;
+  if (call.direct) return "Direct";
+  return call.answeredAt != null && now - call.answeredAt < CALL_SETTLING_MS ? "Connecting directly…" : "Through a relay";
+}
+
 /** "Excellent · 18 ms · Direct", for the bars' tooltip. */
 function signalText(call: CallInfo): string {
   if (call.reconnecting) return "Reconnecting…";
@@ -1248,7 +1262,7 @@ function signalText(call: CallInfo): string {
   return [
     call.quality ? QUALITY_TEXT[call.quality] : "Checking the connection",
     call.rttMs != null ? `${call.rttMs} ms` : null,
-    call.direct == null ? null : call.direct ? "Direct" : "Through a relay",
+    callRoute(call, Date.now()),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1278,6 +1292,7 @@ function CallLine({ call, callerName }: { call: CallInfo; callerName?: string })
       </p>
     );
   }
+  const route = callRoute(call, now);
   return (
     <p className="flex items-center gap-1 text-[11.5px] text-muted">
       <span className="tabular-nums">{callClock(now - call.answeredAt)}</span>
@@ -1287,17 +1302,25 @@ function CallLine({ call, callerName }: { call: CallInfo; callerName?: string })
           <span>{call.people.length + 1} in the call</span>
         </>
       )}
-      {call.direct != null && (
+      {route && (
         <>
           <span aria-hidden>·</span>
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
-              key={call.direct ? "direct" : "relay"}
+              key={route}
               {...fade}
-              data-tooltip={call.rttMs != null ? `Round trip ${call.rttMs} ms` : undefined}
+              data-tooltip={
+                route === "Connecting directly…"
+                  ? "Finding the most direct way. You can already talk, end-to-end encrypted, by way of a relay that can't hear anything."
+                  : route === "Through a relay"
+                    ? "A direct connection isn't possible on these networks, so a relay passes the call on. It stays end-to-end encrypted: the relay can't hear anything."
+                    : call.rttMs != null
+                      ? `Round trip ${call.rttMs} ms`
+                      : undefined
+              }
               data-tooltip-side="bottom"
             >
-              {call.direct ? "Direct" : "Through a relay"}
+              {route === "Connecting directly…" ? <Shimmer>{route}</Shimmer> : route}
             </motion.span>
           </AnimatePresence>
         </>

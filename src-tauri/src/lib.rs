@@ -7,6 +7,7 @@ mod commands;
 mod files;
 mod hello;
 mod mailbox;
+mod memory;
 mod power;
 mod talk_key;
 mod video;
@@ -380,7 +381,9 @@ fn main_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     if let Some(port) = std::env::var("SELFCHAT_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
         // Keep the arguments the web view gets by default, and add the port.
         builder = builder.additional_browser_args(&format!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port} {}",
+            // Engine flags to try out, for measuring memory and speed.
+            std::env::var("SELFCHAT_WEBVIEW_ARGS").unwrap_or_default()
         ));
     }
     builder.build()
@@ -496,6 +499,7 @@ pub fn run() {
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 window.state::<files::Picked>().add(paths.iter().map(|p| p.to_string_lossy().into_owned()));
             }
+            memory::on_window_event(window, event);
             tray::on_window_event(window, event)
         })
         .setup(move |app| {
