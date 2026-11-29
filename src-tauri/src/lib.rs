@@ -431,7 +431,8 @@ pub fn run() {
                 video::watch_video,
                 capture::capture_sources,
                 capture::start_capture,
-                capture::stop_capture
+                capture::stop_capture,
+                capture::set_capture_limits
             ];
             move |invoke: tauri::ipc::Invoke| {
                 let command = invoke.message.command();

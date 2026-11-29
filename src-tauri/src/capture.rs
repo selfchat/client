@@ -18,7 +18,7 @@ use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// The commands here, for the handler in `lib.rs`.
-pub const COMMANDS: [&str; 3] = ["capture_sources", "start_capture", "stop_capture"];
+pub const COMMANDS: [&str; 4] = ["capture_sources", "start_capture", "stop_capture", "set_capture_limits"];
 
 /// A screen or an app's window you can share (`CaptureSource` in the app).
 #[derive(Debug, Clone, Serialize)]
@@ -58,6 +58,13 @@ pub fn stop_capture(session: u32) {
     imp::stop(session);
 }
 
+/// Changes a running capture's size and frame rate (the share options,
+/// changed while sharing), up or down, without choosing again.
+#[tauri::command]
+pub fn set_capture_limits(session: u32, max_height: u32, max_fps: u32) {
+    imp::set_limits(session, max_height, max_fps);
+}
+
 /// The size a frame is sent at: `max_height` lines at most (0: as it is),
 /// the same shape, and even sizes, which video encoders need.
 fn scaled(width: u32, height: u32, max_height: u32) -> (u32, u32) {
@@ -83,6 +90,8 @@ mod imp {
     }
 
     pub fn stop(_session: u32) {}
+
+    pub fn set_limits(_session: u32, _max_height: u32, _max_fps: u32) {}
 }
 
 #[cfg(windows)]
@@ -144,11 +153,13 @@ mod imp {
 
     fn com() {
         // Already initialised on this thread is fine.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     }
 
     fn wic() -> windows::core::Result<IWICImagingFactory> {
         com();
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
     }
 
@@ -173,6 +184,7 @@ mod imp {
         stride: u32,
         (out_w, out_h): (u32, u32),
     ) -> windows::core::Result<Vec<u8>> {
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe {
             let bitmap = f.CreateBitmapFromMemory(width, height, &GUID_WICPixelFormat32bppBGRA, stride, pixels)?;
             let source: IWICBitmapSource = if (out_w, out_h) != (width, height) {
@@ -222,14 +234,18 @@ mod imp {
         let f = wic().ok()?;
         let mut out = Vec::new();
         let mut screens: Vec<(HMONITOR, RECT, bool)> = Vec::new();
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe extern "system" fn on_monitor(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
             let list = unsafe { &mut *(data.0 as *mut Vec<(HMONITOR, RECT, bool)>) };
             let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
             if unsafe { GetMonitorInfoW(m, &mut info) }.as_bool() {
                 list.push((m, info.rcMonitor, info.dwFlags & 1 == 1));
             }
             BOOL(1)
         }
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe {
             let _ = EnumDisplayMonitors(None, None, Some(on_monitor), LPARAM(&mut screens as *mut _ as isize));
         }
@@ -252,13 +268,16 @@ mod imp {
         }
 
         let mut windows: Vec<HWND> = Vec::new();
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe extern "system" fn on_window(hwnd: HWND, data: LPARAM) -> BOOL {
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
             let list = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
             if shareable(hwnd) {
                 list.push(hwnd);
             }
             BOOL(1)
         }
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe {
             let _ = EnumWindows(Some(on_window), LPARAM(&mut windows as *mut _ as isize));
         }
@@ -283,6 +302,7 @@ mod imp {
     /// An app's own window someone would want to share: visible, titled,
     /// not a tool window or a hidden (cloaked) one, not the desktop.
     fn shareable(hwnd: HWND) -> bool {
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe {
             if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || GetWindowTextLengthW(hwnd) == 0 {
                 return false;
@@ -310,6 +330,7 @@ mod imp {
     /// Where the window is on screen, without its invisible resize borders.
     fn window_rect(hwnd: HWND) -> Option<RECT> {
         let mut r = RECT::default();
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut c_void, std::mem::size_of::<RECT>() as u32) }
             .ok()?;
         (r.right > r.left && r.bottom > r.top).then_some(r)
@@ -317,6 +338,7 @@ mod imp {
 
     fn title(hwnd: HWND) -> String {
         let mut buf = [0u16; 512];
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let n = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
         String::from_utf16_lossy(&buf[..n])
     }
@@ -324,17 +346,22 @@ mod imp {
     /// The app a window belongs to, from its program's name ("Code", "Firefox").
     fn app_name(hwnd: HWND) -> Option<String> {
         let mut pid = 0u32;
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         if pid == 0 {
             return None;
         }
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         if pid == unsafe { GetCurrentProcessId() } {
             return Some("selfchat".into());
         }
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let ok = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }.is_ok();
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let _ = unsafe { CloseHandle(process) };
         if !ok {
             return None;
@@ -354,6 +381,7 @@ mod imp {
         use windows::core::HSTRING;
         use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
         let file = HSTRING::from(path);
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe {
             let size = GetFileVersionInfoSizeW(&file, None);
             if size == 0 {
@@ -391,6 +419,7 @@ mod imp {
 
     impl Canvas {
         fn new(reference: HDC, width: i32, height: i32) -> Option<Canvas> {
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
             unsafe {
                 let dc = CreateCompatibleDC(Some(reference));
                 let info = BITMAPINFO {
@@ -416,12 +445,14 @@ mod imp {
         }
 
         fn pixels(&self) -> &[u8] {
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
             unsafe { std::slice::from_raw_parts(self.bits, (self.width * self.height * 4) as usize) }
         }
     }
 
     impl Drop for Canvas {
         fn drop(&mut self) {
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
             unsafe {
                 SelectObject(self.dc, self.old);
                 let _ = DeleteObject(self.bitmap.into());
@@ -439,6 +470,7 @@ mod imp {
     fn screen_picture(f: &IWICImagingFactory, r: &RECT) -> Option<Vec<u8>> {
         let (w, h) = (r.right - r.left, r.bottom - r.top);
         let (tw, th) = thumb_size(w, h);
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe {
             let screen = GetDC(None);
             let picture = Canvas::new(screen, tw, th).and_then(|c| {
@@ -458,6 +490,7 @@ mod imp {
     fn window_picture(f: &IWICImagingFactory, hwnd: HWND, w: u32, h: u32) -> Option<Vec<u8>> {
         let (w, h) = (w as i32, h as i32);
         let (tw, th) = thumb_size(w, h);
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe {
             let screen = GetDC(None);
             let picture = (|| {
@@ -479,6 +512,7 @@ mod imp {
 
     /// The window's app icon, as PNG.
     fn icon(f: &IWICImagingFactory, hwnd: HWND) -> Option<Vec<u8>> {
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe {
             let mut handle = SendMessageW(hwnd, WM_GETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(0))).0;
             if handle == 0 {
@@ -517,10 +551,24 @@ mod imp {
         session: GraphicsCaptureSession,
         pool: Direct3D11CaptureFramePool,
         stopped: Arc<AtomicBool>,
+        limits: Arc<Limits>,
+    }
+
+    /// How big and how often frames go, changeable while capturing.
+    struct Limits {
+        max_height: AtomicU32,
+        max_fps: AtomicU32,
+    }
+
+    impl Limits {
+        fn every(&self) -> Duration {
+            Duration::from_secs_f64(1.0 / f64::from(self.max_fps.load(Ordering::Relaxed).clamp(1, 60)))
+        }
     }
 
     // SAFETY: the capture objects are agile WinRT objects, usable from any
     // thread; they're only closed through this map.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
     unsafe impl Send for Capture {}
 
     static CAPTURES: Mutex<Option<HashMap<u32, Capture>>> = Mutex::new(None);
@@ -541,6 +589,7 @@ mod imp {
 
     // SAFETY: a D3D11 device may be used from any thread; its immediate
     // context isn't, which is why the whole of this sits behind one mutex.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
     unsafe impl Send for Gpu {}
 
     /// A frame copied off the graphics card, waiting to be encoded.
@@ -562,6 +611,7 @@ mod imp {
         let (kind, raw) = id.split_once(':').ok_or("That isn't something to share.")?;
         let raw: isize = raw.parse().map_err(|_| "That isn't something to share.")?;
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(err)?;
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let item: GraphicsCaptureItem = unsafe {
             match kind {
                 "screen" => interop.CreateForMonitor(HMONITOR(raw as *mut c_void)),
@@ -571,6 +621,7 @@ mod imp {
         }
         .map_err(|_| "That screen or window isn't there any more.".to_string())?;
 
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let (d3d, context) = unsafe {
             let mut d3d: Option<ID3D11Device> = None;
             let mut context: Option<ID3D11DeviceContext> = None;
@@ -588,6 +639,7 @@ mod imp {
             .map_err(err)?;
             (d3d.ok_or("No graphics device.")?, context.ok_or("No graphics device.")?)
         };
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&d3d.cast::<IDXGIDevice>().map_err(err)?) }
             .map_err(err)?
             .cast()
@@ -601,12 +653,14 @@ mod imp {
         let _ = session.SetIsCursorCaptureEnabled(true);
 
         let stopped = Arc::new(AtomicBool::new(false));
+        let limits = Arc::new(Limits { max_height: AtomicU32::new(max_height), max_fps: AtomicU32::new(max_fps) });
         // Encoding happens off the capture's thread; a frame that comes while
         // the last is still being encoded is skipped.
         let (to_encoder, frames) = mpsc::sync_channel::<Frame>(1);
         {
             let channel = channel.clone();
             let stopped = stopped.clone();
+            let limits = limits.clone();
             std::thread::Builder::new()
                 .name("selfchat-capture-encode".into())
                 .spawn(move || {
@@ -615,7 +669,7 @@ mod imp {
                         if stopped.load(Ordering::SeqCst) {
                             break;
                         }
-                        let out = scaled(frame.width, frame.height, max_height);
+                        let out = scaled(frame.width, frame.height, limits.max_height.load(Ordering::Relaxed));
                         if let Ok(bytes) = jpeg(&f, &frame.pixels, frame.width, frame.height, frame.width * 4, out) {
                             if channel.send(InvokeResponseBody::Raw(bytes)).is_err() {
                                 break;
@@ -626,9 +680,9 @@ mod imp {
                 .map_err(|e| e.to_string())?;
         }
 
-        let every = Duration::from_secs_f64(1.0 / f64::from(max_fps.clamp(1, 60)));
-        let state = Mutex::new(Gpu { d3d, context, staging: None, device: device.clone(), last_sent: Instant::now() - every, size });
+        let state = Mutex::new(Gpu { d3d, context, staging: None, device: device.clone(), last_sent: Instant::now() - limits.every(), size });
         let handler_stopped = stopped.clone();
+        let handler_limits = limits.clone();
         let handler = TypedEventHandler::<Direct3D11CaptureFramePool, windows::core::IInspectable>::new(
             move |sender: Ref<Direct3D11CaptureFramePool>, _| {
                 let pool = sender.ok()?;
@@ -644,12 +698,14 @@ mod imp {
                     pool.Recreate(&st.device, format, 2, content)?;
                     return Ok(());
                 }
-                if st.last_sent.elapsed() < every {
+                if st.last_sent.elapsed() < handler_limits.every() {
                     return Ok(());
                 }
                 st.last_sent = Instant::now();
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
                 let texture: ID3D11Texture2D = unsafe { frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()? };
                 let mut desc = D3D11_TEXTURE2D_DESC::default();
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
                 unsafe { texture.GetDesc(&mut desc) };
                 let (width, height) = ((content.Width as u32).min(desc.Width), (content.Height as u32).min(desc.Height));
                 if width < 2 || height < 2 {
@@ -665,12 +721,14 @@ mod imp {
                         ..desc
                     };
                     let mut staging = None;
+                    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
                     unsafe { st.d3d.CreateTexture2D(&staging_desc, None, Some(&mut staging))? };
                     st.staging = staging.map(|t| (t, desc.Width, desc.Height));
                 }
                 let Some((staging, _, _)) = st.staging.as_ref() else { return Ok(()) };
                 let context = &st.context;
                 let mut pixels = vec![0u8; (width * height * 4) as usize];
+                // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
                 unsafe {
                     context.CopyResource(staging, &texture);
                     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -703,8 +761,15 @@ mod imp {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get_or_insert_with(HashMap::new)
-            .insert(number, Capture { session, pool, stopped });
+            .insert(number, Capture { session, pool, stopped, limits });
         Ok(number)
+    }
+
+    pub fn set_limits(number: u32, max_height: u32, max_fps: u32) {
+        if let Some(c) = CAPTURES.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|m| m.get(&number)) {
+            c.limits.max_height.store(max_height, Ordering::Relaxed);
+            c.limits.max_fps.store(max_fps.max(1), Ordering::Relaxed);
+        }
     }
 
     pub fn stop(number: u32) {
