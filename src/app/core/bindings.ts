@@ -2645,6 +2645,11 @@ export type ChatPath = {
  */
 direct: boolean; 
 /**
+ * Through a relay, but only just connected: a direct way is usually
+ * found within seconds, so the app says it's still connecting.
+ */
+settling: boolean; 
+/**
  * Round-trip time, once known.
  */
 rttMs: number | null }
