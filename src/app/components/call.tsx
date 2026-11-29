@@ -551,10 +551,10 @@ function CallPanel({ call }: { call: CallInfo }) {
         )}
       </AnimatePresence>
       {CAN_SHARE_SCREEN && <ScreenPicker />}
-      <FocusView open={myFocus && !!sharing} title="Your screen" onClose={() => setMyFocus(false)} strip={null} controls={<CallControls call={call} big />}>
+      <FocusView open={myFocus && !!sharing} title="Your screen" onClose={() => setMyFocus(false)} strip={null} controls={<CallControls call={call} big up />}>
         <div className="h-full w-full">{myFocus && sharing && <MyScreenPreview stream={sharing} />}</div>
       </FocusView>
-      <FocusView open={focused} title={stageTitle} onClose={() => setFocus(false)} strip={showStrip ? strip : null} controls={<CallControls call={call} big />}>
+      <FocusView open={focused} title={stageTitle} onClose={() => setFocus(false)} strip={showStrip ? strip : null} controls={<CallControls call={call} big up />}>
         <div ref={stageBox} className="relative h-full w-full">
           {focused && stageVideo(true)}
         </div>
@@ -1076,10 +1076,11 @@ function SpeakingAvatar({
  * arrow for its device and volume, and hanging up. Small in the corner,
  * `big` in the big call view (its menus open downwards there).
  */
-function CallControls({ call, big = false, bar = false }: { call: CallInfo; big?: boolean; bar?: boolean }) {
+function CallControls({ call, big = false, bar = false, up = false }: { call: CallInfo; big?: boolean; bar?: boolean; up?: boolean }) {
   const size = big ? "icon" : "icon-sm";
-  // Menus open above the corner dock, below everywhere else.
-  const above = !big && !bar;
+  // Menus open above controls at the bottom (the corner dock, the focus
+  // view's floating bar), below everywhere else.
+  const above = up || (!big && !bar);
   const off = "bg-danger/15 text-danger hover:bg-danger/25";
   const microphoneKey = useShortcutLabel("microphone");
   const soundKey = useShortcutLabel("sound");
