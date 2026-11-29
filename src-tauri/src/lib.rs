@@ -415,8 +415,13 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::AUTOSTART_ARG]),
         ))
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(talk_key::plugin());
+    // Released builds only: a dev build's installer would replace the
+    // selfchat installed on this computer.
+    #[cfg(all(desktop, not(debug_assertions)))]
+    let app = app.plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(all(desktop, debug_assertions))]
+    use tauri_plugin_updater as _;
     app.plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
