@@ -56,6 +56,7 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
         if window.label() == "main" && keep_running(window.app_handle()) {
             api.prevent_close();
             let _ = window.hide();
+            crate::memory::window_away(window.app_handle(), true);
             first_close_hint(window.app_handle());
         }
     }
