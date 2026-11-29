@@ -1585,6 +1585,9 @@ pub enum CoreEvent {
 pub struct ChatPath {
     /// Straight between your devices, not through a relay.
     pub direct: bool,
+    /// Through a relay, but only just connected: a direct way is usually
+    /// found within seconds, so the app says it's still connecting.
+    pub settling: bool,
     /// Round-trip time, once known.
     pub rtt_ms: Option<u32>,
 }

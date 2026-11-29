@@ -69,6 +69,9 @@ const STREAMS_UNKNOWN: usize = 4;
 /// connection may sit with nothing asked.
 const INCOMING_TIMEOUT: Duration = Duration::from_secs(30);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long a new connection through a relay counts as still connecting:
+/// hole punching usually finds the direct way within a few seconds.
+const SETTLING: Duration = Duration::from_secs(20);
 /// A device you don't know, sitting with nothing asked, is let go sooner.
 const IDLE_TIMEOUT_UNKNOWN: Duration = Duration::from_secs(30);
 /// How often messages held for groups that never arrived are dropped.
@@ -180,6 +183,9 @@ pub struct Net {
     pub(crate) backups_wake: Notify,
     hello_wake: Notify,
     conns: Mutex<HashMap<EndpointId, Connection>>,
+    /// When each of `conns` opened: a new one starts through a relay and
+    /// usually finds a direct way within seconds (see `chat_path`).
+    opened: Mutex<HashMap<EndpointId, std::time::Instant>>,
     /// Connections to mailbox servers (a different ALPN).
     node_conns: Mutex<HashMap<EndpointId, Connection>>,
     /// Connections to community servers, signed in: a slot per server, so
@@ -341,6 +347,7 @@ impl Net {
             backups_wake: Notify::new(),
             hello_wake: Notify::new(),
             conns: Mutex::new(HashMap::new()),
+            opened: Mutex::new(HashMap::new()),
             node_conns: Mutex::new(HashMap::new()),
             community_conns: Mutex::new(HashMap::new()),
             community_subs: Mutex::new(HashSet::new()),
@@ -452,16 +459,23 @@ impl Net {
     pub fn chat_path(&self, chat_id: &str) -> Result<Option<ChatPath>> {
         let devices = self.core.typing_targets(chat_id)?;
         let conns = self.conns.lock().expect("conns lock");
+        let opened = self.opened.lock().expect("opened lock");
         let mut found: Option<ChatPath> = None;
         for d in devices {
             let Ok(id) = endpoint_id(&d) else { continue };
             let Some(conn) = conns.get(&id).filter(|c| c.close_reason().is_none()) else { continue };
             let paths = conn.paths();
             let Some(path) = paths.iter().find(|p| p.is_selected()) else { continue };
-            let here = ChatPath { direct: path.is_ip(), rtt_ms: u32::try_from(path.rtt().as_millis()).ok() };
+            let direct = path.is_ip();
+            let young = opened.get(&id).is_some_and(|t| t.elapsed() < SETTLING);
+            let here = ChatPath { direct, settling: !direct && young, rtt_ms: u32::try_from(path.rtt().as_millis()).ok() };
             found = Some(match found {
                 // Direct only if every open connection is.
-                Some(f) => ChatPath { direct: f.direct && here.direct, rtt_ms: f.rtt_ms.max(here.rtt_ms) },
+                Some(f) => ChatPath {
+                    direct: f.direct && here.direct,
+                    settling: f.settling || here.settling,
+                    rtt_ms: f.rtt_ms.max(here.rtt_ms),
+                },
                 None => here,
             });
         }
@@ -502,6 +516,7 @@ impl Net {
             .map_err(|_| Error::Network("Couldn't connect: it took too long.".into()))?
             .map_err(net_err)?;
         self.conns.lock().expect("conns lock").insert(id, conn.clone());
+        self.opened.lock().expect("opened lock").insert(id, std::time::Instant::now());
         // Connections this device opened: to devices it knows.
         tokio::spawn(Self::serve(self.weak(), conn.clone(), STREAMS_KNOWN, IDLE_TIMEOUT));
         Ok(conn)
@@ -1599,6 +1614,7 @@ impl Net {
                             n.core.device_seen(&remote);
                             n.unreachable.lock().expect("unreachable lock").remove(&remote);
                             n.conns.lock().expect("conns lock").insert(conn.remote_id(), conn.clone());
+                            n.opened.lock().expect("opened lock").insert(conn.remote_id(), std::time::Instant::now());
                             n.wake();
                         }
                     }

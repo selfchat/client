@@ -1634,7 +1634,7 @@ export const mockApi: CoreApi = {
   },
   currentCall: async () => mockCall,
   callSwitches: async () => ({ ...mockSwitches }),
-  chatPath: async () => ({ direct: true, rttMs: 18 }),
+  chatPath: async () => ({ direct: true, settling: false, rttMs: 18 }),
   async callLevels() {
     if (mockCall?.state !== "active") return null;
     // Take turns talking, a few seconds each, with pauses between words.
