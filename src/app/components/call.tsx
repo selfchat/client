@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Maximize, Maximize2, Mic, MicOff, Minimize, MonitorUp, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff, WifiOff, X } from "@selfchat/ui/icons";
+import { Check, ChevronDown, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Maximize, Maximize2, Mic, MicOff, Minimize, MonitorUp, MonitorX, RefreshCw, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff, WifiOff, X } from "@selfchat/ui/icons";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { sendNotification } from "@tauri-apps/plugin-notification";
@@ -28,7 +28,7 @@ import {
   type Message,
 } from "../core/api";
 import { useAppState, useCall, useChats, useContacts, useProfile } from "../core/queries";
-import { isMacDesktop, isMobileDevice } from "../lib/platform";
+import { isMobileDevice } from "../lib/platform";
 import { useCallSampling } from "../lib/call-history";
 import { canNotify, isDnd } from "../core/presence";
 import { QUALITY_TEXT } from "../lib/call-details";
@@ -43,7 +43,7 @@ import { CallVolume, LevelMeter, SignalBars } from "./audio-controls";
 import { SelfView } from "./camera";
 import { useInFront } from "../lib/in-front";
 import { setCamera, stopScreenShare, useCallVideo, useMyVideo, useScreenShare, useShowingTracks, videoHub } from "../core/video";
-import { CAN_SHARE_SCREEN, ScreenPicker, ShareControl } from "./share-screen";
+import { CAN_SHARE_SCREEN, ScreenPicker, ShareControl, shareScreen } from "./share-screen";
 import type { VideoTrackName } from "../lib/video-frame";
 import { CAN_DO_VIDEO, VideoHub } from "../lib/video-codec";
 import { CallDetailsDialog } from "./call-details-dialog";
@@ -208,6 +208,7 @@ function CallPanel({ call }: { call: CallInfo }) {
   const stage = stagePick && stageTile ? { ...stageTile, track: stagePick.track } : null;
   const grid = !stage && call.group && (showing.length > 0 || !!myCamera);
   const sharing = useScreenShare((s) => s.stream);
+  const sharingWhat = useScreenShare((s) => s.what);
   const videoError = useMyVideo((s) => s.error);
   const stageBox = useRef<HTMLDivElement>(null);
   // The focus view: the stage over the whole window. It closes when there's nothing to show.
@@ -389,13 +390,25 @@ function CallPanel({ call }: { call: CallInfo }) {
       <AnimatePresence initial={false}>
         {sharing && (
           <motion.div key="sharing" {...collapse} className="overflow-hidden">
-            <p role="status" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-volt/10 px-3 py-1.5 text-[12.5px]">
-              <MonitorUp aria-hidden className="size-3.5 shrink-0 text-volt-text" />
-              <span className="flex-1">You're sharing your screen.</span>
-              <button type="button" className="font-medium text-danger hover:underline" onClick={() => void stopScreenShare()}>
-                Stop sharing
-              </button>
-            </p>
+            <div role="status" className="mx-3 mb-2 flex items-center gap-2.5 rounded-xl border border-volt/20 bg-volt/10 py-1 pr-1 pl-3">
+              {/* Live: a soft pulse, like a recording light. */}
+              <span aria-hidden className="relative flex size-2 shrink-0">
+                <span className="absolute inset-0 animate-ping rounded-full bg-volt opacity-60" />
+                <span className="relative size-2 rounded-full bg-volt" />
+              </span>
+              <p className="min-w-0 flex-1 truncate text-[12.5px]">
+                <span className="font-medium">You're sharing</span>
+                <span className="text-muted">{sharingWhat ? ` · ${sharingWhat}` : " your screen"}</span>
+              </p>
+              <Button size="sm" variant="ghost" className="text-fg" onClick={() => void shareScreen()}>
+                <RefreshCw />
+                Switch
+              </Button>
+              <Button size="sm" variant="danger" onClick={() => void stopScreenShare()}>
+                <MonitorX />
+                Stop
+              </Button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -676,7 +689,12 @@ function FocusView({
           aria-label={`${title}, focus view`}
           onPointerMove={wake}
           onPointerDown={wake}
-          className={cn("fixed inset-0 z-40 flex flex-col bg-black text-white", idle && "cursor-none")}
+          className={cn(
+            "fixed inset-x-0 bottom-0 z-40 flex flex-col bg-black text-white",
+            // Below the window's titlebar, so minimise, maximise and close stay in reach; full screen has none.
+            full.on || isMobileDevice ? "top-0" : "top-11",
+            idle && "cursor-none",
+          )}
           style={{
             paddingTop: "env(safe-area-inset-top)",
             paddingRight: "env(safe-area-inset-right)",
@@ -691,7 +709,6 @@ function FocusView({
               {...hold}
               className={cn(
                 "absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/70 to-transparent px-4 pt-3 pb-8",
-                isMacDesktop && !full.on && "pl-24",
               )}
             >
               <p className="min-w-0 flex-1 truncate text-[14px] font-medium">{title}</p>

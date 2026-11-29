@@ -2,14 +2,15 @@
  * Share screen in a call, like the microphone and sound buttons: the button
  * opens selfchat's own picker (a whole screen or one app's window, with
  * thumbnails and the options), or the system's picker where selfchat can't
- * list them yet. The arrow next to it opens the options: resolution, frame
- * rate, and whether it's for sharp text or smooth motion. Options are kept
- * on this device and apply straight away, also while you're sharing.
+ * list them yet. The arrow next to it opens the options: resolution and frame
+ * rate. Whether it's tuned for sharp text or smooth motion is worked out
+ * from what's on the screen (lib/screen-motion.ts). Options are kept on
+ * this device and apply straight away, also while you're sharing.
  */
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Monitor, MonitorUp, MonitorX, Settings, Video } from "@selfchat/ui/icons";
+import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Monitor, MonitorUp, MonitorX, RefreshCw, Settings, Video } from "@selfchat/ui/icons";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
 import { Button, Dialog, Select, Spinner, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
@@ -26,18 +27,14 @@ const RESOLUTIONS = [
   { value: 720, label: "HD (720p)" },
 ];
 const FRAME_RATES = [60, 30, 15, 5].map((f) => ({ value: f, label: `${f} frames a second` }));
-const KINDS = [
-  { value: 0, label: "Text and detail" },
-  { value: 1, label: "Motion and video" },
-];
 
 const KEY = "selfchat-share-options";
-const DEFAULTS: ShareOptions = { maxHeight: 1080, maxFps: 30, motion: false };
+const DEFAULTS: ShareOptions = { maxHeight: 1080, maxFps: 30 };
 
 function load(): ShareOptions {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<ShareOptions> | null;
-    return { ...DEFAULTS, ...saved };
+    return { maxHeight: saved?.maxHeight ?? DEFAULTS.maxHeight, maxFps: saved?.maxFps ?? DEFAULTS.maxFps };
   } catch {
     return DEFAULTS;
   }
@@ -63,7 +60,6 @@ function applyWhileSharing(options: ShareOptions) {
   const { stream } = useScreenShare.getState();
   const track = stream?.getVideoTracks()[0];
   if (!stream || !track) return;
-  track.contentHint = options.motion ? "motion" : "detail";
   void track
     .applyConstraints({
       frameRate: { ideal: options.maxFps, max: options.maxFps },
@@ -82,7 +78,11 @@ function refusedText(): string {
   return "Your screen couldn't be shared. Check your system's privacy settings, then try again.";
 }
 
-/** Shares your screen with your options: selfchat's picker asks what to share, or the system's where it must. */
+/**
+ * Shares your screen with your options: selfchat's picker asks what to
+ * share, or the system's where it must. While you're sharing, what you
+ * choose takes the place of what you were sharing.
+ */
 export async function shareScreen() {
   const sources = await api.captureSources().catch(() => null);
   if (sources) {
@@ -99,13 +99,14 @@ export async function shareScreen() {
 }
 
 /** Shares the screen or window you chose in selfchat's picker. */
-async function shareSource(id: string) {
+async function shareSource(source: CaptureSource) {
   const options = useShareOptions.getState().options;
   try {
-    const stream = await api.captureSource(id, options.maxHeight, options.maxFps);
+    const stream = await api.captureSource(source.id, options.maxHeight, options.maxFps);
     const track = stream.getVideoTracks()[0];
-    if (track) track.contentHint = options.motion ? "motion" : "detail";
-    await startScreenShare(stream, options);
+    // Sharp text to start; the sender switches to motion when a game or a video plays.
+    if (track) track.contentHint = "detail";
+    await startScreenShare(stream, options, source.kind === "window" ? (source.app ?? source.name) : source.name);
   } catch (e) {
     shareFailed(e);
   }
@@ -135,7 +136,7 @@ const TABS = [
 /** The options in a few words, for the picker's footer: "1080p · 30 fps". */
 function optionsLine(o: ShareOptions): string {
   const res = o.maxHeight === 0 ? "Native resolution" : o.maxHeight === 2160 ? "4K" : `${o.maxHeight}p`;
-  return `${o.motion ? "Smoother video" : "Sharper text"} · ${res} · ${o.maxFps} fps`;
+  return `${res} · ${o.maxFps} fps`;
 }
 
 /**
@@ -150,6 +151,7 @@ export function ScreenPicker() {
   const [tab, setTab] = useState<CaptureSource["kind"]>("window");
   const [settings, setSettings] = useState(false);
   const { options, set } = useShareOptions();
+  const sharing = useScreenShare((s) => !!s.stream);
   const { settings: video } = useVideoSettings();
   const navigate = useNavigate();
   const goToSettings = (page: string) => {
@@ -183,14 +185,14 @@ export function ScreenPicker() {
   }, [open]);
 
   const list = (sources ?? []).filter((s) => s.kind === tab);
-  const share = (id: string) => {
+  const share = (source: CaptureSource) => {
     close();
-    void shareSource(id);
+    void shareSource(source);
   };
   const current = TABS.find((t) => t.id === tab)!;
 
   return (
-    <Dialog open={open} onClose={close} title="Share your screen" className="max-w-[920px]">
+    <Dialog open={open} onClose={close} title={sharing ? "Share something else" : "Share your screen"} className="max-w-[920px]">
       <div role="tablist" aria-label="What to share" className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1">
         {TABS.map(({ id, label, Icon }) => (
           <button
@@ -224,7 +226,7 @@ export function ScreenPicker() {
               <button
                 type="button"
                 aria-label={`Share ${s.name}`}
-                onClick={() => share(s.id)}
+                onClick={() => share(s)}
                 className="group flex w-full min-w-0 flex-col gap-2 rounded-xl p-1 text-left"
               >
                 <span className="relative aspect-video w-full overflow-hidden rounded-lg bg-black ring-1 ring-line transition-shadow group-hover:ring-2 group-hover:ring-volt group-focus-visible:ring-2 group-focus-visible:ring-volt">
@@ -267,11 +269,7 @@ export function ScreenPicker() {
       <AnimatePresence initial={false}>
         {settings && (
           <motion.div key="settings" {...collapse} className="overflow-hidden">
-            <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3 sm:grid-cols-3">
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] text-muted">Best for</span>
-                <Select label="Best for" value={options.motion ? 1 : 0} onChange={(v) => set({ motion: v === 1 })} options={KINDS} />
-              </div>
+            <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] text-muted">Resolution</span>
                 <Select label="Resolution" value={options.maxHeight} onChange={(v) => set({ maxHeight: v })} options={RESOLUTIONS} />
@@ -287,7 +285,7 @@ export function ScreenPicker() {
 
       <div className="mt-4 flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13.5px] font-medium">{options.motion ? "Motion and video" : "Text and detail"}</p>
+          <p className="truncate text-[13.5px] font-medium">Tuned to what you share</p>
           <p className="truncate text-[12px] text-muted">{optionsLine(options)}</p>
         </div>
         {/* A quick way to the setting that matters here. */}
@@ -343,7 +341,7 @@ export function ShareControl({ call, big = false, above = false }: { call: CallI
   );
 }
 
-type Section = "resolution" | "fps" | "kind" | null;
+type Section = "resolution" | "fps" | null;
 
 function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: boolean }) {
   const [open, setOpen] = useState(false);
@@ -380,10 +378,11 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
     setOpen((o) => !o);
   };
 
+  // What the sender worked out it's showing, while you share.
+  const motionNow = useMyVideo((s) => s.sending.screen?.motion);
   const rows: { id: Exclude<Section, null>; title: string; value: number; choices: { value: number; label: string }[]; pick: (v: number) => void }[] = [
     { id: "resolution", title: "Resolution", value: options.maxHeight, choices: RESOLUTIONS, pick: (v) => set({ maxHeight: v }) },
     { id: "fps", title: "Frame rate", value: options.maxFps, choices: FRAME_RATES, pick: (v) => set({ maxFps: v }) },
-    { id: "kind", title: "Best for", value: options.motion ? 1 : 0, choices: KINDS, pick: (v) => set({ motion: v === 1 }) },
   ];
 
   return (
@@ -426,6 +425,20 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
                 {sharing ? <MonitorX className="size-4 text-muted" /> : <MonitorUp className="size-4 text-muted" />}
                 <span className="min-w-0 flex-1 truncate">{sharing ? "Stop sharing" : "Share screen…"}</span>
               </button>
+              {sharing && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    void shareScreen();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-hover"
+                >
+                  <RefreshCw className="size-4 text-muted" />
+                  <span className="min-w-0 flex-1 truncate">Share something else…</span>
+                </button>
+              )}
               <div className="my-1.5 h-px bg-line" />
               {rows.map((row) => (
                 <div key={row.id}>
@@ -468,7 +481,11 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
                 </div>
               ))}
               <p className="px-2.5 pt-1.5 pb-1 text-[11.5px] text-faint">
-                {options.motion ? "Smooth for videos and games; lowers sharpness first on a slow connection." : "Keeps text sharp; lowers the frame rate first on a slow connection."}{" "}
+                {motionNow === undefined
+                  ? "Smooth for games and videos, sharp for text: picked from what you share."
+                  : motionNow
+                    ? "Now smooth: a game or a video is playing."
+                    : "Now sharp: for text and still things."}{" "}
                 Encoded on your graphics card where it can.
               </p>
             </motion.div>
