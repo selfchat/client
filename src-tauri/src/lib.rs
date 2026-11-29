@@ -262,14 +262,24 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 }
 
 pub fn export_bindings(path: &str) {
+    // Written beside it and swapped in only when something changed: dev
+    // builds export on every start, and a dev server reading the file
+    // half-written (another test profile starting) leaves its windows blank.
+    let fresh = format!("{path}.{}.tmp", std::process::id());
     specta_builder()
         .export(
             specta_typescript::Typescript::default()
                 .bigint(specta_typescript::BigIntExportBehavior::Number)
                 .header("// @ts-nocheck\n// Generated from src-tauri by tauri-specta. Run `pnpm bindings`. Do not edit.\n/* eslint-disable */"),
-            path,
+            &fresh,
         )
         .expect("failed to export TypeScript bindings");
+    let same = matches!((std::fs::read(&fresh), std::fs::read(path)), (Ok(a), Ok(b)) if a == b);
+    if same {
+        let _ = std::fs::remove_file(&fresh);
+    } else {
+        std::fs::rename(&fresh, path).expect("failed to export TypeScript bindings");
+    }
 }
 
 /// Starts networking if there's an account and it isn't running yet.
