@@ -525,7 +525,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           tools={(insert) => (
             <>
               {gifs.shown && !chat.request && <GifButton onPick={sendGif} ready={gifs.ready} status={gifs.status} />}
-              <EmojiButton onPick={insert} className="size-9" />
+              <EmojiButton onPick={insert} className="size-8" />
             </>
           )}
           leading={<AttachButton onPick={() => void outgoing.pick()} />}

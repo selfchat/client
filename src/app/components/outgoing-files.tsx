@@ -154,7 +154,7 @@ export function AttachButton({ onPick }: { onPick: () => void }) {
       // choosing files sends them instead of opening this again.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPick}
-      className="flex size-9 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
+      className="flex size-8 shrink-0 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
     >
       <Paperclip className="size-4" />
     </button>
