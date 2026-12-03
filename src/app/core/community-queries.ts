@@ -3,7 +3,7 @@
  * the server, sent with your own id for each (so a retry never posts twice),
  * and read again when the core says a channel changed.
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, errorMessage, type AppState, type Message } from "./api";
 import { findChannel } from "./communities";
 import { qk } from "./queries";
@@ -11,14 +11,64 @@ import { playSound } from "./sounds";
 
 export const communityMessagesKey = (channelId: string) => ["community-messages", channelId] as const;
 
-/** A channel's newest page of messages, oldest first. */
+/** Whether each channel has older messages than the ones loaded. */
+const older = new Map<string, boolean>();
+
+/** Whether there are older messages to load in a channel. */
+export function communityHasOlder(channelId: string): boolean {
+  return older.get(channelId) ?? false;
+}
+
+/**
+ * A channel's messages, oldest first: the newest page, plus any older pages
+ * you scrolled back to (reading the newest page again keeps those).
+ */
 export function useCommunityMessages(communityId: string, channelId: string, enabled = true) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: communityMessagesKey(channelId),
-    queryFn: async () => (await api.communityMessages(communityId, channelId, null)).messages,
+    queryFn: async () => {
+      const page = await api.communityMessages(communityId, channelId, null);
+      const was = qc.getQueryData<Message[]>(communityMessagesKey(channelId)) ?? [];
+      const first = page.messages[0];
+      const kept = first ? was.filter((m) => m.sentAt < first.sentAt && !m.id.startsWith("local-")) : [];
+      if (!kept.length) older.set(channelId, page.more);
+      return [...kept, ...page.messages];
+    },
     enabled,
   });
 }
+
+/** Loads the page before the oldest message loaded, or pages back to `since` (ms) when given. */
+export function useLoadOlderCommunity(communityId: string, channelId: string) {
+  const qc = useQueryClient();
+  return async (since?: number) => {
+    // Enough pages to find a search result, never the whole history.
+    for (let i = 0; i < 20; i++) {
+      const was = qc.getQueryData<Message[]>(communityMessagesKey(channelId)) ?? [];
+      const oldest = was.find((m) => !m.id.startsWith("local-"));
+      if (!oldest || !communityHasOlder(channelId)) return;
+      const page = await api.communityMessages(communityId, channelId, oldest.id);
+      older.set(channelId, page.more);
+      qc.setQueryData<Message[]>(communityMessagesKey(channelId), (now) => {
+        const have = new Set((now ?? []).map((m) => m.id));
+        return [...page.messages.filter((m) => !have.has(m.id)), ...(now ?? [])];
+      });
+      if (since === undefined || (page.messages[0]?.sentAt ?? 0) <= since) return;
+    }
+  };
+}
+
+/** Leaving a channel lets go of the older messages scrolled back to. */
+export function forgetCommunityHistory(qc: QueryClient, channelId: string) {
+  const list = qc.getQueryData<Message[]>(communityMessagesKey(channelId));
+  if (!list || list.length <= KEEP) return;
+  qc.setQueryData<Message[]>(communityMessagesKey(channelId), list.slice(-KEEP));
+  older.set(channelId, true);
+}
+
+/** How many messages stay loaded after you leave a channel: a page (the server sends 100). */
+const KEEP = 100;
 
 export function useSendCommunityMessage(communityId: string, channelId: string) {
   const qc = useQueryClient();

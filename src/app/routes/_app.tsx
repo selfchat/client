@@ -32,7 +32,8 @@ function AppLayout() {
   useCoreEvents();
   useAutoUpdates();
   useIdleTracking();
-  useMessageNotifications(useParams({ strict: false }).chatId ?? null);
+  const params = useParams({ strict: false });
+  useMessageNotifications(params.chatId ?? params.channelId ?? null);
   useUnreadBadge();
   useMacMenu();
   useRememberBeforeSettings();
