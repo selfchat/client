@@ -3,30 +3,90 @@
  * the server, sent with your own id for each (so a retry never posts twice),
  * and read again when the core says a channel changed.
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, errorMessage, type AppState, type Message } from "./api";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { api, errorMessage, type AppState, type Message, type OutgoingFile } from "./api";
 import { findChannel } from "./communities";
 import { qk } from "./queries";
 import { playSound } from "./sounds";
 
 export const communityMessagesKey = (channelId: string) => ["community-messages", channelId] as const;
 
-/** A channel's newest page of messages, oldest first. */
+/** Whether each channel has older messages than the ones loaded. */
+const older = new Map<string, boolean>();
+
+/** Whether there are older messages to load in a channel. */
+export function communityHasOlder(channelId: string): boolean {
+  return older.get(channelId) ?? false;
+}
+
+/**
+ * A channel's messages, oldest first: the newest page, plus any older pages
+ * you scrolled back to (reading the newest page again keeps those).
+ */
 export function useCommunityMessages(communityId: string, channelId: string, enabled = true) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: communityMessagesKey(channelId),
-    queryFn: async () => (await api.communityMessages(communityId, channelId, null)).messages,
+    queryFn: async () => {
+      const page = await api.communityMessages(communityId, channelId, null);
+      const was = qc.getQueryData<Message[]>(communityMessagesKey(channelId)) ?? [];
+      const first = page.messages[0];
+      const kept = first ? was.filter((m) => m.sentAt < first.sentAt && !m.id.startsWith("local-")) : [];
+      if (!kept.length) older.set(channelId, page.more);
+      return [...kept, ...page.messages];
+    },
     enabled,
   });
+}
+
+/** Loads the page before the oldest message loaded, or pages back to `since` (ms) when given. */
+export function useLoadOlderCommunity(communityId: string, channelId: string) {
+  const qc = useQueryClient();
+  return async (since?: number) => {
+    // Enough pages to find a search result, never the whole history.
+    for (let i = 0; i < 20; i++) {
+      const was = qc.getQueryData<Message[]>(communityMessagesKey(channelId)) ?? [];
+      const oldest = was.find((m) => !m.id.startsWith("local-"));
+      if (!oldest || !communityHasOlder(channelId)) return;
+      const page = await api.communityMessages(communityId, channelId, oldest.id);
+      older.set(channelId, page.more);
+      qc.setQueryData<Message[]>(communityMessagesKey(channelId), (now) => {
+        const have = new Set((now ?? []).map((m) => m.id));
+        return [...page.messages.filter((m) => !have.has(m.id)), ...(now ?? [])];
+      });
+      if (since === undefined || (page.messages[0]?.sentAt ?? 0) <= since) return;
+    }
+  };
+}
+
+/** Leaving a channel lets go of the older messages scrolled back to. */
+export function forgetCommunityHistory(qc: QueryClient, channelId: string) {
+  const list = qc.getQueryData<Message[]>(communityMessagesKey(channelId));
+  if (!list || list.length <= KEEP) return;
+  qc.setQueryData<Message[]>(communityMessagesKey(channelId), list.slice(-KEEP));
+  older.set(channelId, true);
+}
+
+/** How many messages stay loaded after you leave a channel: a page (the server sends 100). */
+const KEEP = 100;
+
+export interface CommunityOutgoing {
+  text: string;
+  replyTo: string | null;
+  /** Your own id for it, so a retry never posts twice. */
+  nonce: string;
+  files?: OutgoingFile[];
+  /** Identity ids of the people it mentions. */
+  mentions?: string[];
 }
 
 export function useSendCommunityMessage(communityId: string, channelId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ text, replyTo, nonce }: { text: string; replyTo: string | null; nonce: string }) =>
-      api.sendCommunityMessage(communityId, channelId, text, nonce, replyTo),
+    mutationFn: ({ text, replyTo, nonce, files = [], mentions = [] }: CommunityOutgoing) =>
+      api.sendCommunityMessage(communityId, channelId, text, nonce, replyTo, files, mentions),
     // Show it at once, as waiting; the server's copy replaces it.
-    onMutate: ({ text, replyTo, nonce }) => {
+    onMutate: ({ text, replyTo, nonce, files = [], mentions = [] }) => {
       const old = qc.getQueryData<Message[]>(communityMessagesKey(channelId)) ?? [];
       const reply = replyTo ? old.find((m) => m.id === replyTo) : undefined;
       const temp: Message = {
@@ -38,8 +98,20 @@ export function useSendCommunityMessage(communityId: string, channelId: string) 
         sentAt: Date.now(),
         status: "waiting",
         replyTo: reply ? { id: reply.id, authorId: reply.authorId, snippet: reply.body.slice(0, 140) } : null,
-        mentions: [],
-        attachments: [],
+        mentions,
+        // Uploading: shown as on their way until the server's copy comes back.
+        attachments: files.map((f, i) => ({
+          id: `local-${i}`,
+          name: f.name ?? f.path?.split(/[\\/]/).pop() ?? "file",
+          mime: f.mime ?? "application/octet-stream",
+          size: 0,
+          width: f.width,
+          height: f.height,
+          ready: false,
+          fetching: true,
+          progress: 0,
+          thumb: f.thumb ?? null,
+        })),
         embed: null,
         forwarded: false,
         editedAt: null,
@@ -72,4 +144,28 @@ export function useSendCommunityMessage(communityId: string, channelId: string) 
  */
 export function communityOfMessage(m: Pick<Message, "chatId">): string | null {
   return api.kind === "tauri" ? (findChannel(m.chatId)?.community.id ?? null) : null;
+}
+
+export const communityPinsKey = (channelId: string) => ["community-pins", channelId] as const;
+
+/** A channel's pinned messages, newest pin first. */
+export function useCommunityPins(communityId: string, channelId: string, enabled = true) {
+  return useQuery({
+    queryKey: communityPinsKey(channelId),
+    queryFn: () => api.communityPins(communityId, channelId),
+    enabled: enabled && api.kind === "tauri",
+  });
+}
+
+/** Pins or unpins a channel message (owners and moderators), and reads the channel again. */
+export function usePinCommunityMessage(communityId: string, channelId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => api.pinCommunityMessage(communityId, id, on),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: communityPinsKey(channelId) });
+      void qc.invalidateQueries({ queryKey: communityMessagesKey(channelId) });
+    },
+    onError: (e) => alert(`Couldn't change the pin. ${errorMessage(e)}`),
+  });
 }

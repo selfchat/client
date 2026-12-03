@@ -8,7 +8,7 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, LogOut, Plus, Settings, UserPlus, Volume2 } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, LogOut, Plus, Settings, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
@@ -164,6 +164,17 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
           className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 text-left hover:bg-hover"
         >
           <span className="min-w-0 flex-1 truncate font-display text-[15px] font-semibold tracking-tight">{community.name}</span>
+          {community.offline && (
+            <span
+              role="img"
+              aria-label="Not responding"
+              data-tooltip="Its server isn't responding"
+              data-tooltip-side="bottom"
+              className="flex size-4 shrink-0 items-center justify-center rounded-full bg-danger text-white"
+            >
+              <X className="size-2.5" strokeWidth={3} />
+            </span>
+          )}
           {community.muted && <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-faint" />}
           <ChevronDown className="size-4 shrink-0 text-faint" />
         </button>

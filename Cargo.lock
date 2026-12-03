@@ -6693,7 +6693,7 @@ dependencies = [
  "selfchat-core",
  "selfchat-gifs",
  "selfchat-mailbox",
- "selfchat-proto 0.30.0",
+ "selfchat-proto 0.31.0",
  "serde",
  "serde_json",
  "specta",
@@ -6753,7 +6753,7 @@ dependencies = [
  "rustls",
  "rusty-s3",
  "selfchat-mailbox",
- "selfchat-proto 0.30.0",
+ "selfchat-proto 0.31.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6839,6 +6839,27 @@ dependencies = [
 name = "selfchat-proto"
 version = "0.30.0"
 source = "git+https://github.com/selfchat/proto?tag=v0.30.0#1937f6a623d5dff2fe5d0383c9c8a781c2047130"
+dependencies = [
+ "base64 0.22.1",
+ "bip39",
+ "blake3",
+ "chacha20poly1305",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "hkdf 0.12.4",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "x25519-dalek 2.0.1",
+ "zeroize",
+]
+
+[[package]]
+name = "selfchat-proto"
+version = "0.31.0"
+source = "git+https://github.com/selfchat/proto?tag=v0.31.0#74fc0b4f2ea7a59122c508d70323c7d166ff6755"
 dependencies = [
  "base64 0.22.1",
  "bip39",

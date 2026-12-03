@@ -9,8 +9,9 @@ import { isPermissionGranted, onAction, requestPermission, sendNotification } fr
 import { create } from "zustand";
 import { api } from "./api";
 import { useQueryClient } from "@tanstack/react-query";
-import type { AppState } from "./bindings";
+import type { AppState, CoreEvent } from "./bindings";
 import { qk, useChats } from "./queries";
+import { findChannel, mentionsYou, useCommunities } from "./communities";
 import { playSound } from "./sounds";
 import { messageSound } from "../lib/sound-rules";
 
@@ -91,17 +92,26 @@ const OPEN_NOTIFIED_WITHIN_MS = 60 * 1000;
  */
 export function useMessageNotifications(currentChatId: string | null) {
   // Refs, so the listener stays subscribed while you switch chats and
-  // never misses a message in between.
+  // never misses a message in between. `currentChatId` is the open chat or
+  // community channel.
   const chat = useRef(currentChatId);
   chat.current = currentChatId;
-  const notified = useRef<{ chatId: string; at: number } | null>(null);
+  const notified = useRef<{ chatId: string; at: number; open: () => void } | null>(null);
   const navigate = useNavigate();
+  const qc = useQueryClient();
 
   useEffect(() => {
     if (!isTauri()) return;
     const listener = onAction((e) => {
-      const chatId = e.notification?.extra?.chatId;
-      if (e.actionId !== "tap" || typeof chatId !== "string") return;
+      const { chatId, communityId, channelId } = e.notification?.extra ?? {};
+      if (e.actionId !== "tap") return;
+      if (typeof communityId === "string" && typeof channelId === "string") {
+        notified.current = null;
+        void api.showWindow().catch(() => {});
+        void navigate({ to: "/communities/$communityId/$channelId", params: { communityId, channelId } });
+        return;
+      }
+      if (typeof chatId !== "string") return;
       notified.current = null;
       void api.showWindow().catch(() => {});
       void navigate({ to: "/direct/$chatId", params: { chatId } });
@@ -123,9 +133,7 @@ export function useMessageNotifications(currentChatId: string | null) {
     const onFocus = () => {
       const n = notified.current;
       notified.current = null;
-      if (n && Date.now() - n.at < OPEN_NOTIFIED_WITHIN_MS && chat.current !== n.chatId) {
-        void navigate({ to: "/direct/$chatId", params: { chatId: n.chatId } });
-      }
+      if (n && Date.now() - n.at < OPEN_NOTIFIED_WITHIN_MS && chat.current !== n.chatId) n.open();
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
@@ -136,6 +144,7 @@ export function useMessageNotifications(currentChatId: string | null) {
     void canNotify();
     return api.onEvent((e) => {
       if (e.kind === "sendFailed") return void playSound("notSent");
+      if (e.kind === "communityMessage") return channelMessage(e);
       if (e.kind !== "incoming") return;
       const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === e.chatId;
       // Checks Do not disturb, muted chats and your sound settings itself.
@@ -159,16 +168,52 @@ export function useMessageNotifications(currentChatId: string | null) {
           body: group ? `${e.author}: ${e.body}` : e.body,
           extra: { chatId: e.chatId },
         });
-        notified.current = { chatId: e.chatId, at: Date.now() };
+        const chatId = e.chatId;
+        notified.current = { chatId, at: Date.now(), open: () => void navigate({ to: "/direct/$chatId", params: { chatId } }) };
       })();
     });
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** A new message in a community's channel: its unread count, then the same sound and notification as a chat's. */
+  const channelMessage = (e: Extract<CoreEvent, { kind: "communityMessage" }>) => {
+    const found = findChannel(e.channel);
+    if (!found || found.community.id !== e.communityId) return;
+    const { community, channel } = found;
+    const me = qc.getQueryData<AppState>(qk.state)?.profile?.identityId;
+    const mention = e.mentionsMe || mentionsYou(e.text, community, me);
+    useCommunities.getState().received(community.id, channel.id, mention);
+    const muted = community.muted || channel.muted;
+    const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === channel.id;
+    if (reading) return void playSound("reading", { muted, mention });
+    void playSound(messageSound(mention), { muted, mention });
+    if ((muted && !mention) || document.hasFocus() || /Android/.test(navigator.userAgent)) return;
+    const author = community.members.find((m) => m.id === e.author)?.name ?? "Someone";
+    void (async () => {
+      if (await isDnd()) return;
+      void api.requestAttention().catch(() => {});
+      if (!(await canNotify())) return;
+      sendNotification({
+        title: `#${channel.name} · ${community.name}`,
+        body: `${author}: ${e.text}`,
+        extra: { communityId: community.id, channelId: channel.id },
+      });
+      notified.current = {
+        chatId: channel.id,
+        at: Date.now(),
+        open: () => void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: channel.id } }),
+      };
+    })();
+  };
 }
 
-/** Keeps the unread count on the tray icon and taskbar up to date. Muted chats don't count. Mount once. */
+/** Keeps the unread count on the tray icon and taskbar up to date. Muted chats and channels don't count. Mount once. */
 export function useUnreadBadge() {
   const chats = useChats().data;
-  const count = (chats ?? []).reduce((n, c) => n + (c.mutedUntil ? 0 : c.unread), 0);
+  // Community channels count too, unless the community or channel is muted.
+  const inCommunities = useCommunities((s) =>
+    s.communities.reduce((n, c) => (c.muted ? n : n + Object.values(c.channels).reduce((m, ch) => m + (ch.muted ? 0 : ch.unread), 0)), 0),
+  );
+  const count = (chats ?? []).reduce((n, c) => n + (c.mutedUntil ? 0 : c.unread), 0) + inCommunities;
   useEffect(() => {
     if (isTauri()) void api.setUnreadBadge(count).catch(() => {});
   }, [count]);

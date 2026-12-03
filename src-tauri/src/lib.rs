@@ -247,6 +247,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             leave_community,
             community_messages,
             send_community_message,
+            pin_community_message,
+            community_pins,
             edit_community_message,
             delete_community_message,
             react_community_message,
@@ -474,7 +476,12 @@ pub fn run() {
         // (http://attachment.localhost/... on Windows). Supports ranges, so videos can seek.
         .register_asynchronous_uri_scheme_protocol("attachment", |ctx, request, responder| {
             let core = ctx.app_handle().state::<Arc<Core>>().inner().clone();
-            tauri::async_runtime::spawn_blocking(move || responder.respond(files::attachment_response(&core, &request)));
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                // A file in a community channel, when it isn't one in a chat.
+                let net = app.state::<NetState>().0.blocking_lock().clone();
+                responder.respond(files::attachment_response(&core, net.as_deref(), &request))
+            });
         })
         // GIFs for the picker, loaded by the webview itself: gif://localhost/...
         .register_asynchronous_uri_scheme_protocol("gif", |ctx, request, responder| {

@@ -162,29 +162,7 @@ impl Core {
 
     /// Encrypts a file piece by piece and keeps it under `files/`.
     pub(crate) fn store_file(&self, f: &OutgoingFile, clean_name: impl Fn(&str) -> String, clean_mime: impl Fn(&str) -> String) -> Result<Attachment> {
-        let (mut reader, size, default_name): (Box<dyn Read>, u64, String) = match (&f.path, &f.data) {
-            (Some(path), _) => {
-                let p = PathBuf::from(path);
-                let meta = std::fs::metadata(&p)?;
-                if !meta.is_file() {
-                    return Err(Error::Protocol("Only files can be sent, not folders.".into()));
-                }
-                if meta.len() > MAX_FILE_BYTES {
-                    return Err(Error::Protocol("Files can be up to 100 MB.".into()));
-                }
-                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                (Box::new(std::io::BufReader::new(std::fs::File::open(&p)?)), meta.len(), name)
-            }
-            (None, Some(data)) => {
-                let b = B64.decode(data).map_err(|_| Error::Protocol("That file couldn't be read.".into()))?;
-                if b.len() as u64 > MAX_FILE_BYTES {
-                    return Err(Error::Protocol("Files can be up to 100 MB.".into()));
-                }
-                let len = b.len() as u64;
-                (Box::new(std::io::Cursor::new(b)), len, "pasted".into())
-            }
-            (None, None) => return Err(Error::Protocol("Choose a file to send.".into())),
-        };
+        let (mut reader, size, default_name) = outgoing_reader(f)?;
         let name = clean_name(f.name.as_deref().unwrap_or(&default_name));
         let mime = clean_mime(f.mime.as_deref().filter(|m| !m.is_empty()).unwrap_or_else(|| crate::rich::mime_for(&name)));
         let key = crypto::random_key();
@@ -600,6 +578,35 @@ fn mark_downloaded(path: &Path) {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = path;
+}
+
+
+/// A file you chose to send, opened for reading: its bytes, size and the
+/// name it came with (its file name, or "pasted"). Checks it isn't too big.
+pub(crate) fn outgoing_reader(f: &OutgoingFile) -> Result<(Box<dyn Read + Send>, u64, String)> {
+    match (&f.path, &f.data) {
+        (Some(path), _) => {
+            let p = PathBuf::from(path);
+            let meta = std::fs::metadata(&p)?;
+            if !meta.is_file() {
+                return Err(Error::Protocol("Only files can be sent, not folders.".into()));
+            }
+            if meta.len() > MAX_FILE_BYTES {
+                return Err(Error::Protocol("Files can be up to 100 MB.".into()));
+            }
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            Ok((Box::new(std::io::BufReader::new(std::fs::File::open(&p)?)), meta.len(), name))
+        }
+        (None, Some(data)) => {
+            let b = B64.decode(data).map_err(|_| Error::Protocol("That file couldn't be read.".into()))?;
+            if b.len() as u64 > MAX_FILE_BYTES {
+                return Err(Error::Protocol("Files can be up to 100 MB.".into()));
+            }
+            let len = b.len() as u64;
+            Ok((Box::new(std::io::Cursor::new(b)), len, "pasted".into()))
+        }
+        (None, None) => Err(Error::Protocol("Choose a file to send.".into())),
+    }
 }
 
 #[cfg(test)]

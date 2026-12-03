@@ -262,8 +262,12 @@ export const tauriApi: CoreApi = {
     await un(commands.leaveCommunity(id));
   },
   communityMessages: (communityId, channelId, before) => un(commands.communityMessages(communityId, channelId, before)),
-  sendCommunityMessage: (communityId, channelId, text, nonce, replyTo) =>
-    un(commands.sendCommunityMessage(communityId, channelId, text, nonce, replyTo)),
+  sendCommunityMessage: (communityId, channelId, text, nonce, replyTo, files, mentions) =>
+    un(commands.sendCommunityMessage(communityId, channelId, text, nonce, replyTo, files, mentions)),
+  pinCommunityMessage: async (communityId, messageId, on) => {
+    await un(commands.pinCommunityMessage(communityId, messageId, on));
+  },
+  communityPins: (communityId, channelId) => un(commands.communityPins(communityId, channelId)),
   editCommunityMessage: async (communityId, messageId, text) => {
     await un(commands.editCommunityMessage(communityId, messageId, text));
   },

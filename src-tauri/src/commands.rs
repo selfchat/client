@@ -5,7 +5,7 @@ use selfchat_core::net::{DeviceCodeListener, DeviceCodeState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
     AppState, BackupSchedule, BackupSignIn, BackupStorage, BackupStorageKind, ChatSummary, CheckItem, Contact, Core,
-    DeviceInfo, EmbedInfo, FoundBackup, FriendLinks, GroupGrant, Mailbox, Message, MessageInfo, NetworkStatus, NewAccount,
+    DeviceInfo, EmbedInfo, FoundBackup, FriendLinks, GroupGrant, Mailbox, Message, MessageInfo, NetworkStatus, NewAccount, OutgoingFile,
     PinnedMessage, Profile, S3Keys, S3Location, SendOptions, Settings, SignInClient, UserStatus,
 };
 use serde::Serialize;
@@ -828,6 +828,7 @@ pub async fn set_embed(core: CoreState<'_>, message_id: String, embed: EmbedInfo
 #[tauri::command]
 #[specta::specta]
 pub async fn save_attachment(
+    app: AppHandle,
     core: CoreState<'_>,
     picked: State<'_, crate::files::Picked>,
     message_id: String,
@@ -837,7 +838,15 @@ pub async fn save_attachment(
     if !picked.take(&path) {
         return Err(not_picked());
     }
-    Ok(core.save_attachment(&message_id, &attachment_id, &PathBuf::from(path))?)
+    let path = PathBuf::from(path);
+    match core.save_attachment(&message_id, &attachment_id, &path) {
+        // Not a file in a chat: one in a community channel, perhaps.
+        Err(e) => match app.state::<NetState>().0.lock().await.clone() {
+            Some(net) if net.is_community_file(&attachment_id) => Ok(net.save_community_file(&attachment_id, &path).await?),
+            _ => Err(e.into()),
+        },
+        Ok(()) => Ok(()),
+    }
 }
 
 /// Downloads a large file that doesn't download by itself.
@@ -2182,6 +2191,7 @@ pub async fn community_messages(
 
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)]
 pub async fn send_community_message(
     app: AppHandle,
     community_id: String,
@@ -2189,8 +2199,27 @@ pub async fn send_community_message(
     text: String,
     nonce: String,
     reply_to: Option<String>,
+    files: Vec<OutgoingFile>,
+    mentions: Vec<String>,
 ) -> R<Message> {
-    Ok(running_net(&app).await?.send_community_message(&community_id, &channel_id, &text, &nonce, reply_to).await?)
+    Ok(running_net(&app)
+        .await?
+        .send_community_message(&community_id, &channel_id, &text, &nonce, reply_to, files, mentions)
+        .await?)
+}
+
+/// Pins or unpins a message in a community (owners and moderators).
+#[tauri::command]
+#[specta::specta]
+pub async fn pin_community_message(app: AppHandle, community_id: String, message_id: String, on: bool) -> R<()> {
+    Ok(running_net(&app).await?.pin_community_message(&community_id, &message_id, on).await?)
+}
+
+/// A channel's pinned messages, newest pin first.
+#[tauri::command]
+#[specta::specta]
+pub async fn community_pins(app: AppHandle, community_id: String, channel_id: String) -> R<Vec<PinnedMessage>> {
+    Ok(running_net(&app).await?.community_pins(&community_id, &channel_id).await?)
 }
 
 #[tauri::command]

@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, CornerUpLeft, Crown, MoreHorizontal, Search, File, FileText, Film, SlidersHorizontal, Lock, LogOut, PanelRight, PanelRightClose, Paperclip, Pencil, Phone, Pin, PinOff, ShieldCheck, Ban, Trash2, Upload, UserMinus, UserPlus, Video, X } from "@selfchat/ui/icons";
+import { Crown, MoreHorizontal, Search, File, FileText, SlidersHorizontal, Lock, LogOut, PanelRight, PanelRightClose, Pencil, Phone, Pin, ShieldCheck, Ban, Trash2, UserMinus, UserPlus, Video, X } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Shimmer, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, pop, popDown, popUp, type Mentionable } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Shimmer, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, type Mentionable } from "@selfchat/ui";
 import { EmojiButton } from "../../../components/emoji-button";
-import { GifButton, gifFull, useGifsAvailable } from "../../../components/gif-button";
+import { GifButton, useGifsAvailable } from "../../../components/gif-button";
 import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { MessageInfoDialog } from "../../../components/message-info";
@@ -13,10 +13,9 @@ import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "..
 import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
-import { api, errorMessage, type ChatPath, type ChatSummary, type Contact, type GifInfo, type Message, type OutgoingFile } from "../../../core/api";
+import { api, errorMessage, type ChatPath, type ChatSummary, type Contact, type GifInfo, type Message } from "../../../core/api";
 import { addLinkPreview, downloadLinkFile, mediaLink } from "../../../lib/link-preview";
 import { formatSize } from "../../../lib/images";
-import { fromBlobs, fromPaths, prepare, type Pending } from "../../../lib/outgoing";
 import {
   hasOlder,
   useAppState,
@@ -40,15 +39,17 @@ import {
 import { useUi } from "../../../core/ui-store";
 import { useNarrow } from "../../../lib/narrow";
 import { useDraft, useDrafts } from "../../../core/drafts";
-import { isMacDesktop } from "../../../lib/platform";
-import { dayLabel, longDate } from "../../../lib/format";
+import { longDate } from "../../../lib/format";
 import { BackToChats, ChatAvatar, endedText } from "../direct";
 import { groupEnd, useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
 import { JoinCall, startCall } from "../../../components/call";
 import { CAN_DO_VIDEO } from "../../../lib/video-codec";
-import { MessageList, jumpTo } from "../../../components/message-list";
+import { MessageList } from "../../../components/message-list";
+import { JumpToLatest, useChatScroll } from "../../../components/chat-scroll";
+import { PinnedList, PinsButton } from "../../../components/pinned";
+import { AttachButton, ComposerAbove, DropOverlay, gifFile, useOutgoingFiles } from "../../../components/outgoing-files";
 
 /** How messages reach the others in a chat, for its header. */
 type MessageRoute = "direct" | "connecting" | "relay" | "mailbox";
@@ -160,7 +161,6 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   // On a phone the bar keeps the calls; search, pins and details move into More.
   const narrow = useNarrow();
   const showPins = useUi((s) => s.showPins);
-  const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const group = chat.kind === "group";
   const path = useChatPath(chat.id).data ?? null;
@@ -172,17 +172,12 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const draft = useDraft(chat.id);
   const updateDraft = useDrafts((s) => s.update);
   const replyTo = draft.replyTo;
-  const files = draft.files;
   const setReplyTo = (m: Message | null) => updateDraft(chat.id, { replyTo: m });
-  const setFiles = (f: Pending[] | ((was: Pending[]) => Pending[])) =>
-    updateDraft(chat.id, (d) => ({ files: typeof f === "function" ? f(d.files) : f }));
+  const outgoing = useOutgoingFiles(chat.id, composer);
+  const files = outgoing.files;
   const [editing, setEditing] = useState<string | null>(null);
   const [forwarding, setForwarding] = useState<Message | null>(null);
   const [infoFor, setInfoFor] = useState<Message | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [original, setOriginal] = useState(false);
-  const [preparing, setPreparing] = useState(false);
-  const settings = useAppState().data?.settings;
 
   const people = useMemo(() => {
     const map = new Map<string, Person>(chat.members.map((m) => [m.identityId, m]));
@@ -194,74 +189,19 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   useEffect(() => {
     composer.current?.focus();
     setEditing(null);
-    // Files kept from before a restart: get them ready again.
-    const { paths } = useDrafts.getState().drafts[chat.id] ?? { paths: [] };
-    if (paths.length) {
-      updateDraft(chat.id, { paths: [] });
-      void fromPaths(paths)
-        .then((more) => updateDraft(chat.id, (d) => ({ files: [...d.files, ...more].slice(0, 10) })))
-        .catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.id]);
 
-  // Files dropped anywhere on the window go to this chat.
-  useEffect(
-    () =>
-      api.onFileDrop((e) => {
-        if (e.type === "over") setDragging(true);
-        else if (e.type === "leave") setDragging(false);
-        else if (e.type === "drop") {
-          setDragging(false);
-          void fromPaths(e.paths).then(addFiles);
-        }
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [chat.id],
-  );
-
-  // Files you picked, dropped or pasted: the cursor goes to the message box,
-  // so Enter sends them (the file dialog leaves focus on the paperclip).
-  const addFiles = (more: Pending[]) => {
-    setFiles((f) => [...f, ...more].slice(0, 10));
-    if (more.length) requestAnimationFrame(() => composer.current?.focus());
-  };
-  // Back to the window with files waiting to send: the cursor goes to the
-  // message box, unless you were typing somewhere else.
-  const filesWaiting = files.length > 0;
-  useEffect(() => {
-    if (!filesWaiting) return;
-    const back = () => {
-      const at = document.activeElement;
-      const typing = at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || (at as HTMLElement | null)?.isContentEditable;
-      if (!typing && !document.querySelector("[role='dialog']")) composer.current?.focus();
-    };
-    window.addEventListener("focus", back);
-    return () => window.removeEventListener("focus", back);
-  }, [filesWaiting]);
-
-  const pasted = (list: File[]) => addFiles(fromBlobs(list.filter((f) => f.size <= 100 * 1024 * 1024)));
-
   const submit = async (text: string) => {
-    const waiting = files;
     const replying = replyTo;
     setReplyTo(null);
-    setFiles([]);
-    let prepared: OutgoingFile[] = [];
-    if (waiting.length) {
-      setPreparing(true);
-      const maxPx = settings?.photoMaxPx ?? 2560;
-      prepared = await Promise.all(waiting.map((f) => prepare(f, { original, maxPx })));
-      waiting.forEach((f) => f.blob && f.preview && URL.revokeObjectURL(f.preview));
-      setPreparing(false);
-    }
+    const prepared = await outgoing.take();
     // Only a link to a GIF or a video: send the file itself, so it plays
     // in the chat, instead of the link. If it can't be fetched, the link goes.
     const media = prepared.length === 0 ? mediaLink(text) : null;
     if (media) {
-      setPreparing(true);
+      outgoing.setPreparing(true);
       const file = await downloadLinkFile(media).catch(() => null);
-      setPreparing(false);
+      outgoing.setPreparing(false);
       if (file) {
         send.mutate({ body: "", options: { replyTo: replying?.id ?? null, mentions: [], files: [file] } });
         return;
@@ -278,16 +218,10 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   // A GIF goes as a file, fetched through your mailbox server first.
   const sendGif = async (g: GifInfo) => {
-    const url = await gifFull(g);
-    const [head, data] = url.split(",", 2);
-    const mime = /^data:([^;]+)/.exec(head)?.[1] ?? "image/gif";
-    const name = `${g.title.replace(/[\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "GIF"}.${mime === "image/gif" ? "gif" : "webp"}`;
+    const file = await gifFile(g);
     const replying = replyTo;
     setReplyTo(null);
-    send.mutate({
-      body: "",
-      options: { replyTo: replying?.id ?? null, mentions: [], files: [{ path: null, data, name, mime, width: g.width || null, height: g.height || null }] },
-    });
+    send.mutate({ body: "", options: { replyTo: replying?.id ?? null, mentions: [], files: [file] } });
   };
 
   const editLast = () => {
@@ -295,13 +229,6 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     if (last) setEditing(last.id);
   };
 
-  // Going to an older message (a reply, a pin, search) offers the way back
-  // to the newest, even when it's less than a screen up.
-  const jumpedBack = useRef(false);
-  const jump = (id: string) => {
-    jumpedBack.current = true;
-    jumpTo(id);
-  };
   const actions = usePeopleActions();
   // The other person in a direct chat.
   const other = chat.kind === "direct" ? chat.members[0] : undefined;
@@ -330,153 +257,16 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     if (chat.unread > 0 && unreadAfter === null && !document.hasFocus()) setUnreadAfter(chat.readUpTo);
   }, [chat.unread]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Scrolling: open at the divider (or the bottom), follow new messages
-  // while you're at the bottom, load older ones near the top, and offer a
-  // way back down once you've scrolled up a screen or new ones arrive.
+  // Scrolling, search and Jump to latest: the same as in a community channel.
   const loadOlder = useLoadOlder(chat.id);
-  const atBottom = useRef(true);
-  const opened = useRef<string | null>(null);
-  const lastSeen = useRef<string | undefined>(undefined);
-  const keep = useRef<{ height: number; top: number } | null>(null);
-  const loadingOlder = useRef(false);
-  const [newBelow, setNewBelow] = useState(0);
-  const [readingBack, setReadingBack] = useState(false);
   const list = messages.data;
-  const lastId = list?.at(-1)?.id;
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el || !list) return;
-    if (keep.current) {
-      el.scrollTop = el.scrollHeight - keep.current.height + keep.current.top;
-      keep.current = null;
-    } else if (opened.current !== chat.id) {
-      opened.current = chat.id;
-      const divider = el.querySelector<HTMLElement>("[data-unread-divider]");
-      el.scrollTop = divider ? divider.offsetTop - 12 : el.scrollHeight;
-      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      jumpedBack.current = false;
-      setNewBelow(0);
-      setReadingBack(false);
-    } else if (lastId !== lastSeen.current) {
-      if (atBottom.current || list.at(-1)?.mine) {
-        el.scrollTop = el.scrollHeight;
-        setNewBelow(0);
-      } else {
-        setNewBelow((n) => n + 1);
-      }
-    }
-    lastSeen.current = lastId;
-  }, [list, lastId, chat.id]);
-
-  // Pictures, GIFs, videos and link previews load after the chat opens and
-  // make it taller. While you're at the bottom, stay there as they do, and
-  // when the chat itself gets shorter (the message box grows): otherwise
-  // the newest messages end up below the window.
-  const content = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = scroller.current;
-    const inner = content.current;
-    if (!el || !inner) return;
-    const stay = new ResizeObserver(() => {
-      if (atBottom.current && !keep.current) el.scrollTop = el.scrollHeight;
-    });
-    stay.observe(inner);
-    stay.observe(el);
-    return () => stay.disconnect();
-  }, [chat.id]);
-
-  const onScroll = () => {
-    const el = scroller.current;
-    if (!el) return;
-    const below = el.scrollHeight - el.scrollTop - el.clientHeight;
-    atBottom.current = below < 80;
-    if (atBottom.current) {
-      jumpedBack.current = false;
-      setNewBelow(0);
-    }
-    setReadingBack(!atBottom.current && (below > el.clientHeight || jumpedBack.current));
-    if (el.scrollTop < 400 && hasOlder(chat.id) && !loadingOlder.current) {
-      loadingOlder.current = true;
-      keep.current = { height: el.scrollHeight, top: el.scrollTop };
-      void loadOlder().finally(() => {
-        loadingOlder.current = false;
-        requestAnimationFrame(() => (keep.current = null));
-      });
-    }
-  };
-
-  // Showing a message from search: load back to it if needed, then go there.
-  const [searching, setSearching] = useState(false);
-  useEffect(() => {
-    setSearching(false);
-  }, [chat.id]);
-  const jumpTarget = useUi((s) => s.jump);
-  const clearJump = useUi((s) => s.jumpTo);
-  useEffect(() => {
-    if (!jumpTarget || jumpTarget.chatId !== chat.id || !list) return;
-    const target = jumpTarget;
-    clearJump(null);
-    void (async () => {
-      if (!list.some((m) => m.id === target.id) && hasOlder(chat.id)) await loadOlder(target.sentAt);
-      requestAnimationFrame(() => jump(target.id));
-    })();
-  }, [jumpTarget, chat.id, list]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Edit › Find in the Mac's menu bar.
-  // Only asks made while this chat is open count, not one from before.
-  const findAsked = useUi((s) => s.findAsked);
-  const findSeen = useRef(findAsked);
-  useEffect(() => {
-    if (findAsked === findSeen.current) return;
-    findSeen.current = findAsked;
-    setSearching(true);
-  }, [findAsked]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        setSearching(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  const toLatest = () => {
-    const el = scroller.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    jumpedBack.current = false;
-    setNewBelow(0);
-    setReadingBack(false);
-  };
-  // View › Jump to latest, ⌘J / Ctrl+J, and End while the message box is
-  // empty (or nothing you can type in has the cursor).
-  const latestAsked = useUi((s) => s.latestAsked);
-  const latestSeen = useRef(latestAsked);
-  useEffect(() => {
-    if (latestAsked === latestSeen.current) return;
-    latestSeen.current = latestAsked;
-    toLatest();
-  }, [latestAsked]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
-        e.preventDefault();
-        useUi.getState().jumpToLatest();
-        return;
-      }
-      if (e.key !== "End" || mod || e.shiftKey || e.altKey) return;
-      const at = document.activeElement as HTMLElement | null;
-      const box = composer.current;
-      const typing = at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || !!at?.isContentEditable;
-      if (typing && !(at === box && box?.value === "")) return;
-      if (document.querySelector("[role='dialog'], [role='menu']")) return;
-      e.preventDefault();
-      useUi.getState().jumpToLatest();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  const { scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching } = useChatScroll({
+    id: chat.id,
+    list,
+    hasOlder: () => hasOlder(chat.id),
+    loadOlder,
+    composer,
+  });
 
   // "Waiting for … to come online" only once a message has waited a while:
   // every message waits a moment while it's delivered, and a notice that
@@ -501,15 +291,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   return (
     <Pane className="relative min-w-0 flex-1">
-      <AnimatePresence>
-      {dragging && !chat.left && (
-        <motion.div {...fade} className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-volt bg-ground/85 text-center">
-          <Upload className="size-8 text-volt-text" />
-          <p className="font-display text-xl font-semibold">Drop to send to {name}</p>
-          <p className="text-[13px] text-muted">Up to 10 files, 100 MB each, end-to-end encrypted.</p>
-        </motion.div>
-      )}
-      </AnimatePresence>
+      <DropOverlay shown={outgoing.dragging && !chat.left} to={name} note="Up to 10 files, 100 MB each, end-to-end encrypted." />
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <MessageInfoDialog message={infoFor} chat={chat} people={people} onClose={() => setInfoFor(null)} />
       <PaneHeader>
@@ -623,7 +405,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             >
               <Search />
             </Button>
-            <PinsButton chatId={chat.id} />
+            <ChatPinsButton chatId={chat.id} />
             <Button
               variant="ghost"
               size="icon-sm"
@@ -699,26 +481,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         </div>
       </div>
 
-      <div className="relative">
-        <AnimatePresence>
-          {(newBelow > 0 || readingBack) && (
-            <motion.button
-              key="latest"
-              type="button"
-              {...popUp}
-              style={{ transformOrigin: "bottom center" }}
-              onClick={toLatest}
-              title={`Jump to latest (${isMacDesktop ? "⌘J" : "Ctrl+J"})`}
-              className="absolute -top-11 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full max-w-[calc(100%-1.5rem)] border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium shadow-pane hover:border-line-strong"
-            >
-              <ArrowDown className="size-3.5 shrink-0" />
-              <span className="truncate">
-                {newBelow === 0 ? "You're viewing older messages" : newBelow === 1 ? "New message" : "New messages"} · Jump to latest
-              </span>
-            </motion.button>
-          )}
-        </AnimatePresence>
-      </div>
+      <JumpToLatest newBelow={newBelow} readingBack={readingBack} onClick={toLatest} />
       <TypingLine names={typing} />
       {other?.blocked ? (
         <div className="m-4 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-muted">
@@ -755,7 +518,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           onSend={(t) => void submit(t)}
           canSendEmpty={files.length > 0}
           people={mentionable}
-          onPasteFiles={pasted}
+          onPasteFiles={outgoing.pasted}
           onEditLast={editLast}
           onEscape={() => setReplyTo(null)}
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
@@ -765,90 +528,10 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
               <EmojiButton onPick={insert} className="size-9" />
             </>
           )}
-          leading={
-            <button
-              type="button"
-              aria-label="Attach files"
-              data-tooltip="Attach files"
-              // A click leaves the cursor in the message box, so Enter after
-              // choosing files sends them instead of opening this again.
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={async () => {
-                const paths = await api.pickFiles();
-                if (paths.length) addFiles(await fromPaths(paths));
-              }}
-              className="flex size-9 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
-            >
-              <Paperclip className="size-4" />
-            </button>
-          }
-          above={
-            <AnimatePresence initial={false}>
-            {(replyTo || files.length > 0) && (
-              <motion.div key="above" {...collapse} className="overflow-hidden border-b border-line">
-                {replyTo && (
-                  <div className="flex items-center gap-2 px-3 py-1.5 text-[12.5px] text-muted">
-                    <CornerUpLeft className="size-3.5 shrink-0 -scale-x-100" />
-                    <span className="truncate">
-                      Replying to <span className="font-medium text-fg">{replyTo.mine ? "yourself" : (people.get(replyTo.authorId)?.name ?? "Someone")}</span>
-                      {replyTo.body && <span className="text-faint"> — {replyTo.body.slice(0, 80)}</span>}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="Stop replying"
-                      data-tooltip="Stop replying (Esc)"
-                      onClick={() => setReplyTo(null)}
-                      className="ml-auto rounded-md p-0.5 text-faint hover:bg-hover hover:text-fg"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  </div>
-                )}
-                {files.length > 0 && (
-                  <div className="flex items-center gap-2 overflow-x-auto px-3 py-2">
-                    {files.map((f, i) => (
-                      <div key={f.key} className="group relative flex h-16 w-44 shrink-0 items-center gap-2 rounded-xl border border-line bg-surface-2 p-2">
-                        {f.preview ? (
-                          <img src={f.preview} alt="" className="size-12 rounded-lg object-cover" />
-                        ) : f.kind === "video" ? (
-                          <Film className="size-8 shrink-0 text-faint" />
-                        ) : (
-                          <FileText className="size-8 shrink-0 text-faint" />
-                        )}
-                        <div className="min-w-0 text-[12px]">
-                          <div className="truncate text-fg" data-tooltip={f.label}>
-                            {f.label}
-                          </div>
-                          <div className="text-faint">{formatSize(f.size)}</div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${f.label}`}
-                          data-tooltip="Remove"
-                          onClick={() => setFiles((all) => all.filter((_, j) => j !== i))}
-                          className="absolute -top-1.5 -right-1.5 hidden rounded-full border border-line bg-surface p-0.5 text-faint group-hover:block hover:text-danger"
-                        >
-                          <X className="size-3" />
-                        </button>
-                      </div>
-                    ))}
-                    {files.some((f) => f.kind === "image") && (
-                      <label
-                        className="ml-1 flex shrink-0 items-center gap-1.5 text-[12px] text-muted"
-                        data-tooltip={original ? "Photos are sent as they are, including location and camera details." : `Photos are resized to ${settings?.photoMaxPx ?? 2560} px, and location and camera details are removed.`}
-                      >
-                        <input type="checkbox" checked={original} onChange={(e) => setOriginal(e.target.checked)} className="accent-[var(--color-volt)]" />
-                        Original quality
-                      </label>
-                    )}
-                  </div>
-                )}
-              </motion.div>
-            )}
-            </AnimatePresence>
-          }
+          leading={<AttachButton onPick={() => void outgoing.pick()} />}
+          above={<ComposerAbove replyTo={replyTo} people={people} onStopReplying={() => setReplyTo(null)} outgoing={outgoing} />}
           footer={
-            preparing ? (
+            outgoing.preparing ? (
               "Preparing files…"
             ) : send.error ? (
               <span className="text-danger">{errorMessage(send.error)}</span>
@@ -1526,39 +1209,15 @@ function RequestBanner({
 }
 
 /** The pin in the chat's header: opens the details at Pinned, with the count. */
-function PinsButton({ chatId }: { chatId: string }) {
+function ChatPinsButton({ chatId }: { chatId: string }) {
   const count = usePinned(chatId).data?.length ?? 0;
   const showPins = useUi((s) => s.showPins);
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={count ? `Pinned messages, ${count}` : "Pinned messages"}
-      data-tooltip="Pinned messages"
-      data-tooltip-side="bottom"
-      onClick={showPins}
-      className="relative"
-    >
-      <Pin />
-      <AnimatePresence>
-        {count > 0 && (
-          <motion.span
-            key="count"
-            {...pop}
-            className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-volt px-1 text-[10px] font-semibold text-on-volt"
-          >
-            {count}
-          </motion.span>
-        )}
-      </AnimatePresence>
-    </Button>
-  );
+  return <PinsButton count={count} onClick={showPins} />;
 }
 
 /** Pinned messages, searchable; click one to see it in the chat. */
 function PinnedSection({ chatId }: { chatId: string }) {
   const all = usePinned(chatId).data ?? [];
-  const [query, setQuery] = useState("");
   const focus = useUi((s) => s.inspectorFocus);
   const clearFocus = useUi((s) => s.clearInspectorFocus);
   const section = useRef<HTMLElement>(null);
@@ -1572,14 +1231,9 @@ function PinnedSection({ chatId }: { chatId: string }) {
       search.current?.focus();
     });
   }, [focus, clearFocus]);
-  const q = query.trim().toLowerCase();
-  const pinned = q
-    ? all.filter(({ message: m }) => `${m.body} ${m.attachments.map((a) => a.name).join(" ")}`.toLowerCase().includes(q))
-    : all;
   const chat = useChats().data?.find((c) => c.id === chatId);
   const profile = useProfile();
   const pin = usePinMessage(chatId);
-  const canPin = chat?.rights.editGroup ?? false;
   const person = (id: string): Person =>
     id === profile?.identityId ? profile : (chat?.members.find((m) => m.identityId === id) ?? { name: "Someone", color: "#8a8f98", avatar: null });
   return (
@@ -1588,66 +1242,14 @@ function PinnedSection({ chatId }: { chatId: string }) {
         <Pin /> Pinned
         {all.length > 0 && <span className="text-[12px] font-normal text-faint">{all.length}</span>}
       </h4>
-      {all.length > 2 && (
-        <label className="mt-2 flex h-8 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 focus-within:border-line-strong">
-          <Search className="size-3.5 shrink-0 text-faint" />
-          <input
-            ref={search}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-            placeholder="Search pinned"
-            aria-label="Search pinned messages"
-            className="min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-faint"
-          />
-        </label>
-      )}
-      {q && pinned.length === 0 ? (
-        <p className="mt-1.5 text-[12.5px] text-faint">No pinned messages match that.</p>
-      ) : all.length === 0 ? (
-        <p className="mt-1.5 text-[12.5px] text-faint">
-          {canPin ? "Pin a message from its menu to keep it here." : "Nothing pinned yet"}
-        </p>
-      ) : (
-        <ul className="mt-2 flex flex-col gap-1.5">
-          <AnimatePresence initial={false}>
-            {pinned.map(({ message: m, pinnedBy, pinnedAt }) => {
-              const author = person(m.authorId);
-              const text = m.body.trim() || m.attachments[0]?.name || "A message";
-              return (
-                <motion.li key={m.id} layout {...collapse} className="group/pin relative">
-                  <button
-                    type="button"
-                    onClick={() => jumpTo(m.id)}
-                    data-tooltip={`Pinned by ${pinnedBy === profile?.identityId ? "you" : person(pinnedBy).name}, ${longDate(pinnedAt)}`}
-                    className="flex w-full gap-2.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong"
-                  >
-                    <Avatar name={author.name} color={author.color} src={author.avatar} size="xs" />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-baseline gap-1.5 pr-5">
-                        <span className="truncate text-[12.5px] font-medium text-fg">{author.name}</span>
-                        <span className="shrink-0 text-[11px] text-faint">{dayLabel(m.sentAt)}</span>
-                      </span>
-                      <span className="line-clamp-2 text-[12.5px] break-words text-muted">{text}</span>
-                    </span>
-                  </button>
-                  {canPin && (
-                    <button
-                      type="button"
-                      aria-label="Unpin"
-                      data-tooltip="Unpin"
-                      onClick={() => pin.mutate({ id: m.id, on: false })}
-                      className="absolute top-1.5 right-1.5 hidden size-6 items-center justify-center rounded-md text-faint group-hover/pin:flex hover:bg-hover hover:text-fg"
-                    >
-                      <PinOff className="size-3.5" />
-                    </button>
-                  )}
-                </motion.li>
-              );
-            })}
-          </AnimatePresence>
-        </ul>
-      )}
+      <PinnedList
+        pins={all}
+        person={person}
+        me={profile?.identityId}
+        canPin={chat?.rights.editGroup ?? false}
+        onUnpin={(id) => pin.mutate({ id, on: false })}
+        searchRef={search}
+      />
     </section>
   );
 }

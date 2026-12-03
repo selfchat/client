@@ -36,6 +36,7 @@ use tokio::task::JoinHandle;
 
 mod call;
 mod community;
+mod community_files;
 mod friend_code;
 mod add_device;
 mod backups;
@@ -193,6 +194,8 @@ pub struct Net {
     community_conns: Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<Option<Connection>>>>>,
     /// Community servers with a live subscription running.
     community_subs: Mutex<HashSet<String>>,
+    /// Files in community messages, fetched for this run only.
+    community_files: community_files::CommunityFiles,
     /// When each of your nodes last got fresh key packages.
     restocked: Mutex<HashMap<String, i64>>,
     /// Devices that just failed to connect, until when.
@@ -351,6 +354,7 @@ impl Net {
             node_conns: Mutex::new(HashMap::new()),
             community_conns: Mutex::new(HashMap::new()),
             community_subs: Mutex::new(HashSet::new()),
+            community_files: community_files::CommunityFiles::new(core.files_dir().with_file_name("community-files")),
             restocked: Mutex::new(HashMap::new()),
             unreachable: Mutex::new(HashMap::new()),
             sent_presence: Mutex::new(None),

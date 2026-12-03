@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use selfchat_proto::community as proto;
 
 use crate::store::StoredCommunity;
-use crate::{Core, Message, MessageStatus, ReactionInfo, ReplyPreview, Result};
+use crate::{AttachmentInfo, Core, Message, MessageStatus, ReactionInfo, ReplyPreview, Result};
 
 /// A community you're in, with its channels and members.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -210,8 +210,24 @@ pub(crate) fn message(m: proto::Message, me: &str, others: &[proto::Message]) ->
         sent_at: m.sent_at,
         status: MessageStatus::Delivered,
         reply_to,
-        mentions: vec![],
-        attachments: vec![],
+        mentions: m.mentions,
+        // Fetched from the community server when shown (see net::community_files).
+        attachments: m
+            .files
+            .into_iter()
+            .map(|f| AttachmentInfo {
+                id: f.id,
+                name: f.name,
+                mime: f.mime,
+                size: f.size,
+                width: f.width,
+                height: f.height,
+                ready: true,
+                fetching: false,
+                progress: 1.0,
+                thumb: None,
+            })
+            .collect(),
         embed: None,
         forwarded: false,
         edited_at: m.edited_at,
@@ -220,7 +236,7 @@ pub(crate) fn message(m: proto::Message, me: &str, others: &[proto::Message]) ->
             .into_iter()
             .map(|r| ReactionInfo { count: r.by.len() as u32, mine: r.by.iter().any(|b| b == me), emoji: r.emoji, people: r.by })
             .collect(),
-        pinned: false,
+        pinned: m.pinned.is_some(),
         deleted: false,
         call: None,
         media: crate::MediaRule::Show,
@@ -256,6 +272,24 @@ impl Core {
 
     pub(crate) fn community_changed(&self, community_id: &str, channel: Option<&str>) {
         self.emit(crate::CoreEvent::Community { community_id: community_id.into(), channel: channel.map(String::from) });
+    }
+
+    /// A new message from someone else in a community's channel, for its
+    /// unread count, sound and notification.
+    pub(crate) fn community_message(&self, community_id: &str, message: &selfchat_proto::community::Message, mentions_me: bool) {
+        let text = match (message.text.trim().is_empty(), message.files.len()) {
+            (false, _) | (true, 0) => message.text.chars().take(200).collect(),
+            (true, 1) => message.files[0].name.clone(),
+            (true, n) => format!("{n} files"),
+        };
+        self.emit(crate::CoreEvent::CommunityMessage {
+            community_id: community_id.into(),
+            channel: message.channel.clone(),
+            message_id: message.id.clone(),
+            author: message.author.clone(),
+            text,
+            mentions_me,
+        });
     }
 
     pub(crate) fn community_typing(&self, community_id: &str, channel: &str, identity: &str) {

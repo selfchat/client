@@ -1,23 +1,41 @@
 /**
- * A channel in a community: a header with its name and topic, search and a
- * button for the members; then messages and the composer (the same ones
- * direct chats use), or, in a voice channel, a tile for each person in it.
- * The members panel sits beside it, or slides over it in a narrow window.
+ * A channel in a community: a header with its name and topic, search and
+ * buttons for pinned messages and the members; then messages and the
+ * composer (the same ones direct chats use, with files, pictures and GIFs),
+ * or, in a voice channel, a tile for each person in it. The members or
+ * pinned panel sits beside it, or slides over it in a narrow window.
  */
 import { useNarrow } from "../lib/narrow";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { CornerUpLeft, Hash, LogIn, LogOut, MicOff, PanelLeft, Search, Users, Volume2, X } from "@selfchat/ui/icons";
+import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
-import { api, type ChatSummary, type Message } from "../core/api";
-import { useMessages, useProfile, useSendMessage } from "../core/queries";
-import { useCommunityMessages, useSendCommunityMessage } from "../core/community-queries";
+import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
+import { hasOlder, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
+import {
+  communityHasOlder,
+  forgetCommunityHistory,
+  useCommunityMessages,
+  useCommunityPins,
+  useLoadOlderCommunity,
+  usePinCommunityMessage,
+  useSendCommunityMessage,
+} from "../core/community-queries";
+import { useDraft, useDrafts } from "../core/drafts";
 import { LIVE, ME, memberContact, roleOf, useCommunities, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WIDE_FOR_MEMBERS, WIDE_FOR_CHANNELS, useMediaQuery } from "../lib/media-query";
 import { EmojiButton } from "./emoji-button";
 import { ForwardDialog } from "./forward-dialog";
-import { MessageList, jumpTo } from "./message-list";
+import { MessageList } from "./message-list";
+import { JumpToLatest, useChatScroll } from "./chat-scroll";
+import { AttachButton, ComposerAbove, DropOverlay, gifFile, useOutgoingFiles } from "./outgoing-files";
+import { GifButton, useGifsAvailable } from "./gif-button";
+import { PinnedList, PinsButton } from "./pinned";
+import { CommunityOfflineBar } from "./community-offline";
+import { useCommunityDialog } from "./community-dialogs";
+import { useContextMenu, type MenuItem } from "./people";
 import { mentionsIn, type Person } from "./message";
 import { ChatSearch } from "./search";
 import { useProfileTrigger } from "./profile-card";
@@ -29,16 +47,38 @@ const members = sidePanel(240);
 /** A channel's messages and how to send one, wherever the channel lives. */
 interface ChannelMessages {
   list: Message[] | undefined;
-  send: (text: string, replyTo: string | null, mentions: string[]) => void;
+  /** Couldn't be read: its server didn't answer. */
+  failed: boolean;
+  send: (text: string, replyTo: string | null, mentions: string[], files: OutgoingFile[]) => void;
+  hasOlder: () => boolean;
+  loadOlder: (since?: number) => Promise<void>;
 }
 
 /** On a community server. */
 function useServerChannel(community: Community, channel: Channel): ChannelMessages {
+  const qc = useQueryClient();
   const messages = useCommunityMessages(community.id, channel.id);
   const send = useSendCommunityMessage(community.id, channel.id);
+  const loadOlder = useLoadOlderCommunity(community.id, channel.id);
+  const reload = useCommunities((s) => s.reload);
+  // Leaving a channel lets go of the older messages scrolled back to.
+  useEffect(() => () => forgetCommunityHistory(qc, channel.id), [qc, channel.id]);
+  // Messages that can't be read: ask whether the server is there at all, so
+  // the community shows as not responding instead of loading for ever.
+  const failed = messages.isError;
+  useEffect(() => {
+    if (failed && !community.offline) void reload(community.id);
+  }, [failed]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Back online: read the channel again.
+  useEffect(() => {
+    if (!community.offline && failed) void messages.refetch();
+  }, [community.offline]); // eslint-disable-line react-hooks/exhaustive-deps
   return {
     list: messages.data,
-    send: (text, replyTo) => send.mutate({ text, replyTo, nonce: crypto.randomUUID() }),
+    failed,
+    send: (text, replyTo, mentions, files) => send.mutate({ text, replyTo, nonce: crypto.randomUUID(), files, mentions }),
+    hasOlder: () => communityHasOlder(channel.id),
+    loadOlder,
   };
 }
 
@@ -46,14 +86,82 @@ function useServerChannel(community: Community, channel: Channel): ChannelMessag
 function useSampleChannel(_community: Community, channel: Channel): ChannelMessages {
   const messages = useMessages(channel.id);
   const send = useSendMessage(channel.id);
+  const loadOlder = useLoadOlder(channel.id);
   return {
     list: messages.data,
-    send: (body, replyTo, mentions) => send.mutate({ body, options: { replyTo, mentions, files: [] } }),
+    failed: messages.isError,
+    send: (body, replyTo, mentions, files) => send.mutate({ body, options: { replyTo, mentions, files } }),
+    hasOlder: () => hasOlder(channel.id),
+    loadOlder,
   };
 }
 
 // Chosen once: the app never switches between the two while it runs.
 const useChannelMessages = LIVE ? useServerChannel : useSampleChannel;
+
+/** A channel's pinned messages, newest pin first, and how to pin or unpin one. */
+interface ChannelPins {
+  pins: PinnedMessage[];
+  pin: (messageId: string, on: boolean) => void;
+}
+
+function useServerPins(community: Community, channel: Channel): ChannelPins {
+  const pins = useCommunityPins(community.id, channel.id, channel.kind === "text");
+  const pin = usePinCommunityMessage(community.id, channel.id);
+  return { pins: pins.data ?? [], pin: (id, on) => pin.mutate({ id, on }) };
+}
+
+function useSamplePins(_community: Community, channel: Channel): ChannelPins {
+  const pins = usePinned(channel.id);
+  const pin = usePinMessage(channel.id);
+  return { pins: pins.data ?? [], pin: (id, on) => pin.mutate({ id, on }) };
+}
+
+const useChannelPins = LIVE ? useServerPins : useSamplePins;
+
+/** Whether you can pin messages in a community: its owners and moderators can. */
+function useCanPin(community: Community): boolean {
+  const me = community.members.find((m) => m.id === community.me);
+  const role = me && roleOf(community, me);
+  return !!role && (!!role.owner || role.id === "moderator");
+}
+
+/** Everyone in the community by identity, with you under your own. */
+function useCommunityPeople(community: Community): Map<string, Person> {
+  const profile = useProfile();
+  const meIdentity = profile?.identityId;
+  return useMemo(() => {
+    const map = new Map<string, Person>();
+    for (const m of community.members) map.set(m.id === ME ? (meIdentity ?? ME) : m.id, { name: m.name, color: m.color, avatar: null });
+    if (profile) map.set(profile.identityId, profile);
+    return map;
+  }, [community.members, profile, meIdentity]);
+}
+
+/** Beside the channel: what's pinned in it. */
+function PinnedPane({ community, channel, className }: { community: Community; channel: Channel; className?: string }) {
+  const { pins, pin } = useChannelPins(community, channel);
+  const people = useCommunityPeople(community);
+  const profile = useProfile();
+  const canPin = useCanPin(community);
+  return (
+    <Pane className={cn("w-[240px] shrink-0", className)}>
+      <PaneHeader>
+        <h2 className="flex-1 font-medium">Pinned</h2>
+        {pins.length > 0 && <span className="text-[12.5px] text-faint">{pins.length}</span>}
+      </PaneHeader>
+      <div className="flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3">
+        <PinnedList
+          pins={pins}
+          person={(id) => people.get(id) ?? { name: "Someone", color: "#8a8f98", avatar: null }}
+          me={profile?.identityId}
+          canPin={canPin}
+          onUnpin={(id) => pin(id, false)}
+        />
+      </div>
+    </Pane>
+  );
+}
 
 /** The names of people typing in a channel right now, not counting you. */
 function useTypingNames(community: Community, channelId: string): string[] {
@@ -74,7 +182,18 @@ const sheet = drawer("right");
 
 export function CommunityChannel({ community, channel }: { community: Community; channel: Channel }) {
   const open = useCommunities((s) => s.open);
+  const setViewing = useCommunities((s) => s.setViewing);
   useEffect(() => open(community.id, channel.id), [community.id, channel.id, open]);
+  // Its new messages aren't unread while you're looking at it.
+  useEffect(() => {
+    setViewing(channel.id);
+    const back = () => open(community.id, channel.id);
+    window.addEventListener("focus", back);
+    return () => {
+      setViewing(null);
+      window.removeEventListener("focus", back);
+    };
+  }, [community.id, channel.id, open, setViewing]);
 
   const wide = useMediaQuery(WIDE_FOR_MEMBERS);
   const dockedOpen = useUi((s) => s.membersOpen);
@@ -85,21 +204,47 @@ export function CommunityChannel({ community, channel }: { community: Community;
     if (wide) setSheetOpen(false);
   }, [wide]);
   useEffect(() => setSheetOpen(false), [channel.id]);
-  const shown = wide ? dockedOpen : sheetOpen;
+  const panelOpen = wide ? dockedOpen : sheetOpen;
   const toggle = () => (wide ? toggleDocked() : setSheetOpen((s) => !s));
+  // The panel shows the members or what's pinned; pinned is only for text channels.
+  const [view, setView] = useState<"members" | "pins">("members");
+  const showing = channel.kind === "text" ? view : "members";
+  const show = (v: "members" | "pins") => {
+    if (panelOpen && showing === v) toggle();
+    else {
+      setView(v);
+      if (!panelOpen) toggle();
+    }
+  };
+  const membersShown = panelOpen && showing === "members";
+  const pinsShown = panelOpen && showing === "pins";
+  const panel = (className?: string) =>
+    showing === "pins" ? (
+      <PinnedPane community={community} channel={channel} className={className} />
+    ) : (
+      <MembersPane community={community} className={className} />
+    );
 
   return (
     <>
       {channel.kind === "voice" ? (
-        <VoiceChannel community={community} channel={channel} membersShown={shown} onToggleMembers={toggle} />
+        <VoiceChannel community={community} channel={channel} membersShown={membersShown} onToggleMembers={() => show("members")} />
       ) : (
-        <TextChannel community={community} channel={channel} membersShown={shown} onToggleMembers={toggle} />
+        <TextChannel
+          key={channel.id}
+          community={community}
+          channel={channel}
+          membersShown={membersShown}
+          onToggleMembers={() => show("members")}
+          pinsShown={pinsShown}
+          onTogglePins={() => show("pins")}
+        />
       )}
       <AnimatePresence initial={false}>
         {wide && dockedOpen && (
           <motion.div key="members" {...members.panel} className="flex shrink-0 overflow-hidden">
             <motion.div {...members.content} className="flex w-[240px] shrink-0">
-              <MembersPane community={community} />
+              {panel()}
             </motion.div>
           </motion.div>
         )}
@@ -109,7 +254,7 @@ export function CommunityChannel({ community, channel }: { community: Community;
           <>
             <motion.div key="backdrop" {...fade} className="absolute inset-0 z-30 rounded-[14px] bg-black/45" onClick={() => setSheetOpen(false)} />
             <motion.div key="sheet" {...sheet} className="absolute top-0 right-0 bottom-0 z-40 flex" style={{ transformOrigin: "right" }}>
-              <MembersPane community={community} className="shadow-pane" />
+              {panel("shadow-pane")}
             </motion.div>
           </>
         )}
@@ -120,22 +265,43 @@ export function CommunityChannel({ community, channel }: { community: Community;
 
 /** The channel's name and topic, and the buttons on the right. */
 function ChannelHeader({
+  community,
   channel,
   membersShown,
   onToggleMembers,
   searching,
   onSearch,
+  pins,
 }: {
+  community: Community;
   channel: Channel;
   membersShown: boolean;
   onToggleMembers: () => void;
   searching?: boolean;
   onSearch?: () => void;
+  /** The pinned button, in text channels. */
+  pins?: { count: number; shown: boolean; toggle: () => void };
 }) {
   const docked = useMediaQuery(WIDE_FOR_CHANNELS);
+  const narrow = useNarrow();
   const setChannelsOpen = useUi((s) => s.setChannelsOpen);
+  const menu = useContextMenu();
+  const show = useCommunityDialog((s) => s.show);
+  const { readChannel, setChannelMuted } = useCommunities.getState();
+  // The same as the channel's right-click menu, plus what a phone's bar has no room for.
+  const items = (): MenuItem[] => [
+    ...(narrow && onSearch ? [{ label: "Search messages", icon: <Search />, run: onSearch }] : []),
+    ...(narrow && pins ? [{ label: "Pinned messages", icon: <Pin />, run: pins.toggle }] : []),
+    { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channel.id) },
+    channel.muted
+      ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channel.id, false) }
+      : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channel.id, true) },
+    { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
+    { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
+  ];
   return (
     <PaneHeader>
+      {menu.menu}
       {!docked && (
         <Button variant="ghost" size="icon-sm" aria-label="Show channels" data-tooltip="Show channels" data-tooltip-side="bottom" onClick={() => setChannelsOpen(true)}>
           <PanelLeft />
@@ -143,6 +309,7 @@ function ChannelHeader({
       )}
       <span className="flex shrink-0 text-faint [&_svg]:size-[18px]">{channel.kind === "voice" ? <Volume2 /> : <Hash />}</span>
       <h2 className="truncate font-medium">{channel.name}</h2>
+      {channel.muted && <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-faint" />}
       {channel.topic && (
         <>
           <span aria-hidden className="hidden h-4 w-px shrink-0 bg-line-strong min-[900px]:block" />
@@ -152,19 +319,20 @@ function ChannelHeader({
         </>
       )}
       <span className="flex-1" />
-      {onSearch && (
+      {onSearch && !narrow && (
         <Button
           variant="ghost"
           size="icon-sm"
           aria-label="Search messages"
           aria-pressed={searching}
-          data-tooltip="Search messages"
+          data-tooltip="Search messages (Ctrl+F)"
           data-tooltip-side="bottom"
           onClick={onSearch}
         >
           <Search />
         </Button>
       )}
+      {pins && !narrow && <PinsButton count={pins.count} pressed={pins.shown} onClick={pins.toggle} />}
       <Button
         variant="ghost"
         size="icon-sm"
@@ -177,6 +345,19 @@ function ChannelHeader({
       >
         <Users />
       </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="More"
+        data-tooltip="More"
+        data-tooltip-side="bottom"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          menu.open({ ...e, preventDefault: () => {}, clientX: r.right - 192, clientY: r.bottom + 4 }, items());
+        }}
+      >
+        <MoreHorizontal />
+      </Button>
     </PaneHeader>
   );
 }
@@ -188,30 +369,35 @@ interface ChannelProps {
   onToggleMembers: () => void;
 }
 
-function TextChannel({ community, channel, membersShown, onToggleMembers }: ChannelProps) {
+interface TextChannelProps extends ChannelProps {
+  pinsShown: boolean;
+  onTogglePins: () => void;
+}
+
+/** Shown in place of the message box while the community's server isn't answering. */
+const OFFLINE_PLACEHOLDER = "You can send again once the server is back";
+
+function TextChannel({ community, channel, membersShown, onToggleMembers, pinsShown, onTogglePins }: TextChannelProps) {
   const narrow = useNarrow();
   const profile = useProfile();
-  const { list, send } = useChannelMessages(community, channel);
+  const { list, failed, send, hasOlder, loadOlder } = useChannelMessages(community, channel);
   const typingNames = useTypingNames(community, channel.id);
-  const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  // What you'd typed and who you were replying to stay when you switch channels.
+  const draft = useDraft(channel.id);
+  const updateDraft = useDrafts((s) => s.update);
+  const replyTo = draft.replyTo;
+  const setReplyTo = (m: Message | null) => updateDraft(channel.id, { replyTo: m });
   const [forwarding, setForwarding] = useState<Message | null>(null);
-  const [searching, setSearching] = useState(false);
-  const meIdentity = profile?.identityId;
+  const offline = !!community.offline;
+  const outgoing = useOutgoingFiles(channel.id, composer, !offline);
+  const gifs = useGifsAvailable();
+  const { pins, pin } = useChannelPins(community, channel);
 
-  // Everyone in the community, with you under your own identity.
-  const people = useMemo(() => {
-    const map = new Map<string, Person>();
-    for (const m of community.members) map.set(m.id === ME ? (meIdentity ?? ME) : m.id, { name: m.name, color: m.color, avatar: null });
-    if (profile) map.set(profile.identityId, profile);
-    return map;
-  }, [community.members, profile, meIdentity]);
+  const people = useCommunityPeople(community);
   const mentionable: Mentionable[] = community.members.filter((m) => m.id !== ME).map((m) => ({ id: m.id, name: m.name, color: m.color }));
-  const me = community.members.find((m) => m.id === community.me);
-  const myRole = me && roleOf(community, me);
-  const moderator = !!myRole && (!!myRole.owner || myRole.id === "moderator");
+  const moderator = useCanPin(community);
   // What search needs to know about the channel.
   const chat = useMemo<ChatSummary>(
     () => ({
@@ -239,31 +425,38 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
 
   useEffect(() => {
     composer.current?.focus();
-    setEditing(null);
-    setReplyTo(null);
-    setSearching(false);
-  }, [channel.id]);
+  }, []);
 
-  // Stay at the bottom as messages arrive.
-  const last = list?.at(-1)?.id;
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [channel.id, last]);
+  // Where unread messages started when the channel opened: a "New messages"
+  // divider sits there until you leave it. (This screen starts again for
+  // each channel, so the count is the one from before opening it.)
+  const [unreadAtOpen] = useState(channel.unread);
+  const unreadAfter = useRef<number | null | undefined>(undefined);
+  if (unreadAfter.current === undefined && list) {
+    const first = unreadAtOpen > 0 ? list.filter((m) => !m.mine).at(-unreadAtOpen) : undefined;
+    unreadAfter.current = first ? first.sentAt - 1 : null;
+  }
 
-  // A result picked in search.
-  const jump = useUi((s) => s.jump);
-  const clearJump = useUi((s) => s.jumpTo);
-  useEffect(() => {
-    if (!jump || jump.chatId !== channel.id || !list) return;
-    clearJump(null);
-    requestAnimationFrame(() => jumpTo(jump.id));
-  }, [jump, channel.id, list, clearJump]);
+  const { scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching } = useChatScroll({
+    id: channel.id,
+    list,
+    hasOlder,
+    loadOlder,
+    composer,
+  });
 
-  const submit = (text: string) => {
+  const submit = async (text: string) => {
     const replying = replyTo;
     setReplyTo(null);
-    send(text, replying?.id ?? null, mentionsIn(text, people));
+    const files = await outgoing.take();
+    send(text, replying?.id ?? null, mentionsIn(text, people), files);
+  };
+  // A GIF goes as a file, fetched through your mailbox server first.
+  const sendGif = async (g: GifInfo) => {
+    const file = await gifFile(g);
+    const replying = replyTo;
+    setReplyTo(null);
+    send("", replying?.id ?? null, [], [file]);
   };
   const editLast = () => {
     const mine = [...(list ?? [])].reverse().find((m) => m.mine && !m.id.startsWith("local-") && m.body);
@@ -272,84 +465,102 @@ function TextChannel({ community, channel, membersShown, onToggleMembers }: Chan
 
   return (
     <Pane className="relative min-w-0 flex-1">
+      <DropOverlay shown={outgoing.dragging && !offline} to={`#${channel.name}`} note="Up to 10 files, 100 MB each. Everyone in the channel can see them." />
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
-      <ChannelHeader channel={channel} membersShown={membersShown} onToggleMembers={onToggleMembers} searching={searching} onSearch={() => setSearching((s) => !s)} />
+      <ChannelHeader
+        community={community}
+        channel={channel}
+        membersShown={membersShown}
+        onToggleMembers={onToggleMembers}
+        searching={searching}
+        onSearch={() => setSearching((s) => !s)}
+        pins={{ count: pins.length, shown: pinsShown, toggle: onTogglePins }}
+      />
+      <AnimatePresence initial={false}>
+        {offline && (
+          <motion.div key="offline" {...collapse} className="overflow-hidden">
+            <CommunityOfflineBar community={community} />
+          </motion.div>
+        )}
+      </AnimatePresence>
       <AnimatePresence initial={false}>{searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}</AnimatePresence>
 
-      <div ref={scroller} className="relative flex-1 overflow-y-auto pt-3 pb-6">
-        {!list && (
-          <div className="flex justify-center py-6">
-            <Spinner />
-          </div>
-        )}
-        {list && (
-          <div className="mx-4 mb-4 flex flex-col items-start gap-2 pt-2">
-            <span className="flex size-14 items-center justify-center rounded-[19px] bg-surface-2 text-muted">
-              <Hash className="size-7" />
-            </span>
-            <h3 className="font-display text-xl font-semibold tracking-tight">Welcome to #{channel.name}</h3>
-            <p className="text-[13px] text-muted">
-              This is the start of <span className="font-medium text-fg">#{channel.name}</span> in {community.name}.{channel.topic ? ` ${channel.topic}.` : ""}
+      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
+        <div ref={content}>
+          {!list && !failed && (
+            <div className="flex justify-center py-6">
+              <Spinner />
+            </div>
+          )}
+          {!list && failed && (
+            <p className="px-6 py-10 text-center text-[13px] text-muted">
+              {offline ? "Messages show again once the server is back." : "Couldn't load messages."}
             </p>
-          </div>
-        )}
-        {list && profile && (
-          <MessageList
-            messages={list}
-            unreadAfter={null}
-            me={profile.identityId}
-            people={people}
-            editing={editing}
-            onEdit={(id, on) => setEditing(on ? id : null)}
-            onReply={(m) => {
-              setReplyTo(m);
-              composer.current?.focus();
-            }}
-            onForward={setForwarding}
-            onJump={jumpTo}
-            moderator={moderator}
-            canCall={false}
-            quiet={false}
-          />
-        )}
+          )}
+          {list && !hasOlder() && (
+            <div className="mx-4 mb-4 flex flex-col items-start gap-2 pt-2">
+              <span className="flex size-14 items-center justify-center rounded-[19px] bg-surface-2 text-muted">
+                <Hash className="size-7" />
+              </span>
+              <h3 className="font-display text-xl font-semibold tracking-tight">Welcome to #{channel.name}</h3>
+              <p className="text-[13px] text-muted">
+                This is the start of <span className="font-medium text-fg">#{channel.name}</span> in {community.name}.{channel.topic ? ` ${channel.topic}.` : ""}
+              </p>
+            </div>
+          )}
+          {list && hasOlder() && (
+            <div className="flex justify-center py-2">
+              <Spinner />
+            </div>
+          )}
+          {list && profile && (
+            <MessageList
+              messages={list}
+              unreadAfter={unreadAfter.current ?? null}
+              me={profile.identityId}
+              people={people}
+              editing={editing}
+              onEdit={(id, on) => setEditing(on ? id : null)}
+              onReply={(m) => {
+                setReplyTo(m);
+                composer.current?.focus();
+              }}
+              onForward={setForwarding}
+              onJump={jump}
+              onPin={moderator && !offline ? pin : undefined}
+              moderator={moderator}
+              canCall={false}
+              quiet={false}
+            />
+          )}
+        </div>
       </div>
 
+      <JumpToLatest newBelow={newBelow} readingBack={readingBack} onClick={toLatest} />
       <TypingLine names={typingNames} />
       <Composer
         key={channel.id}
+        initialText={draft.text}
+        onTextChange={(text) => text !== draft.text && updateDraft(channel.id, { text })}
         onTyping={LIVE ? (on) => on && void api.communityTyping(community.id, channel.id).catch(() => {}) : undefined}
-        disabled={community.offline}
+        disabled={offline}
         ref={composer}
-        placeholder={narrow ? `#${channel.name}` : `Message #${channel.name}`}
-        onSend={submit}
+        placeholder={offline ? OFFLINE_PLACEHOLDER : narrow ? `#${channel.name}` : `Message #${channel.name}`}
+        onSend={(t) => void submit(t)}
+        canSendEmpty={outgoing.files.length > 0}
         people={mentionable}
+        onPasteFiles={offline ? undefined : outgoing.pasted}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}
-        tools={(insert) => <EmojiButton onPick={insert} className="size-9" />}
-        above={
-          <AnimatePresence initial={false}>
-            {replyTo && (
-              <motion.div key="reply" {...collapse} className="overflow-hidden border-b border-line">
-                <div className="flex items-center gap-2 px-3 py-1.5 text-[12.5px] text-muted">
-                  <CornerUpLeft className="size-3.5 shrink-0 -scale-x-100" />
-                  <span className="truncate">
-                    Replying to <span className="font-medium text-fg">{replyTo.mine ? "yourself" : (people.get(replyTo.authorId)?.name ?? "Someone")}</span>
-                    {replyTo.body && <span className="text-faint"> — {replyTo.body.slice(0, 80)}</span>}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Stop replying"
-                    data-tooltip="Stop replying (Esc)"
-                    onClick={() => setReplyTo(null)}
-                    className="ml-auto rounded-md p-0.5 text-faint hover:bg-hover hover:text-fg"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        }
+        tools={(insert) => (
+          <>
+            {gifs.shown && !offline && <GifButton onPick={sendGif} ready={gifs.ready} status={gifs.status} />}
+            <EmojiButton onPick={insert} className="size-9" />
+          </>
+        )}
+        leading={offline ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
+        footer={outgoing.preparing ? "Preparing files…" : undefined}
+        above={<ComposerAbove replyTo={replyTo} people={people} onStopReplying={() => setReplyTo(null)} outgoing={outgoing} />}
       />
     </Pane>
   );
@@ -361,7 +572,14 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
   const joined = useInChannel(channel.id);
   return (
     <Pane className="min-w-0 flex-1">
-      <ChannelHeader channel={channel} membersShown={membersShown} onToggleMembers={onToggleMembers} />
+      <ChannelHeader community={community} channel={channel} membersShown={membersShown} onToggleMembers={onToggleMembers} />
+      <AnimatePresence initial={false}>
+        {community.offline && (
+          <motion.div key="offline" {...collapse} className="overflow-hidden">
+            <CommunityOfflineBar community={community} />
+          </motion.div>
+        )}
+      </AnimatePresence>
       <div className="flex flex-1 flex-col overflow-y-auto p-5">
         {people.length === 0 ? (
           <div className="m-auto flex max-w-xs flex-col items-center gap-2 text-center">
@@ -390,7 +608,7 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
             </Button>
           </>
         ) : (
-          <Button variant="primary" onClick={() => void joinVoiceChannel(channel.id)}>
+          <Button variant="primary" disabled={!!community.offline} onClick={() => void joinVoiceChannel(channel.id)}>
             <LogIn /> Join voice channel
           </Button>
         )}

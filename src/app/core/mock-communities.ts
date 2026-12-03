@@ -41,6 +41,8 @@ interface Spec {
   /** How many people (from NAMES, starting with Alice) are in it. */
   people: string[];
   offline?: string[];
+  /** Its community server isn't answering. */
+  serverOffline?: boolean;
   channels: {
     /** Channels outside categories. */
     loose: ChannelSpec[];
@@ -94,13 +96,13 @@ function build(spec: Spec): Community {
     folded: c.folded ?? false,
     channels: c.channels.map(channel),
   }));
-  return { id: spec.id, name: spec.name, color: spec.color, address: spec.address, muted: spec.muted ?? false, roles: spec.roles, members, me: ME_ID, channels, loose, categories };
+  return { id: spec.id, name: spec.name, color: spec.color, address: spec.address, muted: spec.muted ?? false, roles: spec.roles, members, me: ME_ID, channels, loose, categories, offline: spec.serverOffline };
 }
 
 const owner: Role = { id: "owner", name: "Owner", color: "amber", owner: true, manageChannels: true, listed: true };
 const moderator: Role = { id: "moderator", name: "Moderators", color: "aqua", manageChannels: true, listed: true };
 
-/** Four communities, with Alice as the owner of one, a moderator in another, and a member of two. */
+/** Five communities, with Alice as the owner of one, a moderator in another, and a member of the rest; one's server isn't answering. */
 export function sampleCommunities(): Community[] {
   return [
     build({
@@ -235,6 +237,20 @@ export function sampleCommunities(): Community[] {
         ],
       },
     }),
+    build({
+      id: "film-nights",
+      name: "Film nights",
+      color: "#7cb8ff",
+      address: "films.example.net",
+      serverOffline: true,
+      roles: [owner, moderator],
+      holders: { owner: ["Frank"] },
+      people: ["Alice", "Bob", "Frank", "Grace", "Heidi"],
+      channels: {
+        loose: [{ id: "general", name: "general", topic: "What to watch next" }],
+        categories: [],
+      },
+    }),
   ];
 }
 
@@ -301,5 +317,9 @@ export function sampleChannelMessages(make: Make, me: string, now: number): Mess
   const garden = "garden-swap-general";
   say(garden, "Judy", "Spare tomato seedlings this Saturday, free to a good home!", 4 * hour);
   say(garden, "Olivia", "Yes please, I'll bring jars for mint cuttings.", 3 * hour);
+
+  const films = "film-nights-general";
+  say(films, "Frank", "Next week: something old and black-and-white. Ideas?", 2 * day);
+  say(films, "Grace", "Anything with a train in it.", 2 * day - 10 * min);
   return out;
 }

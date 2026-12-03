@@ -99,6 +99,11 @@ interface CommunitiesState {
   /** A community you just created or joined. */
   added: (view: CommunityView) => Promise<Community>;
   setTyping: (channelId: string, identity: string) => void;
+  /** The channel on screen, if any: its new messages aren't unread while the window has focus. */
+  viewing: string | null;
+  setViewing: (channelId: string | null) => void;
+  /** A new message from someone else: one more unread (and mention), unless you're reading that channel. */
+  received: (communityId: string, channelId: string, mentionsYou: boolean) => void;
   /** The channel you had open in each community, to come back to. */
   lastChannel: Record<string, string>;
   lastCommunity: string | null;
@@ -161,6 +166,16 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   },
   setTyping: (channelId, identity) =>
     set((s) => ({ typing: { ...s.typing, [channelId]: { ...s.typing[channelId], [identity]: Date.now() + TYPING_SHOWS_FOR } } })),
+  viewing: null,
+  setViewing: (channelId) => set({ viewing: channelId }),
+  received: (communityId, channelId, mentionsYou) => {
+    if (get().viewing === channelId && document.hasFocus()) return;
+    get().update(communityId, (c) => {
+      const ch = c.channels[channelId];
+      if (!ch) return c;
+      return { ...c, channels: { ...c.channels, [channelId]: { ...ch, unread: ch.unread + 1, mentions: ch.mentions + (mentionsYou ? 1 : 0) } } };
+    });
+  },
   lastChannel: {},
   lastCommunity: null,
   requested: [],
@@ -399,4 +414,17 @@ export function findChannel(channelId: string): { community: Community; channel:
     if (channel) return { community, channel };
   }
   return null;
+}
+
+/**
+ * Whether a channel message's text @-mentions you: for messages from apps
+ * that don't send a list of who they mention (the core checks the list).
+ * Looks for your name, or the start of your key that people who aren't
+ * your friends see you by (see `fromView`).
+ */
+export function mentionsYou(text: string, community: Community, myIdentity: string | undefined): boolean {
+  const me = community.members.find((m) => m.id === community.me);
+  const said = text.toLowerCase();
+  if (me?.name && said.includes(`@${me.name.toLowerCase()}`)) return true;
+  return !!myIdentity && said.includes(`@someone (${myIdentity.slice(0, 6).toLowerCase()})`);
 }

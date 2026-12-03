@@ -1,0 +1,209 @@
+/**
+ * How a list of messages scrolls, the same in a chat and a community
+ * channel: it opens at the "New messages" divider (or the bottom), follows
+ * new messages while you're at the bottom, loads older ones near the top,
+ * and offers a way back down once you've scrolled up a screen or new ones
+ * arrive. Also search (Ctrl+F, Edit › Find), going to a message picked in
+ * search, and Jump to latest (Ctrl+J, End, View › Jump to latest).
+ */
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowDown } from "@selfchat/ui/icons";
+import { popUp } from "@selfchat/ui";
+import type { Message } from "../core/api";
+import { useUi } from "../core/ui-store";
+import { isMacDesktop } from "../lib/platform";
+import { jumpTo } from "./message-list";
+
+export interface ChatScrollOptions {
+  /** The chat or channel: opening another starts again. */
+  id: string;
+  list: Message[] | undefined;
+  hasOlder: () => boolean;
+  /** Loads another page of older messages, or back to `since` (ms) when given. */
+  loadOlder: (since?: number) => Promise<void>;
+  /** The message box, for End while it's empty. */
+  composer: RefObject<HTMLTextAreaElement | null>;
+}
+
+export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatScrollOptions) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  // Going to an older message (a reply, a pin, search) offers the way back
+  // to the newest, even when it's less than a screen up.
+  const jumpedBack = useRef(false);
+  const jump = (messageId: string) => {
+    jumpedBack.current = true;
+    jumpTo(messageId);
+  };
+
+  const atBottom = useRef(true);
+  const opened = useRef<string | null>(null);
+  const lastSeen = useRef<string | undefined>(undefined);
+  const keep = useRef<{ height: number; top: number } | null>(null);
+  const loadingOlder = useRef(false);
+  const [newBelow, setNewBelow] = useState(0);
+  const [readingBack, setReadingBack] = useState(false);
+  const lastId = list?.at(-1)?.id;
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !list) return;
+    if (keep.current) {
+      el.scrollTop = el.scrollHeight - keep.current.height + keep.current.top;
+      keep.current = null;
+    } else if (opened.current !== id) {
+      opened.current = id;
+      const divider = el.querySelector<HTMLElement>("[data-unread-divider]");
+      el.scrollTop = divider ? divider.offsetTop - 12 : el.scrollHeight;
+      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      jumpedBack.current = false;
+      setNewBelow(0);
+      setReadingBack(false);
+    } else if (lastId !== lastSeen.current) {
+      if (atBottom.current || list.at(-1)?.mine) {
+        el.scrollTop = el.scrollHeight;
+        setNewBelow(0);
+      } else {
+        setNewBelow((n) => n + 1);
+      }
+    }
+    lastSeen.current = lastId;
+  }, [list, lastId, id]);
+
+  // Pictures, GIFs, videos and link previews load after the chat opens and
+  // make it taller. While you're at the bottom, stay there as they do, and
+  // when the chat itself gets shorter (the message box grows): otherwise
+  // the newest messages end up below the window.
+  useEffect(() => {
+    const el = scroller.current;
+    const inner = content.current;
+    if (!el || !inner) return;
+    const stay = new ResizeObserver(() => {
+      if (atBottom.current && !keep.current) el.scrollTop = el.scrollHeight;
+    });
+    stay.observe(inner);
+    stay.observe(el);
+    return () => stay.disconnect();
+  }, [id]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    const below = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atBottom.current = below < 80;
+    if (atBottom.current) {
+      jumpedBack.current = false;
+      setNewBelow(0);
+    }
+    setReadingBack(!atBottom.current && (below > el.clientHeight || jumpedBack.current));
+    if (el.scrollTop < 400 && hasOlder() && !loadingOlder.current) {
+      loadingOlder.current = true;
+      keep.current = { height: el.scrollHeight, top: el.scrollTop };
+      void loadOlder().finally(() => {
+        loadingOlder.current = false;
+        requestAnimationFrame(() => (keep.current = null));
+      });
+    }
+  };
+
+  // Showing a message from search: load back to it if needed, then go there.
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    setSearching(false);
+  }, [id]);
+  const jumpTarget = useUi((s) => s.jump);
+  const clearJump = useUi((s) => s.jumpTo);
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.chatId !== id || !list) return;
+    const target = jumpTarget;
+    clearJump(null);
+    void (async () => {
+      if (!list.some((m) => m.id === target.id) && hasOlder()) await loadOlder(target.sentAt);
+      requestAnimationFrame(() => jump(target.id));
+    })();
+  }, [jumpTarget, id, list]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Edit › Find in the Mac's menu bar.
+  // Only asks made while this chat is open count, not one from before.
+  const findAsked = useUi((s) => s.findAsked);
+  const findSeen = useRef(findAsked);
+  useEffect(() => {
+    if (findAsked === findSeen.current) return;
+    findSeen.current = findAsked;
+    setSearching(true);
+  }, [findAsked]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearching(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const toLatest = () => {
+    const el = scroller.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    jumpedBack.current = false;
+    setNewBelow(0);
+    setReadingBack(false);
+  };
+  // View › Jump to latest, ⌘J / Ctrl+J, and End while the message box is
+  // empty (or nothing you can type in has the cursor).
+  const latestAsked = useUi((s) => s.latestAsked);
+  const latestSeen = useRef(latestAsked);
+  useEffect(() => {
+    if (latestAsked === latestSeen.current) return;
+    latestSeen.current = latestAsked;
+    toLatest();
+  }, [latestAsked]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        useUi.getState().jumpToLatest();
+        return;
+      }
+      if (e.key !== "End" || mod || e.shiftKey || e.altKey) return;
+      const at = document.activeElement as HTMLElement | null;
+      const box = composer.current;
+      const typing = at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || !!at?.isContentEditable;
+      if (typing && !(at === box && box?.value === "")) return;
+      if (document.querySelector("[role='dialog'], [role='menu']")) return;
+      e.preventDefault();
+      useUi.getState().jumpToLatest();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return { scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching };
+}
+
+/** "New messages · Jump to latest", just above the message box. */
+export function JumpToLatest({ newBelow, readingBack, onClick }: { newBelow: number; readingBack: boolean; onClick: () => void }) {
+  return (
+    <div className="relative">
+      <AnimatePresence>
+        {(newBelow > 0 || readingBack) && (
+          <motion.button
+            key="latest"
+            type="button"
+            {...popUp}
+            style={{ transformOrigin: "bottom center" }}
+            onClick={onClick}
+            title={`Jump to latest (${isMacDesktop ? "⌘J" : "Ctrl+J"})`}
+            className="absolute -top-11 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full max-w-[calc(100%-1.5rem)] border border-line bg-surface px-3 py-1.5 text-[12.5px] font-medium shadow-pane hover:border-line-strong"
+          >
+            <ArrowDown className="size-3.5 shrink-0" />
+            <span className="truncate">
+              {newBelow === 0 ? "You're viewing older messages" : newBelow === 1 ? "New message" : "New messages"} · Jump to latest
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

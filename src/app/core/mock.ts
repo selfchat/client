@@ -1809,6 +1809,10 @@ export const mockApi: CoreApi = {
   async editCommunityMessage() {},
   async deleteCommunityMessage() {},
   async reactCommunityMessage() {},
+  async pinCommunityMessage() {},
+  async communityPins() {
+    return [];
+  },
   async communityTyping() {},
   async createCommunityChannel() {
     throw new CoreError("Communities need the desktop app.");

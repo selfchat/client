@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use selfchat_core::net::Net;
 use selfchat_core::Core;
 use serde::Serialize;
 use tauri::http::{header, Request, Response, StatusCode};
@@ -121,10 +122,15 @@ fn answer(origin: Option<&str>, mime: &str, start: u64, end: u64, total: u64, ra
     }
 }
 
-pub fn attachment_response(core: &Core, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+pub fn attachment_response(core: &Core, net: Option<&Net>, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let mut parts = request.uri().path().trim_start_matches('/').split('/');
     let (Some(message), Some(file)) = (parts.next(), parts.next()) else { return fail(StatusCode::NOT_FOUND) };
-    let Ok((_, mime, total, _)) = core.attachment_range(message, file, 0, 0) else { return fail(StatusCode::NOT_FOUND) };
+    let Ok((_, mime, total, _)) = core.attachment_range(message, file, 0, 0) else {
+        return match net.filter(|n| n.is_community_file(file)) {
+            Some(net) => community_file_response(net, file, request),
+            None => fail(StatusCode::NOT_FOUND),
+        };
+    };
     if total == 0 {
         return answer(app_origin(request), &mime, 0, 0, 0, false, Vec::new());
     }
@@ -142,6 +148,27 @@ pub fn attachment_response(core: &Core, request: &Request<Vec<u8>>) -> Response<
             Ok(_) => return fail(StatusCode::SERVICE_UNAVAILABLE),
             Err(_) => return fail(StatusCode::NOT_FOUND),
         }
+    }
+}
+
+/// A file in a community channel: fetched from its community server the
+/// first time (which can take a moment), then answered like a chat's.
+fn community_file_response(net: &Net, file: &str, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let Ok((_, mime, total, _)) = tauri::async_runtime::block_on(net.community_file_range(file, 0, 0)) else {
+        return fail(StatusCode::NOT_FOUND);
+    };
+    if total == 0 {
+        return answer(app_origin(request), &mime, 0, 0, 0, false, Vec::new());
+    }
+    let ranged = range_of(request, total);
+    let (start, end) = ranged.unwrap_or((0, total - 1));
+    let end = end.min(start + MAX_ANSWER - 1);
+    match tauri::async_runtime::block_on(net.community_file_range(file, start, end)) {
+        Ok((_, _, _, bytes)) if !bytes.is_empty() => {
+            let end = start + bytes.len() as u64 - 1;
+            answer(app_origin(request), &mime, start, end, total, ranged.is_some(), bytes)
+        }
+        _ => fail(StatusCode::NOT_FOUND),
     }
 }
 
