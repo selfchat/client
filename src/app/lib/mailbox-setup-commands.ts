@@ -1,21 +1,21 @@
 /**
  * The commands and links Settings › Mailbox › Add a mailbox server shows.
  *
- * Every mailbox server comes from selfchat/server-releases: the Docker
+ * Every mailbox server comes from selfchat/mailbox-server-releases: the Docker
  * image `ghcr.io/selfchat/server`, and the installer and setup guide on
  * its latest release. Always "latest", never a fixed version, so the
  * commands stay right without a new app. `mailbox-setup-commands.test.ts`
  * checks nothing points anywhere else.
  */
 
-/** The Docker image, built and published by selfchat/server-releases. */
+/** The Docker image, built and published by selfchat/mailbox-server-releases. */
 export const SERVER_IMAGE = "ghcr.io/selfchat/server:latest";
 
 /** The newest server release: its notes are the setup guide. */
-export const SETUP_GUIDE_URL = "https://github.com/selfchat/server-releases/releases/latest";
+export const SETUP_GUIDE_URL = "https://github.com/selfchat/mailbox-server-releases/releases/latest";
 
 /** The installer for a Raspberry Pi or Linux, from the newest server release. */
-export const INSTALL_SCRIPT_URL = "https://github.com/selfchat/server-releases/releases/latest/download/install.sh";
+export const INSTALL_SCRIPT_URL = "https://github.com/selfchat/mailbox-server-releases/releases/latest/download/install.sh";
 
 export type SetupWay = "docker" | "compose" | "linux";
 

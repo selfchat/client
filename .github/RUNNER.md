@@ -61,7 +61,7 @@ The Tauri desktop shell isn't built on Linux in CI, so WebKitGTK and
 
 ## Safety
 
-The Rust tests job reads the private selfchat/server with
+The Rust tests job reads the private selfchat/mailbox-server with
 `SERVER_DEPLOY_KEY`. The key and GitHub's host key go in the job's temp
 folder and are used through `GIT_SSH_COMMAND`; https is rewritten to SSH
 through `GIT_CONFIG_*` variables for that job only. The key is only used

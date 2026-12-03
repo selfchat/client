@@ -43,4 +43,4 @@ Every page of https://docs.iroh.computer, saved on 2026-11-19, one file per page
 
 ## Refresh
 
-`python .claude/skills/iroh/refresh.py` downloads the docs again and rebuilds `references/`. Review the diff, then update the date above. Keep this skill the same in selfchat/client and selfchat/server, except for the section above.
+`python .claude/skills/iroh/refresh.py` downloads the docs again and rebuilds `references/`. Review the diff, then update the date above. Keep this skill the same in selfchat/client and selfchat/mailbox-server, except for the section above.
