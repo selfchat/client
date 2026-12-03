@@ -126,10 +126,10 @@ async fn create_invite_join_and_talk() {
     // Bob types and writes; Alice hears both live.
     nb.community_typing(&made.id, &general).await.unwrap();
     wait_for(&alice_events, "Bob typing", |e| matches!(e, CoreEvent::CommunityTyping { channel, .. } if *channel == general)).await;
-    let sent = nb.send_community_message(&made.id, &general, " Hi Alice ", "n1", None).await.unwrap();
+    let sent = nb.send_community_message(&made.id, &general, " Hi Alice ", "n1", None, vec![], vec![]).await.unwrap();
     assert!(sent.mine);
     assert_eq!(sent.body, "Hi Alice");
-    let again = nb.send_community_message(&made.id, &general, "Hi Alice", "n1", None).await.unwrap();
+    let again = nb.send_community_message(&made.id, &general, "Hi Alice", "n1", None, vec![], vec![]).await.unwrap();
     assert_eq!(again.id, sent.id, "the same nonce doesn't post twice");
     wait_for(&alice_events, "Bob's message", |e| matches!(e, CoreEvent::Community { channel: Some(c), .. } if *c == general)).await;
     let page = na.community_messages(&made.id, &general, None).await.unwrap();
@@ -138,7 +138,7 @@ async fn create_invite_join_and_talk() {
     assert_eq!(got.author_id, bob.state().unwrap().profile.unwrap().identity_id);
 
     // Alice replies; reactions, an edit and a delete reach Bob.
-    let reply = na.send_community_message(&made.id, &general, "Welcome", "n2", Some(sent.id.clone())).await.unwrap();
+    let reply = na.send_community_message(&made.id, &general, "Welcome", "n2", Some(sent.id.clone()), vec![], vec![]).await.unwrap();
     bob_events.lock().unwrap().clear();
     na.react_community_message(&made.id, &sent.id, "👋", true).await.unwrap();
     wait_for(&bob_events, "Alice's reaction", |e| matches!(e, CoreEvent::Community { channel: Some(c), .. } if *c == general)).await;
@@ -152,6 +152,40 @@ async fn create_invite_join_and_talk() {
     na.delete_community_message(&made.id, &sent.id).await.unwrap();
     let page = nb.community_messages(&made.id, &general, None).await.unwrap();
     assert!(page.messages.iter().all(|m| m.id != sent.id), "a moderator's delete removes it");
+
+    // Bob sends a picture mentioning Alice: she's told she's mentioned,
+    // and fetches the picture from the server.
+    let picture: Vec<u8> = (0..1_500_000u32).map(|i| (i % 253) as u8).collect();
+    let file = selfchat_core::OutgoingFile {
+        path: None,
+        data: Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &picture)),
+        name: Some("shelf.png".into()),
+        mime: Some("image/png".into()),
+        width: Some(4),
+        height: Some(3),
+        thumb: None,
+    };
+    let alice_id = alice.state().unwrap().profile.unwrap().identity_id;
+    alice_events.lock().unwrap().clear();
+    let with_file = nb.send_community_message(&made.id, &general, "@Alice look", "n3", None, vec![file], vec![alice_id.clone()]).await.unwrap();
+    assert_eq!((with_file.attachments.len(), with_file.mentions.clone()), (1, vec![alice_id.clone()]));
+    wait_for(&alice_events, "the mention", |e| matches!(e, CoreEvent::CommunityMessage { mentions_me: true, .. })).await;
+    let page = na.community_messages(&made.id, &general, None).await.unwrap();
+    let got = page.messages.iter().find(|m| m.id == with_file.id).unwrap();
+    let a = &got.attachments[0];
+    assert_eq!((a.name.as_str(), a.size, a.width), ("shelf.png", picture.len() as u64, Some(4)));
+    let (_, mime, size, bytes) = na.community_file_range(&a.id, 0, u64::MAX).await.unwrap();
+    assert_eq!((mime.as_str(), size), ("image/png", picture.len() as u64));
+    assert!(bytes == picture, "the picture arrives whole");
+    let (_, _, _, middle) = na.community_file_range(&a.id, 1_048_570, 1_048_580).await.unwrap();
+    assert_eq!(middle, picture[1_048_570..=1_048_580], "a range across two pieces");
+
+    // Alice pins it; Bob sees it pinned but can't pin himself.
+    na.pin_community_message(&made.id, &with_file.id, true).await.unwrap();
+    let pins = nb.community_pins(&made.id, &general).await.unwrap();
+    assert_eq!((pins.len(), pins[0].message.id.as_str(), pins[0].pinned_by.as_str()), (1, with_file.id.as_str(), alice_id.as_str()));
+    assert!(pins[0].message.pinned);
+    assert!(nb.pin_community_message(&made.id, &reply.id, true).await.is_err(), "only owners and moderators pin");
 
     // A new category, and a channel in it, reach Bob as changes to the community.
     bob_events.lock().unwrap().clear();

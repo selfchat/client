@@ -1559,9 +1559,9 @@ pub enum CoreEvent {
     Community { community_id: String, channel: Option<String> },
     /// A new message from someone else in a community's channel (comes with
     /// a `Community` event for the same channel). `author` is their
-    /// identity; `text` is the start of the message.
+    /// identity; `text` is the start of the message (or its file's name).
     #[serde(rename_all = "camelCase")]
-    CommunityMessage { community_id: String, channel: String, message_id: String, author: String, text: String },
+    CommunityMessage { community_id: String, channel: String, message_id: String, author: String, text: String, mentions_me: bool },
     /// Someone is typing in a community's channel. Live only: it stops
     /// showing after a few seconds without another.
     #[serde(rename_all = "camelCase")]

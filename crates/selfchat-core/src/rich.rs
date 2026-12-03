@@ -53,7 +53,7 @@ pub(crate) fn is_invisible(c: char) -> bool {
     )
 }
 
-fn clean_file_name(name: &str) -> String {
+pub(crate) fn clean_file_name(name: &str) -> String {
     let n: String = name
         .chars()
         .filter(|c| !c.is_control() && !is_invisible(*c) && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
@@ -92,7 +92,7 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
 
 /// A MIME type we pass on: plain `type/subtype`, nothing that could be
 /// read as markup by the viewer.
-fn clean_mime(m: &str) -> String {
+pub(crate) fn clean_mime(m: &str) -> String {
     let ok = m.len() <= 100
         && m.split_once('/').is_some_and(|(a, b)| {
             !a.is_empty() && !b.is_empty() && m.bytes().all(|c| c.is_ascii_alphanumeric() || b"/+.-".contains(&c))

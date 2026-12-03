@@ -18,6 +18,7 @@ import type {
   FoundFriend,
   FriendCode,
   PinnedMessage,
+  OutgoingFile,
   MessageInfo,
   MailboxRestore,
   AppState,
@@ -407,8 +408,23 @@ export interface CoreApi {
   leaveCommunity(communityId: string): Promise<void>;
   /** A page of a channel's messages, oldest first, older than `before` (a message id). */
   communityMessages(communityId: string, channelId: string, before: string | null): Promise<CommunityMessagePage>;
-  /** Sends to a channel. `nonce` is your own id for it, so sending again never posts it twice. */
-  sendCommunityMessage(communityId: string, channelId: string, text: string, nonce: string, replyTo: string | null): Promise<Message>;
+  /**
+   * Sends to a channel, uploading its files first. `nonce` is your own id
+   * for it, so sending again never posts it twice; `mentions` are identities.
+   */
+  sendCommunityMessage(
+    communityId: string,
+    channelId: string,
+    text: string,
+    nonce: string,
+    replyTo: string | null,
+    files: OutgoingFile[],
+    mentions: string[],
+  ): Promise<Message>;
+  /** Pins or unpins a message in a channel (owners and moderators). */
+  pinCommunityMessage(communityId: string, messageId: string, on: boolean): Promise<void>;
+  /** A channel's pinned messages, newest pin first. */
+  communityPins(communityId: string, channelId: string): Promise<PinnedMessage[]>;
   editCommunityMessage(communityId: string, messageId: string, text: string): Promise<void>;
   deleteCommunityMessage(communityId: string, messageId: string): Promise<void>;
   reactCommunityMessage(communityId: string, messageId: string, emoji: string, on: boolean): Promise<void>;

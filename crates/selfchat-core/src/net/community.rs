@@ -30,7 +30,7 @@ fn unexpected() -> Error {
 }
 
 /// Reads one length-prefixed frame from a stream that stays open.
-async fn read_one(recv: &mut RecvStream) -> Result<Vec<u8>> {
+pub(super) async fn read_frame(recv: &mut RecvStream) -> Result<Vec<u8>> {
     let mut header = [0u8; 4];
     recv.read_exact(&mut header).await.map_err(net_err)?;
     let len = dm::frame_len(header)?;
@@ -39,7 +39,7 @@ async fn read_one(recv: &mut RecvStream) -> Result<Vec<u8>> {
     Ok(body)
 }
 
-fn decode<T: for<'de> serde::Deserialize<'de>>(body: &[u8]) -> Result<T> {
+pub(super) fn decode<T: for<'de> serde::Deserialize<'de>>(body: &[u8]) -> Result<T> {
     serde_json::from_slice(body).map_err(|_| unexpected())
 }
 
@@ -76,7 +76,7 @@ impl Net {
         let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
         send.write_all(&dm::encode_frame(req)?).await.map_err(net_err)?;
         send.finish().map_err(net_err)?;
-        let body = tokio::time::timeout(REQUEST_TIMEOUT, read_one(&mut recv))
+        let body = tokio::time::timeout(REQUEST_TIMEOUT, read_frame(&mut recv))
             .await
             .map_err(|_| Error::Network("The community server took too long to answer.".into()))??;
         decode(&body)
@@ -102,7 +102,7 @@ impl Net {
     }
 
     /// Forgets a server's connection, so the next request connects again.
-    async fn drop_community_conn(&self, server: &str) {
+    pub(super) async fn drop_community_conn(&self, server: &str) {
         let Ok(id) = endpoint_id(server) else { return };
         let slot = self.community_conns.lock().expect("community conns lock").get(&id).cloned();
         if let Some(slot) = slot {
@@ -281,6 +281,7 @@ impl Net {
             return Err(unexpected());
         };
         messages.reverse();
+        self.remember_community_files(community, &messages);
         let me = self.core.my_identity()?;
         let page = messages.iter().map(|m| communities::message(m.clone(), &me, &messages)).collect();
         Ok(CommunityMessagePage { messages: page, more })
@@ -288,8 +289,10 @@ impl Net {
 
     // Writing ---------------------------------------------------------------
 
-    /// Sends a message to a channel. `nonce` is the app's own id for it, so
-    /// sending again after a lost answer doesn't post it twice.
+    /// Sends a message to a channel, with its files uploaded first.
+    /// `nonce` is the app's own id for it, so sending again after a lost
+    /// answer doesn't post it twice. `mentions` are identities.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_community_message(
         &self,
         community: &str,
@@ -297,17 +300,56 @@ impl Net {
         text: &str,
         nonce: &str,
         reply_to: Option<String>,
+        files: Vec<crate::OutgoingFile>,
+        mentions: Vec<String>,
     ) -> Result<Message> {
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && files.is_empty() {
             return Err(Error::EmptyMessage);
         }
+        if files.len() > proto::limits::FILES {
+            return Err(Error::Protocol("You can send up to 10 files at once.".into()));
+        }
         let c = self.stored(community)?;
-        let req = CommunityRequest::Send { channel: channel.into(), text: text.into(), nonce: nonce.into(), reply_to };
+        let mut uploaded = Vec::with_capacity(files.len());
+        for f in &files {
+            uploaded.push(self.upload_community_file(&c.server, channel, f).await?);
+        }
+        let req = CommunityRequest::Send {
+            channel: channel.into(),
+            text: text.into(),
+            nonce: nonce.into(),
+            reply_to,
+            files: uploaded,
+            mentions,
+        };
         let CommunityResponse::Message { message } = self.community_call(&c.server, &req).await? else {
             return Err(unexpected());
         };
+        self.remember_community_files(community, std::slice::from_ref(&message));
         Ok(communities::message(message, &self.core.my_identity()?, &[]))
+    }
+
+    /// Pins or unpins a message (owners and moderators).
+    pub async fn pin_community_message(&self, community: &str, message: &str, on: bool) -> Result<()> {
+        self.community_do(community, CommunityRequest::Pin { message: message.into(), on }).await
+    }
+
+    /// A channel's pinned messages, newest pin first.
+    pub async fn community_pins(&self, community: &str, channel: &str) -> Result<Vec<crate::PinnedMessage>> {
+        let c = self.stored(community)?;
+        let CommunityResponse::Messages { messages, .. } = self.community_call(&c.server, &CommunityRequest::Pins { channel: channel.into() }).await? else {
+            return Err(unexpected());
+        };
+        self.remember_community_files(community, &messages);
+        let me = self.core.my_identity()?;
+        Ok(messages
+            .iter()
+            .filter_map(|m| {
+                let pin = m.pinned.clone()?;
+                Some(crate::PinnedMessage { message: communities::message(m.clone(), &me, &messages), pinned_by: pin.by, pinned_at: pin.at })
+            })
+            .collect())
     }
 
     /// Sends a request that's answered with `Ok` or an error.
@@ -438,7 +480,7 @@ impl Net {
             let conn = n.community_conn(server).await?;
             let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
             send.write_all(&dm::encode_frame(&CommunityRequest::Subscribe { after })?).await.map_err(net_err)?;
-            let first = tokio::time::timeout(REQUEST_TIMEOUT, read_one(&mut recv))
+            let first = tokio::time::timeout(REQUEST_TIMEOUT, read_frame(&mut recv))
                 .await
                 .map_err(|_| Error::Network("The community server took too long to answer.".into()))??;
             match decode::<CommunityResponse>(&first)? {
@@ -453,7 +495,7 @@ impl Net {
             (send, recv)
         };
         loop {
-            let body = read_one(&mut recv).await?;
+            let body = read_frame(&mut recv).await?;
             let Some(n) = net.upgrade() else { return Ok(()) };
             let Ok(event) = decode::<LiveEvent>(&body) else { continue };
             n.live_event(event);
@@ -465,12 +507,17 @@ impl Net {
         match &e.event {
             EventKind::Typing { channel, by } => self.core.community_typing(community, channel, by),
             EventKind::MessageNew { message } => {
+                self.remember_community_files(community, std::slice::from_ref(message));
                 self.core.community_changed(community, Some(&message.channel));
-                if self.core.my_identity().is_ok_and(|me| me != message.author) {
-                    self.core.community_message(community, message);
+                if let Ok(me) = self.core.my_identity() {
+                    if me != message.author {
+                        self.core.community_message(community, message, message.mentions.contains(&me));
+                    }
                 }
             }
-            EventKind::MessageEdited { message } => self.core.community_changed(community, Some(&message.channel)),
+            EventKind::MessageEdited { message } | EventKind::MessagePinned { message } => {
+                self.core.community_changed(community, Some(&message.channel))
+            }
             EventKind::MessageDeleted { channel, .. } | EventKind::Reaction { channel, .. } => {
                 self.core.community_changed(community, Some(channel))
             }

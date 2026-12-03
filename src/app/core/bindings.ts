@@ -2038,9 +2038,31 @@ async communityMessages(communityId: string, channelId: string, before: string |
     else return { status: "error", error: e  as any };
 }
 },
-async sendCommunityMessage(communityId: string, channelId: string, text: string, nonce: string, replyTo: string | null) : Promise<Result<Message, CommandError>> {
+async sendCommunityMessage(communityId: string, channelId: string, text: string, nonce: string, replyTo: string | null, files: OutgoingFile[], mentions: string[]) : Promise<Result<Message, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("send_community_message", { communityId, channelId, text, nonce, replyTo }) };
+    return { status: "ok", data: await TAURI_INVOKE("send_community_message", { communityId, channelId, text, nonce, replyTo, files, mentions }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Pins or unpins a message in a community (owners and moderators).
+ */
+async pinCommunityMessage(communityId: string, messageId: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pin_community_message", { communityId, messageId, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A channel's pinned messages, newest pin first.
+ */
+async communityPins(communityId: string, channelId: string) : Promise<Result<PinnedMessage[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("community_pins", { communityId, channelId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2947,9 +2969,9 @@ export type CoreEvent =
 /**
  * A new message from someone else in a community's channel (comes with
  * a `Community` event for the same channel). `author` is their
- * identity; `text` is the start of the message.
+ * identity; `text` is the start of the message (or its file's name).
  */
-{ kind: "communityMessage"; communityId: string; channel: string; messageId: string; author: string; text: string } | 
+{ kind: "communityMessage"; communityId: string; channel: string; messageId: string; author: string; text: string; mentionsMe: boolean } | 
 /**
  * Someone is typing in a community's channel. Live only: it stops
  * showing after a few seconds without another.

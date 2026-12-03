@@ -17,7 +17,9 @@ selfchat-core = { path = "crates/selfchat-core" }
 # selfchat/server tag built on the same protocol for selfchat-mailbox (see
 # CONTRIBUTING.md). To work on both at once, temporarily use:
 # { path = "../proto/crates/selfchat-proto" }
-selfchat-proto = { git = "https://github.com/selfchat/proto", tag = "v0.30.0" }
+# Until selfchat/proto's community-files-pins-mentions is merged and tagged
+# v0.31.0: switch to the tag before merging.
+selfchat-proto = { git = "https://github.com/selfchat/proto", branch = "community-files-pins-mentions" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
