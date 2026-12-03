@@ -3,6 +3,7 @@ import { openLink } from "./link-check";
 import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "@selfchat/ui/icons";
 import { useResend } from "../core/queries";
 import { communityOfMessage } from "../core/community-queries";
+import { findChannel } from "../core/communities";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, popDown, reactionPop, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
@@ -287,10 +288,12 @@ function ChatMessageRow({
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
   // Your message's ticks, on every one of your messages, always: next to
   // the time on a message that shows it, and right after the text on the
-  // ones under it (or under their files when there's no text).
+  // ones under it (or under their files when there's no text). In a
+  // channel there's no one device to deliver to, so only the clock while
+  // it's on its way to the community server.
   const headed = !continued || !!m.replyTo;
   const ticks =
-    m.mine && m.status !== "failed" && !m.deleted ? (
+    m.mine && m.status !== "failed" && !m.deleted && (!findChannel(m.chatId) || m.status === "waiting") ? (
       <span
         data-tooltip={m.status === "waiting" ? waitingText(people, me) : STATUS_TEXT[m.status]}
         className="inline-flex text-faint"
