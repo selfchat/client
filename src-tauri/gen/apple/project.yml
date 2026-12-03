@@ -56,8 +56,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.15.0
-        CFBundleVersion: "0.15.0"
+        CFBundleShortVersionString: 0.16.0
+        CFBundleVersion: "0.16.0"
         # selfchat: calls use the microphone.
         NSMicrophoneUsageDescription: selfchat uses the microphone for calls with your friends.
         NSCameraUsageDescription: selfchat uses the camera for video calls with your friends.
