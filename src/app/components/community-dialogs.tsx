@@ -77,9 +77,12 @@ function AddressRow({ community }: { community: Community }) {
       <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-surface-2 text-muted">
         <Server className="size-4" />
       </span>
+      {/* The address is often the server's key: long, one word, so it's cut to fit with the whole of it in the tooltip. */}
       <span className="min-w-0 flex-1">
-        <span className="block font-medium">{community.address}</span>
-        <span className="block text-[12.5px] text-faint">The community server where its messages are stored.</span>
+        <span className="block font-medium">Community server</span>
+        <span className="block truncate font-mono text-[12px] text-faint" data-tooltip={community.address}>
+          {community.address}
+        </span>
       </span>
     </div>
   );
