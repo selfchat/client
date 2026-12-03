@@ -1,13 +1,13 @@
 /**
  * The commands Create a community › Your own server shows.
  *
- * Every community server comes from selfchat/community: the Docker image
+ * Every community server comes from selfchat/community-server: the Docker image
  * `ghcr.io/selfchat/community`. Always "latest", never a fixed version, so
  * the commands stay right without a new app.
  * `community-setup-commands.test.ts` checks nothing points anywhere else.
  */
 
-/** The Docker image, built from selfchat/community. */
+/** The Docker image, built from selfchat/community-server. */
 export const COMMUNITY_IMAGE = "ghcr.io/selfchat/community:latest";
 
 /** The container's name in every command, so the owner link command finds it. */

@@ -5,7 +5,7 @@ later): private messages between friends, end-to-end encrypted, with no
 account, no phone number and no server in the middle. The protocol lives in
 [selfchat/proto](https://github.com/selfchat/proto), the mailbox server and
 the push relay in [selfchat/mailbox-server](https://github.com/selfchat/mailbox-server), the
-community server in [selfchat/community](https://github.com/selfchat/community)
+community server in [selfchat/community-server](https://github.com/selfchat/community-server)
 and the GIF relay in [selfchat/gif-relay](https://github.com/selfchat/gif-relay).
 Downloads and automatic updates come from
 [selfchat/client-releases](https://github.com/selfchat/client-releases);
