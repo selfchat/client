@@ -1,13 +1,14 @@
 /**
  * Your communities, as a narrow column of pictures in the order you
  * choose (drag). A dot says something's unread, a number says how many
- * mention you; + joins or creates one; right-click for the community's menu.
+ * mention you, a red cross says its community server isn't answering; + joins
+ * or creates one; right-click for the community's menu.
  * With the layout down the side, it's on every screen with Direct messages
  * at the top (`home`).
  */
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { motion, Reorder } from "motion/react";
-import { Bell, BellOff, CheckCheck, LogIn, LogOut, MessageCircle, Plus, Settings } from "@selfchat/ui/icons";
+import { Bell, BellOff, CheckCheck, LogIn, LogOut, MessageCircle, Plus, Settings, X } from "@selfchat/ui/icons";
 import { useChats } from "../core/queries";
 import { Avatar, Pane, cn, spring } from "@selfchat/ui";
 import { firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
@@ -100,9 +101,12 @@ function RailItem({ community: c, active, onContextMenu }: { community: Communit
   const lastChannel = useCommunities((s) => s.lastChannel[c.id]);
   const unread = hasUnread(c);
   const mentions = mentionCount(c);
+  const offline = !!c.offline;
+  // A community whose server isn't answering still opens: it says so there.
   const go = () => {
-    const channel = lastChannel ?? firstTextChannel(c);
+    const channel = (lastChannel && c.channels[lastChannel] ? lastChannel : null) ?? firstTextChannel(c);
     if (channel) void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: c.id, channelId: channel } });
+    else void navigate({ to: "/communities/$communityId", params: { communityId: c.id } });
   };
   return (
     <Reorder.Item
@@ -120,8 +124,8 @@ function RailItem({ community: c, active, onContextMenu }: { community: Communit
         onClick={go}
         onContextMenu={onContextMenu}
         aria-current={active ? "page" : undefined}
-        aria-label={`${c.name}${unread ? ", unread" : ""}${mentions ? `, ${mentions} mention${mentions === 1 ? "" : "s"}` : ""}`}
-        data-tooltip={c.name}
+        aria-label={`${c.name}${offline ? ", not responding" : ""}${unread ? ", unread" : ""}${mentions ? `, ${mentions} mention${mentions === 1 ? "" : "s"}` : ""}`}
+        data-tooltip={offline ? `${c.name} · Not responding` : c.name}
         data-tooltip-side="right"
         className="group relative flex size-11 items-center justify-center rounded-[14px]"
       >
@@ -131,12 +135,21 @@ function RailItem({ community: c, active, onContextMenu }: { community: Communit
           size="md"
           className={cn(
             "size-11 rounded-[14px] text-sm transition-[filter,opacity]",
-            c.muted && !active && "opacity-55",
+            (c.muted || offline) && !active && "opacity-55",
+            offline && "grayscale",
             !active && "group-hover:brightness-110",
             active && "ring-2 ring-volt ring-offset-2 ring-offset-pane",
           )}
         />
-        {mentions > 0 && (
+        {offline ? (
+          <span
+            role="img"
+            aria-label="Not responding"
+            className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-full bg-danger text-white ring-2 ring-pane"
+          >
+            <X className="size-3" strokeWidth={3} />
+          </span>
+        ) : mentions > 0 && (
           <span className="absolute -right-1 -bottom-1 min-w-[18px] rounded-full bg-volt px-1 text-center text-[11px] leading-[18px] font-semibold text-on-volt ring-2 ring-pane">
             {mentions > 99 ? "99+" : mentions}
           </span>
