@@ -20,8 +20,9 @@ use crate::{Error, Message, Result};
 
 /// How often to look for servers whose subscription isn't running.
 const SYNC_EVERY: Duration = Duration::from_secs(15);
-/// How long the list of your communities waits for one server. A slower
-/// one shows offline, and its subscription reads it again once it answers.
+/// How long reading a community (or the list of them) waits for its server.
+/// A slower one shows offline, and its subscription reads it again once it
+/// answers.
 const LIST_WAIT: Duration = Duration::from_secs(8);
 
 fn unexpected() -> Error {
@@ -223,7 +224,12 @@ impl Net {
     /// One community, read from its server; offline when it can't be reached.
     pub async fn community(&self, community: &str) -> Result<CommunityView> {
         let c = self.stored(community)?;
-        match self.community_call(&c.server, &CommunityRequest::Community { community: c.id.clone() }).await {
+        // Not answering within the list's wait counts as offline, so the app
+        // says so in seconds rather than after every connection attempt.
+        let read = tokio::time::timeout(LIST_WAIT, self.community_call(&c.server, &CommunityRequest::Community { community: c.id.clone() }))
+            .await
+            .unwrap_or_else(|_| Err(Error::Network("The community server took too long to answer.".into())));
+        match read {
             Ok(CommunityResponse::Community { community }) => {
                 if community.summary.name != c.name {
                     let _ = self.core.community_renamed(&c.id, &community.summary.name);
@@ -393,11 +399,21 @@ impl Net {
             self.add_hint(&server, relay.as_deref());
             let weak = self.weak();
             tokio::spawn(async move {
-                if let Err(e) = Self::subscribe(weak.clone(), &server).await {
+                let mut subscribed = false;
+                if let Err(e) = Self::subscribe(weak.clone(), &server, &mut subscribed).await {
                     tracing::debug!(%server, error = %e, "community subscription ended");
                 }
                 if let Some(n) = weak.upgrade() {
                     n.community_subs.lock().expect("community subs lock").remove(&server);
+                    // The server stopped answering: its communities are read
+                    // again, so the app shows them offline until it's back
+                    // (the next sync subscribes again and says so).
+                    if subscribed {
+                        n.drop_community_conn(&server).await;
+                        for c in n.core.known_communities().unwrap_or_default().iter().filter(|c| c.server == server) {
+                            n.core.community_changed(&c.id, None);
+                        }
+                    }
                 }
             });
         }
@@ -405,7 +421,9 @@ impl Net {
 
     /// Catches up on a server's events since the last one seen, then
     /// streams new ones until the connection ends.
-    async fn subscribe(net: Weak<Net>, server: &str) -> Result<()> {
+    /// `subscribed` turns true once the server has answered, so a
+    /// subscription that ends afterwards means the server went away.
+    async fn subscribe(net: Weak<Net>, server: &str, subscribed: &mut bool) -> Result<()> {
         // The send side stays open with it: closing it ends the subscription.
         let (_send, mut recv) = {
             let Some(n) = net.upgrade() else { return Ok(()) };
@@ -424,7 +442,7 @@ impl Net {
                 .await
                 .map_err(|_| Error::Network("The community server took too long to answer.".into()))??;
             match decode::<CommunityResponse>(&first)? {
-                CommunityResponse::Subscribed { .. } => {}
+                CommunityResponse::Subscribed { .. } => *subscribed = true,
                 CommunityResponse::Error { message, .. } => return Err(Error::Protocol(message)),
                 _ => return Err(unexpected()),
             }
@@ -446,9 +464,13 @@ impl Net {
         let community = e.community.as_str();
         match &e.event {
             EventKind::Typing { channel, by } => self.core.community_typing(community, channel, by),
-            EventKind::MessageNew { message } | EventKind::MessageEdited { message } => {
-                self.core.community_changed(community, Some(&message.channel))
+            EventKind::MessageNew { message } => {
+                self.core.community_changed(community, Some(&message.channel));
+                if self.core.my_identity().is_ok_and(|me| me != message.author) {
+                    self.core.community_message(community, message);
+                }
             }
+            EventKind::MessageEdited { message } => self.core.community_changed(community, Some(&message.channel)),
             EventKind::MessageDeleted { channel, .. } | EventKind::Reaction { channel, .. } => {
                 self.core.community_changed(community, Some(channel))
             }

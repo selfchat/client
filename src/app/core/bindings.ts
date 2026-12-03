@@ -2945,6 +2945,12 @@ export type CoreEvent =
  */
 { kind: "community"; communityId: string; channel: string | null } | 
 /**
+ * A new message from someone else in a community's channel (comes with
+ * a `Community` event for the same channel). `author` is their
+ * identity; `text` is the start of the message.
+ */
+{ kind: "communityMessage"; communityId: string; channel: string; messageId: string; author: string; text: string } | 
+/**
  * Someone is typing in a community's channel. Live only: it stops
  * showing after a few seconds without another.
  */

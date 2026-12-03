@@ -258,6 +258,18 @@ impl Core {
         self.emit(crate::CoreEvent::Community { community_id: community_id.into(), channel: channel.map(String::from) });
     }
 
+    /// A new message from someone else in a community's channel, for its
+    /// unread count, sound and notification.
+    pub(crate) fn community_message(&self, community_id: &str, message: &selfchat_proto::community::Message) {
+        self.emit(crate::CoreEvent::CommunityMessage {
+            community_id: community_id.into(),
+            channel: message.channel.clone(),
+            message_id: message.id.clone(),
+            author: message.author.clone(),
+            text: message.text.chars().take(200).collect(),
+        });
+    }
+
     pub(crate) fn community_typing(&self, community_id: &str, channel: &str, identity: &str) {
         self.emit(crate::CoreEvent::CommunityTyping {
             community_id: community_id.into(),
