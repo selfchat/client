@@ -5,12 +5,13 @@
  */
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronRight, Copy, ShieldCheck } from "@selfchat/ui/icons";
+import { Check, ChevronRight, Copy, Server, ShieldCheck } from "@selfchat/ui/icons";
 import { Button, Dialog, Shimmer, cn, collapse, fade } from "@selfchat/ui";
 import type { CallInfo, ConnectionStats, Contact } from "../core/api";
 import { useCallHistory, useLatestCallStats } from "../lib/call-history";
 import { useNavigate } from "@tanstack/react-router";
-import { QUALITY_TEXT, connectionLine, connectionRows, detailGroups, reasonIsYours, relayReasonText, statsText, videoBoxes, videoText } from "../lib/call-details";
+import { QUALITY_TEXT, connectionLine, connectionRows, detailGroups, reasonIsYours, relayReasonText, routeText, statsText, videoBoxes, videoText } from "../lib/call-details";
+import { findChannel } from "../core/communities";
 import { useMyVideo, videoHub } from "../core/video";
 import { statsShown } from "../lib/addresses";
 import { useAppState } from "../core/queries";
@@ -36,7 +37,12 @@ export function CallDetailsDialog({
   const hideIps = useAppState().data?.settings.privacy.hideAddresses ?? true;
   const s = latest && statsShown(latest, hideIps);
   const times = samples.map((x) => x.at);
-  const description = call.group ? `Your call in ${call.friendName}, updated every second.` : `Your call with ${call.friendName}, updated every second.`;
+  // A voice channel: everything goes through its community server.
+  const server = findChannel(call.chatId) != null;
+  const description = server
+    ? `Your voice channel in ${call.friendName}, updated every second.`
+    : call.group
+      ? `Your call in ${call.friendName}, updated every second.` : `Your call with ${call.friendName}, updated every second.`;
   const name = (identity: string) => find(identity)?.name ?? "Someone";
   const others = call.group ? call.people.map((p) => p.identity) : [call.friendId];
   // Video, yours and everyone's; the samples tick every second, so this stays fresh.
@@ -59,13 +65,13 @@ export function CallDetailsDialog({
               </Shimmer>
             </span>
             <span className="text-[13px] text-muted">
-              {s.direct == null ? "Connecting…" : s.direct ? "Direct" : "Through a relay"}
+              {routeText(s.direct, { server })}
               {s.rttMs != null && ` · ${s.rttMs} ms`}
               {` · ${s.bitrateKbps} kbps voice`}
             </span>
             <span className="ml-auto text-[12px] text-faint">The voice's quality follows the connection.</span>
           </div>
-          {s.direct === false && s.relayReason && !call.group && (
+          {s.direct === false && s.relayReason && !call.group && !server && (
             <RelayReasonNote text={relayReasonText(s.relayReason, call.friendName)} yours={reasonIsYours(s.relayReason)} onClose={onClose} />
           )}
           <div className="grid gap-5 sm:grid-cols-2">
@@ -105,7 +111,7 @@ export function CallDetailsDialog({
           )}
           {call.group && s.connections.length > 0 && <ConnectionList rows={s.connections} name={name} />}
           <div className="grid gap-3 sm:grid-cols-3">
-            {detailGroups(s).map((g) => (
+            {detailGroups(s, { server }).map((g) => (
               <section key={g.title} className="rounded-xl border border-line bg-surface px-3.5 py-3">
                 <h4 className="mb-2 text-[12px] font-medium tracking-wide text-muted uppercase">{g.title}</h4>
                 <Numbers rows={g.rows} />
@@ -122,8 +128,8 @@ export function CallDetailsDialog({
               ))}
             </div>
           )}
-          <Encryption others={others} find={find} />
-          <CopyText text={() => [statsText(s, { group: call.group }), ...videoText(video)].join("\n")} />
+          {server ? <ThroughServer /> : <Encryption others={others} find={find} />}
+          <CopyText text={() => [statsText(s, { group: call.group, server }), ...videoText(video)].join("\n")} />
         </div>
       )}
     </Dialog>
@@ -203,6 +209,24 @@ function ConnectionList({ rows, name }: { rows: ConnectionStats[]; name: (identi
           );
         })}
       </ul>
+    </section>
+  );
+}
+
+/**
+ * A voice channel isn't end-to-end encrypted: the community server takes
+ * everyone's voice and passes it on, so say so plainly.
+ */
+function ThroughServer() {
+  return (
+    <section className="rounded-xl border border-line bg-surface px-3.5 py-3">
+      <h4 className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium">
+        <Server aria-hidden className="size-4 text-muted" />
+        Encrypted to the community server
+      </h4>
+      <p className="text-[12.5px] text-muted">
+        Your voice is encrypted on its way to the community server, which passes it on to everyone in the channel. Whoever runs the server could listen.
+      </p>
     </section>
   );
 }

@@ -58,21 +58,33 @@ type Path = Pick<ConnectionStats, "direct" | "relay" | "remote" | "ipVersion" | 
  * The path in rows: which relay, or the address and the network at each end.
  * `address` off leaves the other side's address out.
  */
-export function pathRows(c: Path, { address = true }: { address?: boolean } = {}): [string, string][] {
+export function pathRows(c: Path, { address = true, server = false }: { address?: boolean; server?: boolean } = {}): [string, string][] {
   if (c.direct == null) return [];
   if (!c.direct) {
     const rows: [string, string][] = [["Relay", c.relay ?? c.remote ?? "–"]];
-    return c.relayReason ? [...rows, ["Why", RELAY_REASON_SHORT[c.relayReason]]] : rows;
+    return c.relayReason && !server ? [...rows, ["Why", RELAY_REASON_SHORT[c.relayReason]]] : rows;
   }
   const rows: [string, string][] = [
     ["Your network", c.localNetwork ? NETWORK_TEXT[c.localNetwork] : "–"],
-    ["Their network", c.remoteNetwork ? NETWORK_TEXT[c.remoteNetwork] : "–"],
+    [server ? "Server's network" : "Their network", c.remoteNetwork ? NETWORK_TEXT[c.remoteNetwork] : "–"],
     ["Internet protocol", c.ipVersion ? IP_TEXT[c.ipVersion] : "–"],
   ];
-  return address ? [...rows, ["Address", c.remote ?? "–"]] : rows;
+  // A community server's address is never shown: it's its owner's to share.
+  return address && !server ? [...rows, ["Address", c.remote ?? "–"]] : rows;
 }
 
-const route = (direct: boolean | null) => (direct == null ? "Connecting…" : direct ? "Direct" : "Through a relay");
+/**
+ * How the call travels. In a voice channel everyone's voice goes through
+ * the community server, so "direct" there means straight to the server,
+ * not to the other people.
+ */
+export function routeText(direct: boolean | null, { server = false }: { server?: boolean } = {}): string {
+  if (direct == null) return "Connecting…";
+  if (server) return direct ? "Through the community server" : "Through a relay and the community server";
+  return direct ? "Direct" : "Through a relay";
+}
+
+const route = (direct: boolean | null, server = false) => routeText(direct, { server });
 
 /** Everything about one person's connection in a group call. */
 export function connectionRows(c: ConnectionStats): [string, string][] {
@@ -95,19 +107,19 @@ export function connectionRows(c: ConnectionStats): [string, string][] {
  * Call details as text, to paste into a bug report. People are numbered,
  * and nobody's name or address is in it.
  */
-export function statsText(s: CallStats, { group }: { group: boolean }): string {
+export function statsText(s: CallStats, { group, server = false }: { group: boolean; server?: boolean }): string {
   const lines = (rows: [string, string][], indent = "") => rows.map(([label, value]) => `${indent}${label}: ${value}`);
-  const own = detailRows(s).filter(([label]) => label !== "Connection");
+  const own = detailRows(s, { server }).filter(([label]) => label !== "Connection");
   const out = [
     "selfchat call details",
-    `Call: ${group ? `group call, ${s.connections.length + 1} people` : "direct call"}`,
+    `Call: ${server ? "voice channel" : group ? `group call, ${s.connections.length + 1} people` : "direct call"}`,
     `Quality: ${s.quality ? QUALITY_TEXT[s.quality] : "Checking"}`,
-    `Route: ${route(s.direct)}`,
-    ...(group ? [] : lines(pathRows(s, { address: false }))),
+    `Route: ${route(s.direct, server)}`,
+    ...(group && !server ? [] : lines(pathRows(s, { address: false, server }))),
     ...lines(own),
     `Bitrate: ${s.bitrateKbps} kbps`,
     "Sample rate: 48 kHz",
-    "Encryption: end-to-end",
+    `Encryption: ${server ? "to the community server" : "end-to-end"}`,
   ];
   if (group) {
     s.connections.forEach((c, i) => {
@@ -119,10 +131,10 @@ export function statsText(s: CallStats, { group }: { group: boolean }): string {
 }
 
 /** What Call details shows, as [label, value] pairs. */
-export function detailRows(s: CallStats): [string, string][] {
-  const path = s.direct == null ? "Connecting…" : s.direct ? "Direct" : "Through a relay";
+export function detailRows(s: CallStats, { server = false }: { server?: boolean } = {}): [string, string][] {
+  const path = route(s.direct, server);
   return [
-    ["Connection", s.remote ? `${path} · ${s.remote}` : path],
+    ["Connection", s.remote && !server ? `${path} · ${s.remote}` : path],
     ["Round trip", s.rttMs == null ? "–" : `${s.rttMs} ms`],
     ["Jitter", `${s.jitterMs.toFixed(1)} ms`],
     ["Sending", `${s.sendKbps.toFixed(1)} kbps`],
@@ -143,12 +155,15 @@ export function detailRows(s: CallStats): [string, string][] {
 
 /** One connection of a group call, in two short pieces: how it's routed, and its numbers. */
 export function connectionLine(c: ConnectionStats): { route: string; numbers: string } {
-  const path = c.direct == null ? "Connecting…" : c.direct ? "Direct" : "Through a relay";
+  const path = route(c.direct);
   return {
     route: c.rttMs == null ? path : `${path} · ${c.rttMs} ms`,
     numbers: `${c.sendKbps.toFixed(1)} up · ${c.receiveKbps.toFixed(1)} down kbps · ${c.lossPercent.toFixed(1)}% lost`,
   };
 }
+
+/** A voice channel's route, short enough for the Connection column. */
+const SERVER_ROUTE_SHORT = (direct: boolean | null) => (direct == null ? "Connecting…" : direct ? "Community server" : "Relay, then server");
 
 /** What each quality is called on screen. */
 export const QUALITY_TEXT: Record<CallQuality, string> = {
@@ -159,13 +174,13 @@ export const QUALITY_TEXT: Record<CallQuality, string> = {
 };
 
 /** Call details' numbers, grouped as the window shows them, short enough for its columns. */
-export function detailGroups(s: CallStats): { title: string; rows: [string, string][] }[] {
-  const r = Object.fromEntries(detailRows(s));
+export function detailGroups(s: CallStats, { server = false }: { server?: boolean } = {}): { title: string; rows: [string, string][] }[] {
+  const r = Object.fromEntries(detailRows(s, { server }));
   const pick = (...labels: string[]) => labels.map((l) => [l, r[l] ?? "–"] as [string, string]);
   return [
     {
       title: "Connection",
-      rows: [["Route", route(s.direct)], ...pathRows(s), ...pick("Round trip", "Jitter", "Packet size", "Network loss")],
+      rows: [["Route", server ? SERVER_ROUTE_SHORT(s.direct) : route(s.direct)], ...pathRows(s, { server }), ...pick("Round trip", "Jitter", "Packet size", "Network loss")],
     },
     {
       title: "Voice",

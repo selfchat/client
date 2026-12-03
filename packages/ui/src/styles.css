@@ -20,8 +20,8 @@
   --sc-surface: #171b1a; /* raised: popovers, menus, dialogs */
   --sc-surface-2: #212726; /* selected */
   --sc-field: #080a0a; /* field: sunken inputs */
-  --sc-composer: #121614; /* the message box: a touch of volt in the surface */
-  --sc-composer-edge: #232c25;
+  --sc-composer: #141817; /* the message box: a step up from the canvas, no tint */
+  --sc-composer-edge: #242a29;
   --sc-hover: #181d1c;
   --sc-border: #1e2423; /* line */
   --sc-border-strong: #535d59; /* line-control: outlines of controls */
@@ -69,8 +69,8 @@
   --sc-surface: #ffffff;
   --sc-surface-2: #eef2f0;
   --sc-field: #eef2f0;
-  --sc-composer: #f4f9ea;
-  --sc-composer-edge: #cfdcb4;
+  --sc-composer: #ffffff;
+  --sc-composer-edge: #dce3df;
   --sc-hover: #e9eeeb;
   --sc-border: #dce3df;
   --sc-border-strong: #848f8a;

@@ -426,14 +426,14 @@ export const Composer = forwardRef<
     };
 
     return (
-      <div className="relative px-5 pt-2 pb-5">
+      <div className="relative px-2 pt-1 pb-2">
         <AnimatePresence>
         {matches.length > 0 && (
           <motion.div
             {...popUp}
             role="listbox"
             aria-label="People to mention"
-            className="absolute right-4 bottom-full left-4 z-30 mb-1 rounded-xl border border-line bg-surface p-1 shadow-pane"
+            className="absolute right-2 bottom-full left-2 z-30 mb-1 rounded-xl border border-line bg-surface p-1 shadow-pane"
           >
             <div className="px-2 pt-1 pb-1.5 text-[11.5px] text-faint">Mention</div>
             {matches.map((p, i) => (
@@ -454,18 +454,19 @@ export const Composer = forwardRef<
           </motion.div>
         )}
         </AnimatePresence>
-        {/* Its own surface and a firm edge, so it reads as the place to type,
-            not another message. The edge lights up in your accent once you
-            start typing, not just because the box has focus: it's focused
-            as soon as a chat opens, before you've touched it. */}
+        {/* Its own surface and a thin edge, so it reads as the place to type
+            without standing out from the theme: slim, and close to the
+            pane's edges. The edge lights up in your accent once you start
+            typing, not just because the box has focus: it's focused as soon
+            as a chat opens, before you've touched it. */}
         <div
           className={cn(
-            "rounded-2xl border bg-composer shadow-pane transition-[border-color,box-shadow] duration-150",
-            text ? "border-volt/70 ring-3 ring-volt/15" : "border-composer-edge",
+            "rounded-xl border bg-composer transition-[border-color,box-shadow] duration-150",
+            text ? "border-volt/60 ring-2 ring-volt/10" : "border-composer-edge",
           )}
         >
           {above}
-          <div className="flex items-end gap-2 px-3 py-2.5">
+          <div className="flex items-end gap-1 px-1.5 py-1">
             {leading}
             <textarea
               ref={(el) => {
@@ -493,7 +494,7 @@ export const Composer = forwardRef<
               }}
               placeholder={placeholder}
               disabled={disabled}
-              className="max-h-[240px] min-h-9 flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-normal text-fg outline-none placeholder:text-muted"
+              className="max-h-[240px] min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-normal text-fg outline-none placeholder:text-muted"
             />
             {tools?.(insert)}
             <button
@@ -502,13 +503,13 @@ export const Composer = forwardRef<
               data-tooltip="Send (Enter)"
               onClick={send}
               disabled={(!text.trim() && !canSendEmpty) || disabled}
-              className="flex size-9 items-center justify-center rounded-xl bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
+              className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
             >
               <SendHorizontal className="size-4" />
             </button>
           </div>
         </div>
-        {footer && <div className="mt-1.5 px-1 text-[12px] text-faint">{footer}</div>}
+        {footer && <div className="mt-1 px-1.5 text-[12px] text-faint">{footer}</div>}
       </div>
     );
   },

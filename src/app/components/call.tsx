@@ -1251,6 +1251,8 @@ const CALL_SETTLING_MS = 20_000;
 /** How the call is connected, in a word or two: still settling says it's connecting, not "Through a relay". */
 function callRoute(call: CallInfo, now: number): string | null {
   if (call.direct == null) return null;
+  // A voice channel always goes through its community server.
+  if (findChannel(call.chatId)) return "Through the community server";
   if (call.direct) return "Direct";
   return call.answeredAt != null && now - call.answeredAt < CALL_SETTLING_MS ? "Connecting directly…" : "Through a relay";
 }
@@ -1319,6 +1321,7 @@ function CallLine({ call, callerName }: { call: CallInfo; callerName?: string })
                       : undefined
               }
               data-tooltip-side="bottom"
+              className="min-w-0 truncate"
             >
               {route === "Connecting directly…" ? <Shimmer>{route}</Shimmer> : route}
             </motion.span>

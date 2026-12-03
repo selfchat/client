@@ -555,7 +555,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
         tools={(insert) => (
           <>
             {gifs.shown && !offline && <GifButton onPick={sendGif} ready={gifs.ready} status={gifs.status} />}
-            <EmojiButton onPick={insert} className="size-9" />
+            <EmojiButton onPick={insert} className="size-8" />
           </>
         )}
         leading={offline ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
