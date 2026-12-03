@@ -4,7 +4,7 @@
  * and read again when the core says a channel changed.
  */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { api, errorMessage, type AppState, type Message } from "./api";
+import { api, errorMessage, type AppState, type Message, type OutgoingFile } from "./api";
 import { findChannel } from "./communities";
 import { qk } from "./queries";
 import { playSound } from "./sounds";
@@ -70,13 +70,23 @@ export function forgetCommunityHistory(qc: QueryClient, channelId: string) {
 /** How many messages stay loaded after you leave a channel: a page (the server sends 100). */
 const KEEP = 100;
 
+export interface CommunityOutgoing {
+  text: string;
+  replyTo: string | null;
+  /** Your own id for it, so a retry never posts twice. */
+  nonce: string;
+  files?: OutgoingFile[];
+  /** Identity ids of the people it mentions. */
+  mentions?: string[];
+}
+
 export function useSendCommunityMessage(communityId: string, channelId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ text, replyTo, nonce }: { text: string; replyTo: string | null; nonce: string }) =>
-      api.sendCommunityMessage(communityId, channelId, text, nonce, replyTo),
+    mutationFn: ({ text, replyTo, nonce, files = [], mentions = [] }: CommunityOutgoing) =>
+      api.sendCommunityMessage(communityId, channelId, text, nonce, replyTo, files, mentions),
     // Show it at once, as waiting; the server's copy replaces it.
-    onMutate: ({ text, replyTo, nonce }) => {
+    onMutate: ({ text, replyTo, nonce, files = [], mentions = [] }) => {
       const old = qc.getQueryData<Message[]>(communityMessagesKey(channelId)) ?? [];
       const reply = replyTo ? old.find((m) => m.id === replyTo) : undefined;
       const temp: Message = {
@@ -88,8 +98,20 @@ export function useSendCommunityMessage(communityId: string, channelId: string) 
         sentAt: Date.now(),
         status: "waiting",
         replyTo: reply ? { id: reply.id, authorId: reply.authorId, snippet: reply.body.slice(0, 140) } : null,
-        mentions: [],
-        attachments: [],
+        mentions,
+        // Uploading: shown as on their way until the server's copy comes back.
+        attachments: files.map((f, i) => ({
+          id: `local-${i}`,
+          name: f.name ?? f.path?.split(/[\\/]/).pop() ?? "file",
+          mime: f.mime ?? "application/octet-stream",
+          size: 0,
+          width: f.width,
+          height: f.height,
+          ready: false,
+          fetching: true,
+          progress: 0,
+          thumb: f.thumb ?? null,
+        })),
         embed: null,
         forwarded: false,
         editedAt: null,
@@ -122,4 +144,28 @@ export function useSendCommunityMessage(communityId: string, channelId: string) 
  */
 export function communityOfMessage(m: Pick<Message, "chatId">): string | null {
   return api.kind === "tauri" ? (findChannel(m.chatId)?.community.id ?? null) : null;
+}
+
+export const communityPinsKey = (channelId: string) => ["community-pins", channelId] as const;
+
+/** A channel's pinned messages, newest pin first. */
+export function useCommunityPins(communityId: string, channelId: string, enabled = true) {
+  return useQuery({
+    queryKey: communityPinsKey(channelId),
+    queryFn: () => api.communityPins(communityId, channelId),
+    enabled: enabled && api.kind === "tauri",
+  });
+}
+
+/** Pins or unpins a channel message (owners and moderators), and reads the channel again. */
+export function usePinCommunityMessage(communityId: string, channelId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => api.pinCommunityMessage(communityId, id, on),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: communityPinsKey(channelId) });
+      void qc.invalidateQueries({ queryKey: communityMessagesKey(channelId) });
+    },
+    onError: (e) => alert(`Couldn't change the pin. ${errorMessage(e)}`),
+  });
 }

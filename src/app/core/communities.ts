@@ -417,9 +417,10 @@ export function findChannel(channelId: string): { community: Community; channel:
 }
 
 /**
- * Whether a channel message @-mentions you. Community messages carry no
- * list of mentions, so this looks for your name, or the start of your key
- * that people who aren't your friends see you by (see `fromView`).
+ * Whether a channel message's text @-mentions you: for messages from apps
+ * that don't send a list of who they mention (the core checks the list).
+ * Looks for your name, or the start of your key that people who aren't
+ * your friends see you by (see `fromView`).
  */
 export function mentionsYou(text: string, community: Community, myIdentity: string | undefined): boolean {
   const me = community.members.find((m) => m.id === community.me);

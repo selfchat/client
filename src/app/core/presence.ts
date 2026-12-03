@@ -180,7 +180,7 @@ export function useMessageNotifications(currentChatId: string | null) {
     if (!found || found.community.id !== e.communityId) return;
     const { community, channel } = found;
     const me = qc.getQueryData<AppState>(qk.state)?.profile?.identityId;
-    const mention = mentionsYou(e.text, community, me);
+    const mention = e.mentionsMe || mentionsYou(e.text, community, me);
     useCommunities.getState().received(community.id, channel.id, mention);
     const muted = community.muted || channel.muted;
     const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === channel.id;
