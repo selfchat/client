@@ -28,7 +28,7 @@ tauri-build = { version = "2", features = [] }
 selfchat-core = { workspace = true, features = ["specta"] }
 selfchat-proto.workspace = true
 # The built-in mailbox: the same node as selfchat-server, in-process.
-selfchat-mailbox = { git = "https://github.com/selfchat/server", tag = "v0.29.0", default-features = false, features = ["iroh", "gifs"] }
+selfchat-mailbox = { git = "https://github.com/selfchat/mailbox-server", tag = "v0.29.0", default-features = false, features = ["iroh", "gifs"] }
 # GIF search from selfchat/gif-relay, for searching directly.
 selfchat-gifs = { git = "https://github.com/selfchat/gif-relay", tag = "v0.1.0" }
 serde.workspace = true

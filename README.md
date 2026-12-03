@@ -4,13 +4,13 @@ The selfchat desktop app for Windows, macOS and Linux (iOS and Android come
 later): private messages between friends, end-to-end encrypted, with no
 account, no phone number and no server in the middle. The protocol lives in
 [selfchat/proto](https://github.com/selfchat/proto), the mailbox server and
-the push relay in [selfchat/server](https://github.com/selfchat/server), the
+the push relay in [selfchat/mailbox-server](https://github.com/selfchat/mailbox-server), the
 community server in [selfchat/community](https://github.com/selfchat/community)
 and the GIF relay in [selfchat/gif-relay](https://github.com/selfchat/gif-relay).
 Downloads and automatic updates come from
 [selfchat/client-releases](https://github.com/selfchat/client-releases);
 selfchat-server and its Docker image from
-[selfchat/server-releases](https://github.com/selfchat/server-releases).
+[selfchat/mailbox-server-releases](https://github.com/selfchat/mailbox-server-releases).
 
 ## Status
 
@@ -53,7 +53,7 @@ web/, site/, e2e/    Web client (phase 5), Next.js site (public release), end-to
 
 Needs Rust (stable), Node 26, pnpm 10, and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). The
-protocol (selfchat/proto) and the mailbox engine (selfchat/server) come
+protocol (selfchat/proto) and the mailbox engine (selfchat/mailbox-server) come
 from private repositories, fetched with your git login.
 
 ```sh

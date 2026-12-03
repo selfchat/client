@@ -14,7 +14,7 @@ selfchat-core = { path = "crates/selfchat-core" }
 
 # The shared protocol, from selfchat/proto and pinned by tag. Protocol
 # changes land there first; bump the tag here in a pull request, with a
-# selfchat/server tag built on the same protocol for selfchat-mailbox (see
+# selfchat/mailbox-server tag built on the same protocol for selfchat-mailbox (see
 # CONTRIBUTING.md). To work on both at once, temporarily use:
 # { path = "../proto/crates/selfchat-proto" }
 selfchat-proto = { git = "https://github.com/selfchat/proto", tag = "v0.31.0" }
