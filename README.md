@@ -34,8 +34,6 @@ Messages show on the other screen in a fraction of a second once two devices
 have talked: connections stay open with QUIC keep-alives, and the UI is
 pushed every change instead of polling.
 
-Not yet: calls (phase 4), communities (phase 5) and phones (phase 6).
-
 ## Layout
 
 ```
@@ -45,8 +43,9 @@ src-tauri/           Tauri 2 shell: typed commands, events to the UI, networking
 crates/selfchat-core App engine: keys, SQLCipher store, MLS (mls.rs), chats (messaging.rs), iroh (net.rs)
 packages/ui/         selfchat design system: tokens, components
 scripts/release.mjs  Ships a version
-plugins/ios|android  Phone add-ons (phase 6)
-web/, site/, e2e/    Web client (phase 5), Next.js site (public release), end-to-end tests
+src-tauri/gen/       The Android and iPhone/iPad projects
+e2e/                 End-to-end tests
+brand/               Logo, app icon and colours
 ```
 
 ## Develop
