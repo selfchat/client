@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectionLine, detailGroups, detailRows, pathRows, reasonIsYours, relayReasonText, statsText, videoBoxes, videoText } from "./call-details.ts";
+import { connectionLine, detailGroups, detailRows, pathRows, reasonIsYours, relayReasonText, routeText, statsText, videoBoxes, videoText } from "./call-details.ts";
 
 const STATS = {
   direct: true,
@@ -112,6 +112,24 @@ test("copied call details have the numbers, and nobody's name or address", () =>
   assert.match(group, /group call, 3 people/);
   assert.match(group, /Person 2: Good\n  Route: Through a relay\n  Relay: relay\.example/);
   for (const text of [one, group]) assert.doesNotMatch(text, /203\.0\.113|id-of-bob/);
+});
+
+test("a voice channel goes through its community server, whose address isn't shown", () => {
+  const stats = { ...STATS, ...PATH, quality: "good", bitrateKbps: 32, connections: [] };
+  assert.equal(routeText(true, { server: true }), "Through the community server");
+  assert.equal(routeText(false, { server: true }), "Through a relay and the community server");
+  assert.deepEqual(pathRows(PATH, { server: true }), [
+    ["Your network", "Local network"],
+    ["Server's network", "Internet"],
+    ["Internet protocol", "IPv4"],
+  ]);
+  const groups = detailGroups(stats as never, { server: true });
+  assert.ok(groups[0]!.rows.some(([label, value]) => label === "Route" && value === "Community server"));
+  assert.ok(!groups.flatMap((g) => g.rows).some(([, value]) => value.includes("203.0.113")));
+  const text = statsText(stats as never, { group: true, server: true });
+  assert.match(text, /Call: voice channel\nQuality: Good\nRoute: Through the community server/);
+  assert.match(text, /Encryption: to the community server/);
+  assert.doesNotMatch(text, /203\.0\.113|192\.168|end-to-end/);
 });
 
 test("a relayed connection says why", () => {
