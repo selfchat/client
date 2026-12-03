@@ -1,4 +1,4 @@
-//! Communities on community servers (selfchat/community), as the app shows
+//! Communities on community servers (selfchat/community-server), as the app shows
 //! them.
 //!
 //! The protocol is `selfchat_proto::community`: the network side is

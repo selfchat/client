@@ -4,7 +4,7 @@
  * - **Owner link** (`selfchat://community-owner/…`): what a new community
  *   server shows. Whoever opens it first creates a community there and
  *   becomes its owner. Base64url JSON: `{ v: 1, server, relay?, token }`,
- *   as `selfchat-community owner-link` makes it (selfchat/community).
+ *   as `selfchat-community owner-link` makes it (selfchat/community-server).
  * - **Invite link** (`selfchat://community/…`): joins a community. Its
  *   contents come with signing in on community servers; for now only its
  *   start is recognised.

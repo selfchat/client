@@ -1,4 +1,4 @@
-//! Two people on a real community server (selfchat/community): Alice creates
+//! Two people on a real community server (selfchat/community-server): Alice creates
 //! a community with its owner link, invites Bob, and they talk in a channel
 //! with live updates. Needs a running server, so it's ignored by default:
 //!
