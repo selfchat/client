@@ -9,8 +9,13 @@
 //! its speaker's number in the channel. Who's in the channel comes from the
 //! server's answer to joining, then from its live events.
 //!
+//! Call details show that one connection (yours to the server) and the
+//! voices heard on it: there's no connection to each person to show.
+//!
 //! This is a child of [`super`] (the call module), so it shares the call's
 //! audio pieces and its slot.
+
+use std::sync::atomic::AtomicU64;
 
 use selfchat_proto::community::{CommunityRequest, CommunityResponse, VoiceAudio, VoiceMember};
 
@@ -29,6 +34,8 @@ pub(crate) struct VoiceRoom {
     /// The voice from each speaker, by their number.
     voices: Mutex<HashMap<u32, Arc<Heard>>>,
     levels: Levels,
+    /// Voice packets sent, for Call details.
+    sent: AtomicU64,
     mic: Arc<AtomicBool>,
     deaf: Arc<AtomicBool>,
     talk: Arc<AtomicBool>,
@@ -184,6 +191,7 @@ impl Net {
             members: Mutex::new(members),
             voices: Mutex::new(HashMap::new()),
             levels: Levels::default(),
+            sent: AtomicU64::new(0),
             mic: slot.mic.clone(),
             deaf: slot.deaf.clone(),
             talk: slot.talk.clone(),
@@ -298,6 +306,7 @@ async fn run_voice(net: Weak<Net>, room: Arc<VoiceRoom>) {
                 _ = hear(&room) => true,
                 _ = speak(&room, device.as_ref(), mic, encoder, aec.clone()) => false,
                 _ = play(&room, device.as_ref(), &speaker, aec) => false,
+                _ = watch(&net, &room, &id, &speaker) => false,
             }
         }
         Err(_) => {
@@ -402,8 +411,67 @@ async fn speak(
             }
             if let Some(opus) = encoder.encode(&frame) {
                 let packet = AudioPacket { seq, opus: &opus }.encode();
-                let _ = room.conn.send_datagram(packet.into());
+                if room.conn.send_datagram(packet.into()).is_ok() {
+                    room.sent.fetch_add(1, Ordering::Relaxed);
+                }
             }
+        }
+    }
+}
+
+/// Once a second, Call details and the signal bars: the connection to the
+/// server, and the voices heard on it, judged as a call's are.
+async fn watch(net: &Weak<Net>, room: &VoiceRoom, id: &str, speaker: &Speaker) {
+    let mut last = (Instant::now(), 0, 0);
+    let mut control = QualityControl::default();
+    let mut window = LinkWindow::default();
+    let mut before = (0u64, 0u64, 0u32, 0u32);
+    loop {
+        tokio::time::sleep(PATH_EVERY).await;
+        let Some(n) = net.upgrade() else { return };
+        let (mut counts, mut depth) = (JitterCounts::default(), 0);
+        for h in lock(&room.voices).values() {
+            let j = lock(&h.jitter);
+            let c = j.counts();
+            counts.received += c.received;
+            counts.late += c.late;
+            counts.lost += c.lost;
+            counts.concealed += c.concealed;
+            depth = depth.max(j.depth());
+        }
+        let mut stats = with_audio(link_stats(&room.conn, &mut last), counts, depth, 0.0);
+        // The last second, both ways, as a call judges it.
+        let missing = stats.audio_lost + stats.audio_late;
+        let expected = missing + stats.audio_received;
+        let totals = room.conn.stats();
+        let (net_lost, net_sent) = (totals.lost_packets, totals.udp_tx.datagrams);
+        window.push(LinkSecond {
+            network_lost: u32::try_from(net_lost.saturating_sub(before.0)).unwrap_or(u32::MAX),
+            network_sent: u32::try_from(net_sent.saturating_sub(before.1)).unwrap_or(u32::MAX),
+            voice_missing: missing.saturating_sub(before.2),
+            voice_expected: expected.saturating_sub(before.3),
+        });
+        before = (net_lost, net_sent, missing, expected);
+        let quality = control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, window.loss_percent()));
+        stats.quality = Some(quality);
+        let mut meter = Meter { sent: room.sent.load(Ordering::Relaxed), ..Meter::default() };
+        let mut all = fold_stats(vec![stats], &mut meter, speaker);
+        // One connection, to the server: no list of people's connections.
+        all.connections.clear();
+        all.codec = format!("Opus {} kbps, {} kHz mono, {} ms", VOICE_BITRATE / 1000, call::SAMPLE_RATE / 1000, call::FRAME_MS);
+        all.quality = Some(quality);
+        n.update_path(id, all.direct, all.rtt_ms);
+        let changed = n.slot(|s| match s.as_mut().filter(|s| s.info.id == id) {
+            Some(s) => {
+                let changed = s.info.quality != Some(quality);
+                s.info.quality = Some(quality);
+                s.stats = Some(all);
+                changed
+            }
+            None => false,
+        });
+        if changed {
+            n.call_changed();
         }
     }
 }

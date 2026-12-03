@@ -45,7 +45,7 @@ use tokio::sync::Notify;
 
 use super::{device_of, endpoint_id, is_tailscale, net_err, read_frame, Net, CONNECT_TIMEOUT};
 use crate::audio::{
-    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, JitterBuffer, JitterMeter, LinkSecond, LinkWindow, MicTest, Next, NullAudio, QualityControl,
+    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, JitterBuffer, JitterCounts, JitterMeter, LinkSecond, LinkWindow, MicTest, Next, NullAudio, QualityControl,
     Speaker, Tuning, VoiceDecoder, VoiceEncoder, VoiceGate, VoiceProcessor, FRAME_10MS, VOICE_BITRATE,
 };
 use crate::calls::CallTarget;
@@ -2452,15 +2452,34 @@ fn relay_cap(quality: CallQuality, relayed: bool) -> CallQuality {
 
 /// Works out Call details for one connection.
 fn connection_stats(p: &Peer, w: &mut PeerWatch) -> ConnectionStats {
-    let now = Instant::now();
-    let totals = p.conn.stats();
-    let (sent_bytes, received_bytes) = (totals.udp_tx.bytes, totals.udp_rx.bytes);
-    let secs = now.duration_since(w.last.0).as_secs_f32().max(0.001);
-    let kbps = |now: u64, then: u64| (now.saturating_sub(then) as f32 * 8.0 / 1000.0 / secs * 10.0).round() / 10.0;
-    let (send_kbps, receive_kbps) = (kbps(sent_bytes, w.last.1), kbps(received_bytes, w.last.2));
-    w.last = (now, sent_bytes, received_bytes);
+    let addrs = p.call_device().addrs;
+    if !addrs.is_empty() {
+        *lock(&p.addrs) = addrs;
+    }
+    let (counts, depth) = {
+        let j = lock(&p.jitter);
+        (j.counts(), j.depth())
+    };
+    let jitter_ms = lock(&p.arrivals).jitter_ms();
+    let mut stats = link_stats(&p.conn, &mut w.last);
+    stats.identity = p.cert.identity.clone();
+    stats.speaker_db = w.speaker.take();
+    with_audio(stats, counts, depth, jitter_ms)
+}
 
-    let paths = p.conn.paths();
+/// A connection's own numbers: its path, round trip, packets and speed
+/// since `last` (when last looked at, and the bytes sent and received then).
+/// The audio's numbers are left at nothing.
+fn link_stats(conn: &Connection, last: &mut (Instant, u64, u64)) -> ConnectionStats {
+    let now = Instant::now();
+    let totals = conn.stats();
+    let (sent_bytes, received_bytes) = (totals.udp_tx.bytes, totals.udp_rx.bytes);
+    let secs = now.duration_since(last.0).as_secs_f32().max(0.001);
+    let kbps = |now: u64, then: u64| (now.saturating_sub(then) as f32 * 8.0 / 1000.0 / secs * 10.0).round() / 10.0;
+    let (send_kbps, receive_kbps) = (kbps(sent_bytes, last.1), kbps(received_bytes, last.2));
+    *last = (now, sent_bytes, received_bytes);
+
+    let paths = conn.paths();
     let path = paths.iter().find(|p| p.is_selected());
     let path_stats = path.as_ref().map(|p| p.stats());
     let remote = path.as_ref().and_then(|p| match p.remote_addr() {
@@ -2481,20 +2500,9 @@ fn connection_stats(p: &Peer, w: &mut PeerWatch) -> ConnectionStats {
         }
     });
     let (relay, ip_version, local_network, remote_network) = route.unwrap_or_default();
-    let addrs = p.call_device().addrs;
-    if !addrs.is_empty() {
-        *lock(&p.addrs) = addrs;
-    }
-
-    let (counts, depth) = {
-        let j = lock(&p.jitter);
-        (j.counts(), j.depth())
-    };
-    let jitter_ms = lock(&p.arrivals).jitter_ms();
-    let expected = counts.received + counts.late + counts.lost;
     let to_u32 = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
     ConnectionStats {
-        identity: p.cert.identity.clone(),
+        identity: String::new(),
         direct: path.as_ref().map(|p| p.is_ip()),
         remote,
         rtt_ms: path.as_ref().and_then(|p| u32::try_from(p.rtt().as_millis()).ok()),
@@ -2503,14 +2511,14 @@ fn connection_stats(p: &Peer, w: &mut PeerWatch) -> ConnectionStats {
         network_lost: to_u32(totals.lost_packets),
         send_kbps,
         receive_kbps,
-        audio_received: to_u32(counts.received),
-        audio_lost: to_u32(counts.lost),
-        audio_late: to_u32(counts.late),
-        loss_percent: if expected == 0 { 0.0 } else { ((counts.lost + counts.late) as f32 * 1000.0 / expected as f32).round() / 10.0 },
-        jitter_ms: (jitter_ms * 10.0).round() / 10.0,
-        buffer_ms: to_u32(depth as u64) * call::FRAME_MS,
-        concealed: to_u32(counts.concealed),
-        speaker_db: w.speaker.take(),
+        audio_received: 0,
+        audio_lost: 0,
+        audio_late: 0,
+        loss_percent: 0.0,
+        jitter_ms: 0.0,
+        buffer_ms: 0,
+        concealed: 0,
+        speaker_db: None,
         quality: None,
         relay,
         ip_version,
@@ -2518,6 +2526,21 @@ fn connection_stats(p: &Peer, w: &mut PeerWatch) -> ConnectionStats {
         remote_network,
         relay_reason: None,
     }
+}
+
+/// A connection's numbers with the audio heard on it: `counts` and `depth`
+/// from the jitter buffer(s), `jitter_ms` how unevenly the audio arrived.
+fn with_audio(mut stats: ConnectionStats, counts: JitterCounts, depth: usize, jitter_ms: f32) -> ConnectionStats {
+    let to_u32 = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+    let expected = counts.received + counts.late + counts.lost;
+    stats.audio_received = to_u32(counts.received);
+    stats.audio_lost = to_u32(counts.lost);
+    stats.audio_late = to_u32(counts.late);
+    stats.loss_percent = if expected == 0 { 0.0 } else { ((counts.lost + counts.late) as f32 * 1000.0 / expected as f32).round() / 10.0 };
+    stats.jitter_ms = (jitter_ms * 10.0).round() / 10.0;
+    stats.buffer_ms = to_u32(depth as u64) * call::FRAME_MS;
+    stats.concealed = to_u32(counts.concealed);
+    stats
 }
 
 /// What this device tells the others in a call about its network.
