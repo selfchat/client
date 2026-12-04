@@ -1,38 +1,53 @@
-# selfchat app
+# selfchat
 
-The selfchat desktop app for Windows, macOS and Linux (iOS and Android come
-later): private messages between friends, end-to-end encrypted, with no
-account, no phone number and no server in the middle. The protocol lives in
-[selfchat/proto](https://github.com/selfchat/proto), the mailbox server and
-the push relay in [selfchat/mailbox-server](https://github.com/selfchat/mailbox-server), the
-community server in [selfchat/community-server](https://github.com/selfchat/community-server)
-and the GIF relay in [selfchat/gif-relay](https://github.com/selfchat/gif-relay).
-Downloads and automatic updates come from
-[selfchat/client-releases](https://github.com/selfchat/client-releases);
-selfchat-server and its Docker image from
-[selfchat/mailbox-server-releases](https://github.com/selfchat/mailbox-server-releases).
+Private chats, calls and communities, with no account, no phone number and
+nobody in the middle. Messages, files and calls are end-to-end encrypted,
+go straight from your device to your friends', and live on your own
+devices, not in someone's cloud.
 
-## Status
+This is the app, for Windows, macOS and Linux, with iPhone and Android on
+the way. It's free and open source: read it, build it, change it, and help
+make it better.
 
-Phases 1 (Encrypted DMs) and 2 (Offline delivery, sync and backup) are built. Next is phase 3, everyday messaging (search, deleting messages, unread and older history, notifications), then phase 4, calls. The foundations:
+**[Download selfchat](https://github.com/selfchat/client-releases/releases/latest)**
+
+## What it does
+
+- **Direct chats and groups:** replies, reactions, pins, edits and search;
+  files up to 100 MB, GIFs and link previews; groups with owners and
+  permissions.
+- **Voice calls:** with a friend, or everyone in a group of up to 5
+  people, straight between your devices.
+- **Communities** (coming soon): channels, voice channels, roles and
+  invites, on a community server anyone can run.
+- **Friend requests you approve:** nobody can write to you out of the blue
+  unless you let them.
+- **All your devices:** add another computer with a short code, and your
+  friends and chats come along.
+- **A mailbox you choose:** a mailbox server holds new messages while
+  you're offline, in sealed envelopes it can't read or trace.
+
+## How it works
 
 | Area | How |
 | --- | --- |
-| Identity from 24 recovery words, a key per device certified by it | `selfchat-proto` from selfchat/proto |
-| Friend links and QR codes, safety codes | signed by the identity key, with a relay hint for a fast first connection |
-| Finding each other | Mainline DHT (relay addresses only, no IPs) and mDNS on the local network; iroh's own lookup servers are off |
-| Connecting | iroh over QUIC: direct first, iroh's public relays when a direct path fails |
-| Encryption | MLS (OpenMLS), one group per chat, every device a member; the MLS signature key is the device key |
-| 1:1 and group chats | create groups, add and remove people, rename; both people adding each other at once converges on one group |
-| Delivery | an outbox per device, sent in order, with backoff; friends' apps are told when you come online, so waiting messages arrive at once |
-| Statuses | Waiting, Delivered and Read |
-| Your identity on the DHT | a signed record listing your devices, so friends find all of them |
-| Storage | SQLCipher, key in the OS key store; MLS state is stored there too |
-| Updates | built in: checks the signed feed in selfchat/client-releases and installs with one click |
+| Your account | a key from 24 recovery words; each device gets its own key, signed by it. No sign-up server exists. |
+| Encryption | MLS (OpenMLS), the IETF standard for encrypted group messaging: one group per chat, every device a member |
+| Finding each other | signed records on the Mainline DHT (relay addresses only, no IP addresses) and mDNS on the local network |
+| Connecting | iroh over QUIC: direct first, through a relay that can't read the packets when a direct path fails |
+| Offline delivery | mailbox servers hold padded, sealed envelopes under anonymous inboxes |
+| Storage | SQLCipher, with its key in the OS key store |
+| Updates | signed; the app checks the signature before installing |
 
-Messages show on the other screen in a fraction of a second once two devices
-have talked: connections stay open with QUIC keep-alives, and the UI is
-pushed every change instead of polling.
+The guides, with more on each of these, are in
+[selfchat/website](https://github.com/selfchat/website).
+
+## Status
+
+selfchat is in early releases. Encrypted chats, offline delivery, sync,
+backups, everyday messaging and voice calls are done. Communities, video
+calls and the phone apps are being built. The plan is the
+[milestones](https://github.com/selfchat/client/milestones).
 
 ## Layout
 
@@ -52,8 +67,8 @@ brand/               Logo, app icon and colours
 
 Needs Rust (stable), Node 26, pnpm 10, and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). The
-protocol (selfchat/proto) and the mailbox engine (selfchat/mailbox-server) come
-from private repositories, fetched with your git login.
+protocol (selfchat/proto) and the mailbox engine (selfchat/mailbox-server)
+are fetched from their repositories by cargo.
 
 ```sh
 pnpm install
@@ -68,8 +83,8 @@ Two copies on one computer, to message yourself:
 
 ```sh
 pnpm tauri build --debug --no-bundle
-SELFCHAT_PROFILE=alice   target/debug/selfchat-app &
-SELFCHAT_PROFILE=bob target/debug/selfchat-app &
+SELFCHAT_PROFILE=alice target/debug/selfchat-app &
+SELFCHAT_PROFILE=bob   target/debug/selfchat-app &
 ```
 
 Over the real internet (Mainline DHT and public relays):
@@ -101,20 +116,38 @@ are hidden. `pnpm dev:browser` links to the website's own dev server at
 
 ## Release
 
-```sh
-pnpm release 0.2.0
-```
-
-Sets the version, tags `v0.2.0`, pushes, and starts the build in
-selfchat/client-releases. That workflow builds Windows, macOS (Apple silicon and
-Intel) and Linux, signs the updates with the updater key, and publishes them
-with `latest.json`. Installed apps offer the update within a few hours, or
-straight away from Settings → About and updates.
+Merging a pull request into `main` releases it: the version goes up, `main`
+is tagged, and the build in
+[selfchat/client-releases](https://github.com/selfchat/client-releases)
+builds Windows, macOS (Apple silicon and Intel) and Linux, signs the
+updates with the updater key, and publishes them with `latest.json`.
+Installed apps offer the update within a few hours, or straight away from
+Settings → About and updates. Labels and release notes are explained in
+[CONTRIBUTING.md](CONTRIBUTING.md#releases).
 
 The updater's private key and password are GitHub secrets in
 selfchat/client-releases. Keep the copy in `~/.tauri/selfchat-updater.key` (and its
 `.password`) somewhere safe: without them no update can be signed, and
 installed apps would never update again.
+
+## Contributing
+
+Issues and pull requests are welcome. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md): how we pick up work, branch, write and
+release. Found a security problem? Please don't open an issue: report it
+privately from the [Security tab](https://github.com/selfchat/client/security).
+
+## selfchat's repositories
+
+| Repository | What's in it |
+| --- | --- |
+| [client](https://github.com/selfchat/client) | The app, for Windows, macOS and Linux (you are here) |
+| [proto](https://github.com/selfchat/proto) | The protocol, shared by the app and every server |
+| [mailbox-server](https://github.com/selfchat/mailbox-server) | The mailbox server, which holds your messages while you're offline, and the push relay |
+| [community-server](https://github.com/selfchat/community-server) | The community server |
+| [gif-relay](https://github.com/selfchat/gif-relay) | The GIF relay |
+| [website](https://github.com/selfchat/website) | The landing page and guides |
+| [client-releases](https://github.com/selfchat/client-releases), [mailbox-server-releases](https://github.com/selfchat/mailbox-server-releases), [community-server-releases](https://github.com/selfchat/community-server-releases) | Downloads, built from the source by GitHub Actions |
 
 ## Licence
 
