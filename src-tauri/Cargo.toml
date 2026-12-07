@@ -32,7 +32,7 @@ selfchat-mailbox = { git = "https://github.com/selfchat/mailbox-server", tag = "
 # GIF search from selfchat/gif-relay, for searching directly.
 selfchat-gifs = { git = "https://github.com/selfchat/gif-relay", tag = "v0.1.0" }
 serde.workspace = true
-base64 = "0.22"
+base64 = "0.23"
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
 specta.workspace = true
@@ -72,7 +72,7 @@ objc2-foundation = { version = "0.3", features = ["std", "NSArray", "NSString"] 
 # Android: the background job that collects mail after a wake-up calls in
 # through JNI (see src/wake.rs).
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 # Asking the web view to keep its memory low while the window is hidden (memory.rs).
@@ -107,7 +107,7 @@ windows = { version = "0.62", features = [
   "Win32_System_WinRT_Graphics_Capture",
   "Win32_UI_WindowsAndMessaging",
 ] }
-windows-future = "0.3"
+windows-future = "0.100"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Touch ID (or the Mac's password) for the app lock.
