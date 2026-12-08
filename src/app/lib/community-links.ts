@@ -70,3 +70,15 @@ export function communityLinkKind(text: string): CommunityLinkKind {
 export function shortServerKey(server: string): string {
   return server.length <= 14 ? server : `${server.slice(0, 6)}…${server.slice(-6)}`;
 }
+
+/** Invite links in some text, such as a message: whole links only, in order, each once. */
+export function inviteLinksIn(text: string): string[] {
+  const found = text.match(/selfchat:\/\/community\/[A-Za-z0-9_-]+/g) ?? [];
+  return [...new Set(found)];
+}
+
+/** Whether some text is nothing but one invite link, so its card can stand in for it. */
+export function inviteOnly(text: string): boolean {
+  const links = inviteLinksIn(text);
+  return links.length === 1 && text.trim() === links[0];
+}

@@ -416,7 +416,7 @@ function LinkSwitch({ text, action, onClick }: { text: string; action: string; o
 }
 
 /** Said wherever you create or join: channels aren't end-to-end encrypted. */
-function PrivacyNote() {
+export function PrivacyNote() {
   return (
     <p className="flex items-start gap-2 text-[12.5px] text-faint">
       <Eye className="mt-0.5 size-3.5 shrink-0" aria-hidden />

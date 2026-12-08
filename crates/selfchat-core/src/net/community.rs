@@ -68,6 +68,10 @@ impl Net {
         }
         self.remember_addr(server, &conn);
         *slot = Some(conn.clone());
+        // A new sign-in: tell it your name again (it may have been
+        // updated meanwhile to know names). The community loop does.
+        self.community_profiles.lock().expect("community profiles lock").remove(server);
+        self.community_wake.notify_one();
         Ok(conn)
     }
 
@@ -135,24 +139,25 @@ impl Net {
 
     // Joining ---------------------------------------------------------------
 
-    /// What an invite link leads to, before joining.
+    /// What an invite link leads to, before joining. Asked without signing
+    /// in, so an invite in a chat can show its card without telling a
+    /// server you've never joined who you are; whether you're in it already
+    /// comes from this device.
     pub async fn preview_community_invite(&self, link: &str) -> Result<CommunityInvitePreview> {
         let invite = InviteLink::decode(link).ok_or_else(|| Error::Protocol("That isn't a community invite link.".into()))?;
         self.add_hint(&invite.server, invite.relay.as_deref());
-        // Signed in, the server can say whether you're in it already.
         let req = CommunityRequest::PreviewInvite { code: invite.code.clone() };
-        let res = match self.community_call(&invite.server, &req).await {
-            Ok(r) => r,
-            Err(Error::Protocol(m)) => return Err(Error::Protocol(m)),
-            Err(_) => self.community_call_anonymous(&invite.server, &req).await?,
+        let CommunityResponse::Invite { preview } = self.community_call_anonymous(&invite.server, &req).await? else {
+            return Err(unexpected());
         };
-        let CommunityResponse::Invite { preview } = res else { return Err(unexpected()) };
+        let joined = preview.joined || self.core.known_communities()?.iter().any(|c| c.id == preview.community.id);
         Ok(CommunityInvitePreview {
+            id: preview.community.id,
             name: preview.community.name,
             description: preview.community.description,
             members: preview.community.members,
             server: invite.server,
-            joined: preview.joined,
+            joined,
         })
     }
 
@@ -197,7 +202,7 @@ impl Net {
         };
         self.core.remember_community(&stored, secret)?;
         self.sync_communities();
-        Ok(communities::view(state, server))
+        Ok(communities::view(state, server, &self.core.my_identity()?))
     }
 
     /// Leaves a community. Owners can't.
@@ -234,7 +239,7 @@ impl Net {
                 if community.summary.name != c.name {
                     let _ = self.core.community_renamed(&c.id, &community.summary.name);
                 }
-                Ok(communities::view(community, &c.server))
+                Ok(communities::view(community, &c.server, &self.core.my_identity()?))
             }
             Ok(_) => Err(unexpected()),
             Err(Error::Network(e)) => {
@@ -392,6 +397,54 @@ impl Net {
         Ok(category.id)
     }
 
+    /// Renames a channel or changes its topic (`""` clears it). Owners and
+    /// moderators.
+    /// `voice_limit`: a voice channel's most people at once, 0 for any number.
+    pub async fn update_community_channel(&self, community: &str, channel: &str, name: Option<String>, topic: Option<String>, voice_limit: Option<u32>) -> Result<()> {
+        let req = CommunityRequest::UpdateChannel {
+            channel: channel.into(),
+            name: name.map(|n| n.trim().to_string()),
+            topic: topic.map(|t| t.trim().to_string()),
+            voice_limit,
+        };
+        self.community_do(community, req).await
+    }
+
+    /// Deletes a channel and its messages. Owners and moderators.
+    pub async fn delete_community_channel(&self, community: &str, channel: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::DeleteChannel { channel: channel.into() }).await
+    }
+
+    pub async fn rename_community_category(&self, community: &str, category: &str, name: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::UpdateCategory { category: category.into(), name: name.trim().into() }).await
+    }
+
+    /// Deletes a category; its channels move above the categories.
+    pub async fn delete_community_category(&self, community: &str, category: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::DeleteCategory { category: category.into() }).await
+    }
+
+    /// Changes the community's name or description. The owner only.
+    pub async fn update_community(&self, community: &str, name: Option<String>, description: Option<String>) -> Result<()> {
+        let req = CommunityRequest::UpdateCommunity {
+            community: community.into(),
+            name: name.map(|n| n.trim().to_string()),
+            description: description.map(|d| d.trim().to_string()),
+        };
+        self.community_do(community, req).await
+    }
+
+    /// Removes someone from a community; with `ban`, they can't join again.
+    pub async fn remove_community_member(&self, community: &str, identity: &str, ban: bool) -> Result<()> {
+        let (community, identity) = (community.to_string(), identity.to_string());
+        let req = if ban {
+            CommunityRequest::Ban { community: community.clone(), identity }
+        } else {
+            CommunityRequest::Remove { community: community.clone(), identity }
+        };
+        self.community_do(&community, req).await
+    }
+
     /// Puts the community's channels and categories in this order.
     pub async fn set_community_layout(&self, community: &str, loose: Vec<String>, categories: Vec<(String, Vec<String>)>) -> Result<()> {
         let layout = proto::Layout {
@@ -411,20 +464,182 @@ impl Net {
         Ok(invite.into())
     }
 
+    /// The community's invites that still work: all of them for owners and
+    /// moderators, your own for everyone else.
+    pub async fn community_invites(&self, community: &str) -> Result<Vec<CommunityInviteView>> {
+        let c = self.stored(community)?;
+        let CommunityResponse::Invites { invites } = self.community_call(&c.server, &CommunityRequest::Invites { community: c.id.clone() }).await? else {
+            return Err(unexpected());
+        };
+        Ok(invites.into_iter().map(Into::into).collect())
+    }
+
+    /// Stops an invite working (its maker, owners and moderators).
+    pub async fn revoke_community_invite(&self, community: &str, code: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::RevokeInvite { community: community.into(), code: code.into() }).await
+    }
+
+    // Roles and permissions -------------------------------------------------
+
+    /// Makes a role just above everyone, returning its id.
+    pub async fn create_community_role(&self, community: &str, name: &str, color: Option<String>, permissions: Vec<proto::Permission>) -> Result<String> {
+        let c = self.stored(community)?;
+        let req = CommunityRequest::CreateRole { community: c.id.clone(), name: name.trim().into(), color, permissions };
+        let CommunityResponse::Role { role } = self.community_call(&c.server, &req).await? else { return Err(unexpected()) };
+        Ok(role.id)
+    }
+
+    /// Changes a role below your own; `None` leaves a field as it is, and
+    /// a colour of `""` takes it away.
+    pub async fn update_community_role(
+        &self,
+        community: &str,
+        role: &str,
+        name: Option<String>,
+        color: Option<String>,
+        listed: Option<bool>,
+        permissions: Option<Vec<proto::Permission>>,
+    ) -> Result<()> {
+        let req = CommunityRequest::UpdateRole {
+            community: community.into(),
+            role: role.into(),
+            name: name.map(|n| n.trim().to_string()),
+            color,
+            listed,
+            permissions,
+        };
+        self.community_do(community, req).await
+    }
+
+    pub async fn delete_community_role(&self, community: &str, role: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::DeleteRole { community: community.into(), role: role.into() }).await
+    }
+
+    /// Puts the roles in this order, highest first, without everyone.
+    pub async fn set_community_role_order(&self, community: &str, roles: Vec<String>) -> Result<()> {
+        self.community_do(community, CommunityRequest::SetRoleOrder { community: community.into(), roles }).await
+    }
+
+    /// Gives someone exactly these roles, besides everyone.
+    pub async fn set_community_member_roles(&self, community: &str, identity: &str, roles: Vec<String>) -> Result<()> {
+        let req = CommunityRequest::SetMemberRoles { community: community.into(), identity: identity.into(), roles };
+        self.community_do(community, req).await
+    }
+
+    /// Sets what a role or member may do differently in a channel or
+    /// category (`place`). Empty `allow` and `deny` remove it.
+    pub async fn set_community_override(
+        &self,
+        community: &str,
+        place: &str,
+        who: proto::OverrideTarget,
+        allow: Vec<proto::Permission>,
+        deny: Vec<proto::Permission>,
+    ) -> Result<()> {
+        self.community_do(community, CommunityRequest::SetOverride { place: place.into(), who, allow, deny }).await
+    }
+
+    /// Makes a channel follow its category's permissions, or keep its own.
+    pub async fn follow_community_category(&self, community: &str, channel: &str, on: bool) -> Result<()> {
+        self.community_do(community, CommunityRequest::FollowCategory { channel: channel.into(), on }).await
+    }
+
+    // Reports ---------------------------------------------------------------
+
+    /// Reports a message or a person to the community's moderators.
+    pub async fn report_community(&self, community: &str, message: Option<String>, identity: Option<String>, reason: &str) -> Result<()> {
+        let req = CommunityRequest::Report { community: community.into(), message, identity, reason: reason.trim().into() };
+        self.community_do(community, req).await
+    }
+
+    /// Open reports, newest first, for people who may manage messages.
+    pub async fn community_reports(&self, community: &str) -> Result<Vec<proto::Report>> {
+        let c = self.stored(community)?;
+        let CommunityResponse::Reports { reports } = self.community_call(&c.server, &CommunityRequest::Reports { community: c.id.clone() }).await? else {
+            return Err(unexpected());
+        };
+        Ok(reports)
+    }
+
+    pub async fn close_community_report(&self, community: &str, report: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::CloseReport { report: report.into() }).await
+    }
+
+    /// Turns someone's microphone off in voice channels, or lets them turn
+    /// it on again. People who may turn off others' microphones.
+    pub async fn mute_in_voice(&self, community: &str, identity: &str, muted: bool) -> Result<()> {
+        let req = CommunityRequest::MuteInVoice { community: community.into(), identity: identity.into(), muted };
+        self.community_do(community, req).await
+    }
+
+    /// Moves someone to another voice channel. People who may move others.
+    pub async fn move_in_voice(&self, community: &str, identity: &str, channel: &str) -> Result<()> {
+        let req = CommunityRequest::MoveInVoice { community: community.into(), identity: identity.into(), channel: channel.into() };
+        self.community_do(community, req).await
+    }
+
+    /// Takes someone out of their voice channel. People who may move others.
+    pub async fn disconnect_from_voice(&self, community: &str, identity: &str) -> Result<()> {
+        let req = CommunityRequest::DisconnectFromVoice { community: community.into(), identity: identity.into() };
+        self.community_do(community, req).await
+    }
+
     // Live updates ----------------------------------------------------------
 
-    /// Starts keeping a live subscription to every community server you're in.
+    /// Starts keeping a live subscription to every community server you're
+    /// in, and each of them up to date with your name.
     pub(crate) fn start_community_sync(&self) {
         let weak = self.weak();
         let task = tokio::spawn(async move {
             loop {
                 let Some(n) = weak.upgrade() else { return };
                 n.sync_communities();
+                n.share_profile();
+                // Woken early when something changes, such as your name.
+                let wake = n.community_wake.clone();
                 drop(n);
-                tokio::time::sleep(SYNC_EVERY).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(SYNC_EVERY) => {}
+                    _ = wake.notified() => {}
+                }
             }
         });
         self.tasks.lock().expect("tasks lock").push(task);
+    }
+
+    /// Tells each community server you're in your name and name colour,
+    /// where it doesn't have them yet.
+    fn share_profile(&self) {
+        let Ok(known) = self.core.known_communities() else { return };
+        let Ok(mine) = self.core.community_profile() else { return };
+        let mut servers: Vec<String> = known.into_iter().map(|c| c.server).collect();
+        servers.sort();
+        servers.dedup();
+        for server in servers {
+            if self.community_profiles.lock().expect("community profiles lock").get(&server) == Some(&mine) {
+                continue;
+            }
+            let weak = self.weak();
+            tokio::spawn(async move {
+                if let Some(n) = weak.upgrade() {
+                    n.share_profile_with(&server).await;
+                }
+            });
+        }
+    }
+
+    /// Sends one community server your name and name colour. An older
+    /// server that doesn't know names says so, and isn't asked again until
+    /// the next sign-in.
+    async fn share_profile_with(&self, server: &str) {
+        let Ok((name, name_color)) = self.core.community_profile() else { return };
+        let req = CommunityRequest::SetProfile { name: name.clone(), name_color: name_color.clone() };
+        match self.community_call(server, &req).await {
+            Ok(_) | Err(Error::Protocol(_)) => {
+                self.community_profiles.lock().expect("community profiles lock").insert(server.into(), (name, name_color));
+            }
+            Err(e) => tracing::debug!(%server, error = %e, "couldn't share your name with a community server"),
+        }
     }
 
     /// Subscribes to each community server you're in that has no
@@ -530,12 +745,12 @@ impl Net {
                 let _ = self.core.community_renamed(community, &summary.name);
                 self.core.community_changed(community, None);
             }
-            EventKind::VoiceJoined { member } | EventKind::VoiceUpdated { member } => {
-                self.voice_changed(community, Some(member), None);
+            EventKind::VoiceJoined { member, by } | EventKind::VoiceUpdated { member, by } => {
+                self.voice_changed(community, Some(member), None, by.as_deref());
                 self.core.community_changed(community, None);
             }
-            EventKind::VoiceLeft { channel, identity } => {
-                self.voice_changed(community, None, Some((channel, identity)));
+            EventKind::VoiceLeft { channel, identity, by } => {
+                self.voice_changed(community, None, Some((channel, identity)), by.as_deref());
                 self.core.community_changed(community, None);
             }
             EventKind::Unknown => {}

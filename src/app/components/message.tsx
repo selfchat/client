@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
-import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "@selfchat/ui/icons";
+import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Flag, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "@selfchat/ui/icons";
 import { useResend } from "../core/queries";
 import { communityOfMessage } from "../core/community-queries";
 import { findChannel } from "../core/communities";
@@ -14,6 +14,8 @@ import { EmojiButton } from "./emoji-button";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
+import { inviteLinksIn, inviteOnly } from "../lib/community-links";
+import { InviteCard } from "./invite-card";
 import { useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import type { Contact } from "../core/api";
 import { MINE_CLASS, isPicked, nameStyle, tintVars } from "../lib/readable-colors";
@@ -127,6 +129,7 @@ export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMes
   a.editing === b.editing &&
   !!a.onPin === !!b.onPin &&
   !!a.onInfo === !!b.onInfo &&
+  !!a.onReport === !!b.onReport &&
   a.fresh === b.fresh &&
   a.moderator === b.moderator &&
   a.quiet === b.quiet &&
@@ -151,6 +154,7 @@ function ChatMessageRow({
   onInfo,
   onJump,
   onPin,
+  onReport,
   fresh,
   moderator,
   quiet,
@@ -170,6 +174,8 @@ function ChatMessageRow({
   onJump: (id: string) => void;
   /** Pins or unpins; missing when you may not pin here. */
   onPin?: (on: boolean) => void;
+  /** Reports the message to a community's moderators; missing where there's no one to report to. */
+  onReport?: () => void;
   /** Arrived while the chat was open: slides in. */
   fresh?: boolean;
   /** You may delete someone else's message for everyone here (a group owner, or someone they allow). */
@@ -245,6 +251,7 @@ function ChatMessageRow({
           : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
       m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
       !inCommunity && { label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true },
+      !m.mine && onReport && { label: "Report message", icon: <Flag />, run: onReport },
       (m.mine || moderator) && { label: "Delete for everyone", icon: <Trash2 />, run: () => remove(true), danger: true },
       !m.mine &&
         (author.ignored
@@ -301,7 +308,10 @@ function ChatMessageRow({
         <StatusIcon status={m.status} />
       </span>
     ) : null;
-  const textShown = !m.deleted && !editing && !!m.body && !(m.embed && !quiet && linkOnly(m.body, m.embed.url));
+  // A community invite shows as a card; a message that's only the invite shows the card alone.
+  const invites = m.deleted || quiet || editing ? [] : inviteLinksIn(m.body).slice(0, 3);
+  const cardOnly = invites.length > 0 && inviteOnly(m.body);
+  const textShown = !m.deleted && !editing && !!m.body && !cardOnly && !(m.embed && !quiet && linkOnly(m.body, m.embed.url));
 
   const tinted = m.mine && isPicked(mineColor);
   // Right-click, or press and hold on a touch screen, opens the menu. Not
@@ -417,6 +427,7 @@ function ChatMessageRow({
         ) : (
           // A message that's only a link shows its preview instead.
           m.body &&
+          !cardOnly &&
           !(m.embed && !quiet && linkOnly(m.body, m.embed.url)) && (
             <p
               data-selectable
@@ -438,6 +449,9 @@ function ChatMessageRow({
         )}
         {m.attachments.length > 0 && (quiet ? <HeldFiles m={m} /> : <Attachments m={m} />)}
         {m.embed && !quiet && <EmbedCard embed={m.embed} />}
+        {invites.map((link) => (
+          <InviteCard key={link} link={link} />
+        ))}
         {!headed && !textShown && ticks && <div className="flex pt-0.5">{ticks}</div>}
         <AnimatePresence initial={false}>
           {m.reactions.length > 0 && (

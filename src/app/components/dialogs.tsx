@@ -38,6 +38,7 @@ import { ClearHistoryDialog, EndGroupDialog, MuteDialog } from "./chat-actions";
 import { snippet, useMessageSearch } from "./search";
 import { DocsLink } from "./docs-link";
 import { CreateCommunityDialog } from "./community-setup";
+import { FindCommunityDialog } from "./community-rail";
 
 export function Dialogs() {
   const dialog = useUi((s) => s.dialog);
@@ -48,8 +49,10 @@ export function Dialogs() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (useUi.getState().dialog === "launcher") close();
-        else open("launcher");
+        // With Shift: find a community; without: Jump to.
+        const which = e.shiftKey ? "findCommunity" : "launcher";
+        if (useUi.getState().dialog === which) close();
+        else open(which);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -63,6 +66,7 @@ export function Dialogs() {
       <AddPeopleDialog open={dialog === "addPeople"} onClose={close} />
       <CreateCommunityDialog open={dialog === "createCommunity" || dialog === "joinCommunity"} start={dialog === "joinCommunity" ? "join" : "create"} onClose={close} />
       <Launcher open={dialog === "launcher"} onClose={close} />
+      <FindCommunityDialog open={dialog === "findCommunity"} onClose={close} />
       <RecoveryDialog open={dialog === "recovery"} onClose={close} />
       <ClearHistoryDialog open={dialog === "clearHistory"} onClose={close} />
       <EndGroupDialog open={dialog === "endGroup"} onClose={close} />

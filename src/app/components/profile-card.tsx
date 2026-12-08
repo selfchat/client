@@ -8,17 +8,18 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserPlus, Users } from "@selfchat/ui/icons";
+import { Ban, Check, Flag, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
 import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
 import { nameStyle } from "../lib/readable-colors";
 import type { Contact, Presence, UserStatus } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
-import { findMember, memberContact, roleOf, useCommunities } from "../core/communities";
+import { canBan, canRemove, findMember, isBelowMe, may, memberContact, roleOf, useCommunities } from "../core/communities";
 import { ROLE_TEXT } from "./community-members";
 import { useUi } from "../core/ui-store";
 import { statusText } from "./custom-status";
 import { bannerStyle } from "../lib/banner";
-import { personItems, usePeopleActions } from "./people";
+import { personItems, usePeopleActions, type MenuItem } from "./people";
+import { useCommunityDialog } from "./community-dialogs";
 import { PRESENCE_TEXT } from "./presence-label";
 import { useMyStatus } from "./status-menu";
 
@@ -134,6 +135,17 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
   const shared = chats.filter((c) => c.kind === "group" && !c.invitedBy && c.members.some((m) => m.identityId === identity));
   const direct = chats.find((c) => c.kind === "direct" && c.members.some((m) => m.identityId === identity));
 
+  // Owners and moderators can remove or ban them from the community you know them from.
+  const showCommunityDialog = useCommunityDialog((s) => s.show);
+  const moderation: MenuItem[] = [];
+  if (fromCommunity) {
+    const { community: c, member } = fromCommunity;
+    if (may(c, "manageRoles") && isBelowMe(c, member)) moderation.push({ label: "Roles", icon: <ShieldCheck />, run: () => showCommunityDialog("memberRoles", c.id, identity) });
+    moderation.push({ label: `Report to ${c.name}`, icon: <Flag />, run: () => showCommunityDialog("report", c.id, `member:${identity}`) });
+    if (canRemove(c, member)) moderation.push({ label: `Remove from ${c.name}`, icon: <UserMinus />, danger: true, run: () => showCommunityDialog("removeMember", c.id, identity) });
+    if (canBan(c, member)) moderation.push({ label: `Ban from ${c.name}`, icon: <Ban />, danger: true, run: () => showCommunityDialog("banMember", c.id, identity) });
+  }
+
   const go = (fn: () => void) => () => {
     onClose();
     fn();
@@ -172,7 +184,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
                 role="menu"
                 className="absolute top-full right-0 z-10 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1 shadow-pane"
               >
-                {personItems(contact!, actions, { chatId: direct?.id }).map((it) => (
+                {[...personItems(contact!, actions, { chatId: direct?.id }), ...moderation].map((it) => (
                   <button
                     key={it.label}
                     type="button"

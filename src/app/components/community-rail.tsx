@@ -1,21 +1,108 @@
 /**
  * Your communities, as a narrow column of pictures in the order you
- * choose (drag). A dot says something's unread, a number says how many
- * mention you, a red cross says its community server isn't answering; + joins
- * or creates one; right-click for the community's menu.
+ * choose (drag), with folders that hold several (right-click a community,
+ * Add to folder). A dot says something's unread, a number says how many
+ * mention you, a red cross says its community server isn't answering; the
+ * magnifier finds one by name; + joins or creates one. The order and the
+ * folders are in your settings, so they follow you to your other devices.
  * With the layout down the side, it's on every screen with Direct messages
  * at the top (`home`).
  */
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
-import { motion, Reorder } from "motion/react";
-import { Bell, BellOff, CheckCheck, LogIn, LogOut, MessageCircle, Plus, Settings, X } from "@selfchat/ui/icons";
-import { useChats } from "../core/queries";
-import { Avatar, Pane, cn, spring } from "@selfchat/ui";
+import { create } from "zustand";
+import { AnimatePresence, motion, Reorder, useDragControls, type DragControls } from "motion/react";
+import {
+  Bell,
+  BellOff,
+  CheckCheck,
+  Folder as FolderIcon,
+  FolderInput,
+  FolderPlus,
+  LogIn,
+  LogOut,
+  MessageCircle,
+  Palette,
+  Pencil,
+  Plus,
+  Search,
+  Settings,
+  X,
+} from "@selfchat/ui/icons";
+import { useAppState, useChats, useUpdateSettings } from "../core/queries";
+import { Avatar, Button, Dialog, Field, Input, Pane, cn, collapse, spring } from "@selfchat/ui";
 import { firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
 import { errorMessage } from "../core/errors";
 import { useUi } from "../core/ui-store";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
+import { ROLE_DOT } from "./community-roles";
+import {
+  FOLDER_COLORS,
+  addToFolder,
+  changeFolder,
+  folderColor,
+  folderOf,
+  keyOf,
+  newFolder,
+  railOf,
+  removeFolder,
+  reorder,
+  reorderFolder,
+  search,
+  takeOut,
+  type Folder,
+  type FolderColor,
+  type RailEntry,
+} from "../lib/rail";
+
+/** A folder's colour behind its pictures. Spelled out so the styles are generated. */
+const FOLDER_BG: Record<FolderColor, string> = {
+  volt: "bg-role-volt/15",
+  aqua: "bg-role-aqua/15",
+  sky: "bg-role-sky/15",
+  lilac: "bg-role-lilac/15",
+  rose: "bg-role-rose/15",
+  amber: "bg-role-amber/15",
+};
+const FOLDER_TEXT: Record<FolderColor, string> = {
+  volt: "text-role-volt",
+  aqua: "text-role-aqua",
+  sky: "text-role-sky",
+  lilac: "text-role-lilac",
+  rose: "text-role-rose",
+  amber: "text-role-amber",
+};
+const COLOR_NAME: Record<FolderColor, string> = { volt: "Volt", aqua: "Aqua", sky: "Sky", lilac: "Lilac", rose: "Rose", amber: "Amber" };
+
+/** The column as saved in your settings, and a way to change it. */
+export function useRail() {
+  const communities = useCommunities((s) => s.communities);
+  const loaded = useCommunities((s) => s.loaded);
+  const settings = useAppState().data?.settings;
+  const save = useUpdateSettings();
+  const ids = communities.map((c) => c.id).join(",");
+  const saved = settings?.communityRail;
+  const rail = useMemo(() => railOf(saved ?? [], ids ? ids.split(",") : []), [saved, ids]);
+  const set = (next: RailEntry[]) => {
+    // Not before the communities are read: one that hasn't arrived yet would drop out.
+    if (!settings || !loaded) return;
+    save.mutate({ ...settings, communityRail: next });
+  };
+  return { rail, set };
+}
+
+/** Opens a community where you left it, or its first channel. */
+export function useGoToCommunity() {
+  const navigate = useNavigate();
+  const lastChannel = useCommunities((s) => s.lastChannel);
+  return (c: Community) => {
+    const last = lastChannel[c.id];
+    const channel = (last && c.channels[last] ? last : null) ?? firstTextChannel(c);
+    if (channel) void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: c.id, channelId: channel } });
+    else void navigate({ to: "/communities/$communityId", params: { communityId: c.id } });
+  };
+}
 
 /** The menu for a community: its right-click menu in the rail. */
 export function useCommunityItems() {
@@ -23,35 +110,94 @@ export function useCommunityItems() {
   const navigate = useNavigate();
   const params = useParams({ strict: false });
   const show = useCommunityDialog((s) => s.show);
-  return (c: Community): MenuItem[] => [
-    { label: "Mark as read", icon: <CheckCheck />, run: () => readCommunity(c.id) },
-    c.muted
-      ? { label: "Unmute community", icon: <Bell />, run: () => setMuted(c.id, false) }
-      : { label: "Mute community", icon: <BellOff />, run: () => setMuted(c.id, true) },
-    { label: "Community settings", icon: <Settings />, run: () => show("settings", c.id) },
-    {
-      label: "Leave community",
-      icon: <LogOut />,
-      danger: true,
-      run: () => {
-        if (!confirm(`Leave ${c.name}? You can join again with a new invite.`)) return;
-        leave(c.id)
-          .then(() => {
-            if (params.communityId === c.id) void navigate({ to: "/communities" });
-          })
-          .catch((e) => alert(errorMessage(e)));
+  const { rail, set } = useRail();
+  const naming = useFolderNaming((s) => s.start);
+  return (c: Community): MenuItem[] => {
+    const folders = rail.filter((e): e is Folder => e.kind === "folder");
+    const inFolder = folderOf(rail, c.id);
+    return [
+      { label: "Mark as read", icon: <CheckCheck />, run: () => readCommunity(c.id) },
+      c.muted
+        ? { label: "Unmute community", icon: <Bell />, run: () => setMuted(c.id, false) }
+        : { label: "Mute community", icon: <BellOff />, run: () => setMuted(c.id, true) },
+      {
+        label: "Add to folder",
+        icon: <FolderInput />,
+        run: () => {},
+        items: [
+          ...folders.map((f) => ({
+            label: f.name,
+            icon: <FolderIcon />,
+            disabled: f.id === inFolder?.id,
+            run: () => set(addToFolder(rail, c.id, f.id)),
+          })),
+          {
+            label: "New folder…",
+            icon: <FolderPlus />,
+            run: () => {
+              const id = `f${Date.now().toString(36)}`;
+              const color = FOLDER_COLORS[folders.length % FOLDER_COLORS.length]!;
+              set(newFolder(rail, c.id, { id, name: "Folder", color }));
+              naming(id);
+            },
+          },
+        ],
       },
-    },
-  ];
+      ...(inFolder ? [{ label: "Take out of folder", icon: <LogOut />, run: () => set(takeOut(rail, c.id)) }] : []),
+      { label: "Community settings", icon: <Settings />, run: () => show("settings", c.id) },
+      {
+        label: "Leave community",
+        icon: <LogOut />,
+        danger: true,
+        run: () => {
+          if (!confirm(`Leave ${c.name}? You can join again with a new invite.`)) return;
+          leave(c.id)
+            .then(() => {
+              if (params.communityId === c.id) void navigate({ to: "/communities" });
+            })
+            .catch((e) => alert(errorMessage(e)));
+        },
+      },
+    ];
+  };
 }
+
+/** Which folder's name and colour are being changed: after New folder, or Rename folder. */
+const useFolderNaming = create<{ folder: string | null; start: (id: string) => void; stop: () => void }>((set) => ({
+  folder: null,
+  start: (folder) => set({ folder }),
+  stop: () => set({ folder: null }),
+}));
+
+/** Folders open right now, on this device. */
+const useOpenFolders = create<{ open: string[]; toggle: (id: string) => void }>((set) => ({
+  open: [],
+  toggle: (id) => set((s) => ({ open: s.open.includes(id) ? s.open.filter((x) => x !== id) : [...s.open, id] })),
+}));
 
 export function CommunityRail({ home = false }: { home?: boolean }) {
   const communities = useCommunities((s) => s.communities);
-  const setOrder = useCommunities((s) => s.setOrder);
   const open = useUi((s) => s.open);
   const menu = useContextMenu();
   const items = useCommunityItems();
   const active = useParams({ strict: false }).communityId;
+  const { rail, set } = useRail();
+  const byId = new Map(communities.map((c) => [c.id, c]));
+
+  // Dragging moves things here; the new order is saved when you let go.
+  const keys = rail.map(keyOf);
+  const [order, setOrder] = useState(keys);
+  const dragging = useRef(false);
+  const joined = keys.join("|");
+  useEffect(() => {
+    if (!dragging.current) setOrder(joined ? joined.split("|") : []);
+  }, [joined]);
+  const dropped = () => {
+    dragging.current = false;
+    if (order.join("|") !== joined) set(reorder(rail, order));
+  };
+
+  const shown = order.map((k) => rail.find((e) => keyOf(e) === k)).filter((e): e is RailEntry => !!e);
 
   return (
     <Pane className={cn("w-[64px] shrink-0 items-center", home && "max-md:hidden")}>
@@ -62,17 +208,47 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
           <div aria-hidden className="h-px w-8 shrink-0 bg-line" />
         </>
       )}
+      {communities.length > 1 && (
+        <button
+          type="button"
+          aria-label="Find a community"
+          data-tooltip="Find a community"
+          data-tooltip-side="right"
+          onClick={() => open("findCommunity")}
+          className="mt-2.5 flex size-9 shrink-0 items-center justify-center rounded-[12px] text-muted transition-colors hover:bg-hover hover:text-fg"
+        >
+          <Search className="size-4" />
+        </button>
+      )}
       <Reorder.Group
         as="ul"
         axis="y"
-        values={communities.map((c) => c.id)}
-        onReorder={setOrder}
+        values={order}
+        onReorder={(next) => {
+          dragging.current = true;
+          setOrder(next);
+        }}
         aria-label="Your communities"
         className="flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-x-hidden overflow-y-auto py-2.5"
       >
-        {communities.map((c) => (
-          <RailItem key={c.id} community={c} active={c.id === active} onContextMenu={(e) => menu.open(e, items(c))} />
-        ))}
+        {shown.map((e) =>
+          e.kind === "community" ? (
+            byId.get(e.id) && (
+              <RailItem key={e.id} community={byId.get(e.id)!} active={e.id === active} onContextMenu={(ev) => menu.open(ev, items(byId.get(e.id)!))} onDropped={dropped} />
+            )
+          ) : (
+            <FolderItem
+              key={keyOf(e)}
+              folder={e}
+              communities={e.communities.map((id) => byId.get(id)).filter((c): c is Community => !!c)}
+              active={active}
+              onMenu={(ev, c) => menu.open(ev, items(c))}
+              onFolderMenu={(ev) => menu.open(ev, folderItems(e))}
+              onDropped={dropped}
+              onReorder={(ids) => set(reorderFolder(rail, e.id, ids))}
+            />
+          ),
+        )}
       </Reorder.Group>
       <div className="flex w-full justify-center border-t border-line py-2.5">
         <button
@@ -92,70 +268,388 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
           <Plus className="size-4" />
         </button>
       </div>
+      <FolderDialog rail={rail} onSave={set} />
     </Pane>
+  );
+
+  function folderItems(f: Folder): MenuItem[] {
+    const inside = f.communities.map((id) => byId.get(id)).filter((c): c is Community => !!c);
+    const { readCommunity, setMuted } = useCommunities.getState();
+    const allMuted = inside.every((c) => c.muted);
+    return [
+      { label: "Rename folder…", icon: <Pencil />, run: () => useFolderNaming.getState().start(f.id) },
+      {
+        label: "Colour",
+        icon: <Palette />,
+        run: () => {},
+        items: FOLDER_COLORS.map((color) => ({
+          label: COLOR_NAME[color],
+          icon: <span aria-hidden className={cn("size-3 rounded-full", ROLE_DOT[color])} />,
+          disabled: folderColor(f) === color,
+          run: () => set(changeFolder(rail, f.id, { color })),
+        })),
+      },
+      { label: "Mark all as read", icon: <CheckCheck />, run: () => inside.forEach((c) => readCommunity(c.id)) },
+      allMuted
+        ? { label: "Unmute all", icon: <Bell />, run: () => inside.forEach((c) => setMuted(c.id, false)) }
+        : { label: "Mute all", icon: <BellOff />, run: () => inside.forEach((c) => setMuted(c.id, true)) },
+      { label: "Take everything out", icon: <LogOut />, run: () => set(removeFolder(rail, f.id)) },
+    ];
+  }
+}
+
+function Badge({ count }: { count: number }) {
+  return (
+    <span className="absolute -right-1 -bottom-1 min-w-[18px] rounded-full bg-volt px-1 text-center text-[11px] leading-[18px] font-semibold text-on-volt ring-2 ring-pane">
+      {count > 99 ? "99+" : count}
+    </span>
   );
 }
 
-function RailItem({ community: c, active, onContextMenu }: { community: Community; active: boolean; onContextMenu: (e: React.MouseEvent) => void }) {
-  const navigate = useNavigate();
-  const lastChannel = useCommunities((s) => s.lastChannel[c.id]);
+function RailItem({
+  community: c,
+  active,
+  onContextMenu,
+  onDropped,
+}: {
+  community: Community;
+  active: boolean;
+  onContextMenu: (e: React.MouseEvent) => void;
+  onDropped: () => void;
+}) {
+  const go = useGoToCommunity();
   const unread = hasUnread(c);
   const mentions = mentionCount(c);
   const offline = !!c.offline;
-  // A community whose server isn't answering still opens: it says so there.
-  const go = () => {
-    const channel = (lastChannel && c.channels[lastChannel] ? lastChannel : null) ?? firstTextChannel(c);
-    if (channel) void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: c.id, channelId: channel } });
-    else void navigate({ to: "/communities/$communityId", params: { communityId: c.id } });
-  };
   return (
     <Reorder.Item
       as="li"
       value={c.id}
       transition={spring.smooth}
       whileDrag={{ scale: 1.08, zIndex: 10 }}
+      onDragEnd={onDropped}
       className="relative flex w-full justify-center"
     >
       {/* The bar on the left edge: tall for where you are, a dot for unread. */}
       {active && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-2 bottom-2 -left-px w-[3px] rounded-r-full bg-volt" />}
       {!active && unread && <span aria-hidden className="absolute top-1/2 -left-px h-2 w-[3px] -translate-y-1/2 rounded-r-full bg-fg" />}
-      <button
-        type="button"
-        onClick={go}
-        onContextMenu={onContextMenu}
-        aria-current={active ? "page" : undefined}
-        aria-label={`${c.name}${offline ? ", not responding" : ""}${unread ? ", unread" : ""}${mentions ? `, ${mentions} mention${mentions === 1 ? "" : "s"}` : ""}`}
-        data-tooltip={offline ? `${c.name} · Not responding` : c.name}
-        data-tooltip-side="right"
-        className="group relative flex size-11 items-center justify-center rounded-[14px]"
-      >
-        <Avatar
-          name={c.name}
-          color={c.color}
-          size="md"
-          className={cn(
-            "size-11 rounded-[14px] text-sm transition-[filter,opacity]",
-            (c.muted || offline) && !active && "opacity-55",
-            offline && "grayscale",
-            !active && "group-hover:brightness-110",
-            active && "ring-2 ring-volt ring-offset-2 ring-offset-pane",
-          )}
-        />
-        {offline ? (
-          <span
-            role="img"
-            aria-label="Not responding"
-            className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-full bg-danger text-white ring-2 ring-pane"
-          >
-            <X className="size-3" strokeWidth={3} />
-          </span>
-        ) : mentions > 0 && (
-          <span className="absolute -right-1 -bottom-1 min-w-[18px] rounded-full bg-volt px-1 text-center text-[11px] leading-[18px] font-semibold text-on-volt ring-2 ring-pane">
-            {mentions > 99 ? "99+" : mentions}
-          </span>
-        )}
-      </button>
+      <CommunityButton community={c} active={active} unread={unread} mentions={mentions} offline={offline} onClick={() => go(c)} onContextMenu={onContextMenu} />
     </Reorder.Item>
+  );
+}
+
+function CommunityButton({
+  community: c,
+  active,
+  unread,
+  mentions,
+  offline,
+  onClick,
+  onContextMenu,
+}: {
+  community: Community;
+  active: boolean;
+  unread: boolean;
+  mentions: number;
+  offline: boolean;
+  onClick: () => void;
+  onContextMenu: (e: React.MouseEvent) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      aria-current={active ? "page" : undefined}
+      aria-label={`${c.name}${offline ? ", not responding" : ""}${unread ? ", unread" : ""}${mentions ? `, ${mentions} mention${mentions === 1 ? "" : "s"}` : ""}`}
+      data-tooltip={offline ? `${c.name} · Not responding` : c.name}
+      data-tooltip-side="right"
+      className="group relative flex size-11 items-center justify-center rounded-[14px]"
+    >
+      <Avatar
+        name={c.name}
+        color={c.color}
+        size="md"
+        className={cn(
+          "size-11 rounded-[14px] text-sm transition-[filter,opacity]",
+          (c.muted || offline) && !active && "opacity-55",
+          offline && "grayscale",
+          !active && "group-hover:brightness-110",
+          active && "ring-2 ring-volt ring-offset-2 ring-offset-pane",
+        )}
+      />
+      {offline ? (
+        <span role="img" aria-label="Not responding" className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-full bg-danger text-white ring-2 ring-pane">
+          <X className="size-3" strokeWidth={3} />
+        </span>
+      ) : (
+        mentions > 0 && <Badge count={mentions} />
+      )}
+    </button>
+  );
+}
+
+/** A folder: its communities' pictures small inside it; click to open it and show them below. */
+function FolderItem({
+  folder,
+  communities,
+  active,
+  onMenu,
+  onFolderMenu,
+  onDropped,
+  onReorder,
+}: {
+  folder: Folder;
+  communities: Community[];
+  active: string | undefined;
+  onMenu: (e: React.MouseEvent, c: Community) => void;
+  onFolderMenu: (e: React.MouseEvent) => void;
+  onDropped: () => void;
+  onReorder: (ids: string[]) => void;
+}) {
+  const controls = useDragControls();
+  const isOpen = useOpenFolders((s) => s.open.includes(folder.id));
+  const toggle = useOpenFolders((s) => s.toggle);
+  const color = folderColor(folder);
+  const unread = communities.some(hasUnread);
+  const mentions = communities.reduce((n, c) => n + mentionCount(c), 0);
+  const holdsActive = communities.some((c) => c.id === active);
+  const [inner, setInner] = useState(communities.map((c) => c.id));
+  const innerKey = communities.map((c) => c.id).join("|");
+  useEffect(() => setInner(innerKey ? innerKey.split("|") : []), [innerKey]);
+  return (
+    <Reorder.Item
+      as="li"
+      value={`folder:${folder.id}`}
+      dragListener={false}
+      dragControls={controls}
+      transition={spring.smooth}
+      whileDrag={{ scale: 1.05, zIndex: 10 }}
+      onDragEnd={onDropped}
+      className="relative flex w-full flex-col items-center"
+    >
+      {!isOpen && holdsActive && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-2 bottom-2 -left-px w-[3px] rounded-r-full bg-volt" />}
+      {!isOpen && !holdsActive && unread && <span aria-hidden className="absolute top-[22px] -left-px h-2 w-[3px] -translate-y-1/2 rounded-r-full bg-fg" />}
+      <div className={cn("flex w-12 flex-col items-center rounded-[16px] transition-colors", isOpen && FOLDER_BG[color])}>
+        <FolderButton
+          folder={folder}
+          communities={communities}
+          open={isOpen}
+          mentions={isOpen ? 0 : mentions}
+          unread={unread}
+          controls={controls}
+          onClick={() => toggle(folder.id)}
+          onContextMenu={onFolderMenu}
+        />
+        <AnimatePresence initial={false}>
+          {isOpen && (
+            <motion.div {...collapse} className="w-full overflow-hidden">
+              <Reorder.Group
+                as="ul"
+                axis="y"
+                values={inner}
+                onReorder={setInner}
+                aria-label={`In ${folder.name}`}
+                className="flex flex-col items-center gap-2 pt-1 pb-2"
+              >
+                {inner.map((id) => {
+                  const c = communities.find((x) => x.id === id);
+                  return c ? (
+                    <RailItem key={id} community={c} active={id === active} onContextMenu={(e) => onMenu(e, c)} onDropped={() => inner.join("|") !== innerKey && onReorder(inner)} />
+                  ) : null;
+                })}
+              </Reorder.Group>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </Reorder.Item>
+  );
+}
+
+function FolderButton({
+  folder,
+  communities,
+  open,
+  mentions,
+  unread,
+  controls,
+  onClick,
+  onContextMenu,
+}: {
+  folder: Folder;
+  communities: Community[];
+  open: boolean;
+  mentions: number;
+  unread: boolean;
+  controls: DragControls;
+  onClick: () => void;
+  onContextMenu: (e: React.MouseEvent) => void;
+}) {
+  const color = folderColor(folder);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      onPointerDown={(e) => controls.start(e)}
+      aria-expanded={open}
+      aria-label={`${folder.name}, folder of ${communities.length}${unread ? ", unread" : ""}${mentions ? `, ${mentions} mention${mentions === 1 ? "" : "s"}` : ""}`}
+      data-tooltip={folder.name}
+      data-tooltip-side="right"
+      className={cn("relative flex size-11 shrink-0 touch-none items-center justify-center rounded-[14px]", !open && FOLDER_BG[color])}
+    >
+      {open ? (
+        <FolderIcon className={cn("size-5", FOLDER_TEXT[color])} />
+      ) : (
+        <span aria-hidden className="grid grid-cols-2 gap-0.5 p-1">
+          {communities.slice(0, 4).map((c) => (
+            <Avatar key={c.id} name={c.name} color={c.color} size="sm" className="size-4 rounded-[5px] text-[7px]" />
+          ))}
+        </span>
+      )}
+      {mentions > 0 && <Badge count={mentions} />}
+    </button>
+  );
+}
+
+/** A folder's name and colour: after New folder, and from Rename folder. */
+function FolderDialog({ rail, onSave }: { rail: RailEntry[]; onSave: (rail: RailEntry[]) => void }) {
+  const { folder: id, stop } = useFolderNaming();
+  const folder = rail.find((e): e is Folder => e.kind === "folder" && e.id === id);
+  const [name, setName] = useState("");
+  const [color, setColor] = useState<FolderColor>("sky");
+  useEffect(() => {
+    if (folder) {
+      setName(folder.name);
+      setColor(folderColor(folder));
+    }
+    // Only when it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  return (
+    <Dialog open={!!id && !!folder} onClose={stop} title="Folder" description="Its name and colour, only for you.">
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!folder || !name.trim()) return;
+          onSave(changeFolder(rail, folder.id, { name, color }));
+          stop();
+        }}
+      >
+        <Field label="Name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} data-autofocus />
+        </Field>
+        <div role="radiogroup" aria-label="Colour" className="flex flex-wrap gap-2">
+          {FOLDER_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="radio"
+              aria-checked={color === c}
+              aria-label={COLOR_NAME[c]}
+              data-tooltip={COLOR_NAME[c]}
+              onClick={() => setColor(c)}
+              className={cn("flex size-8 items-center justify-center rounded-full border", color === c ? "border-volt-text" : "border-transparent hover:border-line-strong")}
+            >
+              <span className={cn("size-5 rounded-full", ROLE_DOT[c])} />
+            </button>
+          ))}
+        </div>
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" disabled={!name.trim()}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Find a community by name, including inside folders: type, arrow keys, Enter. */
+export function FindCommunityDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const communities = useCommunities((s) => s.communities);
+  const { rail } = useRail();
+  const go = useGoToCommunity();
+  const [query, setQuery] = useState("");
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    if (open) {
+      setQuery("");
+      setAt(0);
+    }
+  }, [open]);
+  const found = search(communities, query);
+  const pick = (c: Community | undefined) => {
+    if (!c) return;
+    onClose();
+    go(c);
+  };
+  return (
+    <Dialog open={open} onClose={onClose} title="Find a community" description="Search your communities by name, including those in folders.">
+      <div className="flex flex-col gap-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
+          <Input
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setAt(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setAt((i) => Math.min(found.length - 1, i + 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setAt((i) => Math.max(0, i - 1));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                pick(found[at]);
+              }
+            }}
+            placeholder="Community name"
+            aria-label="Community name"
+            role="combobox"
+            aria-expanded
+            aria-controls="find-community-results"
+            aria-activedescendant={found[at] ? `find-community-${found[at]!.id}` : undefined}
+            className="pl-9"
+            data-autofocus
+          />
+        </div>
+        <ul id="find-community-results" role="listbox" aria-label="Communities" className="max-h-72 overflow-y-auto rounded-2xl border border-line bg-surface px-2 py-1">
+          {found.length === 0 ? (
+            <li className="px-2 py-2.5 text-[13px] text-faint">No community by that name.</li>
+          ) : (
+            found.map((c, i) => {
+              const folder = folderOf(rail, c.id);
+              return (
+                <li
+                  key={c.id}
+                  id={`find-community-${c.id}`}
+                  role="option"
+                  aria-selected={i === at}
+                  onMouseEnter={() => setAt(i)}
+                  onClick={() => pick(c)}
+                  className={cn("flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5", i === at && "bg-hover")}
+                >
+                  <Avatar name={c.name} color={c.color} size="sm" />
+                  <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                  {folder && (
+                    <span className="flex items-center gap-1 text-[12.5px] text-faint">
+                      <FolderIcon className="size-3.5" />
+                      {folder.name}
+                    </span>
+                  )}
+                </li>
+              );
+            })
+          )}
+        </ul>
+      </div>
+    </Dialog>
   );
 }
 
@@ -183,11 +677,7 @@ function HomeItem() {
         )}
       >
         <MessageCircle className="size-5" />
-        {count > 0 && (
-          <span className="absolute -right-1 -bottom-1 min-w-[18px] rounded-full bg-volt px-1 text-center text-[11px] leading-[18px] font-semibold text-on-volt ring-2 ring-pane">
-            {count > 99 ? "99+" : count}
-          </span>
-        )}
+        {count > 0 && <Badge count={count} />}
       </button>
     </div>
   );

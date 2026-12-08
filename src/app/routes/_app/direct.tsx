@@ -132,7 +132,7 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
     <>
     {menu.menu}
     <RoomRow
-      onContextMenu={(e) => menu.open(e, [...chatItems(chat, active), ...(person ? personItems(person, actions) : [])])}
+      onContextMenu={(e) => menu.open(e, [...chatItems(chat, active), ...(person ? personItems(person, actions, { friendOnly: true }) : [])])}
       title={chat.title || "Unknown"}
       leading={<ChatAvatar chat={chat} />}
       subtitle={subtitle}

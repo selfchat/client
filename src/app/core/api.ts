@@ -68,6 +68,9 @@ import type {
   CommunityInvitePreview,
   CommunityInviteView,
   CommunityMessagePage,
+  OverrideTarget,
+  Permission,
+  Report,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -439,6 +442,52 @@ export interface CoreApi {
   /** Puts the channels and categories in this order: every one exactly once. */
   setCommunityLayout(communityId: string, loose: string[], categories: [string, string[]][]): Promise<void>;
   createCommunityInvite(communityId: string, maxUses: number | null, expiresAt: number | null): Promise<CommunityInviteView>;
+  /** Renames a channel, changes its topic ("" clears it) or a voice channel's limit (0 for none); null leaves it as it is. */
+  updateCommunityChannel(communityId: string, channelId: string, name: string | null, topic: string | null, voiceLimit: number | null): Promise<void>;
+  /** Deletes a channel and its messages. */
+  deleteCommunityChannel(communityId: string, channelId: string): Promise<void>;
+  renameCommunityCategory(communityId: string, categoryId: string, name: string): Promise<void>;
+  /** Deletes a category; its channels move above the categories. */
+  deleteCommunityCategory(communityId: string, categoryId: string): Promise<void>;
+  /** Changes the community's name or description (the owner only); null leaves it as it is. */
+  updateCommunity(communityId: string, name: string | null, description: string | null): Promise<void>;
+  /** Removes someone from a community; with `ban`, they can't join again. */
+  removeCommunityMember(communityId: string, identity: string, ban: boolean): Promise<void>;
+  /** The community's invites that still work: all of them for owners and moderators, your own for others. */
+  communityInvites(communityId: string): Promise<CommunityInviteView[]>;
+  /** Turns an invite off: its link stops working at once. */
+  revokeCommunityInvite(communityId: string, code: string): Promise<void>;
+  /** Makes a role just above everyone, returning its id. */
+  createCommunityRole(communityId: string, name: string, color: string | null, permissions: Permission[]): Promise<string>;
+  /** Changes a role below your own; null leaves a field, and a colour of "" takes it away. */
+  updateCommunityRole(
+    communityId: string,
+    role: string,
+    name: string | null,
+    color: string | null,
+    listed: boolean | null,
+    permissions: Permission[] | null,
+  ): Promise<void>;
+  deleteCommunityRole(communityId: string, role: string): Promise<void>;
+  /** Puts the roles in this order, highest first, without everyone. */
+  setCommunityRoleOrder(communityId: string, roles: string[]): Promise<void>;
+  /** Gives someone exactly these roles, besides everyone. */
+  setCommunityMemberRoles(communityId: string, identity: string, roles: string[]): Promise<void>;
+  /** What a role or member may do differently in a channel or category; empty lists remove it. */
+  setCommunityOverride(communityId: string, place: string, who: OverrideTarget, allow: Permission[], deny: Permission[]): Promise<void>;
+  /** Makes a channel follow its category's permissions again, or keep its own. */
+  followCommunityCategory(communityId: string, channel: string, on: boolean): Promise<void>;
+  /** Reports a message or a person to the community's moderators. */
+  reportCommunity(communityId: string, message: string | null, identity: string | null, reason: string): Promise<void>;
+  /** Open reports, newest first, for people who may manage messages. */
+  communityReports(communityId: string): Promise<Report[]>;
+  closeCommunityReport(communityId: string, report: string): Promise<void>;
+  /** Turns someone's microphone off in voice channels, or lets them turn it on again. */
+  muteInVoice(communityId: string, identity: string, muted: boolean): Promise<void>;
+  /** Moves someone to another voice channel. */
+  moveInVoice(communityId: string, identity: string, channelId: string): Promise<void>;
+  /** Takes someone out of their voice channel. */
+  disconnectFromVoice(communityId: string, identity: string): Promise<void>;
   /** Pairs with a node using the link `selfchat-server pair` shows. */
   pairMailboxServer(link: string): Promise<Mailbox[]>;
   removeMailbox(id: string): Promise<Mailbox[]>;

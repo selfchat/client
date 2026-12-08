@@ -1486,6 +1486,12 @@ impl Core {
                 if s.store.insert_incoming(&row)? {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                     events.push(CoreEvent::Chats);
+                    if sender.identity == me {
+                        // Sent from another of your devices: read receipts
+                        // reach this one too, so Message info shows them here.
+                        let others: Vec<String> = s.store.chat_members(chat_id)?.into_iter().filter(|m| *m != me).collect();
+                        s.store.add_receipts(&row.id, chat_id, &others)?;
+                    }
                     // Deleted before it got here: it shows as deleted, quietly.
                     if self.apply_early_delete(s, &row.id)? {
                         return Ok(());

@@ -51,7 +51,8 @@ test("a group of three, with permissions", async ({}, info) => {
   // Only the owner may rename the group, until she lets Bob.
   // The permissions button shows when its row is under the pointer.
   await expect(bob.page.getByRole("button", { name: "Rename group" })).toHaveCount(0);
-  await alice.page.locator("div.group").filter({ hasText: "Bob" }).first().hover();
+  // Bob's row in the member list (messages are rows with his name too).
+  await alice.page.locator("div.group", { has: alice.page.getByRole("button", { name: "What Bob may do" }) }).hover();
   await alice.page.getByRole("button", { name: "What Bob may do" }).click();
   await alice.page.getByRole("switch", { name: "Rename the group and pin messages" }).click();
   await expect(bob.page.getByRole("button", { name: "Rename group" })).toBeVisible();

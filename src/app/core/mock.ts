@@ -303,6 +303,7 @@ const defaultSettings: Settings = {
   myMessagesColor: null,
   backgroundConnection: true,
   pushViaGoogle: false,
+  communityRail: [],
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -1184,7 +1185,7 @@ export const mockApi: CoreApi = {
         readAt: read ? m.sentAt + 60_000 + i * 90_000 : null,
       };
     });
-    return { messageId: m.id, status: m.status, people };
+    return { messageId: m.id, status: m.status, people, sentHere: true };
   },
   linkPreview: async () => null,
   downloadLinkVideo: async () => null,
@@ -1790,8 +1791,9 @@ export const mockApi: CoreApi = {
   async getCommunity() {
     throw new CoreError("Communities need the desktop app.");
   },
-  async previewCommunityInvite() {
-    throw new CoreError("Joining a community needs the desktop app.");
+  async previewCommunityInvite(link) {
+    // A sample, so invite cards and the join dialog can be seen in the preview.
+    return delay({ id: `sample-${link.length}`, name: "Book club", description: "", members: 12, server: "qM3WxI4kVWr_XyKqE5bARdtWBz6HQmtVeZY3RcTO2p0", joined: false });
   },
   async joinCommunity() {
     throw new CoreError("Joining a community needs the desktop app.");
@@ -1828,6 +1830,34 @@ export const mockApi: CoreApi = {
   async createCommunityInvite() {
     throw new CoreError("Communities need the desktop app.");
   },
+  async communityInvites() {
+    return [];
+  },
+  // The preview changes its sample communities itself (core/communities.ts).
+  async updateCommunityChannel() {},
+  async deleteCommunityChannel() {},
+  async renameCommunityCategory() {},
+  async deleteCommunityCategory() {},
+  async updateCommunity() {},
+  async removeCommunityMember() {},
+  async revokeCommunityInvite() {},
+  async createCommunityRole() {
+    return `role-${Date.now().toString(36)}`;
+  },
+  async updateCommunityRole() {},
+  async deleteCommunityRole() {},
+  async setCommunityRoleOrder() {},
+  async setCommunityMemberRoles() {},
+  async setCommunityOverride() {},
+  async followCommunityCategory() {},
+  async reportCommunity() {},
+  async communityReports() {
+    return [];
+  },
+  async closeCommunityReport() {},
+  async muteInVoice() {},
+  async moveInVoice() {},
+  async disconnectFromVoice() {},
   async pairMailboxServer() {
     throw new CoreError("Adding a mailbox needs the desktop app.");
   },

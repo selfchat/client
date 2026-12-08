@@ -8,11 +8,11 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, LogOut, Plus, Settings, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Flag, Folder, FolderInput, FolderPlus, Hash, LogOut, MicOff, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
-import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
+import { canManageChannels, may, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { errorMessage } from "../core/errors";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
@@ -20,7 +20,7 @@ import { CallDock } from "./call";
 import { MeCard } from "./status-menu";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
-import { TalkingAvatar, joinVoiceChannel, useVoiceChannel } from "./community-voice";
+import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, voiceCount } from "./community-voice";
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
 
 /** Where a menu opens: the pointer, or where a finger was held. */
@@ -94,6 +94,9 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
             run: () => moveTo(channelId, { category: t.id, index: listOf(community, t.id)?.length ?? 0 }),
           })),
         },
+        { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channelId) },
+        { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, channelId) },
+        { label: "Delete channel", icon: <Trash2 />, danger: true, run: () => show("deleteChannel", community.id, channelId) },
       );
     }
     menu.open(at, items);
@@ -119,6 +122,9 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
       { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, categoryId) },
       step(-1, "Move up", <ArrowUp />),
       step(1, "Move down", <ArrowDown />),
+      { label: "Rename category", icon: <Pencil />, run: () => show("renameCategory", community.id, categoryId) },
+      { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, categoryId) },
+      { label: "Delete category", icon: <Trash2 />, danger: true, run: () => show("deleteCategory", community.id, categoryId) },
     ]);
   };
 
@@ -146,6 +152,8 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
                   ]
                 : []),
               { label: "Community settings", icon: <Settings />, run: () => show("settings", community.id) },
+              { label: "Roles", icon: <ShieldCheck />, run: () => show("roles", community.id) },
+              ...(may(community, "manageMessages") ? [{ label: "Reports", icon: <Flag />, run: () => show("reports", community.id) }] : []),
               { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
               { label: "Mark all as read", icon: <CheckCheck />, run: () => readCommunity(community.id) },
               {
@@ -346,6 +354,7 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
         bold={unread}
         faint={channel.muted}
         unread={channel.muted ? 0 : channel.mentions}
+        trailing={voice && channel.voiceLimit ? <span className="text-[11.5px] text-faint tabular-nums">{voiceCount(channel, call?.chatId === channel.id)}</span> : undefined}
         onClick={go}
         onContextMenu={onContextMenu}
       />
@@ -357,19 +366,39 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
 /** Under a voice channel: who's in it, with a ring around whoever's talking. */
 function VoiceList({ community, channel }: { community: Community; channel: Channel }) {
   const people = useVoiceChannel(community, channel);
+  const menu = useVoicePersonMenu(community, channel);
   return (
     <ul aria-label={`In ${channel.name}`} className="mt-0.5 mb-1 flex flex-col gap-0.5 pl-7">
       <AnimatePresence initial={false}>
         {people.map((p) => (
-          <motion.li key={p.id} layout="position" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0, transition: spring.smooth }} exit={{ opacity: 0, transition: { duration: 0.1 } }} className="flex items-center gap-2 rounded-lg px-1.5 py-0.5">
+          <motion.li
+            key={p.id}
+            layout="position"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0, transition: spring.smooth }}
+            exit={{ opacity: 0, transition: { duration: 0.1 } }}
+            tabIndex={0}
+            aria-label={p.you ? `${p.name} (you)` : p.name}
+            onContextMenu={(e) => menu.open(e, p)}
+            onKeyDown={(e) => {
+              if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+              const r = e.currentTarget.getBoundingClientRect();
+              menu.open({ clientX: r.left + 24, clientY: r.bottom, preventDefault: () => e.preventDefault() }, p);
+            }}
+            className="flex items-center gap-2 rounded-lg px-1.5 py-0.5 outline-none hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-volt"
+          >
             <TalkingAvatar person={p} size="xs" />
             <span className={cn("min-w-0 flex-1 truncate text-[13px]", p.talking ? "text-fg" : "text-muted")}>
               {p.name}
               {p.you && <span className="text-faint"> (you)</span>}
             </span>
+            {(p.muted || p.silenced) && (
+              <MicOff aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"} className={cn("size-3.5 shrink-0", p.silenced ? "text-danger" : "text-faint")} />
+            )}
           </motion.li>
         ))}
       </AnimatePresence>
+      {menu.element}
     </ul>
   );
 }

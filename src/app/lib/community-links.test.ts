@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { communityLinkKind, parseOwnerLink, shortServerKey, OWNER_LINK_PREFIX } from "./community-links.ts";
+import { communityLinkKind, inviteLinksIn, inviteOnly, parseOwnerLink, shortServerKey, OWNER_LINK_PREFIX } from "./community-links.ts";
 
 const SERVER = "qM3WxI4kVWr_XyKqE5bARdtWBz6HQmtVeZY3RcTO2p0";
 
@@ -52,4 +52,14 @@ test("tells owner links, invites and other text apart", () => {
 test("short server keys keep both ends", () => {
   assert.equal(shortServerKey(SERVER), "qM3WxI…cTO2p0");
   assert.equal(shortServerKey("abc"), "abc");
+});
+
+test("finds invite links in a message", () => {
+  const invite = "selfchat://community/eyJ2IjoxfQ";
+  assert.deepEqual(inviteLinksIn(`Join us: ${invite}. See you there`), [invite]);
+  assert.deepEqual(inviteLinksIn(`${invite} and again ${invite}`), [invite]);
+  assert.deepEqual(inviteLinksIn("selfchat://community-owner/eyJ2IjoxfQ"), [], "an owner link isn't an invite");
+  assert.deepEqual(inviteLinksIn("nothing here"), []);
+  assert.equal(inviteOnly(`  ${invite} `), true);
+  assert.equal(inviteOnly(`Join: ${invite}`), false);
 });

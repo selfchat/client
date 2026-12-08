@@ -1,6 +1,5 @@
 import { Outlet, createFileRoute } from "@tanstack/react-router";
 import { CommunityRail } from "../../components/community-rail";
-import { CommunityDialogs } from "../../components/community-dialogs";
 import { useSideLayout } from "../../components/layout";
 import { useCommunities } from "../../core/communities";
 import { useNarrow } from "../../lib/narrow";
@@ -23,7 +22,6 @@ function CommunitiesLayout() {
     <div className="relative flex min-h-0 min-w-0 flex-1 gap-2">
       {!side && !(narrow && none) && <CommunityRail />}
       <Outlet />
-      <CommunityDialogs />
     </div>
   );
 }

@@ -881,6 +881,16 @@ impl Store {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
+    /// Every favourite GIF that's here whole, for a backup: (GIF, the GIF
+    /// itself, when it was starred).
+    pub fn all_gif_favorites(&self) -> Result<Vec<(crate::GifInfo, Vec<u8>, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT id, title, width, height, data, added_at FROM gif_favorites WHERE length(data) > 0 ORDER BY added_at, rowid")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((crate::GifInfo { id: r.get(0)?, title: r.get(1)?, width: r.get(2)?, height: r.get(3)? }, r.get(4)?, r.get(5)?))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Adds a favourite, or keeps the one already there.
     pub fn add_gif_favorite(&self, gif: &crate::GifInfo, data: &[u8], now: i64) -> Result<()> {
         self.conn.execute(
