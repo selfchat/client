@@ -135,9 +135,11 @@ impl Device {
 }
 
 async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
-    // Up to a minute: a ceiling, not a wait, so fast machines don't notice it,
-    // and the slow CI runner has room.
-    for _ in 0..600 {
+    // Up to a minute, three on CI: a ceiling, not a wait, so fast machines
+    // don't notice it, and the slow CI runner (five devices sending audio on
+    // one small machine) has room.
+    let tries = if std::env::var_os("CI").is_some() { 1800 } else { 600 };
+    for _ in 0..tries {
         if f() {
             return;
         }
@@ -417,10 +419,14 @@ async fn group_call_nobody_answers_and_four_people_talk() {
     alice.net().join_call(&group).await.unwrap();
     eventually("four connected", || devices.iter().all(|d| d.connections() == 3)).await;
     eventually("all hear all", || devices.iter().all(|d| d.audio.loudness(1000) > 0.03)).await;
+    // Call details fill in over a few seconds of audio, slower on a busy machine.
+    eventually("Dave's call details fill in", || {
+        dave.net().call_stats().is_some_and(|s| s.rtt_ms.is_some() && s.send_kbps > 10.0 && s.receive_kbps > 30.0)
+    })
+    .await;
     let stats = dave.net().call_stats().unwrap();
     assert_eq!(stats.connections.len(), 3);
     assert!(stats.connections.iter().all(|c| c.direct == Some(true)), "{stats:?}");
-    assert!(stats.rtt_ms.is_some() && stats.send_kbps > 10.0 && stats.receive_kbps > 30.0, "{stats:?}");
 
     for d in [bob, carol, alice] {
         d.net().hang_up();
