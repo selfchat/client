@@ -84,16 +84,19 @@ export function usePeopleActions() {
   };
 }
 
-/** The menu items for a person. */
+/** The menu items for a person. `friendOnly` leaves out Ignore and Block,
+ * for a menu that already has them (a direct chat's, as "Block Alice"). */
 export function personItems(
   c: Contact,
   actions: ReturnType<typeof usePeopleActions>,
-  { chatId }: { chatId?: string } = {},
+  { chatId, friendOnly = false }: { chatId?: string; friendOnly?: boolean } = {},
 ): MenuItem[] {
   const items: MenuItem[] = [];
   if (chatId && !c.blocked) items.push({ label: "Message", icon: <MessageCircle />, run: () => actions.message(chatId) });
   if (!c.friend && !c.blocked) items.push({ label: "Add friend", icon: <UserPlus />, run: () => void actions.befriend(c) });
   if (c.friend) items.push({ label: "Remove friend", icon: <UserMinus />, run: () => void actions.removeFriend(c), danger: true });
+  // Unblock stays: a blocked person's chat has no Ignore or Block of its own.
+  if (friendOnly && !c.blocked) return items;
   if (!c.blocked)
     items.push(
       c.ignored
