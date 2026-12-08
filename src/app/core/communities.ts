@@ -94,6 +94,10 @@ export interface Channel {
   voice: string[];
   /** Of those, whose microphone is off. */
   voiceMuted?: string[];
+  /** Of those (and you), whose microphone a moderator turned off. */
+  voiceSilenced?: string[];
+  /** A voice channel's most people at once; none for any number. */
+  voiceLimit?: number;
   /** It follows its category's permissions instead of its own. */
   followsCategory: boolean;
   /** Its own permissions per role or member. */
@@ -179,8 +183,8 @@ interface CommunitiesState {
   /** Adds a category after the others; returns its id. */
   addCategory: (communityId: string, name: string) => Promise<string>;
   request: (identity: string) => void;
-  /** Renames a channel or changes its topic; null leaves it. Throws with words to show. */
-  updateChannel: (communityId: string, channelId: string, change: { name?: string; topic?: string }) => Promise<void>;
+  /** Renames a channel, changes its topic or a voice channel's limit (0 for none); left-out fields stay. Throws with words to show. */
+  updateChannel: (communityId: string, channelId: string, change: { name?: string; topic?: string; voiceLimit?: number }) => Promise<void>;
   deleteChannel: (communityId: string, channelId: string) => Promise<void>;
   renameCategory: (communityId: string, categoryId: string, name: string) => Promise<void>;
   /** Deletes a category; its channels move above the categories. */
@@ -202,6 +206,12 @@ interface CommunitiesState {
   setOverride: (communityId: string, placeId: string, who: OverrideTarget, allow: Permission[], deny: Permission[]) => Promise<void>;
   /** A channel follows its category's permissions again, or keeps its own. */
   followCategory: (communityId: string, channelId: string, on: boolean) => Promise<void>;
+  /** A moderator turns someone's microphone off in voice, or lets them turn it on again. */
+  muteInVoice: (communityId: string, memberId: string, muted: boolean) => Promise<void>;
+  /** A moderator moves someone to another voice channel. */
+  moveInVoice: (communityId: string, memberId: string, channelId: string) => Promise<void>;
+  /** A moderator takes someone out of their voice channel. */
+  disconnectFromVoice: (communityId: string, memberId: string) => Promise<void>;
 }
 
 export const useCommunities = create<CommunitiesState>((set, get) => ({
@@ -312,15 +322,16 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     return id;
   },
   request: (identity) => set((s) => ({ requested: [...new Set([...s.requested, identity])] })),
-  updateChannel: async (communityId, channelId, { name, topic }) => {
+  updateChannel: async (communityId, channelId, { name, topic, voiceLimit }) => {
     if (LIVE) {
-      await api.updateCommunityChannel(communityId, channelId, name ?? null, topic ?? null);
+      await api.updateCommunityChannel(communityId, channelId, name ?? null, topic ?? null, voiceLimit ?? null);
       return get().reload(communityId);
     }
     get().update(communityId, (c) => {
       const ch = c.channels[channelId];
       if (!ch) return c;
-      return { ...c, channels: { ...c.channels, [channelId]: { ...ch, name: name ?? ch.name, topic: topic === undefined ? ch.topic : topic || undefined } } };
+      const limit = voiceLimit === undefined ? ch.voiceLimit : voiceLimit || undefined;
+      return { ...c, channels: { ...c.channels, [channelId]: { ...ch, name: name ?? ch.name, topic: topic === undefined ? ch.topic : topic || undefined, voiceLimit: limit } } };
     });
   },
   deleteChannel: async (communityId, channelId) => {
@@ -486,6 +497,38 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
       return recompute({ ...c, channels: { ...c.channels, [channelId]: { ...channel, overrides, followsCategory: on } } });
     });
   },
+  muteInVoice: async (communityId, memberId, muted) => {
+    if (LIVE) return api.muteInVoice(communityId, await identityOf(memberId), muted);
+    get().update(communityId, (c) => ({
+      ...c,
+      channels: Object.fromEntries(
+        Object.entries(c.channels).map(([id, ch]) => {
+          if (!ch.voice.includes(memberId) && memberId !== ME) return [id, ch];
+          const rest = (ch.voiceSilenced ?? []).filter((x) => x !== memberId);
+          return [id, { ...ch, voiceSilenced: muted ? [...rest, memberId] : rest }];
+        }),
+      ),
+    }));
+  },
+  moveInVoice: async (communityId, memberId, channelId) => {
+    if (LIVE) return api.moveInVoice(communityId, await identityOf(memberId), channelId);
+    get().update(communityId, (c) => ({
+      ...c,
+      channels: Object.fromEntries(
+        Object.entries(c.channels).map(([id, ch]) => {
+          const rest = ch.voice.filter((x) => x !== memberId);
+          return [id, { ...ch, voice: id === channelId ? [...rest, memberId] : rest }];
+        }),
+      ),
+    }));
+  },
+  disconnectFromVoice: async (communityId, memberId) => {
+    if (LIVE) return api.disconnectFromVoice(communityId, await identityOf(memberId));
+    get().update(communityId, (c) => ({
+      ...c,
+      channels: Object.fromEntries(Object.entries(c.channels).map(([id, ch]) => [id, { ...ch, voice: ch.voice.filter((x) => x !== memberId) }])),
+    }));
+  },
 }));
 
 /** Highest first; the owner above every role and everyone last. */
@@ -645,6 +688,8 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       muted: was?.muted ?? false,
       voice: v.voice.filter((p) => p.channel === ch.id && p.identity !== who.me).map((p) => p.identity),
       voiceMuted: v.voice.filter((p) => p.channel === ch.id && p.muted).map((p) => p.identity),
+      voiceSilenced: v.voice.filter((p) => p.channel === ch.id && p.mutedByModerator).map((p) => (p.identity === who.me ? ME : p.identity)),
+      voiceLimit: ch.voiceLimit ?? undefined,
       followsCategory: ch.followsCategory,
       overrides: ch.overrides,
       can: ch.can,

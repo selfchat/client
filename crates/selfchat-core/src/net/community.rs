@@ -399,11 +399,13 @@ impl Net {
 
     /// Renames a channel or changes its topic (`""` clears it). Owners and
     /// moderators.
-    pub async fn update_community_channel(&self, community: &str, channel: &str, name: Option<String>, topic: Option<String>) -> Result<()> {
+    /// `voice_limit`: a voice channel's most people at once, 0 for any number.
+    pub async fn update_community_channel(&self, community: &str, channel: &str, name: Option<String>, topic: Option<String>, voice_limit: Option<u32>) -> Result<()> {
         let req = CommunityRequest::UpdateChannel {
             channel: channel.into(),
             name: name.map(|n| n.trim().to_string()),
             topic: topic.map(|t| t.trim().to_string()),
+            voice_limit,
         };
         self.community_do(community, req).await
     }
@@ -561,6 +563,25 @@ impl Net {
 
     pub async fn close_community_report(&self, community: &str, report: &str) -> Result<()> {
         self.community_do(community, CommunityRequest::CloseReport { report: report.into() }).await
+    }
+
+    /// Turns someone's microphone off in voice channels, or lets them turn
+    /// it on again. People who may turn off others' microphones.
+    pub async fn mute_in_voice(&self, community: &str, identity: &str, muted: bool) -> Result<()> {
+        let req = CommunityRequest::MuteInVoice { community: community.into(), identity: identity.into(), muted };
+        self.community_do(community, req).await
+    }
+
+    /// Moves someone to another voice channel. People who may move others.
+    pub async fn move_in_voice(&self, community: &str, identity: &str, channel: &str) -> Result<()> {
+        let req = CommunityRequest::MoveInVoice { community: community.into(), identity: identity.into(), channel: channel.into() };
+        self.community_do(community, req).await
+    }
+
+    /// Takes someone out of their voice channel. People who may move others.
+    pub async fn disconnect_from_voice(&self, community: &str, identity: &str) -> Result<()> {
+        let req = CommunityRequest::DisconnectFromVoice { community: community.into(), identity: identity.into() };
+        self.community_do(community, req).await
     }
 
     // Live updates ----------------------------------------------------------
@@ -724,12 +745,12 @@ impl Net {
                 let _ = self.core.community_renamed(community, &summary.name);
                 self.core.community_changed(community, None);
             }
-            EventKind::VoiceJoined { member } | EventKind::VoiceUpdated { member } => {
-                self.voice_changed(community, Some(member), None);
+            EventKind::VoiceJoined { member, by } | EventKind::VoiceUpdated { member, by } => {
+                self.voice_changed(community, Some(member), None, by.as_deref());
                 self.core.community_changed(community, None);
             }
-            EventKind::VoiceLeft { channel, identity } => {
-                self.voice_changed(community, None, Some((channel, identity)));
+            EventKind::VoiceLeft { channel, identity, by } => {
+                self.voice_changed(community, None, Some((channel, identity)), by.as_deref());
                 self.core.community_changed(community, None);
             }
             EventKind::Unknown => {}

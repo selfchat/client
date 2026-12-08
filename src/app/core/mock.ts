@@ -1855,6 +1855,9 @@ export const mockApi: CoreApi = {
     return [];
   },
   async closeCommunityReport() {},
+  async muteInVoice() {},
+  async moveInVoice() {},
+  async disconnectFromVoice() {},
   async pairMailboxServer() {
     throw new CoreError("Adding a mailbox needs the desktop app.");
   },

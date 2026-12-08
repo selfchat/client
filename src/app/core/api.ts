@@ -442,8 +442,8 @@ export interface CoreApi {
   /** Puts the channels and categories in this order: every one exactly once. */
   setCommunityLayout(communityId: string, loose: string[], categories: [string, string[]][]): Promise<void>;
   createCommunityInvite(communityId: string, maxUses: number | null, expiresAt: number | null): Promise<CommunityInviteView>;
-  /** Renames a channel or changes its topic ("" clears it); null leaves it as it is. */
-  updateCommunityChannel(communityId: string, channelId: string, name: string | null, topic: string | null): Promise<void>;
+  /** Renames a channel, changes its topic ("" clears it) or a voice channel's limit (0 for none); null leaves it as it is. */
+  updateCommunityChannel(communityId: string, channelId: string, name: string | null, topic: string | null, voiceLimit: number | null): Promise<void>;
   /** Deletes a channel and its messages. */
   deleteCommunityChannel(communityId: string, channelId: string): Promise<void>;
   renameCommunityCategory(communityId: string, categoryId: string, name: string): Promise<void>;
@@ -482,6 +482,12 @@ export interface CoreApi {
   /** Open reports, newest first, for people who may manage messages. */
   communityReports(communityId: string): Promise<Report[]>;
   closeCommunityReport(communityId: string, report: string): Promise<void>;
+  /** Turns someone's microphone off in voice channels, or lets them turn it on again. */
+  muteInVoice(communityId: string, identity: string, muted: boolean): Promise<void>;
+  /** Moves someone to another voice channel. */
+  moveInVoice(communityId: string, identity: string, channelId: string): Promise<void>;
+  /** Takes someone out of their voice channel. */
+  disconnectFromVoice(communityId: string, identity: string): Promise<void>;
   /** Pairs with a node using the link `selfchat-server pair` shows. */
   pairMailboxServer(link: string): Promise<Mailbox[]>;
   removeMailbox(id: string): Promise<Mailbox[]>;

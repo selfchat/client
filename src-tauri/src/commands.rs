@@ -2301,8 +2301,15 @@ pub async fn create_community_invite(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn update_community_channel(app: AppHandle, community_id: String, channel_id: String, name: Option<String>, topic: Option<String>) -> R<()> {
-    Ok(running_net(&app).await?.update_community_channel(&community_id, &channel_id, name, topic).await?)
+pub async fn update_community_channel(
+    app: AppHandle,
+    community_id: String,
+    channel_id: String,
+    name: Option<String>,
+    topic: Option<String>,
+    voice_limit: Option<u32>,
+) -> R<()> {
+    Ok(running_net(&app).await?.update_community_channel(&community_id, &channel_id, name, topic, voice_limit).await?)
 }
 
 #[tauri::command]
@@ -2433,6 +2440,24 @@ pub async fn community_reports(app: AppHandle, community_id: String) -> R<Vec<Re
 #[specta::specta]
 pub async fn close_community_report(app: AppHandle, community_id: String, report: String) -> R<()> {
     Ok(running_net(&app).await?.close_community_report(&community_id, &report).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn mute_in_voice(app: AppHandle, community_id: String, identity: String, muted: bool) -> R<()> {
+    Ok(running_net(&app).await?.mute_in_voice(&community_id, &identity, muted).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn move_in_voice(app: AppHandle, community_id: String, identity: String, channel_id: String) -> R<()> {
+    Ok(running_net(&app).await?.move_in_voice(&community_id, &identity, &channel_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disconnect_from_voice(app: AppHandle, community_id: String, identity: String) -> R<()> {
+    Ok(running_net(&app).await?.disconnect_from_voice(&community_id, &identity).await?)
 }
 
 /// This phone's push token from Google or Apple: your mailboxes wake the

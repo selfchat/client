@@ -127,6 +127,7 @@ export const MicOff = icon("MicOff", `<path d="m3 3 18 18"/><path d="M15 9.4V6a3
 export const Headphones = icon("Headphones", `<path d="M4 15.5V12a8 8 0 0 1 16 0v3.5"/><rect x="3.5" y="14" width="4.5" height="7" rx="2"/><rect x="16" y="14" width="4.5" height="7" rx="2"/>`);
 export const HeadphoneOff = icon("HeadphoneOff", `<path d="M4 15.5V12a8 8 0 0 1 12.4-6.7M19.2 8.6A8 8 0 0 1 20 12v3.5"/><rect x="3.5" y="14" width="4.5" height="7" rx="2"/><path d="M16 16v3a2 2 0 0 0 2 2h.5a2 2 0 0 0 2-2v-3"/><path d="m3 3 18 18"/>`);
 export const Volume2 = icon("Volume2", `<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>`);
+export const VolumeOff = icon("VolumeOff", `<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/><path d="m3 3 18 18"/>`);
 export const Video = icon("Video", `<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/>`);
 export const VideoOff = icon("VideoOff", `<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/><path d="m3 3 18 18"/>`);
 export const Radio = icon("Radio", `<circle cx="12" cy="12" r="2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>`);

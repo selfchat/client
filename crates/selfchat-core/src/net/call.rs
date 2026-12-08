@@ -55,7 +55,7 @@ use crate::calls::CallTarget;
 mod voice_channel;
 use crate::{
     now_ms, CallInfo, CallLevels, CallOutcome, CallPerson, CallQuality, CallState, CallStats, CallTrouble, ConnectionStats, CoreEvent, Error,
-    IpVersion, MicTestLevels, NetworkKind, NetworkStatus, RelayReason, Result,
+    IpVersion, VoiceNotice, MicTestLevels, NetworkKind, NetworkStatus, RelayReason, Result,
 };
 
 /// Calls one person may start to you in a few minutes.
@@ -794,6 +794,7 @@ impl Net {
             people: Vec::new(),
             camera: false,
             screen: false,
+            muted_by_moderator: false,
         };
         self.slot(|s| {
             if s.is_some() {
@@ -1020,6 +1021,7 @@ impl Net {
                     people: Vec::new(),
                     camera: false,
                     screen: false,
+                    muted_by_moderator: false,
                 }, self.switches());
                 slot.device = Some(remote.to_owned());
                 slot.caller = Some(from.clone());
@@ -1163,6 +1165,7 @@ impl Net {
             people: Vec::new(),
             camera: false,
             screen: false,
+            muted_by_moderator: false,
         }, self.switches());
         slot.started_at = Some(going.started_at);
         self.slot(|s| {

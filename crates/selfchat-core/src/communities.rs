@@ -58,6 +58,8 @@ pub struct CommunityVoiceView {
     pub muted: bool,
     /// Their sound is off.
     pub deafened: bool,
+    /// A moderator turned their microphone off.
+    pub muted_by_moderator: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -96,6 +98,8 @@ pub struct CommunityChannelView {
     pub overrides: Vec<proto::PermissionOverride>,
     /// What you may do in it.
     pub can: Vec<proto::Permission>,
+    /// A voice channel's most people at once; none for any number.
+    pub voice_limit: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -215,6 +219,7 @@ pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str) -> Comm
                     follows_category: c.follows_category,
                     overrides: c.overrides.clone(),
                     can: can(who, &roles, proto::Place::channel(&c.overrides, c.follows_category, category)),
+                    voice_limit: c.voice_limit,
                 }
             })
             .collect(),
@@ -240,7 +245,13 @@ pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str) -> Comm
         voice: state
             .voice
             .into_iter()
-            .map(|m| CommunityVoiceView { channel: m.channel, identity: m.identity, muted: m.muted, deafened: m.sound_off })
+            .map(|m| CommunityVoiceView {
+                channel: m.channel,
+                identity: m.identity,
+                muted: m.muted,
+                deafened: m.sound_off,
+                muted_by_moderator: m.muted_by_moderator,
+            })
             .collect(),
         offline: false,
     }

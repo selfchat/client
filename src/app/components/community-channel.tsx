@@ -40,7 +40,7 @@ import { mentionsIn, type Person } from "./message";
 import { ChatSearch } from "./search";
 import { useProfileTrigger } from "./profile-card";
 import { MembersPane } from "./community-members";
-import { TalkingAvatar, joinVoiceChannel, leaveVoiceChannel, useInChannel, useVoiceChannel, type VoicePerson } from "./community-voice";
+import { TalkingAvatar, joinVoiceChannel, leaveVoiceChannel, useInChannel, useVoiceChannel, useVoicePersonMenu, type VoicePerson } from "./community-voice";
 
 const members = sidePanel(240);
 
@@ -580,8 +580,10 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
 function VoiceChannel({ community, channel, membersShown, onToggleMembers }: ChannelProps) {
   const people = useVoiceChannel(community, channel);
   const joined = useInChannel(channel.id);
+  const menu = useVoicePersonMenu(community, channel);
   return (
     <Pane className="min-w-0 flex-1">
+      {menu.element}
       <ChannelHeader community={community} channel={channel} membersShown={membersShown} onToggleMembers={onToggleMembers} />
       <AnimatePresence initial={false}>
         {community.offline && (
@@ -603,7 +605,7 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3" aria-label={`In ${channel.name}`}>
             <AnimatePresence initial={false}>
               {people.map((p) => (
-                <VoiceTile key={p.id} person={p} />
+                <VoiceTile key={p.id} person={p} onMenu={(e) => menu.open(e, p)} />
               ))}
             </AnimatePresence>
           </ul>
@@ -612,22 +614,29 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
       <div className="flex flex-col items-center gap-2 border-t border-line px-4 py-4">
         {joined ? (
           <>
-            <p className="text-[13px] text-muted">You're in {channel.name}. Mute, turn off sound or leave from the controls in the bottom left.</p>
+            <p className="text-[13px] text-muted">You're in {channel.name}. Mute, turn off sound or leave from the controls in the bottom left. Right-click someone for their volume.</p>
             <Button variant="danger" onClick={leaveVoiceChannel}>
               <LogOut /> Leave voice channel
             </Button>
           </>
         ) : (
-          <Button variant="primary" disabled={!!community.offline} onClick={() => void joinVoiceChannel(channel.id)}>
-            <LogIn /> Join voice channel
-          </Button>
+          <>
+            {!!channel.voiceLimit && (
+              <p className="text-[13px] text-muted">
+                {channel.voice.length} of {channel.voiceLimit} people are here.
+              </p>
+            )}
+            <Button variant="primary" disabled={!!community.offline} onClick={() => void joinVoiceChannel(channel.id)}>
+              <LogIn /> Join voice channel
+            </Button>
+          </>
         )}
       </div>
     </Pane>
   );
 }
 
-function VoiceTile({ person: p }: { person: VoicePerson }) {
+function VoiceTile({ person: p, onMenu }: { person: VoicePerson; onMenu: (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">) => void }) {
   const profile = useProfile();
   const trigger = useProfileTrigger(p.you ? profile?.identityId : p.id);
   return (
@@ -636,12 +645,24 @@ function VoiceTile({ person: p }: { person: VoicePerson }) {
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.96 }}
+      tabIndex={0}
+      aria-label={p.you ? `${p.name} (you)` : p.name}
+      onContextMenu={onMenu}
+      onKeyDown={(e) => {
+        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        onMenu({ clientX: r.left + r.width / 2, clientY: r.bottom - 12, preventDefault: () => e.preventDefault() });
+      }}
       className={cn("flex flex-col items-center gap-3 rounded-2xl border bg-surface px-3 py-5", p.talking ? "border-success/60" : "border-line")}
     >
       <span {...trigger} aria-label={`${p.name}'s profile`} className="relative flex cursor-pointer rounded-[27px]">
         <TalkingAvatar person={p} size="xl" />
-        {p.muted && (
-          <span aria-label="Microphone off" className="absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full bg-danger text-white ring-[3px] ring-surface">
+        {(p.muted || p.silenced) && (
+          <span
+            aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"}
+            data-tooltip={p.silenced ? "A moderator turned off their microphone" : undefined}
+            className="absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full bg-danger text-white ring-[3px] ring-surface"
+          >
             <MicOff className="size-3.5" />
           </span>
         )}

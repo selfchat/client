@@ -12,23 +12,37 @@
 //! Call details show that one connection (yours to the server) and the
 //! voices heard on it: there's no connection to each person to show.
 //!
+//! Each packet says how loud it is ([`VoiceSend`]), so the server can pass
+//! on only the loudest few people talking: a voice channel can hold any
+//! number of people. A moderator can turn your microphone off, move you to
+//! another voice channel (you keep your seat, so this follows) or take you
+//! out of voice; each shows as a [`VoiceNotice`]. If the connection to the
+//! server drops, this joins the same channel again for a while before
+//! giving up.
+//!
 //! This is a child of [`super`] (the call module), so it shares the call's
 //! audio pieces and its slot.
 
 use std::sync::atomic::AtomicU64;
 
-use selfchat_proto::community::{CommunityRequest, CommunityResponse, VoiceAudio, VoiceMember};
+use selfchat_proto::community::{CommunityRequest, CommunityResponse, VoiceAudio, VoiceMember, VoiceSend, SILENT};
 
 use super::*;
 
 /// A voice channel this device is in.
 pub(crate) struct VoiceRoom {
     pub(super) community: String,
-    pub(super) channel: String,
+    /// The channel you're in; a moderator can move you.
+    channel: Mutex<String>,
     server: String,
-    conn: Connection,
+    /// The connection to the server; a new one after a drop.
+    conn: Mutex<Connection>,
     /// Your identity.
     me: String,
+    /// Your seat's number in the channel ([`VoiceMember::id`]).
+    seat: AtomicU32,
+    /// A moderator turned your microphone off.
+    silenced: AtomicBool,
     /// Everyone in the channel, you included, as the server last said.
     members: Mutex<Vec<VoiceMember>>,
     /// The voice from each speaker, by their number.
@@ -53,6 +67,18 @@ struct Heard {
 }
 
 impl VoiceRoom {
+    pub(super) fn channel(&self) -> String {
+        lock(&self.channel).clone()
+    }
+
+    fn conn(&self) -> Connection {
+        lock(&self.conn).clone()
+    }
+
+    fn has_left(&self) -> bool {
+        self.left.load(Ordering::SeqCst)
+    }
+
     pub(super) fn leave(&self) {
         self.left.store(true, Ordering::SeqCst);
         self.left_notify.notify_waiters();
@@ -124,7 +150,7 @@ impl Net {
         // Already here, or in another voice channel (leave it), or in a call.
         let current = self.slot(|s| s.as_ref().map(|s| (s.voice.clone(), s.info.clone())));
         match current {
-            Some((Some(room), info)) if room.channel == channel => return Ok(info),
+            Some((Some(room), info)) if room.channel() == channel => return Ok(info),
             Some((Some(room), _)) => {
                 room.leave();
                 // Its task clears the slot as it goes.
@@ -180,14 +206,17 @@ impl Net {
             people: Vec::new(),
             camera: false,
             screen: false,
+            muted_by_moderator: you.muted_by_moderator,
         };
         let mut slot = CallSlot::new(info, switches);
         let room = Arc::new(VoiceRoom {
             community: community.into(),
-            channel: channel.into(),
+            channel: Mutex::new(channel.into()),
             server: stored.server.clone(),
-            conn,
+            conn: Mutex::new(conn),
             me: you.identity.clone(),
+            seat: AtomicU32::new(you.id),
+            silenced: AtomicBool::new(you.muted_by_moderator),
             members: Mutex::new(members),
             voices: Mutex::new(HashMap::new()),
             levels: Levels::default(),
@@ -236,27 +265,45 @@ impl Net {
         });
     }
 
-    /// Someone joined, changed or left a voice channel in a community.
-    pub(in crate::net) fn voice_changed(&self, community: &str, joined_or_changed: Option<&VoiceMember>, left: Option<(&str, &str)>) {
+    /// Someone joined, changed or left a voice channel in a community; `by`
+    /// is the moderator who did it, if one did.
+    pub(in crate::net) fn voice_changed(&self, community: &str, joined_or_changed: Option<&VoiceMember>, left: Option<(&str, &str)>, by: Option<&str>) {
         let Some(room) = self.slot(|s| s.as_ref().and_then(|s| s.voice.clone())) else { return };
         if room.community != community {
             return;
         }
+        let mut notice = None;
+        let mut moved = false;
         {
             let mut members = lock(&room.members);
             if let Some(m) = joined_or_changed {
+                let mine = m.identity == room.me && m.id == room.seat.load(Ordering::SeqCst);
+                if mine && m.channel != room.channel() {
+                    // A moderator moved you: the same seat, somewhere else.
+                    *lock(&room.channel) = m.channel.clone();
+                    members.clear();
+                    lock(&room.voices).clear();
+                    moved = true;
+                    if let Some(by) = by {
+                        notice = Some(VoiceNotice::Moved { channel: m.channel.clone(), by: by.into() });
+                    }
+                }
+                if mine && room.silenced.swap(m.muted_by_moderator, Ordering::SeqCst) != m.muted_by_moderator {
+                    if let Some(by) = by {
+                        notice = Some(if m.muted_by_moderator { VoiceNotice::MicOff { by: by.into() } } else { VoiceNotice::MicOn { by: by.into() } });
+                    }
+                }
                 members.retain(|x| x.identity != m.identity);
-                if m.channel == room.channel {
+                if m.channel == room.channel() {
                     members.push(m.clone());
                 }
-                // Moved to this channel from your other device, or there: this
-                // device's seat is gone.
-                if m.identity == room.me && !members.iter().any(|x| x.identity == room.me && x.channel == room.channel) {
+                // You joined a voice channel on another device: this one's seat is gone.
+                if m.identity == room.me && !mine {
                     room.leave();
                 }
             }
             if let Some((channel, identity)) = left {
-                if channel == room.channel {
+                if channel == room.channel() {
                     members.retain(|x| x.identity != identity);
                 }
             }
@@ -268,24 +315,77 @@ impl Net {
                 }
             }
         }
-        if left.is_some_and(|(c, who)| c == room.channel && who == room.me) {
-            // Your seat went: moved to another device, or removed.
-            room.leave();
+        if let Some((channel, _)) = left.filter(|(c, who)| *c == room.channel() && *who == room.me) {
+            match by {
+                // A moderator took you out, or is moving you: if no move
+                // follows in a moment, you're out.
+                Some(by) => {
+                    let (weak, room, channel, by) = (self.weak(), room.clone(), channel.to_string(), by.to_string());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(MOVE_GRACE).await;
+                        if room.channel() == channel && !room.has_left() {
+                            room.leave();
+                            if let Some(n) = weak.upgrade() {
+                                n.core.emit(CoreEvent::VoiceNotice { community: room.community.clone(), notice: VoiceNotice::Removed { by } });
+                            }
+                        }
+                    });
+                }
+                // Your seat went: moved to another device, or removed.
+                None => room.leave(),
+            }
         }
+        if moved {
+            // Who's in the channel you were moved to.
+            let (weak, room) = (self.weak(), room.clone());
+            tokio::spawn(async move {
+                let Some(n) = weak.upgrade() else { return };
+                let req = CommunityRequest::Community { community: room.community.clone() };
+                if let Ok(CommunityResponse::Community { community }) = n.community_call(&room.server, &req).await {
+                    let channel = room.channel();
+                    let mut members = lock(&room.members);
+                    for m in community.voice.into_iter().filter(|m| m.channel == channel) {
+                        if !members.iter().any(|x| x.identity == m.identity) {
+                            members.push(m);
+                        }
+                    }
+                }
+                n.voice_people_changed(&room);
+            });
+        }
+        if let Some(notice) = notice {
+            self.core.emit(CoreEvent::VoiceNotice { community: community.into(), notice });
+        }
+        self.voice_people_changed(&room);
+    }
+
+    /// The call's people, channel and microphone lock, as the room has them now.
+    fn voice_people_changed(&self, room: &Arc<VoiceRoom>) {
         let people = room.people();
+        let channel = room.channel();
+        let silenced = room.silenced.load(Ordering::SeqCst);
         self.slot(|s| {
-            if let Some(s) = s.as_mut().filter(|s| s.voice.as_ref().is_some_and(|r| Arc::ptr_eq(r, &room))) {
+            if let Some(s) = s.as_mut().filter(|s| s.voice.as_ref().is_some_and(|r| Arc::ptr_eq(r, room))) {
                 s.info.people = people;
+                s.info.chat_id = channel;
+                s.info.muted_by_moderator = silenced;
             }
         });
         self.call_changed();
     }
 }
 
-/// A voice channel's audio, until you leave or the connection goes.
+/// How long a moderator's move has to follow their taking you out.
+const MOVE_GRACE: Duration = Duration::from_millis(1500);
+/// How long to keep trying to get back into a voice channel after the
+/// connection to its server drops.
+const REJOIN_FOR: Duration = Duration::from_secs(30);
+
+/// A voice channel's audio, until you leave, or the connection goes and
+/// joining again doesn't work.
 async fn run_voice(net: Weak<Net>, room: Arc<VoiceRoom>) {
     let Some(n) = net.upgrade() else { return };
-    let id = call_id(&room.channel);
+    let id = call_id(&room.channel());
     let device = n.audio.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let ports = match device.open() {
         Ok(p) => p,
@@ -296,19 +396,23 @@ async fn run_voice(net: Weak<Net>, room: Arc<VoiceRoom>) {
     };
     let encoder = VoiceEncoder::new();
     drop(n);
-    let AudioPorts { mic, speaker, guard } = ports;
+    let AudioPorts { mut mic, speaker, guard } = ports;
     let aec = Arc::new(Mutex::new(VoiceProcessor::new(device.voice().processing)));
     let lost = match encoder {
-        Ok(encoder) => {
-            tokio::select! {
+        Ok(mut encoder) => loop {
+            let conn = room.conn();
+            let lost = tokio::select! {
                 _ = room.gone() => false,
-                _ = room.conn.closed() => true,
-                _ = hear(&room) => true,
-                _ = speak(&room, device.as_ref(), mic, encoder, aec.clone()) => false,
-                _ = play(&room, device.as_ref(), &speaker, aec) => false,
+                _ = conn.closed() => true,
+                _ = hear(&room, &conn) => true,
+                _ = speak(&room, device.as_ref(), &mut mic, &mut encoder, aec.clone()) => false,
+                _ = play(&room, device.as_ref(), &speaker, aec.clone()) => false,
                 _ = watch(&net, &room, &id, &speaker) => false,
+            };
+            if !lost || room.has_left() || !rejoin(&net, &room, &id).await {
+                break lost;
             }
-        }
+        },
         Err(_) => {
             if let Some(n) = net.upgrade() {
                 n.set_call_problem(&id, "This device can't encode the call's audio.".into());
@@ -333,9 +437,58 @@ async fn run_voice(net: Weak<Net>, room: Arc<VoiceRoom>) {
     }
 }
 
+/// The connection to the server dropped: joins the same voice channel again,
+/// trying for a while. `false` if that didn't work, or you left meanwhile.
+async fn rejoin(net: &Weak<Net>, room: &Arc<VoiceRoom>, id: &str) -> bool {
+    let reconnecting = |on: bool| {
+        if let Some(n) = net.upgrade() {
+            n.slot(|s| {
+                if let Some(s) = s.as_mut().filter(|s| s.info.id == id) {
+                    s.info.reconnecting = on;
+                }
+            });
+            n.call_changed();
+        }
+    };
+    reconnecting(true);
+    let until = Instant::now() + REJOIN_FOR;
+    let mut wait = Duration::from_millis(500);
+    while Instant::now() < until {
+        tokio::select! {
+            _ = room.gone() => return false,
+            _ = tokio::time::sleep(wait) => {}
+        }
+        wait = (wait * 2).min(Duration::from_secs(4));
+        let Some(n) = net.upgrade() else { return false };
+        let req = CommunityRequest::JoinVoice {
+            channel: room.channel(),
+            muted: !room.mic.load(Ordering::Relaxed),
+            sound_off: room.deaf.load(Ordering::Relaxed),
+        };
+        match n.community_call(&room.server, &req).await {
+            Ok(CommunityResponse::Voice { you, members, .. }) => {
+                let Ok(conn) = n.community_conn(&room.server).await else { continue };
+                *lock(&room.conn) = conn;
+                room.seat.store(you.id, Ordering::SeqCst);
+                room.silenced.store(you.muted_by_moderator, Ordering::SeqCst);
+                *lock(&room.members) = members;
+                lock(&room.voices).clear();
+                reconnecting(false);
+                n.voice_people_changed(room);
+                return true;
+            }
+            // Refused: the channel went, it's full, or you may no longer join.
+            Ok(_) | Err(Error::Protocol(_)) => return false,
+            // Not reachable yet.
+            Err(_) => {}
+        }
+    }
+    false
+}
+
 /// Everyone's voice from the server, into their jitter buffers.
-async fn hear(room: &VoiceRoom) {
-    while let Ok(datagram) = room.conn.read_datagram().await {
+async fn hear(room: &VoiceRoom, conn: &Connection) {
+    while let Ok(datagram) = conn.read_datagram().await {
         let Some(voice) = VoiceAudio::decode(&datagram) else { continue };
         let heard = {
             let mut voices = lock(&room.voices);
@@ -357,14 +510,15 @@ async fn hear(room: &VoiceRoom) {
     }
 }
 
-/// Your microphone to the server, every 20 ms, while it's on. Quiet stretches
-/// go as silence, so voices start cleanly; nothing goes while it's off (the
-/// server wouldn't pass it on).
+/// Your microphone to the server, every 20 ms, while it's on, each packet
+/// saying how loud it is. Quiet stretches go as silence, so voices start
+/// cleanly; nothing goes while it's off, by you or a moderator (the server
+/// wouldn't pass it on).
 async fn speak(
     room: &VoiceRoom,
     device: &dyn AudioDevice,
-    mut mic: tokio::sync::mpsc::Receiver<Vec<f32>>,
-    mut encoder: VoiceEncoder,
+    mic: &mut tokio::sync::mpsc::Receiver<Vec<f32>>,
+    encoder: &mut VoiceEncoder,
     aec: Arc<Mutex<VoiceProcessor>>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
@@ -403,15 +557,16 @@ async fn speak(
             room.levels.sending.store(sending, Ordering::Relaxed);
             room.levels.threshold.store(gate.threshold_db(&voice).to_bits(), Ordering::Relaxed);
             seq = seq.wrapping_add(1);
-            if !on {
+            if !on || room.silenced.load(Ordering::Relaxed) {
                 continue;
             }
             if !sending {
                 frame.fill(0.0);
             }
             if let Some(opus) = encoder.encode(&frame) {
-                let packet = AudioPacket { seq, opus: &opus }.encode();
-                if room.conn.send_datagram(packet.into()).is_ok() {
+                let loudness = if sending { VoiceSend::level_of(level) } else { SILENT };
+                let packet = VoiceSend { seq, level: loudness, opus: &opus }.encode();
+                if room.conn().send_datagram(packet.into()).is_ok() {
                     room.sent.fetch_add(1, Ordering::Relaxed);
                 }
             }
@@ -439,11 +594,11 @@ async fn watch(net: &Weak<Net>, room: &VoiceRoom, id: &str, speaker: &Speaker) {
             counts.concealed += c.concealed;
             depth = depth.max(j.depth());
         }
-        let mut stats = with_audio(link_stats(&room.conn, &mut last), counts, depth, 0.0);
+        let mut stats = with_audio(link_stats(&room.conn(), &mut last), counts, depth, 0.0);
         // The last second, both ways, as a call judges it.
         let missing = stats.audio_lost + stats.audio_late;
         let expected = missing + stats.audio_received;
-        let totals = room.conn.stats();
+        let totals = room.conn().stats();
         let (net_lost, net_sent) = (totals.lost_packets, totals.udp_tx.datagrams);
         window.push(LinkSecond {
             network_lost: u32::try_from(net_lost.saturating_sub(before.0)).unwrap_or(u32::MAX),

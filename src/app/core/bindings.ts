@@ -2172,9 +2172,9 @@ async revokeCommunityInvite(communityId: string, code: string) : Promise<Result<
     else return { status: "error", error: e  as any };
 }
 },
-async updateCommunityChannel(communityId: string, channelId: string, name: string | null, topic: string | null) : Promise<Result<null, CommandError>> {
+async updateCommunityChannel(communityId: string, channelId: string, name: string | null, topic: string | null, voiceLimit: number | null) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("update_community_channel", { communityId, channelId, name, topic }) };
+    return { status: "ok", data: await TAURI_INVOKE("update_community_channel", { communityId, channelId, name, topic, voiceLimit }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2295,6 +2295,30 @@ async communityReports(communityId: string) : Promise<Result<Report[], CommandEr
 async closeCommunityReport(communityId: string, report: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("close_community_report", { communityId, report }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async muteInVoice(communityId: string, identity: string, muted: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mute_in_voice", { communityId, identity, muted }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async moveInVoice(communityId: string, identity: string, channelId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("move_in_voice", { communityId, identity, channelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async disconnectFromVoice(communityId: string, identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("disconnect_from_voice", { communityId, identity }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2572,7 +2596,12 @@ camera?: boolean;
 /**
  * You're sharing your screen in this call.
  */
-screen?: boolean }
+screen?: boolean; 
+/**
+ * In a voice channel: a moderator turned your microphone off, and only
+ * a moderator can turn it on again.
+ */
+mutedByModerator?: boolean }
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */
@@ -2926,7 +2955,11 @@ overrides: PermissionOverride[];
 /**
  * What you may do in it.
  */
-can: Permission[] }
+can: Permission[]; 
+/**
+ * A voice channel's most people at once; none for any number.
+ */
+voiceLimit: number | null }
 /**
  * What an invite leads to, before joining.
  */
@@ -3063,7 +3096,11 @@ muted: boolean;
 /**
  * Their sound is off.
  */
-deafened: boolean }
+deafened: boolean; 
+/**
+ * A moderator turned their microphone off.
+ */
+mutedByModerator: boolean }
 /**
  * The numbers behind one connection of a call, for Call details.
  */
@@ -3213,6 +3250,11 @@ export type CoreEvent =
  * The call on this device started, changed or ended.
  */
 { kind: "call" } | 
+/**
+ * A moderator moved you, took you out of a voice channel, or turned
+ * your microphone off or on.
+ */
+{ kind: "voiceNotice"; community: string; notice: VoiceNotice } | 
 /**
  * A call ended in a way worth a sound of its own. Comes just before the
  * `Call` event that says it ended.
@@ -4572,6 +4614,27 @@ hardwareAcceleration: boolean;
  * other side can't play falls back to automatic.
  */
 codec: string | null }
+/**
+ * What a moderator did to you in a voice channel, for a notice. `by` is
+ * the moderator's identity.
+ */
+export type VoiceNotice = 
+/**
+ * Moved you to another voice channel.
+ */
+{ kind: "moved"; channel: string; by: string } | 
+/**
+ * Took you out of the voice channel.
+ */
+{ kind: "removed"; by: string } | 
+/**
+ * Turned your microphone off.
+ */
+{ kind: "micOff"; by: string } | 
+/**
+ * Let you turn your microphone on again.
+ */
+{ kind: "micOn"; by: string }
 /**
  * How you talk on calls, on this device.
  */

@@ -288,8 +288,8 @@ export const tauriApi: CoreApi = {
   },
   createCommunityInvite: (communityId, maxUses, expiresAt) => un(commands.createCommunityInvite(communityId, maxUses, expiresAt)),
   communityInvites: (communityId) => un(commands.communityInvites(communityId)),
-  updateCommunityChannel: async (communityId, channelId, name, topic) => {
-    await un(commands.updateCommunityChannel(communityId, channelId, name, topic));
+  updateCommunityChannel: async (communityId, channelId, name, topic, voiceLimit) => {
+    await un(commands.updateCommunityChannel(communityId, channelId, name, topic, voiceLimit));
   },
   deleteCommunityChannel: async (communityId, channelId) => {
     await un(commands.deleteCommunityChannel(communityId, channelId));
@@ -334,6 +334,15 @@ export const tauriApi: CoreApi = {
   communityReports: (communityId) => un(commands.communityReports(communityId)),
   closeCommunityReport: async (communityId, report) => {
     await un(commands.closeCommunityReport(communityId, report));
+  },
+  muteInVoice: async (communityId, identity, muted) => {
+    await un(commands.muteInVoice(communityId, identity, muted));
+  },
+  moveInVoice: async (communityId, identity, channelId) => {
+    await un(commands.moveInVoice(communityId, identity, channelId));
+  },
+  disconnectFromVoice: async (communityId, identity) => {
+    await un(commands.disconnectFromVoice(communityId, identity));
   },
   pairMailboxServer: (link) => un(commands.pairMailboxServer(link)),
   removeMailbox: (id) => un(commands.removeMailbox(id)),

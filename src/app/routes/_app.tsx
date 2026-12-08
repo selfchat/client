@@ -19,6 +19,7 @@ import { Announcer } from "../components/announcer";
 import { AppLockGate } from "../components/app-lock";
 import { LinkCheckDialog } from "../components/link-check";
 import { useMacMenu } from "../components/mac-menu";
+import { useVoiceNotices } from "../components/community-voice";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context }) => {
@@ -37,6 +38,7 @@ function AppLayout() {
   useMessageNotifications(params.chatId ?? params.channelId ?? null);
   useUnreadBadge();
   useMacMenu();
+  useVoiceNotices();
   useRememberBeforeSettings();
   return (
     <div className="flex h-full flex-col bg-ground">
