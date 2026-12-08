@@ -69,6 +69,8 @@ export interface Category {
 export interface Community {
   id: string;
   name: string;
+  /** What it's for, as its owner wrote it. */
+  description?: string;
   color: string;
   /** Where the community's messages are stored. */
   address: string;
@@ -129,6 +131,16 @@ interface CommunitiesState {
   /** Adds a category after the others; returns its id. */
   addCategory: (communityId: string, name: string) => Promise<string>;
   request: (identity: string) => void;
+  /** Renames a channel or changes its topic; null leaves it. Throws with words to show. */
+  updateChannel: (communityId: string, channelId: string, change: { name?: string; topic?: string }) => Promise<void>;
+  deleteChannel: (communityId: string, channelId: string) => Promise<void>;
+  renameCategory: (communityId: string, categoryId: string, name: string) => Promise<void>;
+  /** Deletes a category; its channels move above the categories. */
+  deleteCategory: (communityId: string, categoryId: string) => Promise<void>;
+  /** The owner changes the community's name or description. */
+  updateCommunity: (communityId: string, change: { name?: string; description?: string }) => Promise<void>;
+  /** Removes someone, and with `ban` stops them joining again. */
+  removeMember: (communityId: string, memberId: string, ban: boolean) => Promise<void>;
 }
 
 export const useCommunities = create<CommunitiesState>((set, get) => ({
@@ -241,6 +253,63 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     return id;
   },
   request: (identity) => set((s) => ({ requested: [...new Set([...s.requested, identity])] })),
+  updateChannel: async (communityId, channelId, { name, topic }) => {
+    if (LIVE) {
+      await api.updateCommunityChannel(communityId, channelId, name ?? null, topic ?? null);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => {
+      const ch = c.channels[channelId];
+      if (!ch) return c;
+      return { ...c, channels: { ...c.channels, [channelId]: { ...ch, name: name ?? ch.name, topic: topic === undefined ? ch.topic : topic || undefined } } };
+    });
+  },
+  deleteChannel: async (communityId, channelId) => {
+    if (LIVE) {
+      await api.deleteCommunityChannel(communityId, channelId);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => {
+      const { [channelId]: _gone, ...channels } = c.channels;
+      return {
+        ...c,
+        channels,
+        loose: c.loose.filter((id) => id !== channelId),
+        categories: c.categories.map((k) => ({ ...k, channels: k.channels.filter((id) => id !== channelId) })),
+      };
+    });
+  },
+  renameCategory: async (communityId, categoryId, name) => {
+    if (LIVE) {
+      await api.renameCommunityCategory(communityId, categoryId, name);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => ({ ...c, categories: c.categories.map((k) => (k.id === categoryId ? { ...k, name: name.trim() } : k)) }));
+  },
+  deleteCategory: async (communityId, categoryId) => {
+    if (LIVE) {
+      await api.deleteCommunityCategory(communityId, categoryId);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => {
+      const gone = c.categories.find((k) => k.id === categoryId);
+      return { ...c, loose: [...c.loose, ...(gone?.channels ?? [])], categories: c.categories.filter((k) => k.id !== categoryId) };
+    });
+  },
+  updateCommunity: async (communityId, { name, description }) => {
+    if (LIVE) {
+      await api.updateCommunity(communityId, name ?? null, description ?? null);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => ({ ...c, name: name?.trim() || c.name, description: description ?? c.description }));
+  },
+  removeMember: async (communityId, memberId, ban) => {
+    if (LIVE) {
+      await api.removeCommunityMember(communityId, memberId, ban);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => ({ ...c, members: c.members.filter((m) => m.id !== memberId) }));
+  },
 }));
 
 /** How long someone shows as typing after they last said so. */
@@ -332,6 +401,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
   return {
     id: v.id,
     name: v.name,
+    description: v.description || undefined,
     color: old?.color ?? colorFor(v.id),
     address: v.server,
     muted: old?.muted ?? false,
@@ -366,6 +436,13 @@ function saveLayout(communityId: string) {
 /** The role with this id. */
 export function roleOf(c: Community, member: Member): Role | null {
   return c.roles.find((r) => r.id === member.role) ?? null;
+}
+
+/** Whether you may remove (and ban) this member: owners anyone but themselves, moderators members. */
+export function canRemove(c: Community, member: Member): boolean {
+  const me = c.members.find((m) => m.id === c.me);
+  if (!me || member.id === c.me || member.role === "owner") return false;
+  return me.role === "owner" || (me.role === "moderator" && member.role === null);
 }
 
 /** Whether you may add and move channels here. */

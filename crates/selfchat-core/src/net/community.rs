@@ -397,6 +397,52 @@ impl Net {
         Ok(category.id)
     }
 
+    /// Renames a channel or changes its topic (`""` clears it). Owners and
+    /// moderators.
+    pub async fn update_community_channel(&self, community: &str, channel: &str, name: Option<String>, topic: Option<String>) -> Result<()> {
+        let req = CommunityRequest::UpdateChannel {
+            channel: channel.into(),
+            name: name.map(|n| n.trim().to_string()),
+            topic: topic.map(|t| t.trim().to_string()),
+        };
+        self.community_do(community, req).await
+    }
+
+    /// Deletes a channel and its messages. Owners and moderators.
+    pub async fn delete_community_channel(&self, community: &str, channel: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::DeleteChannel { channel: channel.into() }).await
+    }
+
+    pub async fn rename_community_category(&self, community: &str, category: &str, name: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::UpdateCategory { category: category.into(), name: name.trim().into() }).await
+    }
+
+    /// Deletes a category; its channels move above the categories.
+    pub async fn delete_community_category(&self, community: &str, category: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::DeleteCategory { category: category.into() }).await
+    }
+
+    /// Changes the community's name or description. The owner only.
+    pub async fn update_community(&self, community: &str, name: Option<String>, description: Option<String>) -> Result<()> {
+        let req = CommunityRequest::UpdateCommunity {
+            community: community.into(),
+            name: name.map(|n| n.trim().to_string()),
+            description: description.map(|d| d.trim().to_string()),
+        };
+        self.community_do(community, req).await
+    }
+
+    /// Removes someone from a community; with `ban`, they can't join again.
+    pub async fn remove_community_member(&self, community: &str, identity: &str, ban: bool) -> Result<()> {
+        let (community, identity) = (community.to_string(), identity.to_string());
+        let req = if ban {
+            CommunityRequest::Ban { community: community.clone(), identity }
+        } else {
+            CommunityRequest::Remove { community: community.clone(), identity }
+        };
+        self.community_do(&community, req).await
+    }
+
     /// Puts the community's channels and categories in this order.
     pub async fn set_community_layout(&self, community: &str, loose: Vec<String>, categories: Vec<(String, Vec<String>)>) -> Result<()> {
         let layout = proto::Layout {

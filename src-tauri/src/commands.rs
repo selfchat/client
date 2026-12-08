@@ -2300,6 +2300,42 @@ pub async fn create_community_invite(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn update_community_channel(app: AppHandle, community_id: String, channel_id: String, name: Option<String>, topic: Option<String>) -> R<()> {
+    Ok(running_net(&app).await?.update_community_channel(&community_id, &channel_id, name, topic).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_community_channel(app: AppHandle, community_id: String, channel_id: String) -> R<()> {
+    Ok(running_net(&app).await?.delete_community_channel(&community_id, &channel_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_community_category(app: AppHandle, community_id: String, category_id: String, name: String) -> R<()> {
+    Ok(running_net(&app).await?.rename_community_category(&community_id, &category_id, &name).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_community_category(app: AppHandle, community_id: String, category_id: String) -> R<()> {
+    Ok(running_net(&app).await?.delete_community_category(&community_id, &category_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn update_community(app: AppHandle, community_id: String, name: Option<String>, description: Option<String>) -> R<()> {
+    Ok(running_net(&app).await?.update_community(&community_id, name, description).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_community_member(app: AppHandle, community_id: String, identity: String, ban: bool) -> R<()> {
+    Ok(running_net(&app).await?.remove_community_member(&community_id, &identity, ban).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn community_invites(app: AppHandle, community_id: String) -> R<Vec<CommunityInviteView>> {
     Ok(running_net(&app).await?.community_invites(&community_id).await?)
 }

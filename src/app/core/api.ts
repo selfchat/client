@@ -439,6 +439,17 @@ export interface CoreApi {
   /** Puts the channels and categories in this order: every one exactly once. */
   setCommunityLayout(communityId: string, loose: string[], categories: [string, string[]][]): Promise<void>;
   createCommunityInvite(communityId: string, maxUses: number | null, expiresAt: number | null): Promise<CommunityInviteView>;
+  /** Renames a channel or changes its topic ("" clears it); null leaves it as it is. */
+  updateCommunityChannel(communityId: string, channelId: string, name: string | null, topic: string | null): Promise<void>;
+  /** Deletes a channel and its messages. */
+  deleteCommunityChannel(communityId: string, channelId: string): Promise<void>;
+  renameCommunityCategory(communityId: string, categoryId: string, name: string): Promise<void>;
+  /** Deletes a category; its channels move above the categories. */
+  deleteCommunityCategory(communityId: string, categoryId: string): Promise<void>;
+  /** Changes the community's name or description (the owner only); null leaves it as it is. */
+  updateCommunity(communityId: string, name: string | null, description: string | null): Promise<void>;
+  /** Removes someone from a community; with `ban`, they can't join again. */
+  removeCommunityMember(communityId: string, identity: string, ban: boolean): Promise<void>;
   /** The community's invites that still work: all of them for owners and moderators, your own for others. */
   communityInvites(communityId: string): Promise<CommunityInviteView[]>;
   /** Turns an invite off: its link stops working at once. */

@@ -5,11 +5,13 @@
  */
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Copy, Hash, Search, Server, Volume2 } from "@selfchat/ui/icons";
+import { Check, Copy, Hash, Search, Server, Trash2, Volume2 } from "@selfchat/ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, cn, collapse } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, Textarea, cn, collapse } from "@selfchat/ui";
+import { ConfirmDialog } from "./confirm-dialog";
+import { PrivacyNote } from "./community-setup";
 import { LIVE, roleOf, useCommunities, type Community } from "../core/communities";
 import { api, errorMessage } from "../core/api";
 import type { CommunityInviteView } from "../core/bindings";
@@ -28,28 +30,41 @@ import {
   type MaxUsesChoice,
 } from "../lib/invite-limits";
 
-type Kind = "invite" | "settings" | "notifications" | "addChannel" | "addCategory";
+type Kind =
+  | "invite"
+  | "settings"
+  | "notifications"
+  | "addChannel"
+  | "addCategory"
+  | "channelSettings"
+  | "deleteChannel"
+  | "renameCategory"
+  | "deleteCategory"
+  | "removeMember"
+  | "banMember";
 
 interface DialogState {
   kind: Kind | null;
   communityId: string | null;
-  /** For adding a channel: the category it starts in. */
-  categoryId: string | null;
-  show: (kind: Kind, communityId: string, categoryId?: string | null) => void;
+  /** What the dialog is about: the category a new channel starts in, or the channel or category to change. */
+  target: string | null;
+  show: (kind: Kind, communityId: string, target?: string | null) => void;
   hide: () => void;
 }
 
 export const useCommunityDialog = create<DialogState>((set) => ({
   kind: null,
   communityId: null,
-  categoryId: null,
-  show: (kind, communityId, categoryId = null) => set({ kind, communityId, categoryId }),
+  target: null,
+  show: (kind, communityId, target = null) => set({ kind, communityId, target }),
   hide: () => set({ kind: null }),
 }));
 
-/** Mount once, in the communities layout. */
+/** Mount once, in the app's layout. */
 export function CommunityDialogs() {
-  const { kind, communityId, categoryId, hide } = useCommunityDialog();
+  const { kind, communityId, target, hide, show } = useCommunityDialog();
+  const navigate = useNavigate();
+  const { deleteChannel, deleteCategory, removeMember } = useCommunities.getState();
   const community = useCommunities((s) => s.communities.find((c) => c.id === communityId));
   // Keep the last community while the dialog fades out.
   const [shown, setShown] = useState<Community | undefined>(community);
@@ -63,8 +78,56 @@ export function CommunityDialogs() {
       <InviteDialog open={kind === "invite"} onClose={hide} community={c} />
       <SettingsDialog open={kind === "settings"} onClose={hide} community={c} />
       <NotificationsDialog open={kind === "notifications"} onClose={hide} community={c} />
-      <AddChannelDialog open={kind === "addChannel"} onClose={hide} community={c} categoryId={categoryId} />
+      <AddChannelDialog open={kind === "addChannel"} onClose={hide} community={c} categoryId={target} />
       <AddCategoryDialog open={kind === "addCategory"} onClose={hide} community={c} />
+      <ChannelSettingsDialog
+        open={kind === "channelSettings"}
+        onClose={hide}
+        community={c}
+        channelId={target}
+        onDelete={() => target && show("deleteChannel", c.id, target)}
+      />
+      <RenameCategoryDialog open={kind === "renameCategory"} onClose={hide} community={c} categoryId={target} />
+      <ConfirmDialog
+        open={kind === "deleteChannel"}
+        onClose={hide}
+        title="Delete channel"
+        description={`#${(target && c.channels[target]?.name) || "channel"} and all its messages are deleted for everyone in ${c.name}.`}
+        action="Delete channel"
+        danger
+        onConfirm={async () => {
+          if (!target) return;
+          await deleteChannel(c.id, target);
+          void navigate({ to: "/communities/$communityId", params: { communityId: c.id } });
+        }}
+      />
+      <ConfirmDialog
+        open={kind === "removeMember"}
+        onClose={hide}
+        title="Remove from community"
+        description={`${(target && c.members.find((m) => m.id === target)?.name) || "They"} can join ${c.name} again only with a new invite.`}
+        action="Remove"
+        danger
+        onConfirm={() => (target ? removeMember(c.id, target, false) : undefined)}
+      />
+      <ConfirmDialog
+        open={kind === "banMember"}
+        onClose={hide}
+        title="Ban from community"
+        description={`${(target && c.members.find((m) => m.id === target)?.name) || "They"} leave ${c.name} and can't join again, even with an invite.`}
+        action="Ban"
+        danger
+        onConfirm={() => (target ? removeMember(c.id, target, true) : undefined)}
+      />
+      <ConfirmDialog
+        open={kind === "deleteCategory"}
+        onClose={hide}
+        title="Delete category"
+        description={`${(target && c.categories.find((k) => k.id === target)?.name) || "The category"} goes; its channels move above the categories, with their messages.`}
+        action="Delete category"
+        danger
+        onConfirm={() => (target ? deleteCategory(c.id, target) : undefined)}
+      />
     </>
   );
 }
@@ -339,20 +402,216 @@ function InvitesList({ community }: { community: Community }) {
 function SettingsDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
   const me = community.members.find((m) => m.id === community.me);
   const role = me && roleOf(community, me);
+  const owner = me?.role === "owner";
+  const updateCommunity = useCommunities((s) => s.updateCommunity);
+  const [name, setName] = useState(community.name);
+  const [description, setDescription] = useState(community.description ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      setName(community.name);
+      setDescription(community.description ?? "");
+      setError(null);
+    }
+    // Only when it opens: a live update mustn't wipe what you're typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  const changed = name.trim() !== community.name || description.trim() !== (community.description ?? "");
+  const save = async () => {
+    if (!name.trim() || !changed || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await updateCommunity(community.id, {
+        name: name.trim() !== community.name ? name.trim() : undefined,
+        description: description.trim() !== (community.description ?? "") ? description.trim() : undefined,
+      });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Dialog open={open} onClose={onClose} title="Community settings" description={`How ${community.name} is set up.`}>
-      <div className="flex flex-col gap-3">
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
         <Field label="Name">
-          <Input value={community.name} readOnly aria-label="Community name" />
+          <Input value={name} onChange={(e) => setName(e.target.value)} readOnly={!owner} maxLength={100} aria-label="Community name" />
         </Field>
+        {(owner || community.description) && (
+          <Field label="Description" hint={owner ? "What the community is for. People see it before they join." : undefined}>
+            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} readOnly={!owner} maxLength={1024} rows={2} aria-label="Description" />
+          </Field>
+        )}
+        {error && (
+          <p role="alert" className="text-[13px] text-danger">
+            {error}
+          </p>
+        )}
+        {owner && (
+          <div className="flex justify-end">
+            <Button type="submit" variant="primary" disabled={!name.trim() || !changed || busy}>
+              {busy && <Spinner />}
+              Save
+            </Button>
+          </div>
+        )}
         <AddressRow community={community} />
         <div className="rounded-xl border border-line bg-surface px-3.5 py-3 text-[13.5px]">
           <span className="text-muted">Your role: </span>
           <span className="font-medium">{role?.name.replace(/s$/, "") ?? "Member"}</span>
         </div>
+        <PrivacyNote />
         {open && <InvitesList community={community} />}
-        <p className="text-[13px] text-faint">Changing the name, picture and roles comes in a later update.</p>
-      </div>
+        <p className="text-[13px] text-faint">Changing the picture and roles comes in a later update.</p>
+      </form>
+    </Dialog>
+  );
+}
+
+/** A channel's name and topic, for owners and moderators, and deleting it. */
+function ChannelSettingsDialog({
+  open,
+  onClose,
+  community,
+  channelId,
+  onDelete,
+}: {
+  open: boolean;
+  onClose: () => void;
+  community: Community;
+  channelId: string | null;
+  onDelete: () => void;
+}) {
+  const channel = channelId ? community.channels[channelId] : undefined;
+  const updateChannel = useCommunities((s) => s.updateChannel);
+  const [name, setName] = useState("");
+  const [topic, setTopic] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open && channel) {
+      setName(channel.name);
+      setTopic(channel.topic ?? "");
+      setError(null);
+    }
+    // Only when it opens, so a live update doesn't wipe what you're typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, channelId]);
+  if (!channel) return null;
+  const text = channel.kind === "text";
+  const cleanName = text ? name.trim().toLowerCase().replace(/\s+/g, "-") : name.trim();
+  const changed = cleanName !== channel.name || topic.trim() !== (channel.topic ?? "");
+  const save = async () => {
+    if (!cleanName || !changed || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await updateChannel(community.id, channel.id, {
+        name: cleanName !== channel.name ? cleanName : undefined,
+        topic: topic.trim() !== (channel.topic ?? "") ? topic.trim() : undefined,
+      });
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onClose={onClose} title={text ? "Channel settings" : "Voice channel settings"} description={`What ${text ? "#" : ""}${channel.name} is called and what it's for.`}>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <Field label="Name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} data-autofocus />
+        </Field>
+        <Field label="Topic" hint="Shown at the top of the channel.">
+          <Textarea value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={1024} rows={2} placeholder="What people talk about here" />
+        </Field>
+        {error && (
+          <p role="alert" className="text-[13px] text-danger">
+            {error}
+          </p>
+        )}
+        <div className="mt-1 flex items-center justify-between gap-2">
+          <Button type="button" variant="danger" onClick={onDelete}>
+            <Trash2 />
+            Delete channel
+          </Button>
+          <Button type="submit" variant="primary" disabled={!cleanName || !changed || busy}>
+            {busy && <Spinner />}
+            Save
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function RenameCategoryDialog({ open, onClose, community, categoryId }: { open: boolean; onClose: () => void; community: Community; categoryId: string | null }) {
+  const category = community.categories.find((k) => k.id === categoryId);
+  const renameCategory = useCommunities((s) => s.renameCategory);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open && category) {
+      setName(category.name);
+      setError(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, categoryId]);
+  if (!category) return null;
+  const clean = name.trim();
+  const submit = async () => {
+    if (!clean || clean === category.name || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await renameCategory(community.id, category.id, clean);
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onClose={onClose} title="Rename category" description={`A new name for ${category.name}.`}>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <Field label="Name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} data-autofocus />
+        </Field>
+        {error && (
+          <p role="alert" className="text-[13px] text-danger">
+            {error}
+          </p>
+        )}
+        <div className="mt-1 flex justify-end">
+          <Button type="submit" variant="primary" disabled={!clean || clean === category.name || busy}>
+            {busy && <Spinner />}
+            Rename
+          </Button>
+        </div>
+      </form>
     </Dialog>
   );
 }

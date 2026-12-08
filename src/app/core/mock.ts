@@ -1832,6 +1832,13 @@ export const mockApi: CoreApi = {
   async communityInvites() {
     return [];
   },
+  // The preview changes its sample communities itself (core/communities.ts).
+  async updateCommunityChannel() {},
+  async deleteCommunityChannel() {},
+  async renameCommunityCategory() {},
+  async deleteCommunityCategory() {},
+  async updateCommunity() {},
+  async removeCommunityMember() {},
   async revokeCommunityInvite() {},
   async pairMailboxServer() {
     throw new CoreError("Adding a mailbox needs the desktop app.");

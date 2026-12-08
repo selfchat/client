@@ -9,7 +9,7 @@ import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
+import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
 import { hasOlder, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
@@ -23,7 +23,7 @@ import {
   useSendCommunityMessage,
 } from "../core/community-queries";
 import { useDraft, useDrafts } from "../core/drafts";
-import { LIVE, ME, memberContact, roleOf, useCommunities, type Community, type Channel } from "../core/communities";
+import { LIVE, ME, canManageChannels, memberContact, roleOf, useCommunities, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WIDE_FOR_MEMBERS, WIDE_FOR_CHANNELS, useMediaQuery } from "../lib/media-query";
 import { EmojiButton } from "./emoji-button";
@@ -298,6 +298,9 @@ function ChannelHeader({
       : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channel.id, true) },
     { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
     { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
+    ...(canManageChannels(community)
+      ? [{ label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channel.id) }]
+      : []),
   ];
   return (
     <PaneHeader>

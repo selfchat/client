@@ -260,6 +260,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             create_community_invite,
             community_invites,
             revoke_community_invite,
+            update_community_channel,
+            delete_community_channel,
+            rename_community_category,
+            delete_community_category,
+            update_community,
+            remove_community_member,
             set_push_token,
             clear_push_token,
         ])

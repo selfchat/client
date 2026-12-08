@@ -2172,6 +2172,54 @@ async revokeCommunityInvite(communityId: string, code: string) : Promise<Result<
     else return { status: "error", error: e  as any };
 }
 },
+async updateCommunityChannel(communityId: string, channelId: string, name: string | null, topic: string | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_community_channel", { communityId, channelId, name, topic }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteCommunityChannel(communityId: string, channelId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_community_channel", { communityId, channelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async renameCommunityCategory(communityId: string, categoryId: string, name: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_community_category", { communityId, categoryId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteCommunityCategory(communityId: string, categoryId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_community_category", { communityId, categoryId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateCommunity(communityId: string, name: string | null, description: string | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_community", { communityId, name, description }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removeCommunityMember(communityId: string, identity: string, ban: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_community_member", { communityId, identity, ban }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * This phone's push token from Google or Apple: your mailboxes wake the
  * app with it when mail arrives while it's closed. `platform` is "fcm",

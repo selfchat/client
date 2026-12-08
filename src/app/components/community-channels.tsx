@@ -8,7 +8,7 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, LogOut, Plus, Settings, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, LogOut, Pencil, Plus, Settings, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
@@ -94,6 +94,8 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
             run: () => moveTo(channelId, { category: t.id, index: listOf(community, t.id)?.length ?? 0 }),
           })),
         },
+        { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channelId) },
+        { label: "Delete channel", icon: <Trash2 />, danger: true, run: () => show("deleteChannel", community.id, channelId) },
       );
     }
     menu.open(at, items);
@@ -119,6 +121,8 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
       { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, categoryId) },
       step(-1, "Move up", <ArrowUp />),
       step(1, "Move down", <ArrowDown />),
+      { label: "Rename category", icon: <Pencil />, run: () => show("renameCategory", community.id, categoryId) },
+      { label: "Delete category", icon: <Trash2 />, danger: true, run: () => show("deleteCategory", community.id, categoryId) },
     ]);
   };
 

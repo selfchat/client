@@ -288,6 +288,24 @@ export const tauriApi: CoreApi = {
   },
   createCommunityInvite: (communityId, maxUses, expiresAt) => un(commands.createCommunityInvite(communityId, maxUses, expiresAt)),
   communityInvites: (communityId) => un(commands.communityInvites(communityId)),
+  updateCommunityChannel: async (communityId, channelId, name, topic) => {
+    await un(commands.updateCommunityChannel(communityId, channelId, name, topic));
+  },
+  deleteCommunityChannel: async (communityId, channelId) => {
+    await un(commands.deleteCommunityChannel(communityId, channelId));
+  },
+  renameCommunityCategory: async (communityId, categoryId, name) => {
+    await un(commands.renameCommunityCategory(communityId, categoryId, name));
+  },
+  deleteCommunityCategory: async (communityId, categoryId) => {
+    await un(commands.deleteCommunityCategory(communityId, categoryId));
+  },
+  updateCommunity: async (communityId, name, description) => {
+    await un(commands.updateCommunity(communityId, name, description));
+  },
+  removeCommunityMember: async (communityId, identity, ban) => {
+    await un(commands.removeCommunityMember(communityId, identity, ban));
+  },
   revokeCommunityInvite: async (communityId, code) => {
     await un(commands.revokeCommunityInvite(communityId, code));
   },
