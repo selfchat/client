@@ -47,9 +47,6 @@ jobs:
     uses: ./.github/workflows/release-steps.yml
     with:
       runner: ${{ vars.RELEASE_RUNNER || '"ubuntu-latest"' }}
-    # Only the secret the release needs, not every secret in the repository.
-    secrets:
-      RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
 
   fallback:
     needs: github
@@ -57,6 +54,3 @@ jobs:
     uses: ./.github/workflows/release-steps.yml
     with:
       runner: ${{ vars.RELEASE_FALLBACK_RUNNER || '["self-hosted","ARM64"]' }}
-    # Only the secret the release needs, not every secret in the repository.
-    secrets:
-      RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}

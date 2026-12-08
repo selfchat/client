@@ -10,10 +10,6 @@ on:
         description: 'runs-on, as JSON: "ubuntu-latest" or ["self-hosted","ARM64"]'
         required: true
         type: string
-    secrets:
-      RELEASES_DEPLOY_KEY:
-        description: "Deploy key that pushes to selfchat/client-releases"
-        required: true
     outputs:
       started:
         description: "true once a runner took the job, so a failure after that isn't retried elsewhere"
