@@ -303,6 +303,7 @@ const defaultSettings: Settings = {
   myMessagesColor: null,
   backgroundConnection: true,
   pushViaGoogle: false,
+  communityRail: [],
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,

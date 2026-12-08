@@ -319,7 +319,32 @@ pub(crate) fn message(m: proto::Message, me: &str, others: &[proto::Message]) ->
     }
 }
 
+/// Meta key: when the column of communities last changed (ms), to sync it.
+const RAIL_AT: &str = "community_rail_changed_at";
+
 impl Core {
+    /// The column of communities changed on this device: tell your other devices.
+    pub(crate) fn rail_changed(&self, s: &crate::Session, rail: &[crate::RailEntry]) -> Result<()> {
+        let at = crate::now_ms().max(Self::rail_at(s)? + 1);
+        s.store.set_meta(RAIL_AT, &at.to_string())?;
+        self.tell_own(s, &crate::own::OwnNote::CommunityRail { rail: rail.to_vec(), at })
+    }
+
+    fn rail_at(s: &crate::Session) -> Result<i64> {
+        Ok(s.store.meta(RAIL_AT)?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0))
+    }
+
+    /// The column of communities from another of your devices, if it's newer.
+    pub(crate) fn apply_rail(&self, s: &crate::Session, rail: Vec<crate::RailEntry>, at: i64) -> Result<()> {
+        if at <= Self::rail_at(s)? {
+            return Ok(());
+        }
+        let mut settings = s.store.settings()?;
+        settings.community_rail = rail;
+        s.store.put_settings(&settings)?;
+        s.store.set_meta(RAIL_AT, &at.to_string())
+    }
+
     /// Your identity, as community servers know you.
     pub(crate) fn my_identity(&self) -> Result<String> {
         self.with(|s| Ok(s.me()))

@@ -162,7 +162,6 @@ interface CommunitiesState {
   lastCommunity: string | null;
   /** People you sent a friend request to from a community. */
   requested: string[];
-  setOrder: (ids: string[]) => void;
   update: (id: string, fn: (c: Community) => Community) => void;
   open: (communityId: string, channelId: string | null) => void;
   readCommunity: (id: string) => void;
@@ -255,8 +254,6 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   lastChannel: {},
   lastCommunity: null,
   requested: [],
-  setOrder: (ids) =>
-    set((s) => ({ communities: ids.map((id) => s.communities.find((c) => c.id === id)!).filter(Boolean) })),
   update: (id, fn) => set((s) => ({ communities: s.communities.map((c) => (c.id === id ? fn(c) : c)) })),
   open: (communityId, channelId) => {
     set((s) => ({ lastCommunity: communityId, lastChannel: channelId ? { ...s.lastChannel, [communityId]: channelId } : s.lastChannel }));

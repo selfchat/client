@@ -1079,6 +1079,27 @@ pub struct Settings {
     /// Off by default; Google then sees that this phone gets a message
     /// (never who from or what).
     pub push_via_google: bool,
+    /// The column of communities: your order, and folders. Follows you to
+    /// all your devices; the communities never see it.
+    pub community_rail: Vec<RailEntry>,
+}
+
+/// One place in the column of communities.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RailEntry {
+    /// A community, by its key.
+    Community { id: String },
+    /// A folder of communities, in order.
+    #[serde(rename_all = "camelCase")]
+    Folder {
+        id: String,
+        name: String,
+        /// One of the role colours' names (volt, aqua, sky, lilac, rose, amber).
+        color: String,
+        communities: Vec<String>,
+    },
 }
 
 impl Settings {
@@ -1484,6 +1505,7 @@ impl Default for Settings {
             my_messages_color: None,
             background_connection: true,
             push_via_google: false,
+            community_rail: Vec::new(),
         }
     }
 }

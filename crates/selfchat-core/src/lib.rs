@@ -728,6 +728,9 @@ impl Core {
             if before.privacy != settings.privacy {
                 self.privacy_changed(s, &settings.privacy)?;
             }
+            if before.community_rail != settings.community_rail {
+                self.rail_changed(s, &settings.community_rail)?;
+            }
             Ok(settings)
         })
     }

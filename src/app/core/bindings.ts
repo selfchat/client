@@ -4178,6 +4178,18 @@ export type ProfileTo =
  */
 "friends"
 /**
+ * One place in the column of communities.
+ */
+export type RailEntry = 
+/**
+ * A community, by its key.
+ */
+{ kind: "community"; id: string } | 
+/**
+ * A folder of communities, in order.
+ */
+{ kind: "folder"; id: string; name: string; color: string; communities: string[] }
+/**
  * One emoji's reactions on a message.
  */
 export type ReactionInfo = { emoji: string; count: number; 
@@ -4464,7 +4476,12 @@ backgroundConnection: boolean;
  * Off by default; Google then sees that this phone gets a message
  * (never who from or what).
  */
-pushViaGoogle: boolean }
+pushViaGoogle: boolean; 
+/**
+ * The column of communities: your order, and folders. Follows you to
+ * all your devices; the communities never see it.
+ */
+communityRail: RailEntry[] }
 /**
  * Your own app's client ID, and for Google its client secret (Google
  * doesn't treat a desktop app's as secret, but it stays in the key store
