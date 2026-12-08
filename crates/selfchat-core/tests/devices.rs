@@ -124,6 +124,9 @@ async fn link_a_device_and_stay_in_sync() {
         })
         .await;
     }
+    // Delivery times stay on the laptop it was sent from, and the phone knows.
+    assert!(laptop.core.message_info(&from_laptop.id).unwrap().sent_here);
+    assert!(!phone.core.message_info(&from_laptop.id).unwrap().sent_here);
 
     // Read on the laptop: read on the phone.
     bob.core.send_message(&id, "unread?").unwrap();
