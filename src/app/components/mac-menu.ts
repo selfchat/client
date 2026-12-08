@@ -24,6 +24,11 @@ function stepTextSize(step: -1 | 0 | 1) {
 }
 
 /** Sets up the menu bar on a Mac. Mount once, inside the app. */
+/** Asks the focused message bar to make its selection bold (`**`) or italic (`*`). */
+function format(mark: string) {
+  document.activeElement?.dispatchEvent(new CustomEvent("selfchat:format", { detail: mark }));
+}
+
 export function useMacMenu() {
   const navigate = useNavigate();
   useEffect(() => {
@@ -85,6 +90,10 @@ export function useMacMenu() {
               await PredefinedMenuItem.new({ item: "Copy", text: "Copy" }),
               await PredefinedMenuItem.new({ item: "Paste", text: "Paste" }),
               await PredefinedMenuItem.new({ item: "SelectAll", text: "Select all" }),
+              await sep(),
+              // The message bar wraps its selection itself (see chat.tsx).
+              await MenuItem.new({ text: "Bold", accelerator: "CmdOrCtrl+B", action: () => format("**") }),
+              await MenuItem.new({ text: "Italic", accelerator: "CmdOrCtrl+I", action: () => format("*") }),
               await sep(),
               // Both open rather than toggle, so a key press the window also
               // sees can't undo what the menu did.

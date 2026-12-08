@@ -25,6 +25,7 @@ mod gif_key;
 mod groups;
 mod invites;
 mod first;
+mod formatting;
 mod lock;
 pub mod preview;
 mod rich;
@@ -65,6 +66,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 pub use error::{Error, Result};
+pub use formatting::plain_text;
 pub use selfchat_proto::{friend_link, identity};
 use identity::{safety_code, DeviceCert, DeviceKey, Identity, IdentityId, RecoveryWords};
 use secrets::SecretStore;

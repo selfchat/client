@@ -366,6 +366,45 @@ export const Composer = forwardRef<
       });
     };
 
+    /** Wraps the selection in a formatting mark (`**` bold, `*` italic), or unwraps it if it's already wrapped. */
+    const wrap = (mark: string) => {
+      const el = inner.current;
+      if (!el) return;
+      const [s, e] = [el.selectionStart, el.selectionEnd];
+      const before = text.slice(0, s);
+      const after = text.slice(e);
+      // Italic inside bold isn't wrapped in italic yet.
+      const wrapped = before.endsWith(mark) && after.startsWith(mark) && !(mark === "*" && before.endsWith("**") && !before.endsWith("***"));
+      const next = wrapped
+        ? before.slice(0, -mark.length) + text.slice(s, e) + after.slice(mark.length)
+        : before + mark + text.slice(s, e) + mark + after;
+      const shift = wrapped ? -mark.length : mark.length;
+      pendingSelection.current = [s + shift, e + shift];
+      setText(next);
+      noteTyping(next);
+      setCursor(e + shift);
+    };
+    // Puts the selection back once the wrapped text is in the box.
+    const pendingSelection = useRef<[number, number] | null>(null);
+    useLayoutEffect(() => {
+      const el = inner.current;
+      const sel = pendingSelection.current;
+      if (!el || !sel) return;
+      pendingSelection.current = null;
+      el.focus();
+      el.setSelectionRange(sel[0], sel[1]);
+    }, [text]);
+    const wrapRef = useRef(wrap);
+    wrapRef.current = wrap;
+    // The Mac menu bar's Bold and Italic reach the focused message bar this way.
+    useEffect(() => {
+      const el = inner.current;
+      if (!el) return;
+      const onFormat = (ev: Event) => wrapRef.current((ev as CustomEvent<string>).detail);
+      el.addEventListener("selfchat:format", onFormat);
+      return () => el.removeEventListener("selfchat:format", onFormat);
+    }, []);
+
     const insert = (piece: string) => {
       const el = inner.current;
       replaceRange(el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length, piece);
@@ -414,7 +453,11 @@ export const Composer = forwardRef<
           return;
         }
       }
-      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      const mark = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey ? { b: "**", i: "*" }[e.key.toLowerCase()] : undefined;
+      if (mark) {
+        e.preventDefault();
+        wrap(mark);
+      } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
         send();
       } else if (e.key === "ArrowUp" && !text && onEditLast) {
