@@ -10,6 +10,8 @@ import { ME, memberContact, roleOf, type Community, type Member, type RoleColor 
 import { useUi } from "../core/ui-store";
 import { useProfileTrigger } from "./profile-card";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
+import { statusText } from "./custom-status";
+import { bannerStyle } from "../lib/banner";
 
 /** Names in a role's colour. Spelled out so the styles are generated. */
 export const ROLE_TEXT: Record<RoleColor, string> = {
@@ -94,19 +96,34 @@ function MemberRow({ community, member: m }: { community: Community; member: Mem
   };
   const role = roleOf(community, m);
   const offline = m.status === "offline";
+  // What the app knows of them: you, and people you've added.
+  const known = m.id === ME ? profile : contacts.find((c) => c.identityId === m.id);
+  const status = statusText(known?.status);
+  const banner = known?.banner;
   return (
     <li>
       {menu.menu}
       <span
         {...trigger}
         onContextMenu={onContextMenu}
-        className={cn("flex items-center gap-2.5 rounded-[10px] px-2 py-1 hover:bg-hover", trigger.className, offline && "opacity-60")}
-        aria-label={`${m.name}${role ? `, ${role.name.replace(/s$/, "")}` : ""}, ${m.status === "busy" ? "do not disturb" : m.status}`}
+        className={cn("relative flex items-center gap-2.5 overflow-hidden rounded-[10px] px-2 py-1 hover:bg-hover", trigger.className, offline && "opacity-60")}
+        aria-label={`${m.name}${role ? `, ${role.name.replace(/s$/, "")}` : ""}, ${m.status === "busy" ? "do not disturb" : m.status}${status ? `, ${status}` : ""}`}
       >
-        <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={m.id === ME ? (profile?.avatar ?? null) : null} />
-        <span className={cn("min-w-0 flex-1 truncate text-[14px]", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
-          {m.name}
-          {m.id === ME && <span className="text-faint"> (you)</span>}
+        {banner && (
+          // Their banner, faintly, fading out towards their name.
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0 opacity-25 [mask-image:linear-gradient(to_left,black,transparent_85%)]"
+            style={bannerStyle(banner, m.color)}
+          />
+        )}
+        <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />
+        <span className="relative min-w-0 flex-1">
+          <span className={cn("block truncate text-[14px]", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
+            {m.name}
+            {m.id === ME && <span className="text-faint"> (you)</span>}
+          </span>
+          {status && <span className="block truncate text-[12px] text-faint">{status}</span>}
         </span>
       </span>
     </li>
