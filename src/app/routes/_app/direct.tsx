@@ -45,7 +45,7 @@ export function BackToChats() {
   return (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="bar"
       aria-label="Back to your chats"
       className="-ml-1 shrink-0"
       onClick={() => {

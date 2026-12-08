@@ -371,7 +371,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         {group && <JoinCall chat={chat} people />}
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="bar"
           aria-label="Voice call"
           data-tooltip={inCall ? "You're already in a call" : group ? (chat.groupCall ? "A call is going. Join it." : "Call everyone") : "Voice call"}
           data-tooltip-side="bottom"
@@ -383,7 +383,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         {!group && (
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="bar"
             aria-label="Video call"
             data-tooltip={!CAN_DO_VIDEO ? "Video calls need a newer system" : inCall ? "You're already in a call" : "Video call"}
             data-tooltip-side="bottom"
@@ -397,7 +397,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           <>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="bar"
               aria-label="Search messages"
               aria-pressed={searching}
               data-tooltip="Search messages (Ctrl+F)"
@@ -409,7 +409,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             <ChatPinsButton chatId={chat.id} />
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="bar"
               aria-label={inspectorOpen ? "Hide details" : "Show details"}
               aria-expanded={inspectorOpen}
               data-tooltip={inspectorOpen ? "Hide details" : "Show details"}
@@ -422,7 +422,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         )}
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="bar"
           aria-label="More"
           data-tooltip="More"
           data-tooltip-side="bottom"

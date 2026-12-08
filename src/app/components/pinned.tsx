@@ -105,7 +105,7 @@ export function PinsButton({ count, pressed, onClick }: { count: number; pressed
   return (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="bar"
       aria-label={count ? `Pinned messages, ${count}` : "Pinned messages"}
       aria-pressed={pressed}
       data-tooltip="Pinned messages"

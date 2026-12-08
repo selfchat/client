@@ -307,7 +307,7 @@ function ChannelHeader({
     <PaneHeader>
       {menu.menu}
       {!docked && (
-        <Button variant="ghost" size="icon-sm" aria-label="Show channels" data-tooltip="Show channels" data-tooltip-side="bottom" onClick={() => setChannelsOpen(true)}>
+        <Button variant="ghost" size="bar" aria-label="Show channels" data-tooltip="Show channels" data-tooltip-side="bottom" onClick={() => setChannelsOpen(true)}>
           <PanelLeft />
         </Button>
       )}
@@ -326,7 +326,7 @@ function ChannelHeader({
       {onSearch && !narrow && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="bar"
           aria-label="Search messages"
           aria-pressed={searching}
           data-tooltip="Search messages (Ctrl+F)"
@@ -339,7 +339,7 @@ function ChannelHeader({
       {pins && !narrow && <PinsButton count={pins.count} pressed={pins.shown} onClick={pins.toggle} />}
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="bar"
         aria-label={membersShown ? "Hide members" : "Show members"}
         aria-pressed={membersShown}
         data-tooltip={membersShown ? "Hide members" : "Show members"}
@@ -351,7 +351,7 @@ function ChannelHeader({
       </Button>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="bar"
         aria-label="More"
         data-tooltip="More"
         data-tooltip-side="bottom"
