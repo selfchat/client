@@ -253,6 +253,9 @@ pub struct MessageInfo {
     /// Each person it was sent to. Empty for messages sent before this was
     /// kept, which only have `status`.
     pub people: Vec<MessageReceipt>,
+    /// Sent from this device. Delivery times come back only to the device a
+    /// message was sent from; your other devices have read times alone.
+    pub sent_here: bool,
 }
 
 /// Where one of your messages is for one person. Times in milliseconds.
@@ -709,6 +712,26 @@ pub struct CallInfo {
     /// You're sharing your screen in this call.
     #[serde(default)]
     pub screen: bool,
+    /// In a voice channel: a moderator turned your microphone off, and only
+    /// a moderator can turn it on again.
+    #[serde(default)]
+    pub muted_by_moderator: bool,
+}
+
+/// What a moderator did to you in a voice channel, for a notice. `by` is
+/// the moderator's identity.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum VoiceNotice {
+    /// Moved you to another voice channel.
+    Moved { channel: String, by: String },
+    /// Took you out of the voice channel.
+    Removed { by: String },
+    /// Turned your microphone off.
+    MicOff { by: String },
+    /// Let you turn your microphone on again.
+    MicOn { by: String },
 }
 
 /// Your camera or your shared screen in a call.
@@ -1592,6 +1615,9 @@ pub enum CoreEvent {
     Devices,
     /// The call on this device started, changed or ended.
     Call,
+    /// A moderator moved you, took you out of a voice channel, or turned
+    /// your microphone off or on.
+    VoiceNotice { community: String, notice: VoiceNotice },
     /// A call ended in a way worth a sound of its own. Comes just before the
     /// `Call` event that says it ended.
     #[serde(rename_all = "camelCase")]

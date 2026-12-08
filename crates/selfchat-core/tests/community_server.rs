@@ -233,7 +233,38 @@ async fn create_invite_join_and_talk() {
     assert!(alice_audio.loudness(400) < 0.001, "nothing from a muted Bob");
     nb.set_microphone(true);
 
-    // Bob leaves the voice channel; Alice sees him go.
+    // Alice, the owner, turns Bob's microphone off: his call shows it.
+    na.mute_in_voice(&made.id, &bob_id, true).await.unwrap();
+    let nb5 = nb.clone();
+    until("Bob's microphone is locked", Box::new(move || nb5.current_call().is_some_and(|c| c.muted_by_moderator))).await;
+    na.mute_in_voice(&made.id, &bob_id, false).await.unwrap();
+    let nb6 = nb.clone();
+    until("Bob's microphone is allowed again", Box::new(move || nb6.current_call().is_some_and(|c| !c.muted_by_moderator))).await;
+
+    // She moves him to the den: his call follows, and stays on.
+    let den = na.create_community_channel(&made.id, "Den", true, None).await.unwrap();
+    na.move_in_voice(&made.id, &bob_id, &den).await.unwrap();
+    let (nb7, den7) = (nb.clone(), den.clone());
+    until("Bob's call moves to the den", Box::new(move || nb7.current_call().is_some_and(|c| c.chat_id == den7))).await;
+    let na7 = na.clone();
+    until("Alice sees Bob go", Box::new(move || na7.current_call().is_some_and(|c| c.people.is_empty()))).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(nb.current_call().is_some_and(|c| c.chat_id == den), "a move isn't taken for being taken out");
+
+    // A voice channel can have a limit: the den takes one, and it's full.
+    na.update_community_channel(&made.id, &den, None, None, Some(1)).await.unwrap();
+    let den_seen = nb.community(&made.id).await.unwrap();
+    assert_eq!(den_seen.channels.iter().find(|c| c.id == den).and_then(|c| c.voice_limit), Some(1));
+
+    // Taken out of voice: Bob's call ends.
+    na.disconnect_from_voice(&made.id, &bob_id).await.unwrap();
+    let nb8 = nb.clone();
+    until("Bob is taken out", Box::new(move || nb8.current_call().is_none())).await;
+
+    // Bob joins the lounge again, then leaves; Alice sees him come and go.
+    nb.join_voice_channel(&made.id, &lounge, "Lounge").await.unwrap();
+    let (na9, bob9) = (na.clone(), bob_id.clone());
+    until("Alice sees Bob back", Box::new(move || na9.current_call().is_some_and(|c| c.people.iter().any(|p| p.identity == bob9)))).await;
     nb.hang_up();
     let nb4 = nb.clone();
     until("Bob's call ends", Box::new(move || nb4.current_call().is_none())).await;

@@ -1110,15 +1110,15 @@ function CallControls({ call, big = false, bar = false, up = false }: { call: Ca
         <Button
           variant={big ? "secondary" : "ghost"}
           size={size}
-          aria-pressed={!call.microphone}
-          aria-label={call.microphone ? "Mute microphone" : "Unmute microphone"}
-          data-tooltip={tip(call.microphone ? "Mute microphone" : "Unmute microphone", microphoneKey)}
-          className={cn("rounded-r-none", !call.microphone && off)}
+          aria-pressed={!call.microphone || call.mutedByModerator}
+          aria-label={call.mutedByModerator ? "A moderator turned off your microphone" : call.microphone ? "Mute microphone" : "Unmute microphone"}
+          data-tooltip={call.mutedByModerator ? "A moderator turned off your microphone" : tip(call.microphone ? "Mute microphone" : "Unmute microphone", microphoneKey)}
+          className={cn("rounded-r-none", (!call.microphone || call.mutedByModerator) && off)}
           onClick={() => void attempt(() => api.setMicrophone(!call.microphone))}
         >
           <AnimatePresence mode="wait" initial={false}>
-            <motion.span key={call.microphone ? "on" : "off"} {...fade} className="inline-flex">
-              {call.microphone ? <Mic /> : <MicOff />}
+            <motion.span key={call.microphone && !call.mutedByModerator ? "on" : "off"} {...fade} className="inline-flex">
+              {call.microphone && !call.mutedByModerator ? <Mic /> : <MicOff />}
             </motion.span>
           </AnimatePresence>
         </Button>

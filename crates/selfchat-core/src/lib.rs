@@ -1423,6 +1423,9 @@ mod tests {
         a.close_chat(&group.id, true).unwrap();
         a.block(carol).unwrap();
         a.decline_request(dave).unwrap();
+        let gif = |id: &str| GifInfo { id: id.into(), title: format!("GIF {id}"), width: 200, height: 150 };
+        a.add_gif_favorite(gif("one"), b"GIF89a one").unwrap();
+        a.add_gif_favorite(gif("two"), b"GIF89a two").unwrap();
         let file = dirs[0].path().join("all.selfchat-backup");
         a.export_backup(&file).unwrap();
 
@@ -1441,6 +1444,9 @@ mod tests {
         assert_eq!(g.owner.as_deref(), Some(acct.profile.identity_id.as_str()));
         assert!(g.grants.iter().any(|x| x.identity == *bob && x.add_people && x.edit_group));
         assert_eq!(r.blocked_people().unwrap().iter().map(|c| c.identity_id.clone()).collect::<Vec<_>>(), vec![carol.clone()]);
+        // Favourite GIFs, whole and in the same order.
+        assert_eq!(r.gif_favorites().unwrap(), a.gif_favorites().unwrap());
+        assert_eq!(r.gif_favorite_data("two").unwrap().as_deref(), Some(&b"GIF89a two"[..]));
         r.with(|s| {
             assert!(s.store.is_declined(dave)?);
             Ok(())

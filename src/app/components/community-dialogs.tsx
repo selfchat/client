@@ -528,12 +528,14 @@ function ChannelSettingsDialog({
   const updateChannel = useCommunities((s) => s.updateChannel);
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
+  const [limit, setLimit] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (open && channel) {
       setName(channel.name);
       setTopic(channel.topic ?? "");
+      setLimit(channel.voiceLimit ? String(channel.voiceLimit) : "");
       setError(null);
     }
     // Only when it opens, so a live update doesn't wipe what you're typing.
@@ -542,7 +544,10 @@ function ChannelSettingsDialog({
   if (!channel) return null;
   const text = channel.kind === "text";
   const cleanName = text ? name.trim().toLowerCase().replace(/\s+/g, "-") : name.trim();
-  const changed = cleanName !== channel.name || topic.trim() !== (channel.topic ?? "");
+  // A voice channel's most people at once: empty or 0 for any number.
+  const limitNumber = Math.min(VOICE_LIMIT, Math.max(0, Math.floor(Number(limit) || 0)));
+  const limitChanged = !text && limitNumber !== (channel.voiceLimit ?? 0);
+  const changed = cleanName !== channel.name || topic.trim() !== (channel.topic ?? "") || limitChanged;
   const save = async () => {
     if (!cleanName || !changed || busy) return;
     setBusy(true);
@@ -551,6 +556,7 @@ function ChannelSettingsDialog({
       await updateChannel(community.id, channel.id, {
         name: cleanName !== channel.name ? cleanName : undefined,
         topic: topic.trim() !== (channel.topic ?? "") ? topic.trim() : undefined,
+        voiceLimit: limitChanged ? limitNumber : undefined,
       });
       onClose();
     } catch (e) {
@@ -574,6 +580,11 @@ function ChannelSettingsDialog({
         <Field label="Topic" hint="Shown at the top of the channel.">
           <Textarea value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={1024} rows={2} placeholder="What people talk about here" />
         </Field>
+        {!text && (
+          <Field label="Most people at once" hint={`Up to ${VOICE_LIMIT}, or leave it empty for any number. People who may move others can still join when it's full.`}>
+            <Input type="number" inputMode="numeric" min={0} max={VOICE_LIMIT} value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="Any number" />
+          </Field>
+        )}
         {error && (
           <p role="alert" className="text-[13px] text-danger">
             {error}
@@ -593,6 +604,9 @@ function ChannelSettingsDialog({
     </Dialog>
   );
 }
+
+/** The highest limit a voice channel can have (the protocol's `limits::VOICE_LIMIT`). */
+const VOICE_LIMIT = 99;
 
 function RenameCategoryDialog({ open, onClose, community, categoryId }: { open: boolean; onClose: () => void; community: Community; categoryId: string | null }) {
   const category = community.categories.find((k) => k.id === categoryId);

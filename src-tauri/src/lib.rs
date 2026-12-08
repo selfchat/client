@@ -276,6 +276,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             report_community,
             community_reports,
             close_community_report,
+            mute_in_voice,
+            move_in_voice,
+            disconnect_from_voice,
             set_push_token,
             clear_push_token,
         ])
