@@ -112,7 +112,18 @@ async fn link_a_device_and_stay_in_sync() {
     eventually("Bob gets the laptop's message", || bob.bodies(&id).len() == 4).await;
     eventually("the phone gets it too", || phone.bodies(&id).len() == 4).await;
     let on_phone = phone.core.messages(&id, None, 10).unwrap();
-    assert!(on_phone.iter().find(|m| m.body == "from my laptop").unwrap().mine);
+    let from_laptop = on_phone.iter().find(|m| m.body == "from my laptop").unwrap();
+    assert!(from_laptop.mine);
+
+    // Bob reads it: Message info on the phone says so, not only the laptop's.
+    bob.core.mark_read(&id).unwrap();
+    for (device, name) in [(&phone, "phone"), (&laptop, "laptop")] {
+        eventually(&format!("the {name} shows Bob read it"), || {
+            let info = device.core.message_info(&from_laptop.id).unwrap();
+            info.people.len() == 1 && info.people[0].read_at.is_some()
+        })
+        .await;
+    }
 
     // Read on the laptop: read on the phone.
     bob.core.send_message(&id, "unread?").unwrap();
