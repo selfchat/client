@@ -5,6 +5,7 @@
  * this from sample data (`mock-communities.ts`).
  */
 import { create } from "zustand";
+import { isTauri } from "@tauri-apps/api/core";
 import { moveCategory, moveChannel, type Place } from "../lib/channel-order";
 import { AVATAR_COLORS, api, type Contact } from "./api";
 import type { CommunityView } from "./bindings";
@@ -22,7 +23,10 @@ import { errorMessage } from "./errors";
 import { sampleCommunities } from "./mock-communities";
 
 /** Real communities, on community servers (not the preview's samples). */
-export const LIVE = api.kind === "tauri";
+// The same rule as `api` in api.ts, worked out here rather than read from
+// `api`: api.ts loads the preview's samples, which load this file, so `api`
+// isn't ready yet while this file starts.
+export const LIVE = isTauri() && import.meta.env.VITE_SELFCHAT_DEMO !== "1";
 
 /** The colours a role can have: the brand's role tokens. */
 export type RoleColor = "volt" | "aqua" | "sky" | "lilac" | "rose" | "amber";
@@ -215,7 +219,8 @@ interface CommunitiesState {
 }
 
 export const useCommunities = create<CommunitiesState>((set, get) => ({
-  communities: LIVE ? [] : sampleCommunities(),
+  // The preview's samples arrive just after start: see the end of this file.
+  communities: [],
   loaded: !LIVE,
   typing: {},
   load: async () => {
@@ -855,3 +860,7 @@ export function mentionsYou(text: string, community: Community, myIdentity: stri
   if (me?.name && said.includes(`@${me.name.toLowerCase()}`)) return true;
   return !!myIdentity && said.includes(`@someone (${myIdentity.slice(0, 6).toLowerCase()})`);
 }
+
+// The preview's sample communities, once every file has loaded: the samples
+// are built from this file's roles, so they can't be made while it starts.
+if (!LIVE) queueMicrotask(() => useCommunities.setState({ communities: sampleCommunities() }));
