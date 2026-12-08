@@ -439,6 +439,10 @@ export interface CoreApi {
   /** Puts the channels and categories in this order: every one exactly once. */
   setCommunityLayout(communityId: string, loose: string[], categories: [string, string[]][]): Promise<void>;
   createCommunityInvite(communityId: string, maxUses: number | null, expiresAt: number | null): Promise<CommunityInviteView>;
+  /** The community's invites that still work: all of them for owners and moderators, your own for others. */
+  communityInvites(communityId: string): Promise<CommunityInviteView[]>;
+  /** Turns an invite off: its link stops working at once. */
+  revokeCommunityInvite(communityId: string, code: string): Promise<void>;
   /** Pairs with a node using the link `selfchat-server pair` shows. */
   pairMailboxServer(link: string): Promise<Mailbox[]>;
   removeMailbox(id: string): Promise<Mailbox[]>;

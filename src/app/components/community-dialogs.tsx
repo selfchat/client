@@ -5,11 +5,28 @@
  */
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Copy, Hash, Server, Volume2 } from "@selfchat/ui/icons";
+import { Check, Copy, Hash, Search, Server, Volume2 } from "@selfchat/ui/icons";
+import { useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import { Button, Dialog, Field, Input, Select, Spinner, Switch, cn } from "@selfchat/ui";
+import { AnimatePresence, motion } from "motion/react";
+import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, cn, collapse } from "@selfchat/ui";
 import { LIVE, roleOf, useCommunities, type Community } from "../core/communities";
 import { api, errorMessage } from "../core/api";
+import type { CommunityInviteView } from "../core/bindings";
+import { qk, useChats, useProfile } from "../core/queries";
+import {
+  DEFAULT_EXPIRES,
+  DEFAULT_MAX_USES,
+  EXPIRES_CHOICES,
+  MAX_USES_CHOICES,
+  expiresAt,
+  inviteSummary,
+  maxUses,
+  usesText,
+  whenText,
+  type ExpiresChoice,
+  type MaxUsesChoice,
+} from "../lib/invite-limits";
 
 type Kind = "invite" | "settings" | "notifications" | "addChannel" | "addCategory";
 
@@ -90,29 +107,48 @@ function AddressRow({ community }: { community: Community }) {
 
 function InviteDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
   const sample = `selfchat://community/${community.id}?server=${community.address}`;
-  const [link, setLink] = useState<string | null>(LIVE ? null : sample);
+  const [expires, setExpires] = useState<ExpiresChoice>(DEFAULT_EXPIRES);
+  const [uses, setUses] = useState<MaxUsesChoice>(DEFAULT_MAX_USES);
+  const [invite, setInvite] = useState<CommunityInviteView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // A new link each time the dialog opens, made by the community server.
+  // Each time the dialog opens it starts from the usual choices.
   useEffect(() => {
-    if (!open || !LIVE) return;
+    if (open) {
+      setExpires(DEFAULT_EXPIRES);
+      setUses(DEFAULT_MAX_USES);
+    }
+  }, [open]);
+  // A new link when the dialog opens and whenever a choice changes, made by the community server.
+  useEffect(() => {
+    if (!open) return;
     let cancelled = false;
-    setLink(null);
+    setInvite(null);
     setError(null);
+    const limits = { maxUses: maxUses(uses), expiresAt: expiresAt(expires, Date.now()) };
+    if (!LIVE) {
+      setInvite({ code: "sample", link: sample, uses: 0, by: "", ...limits });
+      return;
+    }
     api
-      .createCommunityInvite(community.id, null, null)
-      .then((i) => !cancelled && setLink(i.link))
+      .createCommunityInvite(community.id, limits.maxUses, limits.expiresAt)
+      .then((i) => !cancelled && setInvite(i))
       .catch((e) => !cancelled && setError(errorMessage(e)));
     return () => {
       cancelled = true;
     };
-  }, [open, community.id]);
+  }, [open, community.id, expires, uses, sample]);
   return (
     <Dialog open={open} onClose={onClose} title="Invite people" description={`Anyone with this link can join ${community.name}.`}>
       <div className="flex flex-col gap-3">
-        {link ? (
-          <div className="flex items-center gap-2">
-            <Input readOnly value={link} aria-label="Invite link" className="font-mono text-[12.5px]" onFocus={(e) => e.currentTarget.select()} />
-            <CopyButton text={link} label="Copy invite link" />
+        {invite ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <Input readOnly value={invite.link} aria-label="Invite link" className="font-mono text-[12.5px]" onFocus={(e) => e.currentTarget.select()} />
+              <CopyButton text={invite.link} label="Copy invite link" />
+            </div>
+            <p className="text-[12.5px] text-faint" aria-live="polite">
+              {inviteSummary(invite, Date.now())}
+            </p>
           </div>
         ) : error ? (
           <p role="alert" className="text-[13px] text-danger">
@@ -123,10 +159,180 @@ function InviteDialog({ open, onClose, community }: { open: boolean; onClose: ()
             <Spinner />
           </div>
         )}
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Expires">
+            <Select label="Expires" value={expires} onChange={setExpires} options={EXPIRES_CHOICES} />
+          </Field>
+          <Field label="Max uses">
+            <Select label="Max uses" value={uses} onChange={setUses} options={MAX_USES_CHOICES} />
+          </Field>
+        </div>
+        {invite && <SendToFriends link={invite.link} />}
         <AddressRow community={community} />
         {!LIVE && <p className="text-[13px] text-faint">Sample link: in the desktop app, the community server makes a real one.</p>}
       </div>
     </Dialog>
+  );
+}
+
+/** Pick friends to send the invite to: each gets it in your direct chat with them. */
+function SendToFriends({ link }: { link: string }) {
+  const chats = useChats().data ?? [];
+  const qc = useQueryClient();
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const friends = chats
+    .filter((c) => c.kind === "direct")
+    .map((c) => ({ chat: c.id, person: c.members[0] }))
+    .filter((f) => f.person && f.person.name.toLowerCase().includes(query.trim().toLowerCase()));
+  // A new link (other choices) starts over.
+  useEffect(() => {
+    setPicked([]);
+    setSent(null);
+  }, [link]);
+  const send = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      for (const chat of picked) await api.sendMessage(chat, link);
+      setSent(picked.length);
+      setPicked([]);
+      void qc.invalidateQueries({ queryKey: qk.chats });
+      for (const chat of picked) void qc.invalidateQueries({ queryKey: qk.messages(chat) });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (chats.every((c) => c.kind !== "direct")) return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h3 className="text-[12px] tracking-wide text-muted uppercase">Send to friends</h3>
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
+        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your friends" aria-label="Search your friends" className="pl-9" />
+      </div>
+      <ul className="max-h-48 overflow-y-auto rounded-2xl border border-line bg-surface px-2 py-1">
+        {friends.length === 0 ? (
+          <li className="px-2 py-2.5 text-[13px] text-faint">No friends by that name.</li>
+        ) : (
+          friends.map(({ chat, person }) => (
+            <li key={chat}>
+              <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-hover">
+                <Avatar name={person!.name} color={person!.color} src={person!.avatar} size="sm" />
+                <span className="min-w-0 flex-1 truncate">{person!.name}</span>
+                <Checkbox
+                  checked={picked.includes(chat)}
+                  onCheckedChange={(on) => setPicked((p) => (on ? [...p, chat] : p.filter((x) => x !== chat)))}
+                  aria-label={`Send to ${person!.name}`}
+                />
+              </label>
+            </li>
+          ))
+        )}
+      </ul>
+      <div className="flex items-center gap-3">
+        <span className="flex-1 text-[12.5px] text-faint" aria-live="polite">
+          {error ? (
+            <span role="alert" className="text-danger">
+              {error}
+            </span>
+          ) : sent !== null ? (
+            sent === 1 ? "Sent to 1 friend." : `Sent to ${sent} friends.`
+          ) : null}
+        </span>
+        <Button variant="primary" size="sm" disabled={picked.length === 0 || busy} onClick={() => void send()}>
+          {busy && <Spinner />}
+          {picked.length > 1 ? `Send to ${picked.length}` : "Send"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The community's invites that still work, each with when it stops and Turn off. */
+function InvitesList({ community }: { community: Community }) {
+  const [invites, setInvites] = useState<CommunityInviteView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (!LIVE) {
+      const now = Math.floor(Date.now() / 1000);
+      setInvites([
+        { code: "a", link: "", uses: 3, maxUses: 10, expiresAt: now + 3 * 86400, by: community.me },
+        { code: "b", link: "", uses: 12, maxUses: null, expiresAt: null, by: community.members.find((m) => m.id !== community.me)?.id ?? community.me },
+      ]);
+      return;
+    }
+    api
+      .communityInvites(community.id)
+      .then((list) => !cancelled && setInvites(list))
+      .catch((e) => !cancelled && setError(errorMessage(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [community.id, community.me, community.members]);
+  const myIdentity = useProfile()?.identityId;
+  const name = (identity: string) => {
+    if (identity === community.me || identity === myIdentity) return "you";
+    return community.members.find((x) => x.id === identity)?.name ?? "someone who left";
+  };
+  const turnOff = async (code: string) => {
+    setBusy(code);
+    setError(null);
+    try {
+      if (LIVE) await api.revokeCommunityInvite(community.id, code);
+      setInvites((list) => list?.filter((i) => i.code !== code) ?? null);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h3 className="text-[12px] tracking-wide text-muted uppercase">Invites</h3>
+      {error && (
+        <p role="alert" className="text-[13px] text-danger">
+          {error}
+        </p>
+      )}
+      {invites === null ? (
+        !error && (
+          <div className="flex justify-center py-2">
+            <Spinner />
+          </div>
+        )
+      ) : invites.length === 0 ? (
+        <p className="text-[13px] text-faint">No invite links work right now.</p>
+      ) : (
+        <ul className="rounded-2xl border border-line bg-surface px-4">
+          <AnimatePresence initial={false}>
+            {invites.map((i) => (
+              <motion.li key={i.code} {...collapse} className="overflow-hidden border-b border-line last:border-b-0">
+                <div className="flex items-center gap-3 py-2.5">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">Made by {name(i.by)}</span>
+                    <span className="block text-[12.5px] text-faint">
+                      {usesText(i)} · {i.expiresAt === null ? "Never expires" : `Expires ${whenText(i.expiresAt, Date.now())}`}
+                    </span>
+                  </span>
+                  <Button size="sm" variant="danger" disabled={busy === i.code} onClick={() => void turnOff(i.code)}>
+                    {busy === i.code && <Spinner />}
+                    Turn off
+                  </Button>
+                </div>
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -144,6 +350,7 @@ function SettingsDialog({ open, onClose, community }: { open: boolean; onClose: 
           <span className="text-muted">Your role: </span>
           <span className="font-medium">{role?.name.replace(/s$/, "") ?? "Member"}</span>
         </div>
+        {open && <InvitesList community={community} />}
         <p className="text-[13px] text-faint">Changing the name, picture and roles comes in a later update.</p>
       </div>
     </Dialog>

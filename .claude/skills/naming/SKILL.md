@@ -146,6 +146,7 @@ communities have voice channels instead.
 | **category** | A heading in a community's channel list that groups channels and voice channels; it can be folded. | `Category` | section, folder, group |
 | **role**, **member**, **moderator**, **owner** | People and permissions in a community. Moderators can also delete messages in a group. | same words | admin (use owner or moderator), mod |
 | **owner link** | The link `selfchat-community owner-link` shows (or the server prints in its logs on first start) to paste into the app. Whoever opens it first creates a community on that server and becomes its owner. It works once, for an hour. | `OwnerLink`; the secret in it is the **owner token** (docs and code only) | setup link, admin link, claim link, invite (that's for joining) |
+| **invite link**, **turn off** an invite | The link that lets someone join a community, made in **Invite people**; it can expire after a time or a number of uses. **Turn off** makes one stop working at once. | `InviteLink`, `RevokeInvite` (code only) | revoke, disable, delete (on screen) |
 
 ## Mailboxes
 

@@ -287,6 +287,10 @@ export const tauriApi: CoreApi = {
     await un(commands.setCommunityLayout(communityId, loose, categories));
   },
   createCommunityInvite: (communityId, maxUses, expiresAt) => un(commands.createCommunityInvite(communityId, maxUses, expiresAt)),
+  communityInvites: (communityId) => un(commands.communityInvites(communityId)),
+  revokeCommunityInvite: async (communityId, code) => {
+    await un(commands.revokeCommunityInvite(communityId, code));
+  },
   pairMailboxServer: (link) => un(commands.pairMailboxServer(link)),
   removeMailbox: (id) => un(commands.removeMailbox(id)),
   startMailboxSetup: () => un(commands.startMailboxSetup()),
