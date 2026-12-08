@@ -7,11 +7,15 @@
  */
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, fade } from "@selfchat/ui";
+import { LogOut, Mic, MicOff, Volume2, VolumeOff } from "@selfchat/ui/icons";
+import { Avatar, fade, toast } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useCall, useProfile } from "../core/queries";
+import { usePersonVolumes } from "../core/voice";
 import { useCallLevels } from "./call";
-import { LIVE, ME, findChannel, type Community, type Member, type Channel } from "../core/communities";
+import { PersonVolume, type VolumeTarget } from "./person-volume";
+import { useContextMenu, type MenuItem } from "./people";
+import { LIVE, ME, findChannel, may, useCommunities, type Community, type Member, type Channel } from "../core/communities";
 
 export interface VoicePerson {
   id: string;
@@ -21,6 +25,8 @@ export interface VoicePerson {
   you: boolean;
   talking: boolean;
   muted: boolean;
+  /** A moderator turned their microphone off. */
+  silenced: boolean;
 }
 
 /** Joins a voice channel, leaving the one you were in. Says why if it can't. */
@@ -66,6 +72,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
   }, [key]);
 
   const muted = channel.voiceMuted ?? [];
+  const silenced = channel.voiceSilenced ?? [];
   const people: VoicePerson[] = others.map((m) => ({
     id: m.id,
     name: m.name,
@@ -75,6 +82,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
     // On a server, from what you hear (only while you're in the channel).
     talking: LIVE ? !!levels?.talking.includes(m.id) : talking === m.id,
     muted: muted.includes(m.id),
+    silenced: silenced.includes(m.id),
   }));
   if (inChannel && profile) {
     people.unshift({
@@ -85,6 +93,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
       you: true,
       talking: !!levels?.me,
       muted: !call?.microphone,
+      silenced: !!call?.mutedByModerator || silenced.includes(ME),
     });
   }
   return people;
@@ -109,5 +118,84 @@ export function TalkingAvatar({ person, size }: { person: VoicePerson; size: "xs
       </AnimatePresence>
       {person.talking && <span className="sr-only">{person.name} is talking</span>}
     </span>
+  );
+}
+
+/** How full a voice channel with a limit is, as "3/10"; null without a limit. */
+export function voiceCount(channel: Channel, inIt: boolean): string | null {
+  if (!channel.voiceLimit) return null;
+  return `${channel.voice.length + (inIt ? 1 : 0)}/${channel.voiceLimit}`;
+}
+
+/**
+ * The menu for someone in a voice channel: their volume and muting them
+ * for you, and for moderators turning their microphone off, moving them to
+ * another voice channel or taking them out. Right-click (or the menu key)
+ * on a person opens it.
+ */
+export function useVoicePersonMenu(community: Community, channel: Channel) {
+  const menu = useContextMenu();
+  const volumes = usePersonVolumes();
+  const [volume, setVolume] = useState<VolumeTarget | null>(null);
+  const { muteInVoice, moveInVoice, disconnectFromVoice } = useCommunities.getState();
+  const act = (work: Promise<void>) => void work.catch((e) => toast({ id: "voice-moderation", text: errorMessage(e) }));
+  const open = (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">, p: VoicePerson) => {
+    const items: MenuItem[] = [];
+    if (!p.you) {
+      const quiet = volumes.of(p.id) === 0;
+      items.push(
+        { label: "Volume…", icon: <Volume2 />, run: () => setVolume({ identity: p.id, name: p.name, x: e.clientX, y: e.clientY }) },
+        quiet
+          ? { label: "Unmute for you", icon: <Volume2 />, run: () => volumes.set(p.id, 100) }
+          : { label: "Mute for you", icon: <VolumeOff />, run: () => volumes.set(p.id, 0) },
+      );
+    }
+    if (may(community, "muteOthers", channel.id)) {
+      const who = p.you ? "your" : "their";
+      if (p.silenced) items.push({ label: `Allow ${who} microphone again`, icon: <Mic />, run: () => act(muteInVoice(community.id, p.id, false)) });
+      else if (!p.you) items.push({ label: "Turn off their microphone", icon: <MicOff />, run: () => act(muteInVoice(community.id, p.id, true)) });
+    }
+    if (!p.you && may(community, "moveOthers", channel.id)) {
+      const targets = Object.values(community.channels).filter((c) => c.kind === "voice" && c.id !== channel.id && may(community, "moveOthers", c.id));
+      if (targets.length) {
+        items.push({
+          label: "Move to",
+          icon: <Volume2 />,
+          run: () => {},
+          items: targets.map((t) => ({ label: t.name, icon: <Volume2 />, run: () => act(moveInVoice(community.id, p.id, t.id)) })),
+        });
+      }
+      items.push({ label: "Take out of voice channel", icon: <LogOut />, danger: true, run: () => act(disconnectFromVoice(community.id, p.id)) });
+    }
+    menu.open(e, items);
+  };
+  const element = (
+    <>
+      {menu.menu}
+      <PersonVolume at={volume} onClose={() => setVolume(null)} />
+    </>
+  );
+  return { open, element };
+}
+
+/** Says what a moderator did to you in a voice channel. */
+export function useVoiceNotices() {
+  useEffect(
+    () =>
+      api.onEvent((e) => {
+        if (e.kind !== "voiceNotice") return;
+        const c = useCommunities.getState().communities.find((x) => x.id === e.community);
+        const by = c?.members.find((m) => m.id === e.notice.by)?.name ?? "A moderator";
+        const text =
+          e.notice.kind === "moved"
+            ? `${by} moved you to ${c?.channels[e.notice.channel]?.name ?? "another voice channel"}.`
+            : e.notice.kind === "removed"
+              ? `${by} took you out of the voice channel.`
+              : e.notice.kind === "micOff"
+                ? `${by} turned off your microphone. Only a moderator can turn it back on.`
+                : `${by} allowed your microphone again.`;
+        toast({ id: `voice-notice-${e.notice.kind}`, text });
+      }),
+    [],
   );
 }

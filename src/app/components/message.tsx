@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
-import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "@selfchat/ui/icons";
+import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Flag, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "@selfchat/ui/icons";
 import { useResend } from "../core/queries";
 import { communityOfMessage } from "../core/community-queries";
 import { findChannel } from "../core/communities";
@@ -129,6 +129,7 @@ export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMes
   a.editing === b.editing &&
   !!a.onPin === !!b.onPin &&
   !!a.onInfo === !!b.onInfo &&
+  !!a.onReport === !!b.onReport &&
   a.fresh === b.fresh &&
   a.moderator === b.moderator &&
   a.quiet === b.quiet &&
@@ -153,6 +154,7 @@ function ChatMessageRow({
   onInfo,
   onJump,
   onPin,
+  onReport,
   fresh,
   moderator,
   quiet,
@@ -172,6 +174,8 @@ function ChatMessageRow({
   onJump: (id: string) => void;
   /** Pins or unpins; missing when you may not pin here. */
   onPin?: (on: boolean) => void;
+  /** Reports the message to a community's moderators; missing where there's no one to report to. */
+  onReport?: () => void;
   /** Arrived while the chat was open: slides in. */
   fresh?: boolean;
   /** You may delete someone else's message for everyone here (a group owner, or someone they allow). */
@@ -247,6 +251,7 @@ function ChatMessageRow({
           : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
       m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
       !inCommunity && { label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true },
+      !m.mine && onReport && { label: "Report message", icon: <Flag />, run: onReport },
       (m.mine || moderator) && { label: "Delete for everyone", icon: <Trash2 />, run: () => remove(true), danger: true },
       !m.mine &&
         (author.ignored

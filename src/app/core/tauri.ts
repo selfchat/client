@@ -288,8 +288,61 @@ export const tauriApi: CoreApi = {
   },
   createCommunityInvite: (communityId, maxUses, expiresAt) => un(commands.createCommunityInvite(communityId, maxUses, expiresAt)),
   communityInvites: (communityId) => un(commands.communityInvites(communityId)),
+  updateCommunityChannel: async (communityId, channelId, name, topic, voiceLimit) => {
+    await un(commands.updateCommunityChannel(communityId, channelId, name, topic, voiceLimit));
+  },
+  deleteCommunityChannel: async (communityId, channelId) => {
+    await un(commands.deleteCommunityChannel(communityId, channelId));
+  },
+  renameCommunityCategory: async (communityId, categoryId, name) => {
+    await un(commands.renameCommunityCategory(communityId, categoryId, name));
+  },
+  deleteCommunityCategory: async (communityId, categoryId) => {
+    await un(commands.deleteCommunityCategory(communityId, categoryId));
+  },
+  updateCommunity: async (communityId, name, description) => {
+    await un(commands.updateCommunity(communityId, name, description));
+  },
+  removeCommunityMember: async (communityId, identity, ban) => {
+    await un(commands.removeCommunityMember(communityId, identity, ban));
+  },
   revokeCommunityInvite: async (communityId, code) => {
     await un(commands.revokeCommunityInvite(communityId, code));
+  },
+  createCommunityRole: (communityId, name, color, permissions) => un(commands.createCommunityRole(communityId, name, color, permissions)),
+  updateCommunityRole: async (communityId, role, name, color, listed, permissions) => {
+    await un(commands.updateCommunityRole(communityId, role, name, color, listed, permissions));
+  },
+  deleteCommunityRole: async (communityId, role) => {
+    await un(commands.deleteCommunityRole(communityId, role));
+  },
+  setCommunityRoleOrder: async (communityId, roles) => {
+    await un(commands.setCommunityRoleOrder(communityId, roles));
+  },
+  setCommunityMemberRoles: async (communityId, identity, roles) => {
+    await un(commands.setCommunityMemberRoles(communityId, identity, roles));
+  },
+  setCommunityOverride: async (communityId, place, who, allow, deny) => {
+    await un(commands.setCommunityOverride(communityId, place, who, allow, deny));
+  },
+  followCommunityCategory: async (communityId, channel, on) => {
+    await un(commands.followCommunityCategory(communityId, channel, on));
+  },
+  reportCommunity: async (communityId, message, identity, reason) => {
+    await un(commands.reportCommunity(communityId, message, identity, reason));
+  },
+  communityReports: (communityId) => un(commands.communityReports(communityId)),
+  closeCommunityReport: async (communityId, report) => {
+    await un(commands.closeCommunityReport(communityId, report));
+  },
+  muteInVoice: async (communityId, identity, muted) => {
+    await un(commands.muteInVoice(communityId, identity, muted));
+  },
+  moveInVoice: async (communityId, identity, channelId) => {
+    await un(commands.moveInVoice(communityId, identity, channelId));
+  },
+  disconnectFromVoice: async (communityId, identity) => {
+    await un(commands.disconnectFromVoice(communityId, identity));
   },
   pairMailboxServer: (link) => un(commands.pairMailboxServer(link)),
   removeMailbox: (id) => un(commands.removeMailbox(id)),

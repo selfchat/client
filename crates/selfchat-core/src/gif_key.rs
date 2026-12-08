@@ -28,6 +28,12 @@ const AAD: &[u8] = b"selfchat/gif-favorite/v1";
 const MAX_KEY: usize = 200;
 /// Favourites kept, newest first; starring past this is refused.
 pub const MAX_FAVORITES: usize = 100;
+
+/// Whether a GIF can be kept as a favourite: an id the picker gives, and
+/// the GIF itself, not empty and not too big.
+pub(crate) fn favorite_fits(gif: &GifInfo, data: &[u8]) -> bool {
+    !gif.id.is_empty() && gif.id.len() <= 80 && !data.is_empty() && data.len() <= MAX_FAVORITE_BYTES
+}
 /// The biggest GIF kept as a favourite.
 const MAX_FAVORITE_BYTES: usize = 15 * 1024 * 1024;
 
@@ -90,7 +96,7 @@ impl Core {
         if data.is_empty() || data.len() > MAX_FAVORITE_BYTES {
             return Err(Error::Protocol("That GIF is too big to keep.".into()));
         }
-        if gif.id.is_empty() || gif.id.len() > 80 {
+        if !favorite_fits(&gif, data) {
             return Err(Error::Protocol("That GIF can't be kept.".into()));
         }
         let gif = GifInfo { title: gif.title.chars().take(100).collect(), ..gif };

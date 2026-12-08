@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectionLine, detailGroups, detailRows, pathRows, reasonIsYours, relayReasonText, routeText, statsText, videoBoxes, videoText } from "./call-details.ts";
+import { connectionLine, connectionRows, detailGroups, detailRows, pathRows, reasonIsYours, relayReasonText, routeText, statsText, videoBoxes, videoText } from "./call-details.ts";
 
 const STATS = {
   direct: true,
@@ -60,6 +60,15 @@ test("a group call shows each connection: how it's routed, and its numbers", () 
   assert.deepEqual(connectionLine(c as never), { route: "Direct · 18 ms", numbers: "38.0 up · 40.3 down kbps · 0.3% lost" });
   assert.equal(connectionLine({ ...c, direct: false, rttMs: null } as never).route, "Through a relay");
   assert.equal(connectionLine({ ...c, direct: null, rttMs: null } as never).route, "Connecting…");
+});
+
+test("in a voice channel each person shows what arrived of their voice", () => {
+  const c = { identity: "b", direct: null, rttMs: 30, audioReceived: 250, audioLost: 2, audioLate: 1, lossPercent: 1.2, jitterMs: 4, bufferMs: 60, speakerDb: -22.5 };
+  assert.deepEqual(connectionLine(c as never, { server: true }), { route: "Through the server", numbers: "250 heard · 1.2% lost or late" });
+  assert.deepEqual(connectionLine({ ...c, audioReceived: 0 } as never, { server: true }), { route: "Hasn't talked yet", numbers: "" });
+  const rows = Object.fromEntries(connectionRows(c as never, { server: true }));
+  assert.equal(rows["Lost · late"], "2 · 1");
+  assert.equal(rows["Route"], undefined, "no connection of theirs to show");
 });
 
 const PATH = {

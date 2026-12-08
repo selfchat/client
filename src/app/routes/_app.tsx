@@ -14,10 +14,12 @@ import { Dialogs } from "../components/dialogs";
 import { LaunchUpdateScreen } from "../components/update-pill";
 import { CallBar } from "../components/call";
 import { ProfileCardLayer } from "../components/profile-card";
+import { CommunityDialogs } from "../components/community-dialogs";
 import { Announcer } from "../components/announcer";
 import { AppLockGate } from "../components/app-lock";
 import { LinkCheckDialog } from "../components/link-check";
 import { useMacMenu } from "../components/mac-menu";
+import { useVoiceNotices } from "../components/community-voice";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context }) => {
@@ -36,6 +38,7 @@ function AppLayout() {
   useMessageNotifications(params.chatId ?? params.channelId ?? null);
   useUnreadBadge();
   useMacMenu();
+  useVoiceNotices();
   useRememberBeforeSettings();
   return (
     <div className="flex h-full flex-col bg-ground">
@@ -51,6 +54,8 @@ function AppLayout() {
       <LinkCheckDialog />
       <LaunchUpdateScreen />
       <ProfileCardLayer />
+      {/* Here, not only on community pages: a member's profile card can open from anywhere. */}
+      <CommunityDialogs />
       <Announcer />
       <AppLockGate />
     </div>

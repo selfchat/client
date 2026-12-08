@@ -2172,6 +2172,158 @@ async revokeCommunityInvite(communityId: string, code: string) : Promise<Result<
     else return { status: "error", error: e  as any };
 }
 },
+async updateCommunityChannel(communityId: string, channelId: string, name: string | null, topic: string | null, voiceLimit: number | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_community_channel", { communityId, channelId, name, topic, voiceLimit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteCommunityChannel(communityId: string, channelId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_community_channel", { communityId, channelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async renameCommunityCategory(communityId: string, categoryId: string, name: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_community_category", { communityId, categoryId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteCommunityCategory(communityId: string, categoryId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_community_category", { communityId, categoryId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateCommunity(communityId: string, name: string | null, description: string | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_community", { communityId, name, description }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removeCommunityMember(communityId: string, identity: string, ban: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_community_member", { communityId, identity, ban }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async createCommunityRole(communityId: string, name: string, color: string | null, permissions: Permission[]) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_community_role", { communityId, name, color, permissions }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateCommunityRole(communityId: string, role: string, name: string | null, color: string | null, listed: boolean | null, permissions: Permission[] | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_community_role", { communityId, role, name, color, listed, permissions }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteCommunityRole(communityId: string, role: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_community_role", { communityId, role }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setCommunityRoleOrder(communityId: string, roles: string[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_community_role_order", { communityId, roles }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setCommunityMemberRoles(communityId: string, identity: string, roles: string[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_community_member_roles", { communityId, identity, roles }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setCommunityOverride(communityId: string, place: string, who: OverrideTarget, allow: Permission[], deny: Permission[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_community_override", { communityId, place, who, allow, deny }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async followCommunityCategory(communityId: string, channel: string, on: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("follow_community_category", { communityId, channel, on }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async reportCommunity(communityId: string, message: string | null, identity: string | null, reason: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("report_community", { communityId, message, identity, reason }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async communityReports(communityId: string) : Promise<Result<Report[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("community_reports", { communityId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async closeCommunityReport(communityId: string, report: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("close_community_report", { communityId, report }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async muteInVoice(communityId: string, identity: string, muted: boolean) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mute_in_voice", { communityId, identity, muted }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async moveInVoice(communityId: string, identity: string, channelId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("move_in_voice", { communityId, identity, channelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async disconnectFromVoice(communityId: string, identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("disconnect_from_voice", { communityId, identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * This phone's push token from Google or Apple: your mailboxes wake the
  * app with it when mail arrives while it's closed. `platform` is "fcm",
@@ -2444,7 +2596,12 @@ camera?: boolean;
 /**
  * You're sharing your screen in this call.
  */
-screen?: boolean }
+screen?: boolean; 
+/**
+ * In a voice channel: a moderator turned your microphone off, and only
+ * a moderator can turn it on again.
+ */
+mutedByModerator?: boolean }
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */
@@ -2773,12 +2930,36 @@ export type CheckState = "ok" | "warning" | "problem" |
  * What the UI gets when a command fails: a plain-words message it can show.
  */
 export type CommandError = { message: string }
-export type CommunityCategoryView = { id: string; name: string; channels: string[] }
+export type CommunityCategoryView = { id: string; name: string; channels: string[]; 
+/**
+ * Its permissions per role or member, for the channels that follow it.
+ */
+overrides: PermissionOverride[]; 
+/**
+ * What you may do in it.
+ */
+can: Permission[] }
 export type CommunityChannelView = { id: string; name: string; 
 /**
  * "text" or "voice".
  */
-kind: string; topic: string }
+kind: string; topic: string; 
+/**
+ * It follows its category's permissions instead of its own.
+ */
+followsCategory: boolean; 
+/**
+ * Its own permissions per role or member.
+ */
+overrides: PermissionOverride[]; 
+/**
+ * What you may do in it.
+ */
+can: Permission[]; 
+/**
+ * A voice channel's most people at once; none for any number.
+ */
+voiceLimit: number | null }
 /**
  * What an invite leads to, before joining.
  */
@@ -2819,7 +3000,21 @@ name: string;
 /**
  * The colour of their name, if they chose one.
  */
-nameColor: string | null }
+nameColor: string | null; 
+/**
+ * Their roles, besides everyone.
+ */
+roles: string[]; 
+/**
+ * The colour their highest coloured role gives their name, which
+ * shows instead of their own.
+ */
+roleColor: string | null; 
+/**
+ * Where they stand: the position of their highest role, above every
+ * role for the owner.
+ */
+rank: number }
 /**
  * A page of a channel's messages, oldest first.
  */
@@ -2828,6 +3023,28 @@ export type CommunityMessagePage = { messages: Message[];
  * There are older messages.
  */
 more: boolean }
+/**
+ * A role in a community.
+ */
+export type CommunityRole = { 
+/**
+ * [`EVERYONE`] for the built-in role, otherwise random.
+ */
+id: string; name: string; 
+/**
+ * One of [`ROLE_COLORS`]: names of people with this role show in it
+ * (the highest role with a colour wins). Each app draws it readable on
+ * its own theme.
+ */
+color?: string | null; 
+/**
+ * Higher is above; [`EVERYONE`] is 0.
+ */
+position: number; 
+/**
+ * Members with it show in their own group in the member list.
+ */
+listed?: boolean; permissions?: Permission[] }
 /**
  * A community you're in, with its channels and members.
  */
@@ -2843,7 +3060,19 @@ server: string;
 /**
  * Your role: "owner", "moderator" or "member".
  */
-role: string; members: CommunityMemberView[]; channels: CommunityChannelView[]; 
+role: string; 
+/**
+ * The owner's identity.
+ */
+owner: string; 
+/**
+ * The community's roles, highest first; everyone last.
+ */
+roles: CommunityRole[]; 
+/**
+ * What you may do in the community as a whole.
+ */
+can: Permission[]; members: CommunityMemberView[]; channels: CommunityChannelView[]; 
 /**
  * Channels above every category, in order.
  */
@@ -2867,7 +3096,11 @@ muted: boolean;
 /**
  * Their sound is off.
  */
-deafened: boolean }
+deafened: boolean; 
+/**
+ * A moderator turned their microphone off.
+ */
+mutedByModerator: boolean }
 /**
  * The numbers behind one connection of a call, for Call details.
  */
@@ -3017,6 +3250,11 @@ export type CoreEvent =
  * The call on this device started, changed or ended.
  */
 { kind: "call" } | 
+/**
+ * A moderator moved you, took you out of a voice channel, or turned
+ * your microphone off or on.
+ */
+{ kind: "voiceNotice"; community: string; notice: VoiceNotice } | 
 /**
  * A call ended in a way worth a sound of its own. Comes just before the
  * `Call` event that says it ended.
@@ -3618,7 +3856,12 @@ status: MessageStatus;
  * Each person it was sent to. Empty for messages sent before this was
  * kept, which only have `status`.
  */
-people: MessageReceipt[] }
+people: MessageReceipt[]; 
+/**
+ * Sent from this device. Delivery times come back only to the device a
+ * message was sent from; your other devices have read times alone.
+ */
+sentHere: boolean }
 /**
  * Where one of your messages is for one person. Times in milliseconds.
  */
@@ -3786,6 +4029,59 @@ data: string | null; name: string | null; mime: string | null; width: number | n
  */
 thumb?: string | null }
 /**
+ * Who an override is for.
+ */
+export type OverrideTarget = { kind: "role"; id: string } | { kind: "member"; identity: string }
+/**
+ * Something a role can let people do.
+ */
+export type Permission = 
+/**
+ * See a channel and read its messages.
+ */
+"viewChannel" | "sendMessages" | "attachFiles" | "addReactions" | 
+/**
+ * Mention every member at once.
+ */
+"mentionEveryone" | 
+/**
+ * Delete and pin other people's messages.
+ */
+"manageMessages" | "joinVoice" | "speak" | 
+/**
+ * Turn off someone else's microphone in a voice channel.
+ */
+"muteOthers" | 
+/**
+ * Move someone to another voice channel.
+ */
+"moveOthers" | 
+/**
+ * Add, change, move and delete channels and categories, and their
+ * overrides.
+ */
+"manageChannels" | 
+/**
+ * Make, change and give roles below your own.
+ */
+"manageRoles" | 
+/**
+ * Make invites.
+ */
+"invite" | "removeMembers" | "banMembers" | 
+/**
+ * Everything, everywhere, like the owner (except removing the owner).
+ */
+"manageCommunity" | 
+/**
+ * A permission a newer server knows: never allowed by this copy.
+ */
+"unknown"
+/**
+ * What one role or member may do differently in a category or channel.
+ */
+export type PermissionOverride = { who: OverrideTarget; allow?: Permission[]; deny?: Permission[] }
+/**
  * A pinned message, with who pinned it and when.
  */
 export type PinnedMessage = { message: Message; pinnedBy: string; pinnedAt: number }
@@ -3929,6 +4225,18 @@ export type ProfileTo =
  */
 "friends"
 /**
+ * One place in the column of communities.
+ */
+export type RailEntry = 
+/**
+ * A community, by its key.
+ */
+{ kind: "community"; id: string } | 
+/**
+ * A folder of communities, in order.
+ */
+{ kind: "folder"; id: string; name: string; color: string; communities: string[] }
+/**
  * One emoji's reactions on a message.
  */
 export type ReactionInfo = { emoji: string; count: number; 
@@ -3992,6 +4300,31 @@ authorId: string | null;
  * The start of its text, or a file's name.
  */
 snippet: string }
+/**
+ * A report of a message or a person, for a community's moderators.
+ */
+export type Report = { id: string; community: string; 
+/**
+ * Who reported, by identity.
+ */
+by: string; 
+/**
+ * The person reported: the message's author, or whoever was reported.
+ */
+identity: string; 
+/**
+ * The message reported, if it was one, and its text when reported (it
+ * may be edited or deleted since).
+ */
+message?: string | null; channel?: string | null; text?: string; 
+/**
+ * What the reporter said, at most [`crate::community::limits::TOPIC`] characters.
+ */
+reason?: string; 
+/**
+ * Seconds since the epoch.
+ */
+at: number }
 /**
  * Who can send you a friend request. Any that's on lets them; with all
  * off, your link and code stop working for new people, and you can still
@@ -4190,7 +4523,12 @@ backgroundConnection: boolean;
  * Off by default; Google then sees that this phone gets a message
  * (never who from or what).
  */
-pushViaGoogle: boolean }
+pushViaGoogle: boolean; 
+/**
+ * The column of communities: your order, and folders. Follows you to
+ * all your devices; the communities never see it.
+ */
+communityRail: RailEntry[] }
 /**
  * Your own app's client ID, and for Google its client secret (Google
  * doesn't treat a desktop app's as secret, but it stays in the key store
@@ -4281,6 +4619,27 @@ hardwareAcceleration: boolean;
  * other side can't play falls back to automatic.
  */
 codec: string | null }
+/**
+ * What a moderator did to you in a voice channel, for a notice. `by` is
+ * the moderator's identity.
+ */
+export type VoiceNotice = 
+/**
+ * Moved you to another voice channel.
+ */
+{ kind: "moved"; channel: string; by: string } | 
+/**
+ * Took you out of the voice channel.
+ */
+{ kind: "removed"; by: string } | 
+/**
+ * Turned your microphone off.
+ */
+{ kind: "micOff"; by: string } | 
+/**
+ * Let you turn your microphone on again.
+ */
+{ kind: "micOn"; by: string }
 /**
  * How you talk on calls, on this device.
  */
