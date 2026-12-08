@@ -8,10 +8,11 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, MicOff, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
+import { isPrivate } from "../lib/permissions";
 import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
@@ -277,10 +278,19 @@ function CategoryBlock({ category: k, ...list }: List & { category: Category }) 
       </div>
       {into && drag && <DropSlot key="drop-slot" height={drag.slotHeight} />}
       <AnimatePresence initial={false}>
-        {!k.folded && (
+        {!k.folded ? (
           <motion.div key="channels" {...collapse} className="overflow-hidden">
             <ChannelList {...list} category={k.id} ids={k.channels} />
             {k.channels.length === 0 && <p className="px-2 py-1.5 text-[12.5px] text-faint">No channels in this category.</p>}
+          </motion.div>
+        ) : (
+          // Folded, it still shows the channel you're in and those with something new.
+          <motion.div key="folded" {...collapse} className="overflow-hidden">
+            <ChannelList
+              {...list}
+              category={k.id}
+              ids={k.channels.filter((id) => id === list.active || (!community.channels[id]?.muted && (community.channels[id]?.unread ?? 0) > 0))}
+            />
           </motion.div>
         )}
       </AnimatePresence>
@@ -332,16 +342,46 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
     if (voice && call?.chatId !== channel.id) void (call ? api.hangUp().then(() => joinVoiceChannel(channel.id)) : joinVoiceChannel(channel.id));
   };
   const unread = !channel.muted && channel.unread > 0;
+  const show = useCommunityDialog((s) => s.show);
+  const k = community.categories.find((c) => c.channels.includes(channel.id));
+  const locked = isPrivate(channel.followsCategory && k ? k.overrides : channel.overrides);
+  const manage = canManageChannels(community);
+  const kind = voice ? "Voice channel" : "Channel";
+  const small = "flex size-6 items-center justify-center rounded-md text-faint hover:bg-surface-2 hover:text-fg [&_svg]:size-4";
   return (
-    <div>
+    <div className="relative">
+      {unread && !active && <span aria-hidden className="absolute top-1/2 -left-1.5 h-2 w-1 -translate-y-1/2 rounded-r-full bg-fg" />}
       <RoomRow
         title={channel.name}
-        icon={voice ? <Volume2 /> : <Hash />}
+        icon={
+          <span className="relative flex" aria-label={locked ? `Private ${kind.toLowerCase()}` : undefined} role={locked ? "img" : undefined}>
+            {voice ? <Volume2 /> : <Hash />}
+            {locked && <Lock className="absolute -right-1 -bottom-1 !size-2.5 rounded-sm bg-pane text-muted" />}
+          </span>
+        }
         active={active}
         bold={unread}
         faint={channel.muted}
         unread={channel.muted ? 0 : channel.mentions}
         trailing={voice && channel.voiceLimit ? <span className="text-[11.5px] text-faint tabular-nums">{voiceCount(channel, call?.chatId === channel.id)}</span> : undefined}
+        hoverAction={
+          <>
+            <button type="button" aria-label="Invite people" data-tooltip="Invite people" onClick={() => show("invite", community.id)} className={small}>
+              <UserPlus />
+            </button>
+            {manage && (
+              <button
+                type="button"
+                aria-label={`${kind} settings`}
+                data-tooltip={`${kind} settings`}
+                onClick={() => show("channelSettings", community.id, channel.id)}
+                className={small}
+              >
+                <Settings />
+              </button>
+            )}
+          </>
+        }
         onClick={go}
         onContextMenu={onContextMenu}
       />

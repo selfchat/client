@@ -13,6 +13,11 @@ export type { OverrideTarget, Permission, PermissionOverride };
 /** The role every member has. */
 export const EVERYONE = "everyone";
 
+/** Whether a channel is private: everyone is kept from seeing it (by its own permissions, or its category's when it follows them). */
+export function isPrivate(overrides: PermissionOverride[]): boolean {
+  return overrides.some((o) => o.who.kind === "role" && o.who.id === EVERYONE && !!o.deny?.includes("viewChannel"));
+}
+
 /** Every permission, in the order they're listed. */
 export const ALL_PERMISSIONS: Permission[] = [
   "viewChannel",

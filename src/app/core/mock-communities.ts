@@ -61,6 +61,8 @@ type ChannelSpec = {
   mentions?: number;
   muted?: boolean;
   voice?: string[];
+  /** Only for people given a way in. */
+  private?: boolean;
 };
 
 function build(spec: Spec): Community {
@@ -93,8 +95,9 @@ function build(spec: Spec): Community {
       mentions: r.mentions ?? 0,
       muted: r.muted ?? false,
       voice: (r.voice ?? []).map(personId),
-      followsCategory: true,
-      overrides: [],
+      followsCategory: !r.private,
+      // A private channel: everyone is kept out, except those given a way in.
+      overrides: r.private ? [{ who: { kind: "role", id: EVERYONE }, deny: ["viewChannel"] }] : [],
       can: [],
     };
     return id;
@@ -158,7 +161,7 @@ export function sampleCommunities(): Community[] {
             channels: [
               { id: "general", name: "general", topic: "Anything about books, and everything else" },
               { id: "recommendations", name: "recommendations", topic: "What should we read next?", unread: 2 },
-              { id: "spoilers", name: "spoilers", topic: "Only for people who finished it" },
+              { id: "spoilers", name: "spoilers", topic: "Only for people who finished it", private: true },
             ],
           },
           {

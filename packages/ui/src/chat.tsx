@@ -52,6 +52,7 @@ export function RoomRow({
   faint,
   trailing,
   action,
+  hoverAction,
   onClick,
   onContextMenu,
 }: {
@@ -71,6 +72,8 @@ export function RoomRow({
   trailing?: ReactNode;
   /** A button of its own beside the row (a row is itself a button, so it can't hold one), like Join. */
   action?: ReactNode;
+  /** Buttons that show beside the row while it's hovered or focused (a channel's Invite and Settings). */
+  hoverAction?: ReactNode;
   onClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
@@ -84,6 +87,7 @@ export function RoomRow({
         "group flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors",
         active ? "bg-surface-2" : "hover:bg-hover",
         action && "pr-[4.5rem]",
+        hoverAction && "group-hover/room:pr-16 group-focus-within/room:pr-16 group-hover/room:bg-hover",
       )}
     >
       {leading ? (
@@ -113,6 +117,16 @@ export function RoomRow({
       )}
     </button>
   );
+  if (hoverAction) {
+    return (
+      <div className="group/room relative">
+        {row}
+        <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 opacity-0 group-focus-within/room:opacity-100 group-hover/room:opacity-100 pointer-coarse:hidden">
+          {hoverAction}
+        </div>
+      </div>
+    );
+  }
   if (!action) return row;
   return (
     <div className="relative">
