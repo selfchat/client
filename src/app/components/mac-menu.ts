@@ -90,6 +90,7 @@ export function useMacMenu() {
               // sees can't undo what the menu did.
               await MenuItem.new({ text: "Find in chat", accelerator: "CmdOrCtrl+F", action: () => ui().findInChat() }),
               await MenuItem.new({ text: "Jump to…", accelerator: "CmdOrCtrl+K", action: () => ui().open("launcher") }),
+              await MenuItem.new({ text: "Find a community…", accelerator: "Shift+CmdOrCtrl+K", action: () => ui().open("findCommunity") }),
             ],
           }),
           await Submenu.new({

@@ -303,6 +303,7 @@ const defaultSettings: Settings = {
   myMessagesColor: null,
   backgroundConnection: true,
   pushViaGoogle: false,
+  communityRail: [],
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
@@ -1184,7 +1185,7 @@ export const mockApi: CoreApi = {
         readAt: read ? m.sentAt + 60_000 + i * 90_000 : null,
       };
     });
-    return { messageId: m.id, status: m.status, people };
+    return { messageId: m.id, status: m.status, people, sentHere: true };
   },
   linkPreview: async () => null,
   downloadLinkVideo: async () => null,
@@ -1840,6 +1841,23 @@ export const mockApi: CoreApi = {
   async updateCommunity() {},
   async removeCommunityMember() {},
   async revokeCommunityInvite() {},
+  async createCommunityRole() {
+    return `role-${Date.now().toString(36)}`;
+  },
+  async updateCommunityRole() {},
+  async deleteCommunityRole() {},
+  async setCommunityRoleOrder() {},
+  async setCommunityMemberRoles() {},
+  async setCommunityOverride() {},
+  async followCommunityCategory() {},
+  async reportCommunity() {},
+  async communityReports() {
+    return [];
+  },
+  async closeCommunityReport() {},
+  async muteInVoice() {},
+  async moveInVoice() {},
+  async disconnectFromVoice() {},
   async pairMailboxServer() {
     throw new CoreError("Adding a mailbox needs the desktop app.");
   },

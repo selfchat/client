@@ -74,6 +74,8 @@ pub(crate) enum OwnNote {
     GifFavoriteRemoved { id: String },
     /// You renamed one of your devices (possibly the one receiving this).
     DeviceName { device: String, name: String },
+    /// The column of communities (order and folders) changed at `at` (ms).
+    CommunityRail { rail: Vec<crate::RailEntry>, at: i64 },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -187,6 +189,10 @@ impl Core {
                 self.apply_privacy(s, privacy, at)?;
                 events.push(CoreEvent::Profile);
             }
+            OwnNote::CommunityRail { rail, at } => {
+                self.apply_rail(s, rail, at)?;
+                events.push(CoreEvent::Profile);
+            }
             OwnNote::Left => {
                 // Every device takes it off the list; only one (the first by
                 // id) takes it out of the chats, so groups get one commit.
@@ -259,6 +265,29 @@ mod tests {
         let (bob_cert, bob_sealed) = bob.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &note)?))).unwrap();
         assert!(laptop.with(|s| laptop.handle_own(s, &bob_cert, &bob_sealed)).is_err());
         assert!(bob.with(|s| bob.handle_own(s, &cert, &sealed)).is_err());
+    }
+
+    #[test]
+    fn folders_follow_you_to_your_other_devices_unless_older() {
+        let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+        let (phone, _) = core(dirs[0].path());
+        let (laptop, _) = core(dirs[1].path());
+        let acct = phone.create_account("Alice", "#c8f542").unwrap();
+        laptop.restore_account(&acct.words.join(" "), "Alice", "#c8f542", None).unwrap();
+        let rail = vec![
+            crate::RailEntry::Folder { id: "f".into(), name: "Games".into(), color: "sky".into(), communities: vec!["a".into(), "b".into()] },
+            crate::RailEntry::Community { id: "c".into() },
+        ];
+        let send = |rail: Vec<crate::RailEntry>, at: i64| {
+            let note = OwnNote::CommunityRail { rail, at };
+            let (cert, sealed) = phone.with(|s| Ok((s.cert.clone(), Core::seal_own(s, &note)?))).unwrap();
+            laptop.with(|s| laptop.handle_own(s, &cert, &sealed)).unwrap();
+        };
+        send(rail.clone(), 10);
+        assert_eq!(laptop.with(|s| s.store.settings()).unwrap().community_rail, rail);
+        // An older change arriving late doesn't undo a newer one.
+        send(vec![], 5);
+        assert_eq!(laptop.with(|s| s.store.settings()).unwrap().community_rail, rail);
     }
 
     #[test]

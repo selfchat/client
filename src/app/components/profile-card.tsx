@@ -8,12 +8,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Ban, Check, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
+import { Ban, Check, Flag, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
 import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
 import { nameStyle } from "../lib/readable-colors";
 import type { Contact, Presence, UserStatus } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
-import { canRemove, findMember, memberContact, roleOf, useCommunities } from "../core/communities";
+import { canBan, canRemove, findMember, isBelowMe, may, memberContact, roleOf, useCommunities } from "../core/communities";
 import { ROLE_TEXT } from "./community-members";
 import { useUi } from "../core/ui-store";
 import { statusText } from "./custom-status";
@@ -137,13 +137,14 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
 
   // Owners and moderators can remove or ban them from the community you know them from.
   const showCommunityDialog = useCommunityDialog((s) => s.show);
-  const moderation: MenuItem[] =
-    fromCommunity && canRemove(fromCommunity.community, fromCommunity.member)
-      ? [
-          { label: `Remove from ${fromCommunity.community.name}`, icon: <UserMinus />, danger: true, run: () => showCommunityDialog("removeMember", fromCommunity.community.id, identity) },
-          { label: `Ban from ${fromCommunity.community.name}`, icon: <Ban />, danger: true, run: () => showCommunityDialog("banMember", fromCommunity.community.id, identity) },
-        ]
-      : [];
+  const moderation: MenuItem[] = [];
+  if (fromCommunity) {
+    const { community: c, member } = fromCommunity;
+    if (may(c, "manageRoles") && isBelowMe(c, member)) moderation.push({ label: "Roles", icon: <ShieldCheck />, run: () => showCommunityDialog("memberRoles", c.id, identity) });
+    moderation.push({ label: `Report to ${c.name}`, icon: <Flag />, run: () => showCommunityDialog("report", c.id, `member:${identity}`) });
+    if (canRemove(c, member)) moderation.push({ label: `Remove from ${c.name}`, icon: <UserMinus />, danger: true, run: () => showCommunityDialog("removeMember", c.id, identity) });
+    if (canBan(c, member)) moderation.push({ label: `Ban from ${c.name}`, icon: <Ban />, danger: true, run: () => showCommunityDialog("banMember", c.id, identity) });
+  }
 
   const go = (fn: () => void) => () => {
     onClose();

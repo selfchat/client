@@ -22,6 +22,7 @@ export function MessageList({
   onInfo,
   onJump,
   onPin,
+  onReport,
   moderator,
   canCall,
   quiet,
@@ -40,6 +41,8 @@ export function MessageList({
   onJump: (id: string) => void;
   /** Missing when you may not pin here. */
   onPin?: (id: string, on: boolean) => void;
+  /** Reports a message to a community's moderators; missing elsewhere. */
+  onReport?: (m: Message) => void;
   moderator: boolean;
   /** "Call back" works from call records. */
   canCall: boolean;
@@ -94,6 +97,7 @@ export function MessageList({
               onInfo={onInfo && m.mine ? () => onInfo(m) : undefined}
               onJump={onJump}
               onPin={onPin && ((on) => onPin(m.id, on))}
+              onReport={onReport && (() => onReport(m))}
               // Yours fade in from the moment you send; the real message
               // keeps the row (and its animation) of the one on its way.
               fresh={!initial.has(m.id) && (!m.mine || messageKey(m.id).startsWith("local-"))}

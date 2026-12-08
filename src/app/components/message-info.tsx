@@ -50,21 +50,24 @@ export function MessageInfoDialog({
           </p>
         )}
         {receipts && receipts.length > 0 && (chat.kind === "direct" && receipts.length === 1 ? (
-          <Direct r={receipts[0]} />
+          <Direct r={receipts[0]} sentHere={info.data!.sentHere} />
         ) : (
-          <Group receipts={sorted} person={person} />
+          <Group receipts={sorted} person={person} sentHere={info.data!.sentHere} />
         ))}
+        {info.data && !info.data.sentHere && receipts && receipts.length > 0 && (
+          <p className="mt-3 text-[12px] text-faint">Sent from another of your devices. Delivery times are on that one.</p>
+        )}
       </div>
     </Dialog>
   );
 }
 
 /** A direct chat: the two times for the other person. */
-function Direct({ r }: { r: MessageReceipt }) {
+function Direct({ r, sentHere }: { r: MessageReceipt; sentHere: boolean }) {
   const delivered = r.deliveredAt ?? r.readAt;
   return (
     <div className="divide-y divide-line rounded-xl border border-line bg-surface px-4">
-      <TimeRow label="Delivered" value={delivered ? dateTime(delivered) : r.storedAt ? "On their mailbox server" : "Not yet"} />
+      <TimeRow label="Delivered" value={delivered ? dateTime(delivered) : r.storedAt ? "On their mailbox server" : sentHere ? "Not yet" : "Not known here"} />
       <TimeRow label="Read" value={r.readAt ? dateTime(r.readAt) : "Not yet"} />
     </div>
   );
@@ -79,8 +82,9 @@ function TimeRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** A group: read by, delivered to, and still waiting. */
-function Group({ receipts, person }: { receipts: MessageReceipt[]; person: (id: string) => Person }) {
+/** A group: read by, delivered to, and still waiting. Sent from another of
+ * your devices, it can't tell delivered from waiting: those are "Not read yet". */
+function Group({ receipts, person, sentHere }: { receipts: MessageReceipt[]; person: (id: string) => Person; sentHere: boolean }) {
   const read = receipts.filter((r) => r.readAt).sort((a, b) => b.readAt! - a.readAt!);
   const delivered = receipts.filter((r) => !r.readAt && r.deliveredAt);
   const waiting = receipts.filter((r) => !r.readAt && !r.deliveredAt);
@@ -101,9 +105,9 @@ function Group({ receipts, person }: { receipts: MessageReceipt[]; person: (id: 
         </Section>
       )}
       {waiting.length > 0 && (
-        <Section title="Waiting">
+        <Section title={sentHere ? "Waiting" : "Not read yet"}>
           {waiting.map((r) => (
-            <PersonRow key={r.identity} who={person(r.identity)} detail={r.storedAt ? "On their mailbox server" : "Not yet"} />
+            <PersonRow key={r.identity} who={person(r.identity)} detail={r.storedAt ? "On their mailbox server" : sentHere ? "Not yet" : ""} />
           ))}
         </Section>
       )}

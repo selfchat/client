@@ -9,7 +9,7 @@ import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
+import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
 import { hasOlder, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
@@ -23,7 +23,7 @@ import {
   useSendCommunityMessage,
 } from "../core/community-queries";
 import { useDraft, useDrafts } from "../core/drafts";
-import { LIVE, ME, canManageChannels, memberContact, roleOf, useCommunities, type Community, type Channel } from "../core/communities";
+import { LIVE, ME, canManageChannels, may, memberContact, useCommunities, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WIDE_FOR_MEMBERS, WIDE_FOR_CHANNELS, useMediaQuery } from "../lib/media-query";
 import { EmojiButton } from "./emoji-button";
@@ -40,7 +40,7 @@ import { mentionsIn, type Person } from "./message";
 import { ChatSearch } from "./search";
 import { useProfileTrigger } from "./profile-card";
 import { MembersPane } from "./community-members";
-import { TalkingAvatar, joinVoiceChannel, leaveVoiceChannel, useInChannel, useVoiceChannel, type VoicePerson } from "./community-voice";
+import { TalkingAvatar, joinVoiceChannel, leaveVoiceChannel, useInChannel, useVoiceChannel, useVoicePersonMenu, type VoicePerson } from "./community-voice";
 
 const members = sidePanel(240);
 
@@ -119,11 +119,9 @@ function useSamplePins(_community: Community, channel: Channel): ChannelPins {
 
 const useChannelPins = LIVE ? useServerPins : useSamplePins;
 
-/** Whether you can pin messages in a community: its owners and moderators can. */
-function useCanPin(community: Community): boolean {
-  const me = community.members.find((m) => m.id === community.me);
-  const role = me && roleOf(community, me);
-  return !!role && (!!role.owner || role.id === "moderator");
+/** Whether you may pin and delete others' messages in a channel. */
+function useCanPin(community: Community, channel: Channel): boolean {
+  return may(community, "manageMessages", channel.id);
 }
 
 /** Everyone in the community by identity, with you under your own. */
@@ -143,7 +141,7 @@ function PinnedPane({ community, channel, className }: { community: Community; c
   const { pins, pin } = useChannelPins(community, channel);
   const people = useCommunityPeople(community);
   const profile = useProfile();
-  const canPin = useCanPin(community);
+  const canPin = useCanPin(community, channel);
   return (
     <Pane className={cn("w-[240px] shrink-0", className)}>
       <PaneHeader>
@@ -299,7 +297,10 @@ function ChannelHeader({
     { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
     { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
     ...(canManageChannels(community)
-      ? [{ label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channel.id) }]
+      ? [
+          { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channel.id) },
+          { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, channel.id) },
+        ]
       : []),
   ];
   return (
@@ -400,7 +401,10 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
 
   const people = useCommunityPeople(community);
   const mentionable: Mentionable[] = community.members.filter((m) => m.id !== ME).map((m) => ({ id: m.id, name: m.name, color: m.color }));
-  const moderator = useCanPin(community);
+  const moderator = useCanPin(community, channel);
+  const canSend = may(community, "sendMessages", channel.id);
+  const canAttach = canSend && may(community, "attachFiles", channel.id);
+  const showDialog = useCommunityDialog((s) => s.show);
   // What search needs to know about the channel.
   const chat = useMemo<ChatSummary>(
     () => ({
@@ -531,6 +535,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
               onForward={setForwarding}
               onJump={jump}
               onPin={moderator && !offline ? pin : undefined}
+              onReport={offline ? undefined : (m) => showDialog("report", community.id, `message:${m.id}:${m.authorId}`)}
               moderator={moderator}
               canCall={false}
               quiet={false}
@@ -546,13 +551,15 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
         initialText={draft.text}
         onTextChange={(text) => text !== draft.text && updateDraft(channel.id, { text })}
         onTyping={LIVE ? (on) => on && void api.communityTyping(community.id, channel.id).catch(() => {}) : undefined}
-        disabled={offline}
+        disabled={offline || !canSend}
         ref={composer}
-        placeholder={offline ? OFFLINE_PLACEHOLDER : narrow ? `#${channel.name}` : `Message #${channel.name}`}
+        placeholder={
+          offline ? OFFLINE_PLACEHOLDER : !canSend ? "You can't send messages in this channel" : narrow ? `#${channel.name}` : `Message #${channel.name}`
+        }
         onSend={(t) => void submit(t)}
         canSendEmpty={outgoing.files.length > 0}
         people={mentionable}
-        onPasteFiles={offline ? undefined : outgoing.pasted}
+        onPasteFiles={offline || !canAttach ? undefined : outgoing.pasted}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}
         tools={(insert) => (
@@ -561,7 +568,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
             <EmojiButton onPick={insert} className="size-8" />
           </>
         )}
-        leading={offline ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
+        leading={offline || !canAttach ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
         footer={outgoing.preparing ? "Preparing files…" : undefined}
         above={<ComposerAbove replyTo={replyTo} people={people} onStopReplying={() => setReplyTo(null)} outgoing={outgoing} />}
       />
@@ -573,8 +580,10 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
 function VoiceChannel({ community, channel, membersShown, onToggleMembers }: ChannelProps) {
   const people = useVoiceChannel(community, channel);
   const joined = useInChannel(channel.id);
+  const menu = useVoicePersonMenu(community, channel);
   return (
     <Pane className="min-w-0 flex-1">
+      {menu.element}
       <ChannelHeader community={community} channel={channel} membersShown={membersShown} onToggleMembers={onToggleMembers} />
       <AnimatePresence initial={false}>
         {community.offline && (
@@ -596,7 +605,7 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3" aria-label={`In ${channel.name}`}>
             <AnimatePresence initial={false}>
               {people.map((p) => (
-                <VoiceTile key={p.id} person={p} />
+                <VoiceTile key={p.id} person={p} onMenu={(e) => menu.open(e, p)} />
               ))}
             </AnimatePresence>
           </ul>
@@ -605,22 +614,29 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
       <div className="flex flex-col items-center gap-2 border-t border-line px-4 py-4">
         {joined ? (
           <>
-            <p className="text-[13px] text-muted">You're in {channel.name}. Mute, turn off sound or leave from the controls in the bottom left.</p>
+            <p className="text-[13px] text-muted">You're in {channel.name}. Mute, turn off sound or leave from the controls in the bottom left. Right-click someone for their volume.</p>
             <Button variant="danger" onClick={leaveVoiceChannel}>
               <LogOut /> Leave voice channel
             </Button>
           </>
         ) : (
-          <Button variant="primary" disabled={!!community.offline} onClick={() => void joinVoiceChannel(channel.id)}>
-            <LogIn /> Join voice channel
-          </Button>
+          <>
+            {!!channel.voiceLimit && (
+              <p className="text-[13px] text-muted">
+                {channel.voice.length} of {channel.voiceLimit} people are here.
+              </p>
+            )}
+            <Button variant="primary" disabled={!!community.offline} onClick={() => void joinVoiceChannel(channel.id)}>
+              <LogIn /> Join voice channel
+            </Button>
+          </>
         )}
       </div>
     </Pane>
   );
 }
 
-function VoiceTile({ person: p }: { person: VoicePerson }) {
+function VoiceTile({ person: p, onMenu }: { person: VoicePerson; onMenu: (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">) => void }) {
   const profile = useProfile();
   const trigger = useProfileTrigger(p.you ? profile?.identityId : p.id);
   return (
@@ -629,12 +645,24 @@ function VoiceTile({ person: p }: { person: VoicePerson }) {
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.96 }}
+      tabIndex={0}
+      aria-label={p.you ? `${p.name} (you)` : p.name}
+      onContextMenu={onMenu}
+      onKeyDown={(e) => {
+        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        onMenu({ clientX: r.left + r.width / 2, clientY: r.bottom - 12, preventDefault: () => e.preventDefault() });
+      }}
       className={cn("flex flex-col items-center gap-3 rounded-2xl border bg-surface px-3 py-5", p.talking ? "border-success/60" : "border-line")}
     >
       <span {...trigger} aria-label={`${p.name}'s profile`} className="relative flex cursor-pointer rounded-[27px]">
         <TalkingAvatar person={p} size="xl" />
-        {p.muted && (
-          <span aria-label="Microphone off" className="absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full bg-danger text-white ring-[3px] ring-surface">
+        {(p.muted || p.silenced) && (
+          <span
+            aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"}
+            data-tooltip={p.silenced ? "A moderator turned off their microphone" : undefined}
+            className="absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full bg-danger text-white ring-[3px] ring-surface"
+          >
             <MicOff className="size-3.5" />
           </span>
         )}
