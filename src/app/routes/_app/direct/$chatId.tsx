@@ -128,12 +128,13 @@ function ChatScreen() {
       <ChatPane chat={chat} />
       <AnimatePresence initial={false}>
         {inspectorOpen && (
-          // In a narrow window the chat keeps the room; details come back when it's wider.
-          // On a phone they cover the screen instead, and close back to the chat.
+          // In a mid-sized window the chat keeps its room and the details
+          // float over its right edge; wider, they sit beside it. On a phone
+          // they cover the screen instead, and close back to the chat.
           <motion.div
             key="details"
             {...details.panel}
-            className="flex shrink-0 overflow-hidden md:max-[1040px]:hidden max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full! max-md:bg-ground max-md:p-2"
+            className="flex shrink-0 overflow-hidden md:max-[1040px]:fixed md:max-[1040px]:top-[52px] md:max-[1040px]:right-2 md:max-[1040px]:bottom-2 md:max-[1040px]:z-30 md:max-[1040px]:rounded-pane md:max-[1040px]:shadow-pop max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full! max-md:bg-ground max-md:p-2"
           >
             <motion.div {...details.content} className="flex w-[300px] shrink-0 max-md:w-full">
               {chat.kind === "group" ? <GroupInspector chat={chat} /> : chat.members[0] && <PersonInspector contact={chat.members[0]} />}
