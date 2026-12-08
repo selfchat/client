@@ -252,7 +252,9 @@ impl Core {
                 .into_iter()
                 .map(|r| MessageReceipt { identity: r.identity, stored_at: r.stored_at, delivered_at: r.delivered_at, read_at: r.read_at })
                 .collect();
-            Ok(MessageInfo { message_id: row.id, status: MessageStatus::parse(&row.status), people })
+            // Messages from before devices were noted count as this one's.
+            let sent_here = row.author_device.as_ref().is_none_or(|d| *d == s.my_device());
+            Ok(MessageInfo { message_id: row.id, status: MessageStatus::parse(&row.status), people, sent_here })
         })
     }
 

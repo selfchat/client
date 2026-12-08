@@ -253,6 +253,9 @@ pub struct MessageInfo {
     /// Each person it was sent to. Empty for messages sent before this was
     /// kept, which only have `status`.
     pub people: Vec<MessageReceipt>,
+    /// Sent from this device. Delivery times come back only to the device a
+    /// message was sent from; your other devices have read times alone.
+    pub sent_here: bool,
 }
 
 /// Where one of your messages is for one person. Times in milliseconds.

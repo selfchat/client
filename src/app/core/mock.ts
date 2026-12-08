@@ -1185,7 +1185,7 @@ export const mockApi: CoreApi = {
         readAt: read ? m.sentAt + 60_000 + i * 90_000 : null,
       };
     });
-    return { messageId: m.id, status: m.status, people };
+    return { messageId: m.id, status: m.status, people, sentHere: true };
   },
   linkPreview: async () => null,
   downloadLinkVideo: async () => null,

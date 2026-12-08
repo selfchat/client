@@ -3,13 +3,14 @@
 
 use std::path::Path;
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto;
 use crate::error::{Error, Result};
 use crate::identity::RecoveryWords;
 use crate::store::{ChatExtras, ChatRow, ContactRow, MessageRow, PersonState, Store};
-use crate::types::{ChatKind, Profile, Settings};
+use crate::types::{ChatKind, GifInfo, Profile, Settings};
 
 const MAGIC: &[u8] = b"SELFCHAT-BACKUP\x01";
 
@@ -56,11 +57,25 @@ pub(crate) struct BackupData {
     /// Backup storage you removed, and when, so it stays removed.
     #[serde(default)]
     pub removed_backup_storage: Vec<(String, i64)>,
+    /// Your favourite GIFs, whole, so a restore has them even with none of
+    /// your other devices online.
+    #[serde(default)]
+    pub gif_favorites: Vec<GifFavoriteCopy>,
     /// When it was made (ms), sealed in with the rest, so a mailbox server
     /// can't pass an older backup off as the latest. 0 for backups made
     /// before this was kept.
     #[serde(default)]
     pub made_at: i64,
+}
+
+/// A favourite GIF in a backup: the GIF itself in base64, and when you
+/// starred it, for the order they show in.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GifFavoriteCopy {
+    pub gif: GifInfo,
+    pub data: String,
+    pub added_at: i64,
 }
 
 /// One of your mailboxes, in a backup or a new device's link.
@@ -106,6 +121,11 @@ impl BackupData {
             retired_keys: store.retired_keys()?,
             backup_storage: crate::backup_storage::raw_records(store)?,
             removed_backup_storage: crate::backup_storage::removed_records(store)?,
+            gif_favorites: store
+                .all_gif_favorites()?
+                .into_iter()
+                .map(|(gif, data, added_at)| GifFavoriteCopy { gif, data: base64::engine::general_purpose::STANDARD.encode(data), added_at })
+                .collect(),
             made_at: crate::now_ms(),
         })
     }
@@ -164,6 +184,15 @@ impl BackupData {
             }
             for storage in &self.backup_storage {
                 crate::backup_storage::merge_record(s, storage)?;
+            }
+            for f in &self.gif_favorites {
+                // One that doesn't read is left out, not the whole restore.
+                let Ok(data) = base64::engine::general_purpose::STANDARD.decode(&f.data) else { continue };
+                if !crate::gif_key::favorite_fits(&f.gif, &data) || s.gif_favorite_count()? as usize >= crate::gif_key::MAX_FAVORITES {
+                    continue;
+                }
+                let gif = GifInfo { title: f.gif.title.chars().take(100).collect(), ..f.gif.clone() };
+                s.add_gif_favorite(&gif, &data, f.added_at)?;
             }
             Ok(())
         })
