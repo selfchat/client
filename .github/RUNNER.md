@@ -26,9 +26,11 @@ Always on GitHub's runners:
   runner there would run strangers' pull request code, and GitHub's
   runners are free for it anyway.
 
-On the machine `RELEASE_RUNNER` names (see Releases below):
+On the runner `RELEASE_RUNNER` names (GitHub's by default; see Releases
+below):
 - releases (`release-on-merge.yml`), which hold the deploy key for
-  selfchat/client-releases and a token that writes tags and packages;
+  selfchat/client-releases and a token that writes tags and packages,
+  with our machine (`RELEASE_FALLBACK_RUNNER`) as their fallback;
 - removing stale branches, which can push.
 
 ## The machine
@@ -77,19 +79,30 @@ stale-branch cleanup, never pull request code.
 
 ## Releases
 
-Releases run on GitHub's runners unless the `RELEASE_RUNNER` variable
-names another runner (a JSON label or list, like `CI_RUNNER`). Today it
-names our machine, in both repositories, because GitHub's runners aren't
-paid for while the repositories are private:
+Releases run on GitHub's runners first, and on our own machine only if
+GitHub can't run them at all (an outage, or a billing hold that stops the
+job before it starts). The same steps (`release-steps.yml`) are called
+twice by `release-on-merge.yml`: once on `RELEASE_RUNNER`, then, only if
+that job failed without a runner ever taking it, on
+`RELEASE_FALLBACK_RUNNER`. A release that started and then failed isn't
+run again elsewhere, so nothing is released twice. selfchat/proto,
+selfchat/community-server and selfchat/mailbox-server do the same in their
+`release.yml`.
+
+Both variables are JSON labels or lists, like `CI_RUNNER`, and both have
+defaults, so neither needs setting:
 
 ```sh
-gh variable set RELEASE_RUNNER -R selfchat/client --body '["self-hosted","release"]'
+# GitHub's runners first (the default; free for public repositories).
+gh variable set RELEASE_RUNNER -R selfchat/client --body '"ubuntu-latest"'
+# Our machine as the fallback (the default).
+gh variable set RELEASE_FALLBACK_RUNNER -R selfchat/client --body '["self-hosted","ARM64"]'
 ```
 
-While the repositories are private, pull request checks share that
-machine. That's accepted because only collaborators can open pull
-requests. Once a repository is public, its pull request checks move to
-GitHub's runners on their own, so pull request code that could leave
-something behind for a release never runs there. To separate them sooner,
-register a second machine (a second free cloud instance works) with its
-own `release` label and point `RELEASE_RUNNER` at it.
+A job that waits in GitHub's queue without failing doesn't fall back: if
+releases sit queued for long, point `RELEASE_RUNNER` at our machine for a
+while, then cancel and re-run them.
+
+Now that the repositories are public, pull request checks always run on
+GitHub's runners, so pull request code never runs on the machine that
+falls back for releases.
