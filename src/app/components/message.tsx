@@ -14,6 +14,8 @@ import { EmojiButton } from "./emoji-button";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
+import { inviteLinksIn, inviteOnly } from "../lib/community-links";
+import { InviteCard } from "./invite-card";
 import { useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import type { Contact } from "../core/api";
 import { MINE_CLASS, isPicked, nameStyle, tintVars } from "../lib/readable-colors";
@@ -301,7 +303,10 @@ function ChatMessageRow({
         <StatusIcon status={m.status} />
       </span>
     ) : null;
-  const textShown = !m.deleted && !editing && !!m.body && !(m.embed && !quiet && linkOnly(m.body, m.embed.url));
+  // A community invite shows as a card; a message that's only the invite shows the card alone.
+  const invites = m.deleted || quiet || editing ? [] : inviteLinksIn(m.body).slice(0, 3);
+  const cardOnly = invites.length > 0 && inviteOnly(m.body);
+  const textShown = !m.deleted && !editing && !!m.body && !cardOnly && !(m.embed && !quiet && linkOnly(m.body, m.embed.url));
 
   const tinted = m.mine && isPicked(mineColor);
   // Right-click, or press and hold on a touch screen, opens the menu. Not
@@ -417,6 +422,7 @@ function ChatMessageRow({
         ) : (
           // A message that's only a link shows its preview instead.
           m.body &&
+          !cardOnly &&
           !(m.embed && !quiet && linkOnly(m.body, m.embed.url)) && (
             <p
               data-selectable
@@ -438,6 +444,9 @@ function ChatMessageRow({
         )}
         {m.attachments.length > 0 && (quiet ? <HeldFiles m={m} /> : <Attachments m={m} />)}
         {m.embed && !quiet && <EmbedCard embed={m.embed} />}
+        {invites.map((link) => (
+          <InviteCard key={link} link={link} />
+        ))}
         {!headed && !textShown && ticks && <div className="flex pt-0.5">{ticks}</div>}
         <AnimatePresence initial={false}>
           {m.reactions.length > 0 && (

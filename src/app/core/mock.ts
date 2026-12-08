@@ -1790,8 +1790,9 @@ export const mockApi: CoreApi = {
   async getCommunity() {
     throw new CoreError("Communities need the desktop app.");
   },
-  async previewCommunityInvite() {
-    throw new CoreError("Joining a community needs the desktop app.");
+  async previewCommunityInvite(link) {
+    // A sample, so invite cards and the join dialog can be seen in the preview.
+    return delay({ id: `sample-${link.length}`, name: "Book club", description: "", members: 12, server: "qM3WxI4kVWr_XyKqE5bARdtWBz6HQmtVeZY3RcTO2p0", joined: false });
   },
   async joinCommunity() {
     throw new CoreError("Joining a community needs the desktop app.");
@@ -1828,6 +1829,10 @@ export const mockApi: CoreApi = {
   async createCommunityInvite() {
     throw new CoreError("Communities need the desktop app.");
   },
+  async communityInvites() {
+    return [];
+  },
+  async revokeCommunityInvite() {},
   async pairMailboxServer() {
     throw new CoreError("Adding a mailbox needs the desktop app.");
   },
