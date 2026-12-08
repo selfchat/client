@@ -4398,9 +4398,6 @@ export type SaveFor =
  */
 { kind: "backup"; today: string }
 /**
- * Options for sending a message.
- */
-/**
  * What a message search narrows to, besides its words. With no words, at
  * least one of `from`, `has`, `mentions`, `before` or `after` must be set.
  */
@@ -4433,6 +4430,9 @@ after: number | null }
  * A kind of content a message search can ask for.
  */
 export type SearchHas = "file" | "image" | "video" | "link"
+/**
+ * Options for sending a message.
+ */
 export type SendOptions = { replyTo: string | null; mentions: string[]; files: OutgoingFile[] }
 export type Settings = { theme: Theme; 
 /**
