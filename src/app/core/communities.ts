@@ -8,6 +8,16 @@ import { create } from "zustand";
 import { moveCategory, moveChannel, type Place } from "../lib/channel-order";
 import { AVATAR_COLORS, api, type Contact } from "./api";
 import type { CommunityView } from "./bindings";
+import {
+  ALL_PERMISSIONS,
+  EVERYONE,
+  permissionsFor,
+  rankOf,
+  type At,
+  type OverrideTarget,
+  type Permission,
+  type PermissionOverride,
+} from "../lib/permissions";
 import { errorMessage } from "./errors";
 import { sampleCommunities } from "./mock-communities";
 
@@ -17,14 +27,33 @@ export const LIVE = api.kind === "tauri";
 /** The colours a role can have: the brand's role tokens. */
 export type RoleColor = "volt" | "aqua" | "sky" | "lilac" | "rose" | "amber";
 
+export const ROLE_COLORS: RoleColor[] = ["volt", "aqua", "sky", "lilac", "rose", "amber"];
+
+/**
+ * The role colours as name colours: the Graphite values of the role
+ * tokens, which `nameStyle` makes readable on either theme.
+ */
+export const ROLE_HEX: Record<RoleColor, string> = {
+  volt: "#c8f542",
+  aqua: "#5ee6d0",
+  sky: "#7cb8ff",
+  lilac: "#c9a2ff",
+  rose: "#ff8fa3",
+  amber: "#f2b544",
+};
+
 export interface Role {
   id: string;
   name: string;
   color: RoleColor | null;
-  /** The person who made the community. */
+  /** The person who made the community: shown as a role, but not one the server keeps. */
   owner?: boolean;
-  /** Can add, move and rename channels and categories. */
-  manageChannels: boolean;
+  /** The role every member has. */
+  everyone?: boolean;
+  /** Its place: a higher number is above. */
+  position: number;
+  /** What it lets people do. */
+  permissions: Permission[];
   /** Listed in its own group in the members panel. */
   listed: boolean;
 }
@@ -37,8 +66,16 @@ export interface Member {
   color: string;
   /** The colour of their name, if they chose one. */
   nameColor?: string | null;
-  /** Their highest role. */
+  /** Their highest role ("owner" for the owner). */
   role: string | null;
+  /** Every role they have, besides everyone. */
+  roles: string[];
+  /** The community's owner. */
+  owner?: boolean;
+  /** Where they stand: you only manage people below you. */
+  rank: number;
+  /** The colour their highest coloured role gives their name. */
+  roleColor: RoleColor | null;
   status: MemberStatus;
   about?: string;
 }
@@ -57,6 +94,12 @@ export interface Channel {
   voice: string[];
   /** Of those, whose microphone is off. */
   voiceMuted?: string[];
+  /** It follows its category's permissions instead of its own. */
+  followsCategory: boolean;
+  /** Its own permissions per role or member. */
+  overrides: PermissionOverride[];
+  /** What you may do in it. */
+  can: Permission[];
 }
 
 export interface Category {
@@ -64,6 +107,10 @@ export interface Category {
   name: string;
   channels: string[];
   folded: boolean;
+  /** Its permissions per role or member, for the channels that follow it. */
+  overrides: PermissionOverride[];
+  /** What you may do in it. */
+  can: Permission[];
 }
 
 export interface Community {
@@ -85,6 +132,8 @@ export interface Community {
   categories: Category[];
   /** Its community server can't be reached right now: only the name is known. */
   offline?: boolean;
+  /** What you may do in the community as a whole. */
+  can: Permission[];
 }
 
 /** Your id in a community's members, whichever account you're signed in as. */
@@ -141,6 +190,19 @@ interface CommunitiesState {
   updateCommunity: (communityId: string, change: { name?: string; description?: string }) => Promise<void>;
   /** Removes someone, and with `ban` stops them joining again. */
   removeMember: (communityId: string, memberId: string, ban: boolean) => Promise<void>;
+  /** Makes a role just above everyone; returns its id. */
+  createRole: (communityId: string, role: { name: string; color: RoleColor | null; permissions: Permission[] }) => Promise<string>;
+  /** Changes a role; left-out fields stay. */
+  updateRole: (communityId: string, roleId: string, change: { name?: string; color?: RoleColor | null; listed?: boolean; permissions?: Permission[] }) => Promise<void>;
+  deleteRole: (communityId: string, roleId: string) => Promise<void>;
+  /** Puts the roles in this order, highest first, without everyone. */
+  setRoleOrder: (communityId: string, roleIds: string[]) => Promise<void>;
+  /** Gives someone exactly these roles. */
+  setMemberRoles: (communityId: string, memberId: string, roleIds: string[]) => Promise<void>;
+  /** What a role or member may do differently in a channel or category; empty lists remove it. */
+  setOverride: (communityId: string, placeId: string, who: OverrideTarget, allow: Permission[], deny: Permission[]) => Promise<void>;
+  /** A channel follows its category's permissions again, or keeps its own. */
+  followCategory: (communityId: string, channelId: string, on: boolean) => Promise<void>;
 }
 
 export const useCommunities = create<CommunitiesState>((set, get) => ({
@@ -236,7 +298,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     const id = `${communityId}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "channel"}-${Date.now().toString(36)}`;
     get().update(communityId, (c) => ({
       ...c,
-      channels: { ...c.channels, [id]: { id, name, kind, unread: 0, mentions: 0, muted: false, voice: [] } },
+      channels: { ...c.channels, [id]: { id, name, kind, unread: 0, mentions: 0, muted: false, voice: [], followsCategory: true, overrides: [], can: c.can } },
       loose: categoryId ? c.loose : [...c.loose, id],
       categories: c.categories.map((k) => (k.id === categoryId ? { ...k, channels: [...k.channels, id] } : k)),
     }));
@@ -249,7 +311,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
       return id;
     }
     const id = `${communityId}-category-${Date.now().toString(36)}`;
-    get().update(communityId, (c) => ({ ...c, categories: [...c.categories, { id, name, channels: [], folded: false }] }));
+    get().update(communityId, (c) => recompute({ ...c, categories: [...c.categories, { id, name, channels: [], folded: false, overrides: [], can: [] }] }));
     return id;
   },
   request: (identity) => set((s) => ({ requested: [...new Set([...s.requested, identity])] })),
@@ -310,16 +372,186 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     }
     get().update(communityId, (c) => ({ ...c, members: c.members.filter((m) => m.id !== memberId) }));
   },
+  createRole: async (communityId, { name, color, permissions }) => {
+    if (LIVE) {
+      const id = await api.createCommunityRole(communityId, name.trim(), color, permissions);
+      await get().reload(communityId);
+      return id;
+    }
+    const id = `role-${Date.now().toString(36)}`;
+    get().update(communityId, (c) =>
+      recompute({
+        ...c,
+        roles: [
+          ...c.roles.map((r) => (r.owner || r.everyone ? r : { ...r, position: r.position + 1 })),
+          { id, name: name.trim(), color, position: 1, permissions, listed: false },
+        ].sort(byPosition),
+      }),
+    );
+    return id;
+  },
+  updateRole: async (communityId, roleId, change) => {
+    if (LIVE) {
+      await api.updateCommunityRole(
+        communityId,
+        roleId,
+        change.name?.trim() ?? null,
+        change.color === undefined ? null : (change.color ?? ""),
+        change.listed ?? null,
+        change.permissions ?? null,
+      );
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) =>
+      recompute({
+        ...c,
+        roles: c.roles.map((r) =>
+          r.id === roleId
+            ? {
+                ...r,
+                name: change.name?.trim() || r.name,
+                color: change.color === undefined ? r.color : change.color,
+                listed: change.listed ?? r.listed,
+                permissions: change.permissions ?? r.permissions,
+              }
+            : r,
+        ),
+      }),
+    );
+  },
+  deleteRole: async (communityId, roleId) => {
+    if (LIVE) {
+      await api.deleteCommunityRole(communityId, roleId);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) =>
+      recompute({
+        ...c,
+        roles: c.roles.filter((r) => r.id !== roleId),
+        members: c.members.map((m) => ({ ...m, roles: m.roles.filter((r) => r !== roleId) })),
+      }),
+    );
+  },
+  setRoleOrder: async (communityId, roleIds) => {
+    // Shown at once; read back from the server if it refuses.
+    get().update(communityId, (c) =>
+      recompute({
+        ...c,
+        roles: c.roles
+          .map((r) => (r.owner || r.everyone || !roleIds.includes(r.id) ? r : { ...r, position: roleIds.length - roleIds.indexOf(r.id) }))
+          .sort(byPosition),
+      }),
+    );
+    if (LIVE) {
+      try {
+        await api.setCommunityRoleOrder(communityId, roleIds);
+      } finally {
+        await get().reload(communityId);
+      }
+    }
+  },
+  setMemberRoles: async (communityId, memberId, roleIds) => {
+    if (LIVE) {
+      await api.setCommunityMemberRoles(communityId, await identityOf(memberId), roleIds);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => recompute({ ...c, members: c.members.map((m) => (m.id === memberId ? { ...m, roles: roleIds } : m)) }));
+  },
+  setOverride: async (communityId, placeId, who, allow, deny) => {
+    if (LIVE) {
+      await api.setCommunityOverride(communityId, placeId, who, allow, deny);
+      return get().reload(communityId);
+    }
+    const next = (list: PermissionOverride[]) => {
+      const rest = list.filter((o) => JSON.stringify(o.who) !== JSON.stringify(who));
+      return allow.length || deny.length ? [...rest, { who, allow, deny }] : rest;
+    };
+    get().update(communityId, (c) => {
+      const channel = c.channels[placeId];
+      if (channel) {
+        const category = c.categories.find((k) => k.channels.includes(placeId));
+        const start = channel.followsCategory && category ? category.overrides : channel.overrides;
+        return recompute({ ...c, channels: { ...c.channels, [placeId]: { ...channel, overrides: next(start), followsCategory: false } } });
+      }
+      return recompute({ ...c, categories: c.categories.map((k) => (k.id === placeId ? { ...k, overrides: next(k.overrides) } : k)) });
+    });
+  },
+  followCategory: async (communityId, channelId, on) => {
+    if (LIVE) {
+      await api.followCommunityCategory(communityId, channelId, on);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => {
+      const channel = c.channels[channelId];
+      if (!channel) return c;
+      const category = c.categories.find((k) => k.channels.includes(channelId));
+      const overrides = on ? [] : channel.followsCategory ? (category?.overrides ?? []) : channel.overrides;
+      return recompute({ ...c, channels: { ...c.channels, [channelId]: { ...channel, overrides, followsCategory: on } } });
+    });
+  },
 }));
+
+/** Highest first; the owner above every role and everyone last. */
+function byPosition(a: Role, b: Role): number {
+  return b.position - a.position;
+}
+
+/** A member's identity on the server: yours for `ME`. */
+async function identityOf(memberId: string): Promise<string> {
+  if (memberId !== ME) return memberId;
+  return (await api.getState()).profile?.identityId ?? memberId;
+}
 
 /** How long someone shows as typing after they last said so. */
 const TYPING_SHOWS_FOR = 6000;
 
-/** The roles every community server has. Members have none. */
-const SERVER_ROLES: Role[] = [
-  { id: "owner", name: "Owner", color: "volt", owner: true, manageChannels: true, listed: true },
-  { id: "moderator", name: "Moderators", color: "aqua", manageChannels: true, listed: true },
-];
+/** The owner, shown at the top of the members panel like a role. */
+export const OWNER_ROLE: Role = {
+  id: "owner",
+  name: "Owner",
+  color: "volt",
+  owner: true,
+  position: Number.MAX_SAFE_INTEGER,
+  permissions: ALL_PERMISSIONS,
+  listed: true,
+};
+
+/** A member's highest role, its colour, and their rank, from their roles. */
+function placeIn(m: Pick<Member, "id" | "roles" | "owner">, roles: Role[]): Pick<Member, "role" | "rank" | "roleColor"> {
+  if (m.owner) return { role: OWNER_ROLE.id, rank: Number.MAX_SAFE_INTEGER, roleColor: OWNER_ROLE.color };
+  const theirs = roles.filter((r) => !r.owner && !r.everyone && m.roles.includes(r.id));
+  return {
+    role: theirs[0]?.id ?? null,
+    rank: rankOf({ identity: m.id, owner: false, roles: m.roles }, roles),
+    roleColor: theirs.find((r) => r.color)?.color ?? null,
+  };
+}
+
+/**
+ * What you may do everywhere in a community, and each member's place,
+ * worked out here from its roles and overrides: the browser preview's
+ * stand-in for what the core sends (the same rules, `lib/permissions.ts`).
+ */
+export function recompute(c: Community): Community {
+  const roles = [...c.roles].sort(byPosition);
+  const members = c.members.map((m) => ({ ...m, ...placeIn(m, roles) }));
+  const me = members.find((m) => m.id === c.me);
+  const who = { identity: c.me, owner: !!me?.owner, roles: me?.roles ?? [] };
+  const can = (at: At) => [...permissionsFor(who, roles, at)];
+  const channels: Record<string, Channel> = {};
+  for (const ch of Object.values(c.channels)) {
+    const category = c.categories.find((k) => k.channels.includes(ch.id));
+    channels[ch.id] = { ...ch, can: can({ kind: "channel", overrides: ch.overrides, followsCategory: ch.followsCategory, category: category?.overrides ?? null }) };
+  }
+  return {
+    ...c,
+    roles,
+    members,
+    channels,
+    categories: c.categories.map((k) => ({ ...k, can: can({ kind: "category", overrides: k.overrides }) })),
+    can: can({ kind: "community" }),
+  };
+}
 
 /** The same colour for the same key, every time. */
 export function colorFor(key: string): string {
@@ -359,9 +591,24 @@ function order(list: Community[], id: string): number {
  */
 export function fromView(v: CommunityView, who: People, old?: Community): Community {
   if (v.offline && old) return { ...old, name: v.name || old.name, offline: true };
+  const roles: Role[] = [
+    OWNER_ROLE,
+    ...v.roles.map((r) => ({
+      id: r.id,
+      name: r.id === EVERYONE ? "everyone" : r.name,
+      color: ROLE_COLORS.includes(r.color as RoleColor) ? (r.color as RoleColor) : null,
+      everyone: r.id === EVERYONE || undefined,
+      position: r.position,
+      permissions: r.permissions ?? [],
+      listed: r.listed ?? false,
+    })),
+  ];
   const members: Member[] = v.members.map((m) => {
     const you = m.identity === who.me;
     const friend = who.friends.get(m.identity);
+    const owner = m.identity === v.owner || m.role === "owner";
+    const place = placeIn({ id: m.identity, roles: m.roles, owner }, roles);
+    const roleColor = (ROLE_COLORS.includes(m.roleColor as RoleColor) ? (m.roleColor as RoleColor) : null) ?? place.roleColor;
     return {
       id: you ? ME : m.identity,
       // You and your friends show as you know them; everyone else by the
@@ -369,8 +616,13 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       // until their app shares one.
       name: (you ? who.myName : friend?.name) || m.name.trim() || `Someone (${short(m.identity)})`,
       color: (you ? who.myColor : friend?.color) || colorFor(m.identity),
-      nameColor: (you ? who.myNameColor : friend ? friend.nameColor : m.nameColor) || null,
-      role: m.role === "owner" || m.role === "moderator" ? m.role : null,
+      // A role's colour shows instead of the one people pick themselves.
+      nameColor: (roleColor ? ROLE_HEX[roleColor] : (you ? who.myNameColor : friend ? friend.nameColor : m.nameColor)) || null,
+      roles: m.roles,
+      owner,
+      role: place.role,
+      rank: m.rank,
+      roleColor,
       status: m.online || you ? "online" : "offline",
     };
   });
@@ -396,6 +648,9 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       muted: was?.muted ?? false,
       voice: v.voice.filter((p) => p.channel === ch.id && p.identity !== who.me).map((p) => p.identity),
       voiceMuted: v.voice.filter((p) => p.channel === ch.id && p.muted).map((p) => p.identity),
+      followsCategory: ch.followsCategory,
+      overrides: ch.overrides,
+      can: ch.can,
     };
   }
   return {
@@ -405,7 +660,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     color: old?.color ?? colorFor(v.id),
     address: v.server,
     muted: old?.muted ?? false,
-    roles: SERVER_ROLES,
+    roles,
     members,
     me: ME,
     channels,
@@ -415,8 +670,11 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       name: k.name,
       channels: k.channels,
       folded: old?.categories.find((o) => o.id === k.id)?.folded ?? false,
+      overrides: k.overrides,
+      can: k.can,
     })),
     offline: v.offline,
+    can: v.can,
   };
 }
 
@@ -438,17 +696,48 @@ export function roleOf(c: Community, member: Member): Role | null {
   return c.roles.find((r) => r.id === member.role) ?? null;
 }
 
-/** Whether you may remove (and ban) this member: owners anyone but themselves, moderators members. */
+/** Whether you may do this in the community, or in one of its channels or categories. */
+export function may(c: Community, permission: Permission, placeId?: string): boolean {
+  if (!placeId) return c.can.includes(permission);
+  const place = c.channels[placeId] ?? c.categories.find((k) => k.id === placeId);
+  return !!place?.can.includes(permission);
+}
+
+/** Your own entry in the members. */
+export function meIn(c: Community): Member | undefined {
+  return c.members.find((m) => m.id === c.me);
+}
+
+/** Whether this person is below you, so you may remove them or change their roles. */
+export function isBelowMe(c: Community, member: Member): boolean {
+  const me = meIn(c);
+  return !!me && member.id !== c.me && !member.owner && member.rank < me.rank;
+}
+
+/** Whether you may remove this member. */
 export function canRemove(c: Community, member: Member): boolean {
-  const me = c.members.find((m) => m.id === c.me);
-  if (!me || member.id === c.me || member.role === "owner") return false;
-  return me.role === "owner" || (me.role === "moderator" && member.role === null);
+  return may(c, "removeMembers") && isBelowMe(c, member);
+}
+
+/** Whether you may ban this member. */
+export function canBan(c: Community, member: Member): boolean {
+  return may(c, "banMembers") && isBelowMe(c, member);
 }
 
 /** Whether you may add and move channels here. */
 export function canManageChannels(c: Community): boolean {
-  const me = c.members.find((m) => m.id === c.me);
-  return !!me && !!roleOf(c, me)?.manageChannels;
+  return may(c, "manageChannels");
+}
+
+/** The roles you may change and give: below your own, without everyone (or the owner). */
+export function rolesBelowMe(c: Community): Role[] {
+  const rank = meIn(c)?.rank ?? 0;
+  return c.roles.filter((r) => !r.owner && !r.everyone && r.position < rank);
+}
+
+/** The community's roles as the server keeps them: everyone, and the ones people make. */
+export function serverRoles(c: Community): Role[] {
+  return c.roles.filter((r) => !r.owner);
 }
 
 /** Channels to show for a community in order: outside categories, then each category's. */

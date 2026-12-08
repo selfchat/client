@@ -9,7 +9,7 @@ import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
+import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
 import { hasOlder, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
@@ -23,7 +23,7 @@ import {
   useSendCommunityMessage,
 } from "../core/community-queries";
 import { useDraft, useDrafts } from "../core/drafts";
-import { LIVE, ME, canManageChannels, memberContact, roleOf, useCommunities, type Community, type Channel } from "../core/communities";
+import { LIVE, ME, canManageChannels, may, memberContact, useCommunities, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WIDE_FOR_MEMBERS, WIDE_FOR_CHANNELS, useMediaQuery } from "../lib/media-query";
 import { EmojiButton } from "./emoji-button";
@@ -119,11 +119,9 @@ function useSamplePins(_community: Community, channel: Channel): ChannelPins {
 
 const useChannelPins = LIVE ? useServerPins : useSamplePins;
 
-/** Whether you can pin messages in a community: its owners and moderators can. */
-function useCanPin(community: Community): boolean {
-  const me = community.members.find((m) => m.id === community.me);
-  const role = me && roleOf(community, me);
-  return !!role && (!!role.owner || role.id === "moderator");
+/** Whether you may pin and delete others' messages in a channel. */
+function useCanPin(community: Community, channel: Channel): boolean {
+  return may(community, "manageMessages", channel.id);
 }
 
 /** Everyone in the community by identity, with you under your own. */
@@ -143,7 +141,7 @@ function PinnedPane({ community, channel, className }: { community: Community; c
   const { pins, pin } = useChannelPins(community, channel);
   const people = useCommunityPeople(community);
   const profile = useProfile();
-  const canPin = useCanPin(community);
+  const canPin = useCanPin(community, channel);
   return (
     <Pane className={cn("w-[240px] shrink-0", className)}>
       <PaneHeader>
@@ -299,7 +297,10 @@ function ChannelHeader({
     { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
     { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
     ...(canManageChannels(community)
-      ? [{ label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channel.id) }]
+      ? [
+          { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channel.id) },
+          { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, channel.id) },
+        ]
       : []),
   ];
   return (
@@ -400,7 +401,10 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
 
   const people = useCommunityPeople(community);
   const mentionable: Mentionable[] = community.members.filter((m) => m.id !== ME).map((m) => ({ id: m.id, name: m.name, color: m.color }));
-  const moderator = useCanPin(community);
+  const moderator = useCanPin(community, channel);
+  const canSend = may(community, "sendMessages", channel.id);
+  const canAttach = canSend && may(community, "attachFiles", channel.id);
+  const showDialog = useCommunityDialog((s) => s.show);
   // What search needs to know about the channel.
   const chat = useMemo<ChatSummary>(
     () => ({
@@ -531,6 +535,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
               onForward={setForwarding}
               onJump={jump}
               onPin={moderator && !offline ? pin : undefined}
+              onReport={offline ? undefined : (m) => showDialog("report", community.id, `message:${m.id}:${m.authorId}`)}
               moderator={moderator}
               canCall={false}
               quiet={false}
@@ -546,13 +551,15 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
         initialText={draft.text}
         onTextChange={(text) => text !== draft.text && updateDraft(channel.id, { text })}
         onTyping={LIVE ? (on) => on && void api.communityTyping(community.id, channel.id).catch(() => {}) : undefined}
-        disabled={offline}
+        disabled={offline || !canSend}
         ref={composer}
-        placeholder={offline ? OFFLINE_PLACEHOLDER : narrow ? `#${channel.name}` : `Message #${channel.name}`}
+        placeholder={
+          offline ? OFFLINE_PLACEHOLDER : !canSend ? "You can't send messages in this channel" : narrow ? `#${channel.name}` : `Message #${channel.name}`
+        }
         onSend={(t) => void submit(t)}
         canSendEmpty={outgoing.files.length > 0}
         people={mentionable}
-        onPasteFiles={offline ? undefined : outgoing.pasted}
+        onPasteFiles={offline || !canAttach ? undefined : outgoing.pasted}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}
         tools={(insert) => (
@@ -561,7 +568,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
             <EmojiButton onPick={insert} className="size-8" />
           </>
         )}
-        leading={offline ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
+        leading={offline || !canAttach ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
         footer={outgoing.preparing ? "Preparing files…" : undefined}
         above={<ComposerAbove replyTo={replyTo} people={people} onStopReplying={() => setReplyTo(null)} outgoing={outgoing} />}
       />

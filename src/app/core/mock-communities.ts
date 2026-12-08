@@ -3,7 +3,8 @@
  * `/?demo`, then the Communities tab). Nothing here is real: it lets the
  * community layout be tried before communities run on a community server.
  */
-import type { Category, Community, Member, MemberStatus, Role, Channel } from "./communities";
+import { OWNER_ROLE, recompute, type Category, type Community, type Member, type MemberStatus, type Role, type Channel } from "./communities";
+import { EVERYONE, type Permission } from "../lib/permissions";
 import type { Message } from "./bindings";
 
 /** Your own entry in each community's members (same as `ME` in communities.ts). */
@@ -35,8 +36,9 @@ interface Spec {
   color: string;
   address: string;
   muted?: boolean;
-  /** Who has which role: role id → names. Everyone else has no role. */
+  /** Its roles besides the owner and everyone, highest first. */
   roles: Role[];
+  /** Who has which role: role id → names ("owner" for the owner). Everyone else has no role. */
   holders: Record<string, string[]>;
   /** How many people (from NAMES, starting with Alice) are in it. */
   people: string[];
@@ -63,12 +65,17 @@ type ChannelSpec = {
 
 function build(spec: Spec): Community {
   const members: Member[] = spec.people.map((name, i) => {
-    const role = Object.entries(spec.holders).find(([, who]) => who.includes(name))?.[0] ?? null;
+    const held = Object.entries(spec.holders).filter(([, who]) => who.includes(name)).map(([id]) => id);
     return {
       id: name === "Alice" ? ME_ID : personId(name),
       name,
       color: colorOf(name),
-      role,
+      owner: held.includes("owner"),
+      roles: held.filter((id) => id !== "owner"),
+      // Worked out by `recompute`.
+      role: null,
+      rank: 0,
+      roleColor: null,
       // Alice is always around; the others follow the pattern.
       status: name === "Alice" ? "online" : spec.offline?.includes(name) ? "offline" : statusFor(i),
       about: ABOUT[name],
@@ -86,6 +93,9 @@ function build(spec: Spec): Community {
       mentions: r.mentions ?? 0,
       muted: r.muted ?? false,
       voice: (r.voice ?? []).map(personId),
+      followsCategory: true,
+      overrides: [],
+      can: [],
     };
     return id;
   };
@@ -95,12 +105,38 @@ function build(spec: Spec): Community {
     name: c.name,
     folded: c.folded ?? false,
     channels: c.channels.map(channel),
+    overrides: [],
+    can: [],
   }));
-  return { id: spec.id, name: spec.name, color: spec.color, address: spec.address, muted: spec.muted ?? false, roles: spec.roles, members, me: ME_ID, channels, loose, categories, offline: spec.serverOffline };
+  const roles = [OWNER_ROLE, ...spec.roles.map((r, i) => ({ ...r, position: spec.roles.length - i })), everyone];
+  return recompute({
+    id: spec.id,
+    name: spec.name,
+    color: spec.color,
+    address: spec.address,
+    muted: spec.muted ?? false,
+    roles,
+    members,
+    me: ME_ID,
+    channels,
+    loose,
+    categories,
+    offline: spec.serverOffline,
+    can: [],
+  });
 }
 
-const owner: Role = { id: "owner", name: "Owner", color: "amber", owner: true, manageChannels: true, listed: true };
-const moderator: Role = { id: "moderator", name: "Moderators", color: "aqua", manageChannels: true, listed: true };
+const EVERYONE_CAN: Permission[] = ["viewChannel", "sendMessages", "attachFiles", "addReactions", "joinVoice", "speak", "invite"];
+const everyone: Role = { id: EVERYONE, name: "everyone", color: null, everyone: true, position: 0, permissions: EVERYONE_CAN, listed: false };
+const moderator: Role = {
+  id: "moderator",
+  name: "Moderators",
+  color: "aqua",
+  position: 0,
+  permissions: ["mentionEveryone", "manageMessages", "muteOthers", "moveOthers", "manageChannels", "removeMembers", "banMembers"],
+  listed: true,
+};
+const plain = (id: string, name: string, color: Role["color"]): Role => ({ id, name, color, position: 0, permissions: [], listed: true });
 
 /** Five communities, with Alice as the owner of one, a moderator in another, and a member of the rest; one's server isn't answering. */
 export function sampleCommunities(): Community[] {
@@ -110,7 +146,7 @@ export function sampleCommunities(): Community[] {
       name: "Book club",
       color: "#f2b544",
       address: "books.example.net",
-      roles: [owner, moderator, { id: "leads", name: "Reading leads", color: "lilac", manageChannels: false, listed: true }],
+      roles: [moderator, plain("leads", "Reading leads", "lilac")],
       holders: { owner: ["Alice"], moderator: ["Bob"], leads: ["Carol", "Grace", "Olivia"] },
       people: NAMES.slice(0, 24),
       offline: ["Rupert", "Sybil", "Trent", "Victor", "Walter", "Xena", "Yara", "Zane", "Heidi"],
@@ -148,7 +184,7 @@ export function sampleCommunities(): Community[] {
       name: "Photography",
       color: "#42d6f5",
       address: "photos.example.net",
-      roles: [owner, moderator, { id: "pros", name: "Regulars", color: "sky", manageChannels: false, listed: true }],
+      roles: [moderator, plain("pros", "Regulars", "sky")],
       holders: { owner: ["Carol"], moderator: ["Bob", "Erin"], pros: ["Frank", "Mallory"] },
       people: ["Alice", "Bob", "Carol", "Erin", "Frank", "Grace", "Heidi", "Ivan", "Judy", "Mallory", "Niaj", "Olivia", "Peggy", "Amir", "Bea", "Cyrus", "Dina", "Zane"],
       offline: ["Ivan", "Judy", "Niaj", "Peggy", "Zane"],
@@ -185,7 +221,7 @@ export function sampleCommunities(): Community[] {
       name: "Weekend games",
       color: "#b07cf5",
       address: "games.example.net",
-      roles: [owner, moderator, { id: "hosts", name: "Table hosts", color: "rose", manageChannels: false, listed: true }],
+      roles: [moderator, plain("hosts", "Table hosts", "rose")],
       holders: { owner: ["Dave"], moderator: ["Alice", "Judy"], hosts: ["Erin", "Heidi", "Ivan"] },
       people: NAMES,
       offline: ["Mallory", "Niaj", "Peggy", "Rupert", "Sybil", "Trent", "Victor", "Zane", "Amir"],
@@ -219,7 +255,7 @@ export function sampleCommunities(): Community[] {
       color: "#42f5b0",
       address: "garden.example.net",
       muted: true,
-      roles: [owner, moderator],
+      roles: [moderator],
       holders: { owner: ["Judy"], moderator: ["Carol"] },
       people: ["Alice", "Carol", "Dave", "Judy", "Olivia", "Peggy", "Amir", "Bea", "Cyrus", "Dina", "Erin", "Frank", "Grace", "Heidi", "Ivan"],
       offline: ["Peggy", "Cyrus", "Ivan"],
@@ -243,7 +279,7 @@ export function sampleCommunities(): Community[] {
       color: "#7cb8ff",
       address: "films.example.net",
       serverOffline: true,
-      roles: [owner, moderator],
+      roles: [moderator],
       holders: { owner: ["Frank"] },
       people: ["Alice", "Bob", "Frank", "Grace", "Heidi"],
       channels: {

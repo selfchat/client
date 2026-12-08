@@ -30,6 +30,12 @@ pub struct CommunityView {
     pub server: String,
     /// Your role: "owner", "moderator" or "member".
     pub role: String,
+    /// The owner's identity.
+    pub owner: String,
+    /// The community's roles, highest first; everyone last.
+    pub roles: Vec<proto::CommunityRole>,
+    /// What you may do in the community as a whole.
+    pub can: Vec<proto::Permission>,
     pub members: Vec<CommunityMemberView>,
     pub channels: Vec<CommunityChannelView>,
     /// Channels above every category, in order.
@@ -65,6 +71,14 @@ pub struct CommunityMemberView {
     pub name: String,
     /// The colour of their name, if they chose one.
     pub name_color: Option<String>,
+    /// Their roles, besides everyone.
+    pub roles: Vec<String>,
+    /// The colour their highest coloured role gives their name, which
+    /// shows instead of their own.
+    pub role_color: Option<String>,
+    /// Where they stand: the position of their highest role, above every
+    /// role for the owner.
+    pub rank: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -76,6 +90,12 @@ pub struct CommunityChannelView {
     /// "text" or "voice".
     pub kind: String,
     pub topic: String,
+    /// It follows its category's permissions instead of its own.
+    pub follows_category: bool,
+    /// Its own permissions per role or member.
+    pub overrides: Vec<proto::PermissionOverride>,
+    /// What you may do in it.
+    pub can: Vec<proto::Permission>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -85,6 +105,10 @@ pub struct CommunityCategoryView {
     pub id: String,
     pub name: String,
     pub channels: Vec<String>,
+    /// Its permissions per role or member, for the channels that follow it.
+    pub overrides: Vec<proto::PermissionOverride>,
+    /// What you may do in it.
+    pub can: Vec<proto::Permission>,
 }
 
 /// What an invite leads to, before joining.
@@ -144,44 +168,75 @@ fn role_text(role: proto::Role) -> String {
     .into()
 }
 
-pub(crate) fn view(state: proto::CommunityState, server: &str) -> CommunityView {
+/// What `who` may do at `place`, in the order apps list permissions.
+fn can(who: proto::Who<'_>, roles: &[proto::CommunityRole], place: proto::Place<'_>) -> Vec<proto::Permission> {
+    proto::permissions(who, roles, place).into_iter().collect()
+}
+
+/// The community as you see it; `me` is your identity.
+pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str) -> CommunityView {
+    let roles = state.roles;
+    let my_roles: Vec<String> = state.members.iter().find(|m| m.identity == me).map(|m| m.roles.clone()).unwrap_or_default();
+    let who = proto::Who { identity: me, owner: state.owner == me, roles: &my_roles };
+    let category_overrides =
+        |id: &str| state.categories.iter().find(|c| c.id == id).map(|c| c.overrides.as_slice());
+    let channel_category = |id: &str| state.layout.categories.iter().find(|c| c.channels.iter().any(|ch| ch == id)).map(|c| c.id.as_str());
     CommunityView {
         id: state.summary.id,
         name: state.summary.name,
         description: state.summary.description,
         server: server.into(),
         role: role_text(state.role),
+        can: can(who, &roles, proto::Place::community()),
         members: state
             .members
-            .into_iter()
+            .iter()
             .map(|m| CommunityMemberView {
-                identity: m.identity,
+                identity: m.identity.clone(),
                 role: role_text(m.role),
                 online: m.online,
-                name: m.name,
-                name_color: m.name_color.filter(|c| selfchat_proto::dm::name_color(c)),
+                name: m.name.clone(),
+                name_color: m.name_color.clone().filter(|c| selfchat_proto::dm::name_color(c)),
+                role_color: proto::role_color(&m.roles, &roles).map(String::from),
+                rank: proto::rank(proto::Who { identity: &m.identity, owner: m.identity == state.owner, roles: &m.roles }, &roles),
+                roles: m.roles.clone(),
             })
             .collect(),
         channels: state
             .channels
-            .into_iter()
-            .map(|c| CommunityChannelView {
-                id: c.id,
-                name: c.name,
-                kind: if c.kind == proto::ChannelKind::Voice { "voice" } else { "text" }.into(),
-                topic: c.topic,
+            .iter()
+            .map(|c| {
+                let category = c.category.as_deref().or_else(|| channel_category(&c.id)).and_then(category_overrides);
+                CommunityChannelView {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                    kind: if c.kind == proto::ChannelKind::Voice { "voice" } else { "text" }.into(),
+                    topic: c.topic.clone(),
+                    follows_category: c.follows_category,
+                    overrides: c.overrides.clone(),
+                    can: can(who, &roles, proto::Place::channel(&c.overrides, c.follows_category, category)),
+                }
             })
             .collect(),
-        loose: state.layout.loose,
+        loose: state.layout.loose.clone(),
         categories: state
             .layout
             .categories
-            .into_iter()
+            .iter()
             .map(|lc| {
-                let name = state.categories.iter().find(|c| c.id == lc.id).map(|c| c.name.clone()).unwrap_or_default();
-                CommunityCategoryView { id: lc.id, name, channels: lc.channels }
+                let found = state.categories.iter().find(|c| c.id == lc.id);
+                let overrides = found.map(|c| c.overrides.clone()).unwrap_or_default();
+                CommunityCategoryView {
+                    id: lc.id.clone(),
+                    name: found.map(|c| c.name.clone()).unwrap_or_default(),
+                    channels: lc.channels.clone(),
+                    can: can(who, &roles, proto::Place::category(&overrides)),
+                    overrides,
+                }
             })
             .collect(),
+        owner: state.owner.clone(),
+        roles,
         voice: state
             .voice
             .into_iter()
@@ -199,6 +254,9 @@ pub(crate) fn offline_view(c: &StoredCommunity) -> CommunityView {
         description: String::new(),
         server: c.server.clone(),
         role: "member".into(),
+        owner: String::new(),
+        roles: vec![],
+        can: vec![],
         members: vec![],
         channels: vec![],
         loose: vec![],

@@ -6693,7 +6693,7 @@ dependencies = [
  "selfchat-core",
  "selfchat-gifs",
  "selfchat-mailbox",
- "selfchat-proto 0.32.0",
+ "selfchat-proto 0.33.0",
  "serde",
  "serde_json",
  "specta",
@@ -6753,7 +6753,7 @@ dependencies = [
  "rustls",
  "rusty-s3",
  "selfchat-mailbox",
- "selfchat-proto 0.32.0",
+ "selfchat-proto 0.33.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6858,8 +6858,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-proto"
-version = "0.32.0"
-source = "git+https://github.com/selfchat/proto?branch=community-member-names#8c4ceaa0fc1a81644eef95c97bdc2a8827e2d53e"
+version = "0.33.0"
+source = "git+https://github.com/selfchat/proto?branch=community-roles-and-reports#e6a6fa2f64a2f46628bcaf54b16d6d005561774a"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -6872,6 +6872,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "specta",
+ "specta-typescript",
  "thiserror 2.0.21",
  "x25519-dalek 2.0.1",
  "zeroize",
@@ -7452,6 +7454,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab7f01e9310a820edd31c80fde3cae445295adde21a3f9416517d7d65015b971"
 dependencies = [
  "paste",
+ "serde_json",
  "specta-macros",
  "thiserror 1.0.69",
 ]

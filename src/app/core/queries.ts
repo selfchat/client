@@ -372,7 +372,11 @@ export function useCoreEvents() {
       } else if (e.kind === "community") {
         // A channel's messages changed, or the community itself did.
         if (e.channel) void qc.invalidateQueries({ queryKey: ["community-messages", e.channel] });
-        else void useCommunities.getState().reload(e.communityId);
+        else {
+          void useCommunities.getState().reload(e.communityId);
+          // Reports arrive this way too.
+          void qc.invalidateQueries({ queryKey: ["community-reports", e.communityId] });
+        }
       } else if (e.kind === "communityTyping") {
         if (e.identity !== qc.getQueryData<AppState>(qk.state)?.profile?.identityId) useCommunities.getState().setTyping(e.channel, e.identity);
       } else if (e.kind === "network") {

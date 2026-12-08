@@ -1840,6 +1840,20 @@ export const mockApi: CoreApi = {
   async updateCommunity() {},
   async removeCommunityMember() {},
   async revokeCommunityInvite() {},
+  async createCommunityRole() {
+    return `role-${Date.now().toString(36)}`;
+  },
+  async updateCommunityRole() {},
+  async deleteCommunityRole() {},
+  async setCommunityRoleOrder() {},
+  async setCommunityMemberRoles() {},
+  async setCommunityOverride() {},
+  async followCommunityCategory() {},
+  async reportCommunity() {},
+  async communityReports() {
+    return [];
+  },
+  async closeCommunityReport() {},
   async pairMailboxServer() {
     throw new CoreError("Adding a mailbox needs the desktop app.");
   },

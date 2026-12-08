@@ -30,13 +30,15 @@ interface Group {
 /** Role groups first (people who are around), then everyone else online, then offline. */
 export function memberGroups(c: Community): Group[] {
   const online = (m: Member) => m.status !== "offline";
+  // Each person shows under their highest role that's listed apart.
+  const listedRole = (m: Member) =>
+    m.owner ? "owner" : c.roles.find((r) => r.listed && !r.owner && !r.everyone && m.roles.includes(r.id))?.id;
   const groups: Group[] = [];
   for (const role of c.roles.filter((r) => r.listed)) {
-    const members = c.members.filter((m) => m.role === role.id && online(m));
+    const members = c.members.filter((m) => listedRole(m) === role.id && online(m));
     if (members.length) groups.push({ key: role.id, label: role.name, members });
   }
-  const listed = new Set(c.roles.filter((r) => r.listed).map((r) => r.id));
-  const rest = c.members.filter((m) => online(m) && !(m.role && listed.has(m.role)));
+  const rest = c.members.filter((m) => online(m) && !listedRole(m));
   if (rest.length) groups.push({ key: "online", label: "Online", members: rest });
   const offline = c.members.filter((m) => !online(m));
   if (offline.length) groups.push({ key: "offline", label: "Offline", members: offline });
@@ -102,7 +104,7 @@ function MemberRow({ community, member: m }: { community: Community; member: Mem
         aria-label={`${m.name}${role ? `, ${role.name.replace(/s$/, "")}` : ""}, ${m.status === "busy" ? "do not disturb" : m.status}`}
       >
         <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={m.id === ME ? (profile?.avatar ?? null) : null} />
-        <span className={cn("min-w-0 flex-1 truncate text-[14px]", role?.color ? ROLE_TEXT[role.color] : "text-fg")}>
+        <span className={cn("min-w-0 flex-1 truncate text-[14px]", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
           {m.name}
           {m.id === ME && <span className="text-faint"> (you)</span>}
         </span>

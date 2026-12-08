@@ -5,14 +5,16 @@
  */
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Copy, Hash, Search, Server, Trash2, Volume2 } from "@selfchat/ui/icons";
+import { Check, ChevronRight, Copy, Flag, Hash, Search, Server, ShieldCheck, Trash2, Volume2 } from "@selfchat/ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, Textarea, cn, collapse } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import { PrivacyNote } from "./community-setup";
-import { LIVE, roleOf, useCommunities, type Community } from "../core/communities";
+import { LIVE, may, useCommunities, type Community } from "../core/communities";
+import { MemberRolesDialog, PermissionsDialog, RoleDialog, RolesDialog, myRolesText } from "./community-roles";
+import { ReportDialog, ReportsDialog } from "./community-reports";
 import { api, errorMessage } from "../core/api";
 import type { CommunityInviteView } from "../core/bindings";
 import { qk, useChats, useProfile } from "../core/queries";
@@ -41,7 +43,13 @@ type Kind =
   | "renameCategory"
   | "deleteCategory"
   | "removeMember"
-  | "banMember";
+  | "banMember"
+  | "roles"
+  | "role"
+  | "memberRoles"
+  | "permissions"
+  | "report"
+  | "reports";
 
 interface DialogState {
   kind: Kind | null;
@@ -88,6 +96,12 @@ export function CommunityDialogs() {
         onDelete={() => target && show("deleteChannel", c.id, target)}
       />
       <RenameCategoryDialog open={kind === "renameCategory"} onClose={hide} community={c} categoryId={target} />
+      <RolesDialog open={kind === "roles"} onClose={hide} community={c} onOpenRole={(id) => show("role", c.id, id)} />
+      <RoleDialog open={kind === "role"} onClose={hide} community={c} roleId={target} onBack={() => show("roles", c.id)} />
+      <MemberRolesDialog open={kind === "memberRoles"} onClose={hide} community={c} memberId={target} />
+      <PermissionsDialog open={kind === "permissions"} onClose={hide} community={c} placeId={target} />
+      <ReportDialog open={kind === "report"} onClose={hide} community={c} target={target} />
+      <ReportsDialog open={kind === "reports"} onClose={hide} community={c} onRemove={(id) => show("removeMember", c.id, id)} />
       <ConfirmDialog
         open={kind === "deleteChannel"}
         onClose={hide}
@@ -400,9 +414,8 @@ function InvitesList({ community }: { community: Community }) {
 }
 
 function SettingsDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
-  const me = community.members.find((m) => m.id === community.me);
-  const role = me && roleOf(community, me);
-  const owner = me?.role === "owner";
+  const owner = may(community, "manageCommunity");
+  const show = useCommunityDialog((s) => s.show);
   const updateCommunity = useCommunities((s) => s.updateCommunity);
   const [name, setName] = useState(community.name);
   const [description, setDescription] = useState(community.description ?? "");
@@ -464,15 +477,36 @@ function SettingsDialog({ open, onClose, community }: { open: boolean; onClose: 
           </div>
         )}
         <AddressRow community={community} />
-        <div className="rounded-xl border border-line bg-surface px-3.5 py-3 text-[13.5px]">
-          <span className="text-muted">Your role: </span>
-          <span className="font-medium">{role?.name.replace(/s$/, "") ?? "Member"}</span>
+        <div className="rounded-2xl border border-line bg-surface px-2 py-1">
+          <SettingsLink
+            icon={<ShieldCheck />}
+            title="Roles"
+            detail={`Yours: ${myRolesText(community)}`}
+            onClick={() => show("roles", community.id)}
+          />
+          {may(community, "manageMessages") && (
+            <SettingsLink icon={<Flag />} title="Reports" detail="Messages and people members reported." onClick={() => show("reports", community.id)} />
+          )}
         </div>
         <PrivacyNote />
         {open && <InvitesList community={community} />}
-        <p className="text-[13px] text-faint">Changing the picture and roles comes in a later update.</p>
+        <p className="text-[13px] text-faint">Changing the picture comes in a later update.</p>
       </form>
     </Dialog>
+  );
+}
+
+/** A row in settings that opens another dialog. */
+function SettingsLink({ icon, title, detail, onClick }: { icon: React.ReactNode; title: string; detail: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-hover [&>svg]:size-4">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-surface-2 text-muted [&_svg]:size-4">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{title}</span>
+        <span className="block truncate text-[12.5px] text-faint">{detail}</span>
+      </span>
+      <ChevronRight className="text-faint" />
+    </button>
   );
 }
 

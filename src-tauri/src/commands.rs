@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use selfchat_proto::community::{OverrideTarget, Permission, Report};
 use selfchat_core::net::{DeviceCodeListener, DeviceCodeState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
@@ -2344,6 +2345,94 @@ pub async fn community_invites(app: AppHandle, community_id: String) -> R<Vec<Co
 #[specta::specta]
 pub async fn revoke_community_invite(app: AppHandle, community_id: String, code: String) -> R<()> {
     Ok(running_net(&app).await?.revoke_community_invite(&community_id, &code).await?)
+}
+
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_community_role(
+    app: AppHandle,
+    community_id: String,
+    name: String,
+    color: Option<String>,
+    permissions: Vec<Permission>,
+) -> R<String> {
+    Ok(running_net(&app).await?.create_community_role(&community_id, &name, color, permissions).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn update_community_role(
+    app: AppHandle,
+    community_id: String,
+    role: String,
+    name: Option<String>,
+    color: Option<String>,
+    listed: Option<bool>,
+    permissions: Option<Vec<Permission>>,
+) -> R<()> {
+    Ok(running_net(&app).await?.update_community_role(&community_id, &role, name, color, listed, permissions).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_community_role(app: AppHandle, community_id: String, role: String) -> R<()> {
+    Ok(running_net(&app).await?.delete_community_role(&community_id, &role).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_community_role_order(app: AppHandle, community_id: String, roles: Vec<String>) -> R<()> {
+    Ok(running_net(&app).await?.set_community_role_order(&community_id, roles).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_community_member_roles(app: AppHandle, community_id: String, identity: String, roles: Vec<String>) -> R<()> {
+    Ok(running_net(&app).await?.set_community_member_roles(&community_id, &identity, roles).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_community_override(
+    app: AppHandle,
+    community_id: String,
+    place: String,
+    who: OverrideTarget,
+    allow: Vec<Permission>,
+    deny: Vec<Permission>,
+) -> R<()> {
+    Ok(running_net(&app).await?.set_community_override(&community_id, &place, who, allow, deny).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn follow_community_category(app: AppHandle, community_id: String, channel: String, on: bool) -> R<()> {
+    Ok(running_net(&app).await?.follow_community_category(&community_id, &channel, on).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn report_community(
+    app: AppHandle,
+    community_id: String,
+    message: Option<String>,
+    identity: Option<String>,
+    reason: String,
+) -> R<()> {
+    Ok(running_net(&app).await?.report_community(&community_id, message, identity, &reason).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn community_reports(app: AppHandle, community_id: String) -> R<Vec<Report>> {
+    Ok(running_net(&app).await?.community_reports(&community_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn close_community_report(app: AppHandle, community_id: String, report: String) -> R<()> {
+    Ok(running_net(&app).await?.close_community_report(&community_id, &report).await?)
 }
 
 /// This phone's push token from Google or Apple: your mailboxes wake the

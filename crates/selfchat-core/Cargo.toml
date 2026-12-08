@@ -10,7 +10,7 @@ license.workspace = true
 [features]
 default = []
 # Derive specta::Type on API types so the Tauri shell can generate TypeScript.
-specta = ["dep:specta"]
+specta = ["dep:specta", "selfchat-proto/specta"]
 
 [dependencies]
 serde.workspace = true

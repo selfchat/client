@@ -53,6 +53,7 @@ export const Info = icon("Info", `<circle cx="12" cy="12" r="9"/><path d="M12 11
 export const AlertTriangle = icon("AlertTriangle", `<path d="M10.3 4.3 2.9 17.2a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4"/><path d="M12 16.8h.01" stroke-width="2.25"/>`);
 export const TriangleAlert = icon("TriangleAlert", `<path d="M10.3 4.3 2.9 17.2a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4"/><path d="M12 16.8h.01" stroke-width="2.25"/>`);
 export const Ban = icon("Ban", `<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>`);
+export const Flag = icon("Flag", `<path d="M5 21V4"/><path d="M5 4h12.5l-2.5 4.5 2.5 4.5H5"/>`);
 export const Check = icon("Check", `<path d="m5 12.5 4.5 4.5L19 7.5"/>`);
 export const CheckIcon = icon("CheckIcon", `<path d="m5 12.5 4.5 4.5L19 7.5"/>`);
 export const CheckCheck = icon("CheckCheck", `<path d="m2.5 12.5 4 4L15 8"/><path d="m11.5 15.5 1 1L21 8"/>`);
@@ -88,6 +89,7 @@ export const Square = icon("Square", `<rect x="4.5" y="4.5" width="15" height="1
 export const Play = icon("Play", `<path d="M7 5.1v13.8a1.1 1.1 0 0 0 1.7.9l11-6.9a1.1 1.1 0 0 0 0-1.8l-11-6.9A1.1 1.1 0 0 0 7 5.1z"/>`);
 export const MoreHorizontal = icon("MoreHorizontal", `<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>`);
 export const MoreVertical = icon("MoreVertical", `<path d="M12 5v.01M12 12v.01M12 19v.01" stroke-width="3"/>`);
+export const GripVertical = icon("GripVertical", `<path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01" stroke-width="2.5"/>`);
 export const Hash = icon("Hash", `<path d="M5 9h15M4 15h15M10 3.5 8 20.5M16 3.5l-2 17"/>`);
 export const MessageCircle = icon("MessageCircle", `<path d="M4 20V9.5A5.5 5.5 0 0 1 9.5 4h5A5.5 5.5 0 0 1 20 9.5v1A5.5 5.5 0 0 1 14.5 16H8z"/>`);
 export const SendHorizontal = icon("SendHorizontal", `<path d="M12 19V5.5M6 11.5l6-6 6 6"/>`);

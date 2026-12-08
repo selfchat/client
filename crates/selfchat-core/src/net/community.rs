@@ -202,7 +202,7 @@ impl Net {
         };
         self.core.remember_community(&stored, secret)?;
         self.sync_communities();
-        Ok(communities::view(state, server))
+        Ok(communities::view(state, server, &self.core.my_identity()?))
     }
 
     /// Leaves a community. Owners can't.
@@ -239,7 +239,7 @@ impl Net {
                 if community.summary.name != c.name {
                     let _ = self.core.community_renamed(&c.id, &community.summary.name);
                 }
-                Ok(communities::view(community, &c.server))
+                Ok(communities::view(community, &c.server, &self.core.my_identity()?))
             }
             Ok(_) => Err(unexpected()),
             Err(Error::Network(e)) => {
@@ -475,6 +475,92 @@ impl Net {
     /// Stops an invite working (its maker, owners and moderators).
     pub async fn revoke_community_invite(&self, community: &str, code: &str) -> Result<()> {
         self.community_do(community, CommunityRequest::RevokeInvite { community: community.into(), code: code.into() }).await
+    }
+
+    // Roles and permissions -------------------------------------------------
+
+    /// Makes a role just above everyone, returning its id.
+    pub async fn create_community_role(&self, community: &str, name: &str, color: Option<String>, permissions: Vec<proto::Permission>) -> Result<String> {
+        let c = self.stored(community)?;
+        let req = CommunityRequest::CreateRole { community: c.id.clone(), name: name.trim().into(), color, permissions };
+        let CommunityResponse::Role { role } = self.community_call(&c.server, &req).await? else { return Err(unexpected()) };
+        Ok(role.id)
+    }
+
+    /// Changes a role below your own; `None` leaves a field as it is, and
+    /// a colour of `""` takes it away.
+    pub async fn update_community_role(
+        &self,
+        community: &str,
+        role: &str,
+        name: Option<String>,
+        color: Option<String>,
+        listed: Option<bool>,
+        permissions: Option<Vec<proto::Permission>>,
+    ) -> Result<()> {
+        let req = CommunityRequest::UpdateRole {
+            community: community.into(),
+            role: role.into(),
+            name: name.map(|n| n.trim().to_string()),
+            color,
+            listed,
+            permissions,
+        };
+        self.community_do(community, req).await
+    }
+
+    pub async fn delete_community_role(&self, community: &str, role: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::DeleteRole { community: community.into(), role: role.into() }).await
+    }
+
+    /// Puts the roles in this order, highest first, without everyone.
+    pub async fn set_community_role_order(&self, community: &str, roles: Vec<String>) -> Result<()> {
+        self.community_do(community, CommunityRequest::SetRoleOrder { community: community.into(), roles }).await
+    }
+
+    /// Gives someone exactly these roles, besides everyone.
+    pub async fn set_community_member_roles(&self, community: &str, identity: &str, roles: Vec<String>) -> Result<()> {
+        let req = CommunityRequest::SetMemberRoles { community: community.into(), identity: identity.into(), roles };
+        self.community_do(community, req).await
+    }
+
+    /// Sets what a role or member may do differently in a channel or
+    /// category (`place`). Empty `allow` and `deny` remove it.
+    pub async fn set_community_override(
+        &self,
+        community: &str,
+        place: &str,
+        who: proto::OverrideTarget,
+        allow: Vec<proto::Permission>,
+        deny: Vec<proto::Permission>,
+    ) -> Result<()> {
+        self.community_do(community, CommunityRequest::SetOverride { place: place.into(), who, allow, deny }).await
+    }
+
+    /// Makes a channel follow its category's permissions, or keep its own.
+    pub async fn follow_community_category(&self, community: &str, channel: &str, on: bool) -> Result<()> {
+        self.community_do(community, CommunityRequest::FollowCategory { channel: channel.into(), on }).await
+    }
+
+    // Reports ---------------------------------------------------------------
+
+    /// Reports a message or a person to the community's moderators.
+    pub async fn report_community(&self, community: &str, message: Option<String>, identity: Option<String>, reason: &str) -> Result<()> {
+        let req = CommunityRequest::Report { community: community.into(), message, identity, reason: reason.trim().into() };
+        self.community_do(community, req).await
+    }
+
+    /// Open reports, newest first, for people who may manage messages.
+    pub async fn community_reports(&self, community: &str) -> Result<Vec<proto::Report>> {
+        let c = self.stored(community)?;
+        let CommunityResponse::Reports { reports } = self.community_call(&c.server, &CommunityRequest::Reports { community: c.id.clone() }).await? else {
+            return Err(unexpected());
+        };
+        Ok(reports)
+    }
+
+    pub async fn close_community_report(&self, community: &str, report: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::CloseReport { report: report.into() }).await
     }
 
     // Live updates ----------------------------------------------------------

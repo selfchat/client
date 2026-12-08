@@ -8,11 +8,11 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, LogOut, Pencil, Plus, Settings, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Flag, Folder, FolderInput, FolderPlus, Hash, LogOut, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
-import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
+import { canManageChannels, may, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { errorMessage } from "../core/errors";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
@@ -95,6 +95,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
           })),
         },
         { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channelId) },
+        { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, channelId) },
         { label: "Delete channel", icon: <Trash2 />, danger: true, run: () => show("deleteChannel", community.id, channelId) },
       );
     }
@@ -122,6 +123,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
       step(-1, "Move up", <ArrowUp />),
       step(1, "Move down", <ArrowDown />),
       { label: "Rename category", icon: <Pencil />, run: () => show("renameCategory", community.id, categoryId) },
+      { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, categoryId) },
       { label: "Delete category", icon: <Trash2 />, danger: true, run: () => show("deleteCategory", community.id, categoryId) },
     ]);
   };
@@ -150,6 +152,8 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
                   ]
                 : []),
               { label: "Community settings", icon: <Settings />, run: () => show("settings", community.id) },
+              { label: "Roles", icon: <ShieldCheck />, run: () => show("roles", community.id) },
+              ...(may(community, "manageMessages") ? [{ label: "Reports", icon: <Flag />, run: () => show("reports", community.id) }] : []),
               { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
               { label: "Mark all as read", icon: <CheckCheck />, run: () => readCommunity(community.id) },
               {

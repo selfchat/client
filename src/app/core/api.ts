@@ -68,6 +68,9 @@ import type {
   CommunityInvitePreview,
   CommunityInviteView,
   CommunityMessagePage,
+  OverrideTarget,
+  Permission,
+  Report,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -454,6 +457,31 @@ export interface CoreApi {
   communityInvites(communityId: string): Promise<CommunityInviteView[]>;
   /** Turns an invite off: its link stops working at once. */
   revokeCommunityInvite(communityId: string, code: string): Promise<void>;
+  /** Makes a role just above everyone, returning its id. */
+  createCommunityRole(communityId: string, name: string, color: string | null, permissions: Permission[]): Promise<string>;
+  /** Changes a role below your own; null leaves a field, and a colour of "" takes it away. */
+  updateCommunityRole(
+    communityId: string,
+    role: string,
+    name: string | null,
+    color: string | null,
+    listed: boolean | null,
+    permissions: Permission[] | null,
+  ): Promise<void>;
+  deleteCommunityRole(communityId: string, role: string): Promise<void>;
+  /** Puts the roles in this order, highest first, without everyone. */
+  setCommunityRoleOrder(communityId: string, roles: string[]): Promise<void>;
+  /** Gives someone exactly these roles, besides everyone. */
+  setCommunityMemberRoles(communityId: string, identity: string, roles: string[]): Promise<void>;
+  /** What a role or member may do differently in a channel or category; empty lists remove it. */
+  setCommunityOverride(communityId: string, place: string, who: OverrideTarget, allow: Permission[], deny: Permission[]): Promise<void>;
+  /** Makes a channel follow its category's permissions again, or keep its own. */
+  followCommunityCategory(communityId: string, channel: string, on: boolean): Promise<void>;
+  /** Reports a message or a person to the community's moderators. */
+  reportCommunity(communityId: string, message: string | null, identity: string | null, reason: string): Promise<void>;
+  /** Open reports, newest first, for people who may manage messages. */
+  communityReports(communityId: string): Promise<Report[]>;
+  closeCommunityReport(communityId: string, report: string): Promise<void>;
   /** Pairs with a node using the link `selfchat-server pair` shows. */
   pairMailboxServer(link: string): Promise<Mailbox[]>;
   removeMailbox(id: string): Promise<Mailbox[]>;
