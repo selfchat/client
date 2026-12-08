@@ -405,7 +405,9 @@ async fn new_friends_show_checking_then_their_status() {
     let id = |d: &Device| d.core.state().unwrap().profile.unwrap().identity_id;
     let (bob_id, carol_id) = (id(&bob), id(&carol));
     let presence = |who: &str| alice.core.contacts().unwrap().into_iter().find(|c| c.identity_id == who).unwrap().presence;
-    assert_eq!(presence(&bob_id), Presence::Checking);
+    // Checking until the first try to reach him, which may already have
+    // found him unreachable; never Online, since he isn't.
+    assert!(matches!(presence(&bob_id), Presence::Checking | Presence::Offline));
     // Carol approves: only then does she share her status with Alice.
     befriend(&alice, &carol).await;
     eventually("an unreachable friend shows Offline", || presence(&bob_id) == Presence::Offline).await;
