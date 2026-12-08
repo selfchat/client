@@ -206,6 +206,9 @@ pub struct Net {
     unreachable: Mutex<HashMap<String, i64>>,
     /// The presence last sent to friends.
     sent_presence: Mutex<Option<crate::Presence>>,
+    /// Held while sending your status, so an older status (an answer to a
+    /// friend's hello) can't arrive after a newer one.
+    presence_sending: tokio::sync::Mutex<()>,
     /// Devices with a delivery task running.
     sending: Mutex<HashSet<String>>,
     /// Chats with a key package fetch running.
@@ -364,6 +367,7 @@ impl Net {
             restocked: Mutex::new(HashMap::new()),
             unreachable: Mutex::new(HashMap::new()),
             sent_presence: Mutex::new(None),
+            presence_sending: tokio::sync::Mutex::new(()),
             sending: Mutex::new(HashSet::new()),
             adding: Mutex::new(HashSet::new()),
             kp_backoff: Mutex::new(HashMap::new()),
@@ -1083,6 +1087,10 @@ impl Net {
 
     /// Sends a presence to every friend's devices, in parallel.
     async fn broadcast_presence(self: &Arc<Self>, presence: crate::Presence) {
+        let _one_at_a_time = self.presence_sending.lock().await;
+        // Your status as it is now, in case it changed while this waited;
+        // going offline (the app quitting) is sent as it is.
+        let presence = if presence == crate::Presence::Offline { presence } else { self.core.my_presence() };
         let friends = self.core.contact_identities().unwrap_or_default();
         let Some(req) = self.presence_request(presence) else {
             self.core.mark_checked(friends);
@@ -1150,17 +1158,19 @@ impl Net {
                 return;
             }
         }
-        let req = if sees_status {
-            let Some(req) = self.presence_request(self.core.my_presence()) else { return };
-            req
-        } else {
-            let Ok(ids) = self.core.net_identity() else { return };
-            Request::Ping { from: ids.cert }
-        };
         let n = self.clone();
         let device = device.to_owned();
         tokio::spawn(async move {
-            let _ = n.request_within(&device, &req, QUICK_CONNECT_TIMEOUT).await;
+            if sees_status {
+                // Your status at the moment it's sent, in turn with any
+                // broadcast, so it can't overtake a newer one.
+                let _one_at_a_time = n.presence_sending.lock().await;
+                let Some(req) = n.presence_request(n.core.my_presence()) else { return };
+                let _ = n.request_within(&device, &req, QUICK_CONNECT_TIMEOUT).await;
+            } else {
+                let Ok(ids) = n.core.net_identity() else { return };
+                let _ = n.request_within(&device, &Request::Ping { from: ids.cert }, QUICK_CONNECT_TIMEOUT).await;
+            }
         });
     }
 
@@ -1355,8 +1365,12 @@ impl Net {
 
     /// Tells friends your status now (e.g. Away, before the computer sleeps).
     pub async fn announce_presence(self: &Arc<Self>) {
-        let now = self.core.my_presence();
-        *self.sent_presence.lock().expect("presence lock") = Some(now);
+        let now = {
+            let mut sent = self.sent_presence.lock().expect("presence lock");
+            let now = self.core.my_presence();
+            *sent = Some(now);
+            now
+        };
         let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(now)).await;
     }
 
@@ -1387,15 +1401,16 @@ impl Net {
                 self.conns.lock().expect("conns lock").retain(|_, c| c.close_reason().is_none());
             }
         }
-        // Tell friends when your status changes.
-        let now = self.core.my_presence();
-        let changed = {
+        // Tell friends when your status changes. Read under the same lock
+        // the first hello takes, so a change can't slip between the two.
+        let (now, changed) = {
             let mut sent = self.sent_presence.lock().expect("presence lock");
+            let now = self.core.my_presence();
             let changed = sent.is_some() && *sent != Some(now);
             if changed {
                 *sent = Some(now);
             }
-            changed
+            (now, changed)
         };
         if changed {
             let n = self.clone();
@@ -1699,8 +1714,14 @@ impl Net {
             let devices: HashSet<String> = n.core.contact_devices().unwrap_or_default().into_iter().collect();
             let new_device = devices.iter().any(|d| !known.contains(d));
             if new_device || last.elapsed() >= HELLO_EVERY {
-                let presence = n.core.my_presence();
-                *n.sent_presence.lock().expect("presence lock") = Some(presence);
+                // Read and noted together, so a status changed meanwhile is
+                // either sent here or seen as a change by the next tick.
+                let presence = {
+                    let mut sent = n.sent_presence.lock().expect("presence lock");
+                    let now = n.core.my_presence();
+                    *sent = Some(now);
+                    now
+                };
                 n.broadcast_presence(presence).await;
                 known = devices;
                 last = std::time::Instant::now();
