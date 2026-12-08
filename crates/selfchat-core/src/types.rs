@@ -873,6 +873,37 @@ pub struct ReplyPreview {
     pub snippet: String,
 }
 
+/// What a message search narrows to, besides its words. With no words, at
+/// least one of `from`, `has`, `mentions`, `before` or `after` must be set.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct SearchFilter {
+    /// Only in this chat (or channel).
+    pub chat_id: Option<String>,
+    /// Only sent by this identity.
+    pub from: Option<String>,
+    /// Only messages with this kind of content.
+    pub has: Option<SearchHas>,
+    /// Only messages that @mention this identity.
+    pub mentions: Option<String>,
+    /// Only sent before this time (ms).
+    pub before: Option<i64>,
+    /// Only sent at or after this time (ms).
+    pub after: Option<i64>,
+}
+
+/// A kind of content a message search can ask for.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum SearchHas {
+    File,
+    Image,
+    Video,
+    Link,
+}
+
 /// A file sent with a message.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

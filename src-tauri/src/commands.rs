@@ -178,11 +178,9 @@ pub async fn mark_unread(core: CoreState<'_>, chat_id: String, message_id: Optio
 pub async fn search_messages(
     core: CoreState<'_>,
     query: String,
-    chat_id: Option<String>,
-    from: Option<String>,
-    files_only: bool,
+    filter: selfchat_core::SearchFilter,
 ) -> R<Vec<selfchat_core::Message>> {
-    Ok(core.search_messages(&query, chat_id.as_deref(), from.as_deref(), files_only, 50)?)
+    Ok(core.search_messages(&query, &filter, 50)?)
 }
 
 /// Deletes a message from your devices, or for everyone.

@@ -71,6 +71,7 @@ import type {
   OverrideTarget,
   Permission,
   Report,
+  SearchFilter,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -165,6 +166,8 @@ export type {
   SignInClient,
   StorageSignIn,
   S3Provider,
+  SearchFilter,
+  SearchHas,
 } from "./bindings";
 
 export { CoreError, errorMessage } from "./errors";
@@ -370,8 +373,8 @@ export interface CoreApi {
   clearHeldFor(identity: string): Promise<void>;
   /** What your mailboxes hold, and for whom. */
   heldFor(): Promise<HeldFor[]>;
-  /** Finds messages on this device, newest first: every word must start a word in the text or a file's name. */
-  searchMessages(query: string, chatId: string | null, from: string | null, filesOnly: boolean): Promise<Message[]>;
+  /** Finds messages on this device, newest first: every word must start a word in the text or a file's name, and the message must match the filter. */
+  searchMessages(query: string, filter: SearchFilter): Promise<Message[]>;
   /** Deletes a message from your devices, or for everyone (your own, or as a group's moderator). */
   deleteMessage(messageId: string, forEveryone: boolean): Promise<void>;
   /** Mutes a chat until `until` (ms), or unmutes it (null). */

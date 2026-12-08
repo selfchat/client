@@ -72,6 +72,7 @@ export const ChevronLeft = icon("ChevronLeft", `<path d="m15 6-6 6 6 6"/>`);
 export const CornerUpLeft = icon("CornerUpLeft", `<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>`);
 export const Forward = icon("Forward", `<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>`);
 export const Link2 = icon("Link2", `<path d="M9 17H7.5a5 5 0 0 1 0-10H9M15 7h1.5a5 5 0 0 1 0 10H15M8.5 12h7"/>`);
+export const Link = icon("Link", `<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`);
 export const ExternalLink = icon("ExternalLink", `<path d="M13.5 4H20v6.5M20 4l-8.5 8.5"/><path d="M18 14v3.5a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 4 17.5v-9A2.5 2.5 0 0 1 6.5 6H10"/>`);
 export const RefreshCw = icon("RefreshCw", `<path d="M20 11A8 8 0 0 0 6.2 6.2L4 8.5"/><path d="M4 4v4.5h4.5"/><path d="M4 13a8 8 0 0 0 13.8 4.8L20 15.5"/><path d="M20 20v-4.5h-4.5"/>`);
 export const RotateCw = icon("RotateCw", `<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/>`);
@@ -91,6 +92,7 @@ export const MoreHorizontal = icon("MoreHorizontal", `<path d="M5 12h.01M12 12h.
 export const MoreVertical = icon("MoreVertical", `<path d="M12 5v.01M12 12v.01M12 19v.01" stroke-width="3"/>`);
 export const GripVertical = icon("GripVertical", `<path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01" stroke-width="2.5"/>`);
 export const Hash = icon("Hash", `<path d="M5 9h15M4 15h15M10 3.5 8 20.5M16 3.5l-2 17"/>`);
+export const AtSign = icon("AtSign", `<circle cx="12" cy="12" r="4"/><path d="M16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.5 7.1"/>`);
 export const MessageCircle = icon("MessageCircle", `<path d="M4 20V9.5A5.5 5.5 0 0 1 9.5 4h5A5.5 5.5 0 0 1 20 9.5v1A5.5 5.5 0 0 1 14.5 16H8z"/>`);
 export const SendHorizontal = icon("SendHorizontal", `<path d="M12 19V5.5M6 11.5l6-6 6 6"/>`);
 export const Paperclip = icon("Paperclip", `<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"/>`);

@@ -186,9 +186,9 @@ async deleteMessage(messageId: string, forEveryone: boolean) : Promise<Result<nu
 /**
  * Finds messages on this device, newest first.
  */
-async searchMessages(query: string, chatId: string | null, from: string | null, filesOnly: boolean) : Promise<Result<Message[], CommandError>> {
+async searchMessages(query: string, filter: SearchFilter) : Promise<Result<Message[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("search_messages", { query, chatId, from, filesOnly }) };
+    return { status: "ok", data: await TAURI_INVOKE("search_messages", { query, filter }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -4400,6 +4400,39 @@ export type SaveFor =
 /**
  * Options for sending a message.
  */
+/**
+ * What a message search narrows to, besides its words. With no words, at
+ * least one of `from`, `has`, `mentions`, `before` or `after` must be set.
+ */
+export type SearchFilter = { 
+/**
+ * Only in this chat (or channel).
+ */
+chatId: string | null; 
+/**
+ * Only sent by this identity.
+ */
+from: string | null; 
+/**
+ * Only messages with this kind of content.
+ */
+has: SearchHas | null; 
+/**
+ * Only messages that @mention this identity.
+ */
+mentions: string | null; 
+/**
+ * Only sent before this time (ms).
+ */
+before: number | null; 
+/**
+ * Only sent at or after this time (ms).
+ */
+after: number | null }
+/**
+ * A kind of content a message search can ask for.
+ */
+export type SearchHas = "file" | "image" | "video" | "link"
 export type SendOptions = { replyTo: string | null; mentions: string[]; files: OutgoingFile[] }
 export type Settings = { theme: Theme; 
 /**

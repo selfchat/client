@@ -1020,16 +1020,32 @@ export const mockApi: CoreApi = {
   clearHeldFor: async () => {},
   heldFor: async () => [],
 
-  async searchMessages(query, chatId, from, filesOnly) {
+  async searchMessages(query, f) {
     const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-    if (!words.length) return [];
+    if (!words.length && !(f.from || f.has || f.mentions || f.before != null || f.after != null)) return [];
+    const has = (m: Message) => {
+      switch (f.has) {
+        case "file":
+          return m.attachments.length > 0;
+        case "image":
+        case "video":
+          return m.attachments.some((a) => a.mime.startsWith(`${f.has}/`));
+        case "link":
+          return !!m.embed || /https?:\/\//.test(m.body);
+        default:
+          return true;
+      }
+    };
     const hits = db.messages.filter((m) => {
       const text = `${m.body} ${m.attachments.map((a) => a.name).join(" ")}`.toLowerCase().split(/[^\p{L}\p{N}]+/u);
       return (
         !m.deleted &&
-        (!chatId || m.chatId === chatId) &&
-        (!from || m.authorId === from) &&
-        (!filesOnly || m.attachments.length > 0) &&
+        (!f.chatId || m.chatId === f.chatId) &&
+        (!f.from || m.authorId === f.from) &&
+        has(m) &&
+        (!f.mentions || m.mentions.includes(f.mentions)) &&
+        (f.before == null || m.sentAt < f.before) &&
+        (f.after == null || m.sentAt >= f.after) &&
         words.every((w) => text.some((t) => t.startsWith(w)))
       );
     });

@@ -218,7 +218,7 @@ export const tauriApi: CoreApi = {
     await un(commands.clearHeldFor(identity));
   },
   heldFor: () => un(commands.heldFor()),
-  searchMessages: (query, chatId, from, filesOnly) => un(commands.searchMessages(query, chatId, from, filesOnly)),
+  searchMessages: (query, filter) => un(commands.searchMessages(query, filter)),
   deleteMessage: async (messageId, forEveryone) => {
     await un(commands.deleteMessage(messageId, forEveryone));
   },
