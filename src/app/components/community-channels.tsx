@@ -8,12 +8,11 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Flag, Folder, FolderInput, FolderPlus, Hash, LogOut, MicOff, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, MicOff, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
-import { canManageChannels, may, useCommunities, type Category, type Community, type Channel } from "../core/communities";
-import { errorMessage } from "../core/errors";
+import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
 import { CallDock } from "./call";
@@ -24,6 +23,8 @@ import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, v
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
 import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
 import { useNarrow } from "../lib/narrow";
+import { useCommunityPrefs } from "../lib/community-prefs";
+import { useCommunityItems } from "./community-rail";
 
 /** Where a menu opens: the pointer, or where a finger was held. */
 type MenuAt = { clientX: number; clientY: number; preventDefault: () => void };
@@ -42,16 +43,16 @@ interface List {
 }
 
 export function ChannelsPane({ community, activeChannel, className }: { community: Community; activeChannel: string | undefined; className?: string }) {
-  const navigate = useNavigate();
   const menu = useContextMenu();
   const show = useCommunityDialog((s) => s.show);
-  const { leave, readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
+  const { readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
   const manage = canManageChannels(community);
   const scroller = useRef<HTMLDivElement>(null);
   const dnd = useChannelDrag(community, manage, scroller);
   const shown = dnd.layout;
   const narrow = useNarrow();
   const width = usePaneWidth("channels", 248, 200, 420);
+  const communityItems = useCommunityItems();
   const order = `${dnd.drag?.id ?? ""}|${shown.loose.join()}|${shown.categories.map((k) => `${k.id}:${k.channels.join()}`).join("|")}`;
 
   // Moving from a menu keeps the keyboard where it was: on what moved.
@@ -148,31 +149,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            menu.open({ ...e, preventDefault: () => {}, clientX: r.left + 4, clientY: r.bottom + 4 }, [
-              { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
-              ...(manage
-                ? [
-                    { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, null) },
-                    { label: "Add a category", icon: <FolderPlus />, run: () => show("addCategory", community.id) },
-                  ]
-                : []),
-              { label: "Community settings", icon: <Settings />, run: () => show("settings", community.id) },
-              { label: "Roles", icon: <ShieldCheck />, run: () => show("roles", community.id) },
-              ...(may(community, "manageMessages") ? [{ label: "Reports", icon: <Flag />, run: () => show("reports", community.id) }] : []),
-              { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
-              { label: "Mark all as read", icon: <CheckCheck />, run: () => readCommunity(community.id) },
-              {
-                label: "Leave community",
-                icon: <LogOut />,
-                danger: true,
-                run: () => {
-                  if (!confirm(`Leave ${community.name}? You can join again with a new invite.`)) return;
-                  leave(community.id)
-                    .then(() => navigate({ to: "/communities" }))
-                    .catch((e) => alert(errorMessage(e)));
-                },
-              },
-            ]);
+            menu.open({ ...e, preventDefault: () => {}, clientX: r.left + 4, clientY: r.bottom + 4 }, communityItems(community));
           }}
           className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 text-left hover:bg-hover"
         >
@@ -315,11 +292,14 @@ function CategoryBlock({ category: k, ...list }: List & { category: Category }) 
 function ChannelList({ category, ids, ...list }: List & { category: string | null; ids: string[] }) {
   const { community, manage, active, dnd, order, channelMenu } = list;
   const drag = dnd.drag;
+  // Muted channels you chose to hide, except the one you're in.
+  const hideMuted = useCommunityPrefs((s) => !!s.prefs[community.id]?.hideMuted);
   return (
     <div data-dnd-list={category ?? ""} className="flex flex-col gap-0.5">
       {ids.map((id) => {
         const channel = community.channels[id];
         if (!channel) return null;
+        if (hideMuted && channel.muted && id !== active) return null;
         if (drag?.kind === "channel" && drag.id === id) return <DropSlot key="drop-slot" height={drag.slotHeight} />;
         return (
           <motion.div

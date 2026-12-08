@@ -15,7 +15,13 @@ import { AnimatePresence, motion, Reorder, useDragControls, type DragControls } 
 import {
   Bell,
   BellOff,
+  Check,
   CheckCheck,
+  Copy,
+  EyeOff,
+  Flag,
+  ShieldCheck,
+  UserPlus,
   Folder as FolderIcon,
   FolderInput,
   FolderPlus,
@@ -31,7 +37,8 @@ import {
 } from "@selfchat/ui/icons";
 import { useAppState, useChats, useUpdateSettings } from "../core/queries";
 import { Avatar, Button, Dialog, Field, Input, Pane, cn, collapse, spring } from "@selfchat/ui";
-import { firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
+import { canManageChannels, firstTextChannel, hasUnread, may, mentionCount, useCommunities, type Community } from "../core/communities";
+import { MUTE_FOR, useCommunityPrefs } from "../lib/community-prefs";
 import { errorMessage } from "../core/errors";
 import { useUi } from "../core/ui-store";
 import { useContextMenu, type MenuItem } from "./people";
@@ -104,7 +111,10 @@ export function useGoToCommunity() {
   };
 }
 
-/** The menu for a community: its right-click menu in the rail. */
+/**
+ * Everything you can do with a community, in one menu: its right-click
+ * menu in the rail, and the menu under its name above the channels.
+ */
 export function useCommunityItems() {
   const { readCommunity, setMuted, leave } = useCommunities.getState();
   const navigate = useNavigate();
@@ -112,14 +122,47 @@ export function useCommunityItems() {
   const show = useCommunityDialog((s) => s.show);
   const { rail, set } = useRail();
   const naming = useFolderNaming((s) => s.start);
+  const prefs = useCommunityPrefs((s) => s.prefs);
+  const setPrefs = useCommunityPrefs((s) => s.set);
   return (c: Community): MenuItem[] => {
     const folders = rail.filter((e): e is Folder => e.kind === "folder");
     const inFolder = folderOf(rail, c.id);
+    const manage = canManageChannels(c);
+    const hideMuted = !!prefs[c.id]?.hideMuted;
+    const copy = (text: string) => void navigator.clipboard.writeText(text);
     return [
       { label: "Mark as read", icon: <CheckCheck />, run: () => readCommunity(c.id) },
+      { label: "Invite people", icon: <UserPlus />, run: () => show("invite", c.id) },
       c.muted
         ? { label: "Unmute community", icon: <Bell />, run: () => setMuted(c.id, false) }
-        : { label: "Mute community", icon: <BellOff />, run: () => setMuted(c.id, true) },
+        : {
+            label: "Mute community",
+            icon: <BellOff />,
+            run: () => {},
+            items: MUTE_FOR.map((m) => ({ label: m.label, icon: <BellOff />, run: () => setMuted(c.id, true, m.ms) })),
+          },
+      { label: "Notification settings…", icon: <Bell />, run: () => show("notifications", c.id) },
+      {
+        label: "Hide muted channels",
+        icon: hideMuted ? <Check /> : <EyeOff />,
+        run: () => setPrefs(c.id, { hideMuted: !hideMuted }),
+      },
+      {
+        label: "Community settings",
+        icon: <Settings />,
+        run: () => {},
+        items: [
+          { label: "Overview…", icon: <Settings />, run: () => show("settings", c.id) },
+          { label: "Roles…", icon: <ShieldCheck />, run: () => show("roles", c.id) },
+          ...(may(c, "manageMessages") ? [{ label: "Reports…", icon: <Flag />, run: () => show("reports", c.id) }] : []),
+        ],
+      },
+      ...(manage
+        ? [
+            { label: "Create channel…", icon: <Plus />, run: () => show("addChannel", c.id, null) },
+            { label: "Create category…", icon: <FolderPlus />, run: () => show("addCategory", c.id) },
+          ]
+        : []),
       {
         label: "Add to folder",
         icon: <FolderInput />,
@@ -144,7 +187,7 @@ export function useCommunityItems() {
         ],
       },
       ...(inFolder ? [{ label: "Take out of folder", icon: <LogOut />, run: () => set(takeOut(rail, c.id)) }] : []),
-      { label: "Community settings", icon: <Settings />, run: () => show("settings", c.id) },
+      { label: "Copy server address", icon: <Copy />, run: () => copy(c.address) },
       {
         label: "Leave community",
         icon: <LogOut />,

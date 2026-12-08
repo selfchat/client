@@ -20,6 +20,7 @@ import {
   type PermissionOverride,
 } from "../lib/permissions";
 import { errorMessage } from "./errors";
+import { isMuted, prefsOf, useCommunityPrefs } from "../lib/community-prefs";
 import { sampleCommunities } from "./mock-communities";
 
 /** Real communities, on community servers (not the preview's samples). */
@@ -174,7 +175,8 @@ interface CommunitiesState {
   open: (communityId: string, channelId: string | null) => void;
   readCommunity: (id: string) => void;
   readChannel: (communityId: string, channelId: string) => void;
-  setMuted: (id: string, on: boolean) => void;
+  /** Mutes or unmutes on this device; `forMs` ends the mute by itself. */
+  setMuted: (id: string, on: boolean, forMs?: number | null) => void;
   setChannelMuted: (communityId: string, channelId: string, on: boolean) => void;
   /** Leaves on its server; throws with words to show when that fails. */
   leave: (id: string) => Promise<void>;
@@ -281,7 +283,12 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     })),
   readChannel: (communityId, channelId) =>
     get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, unread: 0, mentions: 0 } } })),
-  setMuted: (id, on) => get().update(id, (c) => ({ ...c, muted: on })),
+  setMuted: (id, on, forMs = null) => {
+    const until = on ? (forMs ? Date.now() + forMs : true) : undefined;
+    useCommunityPrefs.getState().set(id, { mutedUntil: until });
+    get().update(id, (c) => ({ ...c, muted: on }));
+    if (typeof until === "number") unmuteAt(id, until);
+  },
   setChannelMuted: (communityId, channelId, on) =>
     get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, muted: on } } })),
   leave: async (id) => {
@@ -706,7 +713,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     description: v.description || undefined,
     color: old?.color ?? colorFor(v.id),
     address: v.server,
-    muted: old?.muted ?? false,
+    muted: old?.muted ?? isMuted(prefsOf(v.id)),
     roles,
     members,
     me: ME,
@@ -863,4 +870,16 @@ export function mentionsYou(text: string, community: Community, myIdentity: stri
 
 // The preview's sample communities, once every file has loaded: the samples
 // are built from this file's roles, so they can't be made while it starts.
-if (!LIVE) queueMicrotask(() => useCommunities.setState({ communities: sampleCommunities() }));
+if (!LIVE) queueMicrotask(() => useCommunities.setState({ communities: sampleCommunities().map((c) => ({ ...c, muted: c.muted || isMuted(prefsOf(c.id)) })) }));
+
+/** Ends a mute for a while when its time is up, if it wasn't changed since. */
+function unmuteAt(id: string, until: number) {
+  setTimeout(() => {
+    if (prefsOf(id)?.mutedUntil === until) useCommunities.getState().setMuted(id, false);
+  }, Math.max(0, until - Date.now()));
+}
+
+// Mutes for a while that were set before this start still end on time.
+for (const [id, p] of Object.entries(useCommunityPrefs.getState().prefs)) {
+  if (typeof p.mutedUntil === "number") unmuteAt(id, p.mutedUntil);
+}
