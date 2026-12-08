@@ -103,12 +103,12 @@ export function EmojiButton({
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg",
+          "flex size-9 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg",
           open && "bg-hover text-fg",
           className,
         )}
       >
-        {icon ?? <Smile className="size-4" />}
+        {icon ?? <Smile className="size-5" />}
       </button>
       {createPortal(
       <AnimatePresence>

@@ -494,7 +494,7 @@ export const Composer = forwardRef<
               }}
               placeholder={placeholder}
               disabled={disabled}
-              className="max-h-[240px] min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-normal text-fg outline-none placeholder:text-muted"
+              className="max-h-[240px] min-h-9 flex-1 resize-none bg-transparent px-1 py-[7px] text-[15px] leading-[22px] text-fg outline-none placeholder:text-muted"
             />
             {tools?.(insert)}
             <button
@@ -503,9 +503,9 @@ export const Composer = forwardRef<
               data-tooltip="Send (Enter)"
               onClick={send}
               disabled={(!text.trim() && !canSendEmpty) || disabled}
-              className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
+              className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
             >
-              <SendHorizontal className="size-4" />
+              <SendHorizontal className="size-[18px]" />
             </button>
           </div>
         </div>

@@ -138,13 +138,13 @@ export function GifButton({
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "flex h-8 min-w-8 items-center justify-center rounded-lg px-1 text-faint hover:bg-hover hover:text-fg",
+          "flex h-9 min-w-9 items-center justify-center rounded-lg px-1 text-faint hover:bg-hover hover:text-fg",
           !ready && "opacity-45 hover:opacity-80",
           open && "bg-hover text-fg opacity-100",
         )}
       >
-        {/* Sized and weighted like the icons beside it. */}
-        <span className="font-mono text-[11.5px] leading-none font-semibold tracking-[0.06em]">GIF</span>
+        {/* A small badge, sized and weighted like the icons beside it. */}
+        <span className="rounded-[5px] border-[1.75px] border-current px-[3px] py-[2.5px] text-[9.5px] leading-none font-bold tracking-[0.04em]">GIF</span>
       </button>
       {createPortal(
         <AnimatePresence>
