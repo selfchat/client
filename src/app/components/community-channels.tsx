@@ -22,6 +22,8 @@ import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
 import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, voiceCount } from "./community-voice";
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
+import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
+import { useNarrow } from "../lib/narrow";
 
 /** Where a menu opens: the pointer, or where a finger was held. */
 type MenuAt = { clientX: number; clientY: number; preventDefault: () => void };
@@ -48,6 +50,8 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
   const scroller = useRef<HTMLDivElement>(null);
   const dnd = useChannelDrag(community, manage, scroller);
   const shown = dnd.layout;
+  const narrow = useNarrow();
+  const width = usePaneWidth("channels", 248, 200, 420);
   const order = `${dnd.drag?.id ?? ""}|${shown.loose.join()}|${shown.categories.map((k) => `${k.id}:${k.channels.join()}`).join("|")}`;
 
   // Moving from a menu keeps the keyboard where it was: on what moved.
@@ -135,7 +139,8 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
   const ghostCategory = ghost?.kind === "category" ? community.categories.find((k) => k.id === ghost.id) : undefined;
 
   return (
-    <Pane className={cn("w-[248px] shrink-0", className)}>
+    <>
+    <Pane className={cn("w-[248px] shrink-0", className)} style={narrow ? undefined : { width: width.width }}>
       {menu.menu}
       <PaneHeader className="px-2">
         <button
@@ -238,6 +243,8 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
       <CallDock />
       <MeCard />
     </Pane>
+    {!narrow && <PaneResizeHandle label="Channel list width" pane={width} />}
+    </>
   );
 }
 
