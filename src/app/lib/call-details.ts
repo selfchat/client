@@ -87,7 +87,19 @@ export function routeText(direct: boolean | null, { server = false }: { server?:
 const route = (direct: boolean | null, server = false) => routeText(direct, { server });
 
 /** Everything about one person's connection in a group call. */
-export function connectionRows(c: ConnectionStats): [string, string][] {
+export function connectionRows(c: ConnectionStats, { server = false }: { server?: boolean } = {}): [string, string][] {
+  // In a voice channel everyone's voice comes through the server: show
+  // what arrived of theirs, not a connection of their own.
+  if (server) {
+    return [
+      ["Heard", `${c.audioReceived} packets`],
+      ["Lost · late", `${c.audioLost} · ${c.audioLate}`],
+      ["Packet loss", `${c.lossPercent.toFixed(1)}%`],
+      ["Jitter", `${c.jitterMs.toFixed(1)} ms`],
+      ["Buffer", `${c.bufferMs} ms`],
+      ["Level", c.speakerDb == null ? "–" : `${c.speakerDb.toFixed(1)} dB`],
+    ];
+  }
   return [
     ["Route", route(c.direct)],
     ...pathRows(c),
@@ -123,8 +135,8 @@ export function statsText(s: CallStats, { group, server = false }: { group: bool
   ];
   if (group) {
     s.connections.forEach((c, i) => {
-      out.push(`Person ${i + 1}: ${c.quality ? QUALITY_TEXT[c.quality] : "Checking"}`);
-      out.push(...lines(connectionRows(c).filter(([label]) => label !== "Address"), "  "));
+      out.push(`Person ${i + 1}: ${c.quality ? QUALITY_TEXT[c.quality] : server ? "No voice yet" : "Checking"}`);
+      out.push(...lines(connectionRows(c, { server }).filter(([label]) => label !== "Address"), "  "));
     });
   }
   return out.join("\n");
@@ -154,7 +166,14 @@ export function detailRows(s: CallStats, { server = false }: { server?: boolean 
 }
 
 /** One connection of a group call, in two short pieces: how it's routed, and its numbers. */
-export function connectionLine(c: ConnectionStats): { route: string; numbers: string } {
+export function connectionLine(c: ConnectionStats, { server = false }: { server?: boolean } = {}): { route: string; numbers: string } {
+  if (server) {
+    const heard = c.audioReceived > 0;
+    return {
+      route: heard ? "Through the server" : "Hasn't talked yet",
+      numbers: heard ? `${c.audioReceived} heard · ${c.lossPercent.toFixed(1)}% lost or late` : "",
+    };
+  }
   const path = route(c.direct);
   return {
     route: c.rttMs == null ? path : `${path} · ${c.rttMs} ms`,

@@ -62,6 +62,7 @@ pub(crate) struct VoiceRoom {
 struct Heard {
     identity: Mutex<String>,
     jitter: Mutex<JitterBuffer>,
+    arrivals: Mutex<JitterMeter>,
     decoder: Mutex<VoiceDecoder>,
     level: AtomicU32,
 }
@@ -499,6 +500,7 @@ async fn hear(room: &VoiceRoom, conn: &Connection) {
                 let h = Arc::new(Heard {
                     identity: Mutex::new(room.identity_of(voice.from).unwrap_or_default()),
                     jitter: Mutex::new(JitterBuffer::default()),
+                    arrivals: Mutex::new(JitterMeter::default()),
                     decoder: Mutex::new(decoder),
                     level: AtomicU32::new(quiet()),
                 });
@@ -506,6 +508,7 @@ async fn hear(room: &VoiceRoom, conn: &Connection) {
                 h
             }
         };
+        lock(&heard.arrivals).observe(voice.seq, std::time::Instant::now());
         lock(&heard.jitter).push(voice.seq, voice.opus.to_vec());
     }
 }
@@ -611,8 +614,9 @@ async fn watch(net: &Weak<Net>, room: &VoiceRoom, id: &str, speaker: &Speaker) {
         stats.quality = Some(quality);
         let mut meter = Meter { sent: room.sent.load(Ordering::Relaxed), ..Meter::default() };
         let mut all = fold_stats(vec![stats], &mut meter, speaker);
-        // One connection, to the server: no list of people's connections.
-        all.connections.clear();
+        // One connection, to the server; a row per person for their voice
+        // as it arrives through it.
+        all.connections = voice_rows(room, all.rtt_ms);
         all.codec = format!("Opus {} kbps, {} kHz mono, {} ms", VOICE_BITRATE / 1000, call::SAMPLE_RATE / 1000, call::FRAME_MS);
         all.quality = Some(quality);
         n.update_path(id, all.direct, all.rtt_ms);
@@ -629,6 +633,32 @@ async fn watch(net: &Weak<Net>, room: &VoiceRoom, id: &str, speaker: &Speaker) {
             n.call_changed();
         }
     }
+}
+
+/// A row for each other person in the channel: how much of their voice
+/// arrived, late or not at all, and how loud it is. Their route is always
+/// the server, so there's no connection of theirs to show.
+fn voice_rows(room: &VoiceRoom, rtt_ms: Option<u32>) -> Vec<ConnectionStats> {
+    let members = lock(&room.members).clone();
+    let voices = lock(&room.voices);
+    members
+        .iter()
+        .filter(|m| m.identity != room.me)
+        .map(|m| {
+            let row = ConnectionStats { identity: m.identity.clone(), rtt_ms, ..ConnectionStats::default() };
+            let Some(h) = voices.get(&m.id) else { return row };
+            let (counts, depth) = {
+                let j = lock(&h.jitter);
+                (j.counts(), j.depth())
+            };
+            let mut row = with_audio(row, counts, depth, lock(&h.arrivals).jitter_ms());
+            if row.audio_received > 0 {
+                row.speaker_db = Some(Levels::get(&h.level));
+                row.quality = Some(quality_for(rtt_ms, row.jitter_ms, row.loss_percent));
+            }
+            row
+        })
+        .collect()
 }
 
 /// Everyone's voice, mixed, to the speakers: the same as a call's.

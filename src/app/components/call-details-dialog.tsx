@@ -109,7 +109,7 @@ export function CallDetailsDialog({
               />
             </div>
           )}
-          {call.group && s.connections.length > 0 && <ConnectionList rows={s.connections} name={name} />}
+          {call.group && s.connections.length > 0 && <ConnectionList rows={s.connections} name={name} server={server} />}
           <div className="grid gap-3 sm:grid-cols-3">
             {detailGroups(s, { server }).map((g) => (
               <section key={g.title} className="rounded-xl border border-line bg-surface px-3.5 py-3">
@@ -174,14 +174,14 @@ function RelayReasonNote({ text, yours, onClose }: { text: string; yours: boolea
   );
 }
 
-function ConnectionList({ rows, name }: { rows: ConnectionStats[]; name: (identity: string) => string }) {
+function ConnectionList({ rows, name, server }: { rows: ConnectionStats[]; name: (identity: string) => string; server: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   return (
     <section className="rounded-xl border border-line bg-surface px-1.5 py-3">
       <h4 className="mb-1.5 px-2 text-[12px] font-medium tracking-wide text-muted uppercase">People</h4>
       <ul className="flex flex-col gap-0.5">
         {rows.map((c) => {
-          const line = connectionLine(c);
+          const line = connectionLine(c, { server });
           const shown = open === c.identity;
           return (
             <li key={c.identity}>
@@ -196,12 +196,12 @@ function ConnectionList({ rows, name }: { rows: ConnectionStats[]; name: (identi
                 <span className="text-muted tabular-nums">{line.route}</span>
                 <span className="font-mono text-faint tabular-nums">{line.numbers}</span>
                 <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 text-muted transition-transform", shown && "rotate-90")} />
-                <span className="sr-only">{c.quality ? QUALITY_TEXT[c.quality] : "Checking the connection"}</span>
+                <span className="sr-only">{c.quality ? QUALITY_TEXT[c.quality] : server ? "No voice yet" : "Checking the connection"}</span>
               </button>
               <AnimatePresence initial={false}>
                 {shown && (
                   <motion.div key="more" {...collapse} className="overflow-hidden">
-                    <Numbers rows={connectionRows(c)} className="grid gap-x-6 px-2 pt-1.5 pb-2.5 sm:grid-cols-2" />
+                    <Numbers rows={connectionRows(c, { server })} className="grid gap-x-6 px-2 pt-1.5 pb-2.5 sm:grid-cols-2" />
                   </motion.div>
                 )}
               </AnimatePresence>
