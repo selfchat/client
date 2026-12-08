@@ -132,7 +132,7 @@ function useCommunityPeople(community: Community): Map<string, Person> {
   const meIdentity = profile?.identityId;
   return useMemo(() => {
     const map = new Map<string, Person>();
-    for (const m of community.members) map.set(m.id === ME ? (meIdentity ?? ME) : m.id, { name: m.name, color: m.color, avatar: null });
+    for (const m of community.members) map.set(m.id === ME ? (meIdentity ?? ME) : m.id, { name: m.name, color: m.color, avatar: null, nameColor: m.nameColor });
     if (profile) map.set(profile.identityId, profile);
     return map;
   }, [community.members, profile, meIdentity]);

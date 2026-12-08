@@ -35,6 +35,8 @@ export interface Member {
   id: string;
   name: string;
   color: string;
+  /** The colour of their name, if they chose one. */
+  nameColor?: string | null;
   /** Their highest role. */
   role: string | null;
   status: MemberStatus;
@@ -251,14 +253,19 @@ const SERVER_ROLES: Role[] = [
 ];
 
 /** The same colour for the same key, every time. */
-function colorFor(key: string): string {
+export function colorFor(key: string): string {
   let h = 0;
   for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return AVATAR_COLORS[h % AVATAR_COLORS.length]!;
 }
 
 /** Who's looking: your identity and how you look, and your friends by identity: the names members show with. */
-export type People = { me: string; myName?: string; myColor?: string; friends: Map<string, Contact> };
+export type People = { me: string; myName?: string; myColor?: string; myNameColor?: string | null; friends: Map<string, Contact> };
+
+/** The start of a key, to tell people apart. */
+function short(identity: string): string {
+  return identity.slice(0, 6);
+}
 
 async function people(): Promise<People> {
   const [state, contacts] = await Promise.all([api.getState(), api.listContacts().catch(() => [])]);
@@ -267,6 +274,7 @@ async function people(): Promise<People> {
     me: profile?.identityId ?? "",
     myName: profile?.name,
     myColor: profile?.color,
+    myNameColor: profile?.nameColor,
     friends: new Map(contacts.map((c) => [c.identityId, c])),
   };
 }
@@ -287,14 +295,25 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     const friend = who.friends.get(m.identity);
     return {
       id: you ? ME : m.identity,
-      // A community server only knows people by their key: you and your
-      // friends show by name, everyone else by the start of their key.
-      name: (you ? who.myName : friend?.name) || `Someone (${m.identity.slice(0, 6)})`,
+      // You and your friends show as you know them; everyone else by the
+      // name they shared with the community, or the start of their key
+      // until their app shares one.
+      name: (you ? who.myName : friend?.name) || m.name.trim() || `Someone (${short(m.identity)})`,
       color: (you ? who.myColor : friend?.color) || colorFor(m.identity),
+      nameColor: (you ? who.myNameColor : friend ? friend.nameColor : m.nameColor) || null,
       role: m.role === "owner" || m.role === "moderator" ? m.role : null,
       status: m.online || you ? "online" : "offline",
     };
   });
+  // Two people with the same name: the ones who aren't you or a friend get
+  // the start of their key, so they can be told apart.
+  const seen = new Map<string, number>();
+  for (const m of members) seen.set(m.name, (seen.get(m.name) ?? 0) + 1);
+  for (const m of members) {
+    if ((seen.get(m.name) ?? 0) > 1 && m.id !== ME && !who.friends.has(m.id) && !m.name.startsWith("Someone (")) {
+      m.name = `${m.name} (${short(m.id)})`;
+    }
+  }
   const channels: Record<string, Channel> = {};
   for (const ch of v.channels) {
     const was = old?.channels[ch.id];
@@ -393,7 +412,7 @@ export function memberContact(m: Member, meIdentity?: string): Contact {
     about: m.about ?? null,
     status: null,
     banner: null,
-    nameColor: null,
+    nameColor: m.nameColor ?? null,
     safetyCode: "",
     presence: m.status,
     addedAt: 0,

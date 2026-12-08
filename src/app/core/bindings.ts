@@ -2156,6 +2156,22 @@ async createCommunityInvite(communityId: string, maxUses: number | null, expires
     else return { status: "error", error: e  as any };
 }
 },
+async communityInvites(communityId: string) : Promise<Result<CommunityInviteView[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("community_invites", { communityId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async revokeCommunityInvite(communityId: string, code: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("revoke_community_invite", { communityId, code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * This phone's push token from Google or Apple: your mailboxes wake the
  * app with it when mail arrives while it's closed. `platform` is "fcm",
@@ -2766,7 +2782,11 @@ kind: string; topic: string }
 /**
  * What an invite leads to, before joining.
  */
-export type CommunityInvitePreview = { name: string; description: string; members: number; 
+export type CommunityInvitePreview = { 
+/**
+ * The community's key.
+ */
+id: string; name: string; description: string; members: number; 
 /**
  * The community server's key.
  */
@@ -2786,8 +2806,20 @@ link: string; uses: number; maxUses: number | null;
 /**
  * Seconds since the epoch.
  */
-expiresAt: number | null }
-export type CommunityMemberView = { identity: string; role: string; online: boolean }
+expiresAt: number | null; 
+/**
+ * Who made it: their identity.
+ */
+by: string }
+export type CommunityMemberView = { identity: string; role: string; online: boolean; 
+/**
+ * The name they share with the community; empty until they do.
+ */
+name: string; 
+/**
+ * The colour of their name, if they chose one.
+ */
+nameColor: string | null }
 /**
  * A page of a channel's messages, oldest first.
  */

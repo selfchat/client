@@ -258,6 +258,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             join_voice_channel,
             set_community_layout,
             create_community_invite,
+            community_invites,
+            revoke_community_invite,
             set_push_token,
             clear_push_token,
         ])

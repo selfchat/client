@@ -2298,6 +2298,18 @@ pub async fn create_community_invite(
     Ok(running_net(&app).await?.create_community_invite(&community_id, max_uses, expires_at).await?)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn community_invites(app: AppHandle, community_id: String) -> R<Vec<CommunityInviteView>> {
+    Ok(running_net(&app).await?.community_invites(&community_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn revoke_community_invite(app: AppHandle, community_id: String, code: String) -> R<()> {
+    Ok(running_net(&app).await?.revoke_community_invite(&community_id, &code).await?)
+}
+
 /// This phone's push token from Google or Apple: your mailboxes wake the
 /// app with it when mail arrives while it's closed. `platform` is "fcm",
 /// "apns" or "apnsSandbox".

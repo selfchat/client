@@ -194,6 +194,10 @@ pub struct Net {
     community_conns: Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<Option<Connection>>>>>,
     /// Community servers with a live subscription running.
     community_subs: Mutex<HashSet<String>>,
+    /// The name and name colour each community server last took from us.
+    community_profiles: Mutex<HashMap<String, (String, Option<String>)>>,
+    /// Wakes the community loop: your name may have changed.
+    community_wake: Arc<Notify>,
     /// Files in community messages, fetched for this run only.
     community_files: community_files::CommunityFiles,
     /// When each of your nodes last got fresh key packages.
@@ -354,6 +358,8 @@ impl Net {
             node_conns: Mutex::new(HashMap::new()),
             community_conns: Mutex::new(HashMap::new()),
             community_subs: Mutex::new(HashSet::new()),
+            community_profiles: Mutex::new(HashMap::new()),
+            community_wake: Arc::new(Notify::new()),
             community_files: community_files::CommunityFiles::new(core.files_dir().with_file_name("community-files")),
             restocked: Mutex::new(HashMap::new()),
             unreachable: Mutex::new(HashMap::new()),
@@ -439,6 +445,7 @@ impl Net {
         self.uploads_wake.notify_one();
         self.backups_wake.notify_one();
         self.hello_wake.notify_one();
+        self.community_wake.notify_one();
     }
 
     /// Remembers an address this app already knows, such as its own

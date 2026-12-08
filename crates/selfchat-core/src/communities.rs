@@ -61,6 +61,10 @@ pub struct CommunityMemberView {
     pub identity: String,
     pub role: String,
     pub online: bool,
+    /// The name they share with the community; empty until they do.
+    pub name: String,
+    /// The colour of their name, if they chose one.
+    pub name_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -88,6 +92,8 @@ pub struct CommunityCategoryView {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CommunityInvitePreview {
+    /// The community's key.
+    pub id: String,
     pub name: String,
     pub description: String,
     pub members: u32,
@@ -119,11 +125,13 @@ pub struct CommunityInviteView {
     pub max_uses: Option<u32>,
     /// Seconds since the epoch.
     pub expires_at: Option<i64>,
+    /// Who made it: their identity.
+    pub by: String,
 }
 
 impl From<proto::Invite> for CommunityInviteView {
     fn from(i: proto::Invite) -> Self {
-        Self { code: i.code, link: i.link, uses: i.uses, max_uses: i.max_uses, expires_at: i.expires_at }
+        Self { code: i.code, link: i.link, uses: i.uses, max_uses: i.max_uses, expires_at: i.expires_at, by: i.by }
     }
 }
 
@@ -143,7 +151,17 @@ pub(crate) fn view(state: proto::CommunityState, server: &str) -> CommunityView 
         description: state.summary.description,
         server: server.into(),
         role: role_text(state.role),
-        members: state.members.into_iter().map(|m| CommunityMemberView { identity: m.identity, role: role_text(m.role), online: m.online }).collect(),
+        members: state
+            .members
+            .into_iter()
+            .map(|m| CommunityMemberView {
+                identity: m.identity,
+                role: role_text(m.role),
+                online: m.online,
+                name: m.name,
+                name_color: m.name_color.filter(|c| selfchat_proto::dm::name_color(c)),
+            })
+            .collect(),
         channels: state
             .channels
             .into_iter()
@@ -247,6 +265,15 @@ impl Core {
     /// Your identity, as community servers know you.
     pub(crate) fn my_identity(&self) -> Result<String> {
         self.with(|s| Ok(s.me()))
+    }
+
+    /// The name and name colour you show with in communities: the same
+    /// ones friends see.
+    pub(crate) fn community_profile(&self) -> Result<(String, Option<String>)> {
+        self.with(|s| {
+            let p = s.profile()?;
+            Ok((p.name, p.name_color.filter(|c| !c.is_empty())))
+        })
     }
 
     /// The communities you're in, as kept on this device.

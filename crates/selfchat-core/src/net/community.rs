@@ -68,6 +68,10 @@ impl Net {
         }
         self.remember_addr(server, &conn);
         *slot = Some(conn.clone());
+        // A new sign-in: tell it your name again (it may have been
+        // updated meanwhile to know names). The community loop does.
+        self.community_profiles.lock().expect("community profiles lock").remove(server);
+        self.community_wake.notify_one();
         Ok(conn)
     }
 
@@ -135,24 +139,25 @@ impl Net {
 
     // Joining ---------------------------------------------------------------
 
-    /// What an invite link leads to, before joining.
+    /// What an invite link leads to, before joining. Asked without signing
+    /// in, so an invite in a chat can show its card without telling a
+    /// server you've never joined who you are; whether you're in it already
+    /// comes from this device.
     pub async fn preview_community_invite(&self, link: &str) -> Result<CommunityInvitePreview> {
         let invite = InviteLink::decode(link).ok_or_else(|| Error::Protocol("That isn't a community invite link.".into()))?;
         self.add_hint(&invite.server, invite.relay.as_deref());
-        // Signed in, the server can say whether you're in it already.
         let req = CommunityRequest::PreviewInvite { code: invite.code.clone() };
-        let res = match self.community_call(&invite.server, &req).await {
-            Ok(r) => r,
-            Err(Error::Protocol(m)) => return Err(Error::Protocol(m)),
-            Err(_) => self.community_call_anonymous(&invite.server, &req).await?,
+        let CommunityResponse::Invite { preview } = self.community_call_anonymous(&invite.server, &req).await? else {
+            return Err(unexpected());
         };
-        let CommunityResponse::Invite { preview } = res else { return Err(unexpected()) };
+        let joined = preview.joined || self.core.known_communities()?.iter().any(|c| c.id == preview.community.id);
         Ok(CommunityInvitePreview {
+            id: preview.community.id,
             name: preview.community.name,
             description: preview.community.description,
             members: preview.community.members,
             server: invite.server,
-            joined: preview.joined,
+            joined,
         })
     }
 
@@ -411,20 +416,77 @@ impl Net {
         Ok(invite.into())
     }
 
+    /// The community's invites that still work: all of them for owners and
+    /// moderators, your own for everyone else.
+    pub async fn community_invites(&self, community: &str) -> Result<Vec<CommunityInviteView>> {
+        let c = self.stored(community)?;
+        let CommunityResponse::Invites { invites } = self.community_call(&c.server, &CommunityRequest::Invites { community: c.id.clone() }).await? else {
+            return Err(unexpected());
+        };
+        Ok(invites.into_iter().map(Into::into).collect())
+    }
+
+    /// Stops an invite working (its maker, owners and moderators).
+    pub async fn revoke_community_invite(&self, community: &str, code: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::RevokeInvite { community: community.into(), code: code.into() }).await
+    }
+
     // Live updates ----------------------------------------------------------
 
-    /// Starts keeping a live subscription to every community server you're in.
+    /// Starts keeping a live subscription to every community server you're
+    /// in, and each of them up to date with your name.
     pub(crate) fn start_community_sync(&self) {
         let weak = self.weak();
         let task = tokio::spawn(async move {
             loop {
                 let Some(n) = weak.upgrade() else { return };
                 n.sync_communities();
+                n.share_profile();
+                // Woken early when something changes, such as your name.
+                let wake = n.community_wake.clone();
                 drop(n);
-                tokio::time::sleep(SYNC_EVERY).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(SYNC_EVERY) => {}
+                    _ = wake.notified() => {}
+                }
             }
         });
         self.tasks.lock().expect("tasks lock").push(task);
+    }
+
+    /// Tells each community server you're in your name and name colour,
+    /// where it doesn't have them yet.
+    fn share_profile(&self) {
+        let Ok(known) = self.core.known_communities() else { return };
+        let Ok(mine) = self.core.community_profile() else { return };
+        let mut servers: Vec<String> = known.into_iter().map(|c| c.server).collect();
+        servers.sort();
+        servers.dedup();
+        for server in servers {
+            if self.community_profiles.lock().expect("community profiles lock").get(&server) == Some(&mine) {
+                continue;
+            }
+            let weak = self.weak();
+            tokio::spawn(async move {
+                if let Some(n) = weak.upgrade() {
+                    n.share_profile_with(&server).await;
+                }
+            });
+        }
+    }
+
+    /// Sends one community server your name and name colour. An older
+    /// server that doesn't know names says so, and isn't asked again until
+    /// the next sign-in.
+    async fn share_profile_with(&self, server: &str) {
+        let Ok((name, name_color)) = self.core.community_profile() else { return };
+        let req = CommunityRequest::SetProfile { name: name.clone(), name_color: name_color.clone() };
+        match self.community_call(server, &req).await {
+            Ok(_) | Err(Error::Protocol(_)) => {
+                self.community_profiles.lock().expect("community profiles lock").insert(server.into(), (name, name_color));
+            }
+            Err(e) => tracing::debug!(%server, error = %e, "couldn't share your name with a community server"),
+        }
     }
 
     /// Subscribes to each community server you're in that has no
