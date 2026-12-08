@@ -7,8 +7,8 @@
 //
 // 1. Sets the version in tauri.conf.json, Cargo.toml and package.json files.
 // 2. Commits, tags vX.Y.Z and pushes (run it on an up-to-date main).
-// 3. Starts the build in selfchat/client-releases, which signs the installers,
-//    publishes them and updates the feed installed apps check.
+// 3. Starts the build (build.yml), which signs the installers, publishes
+//    them and updates the feed installed apps check.
 import { execFileSync } from "node:child_process";
 import { setVersion } from "./set-version.mjs";
 
@@ -36,6 +36,6 @@ setVersion(version);
 if (out("git", ["status", "--porcelain"])) run("git", ["commit", "-am", `Release ${tag}`]);
 run("git", ["tag", "-a", tag, "-m", `selfchat ${tag}`]);
 run("git", ["push", "origin", "main", tag]);
-run("gh", ["workflow", "run", "release.yml", "-R", "selfchat/client-releases", "-f", `tag=${tag}`]);
-console.log(`\nBuilding ${tag}. Follow it with: gh run watch -R selfchat/client-releases`);
+run("gh", ["workflow", "run", "build.yml", "-R", "selfchat/client", "-f", `tag=${tag}`]);
+console.log(`\nBuilding ${tag}. Follow it with: gh run watch -R selfchat/client`);
 console.log("Installed apps offer the update once the release is published.");

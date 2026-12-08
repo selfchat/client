@@ -17,7 +17,9 @@ something behind for it. `CI_RUNNER` is no longer read; delete it:
 gh variable delete CI_RUNNER -R selfchat/client
 ```
 
-Everything in selfchat/client-releases runs on GitHub's runners too. It's
+The installer builds (`build.yml`) run on GitHub's runners too: Windows
+and Mac need GitHub's machines. Everything in selfchat/client-releases,
+which only copies releases now, runs on GitHub's runners as well. It's
 public, so a self-hosted runner there would run strangers' pull request
 code.
 

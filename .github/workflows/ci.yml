@@ -240,5 +240,5 @@ jobs:
             e2e/playwright-report
             e2e/test-results
 
-  # Release builds for Windows, macOS and Linux run in selfchat/client-releases:
-  # see scripts/release.mjs.
+  # Release builds for Windows, macOS and Linux are in build.yml, started
+  # by each release (release-on-merge.yml).

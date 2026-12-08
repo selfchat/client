@@ -23,6 +23,8 @@ permissions:
   contents: write
   pull-requests: read
   packages: write
+  # Starting build.yml.
+  actions: write
 
 jobs:
   release:
@@ -141,28 +143,19 @@ jobs:
           git tag -a "v$v" --cleanup=verbatim -F notes.md
           git push origin HEAD:main "v$v"
 
-      - name: Start the build in selfchat/client-releases
+      # build.yml builds the installers here, publishes them with the
+      # update feed, and copies the release to selfchat/client-releases.
+      # Started with workflow_dispatch: a tag pushed with GITHUB_TOKEN
+      # doesn't start workflows, but this does.
+      - name: Start the build
         if: steps.pr.outputs.skip != 'true'
         env:
-          RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           v=${{ steps.version.outputs.next }}
-          # The key and GitHub's published host key, in this job's temp
-          # folder only; gone even if a later line fails.
-          umask 077
-          key="$RUNNER_TEMP/releases-key"
-          trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$RELEASES_DEPLOY_KEY" > "$key"
-          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
-          git clone --depth 1 git@github.com:selfchat/client-releases.git releases
-          cd releases
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$v" --cleanup=verbatim -F ../notes.md
-          git push origin "v$v"
-          echo "Building v$v: https://github.com/selfchat/client-releases/actions"
+          gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref main -f tag="v$v"
+          echo "Building v$v: https://github.com/$GITHUB_REPOSITORY/actions/workflows/build.yml"
 
       - name: Publish @selfchat/ui
         if: steps.pr.outputs.skip != 'true'

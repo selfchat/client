@@ -6,9 +6,10 @@ name: Release on merge
 #    `release:minor` or `release:major` for bigger steps, or `no-release`
 #    to merge without releasing (e.g. docs only).
 # 2. Commits "Release vX.Y.Z" to main and tags it.
-# 3. Pushes the same tag to selfchat/client-releases, with the release notes as
-#    the tag's message. That starts the build there, which publishes the
-#    installers, the update feed and the notes.
+# 3. Starts build.yml, which builds the installers for that tag and
+#    publishes them here with the update feed and the notes (the tag's
+#    message), then copies the release to selfchat/client-releases for apps
+#    that still check the old feed.
 # 4. Publishes packages/ui as @selfchat/ui, at the same version, to GitHub
 #    Packages, for the website (selfchat/website). By hand when this can't
 #    run: see packages/ui/README.md.
@@ -25,6 +26,8 @@ permissions:
   pull-requests: read
   # Publishing @selfchat/ui to GitHub Packages (step 4).
   packages: write
+  # Starting build.yml (step 3).
+  actions: write
 
 concurrency:
   group: release
@@ -36,8 +39,7 @@ jobs:
   # it runs again on our own runner (RELEASE_FALLBACK_RUNNER). A release
   # that started and then failed isn't run twice. See .github/RUNNER.md.
   # Never the machine pull request checks run on, since this holds the
-  # deploy key for selfchat/client-releases and a token that writes tags
-  # and packages.
+  # a token that writes tags and packages.
   github:
     # The release commit itself (pushed with GITHUB_TOKEN) doesn't start
     # workflows, but skip it anyway if it ever does.
