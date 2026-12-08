@@ -4,6 +4,7 @@
  * lives in the encrypted database.
  */
 import { useEffect, useState } from "react";
+import { plainText } from "../lib/markdown";
 import { useQuery } from "@tanstack/react-query";
 import { Paperclip, Search, X } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
@@ -42,7 +43,7 @@ export function useMessageSearch(query: string, opts: SearchOptions = {}) {
 
 /** What a result shows: its text, or its files' names. */
 export function snippet(m: Message): string {
-  return m.body.trim() || m.attachments.map((a) => a.name).join(", ") || "A message";
+  return plainText(m.body).trim() || m.attachments.map((a) => a.name).join(", ") || "A message";
 }
 
 /** Search in one chat: words, who from, files only. Click a result to see it in the chat. */

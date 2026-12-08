@@ -6,6 +6,7 @@
  * the files waiting).
  */
 import { useEffect, useState, type RefObject } from "react";
+import { plainText } from "../lib/markdown";
 import { AnimatePresence, motion } from "motion/react";
 import { CornerUpLeft, FileText, Film, Paperclip, Upload, X } from "@selfchat/ui/icons";
 import { collapse, fade } from "@selfchat/ui";
@@ -154,9 +155,9 @@ export function AttachButton({ onPick }: { onPick: () => void }) {
       // choosing files sends them instead of opening this again.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPick}
-      className="flex size-8 shrink-0 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
+      className="flex size-9 shrink-0 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
     >
-      <Paperclip className="size-4" />
+      <Paperclip className="size-5" />
     </button>
   );
 }
@@ -183,7 +184,7 @@ export function ComposerAbove({
               <CornerUpLeft className="size-3.5 shrink-0 -scale-x-100" />
               <span className="truncate">
                 Replying to <span className="font-medium text-fg">{replyTo.mine ? "yourself" : (people.get(replyTo.authorId)?.name ?? "Someone")}</span>
-                {replyTo.body && <span className="text-faint"> — {replyTo.body.slice(0, 80)}</span>}
+                {replyTo.body && <span className="text-faint"> — {plainText(replyTo.body).slice(0, 80)}</span>}
               </span>
               <button
                 type="button"

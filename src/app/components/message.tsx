@@ -16,6 +16,8 @@ import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
 import { inviteLinksIn, inviteOnly } from "../lib/community-links";
 import { InviteCard } from "./invite-card";
+import { RichText } from "./rich-text";
+import { plainText } from "../lib/markdown";
 import { useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import type { Contact } from "../core/api";
 import { MINE_CLASS, isPicked, nameStyle, tintVars } from "../lib/readable-colors";
@@ -377,7 +379,7 @@ function ChatMessageRow({
                 <span className="shrink-0 font-medium text-muted hover:underline">
                   {replyAuthor}
                 </span>
-                <span className="truncate text-fg/80 group-hover/reply:text-fg">{m.replyTo.snippet}</span>
+                <span className="truncate text-fg/80 group-hover/reply:text-fg">{plainText(m.replyTo.snippet)}</span>
               </>
             ) : (
               <span className="italic text-faint">Original message isn't on this device</span>
@@ -429,22 +431,25 @@ function ChatMessageRow({
           m.body &&
           !cardOnly &&
           !(m.embed && !quiet && linkOnly(m.body, m.embed.url)) && (
-            <p
+            <div
               data-selectable
               className={cn(
-                "whitespace-pre-wrap break-words leading-relaxed",
+                "message-text whitespace-pre-wrap break-words",
                 failed ? "text-danger" : "text-fg/90",
                 isEmojiOnly(m.body) && "emoji-only py-0.5",
               )}
             >
-              <MessageText text={m.body} mentionNames={mentionNames} plain={quiet} />
+              <RichText
+                text={m.body}
+                renderText={(text, key) => <MessageText key={key} text={text} mentionNames={mentionNames} plain={quiet} />}
+              />
               {m.editedAt && (
                 <span className="ml-1.5 text-[11px] text-faint" data-tooltip={`Edited ${longDate(m.editedAt)}`}>
                   (edited)
                 </span>
               )}
               {!headed && ticks && <span className="ml-1.5 inline-flex align-[-2px]">{ticks}</span>}
-            </p>
+            </div>
           )
         )}
         {m.attachments.length > 0 && (quiet ? <HeldFiles m={m} /> : <Attachments m={m} />)}

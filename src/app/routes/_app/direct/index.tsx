@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { plainText } from "../../../lib/markdown";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
@@ -161,7 +162,7 @@ function Requests({ requests, invites }: { requests: ChatSummary[]; invites: Cha
                       <span className="min-w-0">
                         <span className="block truncate font-medium text-fg">{c.name}</span>
                         <span className="block truncate text-[12.5px] text-muted">
-                          {(previews && chat.lastMessage?.body) || "Wants to be friends"}
+                          {(previews && chat.lastMessage?.body && plainText(chat.lastMessage.body)) || "Wants to be friends"}
                         </span>
                         {known(c.friendsInCommon).length > 0 && (
                           <span className="flex items-center gap-1 truncate text-[12px] text-faint">
