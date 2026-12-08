@@ -31,155 +31,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    # Never the machine pull request checks run on (CI_RUNNER), since this
-    # job holds the deploy key for selfchat/client-releases and a token that
-    # writes tags and packages. GitHub's runner (a fresh machine each time),
-    # or the release-only runner the RELEASE_RUNNER variable names. See
-    # .github/RUNNER.md.
-    runs-on: ${{ fromJSON(vars.RELEASE_RUNNER || '"ubuntu-latest"') }}
+  # The release runs on GitHub's runners (RELEASE_RUNNER, ubuntu-latest by
+  # default). If GitHub can't run it at all (an outage, a billing hold),
+  # it runs again on our own runner (RELEASE_FALLBACK_RUNNER). A release
+  # that started and then failed isn't run twice. See .github/RUNNER.md.
+  # Never the machine pull request checks run on, since this holds the
+  # deploy key for selfchat/client-releases and a token that writes tags
+  # and packages.
+  github:
     # The release commit itself (pushed with GITHUB_TOKEN) doesn't start
     # workflows, but skip it anyway if it ever does.
     if: ${{ !startsWith(github.event.head_commit.message, 'Release v') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
+    uses: ./.github/workflows/release-steps.yml
+    with:
+      runner: ${{ vars.RELEASE_RUNNER || '"ubuntu-latest"' }}
+    secrets: inherit
 
-      # A self-hosted runner may not have these; GitHub's machines do.
-      - name: Tools
-        run: |
-          set -euo pipefail
-          missing=""
-          command -v jq >/dev/null || missing="$missing jq"
-          command -v gh >/dev/null || missing="$missing gh"
-          if [ -n "$missing" ]; then
-            sudo -E apt-get update && sudo -E apt-get install -y $missing
-          fi
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          registry-url: https://npm.pkg.github.com
-          scope: "@selfchat"
-
-      - name: Find the pull request
-        id: pr
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # Which pull request this merge came from, then everything about it
-          # from the pull request itself: what the commit lookup returns right
-          # after a merge can come back without its title, description and
-          # labels, which once released v0.2.1 with no notes as a patch.
-          number=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" --jq '[.[] | select(.merged_at != null)][0].number // empty')
-          if [ -z "$number" ]; then
-            echo "No merged pull request for this commit; not releasing."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          gh pr view "$number" -R "${{ github.repository }}" --json number,title,body,labels > pr.json
-          if [ -z "$(jq -r '.title // ""' pr.json)" ]; then
-            echo "::error::Pull request #$number came back without a title; not releasing with empty notes."
-            exit 1
-          fi
-          labels=$(jq -r '[.labels[].name] | join(",")' pr.json)
-          echo "Pull request #$number, labels: ${labels:-none}"
-          echo "number=$(jq -r .number pr.json)" >> "$GITHUB_OUTPUT"
-          if [[ ",$labels," == *",no-release,"* ]]; then
-            echo "Labelled no-release."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
-          bump=patch
-          [[ ",$labels," == *",release:minor,"* ]] && bump=minor
-          [[ ",$labels," == *",release:major,"* ]] && bump=major
-          echo "Version bump: $bump"
-          echo "bump=$bump" >> "$GITHUB_OUTPUT"
-
-      - name: Next version
-        id: version
-        if: steps.pr.outputs.skip != 'true'
-        run: |
-          set -euo pipefail
-          current=$(jq -r .version src-tauri/tauri.conf.json)
-          IFS=. read -r major minor patch <<< "$current"
-          case "${{ steps.pr.outputs.bump }}" in
-            major) next="$((major + 1)).0.0" ;;
-            minor) next="$major.$((minor + 1)).0" ;;
-            *) next="$major.$minor.$((patch + 1))" ;;
-          esac
-          if git rev-parse -q --verify "refs/tags/v$next" >/dev/null; then
-            echo "v$next already exists." >&2
-            exit 1
-          fi
-          echo "next=$next" >> "$GITHUB_OUTPUT"
-
-      - name: Release notes
-        if: steps.pr.outputs.skip != 'true'
-        run: |
-          set -euo pipefail
-          # The "## Release notes" section, up to the next heading or the
-          # end; the title if there's no such section.
-          jq -r '.body // ""' pr.json | tr -d '\r' | awk '
-            /^## +Release notes/ { on = 1; next }
-            on && /^## / { exit }
-            on { print }
-          ' | sed -e '/Generated with \[Claude Code\]/d' > section.md
-          {
-            echo "## selfchat v${{ steps.version.outputs.next }}"
-            echo
-            if grep -q '[^[:space:]]' section.md; then
-              cat section.md
-            else
-              echo "- $(jq -r .title pr.json)"
-            fi
-          } > notes.md
-          cat notes.md
-
-      - name: Bump, commit and tag
-        if: steps.pr.outputs.skip != 'true'
-        run: |
-          set -euo pipefail
-          v=${{ steps.version.outputs.next }}
-          node scripts/set-version.mjs "$v"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "Release v$v" -m "From #${{ steps.pr.outputs.number }}."
-          git tag -a "v$v" --cleanup=verbatim -F notes.md
-          git push origin HEAD:main "v$v"
-
-      - name: Start the build in selfchat/client-releases
-        if: steps.pr.outputs.skip != 'true'
-        env:
-          RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
-        run: |
-          set -euo pipefail
-          v=${{ steps.version.outputs.next }}
-          # The key and GitHub's published host key, in this job's temp
-          # folder only; gone even if a later line fails.
-          umask 077
-          key="$RUNNER_TEMP/releases-key"
-          trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$RELEASES_DEPLOY_KEY" > "$key"
-          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
-          git clone --depth 1 git@github.com:selfchat/client-releases.git releases
-          cd releases
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$v" --cleanup=verbatim -F ../notes.md
-          git push origin "v$v"
-          echo "Building v$v: https://github.com/selfchat/client-releases/actions"
-
-      - name: Publish @selfchat/ui
-        if: steps.pr.outputs.skip != 'true'
-        working-directory: packages/ui
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # set-version.mjs already gave it the release's version.
-        run: npm publish
-
-      - name: Clean up
-        if: always()
-        run: rm -f "$RUNNER_TEMP/releases-key"
+  fallback:
+    needs: github
+    if: ${{ always() && needs.github.result == 'failure' && needs.github.outputs.started != 'true' }}
+    uses: ./.github/workflows/release-steps.yml
+    with:
+      runner: ${{ vars.RELEASE_FALLBACK_RUNNER || '["self-hosted","ARM64"]' }}
+    secrets: inherit
