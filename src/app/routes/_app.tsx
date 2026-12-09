@@ -15,6 +15,7 @@ import { LaunchUpdateScreen } from "../components/update-pill";
 import { CallBar } from "../components/call";
 import { ProfileCardLayer } from "../components/profile-card";
 import { CommunityDialogs } from "../components/community-dialogs";
+import { CommunitySettingsWindow } from "../components/community-settings";
 import { Announcer } from "../components/announcer";
 import { AppLockGate } from "../components/app-lock";
 import { LinkCheckDialog } from "../components/link-check";
@@ -55,6 +56,7 @@ function AppLayout() {
       <LaunchUpdateScreen />
       <ProfileCardLayer />
       {/* Here, not only on community pages: a member's profile card can open from anywhere. */}
+      <CommunitySettingsWindow />
       <CommunityDialogs />
       <Announcer />
       <AppLockGate />

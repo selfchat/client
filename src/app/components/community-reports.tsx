@@ -119,14 +119,14 @@ const SAMPLE_REPORTS = (c: Community): Report[] => {
 };
 
 /** Open reports for a community's moderators: what was reported, by whom and why, with what can be done. */
-export function ReportsDialog({ open, onClose, community, onRemove }: { open: boolean; onClose: () => void; community: Community; onRemove: (identity: string) => void }) {
+/** Reports in community settings: each one with Go to channel, Remove and Done. */
+export function ReportsSection({ community, onClose, onRemove }: { community: Community; onClose: () => void; onRemove: (identity: string) => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const key = ["community-reports", community.id];
   const reports = useQuery({
     queryKey: key,
     queryFn: () => (LIVE ? api.communityReports(community.id) : Promise.resolve(SAMPLE_REPORTS(community))),
-    enabled: open,
     staleTime: 0,
   });
   const [busy, setBusy] = useState<string | null>(null);
@@ -146,7 +146,6 @@ export function ReportsDialog({ open, onClose, community, onRemove }: { open: bo
   };
   const list = reports.data ?? [];
   return (
-    <Dialog open={open} onClose={onClose} title="Reports" description={`Messages and people reported in ${community.name}, until someone deals with them.`}>
       <div className="flex flex-col gap-3">
         {error && (
           <p role="alert" className="text-[13px] text-danger">
@@ -214,6 +213,5 @@ export function ReportsDialog({ open, onClose, community, onRemove }: { open: bo
           </ul>
         )}
       </div>
-    </Dialog>
   );
 }

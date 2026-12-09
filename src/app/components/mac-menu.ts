@@ -5,12 +5,13 @@
  * Windows and Linux have no menu bar; their window has everything.
  */
 import { useEffect } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUi } from "../core/ui-store";
+import { useCommunityDialog } from "./community-dialogs";
 import { isMacDesktop } from "../lib/platform";
 import { docsUrl } from "../lib/docs";
 import { TEXT_SIZES, applyTextSize, textSize } from "../lib/text-size";
@@ -31,6 +32,7 @@ function format(mark: string) {
 
 export function useMacMenu() {
   const navigate = useNavigate();
+  const router = useRouter();
   useEffect(() => {
     if (!isTauri() || !isMacDesktop) return;
     let gone = false;
@@ -75,6 +77,14 @@ export function useMacMenu() {
               await sep(),
               await MenuItem.new({ text: "Create a community…", action: () => ui().open("createCommunity") }),
               await MenuItem.new({ text: "Join a community…", action: () => ui().open("joinCommunity") }),
+              // The community you're looking at, if any.
+              await MenuItem.new({
+                text: "Community settings…",
+                action: () => {
+                  const id = /^\/communities\/([^/]+)/.exec(router.state.location.pathname)?.[1];
+                  if (id) useCommunityDialog.getState().openSettings(decodeURIComponent(id));
+                },
+              }),
               await sep(),
               // Closing the window keeps selfchat running, like its close button.
               await PredefinedMenuItem.new({ item: "CloseWindow", text: "Close window" }),
@@ -155,5 +165,5 @@ export function useMacMenu() {
       gone = true;
       stop();
     };
-  }, [navigate]);
+  }, [navigate, router]);
 }
