@@ -5,6 +5,7 @@
  * for a header, with how many are pinned.
  */
 import { useState, type Ref } from "react";
+import { plainText } from "../lib/markdown";
 import { AnimatePresence, motion } from "motion/react";
 import { Pin, PinOff, Search } from "@selfchat/ui/icons";
 import { Avatar, Button, collapse, pop } from "@selfchat/ui";
@@ -60,7 +61,7 @@ export function PinnedList({
           <AnimatePresence initial={false}>
             {shown.map(({ message: m, pinnedBy, pinnedAt }) => {
               const author = person(m.authorId);
-              const text = m.body.trim() || m.attachments[0]?.name || "A message";
+              const text = plainText(m.body).trim() || m.attachments[0]?.name || "A message";
               return (
                 <motion.li key={m.id} layout {...collapse} className="group/pin relative">
                   <button
@@ -104,7 +105,7 @@ export function PinsButton({ count, pressed, onClick }: { count: number; pressed
   return (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="bar"
       aria-label={count ? `Pinned messages, ${count}` : "Pinned messages"}
       aria-pressed={pressed}
       data-tooltip="Pinned messages"

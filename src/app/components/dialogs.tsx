@@ -90,6 +90,17 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
   // The code being looked up: an answer for an older one is dropped.
   const looking = useRef<string | null>(null);
 
+  // A friend link opened from outside the app (see opened-links.tsx).
+  const linkOpened = useUi((s) => s.linkOpened);
+  useEffect(() => {
+    if (!open || !linkOpened) return;
+    useUi.getState().setLinkOpened(null);
+    setFound(null);
+    setError(null);
+    setByLink(true);
+    setInput(linkOpened);
+  }, [open, linkOpened]);
+
   useEffect(() => {
     if (!open) {
       looking.current = null;

@@ -7,9 +7,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::types::{ChatKind, Message, MessageStatus, Profile, Settings};
+use crate::types::{ChatKind, Message, MessageStatus, Profile, SearchFilter, SearchHas, Settings};
 
-const SCHEMA_VERSION: i64 = 38;
+const SCHEMA_VERSION: i64 = 39;
 
 /// A community you're in, as kept on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -451,8 +451,20 @@ CREATE TABLE communities (
 );
 "#;
 
+/// Who is in each community you're in, as last read from its server, so
+/// your privacy settings can tell someone from a shared community without
+/// asking the server first.
+const MIGRATION_39: &str = r#"
+CREATE TABLE community_members (
+    community_id TEXT NOT NULL,
+    identity_id  TEXT NOT NULL,
+    PRIMARY KEY (community_id, identity_id)
+);
+CREATE INDEX community_members_identity ON community_members (identity_id);
+"#;
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39];
 
 /// Whether a step failed because something an earlier step makes isn't
 /// there.
@@ -857,14 +869,73 @@ impl Store {
     }
 
     pub fn remove_community(&self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM communities WHERE id = ?1", [id])?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM communities WHERE id = ?1", [id])?;
+        tx.execute("DELETE FROM community_members WHERE community_id = ?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 
-    /// Moves a community's last seen event forward (never back).
-    pub fn set_community_event(&self, id: &str, event: i64) -> Result<()> {
-        self.conn.execute("UPDATE communities SET last_event = MAX(last_event, ?2) WHERE id = ?1", params![id, event])?;
+    /// Who is in a community now, as its server says: replaces what was
+    /// kept, in one step.
+    pub fn set_community_members(&self, id: &str, members: &[String]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM community_members WHERE community_id = ?1", [id])?;
+        {
+            // A read that lands after you left keeps nothing.
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO community_members (community_id, identity_id)
+                 SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM communities WHERE id = ?1)",
+            )?;
+            for m in members {
+                stmt.execute(params![id, m])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
+    }
+
+    /// Someone joined (`true`) or left one of your communities.
+    pub fn set_community_member(&self, id: &str, identity: &str, member: bool) -> Result<()> {
+        if member {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO community_members (community_id, identity_id)
+                 SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM communities WHERE id = ?1)",
+                params![id, identity],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM community_members WHERE community_id = ?1 AND identity_id = ?2", params![id, identity])?;
+        }
+        Ok(())
+    }
+
+    /// The communities you share with someone, each with how many people
+    /// are in it.
+    pub fn shared_communities(&self, identity: &str) -> Result<Vec<(String, usize)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.community_id, (SELECT COUNT(*) FROM community_members a WHERE a.community_id = m.community_id)
+             FROM community_members m JOIN communities c ON c.id = m.community_id
+             WHERE m.identity_id = ?1 ORDER BY m.community_id",
+        )?;
+        let rows = stmt.query_map([identity], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Moves a community's last seen event forward (never back). False when
+    /// the event was already seen: a server replays everything after the
+    /// oldest event any of your communities there has seen, so the others
+    /// get some again.
+    pub fn set_community_event(&self, id: &str, event: i64) -> Result<bool> {
+        let moved = self.conn.execute(
+            "UPDATE communities SET last_event = ?2 WHERE id = ?1 AND last_event < ?2",
+            params![id, event],
+        )?;
+        if moved > 0 {
+            return Ok(true);
+        }
+        // Not one of yours (yet): nothing to say it was seen.
+        let known: bool = self.conn.query_row("SELECT EXISTS (SELECT 1 FROM communities WHERE id = ?1)", [id], |r| r.get(0))?;
+        Ok(!known)
     }
 
     /// Keeps a community's name, to show while its server is offline.
@@ -1303,26 +1374,49 @@ impl Store {
         Ok(out)
     }
 
-    /// Messages matching every word of `query` (each as a word start), newest
-    /// first, optionally only in one chat, from one person, or with files.
-    pub fn search(&self, query: &str, chat: Option<&str>, from: Option<&str>, files_only: bool, limit: u32) -> Result<Vec<MessageRow>> {
+    /// Messages matching every word of `query` (each as a word start) and
+    /// everything `filter` asks for, newest first. With no words, a filter
+    /// other than the chat must be set, or nothing is found.
+    pub fn search(&self, query: &str, filter: &SearchFilter, limit: u32) -> Result<Vec<MessageRow>> {
         let words: Vec<String> = query
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
             .take(12)
             .map(|w| format!("\"{w}\"*"))
             .collect();
-        if words.is_empty() {
+        let narrowed = filter.from.is_some() || filter.has.is_some() || filter.mentions.is_some() || filter.before.is_some() || filter.after.is_some();
+        if words.is_empty() && !narrowed {
             return Ok(Vec::new());
         }
         let cols = MSG_COLS.split(", ").map(|c| format!("m.{}", c.trim())).collect::<Vec<_>>().join(", ");
+        let source = if words.is_empty() {
+            "messages m WHERE m.deleted = 0 AND ?1 IS NULL"
+        } else {
+            "messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ?1"
+        };
+        let has = filter.has.map(|h| match h {
+            SearchHas::File => "file",
+            SearchHas::Image => "image",
+            SearchHas::Video => "video",
+            SearchHas::Link => "link",
+        });
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {cols} FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
-             WHERE messages_fts MATCH ?1 AND (?2 IS NULL OR m.chat_id = ?2) AND (?3 IS NULL OR m.author_id = ?3)
-               AND (?4 = 0 OR m.attachments IS NOT NULL)
-             ORDER BY m.sent_at DESC LIMIT ?5"
+            "SELECT {cols} FROM {source}
+               AND (?2 IS NULL OR m.chat_id = ?2) AND (?3 IS NULL OR m.author_id = ?3)
+               AND (?4 IS NULL
+                 OR (?4 = 'file' AND m.attachments IS NOT NULL AND m.attachments != '[]')
+                 OR (?4 IN ('image', 'video') AND EXISTS (SELECT 1 FROM json_each(COALESCE(m.attachments, '[]'))
+                       WHERE json_extract(value, '$.mime') LIKE ?4 || '/%'))
+                 OR (?4 = 'link' AND (m.embed IS NOT NULL OR m.body LIKE '%http://%' OR m.body LIKE '%https://%')))
+               AND (?5 IS NULL OR EXISTS (SELECT 1 FROM json_each(COALESCE(m.mentions, '[]')) WHERE value = ?5))
+               AND (?6 IS NULL OR m.sent_at < ?6) AND (?7 IS NULL OR m.sent_at >= ?7)
+             ORDER BY m.sent_at DESC LIMIT ?8"
         ))?;
-        let rows = stmt.query_map(params![words.join(" "), chat, from, files_only, limit], message_from_row)?;
+        let matching = (!words.is_empty()).then(|| words.join(" "));
+        let rows = stmt.query_map(
+            params![matching, filter.chat_id, filter.from, has, filter.mentions, filter.before, filter.after, limit],
+            message_from_row,
+        )?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
@@ -3286,19 +3380,53 @@ mod tests {
         s.mark_read("c", 4).unwrap();
         assert_eq!(s.unread_count("c", "me").unwrap(), 0);
         // Search finds whole words and word starts, in this chat or from one person.
-        assert_eq!(s.search("hi 3", None, None, false, 10).unwrap().len(), 1);
-        assert_eq!(s.search("h", Some("c"), Some("you"), false, 10).unwrap().len(), 2);
-        assert!(s.search("hi", Some("elsewhere"), None, false, 10).unwrap().is_empty());
-        assert!(s.search("hi", None, None, true, 10).unwrap().is_empty());
-        assert!(s.search("  \"*  ", None, None, false, 10).unwrap().is_empty());
+        let any = SearchFilter::default();
+        let only = |chat: Option<&str>, from: Option<&str>| SearchFilter { chat_id: chat.map(Into::into), from: from.map(Into::into), ..Default::default() };
+        assert_eq!(s.search("hi 3", &any, 10).unwrap().len(), 1);
+        assert_eq!(s.search("h", &only(Some("c"), Some("you")), 10).unwrap().len(), 2);
+        assert!(s.search("hi", &only(Some("elsewhere"), None), 10).unwrap().is_empty());
+        let files = SearchFilter { has: Some(SearchHas::File), ..Default::default() };
+        assert!(s.search("hi", &files, 10).unwrap().is_empty());
+        assert!(s.search("  \"*  ", &any, 10).unwrap().is_empty());
+        // Filters work without words, but a chat alone finds nothing.
+        assert_eq!(s.search("", &only(Some("c"), Some("you")), 10).unwrap().len(), 2);
+        assert!(s.search("", &only(Some("c"), None), 10).unwrap().is_empty());
+        let dates = SearchFilter { after: Some(1), before: Some(3), ..Default::default() };
+        assert_eq!(s.search("", &dates, 10).unwrap().iter().map(|m| m.sent_at).collect::<Vec<_>>(), vec![2, 1]);
+        let links = SearchFilter { has: Some(SearchHas::Link), ..Default::default() };
+        assert!(s.search("", &links, 10).unwrap().is_empty());
         // Deleted messages drop out.
         s.delete_for_everyone("m3").unwrap();
-        assert!(s.search("hi 3", None, None, false, 10).unwrap().is_empty());
+        assert!(s.search("hi 3", &any, 10).unwrap().is_empty());
         // Marking unread from the message sent at 3 brings back just that one.
         s.set_read_up_to("c", 2).unwrap();
         assert_eq!(s.unread_count("c", "me").unwrap(), 1);
         // Reading never goes backwards by itself.
         s.mark_read("c", 1).unwrap();
         assert_eq!(s.unread_count("c", "me").unwrap(), 1);
+    }
+
+    #[test]
+    fn replayed_community_events_and_late_member_lists() {
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        let c = StoredCommunity { id: "c1".into(), server: "srv".into(), name: "Hikes".into(), relay: None, last_event: 0 };
+        s.add_community(&c, None, 1).unwrap();
+        // New events count once; a replay of one already seen doesn't.
+        assert!(s.set_community_event("c1", 5).unwrap());
+        assert!(!s.set_community_event("c1", 5).unwrap());
+        assert!(!s.set_community_event("c1", 3).unwrap());
+        assert!(s.set_community_event("c1", 6).unwrap());
+        assert_eq!(s.communities().unwrap()[0].last_event, 6);
+        // A community not kept here: nothing says it was seen.
+        assert!(s.set_community_event("other", 1).unwrap());
+
+        s.set_community_members("c1", &["bob".into()]).unwrap();
+        assert_eq!(s.shared_communities("bob").unwrap().len(), 1);
+        s.remove_community("c1").unwrap();
+        // A read that answers after you left keeps nothing.
+        s.set_community_members("c1", &["bob".into()]).unwrap();
+        s.set_community_member("c1", "carol", true).unwrap();
+        let rows: i64 = s.conn.query_row("SELECT COUNT(*) FROM community_members", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 0);
     }
 }

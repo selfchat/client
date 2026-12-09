@@ -39,11 +39,11 @@ const hint: Record<SetupWay, string> = {
   linux: "Run this on the server. It installs selfchat-server and starts it as a service.",
 };
 
-export function AddServer({ onClose }: { onClose: () => void }) {
+export function AddServer({ onClose, link }: { onClose: () => void; link?: string }) {
   const qc = useQueryClient();
   const [way, setWay] = useState<SetupWay>("docker");
   // "It's already running": scan or paste its pairing link instead.
-  const [running, setRunning] = useState(false);
+  const [running, setRunning] = useState(!!link);
   // Paired with its link: named next, like a server that checked in.
   const [linked, setLinked] = useState<string | null>(null);
   const start = useMutation({ mutationFn: () => api.startMailboxSetup() });
@@ -95,7 +95,7 @@ export function AddServer({ onClose }: { onClose: () => void }) {
         ) : (
           <motion.div key="setup" {...fade} className="flex flex-col gap-4 px-5 py-4">
             {running ? (
-              <PairWithLink onPaired={setLinked} onBack={() => setRunning(false)} />
+              <PairWithLink start={link} onPaired={setLinked} onBack={() => setRunning(false)} />
             ) : (
             <>
             <div role="tablist" aria-label="Where it runs" className="flex flex-wrap gap-1 rounded-xl bg-surface-2 p-1">
@@ -210,10 +210,10 @@ export function CopyBlock({ text }: { text: string }) {
  * pair` shows (or the one in its logs), or paste its link. Hands over the
  * new mailbox's id, to be named next.
  */
-function PairWithLink({ onPaired, onBack }: { onPaired: (id: string) => void; onBack: () => void }) {
+function PairWithLink({ start = "", onPaired, onBack }: { start?: string; onPaired: (id: string) => void; onBack: () => void }) {
   const pair = usePairMailboxServer();
   const before = useMailboxes().data ?? [];
-  const [link, setLink] = useState("");
+  const [link, setLink] = useState(start);
   const [scanning, setScanning] = useState(false);
   const submit = async (text: string) => {
     try {

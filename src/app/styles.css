@@ -18,6 +18,11 @@
     font-family: var(--font-sans);
     font-size: 14px;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    /* Smooth letter shapes and spacing, not sharpened pixels. */
+    text-rendering: optimizeLegibility;
+    font-optical-sizing: auto;
+    font-kerning: normal;
     user-select: none;
     overflow: hidden;
   }
@@ -32,6 +37,72 @@
   [data-selectable] {
     user-select: text;
   }
+}
+
+/* A message's text: a size to read comfortably. Text size in Settings
+   scales it with everything else. */
+.message-text {
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* Colours in code blocks, from each theme's own palette, so they read on
+   both Graphite and Paper. */
+.hljs-comment,
+.hljs-quote {
+  color: var(--sc-faint);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-doctag,
+.hljs-meta .hljs-keyword {
+  color: var(--sc-role-lilac);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-template-tag,
+.hljs-template-variable {
+  color: var(--sc-role-aqua);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable.constant_ {
+  color: var(--sc-role-amber);
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-name {
+  color: var(--sc-role-sky);
+}
+.hljs-type,
+.hljs-title.class_,
+.hljs-attr,
+.hljs-attribute,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-property {
+  color: var(--sc-role-rose);
+}
+.hljs-meta,
+.hljs-tag,
+.hljs-punctuation,
+.hljs-operator {
+  color: var(--sc-muted);
+}
+.hljs-deletion {
+  color: var(--sc-danger);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
 }
 
 /* Recovery words print-out: only the sheet prints, never the app. */

@@ -142,6 +142,8 @@ impl Core {
                     return None;
                 }
                 let group = chat_title != author;
+                // Notifications can't show formatting, so its marks go.
+                let body = crate::plain_text(&body);
                 Some(WakeNotification {
                     chat_id,
                     title: if group { chat_title } else { author.clone() },

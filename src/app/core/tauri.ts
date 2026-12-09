@@ -218,7 +218,7 @@ export const tauriApi: CoreApi = {
     await un(commands.clearHeldFor(identity));
   },
   heldFor: () => un(commands.heldFor()),
-  searchMessages: (query, chatId, from, filesOnly) => un(commands.searchMessages(query, chatId, from, filesOnly)),
+  searchMessages: (query, filter) => un(commands.searchMessages(query, filter)),
   deleteMessage: async (messageId, forEveryone) => {
     await un(commands.deleteMessage(messageId, forEveryone));
   },
@@ -262,6 +262,16 @@ export const tauriApi: CoreApi = {
     await un(commands.leaveCommunity(id));
   },
   communityMessages: (communityId, channelId, before) => un(commands.communityMessages(communityId, channelId, before)),
+  searchCommunity: (communityId, words, filter, olderThan) => un(commands.searchCommunity(communityId, words, filter, olderThan)),
+  addCommunityEmoji: async (communityId, name, picture) => {
+    await un(commands.addCommunityEmoji(communityId, name, picture));
+  },
+  renameCommunityEmoji: async (communityId, emojiId, name) => {
+    await un(commands.renameCommunityEmoji(communityId, emojiId, name));
+  },
+  removeCommunityEmoji: async (communityId, emojiId) => {
+    await un(commands.removeCommunityEmoji(communityId, emojiId));
+  },
   sendCommunityMessage: (communityId, channelId, text, nonce, replyTo, files, mentions) =>
     un(commands.sendCommunityMessage(communityId, channelId, text, nonce, replyTo, files, mentions)),
   pinCommunityMessage: async (communityId, messageId, on) => {
@@ -446,6 +456,19 @@ export const tauriApi: CoreApi = {
   },
   onTalkKey(cb) {
     const unlisten = listen<boolean>("talk-key", (e) => cb(e.payload));
+    return () => {
+      void unlisten.then((f) => f());
+    };
+  },
+  // Links wait in the app until taken: take any there now (the one that
+  // started selfchat), then each time another is opened.
+  onLinksOpened(cb) {
+    const take = () =>
+      void commands.takeOpenedLinks().then((links) => {
+        if (links.length) cb(links);
+      });
+    const unlisten = listen("link-opened", take);
+    take();
     return () => {
       void unlisten.then((f) => f());
     };

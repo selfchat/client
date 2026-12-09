@@ -60,6 +60,13 @@ export const CheckCheck = icon("CheckCheck", `<path d="m2.5 12.5 4 4L15 8"/><pat
 export const Loader2 = icon("Loader2", `<path d="M21 12a9 9 0 1 1-6.2-8.56"/>`);
 export const Clock = icon("Clock", `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>`);
 export const Star = icon("Star", `<path d="M12.00 2.90 L14.41 9.08 L21.04 9.46 L15.90 13.67 L17.58 20.09 L12.00 16.50 L6.42 20.09 L8.10 13.67 L2.96 9.46 L9.59 9.08z"/>`);
+// The emoji panel's sections.
+export const Heart = icon("Heart", `<path d="M12 20s-8-4.7-8-10.2A4.5 4.5 0 0 1 12 7.2a4.5 4.5 0 0 1 8 2.6C20 15.3 12 20 12 20z"/>`);
+export const Leaf = icon("Leaf", `<path d="M5 19c0-8.5 5-13.5 14-14 0 9-5 14-14 14z"/><path d="M5 19l8.5-8.5"/>`);
+export const Coffee = icon("Coffee", `<path d="M4.5 9.5h11V15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4z"/><path d="M15.5 11h1.5a2.5 2.5 0 0 1 0 5h-1.5"/><path d="M8.5 3.5v3M12 3.5v3"/>`);
+export const Trophy = icon("Trophy", `<path d="M8 4h8v6a4 4 0 0 1-8 0z"/><path d="M8 6H5.5A2.5 2.5 0 0 0 8 10M16 6h2.5A2.5 2.5 0 0 1 16 10"/><path d="M12 14v4M8.5 20h7"/>`);
+export const Car = icon("Car", `<path d="M4 16.5v-4l2-5A2 2 0 0 1 7.9 6h8.2a2 2 0 0 1 1.9 1.5l2 5v4a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z"/><path d="M4 12.5h16"/><path d="M7.5 15h.01M16.5 15h.01" stroke-width="2.5"/>`);
+export const Lightbulb = icon("Lightbulb", `<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>`);
 export const Crown = icon("Crown", `<path d="M4 8.5 7.5 13 12 5.5 16.5 13 20 8.5 18.6 18H5.4z"/><path d="M6 21h12"/>`);
 export const ArrowRight = icon("ArrowRight", `<path d="M5 12h14M13 6l6 6-6 6"/>`);
 export const ArrowLeft = icon("ArrowLeft", `<path d="M19 12H5M11 6l-6 6 6 6"/>`);
@@ -72,6 +79,7 @@ export const ChevronLeft = icon("ChevronLeft", `<path d="m15 6-6 6 6 6"/>`);
 export const CornerUpLeft = icon("CornerUpLeft", `<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>`);
 export const Forward = icon("Forward", `<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>`);
 export const Link2 = icon("Link2", `<path d="M9 17H7.5a5 5 0 0 1 0-10H9M15 7h1.5a5 5 0 0 1 0 10H15M8.5 12h7"/>`);
+export const Link = icon("Link", `<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`);
 export const ExternalLink = icon("ExternalLink", `<path d="M13.5 4H20v6.5M20 4l-8.5 8.5"/><path d="M18 14v3.5a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 4 17.5v-9A2.5 2.5 0 0 1 6.5 6H10"/>`);
 export const RefreshCw = icon("RefreshCw", `<path d="M20 11A8 8 0 0 0 6.2 6.2L4 8.5"/><path d="M4 4v4.5h4.5"/><path d="M4 13a8 8 0 0 0 13.8 4.8L20 15.5"/><path d="M20 20v-4.5h-4.5"/>`);
 export const RotateCw = icon("RotateCw", `<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/>`);
@@ -91,12 +99,18 @@ export const MoreHorizontal = icon("MoreHorizontal", `<path d="M5 12h.01M12 12h.
 export const MoreVertical = icon("MoreVertical", `<path d="M12 5v.01M12 12v.01M12 19v.01" stroke-width="3"/>`);
 export const GripVertical = icon("GripVertical", `<path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01" stroke-width="2.5"/>`);
 export const Hash = icon("Hash", `<path d="M5 9h15M4 15h15M10 3.5 8 20.5M16 3.5l-2 17"/>`);
+export const AtSign = icon("AtSign", `<circle cx="12" cy="12" r="4"/><path d="M16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.5 7.1"/>`);
 export const MessageCircle = icon("MessageCircle", `<path d="M4 20V9.5A5.5 5.5 0 0 1 9.5 4h5A5.5 5.5 0 0 1 20 9.5v1A5.5 5.5 0 0 1 14.5 16H8z"/>`);
 export const SendHorizontal = icon("SendHorizontal", `<path d="M12 19V5.5M6 11.5l6-6 6 6"/>`);
 export const Paperclip = icon("Paperclip", `<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"/>`);
 export const Smile = icon("Smile", `<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/>`);
 export const SmilePlus = icon("SmilePlus", `<path d="M20.9 11.2A9 9 0 1 1 12.8 3"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/><path d="M19 2.5v5M16.5 5h5"/>`);
 export const Copy = icon("Copy", `<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>`);
+// Formatting in the message bar.
+export const Bold = icon("Bold", `<path d="M7 5h5.5a3.5 3.5 0 0 1 0 7H7zM7 12h6.5a3.5 3.5 0 0 1 0 7H7z"/>`);
+export const Italic = icon("Italic", `<path d="M10 5h8M6 19h8M14 5l-4 14"/>`);
+export const Strikethrough = icon("Strikethrough", `<path d="M4 12h16"/><path d="M16.5 7.5A4.5 3 0 0 0 12 5c-2.5 0-4.5 1.3-4.5 3.2 0 1.5 1 2.4 2.5 3"/><path d="M7.5 16c.5 1.8 2.2 3 4.5 3 2.6 0 4.5-1.3 4.5-3.3 0-.6-.2-1.2-.5-1.7"/>`);
+export const Code = icon("Code", `<path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/>`);
 export const Pencil = icon("Pencil", `<path d="M14.5 5.5 18.5 9.5M4 20l1-4.5L15.5 5a2 2 0 0 1 3 0l.5.5a2 2 0 0 1 0 3L8.5 19z"/>`);
 export const Eraser = icon("Eraser", `<path d="m7.2 20.5-3.5-3.5a2 2 0 0 1 0-2.8l9.9-9.9a2 2 0 0 1 2.8 0l4.1 4.1a2 2 0 0 1 0 2.8L11.6 20.5z"/><path d="M20.5 20.5h-9M8.5 9.5l6 6"/>`);
 export const Trash2 = icon("Trash2", `<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/>`);

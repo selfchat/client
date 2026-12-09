@@ -22,6 +22,8 @@ import { communityLinkKind, parseOwnerLink, shortServerKey } from "../lib/commun
 import { COMMUNITY_SETUP_WAYS, OWNER_LINK_COMMAND, communitySetupCommand, type CommunitySetupWay } from "../lib/community-setup-commands";
 import { CopyBlock } from "./mailbox-setup";
 import { DocsLink } from "./docs-link";
+import { useUi } from "../core/ui-store";
+import { openedLinkKind } from "../lib/opened-links";
 
 export type CommunityStep = "choose" | "create" | "server" | "owner" | "join";
 
@@ -62,6 +64,20 @@ export function CreateCommunityDialog({ open, start, onClose }: { open: boolean;
       setInvite("");
     }
   }, [open, start]);
+  // A link opened from outside the app (see opened-links.tsx) fills its step.
+  const linkOpened = useUi((s) => s.linkOpened);
+  useEffect(() => {
+    if (!open || !linkOpened) return;
+    useUi.getState().setLinkOpened(null);
+    if (openedLinkKind(linkOpened) === "owner") {
+      setOwnerFrom("choose");
+      setOwnerLink(linkOpened);
+      setStep("owner");
+    } else {
+      setInvite(linkOpened);
+      setStep("join");
+    }
+  }, [open, linkOpened]);
   const toOwner = (from: CommunityStep, link = "") => {
     setOwnerFrom(from);
     setOwnerLink(link);

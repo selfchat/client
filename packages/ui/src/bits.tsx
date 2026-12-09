@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Radio } from "./icons";
 import { cn } from "./cn";
 
@@ -49,9 +49,10 @@ export function LivePill({ label, onClick }: { label: string; onClick?: () => vo
 }
 
 /** A floating pane on the dark ground. */
-export function Pane({ children, className }: { children: ReactNode; className?: string }) {
+export function Pane({ children, className, style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
   return (
     <section
+      style={style}
       className={cn("flex min-h-0 flex-col overflow-hidden rounded-pane border border-line bg-pane shadow-pane", className)}
     >
       {children}

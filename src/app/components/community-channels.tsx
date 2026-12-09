@@ -8,12 +8,12 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Flag, Folder, FolderInput, FolderPlus, Hash, LogOut, MicOff, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
-import { canManageChannels, may, useCommunities, type Category, type Community, type Channel } from "../core/communities";
-import { errorMessage } from "../core/errors";
+import { isPrivate } from "../lib/permissions";
+import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
 import { CallDock } from "./call";
@@ -22,6 +22,10 @@ import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
 import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, voiceCount } from "./community-voice";
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
+import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
+import { useNarrow } from "../lib/narrow";
+import { useCommunityPrefs } from "../lib/community-prefs";
+import { useCommunityItems } from "./community-rail";
 
 /** Where a menu opens: the pointer, or where a finger was held. */
 type MenuAt = { clientX: number; clientY: number; preventDefault: () => void };
@@ -40,14 +44,16 @@ interface List {
 }
 
 export function ChannelsPane({ community, activeChannel, className }: { community: Community; activeChannel: string | undefined; className?: string }) {
-  const navigate = useNavigate();
   const menu = useContextMenu();
   const show = useCommunityDialog((s) => s.show);
-  const { leave, readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
+  const { readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
   const manage = canManageChannels(community);
   const scroller = useRef<HTMLDivElement>(null);
   const dnd = useChannelDrag(community, manage, scroller);
   const shown = dnd.layout;
+  const narrow = useNarrow();
+  const width = usePaneWidth("channels", 248, 200, 420);
+  const communityItems = useCommunityItems();
   const order = `${dnd.drag?.id ?? ""}|${shown.loose.join()}|${shown.categories.map((k) => `${k.id}:${k.channels.join()}`).join("|")}`;
 
   // Moving from a menu keeps the keyboard where it was: on what moved.
@@ -135,7 +141,8 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
   const ghostCategory = ghost?.kind === "category" ? community.categories.find((k) => k.id === ghost.id) : undefined;
 
   return (
-    <Pane className={cn("w-[248px] shrink-0", className)}>
+    <>
+    <Pane className={cn("w-[248px] shrink-0", className)} style={narrow ? undefined : { width: width.width }}>
       {menu.menu}
       <PaneHeader className="px-2">
         <button
@@ -143,31 +150,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            menu.open({ ...e, preventDefault: () => {}, clientX: r.left + 4, clientY: r.bottom + 4 }, [
-              { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
-              ...(manage
-                ? [
-                    { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, null) },
-                    { label: "Add a category", icon: <FolderPlus />, run: () => show("addCategory", community.id) },
-                  ]
-                : []),
-              { label: "Community settings", icon: <Settings />, run: () => show("settings", community.id) },
-              { label: "Roles", icon: <ShieldCheck />, run: () => show("roles", community.id) },
-              ...(may(community, "manageMessages") ? [{ label: "Reports", icon: <Flag />, run: () => show("reports", community.id) }] : []),
-              { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
-              { label: "Mark all as read", icon: <CheckCheck />, run: () => readCommunity(community.id) },
-              {
-                label: "Leave community",
-                icon: <LogOut />,
-                danger: true,
-                run: () => {
-                  if (!confirm(`Leave ${community.name}? You can join again with a new invite.`)) return;
-                  leave(community.id)
-                    .then(() => navigate({ to: "/communities" }))
-                    .catch((e) => alert(errorMessage(e)));
-                },
-              },
-            ]);
+            menu.open({ ...e, preventDefault: () => {}, clientX: r.left + 4, clientY: r.bottom + 4 }, communityItems(community));
           }}
           className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 text-left hover:bg-hover"
         >
@@ -238,6 +221,8 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
       <CallDock />
       <MeCard />
     </Pane>
+    {!narrow && <PaneResizeHandle label="Channel list width" pane={width} />}
+    </>
   );
 }
 
@@ -293,10 +278,19 @@ function CategoryBlock({ category: k, ...list }: List & { category: Category }) 
       </div>
       {into && drag && <DropSlot key="drop-slot" height={drag.slotHeight} />}
       <AnimatePresence initial={false}>
-        {!k.folded && (
+        {!k.folded ? (
           <motion.div key="channels" {...collapse} className="overflow-hidden">
             <ChannelList {...list} category={k.id} ids={k.channels} />
             {k.channels.length === 0 && <p className="px-2 py-1.5 text-[12.5px] text-faint">No channels in this category.</p>}
+          </motion.div>
+        ) : (
+          // Folded, it still shows the channel you're in and those with something new.
+          <motion.div key="folded" {...collapse} className="overflow-hidden">
+            <ChannelList
+              {...list}
+              category={k.id}
+              ids={k.channels.filter((id) => id === list.active || (!community.channels[id]?.muted && (community.channels[id]?.unread ?? 0) > 0))}
+            />
           </motion.div>
         )}
       </AnimatePresence>
@@ -308,11 +302,14 @@ function CategoryBlock({ category: k, ...list }: List & { category: Category }) 
 function ChannelList({ category, ids, ...list }: List & { category: string | null; ids: string[] }) {
   const { community, manage, active, dnd, order, channelMenu } = list;
   const drag = dnd.drag;
+  // Muted channels you chose to hide, except the one you're in.
+  const hideMuted = useCommunityPrefs((s) => !!s.prefs[community.id]?.hideMuted);
   return (
     <div data-dnd-list={category ?? ""} className="flex flex-col gap-0.5">
       {ids.map((id) => {
         const channel = community.channels[id];
         if (!channel) return null;
+        if (hideMuted && channel.muted && id !== active) return null;
         if (drag?.kind === "channel" && drag.id === id) return <DropSlot key="drop-slot" height={drag.slotHeight} />;
         return (
           <motion.div
@@ -345,16 +342,46 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
     if (voice && call?.chatId !== channel.id) void (call ? api.hangUp().then(() => joinVoiceChannel(channel.id)) : joinVoiceChannel(channel.id));
   };
   const unread = !channel.muted && channel.unread > 0;
+  const show = useCommunityDialog((s) => s.show);
+  const k = community.categories.find((c) => c.channels.includes(channel.id));
+  const locked = isPrivate(channel.followsCategory && k ? k.overrides : channel.overrides);
+  const manage = canManageChannels(community);
+  const kind = voice ? "Voice channel" : "Channel";
+  const small = "flex size-6 items-center justify-center rounded-md text-faint hover:bg-surface-2 hover:text-fg [&_svg]:size-4";
   return (
-    <div>
+    <div className="relative">
+      {unread && !active && <span aria-hidden className="absolute top-1/2 -left-1.5 h-2 w-1 -translate-y-1/2 rounded-r-full bg-fg" />}
       <RoomRow
         title={channel.name}
-        icon={voice ? <Volume2 /> : <Hash />}
+        icon={
+          <span className="relative flex" aria-label={locked ? `Private ${kind.toLowerCase()}` : undefined} role={locked ? "img" : undefined}>
+            {voice ? <Volume2 /> : <Hash />}
+            {locked && <Lock className="absolute -right-1 -bottom-1 !size-2.5 rounded-sm bg-pane text-muted" />}
+          </span>
+        }
         active={active}
         bold={unread}
         faint={channel.muted}
         unread={channel.muted ? 0 : channel.mentions}
         trailing={voice && channel.voiceLimit ? <span className="text-[11.5px] text-faint tabular-nums">{voiceCount(channel, call?.chatId === channel.id)}</span> : undefined}
+        hoverAction={
+          <>
+            <button type="button" aria-label="Invite people" data-tooltip="Invite people" onClick={() => show("invite", community.id)} className={small}>
+              <UserPlus />
+            </button>
+            {manage && (
+              <button
+                type="button"
+                aria-label={`${kind} settings`}
+                data-tooltip={`${kind} settings`}
+                onClick={() => show("channelSettings", community.id, channel.id)}
+                className={small}
+              >
+                <Settings />
+              </button>
+            )}
+          </>
+        }
         onClick={go}
         onContextMenu={onContextMenu}
       />

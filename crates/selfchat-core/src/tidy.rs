@@ -124,11 +124,12 @@ impl Core {
 
 impl Core {
     /// Finds messages on this device: every word of `query` must appear (as
-    /// the start of a word) in the text or a file's name. Newest first, at
-    /// most `limit`. Optionally only in one chat, from one person, or with files.
-    pub fn search_messages(&self, query: &str, chat_id: Option<&str>, from: Option<&str>, files_only: bool, limit: u32) -> Result<Vec<Message>> {
+    /// the start of a word) in the text or a file's name, and the message
+    /// must match `filter` (a chat, who sent it, what it has, who it
+    /// mentions, when). Newest first, at most `limit`.
+    pub fn search_messages(&self, query: &str, filter: &crate::SearchFilter, limit: u32) -> Result<Vec<Message>> {
         self.with(|s| {
-            let mut rows = s.store.search(query, chat_id, from, files_only, limit.clamp(1, 200))?;
+            let mut rows = s.store.search(query, filter, limit.clamp(1, 200))?;
             // Groups you haven't joined don't show, even in search.
             let mut hidden = std::collections::HashMap::new();
             let mut keep = Vec::with_capacity(rows.len());

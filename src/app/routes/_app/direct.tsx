@@ -1,4 +1,5 @@
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
+import { plainText } from "../../lib/markdown";
 import { useState } from "react";
 import { CallDock, JoinCall } from "../../components/call";
 import { AnimatePresence, motion } from "motion/react";
@@ -12,6 +13,7 @@ import { personItems, useContextMenu, usePeopleActions } from "../../components/
 import { mutedText, useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
 import { useNarrow } from "../../lib/narrow";
+import { PaneResizeHandle, usePaneWidth } from "../../components/pane-resize";
 import { hasDraft, useDrafts } from "../../core/drafts";
 import { requestsLabel, shortTime } from "../../lib/format";
 import { callRowText } from "../../lib/group-call";
@@ -43,7 +45,7 @@ export function BackToChats() {
   return (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="bar"
       aria-label="Back to your chats"
       className="-ml-1 shrink-0"
       onClick={() => {
@@ -88,7 +90,7 @@ function subtitleFor(chat: ChatSummary) {
       : chat.kind === "group"
         ? `${chat.members.find((m) => m.identityId === last.authorId)?.name ?? "Someone"}: `
         : "";
-    return `${who}${last.body}`;
+    return `${who}${plainText(last.body)}`;
   }
   if (!chat.ready) return "Setting up encryption…";
   return chat.kind === "group" ? `${chat.members.length + 1} people` : "Say hello";
@@ -205,6 +207,8 @@ function ChatList() {
   const setFriendsOpen = useUi((s) => s.setFriendsOpen);
   const open = useUi((s) => s.open);
   const active = useParams({ strict: false }).chatId;
+  const narrow = useNarrow();
+  const width = usePaneWidth("chats", 280, 220, 460);
   const [filter, setFilterState] = useState<Filter>(() => load(FILTER_KEY, "all"));
   const [collapsed, setCollapsed] = useState<string[]>(() => load(COLLAPSED_KEY, []));
   const setFilter = (f: Filter) => {
@@ -236,7 +240,8 @@ function ChatList() {
   );
 
   return (
-    <Pane className="w-[280px] shrink-0 max-md:w-full">
+    <>
+    <Pane className="w-[280px] shrink-0 max-md:w-full" style={narrow ? undefined : { width: width.width }}>
       {/* The title bar already says Direct messages; this row is for starting things. */}
       {/* px-2 like the list below, so the button lines up with its rows. */}
       <PaneHeader className="px-2">
@@ -356,6 +361,8 @@ function ChatList() {
       <CallDock />
       <MeCard />
     </Pane>
+    {!narrow && <PaneResizeHandle label="Chat list width" pane={width} />}
+    </>
   );
 }
 

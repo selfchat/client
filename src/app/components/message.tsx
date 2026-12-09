@@ -11,11 +11,16 @@ import { clockTime, longDate } from "../lib/format";
 import { formatSize } from "../lib/images";
 import { useProfileTrigger } from "./profile-card";
 import { EmojiButton } from "./emoji-button";
+import { useCommunityEmoji } from "./community-emoji-context";
+import { withCommunityEmoji } from "../lib/community-emoji";
+import { STARTER_EMOJI, countEmoji, emojiInfo, emojiNow, frequentEmoji, loadEmoji, shortName } from "../lib/emoji";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
 import { inviteLinksIn, inviteOnly } from "../lib/community-links";
 import { InviteCard } from "./invite-card";
+import { RichText } from "./rich-text";
+import { plainText } from "../lib/markdown";
 import { useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import type { Contact } from "../core/api";
 import { MINE_CLASS, isPicked, nameStyle, tintVars } from "../lib/readable-colors";
@@ -42,16 +47,17 @@ function waitingText(people: Map<string, Person>, me: string): string {
 const DEFAULT_QUICK = ["😂", "👍", "❤️"];
 const RECENT_KEY = "selfchat.recentReactions";
 
-function recentReactions(): string[] {
+function recentReactions(count = 3): string[] {
   try {
     const r = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
-    return [...new Set([...r, ...DEFAULT_QUICK])].slice(0, 3);
+    return [...new Set([...r, ...DEFAULT_QUICK, ...STARTER_EMOJI])].slice(0, count);
   } catch {
-    return DEFAULT_QUICK;
+    return [...DEFAULT_QUICK, ...STARTER_EMOJI].slice(0, count);
   }
 }
 
 function rememberReaction(emoji: string) {
+  countEmoji(emoji);
   try {
     const r = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
     localStorage.setItem(RECENT_KEY, JSON.stringify([emoji, ...r.filter((e) => e !== emoji)].slice(0, 8)));
@@ -74,7 +80,7 @@ export function MessageText({ text, mentionNames, plain }: { text: string; menti
   let last = 0;
   for (const m of text.matchAll(pattern)) {
     const i = m.index ?? 0;
-    if (i > last) out.push(<EmojiText key={`t${last}`} text={text.slice(last, i)} />);
+    if (i > last) out.push(<WithEmoji key={`t${last}`} text={text.slice(last, i)} />);
     if (m[1] && plain) {
       out.push(<span key={`l${i}`}>{m[1]}</span>);
     } else if (m[1]) {
@@ -102,8 +108,30 @@ export function MessageText({ text, mentionNames, plain }: { text: string; menti
     }
     last = i + m[0].length;
   }
-  if (last < text.length) out.push(<EmojiText key={`t${last}`} text={text.slice(last)} />);
+  if (last < text.length) out.push(<WithEmoji key={`t${last}`} text={text.slice(last)} />);
   return <>{out}</>;
+}
+
+/** Text with its emoji drawn, including the open community's own (`:name:`). */
+function WithEmoji({ text }: { text: string }) {
+  const custom = useCommunityEmoji();
+  if (!custom) return <EmojiText text={text} />;
+  return (
+    <>
+      {withCommunityEmoji(text, custom.items).map((p, i) =>
+        typeof p === "string" ? (
+          <EmojiText key={i} text={p} />
+        ) : (
+          <CustomEmoji key={i} name={p.name} picture={p.picture} className="mx-px inline-block size-[1.375em] align-[-0.3em]" />
+        ),
+      )}
+    </>
+  );
+}
+
+/** One of a community's own emoji: its picture, named for screen readers and on hover. */
+function CustomEmoji({ name, picture, className }: { name: string; picture: string; className?: string }) {
+  return <img src={picture} alt={`:${name}:`} data-tooltip={`:${name}:`} draggable={false} className={cn("object-contain", className)} />;
 }
 
 /** Who's @-mentioned in some text, from the people in the chat. */
@@ -188,6 +216,10 @@ function ChatMessageRow({
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState(false);
   const [picker, setPicker] = useState(false);
+  // Emoji names for the right-click menu's reactions, loaded once by the first message you point at.
+  useEffect(() => {
+    if (hover) void loadEmoji().catch(() => {});
+  }, [hover]);
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const local = m.id.startsWith("local-");
   const failed = m.mine && m.status === "failed";
@@ -216,7 +248,8 @@ function ChatMessageRow({
   }
   const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
   const react = (emoji: string, on: boolean) => {
-    if (on) rememberReaction(emoji);
+    // A community's own emoji stays out of the quick reactions, which every chat shows.
+    if (on && !emoji.startsWith(":")) rememberReaction(emoji);
     const community = communityOfMessage(m);
     if (community) void api.reactCommunityMessage(community, m.id, emoji, on).catch((e) => alert(errorMessage(e)));
     else void api.react(m.id, emoji, on);
@@ -278,18 +311,28 @@ function ChatMessageRow({
         { label: "Open link", icon: <ExternalLink />, run: () => openLink(link) },
         { label: "Copy link", icon: <Link2 />, run: () => void navigator.clipboard.writeText(link) },
       );
-    const reacting: MenuItem[] =
-      !local && !m.deleted
-        ? [
-            {
-              label: "Add reaction",
-              icon: <SmilePlus />,
-              run: () => {},
-              items: recentReactions().map((emoji) => ({ label: emoji, icon: null, run: () => react(emoji, true) })),
-            },
-          ]
-        : [];
-    rightClick.open(e, [...first, ...reacting, ...messageItems()]);
+    const canReact = !local && !m.deleted;
+    const list = emojiNow();
+    const named = (emoji: string) => {
+      const info = list && emojiInfo(list, emoji);
+      return info ? shortName(info) : emoji;
+    };
+    const reacting: MenuItem[] = canReact
+      ? [
+          {
+            label: "Add reaction",
+            icon: <SmilePlus />,
+            run: () => {},
+            items: [
+              ...frequentEmoji(16).map((emoji) => ({ label: named(emoji), emoji, icon: null, run: () => react(emoji, true) })),
+              { label: "More reactions", icon: <SmilePlus />, run: () => setPicker(true) },
+            ],
+          },
+        ]
+      : [];
+    // Your most used reactions across the top, one click each.
+    const quick = canReact ? recentReactions(4).map((emoji) => ({ emoji, label: `React ${named(emoji)}`, run: () => react(emoji, true) })) : undefined;
+    rightClick.open(e, [...first, ...reacting, ...messageItems()], quick);
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
@@ -377,7 +420,7 @@ function ChatMessageRow({
                 <span className="shrink-0 font-medium text-muted hover:underline">
                   {replyAuthor}
                 </span>
-                <span className="truncate text-fg/80 group-hover/reply:text-fg">{m.replyTo.snippet}</span>
+                <span className="truncate text-fg/80 group-hover/reply:text-fg">{plainText(m.replyTo.snippet)}</span>
               </>
             ) : (
               <span className="italic text-faint">Original message isn't on this device</span>
@@ -429,22 +472,25 @@ function ChatMessageRow({
           m.body &&
           !cardOnly &&
           !(m.embed && !quiet && linkOnly(m.body, m.embed.url)) && (
-            <p
+            <div
               data-selectable
               className={cn(
-                "whitespace-pre-wrap break-words leading-relaxed",
+                "message-text whitespace-pre-wrap break-words",
                 failed ? "text-danger" : "text-fg/90",
                 isEmojiOnly(m.body) && "emoji-only py-0.5",
               )}
             >
-              <MessageText text={m.body} mentionNames={mentionNames} plain={quiet} />
+              <RichText
+                text={m.body}
+                renderText={(text, key) => <MessageText key={key} text={text} mentionNames={mentionNames} plain={quiet} />}
+              />
               {m.editedAt && (
                 <span className="ml-1.5 text-[11px] text-faint" data-tooltip={`Edited ${longDate(m.editedAt)}`}>
                   (edited)
                 </span>
               )}
               {!headed && ticks && <span className="ml-1.5 inline-flex align-[-2px]">{ticks}</span>}
-            </p>
+            </div>
           )
         )}
         {m.attachments.length > 0 && (quiet ? <HeldFiles m={m} /> : <Attachments m={m} />)}
@@ -537,6 +583,7 @@ function ChatMessageRow({
             label="Add reaction"
             icon={<SmilePlus className="size-4" />}
             below
+            open={picker}
             onOpenChange={setPicker}
           />
           <ToolButton label="Reply" onClick={onReply}>
@@ -590,6 +637,8 @@ function ReactionChip({
   // A count that moved since the message showed (not a brand-new chip,
   // which pops in on its own).
   const changed = before !== undefined && before !== count;
+  const custom = useCommunityEmoji();
+  const picture = custom && /^:[a-z0-9_]{2,32}:$/.test(emoji) ? custom.items.find((e) => `:${e.name}:` === emoji)?.picture : undefined;
   return (
     <motion.button
       layout
@@ -612,7 +661,7 @@ function ReactionChip({
         animate={{ scale: 1, rotate: 0, transition: spring.bouncy }}
         className="emoji inline-flex size-[18px] items-center justify-center text-[15px]! leading-none"
       >
-        {emoji}
+        {picture ? <CustomEmoji name={emoji.slice(1, -1)} picture={picture} className="size-[18px]" /> : emoji}
       </motion.span>
       <span className="relative inline-flex overflow-hidden">
         <motion.span

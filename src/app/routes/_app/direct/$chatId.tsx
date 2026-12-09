@@ -4,8 +4,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Crown, MoreHorizontal, Search, File, FileText, SlidersHorizontal, Lock, LogOut, PanelRight, PanelRightClose, Pencil, Phone, Pin, ShieldCheck, Ban, Trash2, UserMinus, UserPlus, Video, X } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Shimmer, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, type Mentionable } from "@selfchat/ui";
-import { EmojiButton } from "../../../components/emoji-button";
-import { GifButton, useGifsAvailable } from "../../../components/gif-button";
+import { useGifsAvailable } from "../../../components/gif-button";
+import { ExpressionButtons } from "../../../components/expression-buttons";
+import { livePieces } from "../../../lib/live-format";
+import { composerEmoji } from "../../../lib/emoji";
 import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { MessageInfoDialog } from "../../../components/message-info";
@@ -128,12 +130,13 @@ function ChatScreen() {
       <ChatPane chat={chat} />
       <AnimatePresence initial={false}>
         {inspectorOpen && (
-          // In a narrow window the chat keeps the room; details come back when it's wider.
-          // On a phone they cover the screen instead, and close back to the chat.
+          // In a mid-sized window the chat keeps its room and the details
+          // float over its right edge; wider, they sit beside it. On a phone
+          // they cover the screen instead, and close back to the chat.
           <motion.div
             key="details"
             {...details.panel}
-            className="flex shrink-0 overflow-hidden md:max-[1040px]:hidden max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full! max-md:bg-ground max-md:p-2"
+            className="flex shrink-0 overflow-hidden md:max-[1040px]:fixed md:max-[1040px]:top-[52px] md:max-[1040px]:right-2 md:max-[1040px]:bottom-2 md:max-[1040px]:z-30 md:max-[1040px]:rounded-pane md:max-[1040px]:shadow-pop max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full! max-md:bg-ground max-md:p-2"
           >
             <motion.div {...details.content} className="flex w-[300px] shrink-0 max-md:w-full">
               {chat.kind === "group" ? <GroupInspector chat={chat} /> : chat.members[0] && <PersonInspector contact={chat.members[0]} />}
@@ -370,7 +373,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         {group && <JoinCall chat={chat} people />}
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="bar"
           aria-label="Voice call"
           data-tooltip={inCall ? "You're already in a call" : group ? (chat.groupCall ? "A call is going. Join it." : "Call everyone") : "Voice call"}
           data-tooltip-side="bottom"
@@ -382,7 +385,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         {!group && (
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="bar"
             aria-label="Video call"
             data-tooltip={!CAN_DO_VIDEO ? "Video calls need a newer system" : inCall ? "You're already in a call" : "Video call"}
             data-tooltip-side="bottom"
@@ -396,7 +399,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           <>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="bar"
               aria-label="Search messages"
               aria-pressed={searching}
               data-tooltip="Search messages (Ctrl+F)"
@@ -408,7 +411,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             <ChatPinsButton chatId={chat.id} />
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="bar"
               aria-label={inspectorOpen ? "Hide details" : "Show details"}
               aria-expanded={inspectorOpen}
               data-tooltip={inspectorOpen ? "Hide details" : "Show details"}
@@ -421,7 +424,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         )}
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="bar"
           aria-label="More"
           data-tooltip="More"
           data-tooltip-side="bottom"
@@ -449,7 +452,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       </AnimatePresence>
       {!group && chat.members[0] && <KeyChangedBar contact={chat.members[0]} />}
 
-      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
+      <div ref={scroller} data-chat-scroller onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
         <div ref={content}>
         {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
         {list && hasOlder(chat.id) && (
@@ -518,15 +521,14 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           onSend={(t) => void submit(t)}
           canSendEmpty={files.length > 0}
           people={mentionable}
+          format={livePieces}
+          emoji={composerEmoji}
           onPasteFiles={outgoing.pasted}
           onEditLast={editLast}
           onEscape={() => setReplyTo(null)}
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
           tools={(insert) => (
-            <>
-              {gifs.shown && !chat.request && <GifButton onPick={sendGif} ready={gifs.ready} status={gifs.status} />}
-              <EmojiButton onPick={insert} className="size-8" />
-            </>
+            <ExpressionButtons onEmoji={insert} onGif={sendGif} gifs={gifs.shown && !chat.request ? gifs : undefined} />
           )}
           leading={<AttachButton onPick={() => void outgoing.pick()} />}
           above={<ComposerAbove replyTo={replyTo} people={people} onStopReplying={() => setReplyTo(null)} outgoing={outgoing} />}

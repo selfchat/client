@@ -20,48 +20,8 @@ jobs:
     env:
       OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
       SELFCHAT_E2E_REAL_NETWORK: "1"
-      # selfchat-mailbox (selfchat/mailbox-server), selfchat-proto (selfchat/proto) and
-      # selfchat-gifs (selfchat/gif-relay)
-      # come over SSH: cargo uses git, with https rewritten to SSH for this
-      # job only, through one host name per repository so each uses its own
-      # deploy key.
-      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-      GIT_CONFIG_COUNT: "3"
-      GIT_CONFIG_KEY_0: url.git@github-server:selfchat/mailbox-server.insteadOf
-      GIT_CONFIG_VALUE_0: https://github.com/selfchat/mailbox-server
-      GIT_CONFIG_KEY_1: url.git@github-proto:selfchat/proto.insteadOf
-      GIT_CONFIG_VALUE_1: https://github.com/selfchat/proto
-      GIT_CONFIG_KEY_2: url.git@github-gif-relay:selfchat/gif-relay.insteadOf
-      GIT_CONFIG_VALUE_2: https://github.com/selfchat/gif-relay
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Read access to the private selfchat/mailbox-server and selfchat/proto: the
-      # deploy keys, GitHub's host key and an SSH config naming one host per
-      # repository go in this job's temp folder, used through
-      # GIT_SSH_COMMAND, and are deleted at the end. Nothing goes in ~/.ssh
-      # or the global git config, which would stay on a self-hosted machine
-      # for the next job (and another repository's).
-      - name: Read access to selfchat/mailbox-server, selfchat/proto and selfchat/gif-relay
-        shell: bash
-        env:
-          SERVER_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
-          PROTO_KEY: ${{ secrets.PROTO_DEPLOY_KEY }}
-          GIF_RELAY_KEY: ${{ secrets.GIF_RELAY_DEPLOY_KEY }}
-        run: |
-          umask 077
-          tmp="$RUNNER_TEMP"
-          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
-          dir="$tmp/server-ssh"
-          mkdir -p "$dir"
-          printf '%s\n' "$SERVER_KEY" > "$dir/server"
-          printf '%s\n' "$PROTO_KEY" > "$dir/proto"
-          printf '%s\n' "$GIF_RELAY_KEY" > "$dir/gif-relay"
-          # GitHub's published SSH host key.
-          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$dir/known_hosts"
-          for repo in server proto gif-relay; do
-            printf 'Host github-%s\n  HostName github.com\n  User git\n  IdentityFile %s/%s\n  IdentitiesOnly yes\n  UserKnownHostsFile %s/known_hosts\n  HostKeyAlias github.com\n  StrictHostKeyChecking yes\n' "$repo" "$dir" "$repo" "$dir" >> "$dir/config"
-          done
-          echo "GIT_SSH_COMMAND=ssh -F $dir/config" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -81,15 +41,8 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
-      # The deploy key is only used to fetch dependencies, and is gone
-      # before anything is built or run, as in ci.yml.
+      # Every dependency is public, so fetching needs no key.
       - run: cargo fetch --locked
-      - name: Delete the deploy key before building
-        shell: bash
-        run: |
-          tmp="$RUNNER_TEMP"
-          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
-          rm -rf "$tmp/server-ssh"
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
       - run: pnpm --filter @selfchat/e2e test tests/real-network.spec.ts
@@ -100,10 +53,3 @@ jobs:
           path: |
             e2e/playwright-report
             e2e/test-results
-      - name: Delete the deploy key
-        if: always()
-        shell: bash
-        run: |
-          tmp="$RUNNER_TEMP"
-          command -v cygpath >/dev/null && tmp="$(cygpath -m "$RUNNER_TEMP")"
-          rm -rf "$tmp/server-ssh"

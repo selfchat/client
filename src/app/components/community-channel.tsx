@@ -26,12 +26,15 @@ import { useDraft, useDrafts } from "../core/drafts";
 import { LIVE, ME, canManageChannels, may, memberContact, useCommunities, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WIDE_FOR_MEMBERS, WIDE_FOR_CHANNELS, useMediaQuery } from "../lib/media-query";
-import { EmojiButton } from "./emoji-button";
 import { ForwardDialog } from "./forward-dialog";
 import { MessageList } from "./message-list";
 import { JumpToLatest, useChatScroll } from "./chat-scroll";
 import { AttachButton, ComposerAbove, DropOverlay, gifFile, useOutgoingFiles } from "./outgoing-files";
-import { GifButton, useGifsAvailable } from "./gif-button";
+import { useGifsAvailable } from "./gif-button";
+import { ExpressionButtons } from "./expression-buttons";
+import { livePieces } from "../lib/live-format";
+import { composerEmoji } from "../lib/emoji";
+import { CommunityEmojiProvider, useCommunityEmoji, withCustomEmoji } from "./community-emoji-context";
 import { PinnedList, PinsButton } from "./pinned";
 import { CommunityOfflineBar } from "./community-offline";
 import { useCommunityDialog } from "./community-dialogs";
@@ -224,7 +227,7 @@ export function CommunityChannel({ community, channel }: { community: Community;
     );
 
   return (
-    <>
+    <CommunityEmojiProvider community={community}>
       {channel.kind === "voice" ? (
         <VoiceChannel community={community} channel={channel} membersShown={membersShown} onToggleMembers={() => show("members")} />
       ) : (
@@ -257,7 +260,7 @@ export function CommunityChannel({ community, channel }: { community: Community;
           </>
         )}
       </AnimatePresence>
-    </>
+    </CommunityEmojiProvider>
   );
 }
 
@@ -307,7 +310,7 @@ function ChannelHeader({
     <PaneHeader>
       {menu.menu}
       {!docked && (
-        <Button variant="ghost" size="icon-sm" aria-label="Show channels" data-tooltip="Show channels" data-tooltip-side="bottom" onClick={() => setChannelsOpen(true)}>
+        <Button variant="ghost" size="bar" aria-label="Show channels" data-tooltip="Show channels" data-tooltip-side="bottom" onClick={() => setChannelsOpen(true)}>
           <PanelLeft />
         </Button>
       )}
@@ -326,7 +329,7 @@ function ChannelHeader({
       {onSearch && !narrow && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="bar"
           aria-label="Search messages"
           aria-pressed={searching}
           data-tooltip="Search messages (Ctrl+F)"
@@ -339,7 +342,7 @@ function ChannelHeader({
       {pins && !narrow && <PinsButton count={pins.count} pressed={pins.shown} onClick={pins.toggle} />}
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="bar"
         aria-label={membersShown ? "Hide members" : "Show members"}
         aria-pressed={membersShown}
         data-tooltip={membersShown ? "Hide members" : "Show members"}
@@ -351,7 +354,7 @@ function ChannelHeader({
       </Button>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="bar"
         aria-label="More"
         data-tooltip="More"
         data-tooltip-side="bottom"
@@ -383,6 +386,8 @@ const OFFLINE_PLACEHOLDER = "You can send again once the server is back";
 
 function TextChannel({ community, channel, membersShown, onToggleMembers, pinsShown, onTogglePins }: TextChannelProps) {
   const narrow = useNarrow();
+  const custom = useCommunityEmoji();
+  const channelEmoji = useMemo(() => withCustomEmoji(composerEmoji, custom), [custom]);
   const profile = useProfile();
   const { list, failed, send, hasOlder, loadOlder } = useChannelMessages(community, channel);
   const typingNames = useTypingNames(community, channel.id);
@@ -428,6 +433,18 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
       mutedUntil: null,
     }),
     [channel.id, channel.name, community.members],
+  );
+
+  // A community whose server searches: the channels you can see, for `in:`.
+  const searchIn = useMemo(
+    () => ({
+      id: community.id,
+      name: community.name,
+      channels: Object.values(community.channels)
+        .filter((c) => c.kind === "text" && may(community, "viewChannel", c.id))
+        .map((c) => ({ id: c.id, name: c.name })),
+    }),
+    [community],
   );
 
   useEffect(() => {
@@ -490,9 +507,11 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
           </motion.div>
         )}
       </AnimatePresence>
-      <AnimatePresence initial={false}>{searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}</AnimatePresence>
+      <AnimatePresence initial={false}>
+        {searching && <ChatSearch chat={chat} community={community.canSearch ? searchIn : undefined} onClose={() => setSearching(false)} />}
+      </AnimatePresence>
 
-      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
+      <div ref={scroller} data-chat-scroller onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
         <div ref={content}>
           {!list && !failed && (
             <div className="flex justify-center py-6">
@@ -559,14 +578,13 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
         onSend={(t) => void submit(t)}
         canSendEmpty={outgoing.files.length > 0}
         people={mentionable}
+        format={livePieces}
+        emoji={channelEmoji}
         onPasteFiles={offline || !canAttach ? undefined : outgoing.pasted}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}
         tools={(insert) => (
-          <>
-            {gifs.shown && !offline && <GifButton onPick={sendGif} ready={gifs.ready} status={gifs.status} />}
-            <EmojiButton onPick={insert} className="size-8" />
-          </>
+          <ExpressionButtons onEmoji={insert} onGif={sendGif} gifs={gifs.shown && !offline ? gifs : undefined} />
         )}
         leading={offline || !canAttach ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
         footer={outgoing.preparing ? "Preparing files…" : undefined}

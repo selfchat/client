@@ -22,6 +22,15 @@ export interface MenuItem {
   disabled?: boolean;
   /** Opens a second list beside this one (Move to category), and `run` is not used. */
   items?: MenuItem[];
+  /** An emoji drawn large in place of the icon (Add reaction's list). */
+  emoji?: string;
+}
+
+/** A quick choice in a row across a menu's top (a message's reactions). */
+export interface QuickItem {
+  emoji: string;
+  label: string;
+  run: () => void;
 }
 
 /** Friend, unfriend, block and unblock, with the lists kept fresh. */
@@ -113,10 +122,10 @@ export function personItems(
 
 /** A right-click menu: `open(e, items)` from `onContextMenu`, and render `menu`. */
 export function useContextMenu() {
-  const [at, setAt] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  const open = (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">, items: MenuItem[]) => {
+  const [at, setAt] = useState<{ x: number; y: number; items: MenuItem[]; quick?: QuickItem[] } | null>(null);
+  const open = (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">, items: MenuItem[], quick?: QuickItem[]) => {
     e.preventDefault();
-    if (items.length) setAt({ x: e.clientX, y: e.clientY, items });
+    if (items.length || quick?.length) setAt({ x: e.clientX, y: e.clientY, items, quick });
   };
   const menu = createPortal(
     <AnimatePresence>{at && <FloatingMenu key={`${at.x},${at.y}`} {...at} onClose={() => setAt(null)} />}</AnimatePresence>,
@@ -125,13 +134,16 @@ export function useContextMenu() {
   return { open, menu };
 }
 
-function FloatingMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+function FloatingMenu({ x, y, items, quick, onClose }: { x: number; y: number; items: MenuItem[]; quick?: QuickItem[]; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
   // What had the keyboard before the menu opened, to hand it back.
   const [before] = useState(() => document.activeElement as HTMLElement | null);
   // The keyboard starts on the first choice.
-  useEffect(() => choices(box.current)[0]?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    const list = choices(box.current);
+    (list.find((el) => !el.dataset.quick) ?? list[0])?.focus({ preventScroll: true });
+  }, []);
   /** Close from inside the menu: focus returns to what opened it. */
   const dismiss = () => {
     before?.focus({ preventScroll: true });
@@ -171,7 +183,28 @@ function FloatingMenu({ x, y, items, onClose }: { x: number; y: number; items: M
         list[(at + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length]?.focus();
       }}
     >
-      <MenuItems items={items} onClose={dismiss} flip={pos.left + 2 * 192 + 16 > window.innerWidth} />
+      {!!quick?.length && (
+        <div className="mb-1 flex gap-1 border-b border-line px-0.5 pt-0.5 pb-1.5">
+          {quick.map((q) => (
+            <button
+              key={q.emoji}
+              type="button"
+              role="menuitem"
+              data-quick
+              aria-label={q.label}
+              data-tooltip={q.label}
+              onClick={() => {
+                dismiss();
+                q.run();
+              }}
+              className="emoji-glyph flex h-10 flex-1 items-center justify-center rounded-lg bg-surface-2 text-[22px] leading-none hover:bg-hover focus-visible:bg-hover"
+            >
+              {q.emoji}
+            </button>
+          ))}
+        </div>
+      )}
+      <MenuItems items={items} onClose={dismiss} flip={pos.left + 2 * 224 + 16 > window.innerWidth} />
     </motion.div>
   );
 }
@@ -219,7 +252,8 @@ function MenuItems({ items, onClose, flip }: { items: MenuItem[]; onClose: () =>
                 it.danger ? "text-danger [&_svg]:text-danger" : "[&_svg]:text-faint",
               )}
             >
-              {it.icon} <span className="min-w-0 flex-1 truncate">{it.label}</span>
+              {it.emoji ? <span className="emoji-glyph w-5 shrink-0 text-center text-[19px] leading-none">{it.emoji}</span> : it.icon}{" "}
+              <span className="min-w-0 flex-1 truncate">{it.label}</span>
               {sub && <ChevronRight />}
             </button>
             <AnimatePresence>
@@ -263,7 +297,7 @@ function SideMenu({ label, flip, onBack, children }: { label: string; flip: bool
         role="menu"
         aria-label={label}
         style={{ transformOrigin: flip ? "top right" : "top left" }}
-        className="max-h-72 w-48 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
+        className="max-h-80 w-max max-w-64 min-w-48 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
         onKeyDown={(e) => {
           if (e.key !== "ArrowLeft") return;
           e.stopPropagation();

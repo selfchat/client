@@ -873,6 +873,37 @@ pub struct ReplyPreview {
     pub snippet: String,
 }
 
+/// What a message search narrows to, besides its words. With no words, at
+/// least one of `from`, `has`, `mentions`, `before` or `after` must be set.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", default)]
+pub struct SearchFilter {
+    /// Only in this chat (or channel).
+    pub chat_id: Option<String>,
+    /// Only sent by this identity.
+    pub from: Option<String>,
+    /// Only messages with this kind of content.
+    pub has: Option<SearchHas>,
+    /// Only messages that @mention this identity.
+    pub mentions: Option<String>,
+    /// Only sent before this time (ms).
+    pub before: Option<i64>,
+    /// Only sent at or after this time (ms).
+    pub after: Option<i64>,
+}
+
+/// A kind of content a message search can ask for.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum SearchHas {
+    File,
+    Image,
+    Video,
+    Link,
+}
+
 /// A file sent with a message.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -1251,6 +1282,17 @@ pub struct PrivacySettings {
     pub media_from_friends: MediaRule,
     /// Pictures and files from people who aren't your friends.
     pub media_from_others: MediaRule,
+    /// Pictures and files from people who aren't your friends, in a
+    /// community's channels.
+    pub media_from_communities: MediaRule,
+    /// Communities whose people can't send you a friend request, even with
+    /// "People in your groups and communities" on.
+    #[serde(default)]
+    pub requests_not_from: Vec<String>,
+    /// Direct messages from people in one community, by its id: overrides
+    /// [`Self::messages`] for them.
+    #[serde(default)]
+    pub community_messages: std::collections::BTreeMap<String, MessagesFrom>,
     /// Who sees when you're online.
     pub online_to: OnlineTo,
     /// Show when you're typing. Off, you don't see when others are typing
@@ -1277,6 +1319,9 @@ impl Default for PrivacySettings {
             profile_to: Some(ProfileTo::SmallGroups),
             media_from_friends: MediaRule::Show,
             media_from_others: MediaRule::Blur,
+            media_from_communities: MediaRule::Blur,
+            requests_not_from: Vec::new(),
+            community_messages: std::collections::BTreeMap::new(),
             online_to: OnlineTo::Everyone,
             show_typing: true,
             hide_addresses: true,
@@ -1336,7 +1381,8 @@ pub struct RequestSwitches {
     /// Someone who shares a friend with you: their request says who you
     /// both know.
     pub friends_of_friends: bool,
-    /// People in your groups.
+    /// People in your groups and communities (except the communities in
+    /// [`PrivacySettings::requests_not_from`]).
     pub groups: bool,
 }
 
@@ -1349,7 +1395,8 @@ pub enum MessagesFrom {
     Off,
     /// Their messages wait in Requests, quietly.
     Request,
-    /// People from a shared group can write to you straight away.
+    /// People from a shared group or community can write to you straight
+    /// away.
     Anyone,
 }
 
@@ -1359,15 +1406,16 @@ pub enum MessagesFrom {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum ProfileTo {
-    /// Friends and everyone in your groups.
+    /// Friends and everyone in your groups and communities.
     Groups,
-    /// Friends, and groups of up to [`SMALL_GROUP`] people.
+    /// Friends, and groups and communities of up to [`SMALL_GROUP`] people.
     SmallGroups,
     /// Friends only.
     Friends,
 }
 
-/// Groups up to this size count as small, for [`ProfileTo::SmallGroups`].
+/// Groups and communities up to this size count as small, for
+/// [`ProfileTo::SmallGroups`].
 pub const SMALL_GROUP: usize = 200;
 
 /// How pictures and files from someone show.

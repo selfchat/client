@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal } from "./icons";
+import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Bold, Italic, Strikethrough, Code, EyeOff } from "./icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar } from "./avatar";
 import { collapse, popUp } from "./motion";
@@ -52,6 +52,7 @@ export function RoomRow({
   faint,
   trailing,
   action,
+  hoverAction,
   onClick,
   onContextMenu,
 }: {
@@ -71,6 +72,8 @@ export function RoomRow({
   trailing?: ReactNode;
   /** A button of its own beside the row (a row is itself a button, so it can't hold one), like Join. */
   action?: ReactNode;
+  /** Buttons that show beside the row while it's hovered or focused (a channel's Invite and Settings). */
+  hoverAction?: ReactNode;
   onClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
@@ -84,6 +87,7 @@ export function RoomRow({
         "group flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors",
         active ? "bg-surface-2" : "hover:bg-hover",
         action && "pr-[4.5rem]",
+        hoverAction && "group-hover/room:pr-16 group-focus-within/room:pr-16 group-hover/room:bg-hover",
       )}
     >
       {leading ? (
@@ -113,6 +117,16 @@ export function RoomRow({
       )}
     </button>
   );
+  if (hoverAction) {
+    return (
+      <div className="group/room relative">
+        {row}
+        <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 opacity-0 group-focus-within/room:opacity-100 group-hover/room:opacity-100 pointer-coarse:hidden">
+          {hoverAction}
+        </div>
+      </div>
+    );
+  }
   if (!action) return row;
   return (
     <div className="relative">
@@ -257,6 +271,49 @@ export interface Mentionable {
   avatar?: string | null;
 }
 
+/** How a piece of typed text looks while you type (see the app's live-format.ts). */
+export interface FormatPiece {
+  text: string;
+  look: string[];
+}
+
+/** An emoji suggested for a `:name` being typed. */
+export interface EmojiSuggestion {
+  emoji: string;
+  /** Its short name, without colons. */
+  name: string;
+  /** A community's own emoji: its picture, shown instead of `emoji`. */
+  picture?: string;
+}
+
+/** The ":name" just before the cursor, if any: two letters at least. */
+function emojiQuery(text: string, cursor: number): { start: number; query: string } | null {
+  const m = /(^|\s):([a-z0-9_+-]{2,30})$/i.exec(text.slice(0, cursor));
+  return m ? { start: cursor - m[2]!.length - 1, query: m[2]! } : null;
+}
+
+/** Each look's classes. None changes a letter's width, so the text lines up with the caret. */
+const LOOK_CLASS: Record<string, string> = {
+  mark: "text-faint",
+  bold: "[-webkit-text-stroke:0.55px_currentColor]",
+  italic: "italic",
+  underline: "underline underline-offset-2",
+  strike: "line-through",
+  code: "rounded-[4px] bg-fg/10",
+  spoiler: "rounded-[4px] bg-fg/15",
+  heading: "[-webkit-text-stroke:0.55px_currentColor]",
+  quote: "text-muted",
+};
+
+/** The selection bar's buttons: what they add around the selected text. */
+const FORMATS = [
+  { mark: "**", label: "Bold", keys: "Ctrl+B", Icon: Bold },
+  { mark: "*", label: "Italic", keys: "Ctrl+I", Icon: Italic },
+  { mark: "~~", label: "Strikethrough", Icon: Strikethrough },
+  { mark: "`", label: "Code", Icon: Code },
+  { mark: "||", label: "Spoiler", Icon: EyeOff },
+] as const;
+
 /** The "@query" just before the cursor, if any. */
 function mentionQuery(text: string, cursor: number): { start: number; query: string } | null {
   const m = /(^|\s)@([^\s@]{0,30})$/u.exec(text.slice(0, cursor));
@@ -265,7 +322,10 @@ function mentionQuery(text: string, cursor: number): { start: number; query: str
 
 /**
  * Enter sends, Shift+Enter adds a line. Typing @ suggests people to
- * mention; Up on an empty box edits your last message.
+ * mention, and :name suggests emoji; Up on an empty box edits your last
+ * message. With `format`, what you type shows formatted as you type it
+ * (drawn behind the box, which keeps the caret and selection), and
+ * selecting text offers formatting buttons.
  */
 export const Composer = forwardRef<
   HTMLTextAreaElement,
@@ -296,10 +356,32 @@ export const Composer = forwardRef<
     initialText?: string;
     /** Called whenever the text changes, to keep it as a draft. */
     onTextChange?: (text: string) => void;
+    /** Cuts the text into formatted pieces, to show formatting while typing. */
+    format?: (text: string) => FormatPiece[];
+    /** Emoji for a `:name` being typed, and a note when one is picked. */
+    emoji?: { find: (query: string) => EmojiSuggestion[]; picked?: (emoji: string) => void };
   }
 >(
   (
-    { placeholder, onSend, disabled, footer, above, canSendEmpty, onTyping, tools, leading, people, onPasteFiles, onEditLast, onEscape, initialText, onTextChange },
+    {
+      placeholder,
+      onSend,
+      disabled,
+      footer,
+      above,
+      canSendEmpty,
+      onTyping,
+      tools,
+      leading,
+      people,
+      onPasteFiles,
+      onEditLast,
+      onEscape,
+      initialText,
+      onTextChange,
+      format,
+      emoji,
+    },
     ref,
   ) => {
     const [text, setText] = useState(initialText ?? "");
@@ -366,6 +448,45 @@ export const Composer = forwardRef<
       });
     };
 
+    /** Wraps the selection in a formatting mark (`**` bold, `*` italic), or unwraps it if it's already wrapped. */
+    const wrap = (mark: string) => {
+      const el = inner.current;
+      if (!el) return;
+      const [s, e] = [el.selectionStart, el.selectionEnd];
+      const before = text.slice(0, s);
+      const after = text.slice(e);
+      // Italic inside bold isn't wrapped in italic yet.
+      const wrapped = before.endsWith(mark) && after.startsWith(mark) && !(mark === "*" && before.endsWith("**") && !before.endsWith("***"));
+      const next = wrapped
+        ? before.slice(0, -mark.length) + text.slice(s, e) + after.slice(mark.length)
+        : before + mark + text.slice(s, e) + mark + after;
+      const shift = wrapped ? -mark.length : mark.length;
+      pendingSelection.current = [s + shift, e + shift];
+      setText(next);
+      noteTyping(next);
+      setCursor(e + shift);
+    };
+    // Puts the selection back once the wrapped text is in the box.
+    const pendingSelection = useRef<[number, number] | null>(null);
+    useLayoutEffect(() => {
+      const el = inner.current;
+      const sel = pendingSelection.current;
+      if (!el || !sel) return;
+      pendingSelection.current = null;
+      el.focus();
+      el.setSelectionRange(sel[0], sel[1]);
+    }, [text]);
+    const wrapRef = useRef(wrap);
+    wrapRef.current = wrap;
+    // The Mac menu bar's Bold and Italic reach the focused message bar this way.
+    useEffect(() => {
+      const el = inner.current;
+      if (!el) return;
+      const onFormat = (ev: Event) => wrapRef.current((ev as CustomEvent<string>).detail);
+      el.addEventListener("selfchat:format", onFormat);
+      return () => el.removeEventListener("selfchat:format", onFormat);
+    }, []);
+
     const insert = (piece: string) => {
       const el = inner.current;
       replaceRange(el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length, piece);
@@ -374,18 +495,31 @@ export const Composer = forwardRef<
     // @mention suggestions.
     const mq = people?.length ? mentionQuery(text, cursor) : null;
     const q = mq?.query.toLowerCase() ?? "";
-    const matches =
+    const people6 =
       mq && dismissed !== mq.start
         ? people!
             .filter((p) => p.name.toLowerCase().includes(q))
             .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
             .slice(0, 6)
         : [];
-    const choose = (p: Mentionable) => {
-      if (!mq) return;
-      replaceRange(mq.start, cursor, `@${p.name} `);
+    // :emoji suggestions, when nobody's being mentioned.
+    const eq = !people6.length && emoji ? emojiQuery(text, cursor) : null;
+    const emoji8 = eq && dismissed !== eq.start ? emoji!.find(eq.query).slice(0, 8) : [];
+    const matches: ({ kind: "person"; p: Mentionable } | { kind: "emoji"; e: EmojiSuggestion })[] = people6.length
+      ? people6.map((p) => ({ kind: "person" as const, p }))
+      : emoji8.map((e) => ({ kind: "emoji" as const, e }));
+    const choose = (m: (typeof matches)[number]) => {
+      if (m.kind === "person") {
+        if (!mq) return;
+        replaceRange(mq.start, cursor, `@${m.p.name} `);
+      } else {
+        if (!eq) return;
+        replaceRange(eq.start, cursor, m.e.emoji);
+        emoji?.picked?.(m.e.emoji);
+      }
       setPick(0);
     };
+    const suggesting = mq ?? eq;
 
     const send = () => {
       const t = text.trim();
@@ -410,11 +544,15 @@ export const Composer = forwardRef<
         }
         if (e.key === "Escape") {
           e.preventDefault();
-          setDismissed(mq!.start);
+          setDismissed(suggesting!.start);
           return;
         }
       }
-      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      const mark = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey ? { b: "**", i: "*" }[e.key.toLowerCase()] : undefined;
+      if (mark) {
+        e.preventDefault();
+        wrap(mark);
+      } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
         send();
       } else if (e.key === "ArrowUp" && !text && onEditLast) {
@@ -425,30 +563,87 @@ export const Composer = forwardRef<
       }
     };
 
+    // The selection bar: over the start of the selected text, measured on the formatted copy.
+    const [selection, setSelection] = useState<[number, number] | null>(null);
+    const mirror = useRef<HTMLDivElement>(null);
+    const outer = useRef<HTMLDivElement>(null);
+    const [barAt, setBarAt] = useState<{ left: number; top: number } | null>(null);
+    useLayoutEffect(() => {
+      const box = mirror.current;
+      const wrapper = outer.current;
+      if (!format || !selection || selection[0] === selection[1] || !box || !wrapper) return setBarAt(null);
+      const range = rangeAt(box, selection[0]);
+      const r = range?.getClientRects()[0] ?? range?.getBoundingClientRect();
+      if (!r) return setBarAt(null);
+      const w = wrapper.getBoundingClientRect();
+      setBarAt({ left: Math.max(8, Math.min(r.left - w.left, w.width - 200)), top: Math.max(r.top - w.top, 0) });
+    }, [selection, text, format]);
+
     return (
-      <div className="relative px-2 pt-1 pb-2">
+      <div ref={outer} className="relative px-2 pt-1 pb-2">
+        <AnimatePresence>
+          {barAt && !matches.length && (
+            <motion.div
+              {...popUp}
+              role="toolbar"
+              aria-label="Format"
+              style={{ left: barAt.left, top: barAt.top, transformOrigin: "bottom left" }}
+              className="absolute z-30 -mt-11 flex gap-0.5 rounded-xl border border-line bg-surface p-0.5 shadow-pane"
+            >
+              {FORMATS.map((f) => (
+                <button
+                  key={f.mark}
+                  type="button"
+                  aria-label={f.label}
+                  data-tooltip={"keys" in f ? `${f.label} (${f.keys})` : f.label}
+                  // Keeps the box focused and its selection.
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => wrap(f.mark)}
+                  className="flex size-8 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-fg"
+                >
+                  <f.Icon className="size-4" />
+                </button>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
         <AnimatePresence>
         {matches.length > 0 && (
           <motion.div
             {...popUp}
             role="listbox"
-            aria-label="People to mention"
+            aria-label={matches[0]!.kind === "person" ? "People to mention" : "Emoji"}
             className="absolute right-2 bottom-full left-2 z-30 mb-1 rounded-xl border border-line bg-surface p-1 shadow-pane"
           >
-            <div className="px-2 pt-1 pb-1.5 text-[11.5px] text-faint">Mention</div>
-            {matches.map((p, i) => (
+            <div className="px-2 pt-1 pb-1.5 text-[11.5px] text-faint">
+              {matches[0]!.kind === "person" ? "Mention" : `Emoji matching :${eq?.query ?? ""}`}
+            </div>
+            {matches.map((m, i) => (
               <button
-                key={p.id}
+                key={m.kind === "person" ? m.p.id : m.e.emoji}
                 type="button"
                 role="option"
                 aria-selected={i === pick}
                 onPointerDown={(e) => e.preventDefault()}
-                onClick={() => choose(p)}
+                onClick={() => choose(m)}
                 onMouseEnter={() => setPick(i)}
                 className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left", i === pick && "bg-hover")}
               >
-                <Avatar name={p.name} color={p.color} src={p.avatar} size="xs" />
-                <span className="text-[13.5px] text-fg">{p.name}</span>
+                {m.kind === "person" ? (
+                  <>
+                    <Avatar name={m.p.name} color={m.p.color} src={m.p.avatar} size="xs" />
+                    <span className="text-[13.5px] text-fg">{m.p.name}</span>
+                  </>
+                ) : (
+                  <>
+                    {m.e.picture ? (
+                      <img src={m.e.picture} alt="" className="size-6 object-contain" />
+                    ) : (
+                      <span className="emoji-glyph w-6 text-center text-[20px] leading-none">{m.e.emoji}</span>
+                    )}
+                    <span className="text-[13.5px] text-fg">:{m.e.name}:</span>
+                  </>
+                )}
               </button>
             ))}
           </motion.div>
@@ -468,6 +663,22 @@ export const Composer = forwardRef<
           {above}
           <div className="flex items-end gap-1 px-1.5 py-1">
             {leading}
+            <div className="relative flex min-w-0 flex-1">
+            {format && text && (
+              <div
+                ref={mirror}
+                aria-hidden
+                className={cn(BOX_TEXT, "pointer-events-none absolute inset-0 max-h-none overflow-hidden text-fg")}
+              >
+                {format(text).map((p, i) => (
+                  <span key={i} className={cn(p.look.map((l) => LOOK_CLASS[l]))}>
+                    {p.text}
+                  </span>
+                ))}
+                {/* A last line that's empty still takes its height. */}
+                {text.endsWith("\n") && " "}
+              </div>
+            )}
             <textarea
               ref={(el) => {
                 inner.current = el;
@@ -482,9 +693,18 @@ export const Composer = forwardRef<
                 setPick(0);
                 noteTyping(e.target.value);
               }}
-              onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
+              onSelect={(e) => {
+                setCursor(e.currentTarget.selectionStart);
+                setSelection([e.currentTarget.selectionStart, e.currentTarget.selectionEnd]);
+              }}
+              onScroll={(e) => {
+                if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop;
+              }}
               onKeyDown={onKeyDown}
-              onBlur={stopTyping}
+              onBlur={() => {
+                stopTyping();
+                setSelection(null);
+              }}
               onPaste={(e) => {
                 const files = Array.from(e.clipboardData.files);
                 if (files.length && onPasteFiles) {
@@ -494,8 +714,14 @@ export const Composer = forwardRef<
               }}
               placeholder={placeholder}
               disabled={disabled}
-              className="max-h-[240px] min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-normal text-fg outline-none placeholder:text-muted"
+              className={cn(
+                BOX_TEXT,
+                "relative flex-1 resize-none bg-transparent text-fg outline-none placeholder:text-muted",
+                // The formatted copy behind shows the text; the box keeps the caret and selection.
+                format && text && "text-transparent caret-fg selection:bg-volt/30 selection:text-transparent",
+              )}
             />
+            </div>
             {tools?.(insert)}
             <button
               type="button"
@@ -503,9 +729,9 @@ export const Composer = forwardRef<
               data-tooltip="Send (Enter)"
               onClick={send}
               disabled={(!text.trim() && !canSendEmpty) || disabled}
-              className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
+              className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
             >
-              <SendHorizontal className="size-4" />
+              <SendHorizontal className="size-[18px]" />
             </button>
           </div>
         </div>
@@ -515,3 +741,27 @@ export const Composer = forwardRef<
   },
 );
 Composer.displayName = "Composer";
+
+/** The message box's text metrics, shared by the box and the formatted copy behind it. */
+const BOX_TEXT =
+  "max-h-[240px] min-h-9 overflow-y-auto px-1 py-[7px] text-[15px] leading-[22px] break-words whitespace-pre-wrap [overflow-wrap:anywhere] [scrollbar-gutter:stable]";
+
+/** A collapsed range at character `offset` of `root`'s text. */
+function rangeAt(root: HTMLElement, offset: number): Range | null {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let left = offset;
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const len = n.textContent?.length ?? 0;
+    if (left <= len) {
+      // At the very end of a line, measure the next character instead (the start of the selection).
+      const node = left === len && walk.nextNode() ? walk.currentNode : n;
+      const at = node === n ? left : 0;
+      const r = document.createRange();
+      r.setStart(node, at);
+      r.setEnd(node, Math.min(at + 1, node.textContent?.length ?? 0));
+      return r;
+    }
+    left -= len;
+  }
+  return null;
+}

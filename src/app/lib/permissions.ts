@@ -13,6 +13,11 @@ export type { OverrideTarget, Permission, PermissionOverride };
 /** The role every member has. */
 export const EVERYONE = "everyone";
 
+/** Whether a channel is private: everyone is kept from seeing it (by its own permissions, or its category's when it follows them). */
+export function isPrivate(overrides: PermissionOverride[]): boolean {
+  return overrides.some((o) => o.who.kind === "role" && o.who.id === EVERYONE && !!o.deny?.includes("viewChannel"));
+}
+
 /** Every permission, in the order they're listed. */
 export const ALL_PERMISSIONS: Permission[] = [
   "viewChannel",
@@ -30,6 +35,7 @@ export const ALL_PERMISSIONS: Permission[] = [
   "invite",
   "removeMembers",
   "banMembers",
+  "manageEmoji",
   "manageCommunity",
 ];
 
@@ -64,6 +70,7 @@ export const PERMISSION_TEXT: Record<Exclude<Permission, "unknown">, { title: st
   invite: { title: "Invite people", detail: "Make invite links." },
   removeMembers: { title: "Remove people", detail: "Remove people whose roles are below theirs." },
   banMembers: { title: "Ban people", detail: "Remove people for good, so they can't join again." },
+  manageEmoji: { title: "Manage emoji", detail: "Add, rename and remove the community's own emoji." },
   manageRoles: { title: "Manage roles", detail: "Make and change roles below their own, and give them to people." },
   manageCommunity: { title: "Manage the community", detail: "Everything, everywhere, like the owner (but they can't remove the owner)." },
 };
@@ -74,7 +81,7 @@ export const PERMISSION_GROUPS: { title: string; permissions: Permission[] }[] =
   { title: "Messages", permissions: ["sendMessages", "attachFiles", "addReactions", "mentionEveryone", "manageMessages"] },
   { title: "Voice", permissions: ["joinVoice", "speak", "muteOthers", "moveOthers"] },
   { title: "Members", permissions: ["invite", "removeMembers", "banMembers", "manageRoles"] },
-  { title: "Community", permissions: ["manageCommunity"] },
+  { title: "Community", permissions: ["manageEmoji", "manageCommunity"] },
 ];
 
 export function permissionTitle(p: Permission): string {

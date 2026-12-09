@@ -14,6 +14,7 @@ import { qk, useChats } from "./queries";
 import { findChannel, mentionsYou, useCommunities } from "./communities";
 import { playSound } from "./sounds";
 import { messageSound } from "../lib/sound-rules";
+import { plainText } from "../lib/markdown";
 
 /**
  * Away after the time chosen in Settings with no keyboard or mouse use
@@ -165,7 +166,8 @@ export function useMessageNotifications(currentChatId: string | null) {
         const group = e.chatTitle !== e.author;
         sendNotification({
           title: group ? e.chatTitle : e.author,
-          body: group ? `${e.author}: ${e.body}` : e.body,
+          // Notifications can't show formatting, so its marks go.
+          body: group ? `${e.author}: ${plainText(e.body)}` : plainText(e.body),
           extra: { chatId: e.chatId },
         });
         const chatId = e.chatId;
@@ -194,7 +196,7 @@ export function useMessageNotifications(currentChatId: string | null) {
       if (!(await canNotify())) return;
       sendNotification({
         title: `#${channel.name} · ${community.name}`,
-        body: `${author}: ${e.text}`,
+        body: `${author}: ${plainText(e.text)}`,
         extra: { communityId: community.id, channelId: channel.id },
       });
       notified.current = {

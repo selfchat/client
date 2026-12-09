@@ -2,7 +2,7 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "./cn";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "link";
-type Size = "sm" | "md" | "lg" | "icon" | "icon-sm";
+type Size = "sm" | "md" | "lg" | "icon" | "icon-sm" | "bar";
 
 const variants: Record<Variant, string> = {
   primary: "bg-volt text-on-volt hover:bg-volt-hover font-medium",
@@ -18,6 +18,8 @@ const sizes: Record<Size, string> = {
   lg: "h-11 px-5 text-[15px] rounded-xl gap-2",
   icon: "size-9 rounded-[10px]",
   "icon-sm": "size-7 rounded-lg",
+  /** A header toolbar's icon buttons: clicked often, so a 20 px icon. */
+  bar: "size-8 rounded-lg [&_svg]:size-5",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

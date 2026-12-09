@@ -5,9 +5,10 @@
  * this from sample data (`mock-communities.ts`).
  */
 import { create } from "zustand";
+import { isTauri } from "@tauri-apps/api/core";
 import { moveCategory, moveChannel, type Place } from "../lib/channel-order";
 import { AVATAR_COLORS, api, type Contact } from "./api";
-import type { CommunityView } from "./bindings";
+import type { CommunityView, OutgoingFile } from "./bindings";
 import {
   ALL_PERMISSIONS,
   EVERYONE,
@@ -19,10 +20,14 @@ import {
   type PermissionOverride,
 } from "../lib/permissions";
 import { errorMessage } from "./errors";
+import { isMuted, prefsOf, useCommunityPrefs } from "../lib/community-prefs";
 import { sampleCommunities } from "./mock-communities";
 
 /** Real communities, on community servers (not the preview's samples). */
-export const LIVE = api.kind === "tauri";
+// The same rule as `api` in api.ts, worked out here rather than read from
+// `api`: api.ts loads the preview's samples, which load this file, so `api`
+// isn't ready yet while this file starts.
+export const LIVE = isTauri() && import.meta.env.VITE_SELFCHAT_DEMO !== "1";
 
 /** The colours a role can have: the brand's role tokens. */
 export type RoleColor = "volt" | "aqua" | "sky" | "lilac" | "rose" | "amber";
@@ -138,6 +143,18 @@ export interface Community {
   offline?: boolean;
   /** What you may do in the community as a whole. */
   can: Permission[];
+  /** The community's own emoji, written `:name:`. */
+  emoji: CommunityEmoji[];
+  /** Its server can search its messages, and keep emoji of its own. */
+  canSearch: boolean;
+  canHaveEmoji: boolean;
+}
+
+/** One of a community's own emoji: `file` is its picture, fetched like a file in a message. */
+export interface CommunityEmoji {
+  id: string;
+  name: string;
+  file: string;
 }
 
 /** Your id in a community's members, whichever account you're signed in as. */
@@ -170,7 +187,8 @@ interface CommunitiesState {
   open: (communityId: string, channelId: string | null) => void;
   readCommunity: (id: string) => void;
   readChannel: (communityId: string, channelId: string) => void;
-  setMuted: (id: string, on: boolean) => void;
+  /** Mutes or unmutes on this device; `forMs` ends the mute by itself. */
+  setMuted: (id: string, on: boolean, forMs?: number | null) => void;
   setChannelMuted: (communityId: string, channelId: string, on: boolean) => void;
   /** Leaves on its server; throws with words to show when that fails. */
   leave: (id: string) => Promise<void>;
@@ -198,6 +216,10 @@ interface CommunitiesState {
   /** Changes a role; left-out fields stay. */
   updateRole: (communityId: string, roleId: string, change: { name?: string; color?: RoleColor | null; listed?: boolean; permissions?: Permission[] }) => Promise<void>;
   deleteRole: (communityId: string, roleId: string) => Promise<void>;
+  /** Adds an emoji of the community's own: a picture (PNG, GIF or WebP) and a name written `:name:`. */
+  addEmoji: (communityId: string, name: string, picture: OutgoingFile) => Promise<void>;
+  renameEmoji: (communityId: string, emojiId: string, name: string) => Promise<void>;
+  removeEmoji: (communityId: string, emojiId: string) => Promise<void>;
   /** Puts the roles in this order, highest first, without everyone. */
   setRoleOrder: (communityId: string, roleIds: string[]) => Promise<void>;
   /** Gives someone exactly these roles. */
@@ -214,8 +236,20 @@ interface CommunitiesState {
   disconnectFromVoice: (communityId: string, memberId: string) => Promise<void>;
 }
 
+// Reads of one community can finish out of order, and one can finish after
+// you left: only the newest read counts, and none brings back a community
+// you left.
+const reads = new Map<string, number>();
+const left = new Set<string>();
+const readTicket = (id: string) => {
+  const n = (reads.get(id) ?? 0) + 1;
+  reads.set(id, n);
+  return () => reads.get(id) === n;
+};
+
 export const useCommunities = create<CommunitiesState>((set, get) => ({
-  communities: LIVE ? [] : sampleCommunities(),
+  // The preview's samples arrive just after start: see the end of this file.
+  communities: [],
   loaded: !LIVE,
   typing: {},
   load: async () => {
@@ -231,8 +265,10 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   },
   reload: async (id) => {
     if (!LIVE) return;
+    const newest = readTicket(id);
     try {
       const [view, who] = await Promise.all([api.getCommunity(id), people()]);
+      if (!newest() || left.has(id)) return;
       set((s) => {
         const old = s.communities.find((c) => c.id === id);
         const next = fromView(view, who, old);
@@ -245,6 +281,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     }
   },
   added: async (view) => {
+    left.delete(view.id);
     const community = fromView(view, await people(), get().communities.find((c) => c.id === view.id));
     set((s) => ({ communities: [...s.communities.filter((c) => c.id !== view.id), community] }));
     return community;
@@ -276,11 +313,17 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     })),
   readChannel: (communityId, channelId) =>
     get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, unread: 0, mentions: 0 } } })),
-  setMuted: (id, on) => get().update(id, (c) => ({ ...c, muted: on })),
+  setMuted: (id, on, forMs = null) => {
+    const until = on ? (forMs ? Date.now() + forMs : true) : undefined;
+    useCommunityPrefs.getState().set(id, { mutedUntil: until });
+    get().update(id, (c) => ({ ...c, muted: on }));
+    if (typeof until === "number") unmuteAt(id, until);
+  },
   setChannelMuted: (communityId, channelId, on) =>
     get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, muted: on } } })),
   leave: async (id) => {
     if (LIVE) await api.leaveCommunity(id);
+    left.add(id);
     set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
   },
   fold: (communityId, categoryId) =>
@@ -439,6 +482,28 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
         members: c.members.map((m) => ({ ...m, roles: m.roles.filter((r) => r !== roleId) })),
       }),
     );
+  },
+  addEmoji: async (communityId, name, picture) => {
+    if (LIVE) {
+      await api.addCommunityEmoji(communityId, name, picture);
+      return get().reload(communityId);
+    }
+    // The preview draws a badge for any `demo-emoji-` picture.
+    get().update(communityId, (c) => ({ ...c, emoji: [...c.emoji, { id: `${c.id}-emoji-${name}`, name, file: `demo-emoji-${name}` }] }));
+  },
+  renameEmoji: async (communityId, emojiId, name) => {
+    if (LIVE) {
+      await api.renameCommunityEmoji(communityId, emojiId, name);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => ({ ...c, emoji: c.emoji.map((e) => (e.id === emojiId ? { ...e, name } : e)) }));
+  },
+  removeEmoji: async (communityId, emojiId) => {
+    if (LIVE) {
+      await api.removeCommunityEmoji(communityId, emojiId);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => ({ ...c, emoji: c.emoji.filter((e) => e.id !== emojiId) }));
   },
   setRoleOrder: async (communityId, roleIds) => {
     // Shown at once; read back from the server if it refuses.
@@ -701,7 +766,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     description: v.description || undefined,
     color: old?.color ?? colorFor(v.id),
     address: v.server,
-    muted: old?.muted ?? false,
+    muted: old?.muted ?? isMuted(prefsOf(v.id)),
     roles,
     members,
     me: ME,
@@ -717,6 +782,9 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     })),
     offline: v.offline,
     can: v.can,
+    emoji: v.emoji,
+    canSearch: v.canSearch,
+    canHaveEmoji: v.canHaveEmoji,
   };
 }
 
@@ -854,4 +922,20 @@ export function mentionsYou(text: string, community: Community, myIdentity: stri
   const said = text.toLowerCase();
   if (me?.name && said.includes(`@${me.name.toLowerCase()}`)) return true;
   return !!myIdentity && said.includes(`@someone (${myIdentity.slice(0, 6).toLowerCase()})`);
+}
+
+// The preview's sample communities, once every file has loaded: the samples
+// are built from this file's roles, so they can't be made while it starts.
+if (!LIVE) queueMicrotask(() => useCommunities.setState({ communities: sampleCommunities().map((c) => ({ ...c, muted: c.muted || isMuted(prefsOf(c.id)) })) }));
+
+/** Ends a mute for a while when its time is up, if it wasn't changed since. */
+function unmuteAt(id: string, until: number) {
+  setTimeout(() => {
+    if (prefsOf(id)?.mutedUntil === until) useCommunities.getState().setMuted(id, false);
+  }, Math.max(0, until - Date.now()));
+}
+
+// Mutes for a while that were set before this start still end on time.
+for (const [id, p] of Object.entries(useCommunityPrefs.getState().prefs)) {
+  if (typeof p.mutedUntil === "number") unmuteAt(id, p.mutedUntil);
 }

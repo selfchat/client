@@ -61,6 +61,8 @@ type ChannelSpec = {
   mentions?: number;
   muted?: boolean;
   voice?: string[];
+  /** Only for people given a way in. */
+  private?: boolean;
 };
 
 function build(spec: Spec): Community {
@@ -93,8 +95,9 @@ function build(spec: Spec): Community {
       mentions: r.mentions ?? 0,
       muted: r.muted ?? false,
       voice: (r.voice ?? []).map(personId),
-      followsCategory: true,
-      overrides: [],
+      followsCategory: !r.private,
+      // A private channel: everyone is kept out, except those given a way in.
+      overrides: r.private ? [{ who: { kind: "role", id: EVERYONE }, deny: ["viewChannel"] }] : [],
       can: [],
     };
     return id;
@@ -123,8 +126,15 @@ function build(spec: Spec): Community {
     categories,
     offline: spec.serverOffline,
     can: [],
+    // Every sample community has a few emoji of its own (pictures drawn by mock.ts).
+    emoji: spec.serverOffline ? [] : SAMPLE_EMOJI.map((name) => ({ id: `${spec.id}-emoji-${name}`, name, file: `demo-emoji-${name}` })),
+    canSearch: !spec.serverOffline,
+    canHaveEmoji: !spec.serverOffline,
   });
 }
+
+/** The sample communities' own emoji. */
+export const SAMPLE_EMOJI = ["bookworm", "teatime", "plot_twist", "five_stars"];
 
 const EVERYONE_CAN: Permission[] = ["viewChannel", "sendMessages", "attachFiles", "addReactions", "joinVoice", "speak", "invite"];
 const everyone: Role = { id: EVERYONE, name: "everyone", color: null, everyone: true, position: 0, permissions: EVERYONE_CAN, listed: false };
@@ -158,7 +168,7 @@ export function sampleCommunities(): Community[] {
             channels: [
               { id: "general", name: "general", topic: "Anything about books, and everything else" },
               { id: "recommendations", name: "recommendations", topic: "What should we read next?", unread: 2 },
-              { id: "spoilers", name: "spoilers", topic: "Only for people who finished it" },
+              { id: "spoilers", name: "spoilers", topic: "Only for people who finished it", private: true },
             ],
           },
           {
