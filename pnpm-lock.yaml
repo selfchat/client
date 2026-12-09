@@ -93,9 +93,6 @@ importers:
       '@tauri-apps/plugin-updater':
         specifier: ^2.14.1
         version: 2.14.1
-      frimousse:
-        specifier: 0.4.0
-        version: 0.4.0(react@19.3.1)(typescript@7.0.2)
       highlight.js:
         specifier: 11.12.0
         version: 11.12.0
@@ -1005,15 +1002,6 @@ packages:
       react-dom:
         optional: true
       remix:
-        optional: true
-
-  frimousse@0.4.0:
-    resolution: {integrity: sha512-wA/1Xt9UTk51wYNpy+EvHKPUA4jdm4NuEFzSNNZxqT0Nxrj4RFwYByjRMuaq4qSLOco/ikDCpLKesB8W1w2q+Q==}
-    peerDependencies:
-      react: ^18 || ^19
-      typescript: '>=5.1.0'
-    peerDependenciesMeta:
-      typescript:
         optional: true
 
   fsevents@2.3.3:
@@ -2093,12 +2081,6 @@ snapshots:
     optionalDependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-
-  frimousse@0.4.0(react@19.3.1)(typescript@7.0.2):
-    dependencies:
-      react: 19.3.1
-    optionalDependencies:
-      typescript: 7.0.2
 
   fsevents@2.3.3:
     optional: true

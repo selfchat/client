@@ -60,6 +60,13 @@ export const CheckCheck = icon("CheckCheck", `<path d="m2.5 12.5 4 4L15 8"/><pat
 export const Loader2 = icon("Loader2", `<path d="M21 12a9 9 0 1 1-6.2-8.56"/>`);
 export const Clock = icon("Clock", `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>`);
 export const Star = icon("Star", `<path d="M12.00 2.90 L14.41 9.08 L21.04 9.46 L15.90 13.67 L17.58 20.09 L12.00 16.50 L6.42 20.09 L8.10 13.67 L2.96 9.46 L9.59 9.08z"/>`);
+// The emoji panel's sections.
+export const Heart = icon("Heart", `<path d="M12 20s-8-4.7-8-10.2A4.5 4.5 0 0 1 12 7.2a4.5 4.5 0 0 1 8 2.6C20 15.3 12 20 12 20z"/>`);
+export const Leaf = icon("Leaf", `<path d="M5 19c0-8.5 5-13.5 14-14 0 9-5 14-14 14z"/><path d="M5 19l8.5-8.5"/>`);
+export const Coffee = icon("Coffee", `<path d="M4.5 9.5h11V15a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4z"/><path d="M15.5 11h1.5a2.5 2.5 0 0 1 0 5h-1.5"/><path d="M8.5 3.5v3M12 3.5v3"/>`);
+export const Trophy = icon("Trophy", `<path d="M8 4h8v6a4 4 0 0 1-8 0z"/><path d="M8 6H5.5A2.5 2.5 0 0 0 8 10M16 6h2.5A2.5 2.5 0 0 1 16 10"/><path d="M12 14v4M8.5 20h7"/>`);
+export const Car = icon("Car", `<path d="M4 16.5v-4l2-5A2 2 0 0 1 7.9 6h8.2a2 2 0 0 1 1.9 1.5l2 5v4a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z"/><path d="M4 12.5h16"/><path d="M7.5 15h.01M16.5 15h.01" stroke-width="2.5"/>`);
+export const Lightbulb = icon("Lightbulb", `<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>`);
 export const Crown = icon("Crown", `<path d="M4 8.5 7.5 13 12 5.5 16.5 13 20 8.5 18.6 18H5.4z"/><path d="M6 21h12"/>`);
 export const ArrowRight = icon("ArrowRight", `<path d="M5 12h14M13 6l6 6-6 6"/>`);
 export const ArrowLeft = icon("ArrowLeft", `<path d="M19 12H5M11 6l-6 6 6 6"/>`);

@@ -1,13 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { EmojiPicker } from "frimousse";
 import { Smile } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown, popUp } from "@selfchat/ui";
+import { EMOJI_PANEL_H, EMOJI_PANEL_W, EmojiPanel } from "./emoji-panel";
 
 /** The picker's size, border included. */
-const PICKER_W = 354;
-const PICKER_H = 382;
+const PICKER_W = EMOJI_PANEL_W;
+const PICKER_H = EMOJI_PANEL_H;
 /** Space kept between the picker and the window's edges. */
 const EDGE = 8;
 
@@ -75,6 +75,7 @@ export function EmojiButton({
   icon,
   className,
   below,
+  open: openProp,
   onOpenChange,
 }: {
   onPick: (emoji: string) => void;
@@ -83,15 +84,18 @@ export function EmojiButton({
   className?: string;
   /** Open below the button instead of above. */
   below?: boolean;
+  /** Opened from outside (a message's menu), with `onOpenChange` to hear it close. */
+  open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpenState] = useState(false);
-  const setOpen = (v: boolean | ((o: boolean) => boolean)) =>
-    setOpenState((o) => {
-      const next = typeof v === "function" ? v(o) : v;
-      if (next !== o) onOpenChange?.(next);
-      return next;
-    });
+  const [own, setOwn] = useState(false);
+  const open = openProp ?? own;
+  const setOpen = (v: boolean | ((o: boolean) => boolean)) => {
+    const next = typeof v === "function" ? v(open) : v;
+    if (next === open) return;
+    setOwn(next);
+    onOpenChange?.(next);
+  };
   const { box, panel, pos } = usePickerPanel(open, () => setOpen(false), PICKER_W, PICKER_H, below);
 
   return (
@@ -119,53 +123,14 @@ export function EmojiButton({
           style={{ left: pos.left, top: pos.top, transformOrigin: pos.up ? "bottom right" : "top right" }}
           className="fixed z-50 overflow-hidden rounded-[14px] border border-line bg-surface shadow-pane"
         >
-          <EmojiPicker.Root
-            emojibaseUrl="/emojibase"
-            columns={8}
-            onEmojiSelect={({ emoji }) => {
-              onPick(emoji);
-              setOpen(false);
-            }}
-            className="isolate flex h-[380px] w-[352px] flex-col"
-            style={{ "--frimousse-emoji-font": "var(--font-emoji)" } as CSSProperties}
-          >
-            <EmojiPicker.Search
-              autoFocus
-              placeholder="Search emoji"
-              className="z-10 mx-2 mt-2 h-8 appearance-none rounded-lg border border-line bg-surface-2 px-2.5 text-[13px] text-fg outline-none placeholder:text-faint focus:border-line-strong"
+          <div style={{ width: PICKER_W - 2, height: PICKER_H - 2 }}>
+            <EmojiPanel
+              onPick={(emoji) => {
+                onPick(emoji);
+                setOpen(false);
+              }}
             />
-            <EmojiPicker.Viewport className="relative flex-1 outline-hidden">
-              <EmojiPicker.Loading className="absolute inset-0 flex items-center justify-center text-[13px] text-faint">
-                Loading…
-              </EmojiPicker.Loading>
-              <EmojiPicker.Empty className="absolute inset-0 flex items-center justify-center text-[13px] text-faint">
-                No emoji found.
-              </EmojiPicker.Empty>
-              <EmojiPicker.List
-                className="pb-1.5 select-none"
-                components={{
-                  CategoryHeader: ({ category, ...props }) => (
-                    <div className="bg-surface px-3 pt-3 pb-1.5 text-[11.5px] font-medium text-faint" {...props}>
-                      {category.label}
-                    </div>
-                  ),
-                  Row: ({ children, ...props }) => (
-                    <div className="scroll-my-1.5 px-1.5" {...props}>
-                      {children}
-                    </div>
-                  ),
-                  Emoji: ({ emoji, ...props }) => (
-                    <button
-                      className="flex size-10 items-center justify-center rounded-lg text-[28px] leading-none data-[active]:bg-hover"
-                      {...props}
-                    >
-                      {emoji.emoji}
-                    </button>
-                  ),
-                }}
-              />
-            </EmojiPicker.Viewport>
-          </EmojiPicker.Root>
+          </div>
         </motion.div>
       )}
       </AnimatePresence>,

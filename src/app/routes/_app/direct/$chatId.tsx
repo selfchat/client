@@ -4,8 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Crown, MoreHorizontal, Search, File, FileText, SlidersHorizontal, Lock, LogOut, PanelRight, PanelRightClose, Pencil, Phone, Pin, ShieldCheck, Ban, Trash2, UserMinus, UserPlus, Video, X } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Shimmer, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, type Mentionable } from "@selfchat/ui";
-import { EmojiButton } from "../../../components/emoji-button";
-import { GifButton, useGifsAvailable } from "../../../components/gif-button";
+import { useGifsAvailable } from "../../../components/gif-button";
+import { ExpressionButtons } from "../../../components/expression-buttons";
 import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { MessageInfoDialog } from "../../../components/message-info";
@@ -524,10 +524,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           onEscape={() => setReplyTo(null)}
           onTyping={(t) => void api.setTyping(chat.id, t).catch(() => {})}
           tools={(insert) => (
-            <>
-              {gifs.shown && !chat.request && <GifButton onPick={sendGif} ready={gifs.ready} status={gifs.status} />}
-              <EmojiButton onPick={insert} className="size-8" />
-            </>
+            <ExpressionButtons onEmoji={insert} onGif={sendGif} gifs={gifs.shown && !chat.request ? gifs : undefined} />
           )}
           leading={<AttachButton onPick={() => void outgoing.pick()} />}
           above={<ComposerAbove replyTo={replyTo} people={people} onStopReplying={() => setReplyTo(null)} outgoing={outgoing} />}

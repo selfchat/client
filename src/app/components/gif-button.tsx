@@ -1,24 +1,20 @@
 /**
- * The GIF button in the chat bar: search GIFs (or browse trending ones) and
+ * GIFs in the message bar (the GIFs tab of expression-buttons.tsx): search GIFs (or browse trending ones) and
  * send one as a file. Searches go the way you chose in Settings › Files:
  * through a mailbox server or a GIF relay (so the GIF service never learns
  * who's searching), directly with your own key, or a server first and then
  * directly. The button can be turned off in Settings.
  */
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, Star } from "@selfchat/ui/icons";
-import { AnimatePresence, motion } from "motion/react";
-import { Spinner, cn, popDown, popUp } from "@selfchat/ui";
+import { Spinner, cn } from "@selfchat/ui";
 import { useNavigate } from "@tanstack/react-router";
 import { GifSourceChoice } from "./gif-source";
 import { create } from "zustand";
 import { api, errorMessage, type GifInfo, type GifStatus } from "../core/api";
-import { usePickerPanel } from "./emoji-button";
 import { ScrollRow } from "./scroll-row";
 
-const PICKER_W = 380;
 /** Favourites show in the picker under ids with this in front, so sending one reads it from this device. */
 const FAV = "fav:";
 /** The picker's categories: searches people make most, one click away. */
@@ -47,7 +43,6 @@ function useFavorites() {
   };
   return { list, starred: (g: GifInfo) => ids.has(g.id.startsWith(FAV) ? g.id.slice(FAV.length) : g.id), toggle };
 }
-const PICKER_H = 440;
 const KEY = "selfchat.gifButton";
 
 /** Whether the GIF button shows on this device (Settings › Files). */
@@ -117,85 +112,14 @@ export function isTooManyGifSearches(message: string): boolean {
 export const GIF_RELAY_DETAIL =
   "Searches GIFs when no mailbox server can. It sees what you search, never your name, friends or chats, and the GIF service never sees you.";
 
-export function GifButton({
-  onPick,
-  ready,
-  status,
-}: {
-  onPick: (gif: GifInfo) => Promise<void>;
-  ready: boolean;
-  status: GifStatus | undefined;
-}) {
-  const [open, setOpen] = useState(false);
-  const { box, panel, pos } = usePickerPanel(open, () => setOpen(false), PICKER_W, ready ? PICKER_H : NEEDS_H);
-  return (
-    <div ref={box} className="relative">
-      <button
-        type="button"
-        aria-label={ready ? "GIFs" : "GIFs, not set up yet"}
-        aria-disabled={!ready}
-        data-tooltip={ready ? "GIFs" : "Turn on GIFs"}
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className={cn(
-          "flex h-9 min-w-9 items-center justify-center rounded-lg px-1 text-faint hover:bg-hover hover:text-fg",
-          !ready && "opacity-45 hover:opacity-80",
-          open && "bg-hover text-fg opacity-100",
-        )}
-      >
-        {/* A small badge, sized and weighted like the icons beside it. */}
-        <span className="rounded-[5px] border-[1.75px] border-current px-[3px] py-[2.5px] text-[9.5px] leading-none font-bold tracking-[0.04em]">GIF</span>
-      </button>
-      {createPortal(
-        <AnimatePresence>
-          {open && pos && (
-            <motion.div
-              ref={panel}
-              {...(pos.up ? popUp : popDown)}
-              style={{
-                left: pos.left,
-                // The setup step is shorter than the room kept for it: above
-                // the button, it sits on the button, not at the room's top.
-                ...(!ready && pos.up ? { bottom: pos.bottom } : { top: pos.top }),
-                width: PICKER_W,
-                height: ready ? PICKER_H : undefined,
-                transformOrigin: pos.up ? "bottom right" : "top right",
-              }}
-              className="fixed z-50 flex flex-col overflow-hidden rounded-[14px] border border-line bg-surface shadow-pane"
-              role="dialog"
-              aria-label="GIFs"
-            >
-              {ready ? (
-                <GifPicker
-                  route={gifRouteText(status)}
-                  onPick={async (g) => {
-                    await onPick(g);
-                    setOpen(false);
-                  }}
-                />
-              ) : (
-                <GifSetup onClose={() => setOpen(false)} status={status} />
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body,
-      )}
-    </div>
-  );
-}
-
-/** Most height the setup step takes, for placing it; it scrolls past that. */
-const NEEDS_H = 460;
-
 /**
  * Turning GIFs on, for people who haven't: the same choice as Settings ›
  * Files. The picker opens by itself once the choice can search.
  */
-function GifSetup({ onClose }: { onClose: () => void; status: GifStatus | undefined }) {
+export function GifSetup({ onClose }: { onClose: () => void; status: GifStatus | undefined }) {
   const navigate = useNavigate();
   return (
-    <div className="flex flex-col gap-2 overflow-y-auto px-4 py-4" style={{ maxHeight: NEEDS_H }}>
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-4">
       <div>
         <p className="font-medium">Turn on GIFs</p>
         <p className="mt-0.5 text-[13px] text-muted">
@@ -217,7 +141,7 @@ function GifSetup({ onClose }: { onClose: () => void; status: GifStatus | undefi
   );
 }
 
-function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>; route: string }) {
+export function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise<void>; route: string }) {
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const [sending, setSending] = useState<string | null>(null);

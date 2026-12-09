@@ -26,12 +26,12 @@ import { useDraft, useDrafts } from "../core/drafts";
 import { LIVE, ME, canManageChannels, may, memberContact, useCommunities, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WIDE_FOR_MEMBERS, WIDE_FOR_CHANNELS, useMediaQuery } from "../lib/media-query";
-import { EmojiButton } from "./emoji-button";
 import { ForwardDialog } from "./forward-dialog";
 import { MessageList } from "./message-list";
 import { JumpToLatest, useChatScroll } from "./chat-scroll";
 import { AttachButton, ComposerAbove, DropOverlay, gifFile, useOutgoingFiles } from "./outgoing-files";
-import { GifButton, useGifsAvailable } from "./gif-button";
+import { useGifsAvailable } from "./gif-button";
+import { ExpressionButtons } from "./expression-buttons";
 import { PinnedList, PinsButton } from "./pinned";
 import { CommunityOfflineBar } from "./community-offline";
 import { useCommunityDialog } from "./community-dialogs";
@@ -563,10 +563,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}
         tools={(insert) => (
-          <>
-            {gifs.shown && !offline && <GifButton onPick={sendGif} ready={gifs.ready} status={gifs.status} />}
-            <EmojiButton onPick={insert} className="size-8" />
-          </>
+          <ExpressionButtons onEmoji={insert} onGif={sendGif} gifs={gifs.shown && !offline ? gifs : undefined} />
         )}
         leading={offline || !canAttach ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
         footer={outgoing.preparing ? "Preparing files…" : undefined}

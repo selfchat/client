@@ -202,6 +202,11 @@
   }
 }
 
+/* Emoji drawn on their own (the emoji panel, menus): the emoji font, crisp at any size. */
+.emoji-glyph {
+  font-family: var(--font-emoji);
+}
+
 /* Emoji in messages: a little larger than the text around them. */
 .emoji {
   font-family: var(--font-emoji);

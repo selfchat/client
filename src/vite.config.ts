@@ -13,7 +13,7 @@ const host = process.env.TAURI_DEV_HOST;
  */
 function emojiData(): Plugin {
   const require = createRequire(import.meta.url);
-  const files = ["en/data.json", "en/messages.json"];
+  const files = ["en/data.json", "en/shortcodes/github.json"];
   const read = (f: string) => readFileSync(require.resolve(`emojibase-data/${f}`));
   return {
     name: "selfchat-emoji-data",
