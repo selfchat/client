@@ -34,6 +34,7 @@ import { useGifsAvailable } from "./gif-button";
 import { ExpressionButtons } from "./expression-buttons";
 import { livePieces } from "../lib/live-format";
 import { composerEmoji } from "../lib/emoji";
+import { CommunityEmojiProvider, useCommunityEmoji, withCustomEmoji } from "./community-emoji-context";
 import { PinnedList, PinsButton } from "./pinned";
 import { CommunityOfflineBar } from "./community-offline";
 import { useCommunityDialog } from "./community-dialogs";
@@ -226,7 +227,7 @@ export function CommunityChannel({ community, channel }: { community: Community;
     );
 
   return (
-    <>
+    <CommunityEmojiProvider community={community}>
       {channel.kind === "voice" ? (
         <VoiceChannel community={community} channel={channel} membersShown={membersShown} onToggleMembers={() => show("members")} />
       ) : (
@@ -259,7 +260,7 @@ export function CommunityChannel({ community, channel }: { community: Community;
           </>
         )}
       </AnimatePresence>
-    </>
+    </CommunityEmojiProvider>
   );
 }
 
@@ -385,6 +386,8 @@ const OFFLINE_PLACEHOLDER = "You can send again once the server is back";
 
 function TextChannel({ community, channel, membersShown, onToggleMembers, pinsShown, onTogglePins }: TextChannelProps) {
   const narrow = useNarrow();
+  const custom = useCommunityEmoji();
+  const channelEmoji = useMemo(() => withCustomEmoji(composerEmoji, custom), [custom]);
   const profile = useProfile();
   const { list, failed, send, hasOlder, loadOlder } = useChannelMessages(community, channel);
   const typingNames = useTypingNames(community, channel.id);
@@ -576,7 +579,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
         canSendEmpty={outgoing.files.length > 0}
         people={mentionable}
         format={livePieces}
-        emoji={composerEmoji}
+        emoji={channelEmoji}
         onPasteFiles={offline || !canAttach ? undefined : outgoing.pasted}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}

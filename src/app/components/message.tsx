@@ -11,6 +11,8 @@ import { clockTime, longDate } from "../lib/format";
 import { formatSize } from "../lib/images";
 import { useProfileTrigger } from "./profile-card";
 import { EmojiButton } from "./emoji-button";
+import { useCommunityEmoji } from "./community-emoji-context";
+import { withCommunityEmoji } from "../lib/community-emoji";
 import { STARTER_EMOJI, countEmoji, emojiInfo, emojiNow, frequentEmoji, loadEmoji, shortName } from "../lib/emoji";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
@@ -78,7 +80,7 @@ export function MessageText({ text, mentionNames, plain }: { text: string; menti
   let last = 0;
   for (const m of text.matchAll(pattern)) {
     const i = m.index ?? 0;
-    if (i > last) out.push(<EmojiText key={`t${last}`} text={text.slice(last, i)} />);
+    if (i > last) out.push(<WithEmoji key={`t${last}`} text={text.slice(last, i)} />);
     if (m[1] && plain) {
       out.push(<span key={`l${i}`}>{m[1]}</span>);
     } else if (m[1]) {
@@ -106,8 +108,30 @@ export function MessageText({ text, mentionNames, plain }: { text: string; menti
     }
     last = i + m[0].length;
   }
-  if (last < text.length) out.push(<EmojiText key={`t${last}`} text={text.slice(last)} />);
+  if (last < text.length) out.push(<WithEmoji key={`t${last}`} text={text.slice(last)} />);
   return <>{out}</>;
+}
+
+/** Text with its emoji drawn, including the open community's own (`:name:`). */
+function WithEmoji({ text }: { text: string }) {
+  const custom = useCommunityEmoji();
+  if (!custom) return <EmojiText text={text} />;
+  return (
+    <>
+      {withCommunityEmoji(text, custom.items).map((p, i) =>
+        typeof p === "string" ? (
+          <EmojiText key={i} text={p} />
+        ) : (
+          <CustomEmoji key={i} name={p.name} picture={p.picture} className="mx-px inline-block size-[1.375em] align-[-0.3em]" />
+        ),
+      )}
+    </>
+  );
+}
+
+/** One of a community's own emoji: its picture, named for screen readers and on hover. */
+function CustomEmoji({ name, picture, className }: { name: string; picture: string; className?: string }) {
+  return <img src={picture} alt={`:${name}:`} data-tooltip={`:${name}:`} draggable={false} className={cn("object-contain", className)} />;
 }
 
 /** Who's @-mentioned in some text, from the people in the chat. */
@@ -224,7 +248,8 @@ function ChatMessageRow({
   }
   const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
   const react = (emoji: string, on: boolean) => {
-    if (on) rememberReaction(emoji);
+    // A community's own emoji stays out of the quick reactions, which every chat shows.
+    if (on && !emoji.startsWith(":")) rememberReaction(emoji);
     const community = communityOfMessage(m);
     if (community) void api.reactCommunityMessage(community, m.id, emoji, on).catch((e) => alert(errorMessage(e)));
     else void api.react(m.id, emoji, on);
@@ -612,6 +637,8 @@ function ReactionChip({
   // A count that moved since the message showed (not a brand-new chip,
   // which pops in on its own).
   const changed = before !== undefined && before !== count;
+  const custom = useCommunityEmoji();
+  const picture = custom && /^:[a-z0-9_]{2,32}:$/.test(emoji) ? custom.items.find((e) => `:${e.name}:` === emoji)?.picture : undefined;
   return (
     <motion.button
       layout
@@ -634,7 +661,7 @@ function ReactionChip({
         animate={{ scale: 1, rotate: 0, transition: spring.bouncy }}
         className="emoji inline-flex size-[18px] items-center justify-center text-[15px]! leading-none"
       >
-        {emoji}
+        {picture ? <CustomEmoji name={emoji.slice(1, -1)} picture={picture} className="size-[18px]" /> : emoji}
       </motion.span>
       <span className="relative inline-flex overflow-hidden">
         <motion.span

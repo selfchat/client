@@ -4,6 +4,7 @@ import { Smile } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown, popUp } from "@selfchat/ui";
 import { EMOJI_PANEL_H, EMOJI_PANEL_W, EmojiPanel } from "./emoji-panel";
+import { useCommunityEmoji } from "./community-emoji-context";
 
 /** The picker's size, border included. */
 const PICKER_W = EMOJI_PANEL_W;
@@ -89,6 +90,7 @@ export function EmojiButton({
   onOpenChange?: (open: boolean) => void;
 }) {
   const [own, setOwn] = useState(false);
+  const custom = useCommunityEmoji();
   const open = openProp ?? own;
   const setOpen = (v: boolean | ((o: boolean) => boolean)) => {
     const next = typeof v === "function" ? v(open) : v;
@@ -125,6 +127,7 @@ export function EmojiButton({
         >
           <div style={{ width: PICKER_W - 2, height: PICKER_H - 2 }}>
             <EmojiPanel
+              custom={custom ?? undefined}
               onPick={(emoji) => {
                 onPick(emoji);
                 setOpen(false);

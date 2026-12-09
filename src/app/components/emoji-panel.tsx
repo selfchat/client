@@ -3,7 +3,8 @@
  * between them (the ones you use most first), search by name or word,
  * skin tones, and the emoji under the pointer shown big at the bottom
  * with its :short_name:. Used in the message bar (next to GIFs), for
- * reactions and for your status.
+ * reactions and for your status. In a community, its own emoji (pictures,
+ * written `:name:`) get a section after Frequently used.
  */
 import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import { Car, Clock, Coffee, Flag, Heart, Leaf, Lightbulb, Search, Smile, Trophy } from "@selfchat/ui/icons";
@@ -46,16 +47,30 @@ const GROUP_ICON: Record<EmojiGroup | "frequent", ComponentType<{ className?: st
   flags: Flag,
 };
 
+/** One emoji in the panel: a character, or a community's own (`:name:` and its picture). */
+interface Item {
+  emoji: string;
+  info?: Emoji;
+  picture?: string;
+}
+
 interface Section {
-  key: EmojiGroup | "frequent";
+  key: EmojiGroup | "frequent" | "custom";
   label: string;
-  items: { emoji: string; info?: Emoji }[];
+  items: Item[];
+}
+
+/** A community's own emoji, for the panel: its name and picture. */
+export interface CustomEmojiSet {
+  /** The community's name, for the section and the footer. */
+  label: string;
+  items: { name: string; picture: string }[];
 }
 
 /** Lets the footer show what's under the pointer without redrawing every emoji. */
-type Show = (item: { emoji: string; info?: Emoji } | null) => void;
+type Show = (item: Item | null) => void;
 
-export function EmojiPanel({ onPick }: { onPick: (emoji: string) => void }) {
+export function EmojiPanel({ onPick, custom }: { onPick: (emoji: string) => void; custom?: CustomEmojiSet }) {
   const [list, setList] = useState<Emoji[] | null>(emojiNow);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -74,23 +89,31 @@ export function EmojiPanel({ onPick }: { onPick: (emoji: string) => void }) {
 
   const sections = useMemo<Section[]>(() => {
     if (!list) return [];
+    const own: Section[] = custom?.items.length
+      ? [{ key: "custom", label: custom.label, items: custom.items.map((e) => ({ emoji: `:${e.name}:`, picture: e.picture })) }]
+      : [];
     return [
       { key: "frequent", label: "Frequently used", items: frequent.map((emoji) => ({ emoji, info: emojiInfo(list, emoji) })) },
+      ...own,
       ...EMOJI_GROUPS.map((g) => ({
         key: g.key,
         label: g.label,
         items: list.filter((e) => e.group === g.key).map((info) => ({ emoji: info.emoji, info })),
       })),
     ];
-  }, [list, frequent]);
-  const results = useMemo(
-    () => (list && query.trim() ? searchEmoji(list, query).map((info) => ({ emoji: info.emoji, info })) : null),
-    [list, query],
-  );
+  }, [list, frequent, custom]);
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase().replace(/^:|:$/g, "");
+    if (!list || !q) return null;
+    // The community's own first: they're what people here look for.
+    const own: Item[] = (custom?.items ?? []).filter((e) => e.name.includes(q)).map((e) => ({ emoji: `:${e.name}:`, picture: e.picture }));
+    return [...own, ...searchEmoji(list, query).map((info) => ({ emoji: info.emoji, info }))];
+  }, [list, query, custom]);
 
   const pick = (emoji: string, info?: Emoji) => {
     const sent = info ? withTone(info, tone) : emoji;
-    countEmoji(sent);
+    // A community's own emoji (`:name:`) only mean something there.
+    if (!sent.startsWith(":")) countEmoji(sent);
     onPick(sent);
   };
   const pickRef = useRef(pick);
@@ -144,10 +167,9 @@ export function EmojiPanel({ onPick }: { onPick: (emoji: string) => void }) {
       </div>
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Emoji sections" className="flex w-11 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line py-1">
-          {(["frequent", ...EMOJI_GROUPS.map((g) => g.key)] as const).map((key) => {
-            const Icon = GROUP_ICON[key];
-            const label = key === "frequent" ? "Frequently used" : EMOJI_GROUPS.find((g) => g.key === key)!.label;
+          {sections.map(({ key, label, items }) => {
             const on = !results && active === key;
+            const Icon = key === "custom" ? null : GROUP_ICON[key];
             return (
               <button
                 key={key}
@@ -161,7 +183,7 @@ export function EmojiPanel({ onPick }: { onPick: (emoji: string) => void }) {
                   on ? "bg-hover text-fg" : "text-faint",
                 )}
               >
-                <Icon className="size-[18px]" />
+                {Icon ? <Icon className="size-[18px]" /> : <img src={items[0]?.picture} alt="" className="size-5 object-contain" />}
               </button>
             );
           })}
@@ -226,7 +248,7 @@ const EmojiSection = memo(function EmojiSection({
     >
       <h3 className="sticky top-0 z-10 bg-surface px-1 pt-2.5 pb-1 text-[11.5px] font-medium text-faint">{section.label}</h3>
       <div className="grid" style={{ gridTemplateColumns: `repeat(${COLS}, ${CELL}px)` }}>
-        {section.items.map(({ emoji, info }) => {
+        {section.items.map(({ emoji, info, picture }) => {
           const shown = info ? withTone(info, tone) : emoji;
           return (
             <button
@@ -235,12 +257,12 @@ const EmojiSection = memo(function EmojiSection({
               data-emoji
               aria-label={info?.label ?? emoji}
               onClick={() => onPick(emoji, info)}
-              onPointerEnter={() => show.current({ emoji: shown, info })}
-              onFocus={() => show.current({ emoji: shown, info })}
+              onPointerEnter={() => show.current({ emoji: shown, info, picture })}
+              onFocus={() => show.current({ emoji: shown, info, picture })}
               className="emoji-glyph flex items-center justify-center rounded-lg text-[32px] leading-none hover:bg-hover focus-visible:bg-hover"
               style={{ width: CELL, height: CELL }}
             >
-              {shown}
+              {picture ? <img src={picture} alt="" draggable={false} className="size-8 object-contain" /> : shown}
             </button>
           );
         })}
@@ -251,7 +273,7 @@ const EmojiSection = memo(function EmojiSection({
 
 /** The emoji under the pointer, big, with its short name. */
 function Footer({ show, tone }: { show: { current: Show }; tone: number }) {
-  const [item, setItem] = useState<{ emoji: string; info?: Emoji } | null>(null);
+  const [item, setItem] = useState<Item | null>(null);
   useEffect(() => {
     show.current = setItem;
   }, [show]);
@@ -259,7 +281,11 @@ function Footer({ show, tone }: { show: { current: Show }; tone: number }) {
     <div className="flex h-12 shrink-0 items-center gap-2.5 border-t border-line px-3" aria-live="off">
       {item ? (
         <>
-          <span className="emoji-glyph text-[28px] leading-none">{item.emoji}</span>
+          {item.picture ? (
+            <img src={item.picture} alt="" className="size-7 object-contain" />
+          ) : (
+            <span className="emoji-glyph text-[28px] leading-none">{item.emoji}</span>
+          )}
           <span className="min-w-0">
             <span className="block truncate text-[13px] font-medium text-fg">{item.info ? shortName(item.info) : item.emoji}</span>
             {item.info && <span className="block truncate text-[11.5px] text-faint">{item.info.label}</span>}

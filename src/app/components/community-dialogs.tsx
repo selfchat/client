@@ -52,7 +52,7 @@ type Kind =
   | "reports";
 
 /** The sections of the community settings window (community-settings.tsx). */
-export type SettingsSection = "overview" | "members" | "roles" | "invites" | "reports";
+export type SettingsSection = "overview" | "emoji" | "members" | "roles" | "invites" | "reports";
 
 interface DialogState {
   /** The community settings window: which community, at which section. Dialogs open over it. */

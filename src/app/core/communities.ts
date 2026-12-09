@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { isTauri } from "@tauri-apps/api/core";
 import { moveCategory, moveChannel, type Place } from "../lib/channel-order";
 import { AVATAR_COLORS, api, type Contact } from "./api";
-import type { CommunityView } from "./bindings";
+import type { CommunityView, OutgoingFile } from "./bindings";
 import {
   ALL_PERMISSIONS,
   EVERYONE,
@@ -216,6 +216,10 @@ interface CommunitiesState {
   /** Changes a role; left-out fields stay. */
   updateRole: (communityId: string, roleId: string, change: { name?: string; color?: RoleColor | null; listed?: boolean; permissions?: Permission[] }) => Promise<void>;
   deleteRole: (communityId: string, roleId: string) => Promise<void>;
+  /** Adds an emoji of the community's own: a picture (PNG, GIF or WebP) and a name written `:name:`. */
+  addEmoji: (communityId: string, name: string, picture: OutgoingFile) => Promise<void>;
+  renameEmoji: (communityId: string, emojiId: string, name: string) => Promise<void>;
+  removeEmoji: (communityId: string, emojiId: string) => Promise<void>;
   /** Puts the roles in this order, highest first, without everyone. */
   setRoleOrder: (communityId: string, roleIds: string[]) => Promise<void>;
   /** Gives someone exactly these roles. */
@@ -463,6 +467,28 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
         members: c.members.map((m) => ({ ...m, roles: m.roles.filter((r) => r !== roleId) })),
       }),
     );
+  },
+  addEmoji: async (communityId, name, picture) => {
+    if (LIVE) {
+      await api.addCommunityEmoji(communityId, name, picture);
+      return get().reload(communityId);
+    }
+    // The preview draws a badge for any `demo-emoji-` picture.
+    get().update(communityId, (c) => ({ ...c, emoji: [...c.emoji, { id: `${c.id}-emoji-${name}`, name, file: `demo-emoji-${name}` }] }));
+  },
+  renameEmoji: async (communityId, emojiId, name) => {
+    if (LIVE) {
+      await api.renameCommunityEmoji(communityId, emojiId, name);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => ({ ...c, emoji: c.emoji.map((e) => (e.id === emojiId ? { ...e, name } : e)) }));
+  },
+  removeEmoji: async (communityId, emojiId) => {
+    if (LIVE) {
+      await api.removeCommunityEmoji(communityId, emojiId);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => ({ ...c, emoji: c.emoji.filter((e) => e.id !== emojiId) }));
   },
   setRoleOrder: async (communityId, roleIds) => {
     // Shown at once; read back from the server if it refuses.

@@ -1446,7 +1446,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.10",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -6920,7 +6920,7 @@ dependencies = [
 [[package]]
 name = "selfchat-proto"
 version = "0.35.0"
-source = "git+https://github.com/selfchat/proto?rev=182f3c4b7c7a2e78bb67c3c3196cb519a9b1c111#182f3c4b7c7a2e78bb67c3c3196cb519a9b1c111"
+source = "git+https://github.com/selfchat/proto?rev=7558ea66101be84b4b2e8a04c4e98d6bc4725786#7558ea66101be84b4b2e8a04c4e98d6bc4725786"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -7934,6 +7934,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
 dependencies = [
  "proc-macro2",
+ "quote",
  "unicode-ident",
 ]
 
@@ -8564,7 +8565,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
