@@ -416,7 +416,8 @@ impl Core {
         self.with(|s| s.store.remove_community(id))
     }
 
-    pub(crate) fn community_event_seen(&self, id: &str, event: i64) -> Result<()> {
+    /// Marks an event seen; false when it already was.
+    pub(crate) fn community_event_seen(&self, id: &str, event: i64) -> Result<bool> {
         self.with(|s| s.store.set_community_event(id, event))
     }
 

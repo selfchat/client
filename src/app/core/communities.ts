@@ -236,6 +236,17 @@ interface CommunitiesState {
   disconnectFromVoice: (communityId: string, memberId: string) => Promise<void>;
 }
 
+// Reads of one community can finish out of order, and one can finish after
+// you left: only the newest read counts, and none brings back a community
+// you left.
+const reads = new Map<string, number>();
+const left = new Set<string>();
+const readTicket = (id: string) => {
+  const n = (reads.get(id) ?? 0) + 1;
+  reads.set(id, n);
+  return () => reads.get(id) === n;
+};
+
 export const useCommunities = create<CommunitiesState>((set, get) => ({
   // The preview's samples arrive just after start: see the end of this file.
   communities: [],
@@ -254,8 +265,10 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   },
   reload: async (id) => {
     if (!LIVE) return;
+    const newest = readTicket(id);
     try {
       const [view, who] = await Promise.all([api.getCommunity(id), people()]);
+      if (!newest() || left.has(id)) return;
       set((s) => {
         const old = s.communities.find((c) => c.id === id);
         const next = fromView(view, who, old);
@@ -268,6 +281,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     }
   },
   added: async (view) => {
+    left.delete(view.id);
     const community = fromView(view, await people(), get().communities.find((c) => c.id === view.id));
     set((s) => ({ communities: [...s.communities.filter((c) => c.id !== view.id), community] }));
     return community;
@@ -309,6 +323,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, muted: on } } })),
   leave: async (id) => {
     if (LIVE) await api.leaveCommunity(id);
+    left.add(id);
     set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
   },
   fold: (communityId, categoryId) =>

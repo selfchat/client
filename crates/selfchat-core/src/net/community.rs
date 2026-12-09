@@ -236,6 +236,12 @@ impl Net {
     /// One community, read from its server; offline when it can't be reached.
     pub async fn community(&self, community: &str) -> Result<CommunityView> {
         let c = self.stored(community)?;
+        let ticket = {
+            let mut reads = self.community_reads.lock().unwrap_or_else(|e| e.into_inner());
+            let n = reads.entry(c.id.clone()).or_insert(0);
+            *n += 1;
+            *n
+        };
         // Not answering within the list's wait counts as offline, so the app
         // says so in seconds rather than after every connection attempt.
         let read = tokio::time::timeout(LIST_WAIT, self.community_call(&c.server, &CommunityRequest::Community { community: c.id.clone() }))
@@ -243,12 +249,15 @@ impl Net {
             .unwrap_or_else(|_| Err(Error::Network("The community server took too long to answer.".into())));
         match read {
             Ok(CommunityResponse::Community { community }) => {
-                if community.summary.name != c.name {
-                    let _ = self.core.community_renamed(&c.id, &community.summary.name);
+                let newest = self.community_reads.lock().unwrap_or_else(|e| e.into_inner()).get(&c.id) == Some(&ticket);
+                if newest {
+                    if community.summary.name != c.name {
+                        let _ = self.core.community_renamed(&c.id, &community.summary.name);
+                    }
+                    let members: Vec<String> = community.members.iter().map(|m| m.identity.clone()).collect();
+                    let _ = self.core.community_members_now(&c.id, &members);
                 }
                 self.remember_emoji_files(&c.id, &community.emoji);
-                let members: Vec<String> = community.members.iter().map(|m| m.identity.clone()).collect();
-                let _ = self.core.community_members_now(&c.id, &members);
                 Ok(communities::view(community, &c.server, &self.core.my_identity()?, &self.features_of(&c.server)))
             }
             Ok(_) => Err(unexpected()),
@@ -789,6 +798,10 @@ impl Net {
 
     fn live_event(&self, e: LiveEvent) {
         let community = e.community.as_str();
+        // Replayed after a reconnect and already handled: don't alert twice.
+        if e.id > 0 && !self.core.community_event_seen(community, e.id as i64).unwrap_or(true) {
+            return;
+        }
         match &e.event {
             EventKind::Typing { channel, by } => self.core.community_typing(community, channel, by),
             EventKind::MessageNew { message } => {
@@ -833,9 +846,6 @@ impl Net {
             }
             EventKind::Unknown => {}
             _ => self.core.community_changed(community, None),
-        }
-        if e.id > 0 {
-            let _ = self.core.community_event_seen(community, e.id as i64);
         }
     }
 }

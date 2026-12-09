@@ -882,7 +882,11 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM community_members WHERE community_id = ?1", [id])?;
         {
-            let mut stmt = tx.prepare("INSERT OR IGNORE INTO community_members (community_id, identity_id) VALUES (?1, ?2)")?;
+            // A read that lands after you left keeps nothing.
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO community_members (community_id, identity_id)
+                 SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM communities WHERE id = ?1)",
+            )?;
             for m in members {
                 stmt.execute(params![id, m])?;
             }
@@ -917,10 +921,21 @@ impl Store {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
-    /// Moves a community's last seen event forward (never back).
-    pub fn set_community_event(&self, id: &str, event: i64) -> Result<()> {
-        self.conn.execute("UPDATE communities SET last_event = MAX(last_event, ?2) WHERE id = ?1", params![id, event])?;
-        Ok(())
+    /// Moves a community's last seen event forward (never back). False when
+    /// the event was already seen: a server replays everything after the
+    /// oldest event any of your communities there has seen, so the others
+    /// get some again.
+    pub fn set_community_event(&self, id: &str, event: i64) -> Result<bool> {
+        let moved = self.conn.execute(
+            "UPDATE communities SET last_event = ?2 WHERE id = ?1 AND last_event < ?2",
+            params![id, event],
+        )?;
+        if moved > 0 {
+            return Ok(true);
+        }
+        // Not one of yours (yet): nothing to say it was seen.
+        let known: bool = self.conn.query_row("SELECT EXISTS (SELECT 1 FROM communities WHERE id = ?1)", [id], |r| r.get(0))?;
+        Ok(!known)
     }
 
     /// Keeps a community's name, to show while its server is offline.
@@ -3389,5 +3404,29 @@ mod tests {
         // Reading never goes backwards by itself.
         s.mark_read("c", 1).unwrap();
         assert_eq!(s.unread_count("c", "me").unwrap(), 1);
+    }
+
+    #[test]
+    fn replayed_community_events_and_late_member_lists() {
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        let c = StoredCommunity { id: "c1".into(), server: "srv".into(), name: "Hikes".into(), relay: None, last_event: 0 };
+        s.add_community(&c, None, 1).unwrap();
+        // New events count once; a replay of one already seen doesn't.
+        assert!(s.set_community_event("c1", 5).unwrap());
+        assert!(!s.set_community_event("c1", 5).unwrap());
+        assert!(!s.set_community_event("c1", 3).unwrap());
+        assert!(s.set_community_event("c1", 6).unwrap());
+        assert_eq!(s.communities().unwrap()[0].last_event, 6);
+        // A community not kept here: nothing says it was seen.
+        assert!(s.set_community_event("other", 1).unwrap());
+
+        s.set_community_members("c1", &["bob".into()]).unwrap();
+        assert_eq!(s.shared_communities("bob").unwrap().len(), 1);
+        s.remove_community("c1").unwrap();
+        // A read that answers after you left keeps nothing.
+        s.set_community_members("c1", &["bob".into()]).unwrap();
+        s.set_community_member("c1", "carol", true).unwrap();
+        let rows: i64 = s.conn.query_row("SELECT COUNT(*) FROM community_members", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 0);
     }
 }
