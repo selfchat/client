@@ -58,8 +58,12 @@ impl Core {
         if !vouched.is_empty() {
             s.store.set_in_common(identity, &vouched)?;
         }
-        // Someone you know of only from a group has a contact row.
-        Ok(sw.link || !vouched.is_empty() || (sw.groups && s.store.contact(identity)?.is_some()))
+        // Someone you know of only from a group has a contact row; someone
+        // from a community is in its members.
+        Ok(sw.link
+            || !vouched.is_empty()
+            || (sw.groups && s.store.contact(identity)?.is_some())
+            || Self::requests_from_communities(s, identity)?)
     }
 
     /// Joins a group you were invited to by someone who isn't your friend.
@@ -173,7 +177,7 @@ impl Core {
                 Ok(s.store.chat_invite(chat_id)?.is_some() && s.store.count_messages(chat_id)? >= MAX_INVITE_MESSAGES)
             }
             Some(_) => Ok(s.store.is_contact_hidden(author)?
-                && s.store.settings()?.privacy.messages_now() != crate::MessagesFrom::Anyone
+                && Self::messages_from(s, author)? != crate::MessagesFrom::Anyone
                 && !s.store.has_message_from(chat_id, &me)?
                 && s.store.count_messages_from(chat_id, author)? >= MAX_REQUEST_MESSAGES),
             None => Ok(false),

@@ -43,6 +43,7 @@ import {
   ChevronLeft,
   ChevronDown,
 } from "@selfchat/ui/icons";
+import { useCommunities } from "../../core/communities";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
 import {
   api,
@@ -142,10 +143,10 @@ type Page = {
 
 /** Privacy's sub-pages, in sidebar order (`/settings#privacy/requests`). */
 const PRIVACY_PAGES = [
-  { id: "requests", label: "Friend requests", keywords: "friend requests link code friends of friends groups invites bots preview" },
-  { id: "messages", label: "Direct messages", keywords: "messages strangers dm write requests off" },
+  { id: "requests", label: "Friend requests", keywords: "friend requests link code friends of friends groups communities invites bots preview" },
+  { id: "messages", label: "Direct messages", keywords: "messages strangers dm write requests off communities" },
   { id: "profile", label: "Who sees your profile", keywords: "profile picture about status colour banner small groups" },
-  { id: "pictures", label: "Pictures and files", keywords: "pictures photos images files blur download strangers media" },
+  { id: "pictures", label: "Pictures and files", keywords: "pictures photos images files blur download strangers media communities" },
   { id: "online", label: "Online and typing", keywords: "online status last seen offline typing invisible" },
 ] as const;
 
@@ -2106,6 +2107,7 @@ function TurnOffLock({ open, onClose, onDone }: { open: boolean; onClose: () => 
 function PrivacySection({ sub }: { sub?: string }) {
   const [s, set] = useSetting();
   const navigate = useNavigate();
+  const communities = useCommunities((st) => st.communities);
   if (!s) return null;
   const p = s.privacy;
   const privacy = (patch: Partial<Settings["privacy"]>) => set({ privacy: { ...p, ...patch } });
@@ -2114,6 +2116,15 @@ function PrivacySection({ sub }: { sub?: string }) {
   const profile = p.profileTo ?? (p.profileToGroups ? "groups" : "friends");
   const crumb = { label: "Privacy", to: "privacy" };
   const page = PRIVACY_PAGES.find((x) => x.id === sub);
+  const notFrom = p.requestsNotFrom ?? [];
+  const perCommunity = p.communityMessages ?? {};
+  // Only communities you're still in count.
+  const ownSetting = communities.filter((c) => perCommunity[c.id]).length;
+  const messageChoices = [
+    { value: "anyone", label: "On" },
+    { value: "request", label: "As a request" },
+    { value: "off", label: "Off" },
+  ] as const;
   const media = [
     { value: "show", label: "Show" },
     { value: "blur", label: "Blur until clicked" },
@@ -2132,10 +2143,33 @@ function PrivacySection({ sub }: { sub?: string }) {
           <Row title="Friends of friends" detail="Someone who shares a friend with you. Their request says who you both know.">
             <Switch label="Friends of friends" checked={requests.friendsOfFriends} onCheckedChange={(v) => setReq({ friendsOfFriends: v })} />
           </Row>
-          <Row title="People in your groups">
-            <Switch label="People in your groups" checked={requests.groups} onCheckedChange={(v) => setReq({ groups: v })} />
+          <Row title="People in your groups and communities">
+            <Switch label="People in your groups and communities" checked={requests.groups} onCheckedChange={(v) => setReq({ groups: v })} />
           </Row>
         </div>
+        <AnimatePresence initial={false}>
+          {requests.groups && communities.length > 0 && (
+            <motion.div key="communities" {...collapse} className="overflow-hidden">
+              <div className={card}>
+                <p className="pt-3.5 text-[13px] text-muted">People from these communities can send you a request. Turn one off to leave it out.</p>
+                {communities.map((c) => {
+                  const on = !notFrom.includes(c.id);
+                  return (
+                    <Row key={c.id} title={c.name}>
+                      <Switch
+                        label={`Requests from ${c.name}`}
+                        checked={on}
+                        onCheckedChange={(v) =>
+                          privacy({ requestsNotFrom: v ? notFrom.filter((id) => id !== c.id) : [...notFrom, c.id] })
+                        }
+                      />
+                    </Row>
+                  );
+                })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <AnimatePresence initial={false}>
           {off && (
             <motion.p {...collapse} className="overflow-hidden text-[13px] text-muted">
@@ -2169,7 +2203,7 @@ function PrivacySection({ sub }: { sub?: string }) {
             title="Messages from people who aren't your friends"
             detail={
               messages === "anyone"
-                ? "People from a shared group can write to you straight away."
+                ? "People from a shared group or community can write to you straight away."
                 : messages === "request"
                   ? "Their messages wait quietly in Requests until you accept."
                   : "Their messages don't reach you. A request shows only their name."
@@ -2179,14 +2213,34 @@ function PrivacySection({ sub }: { sub?: string }) {
               label="Messages from people who aren't your friends"
               value={messages}
               onChange={(v) => privacy({ messages: v })}
-              options={[
-                { value: "anyone", label: "On" },
-                { value: "request", label: "As a request" },
-                { value: "off", label: "Off" },
-              ]}
+              options={messageChoices}
             />
           </Row>
         </div>
+        {communities.length > 0 && (
+          <div className={card}>
+            <p className="pt-3.5 text-[13px] text-muted">
+              {ownSetting === 0
+                ? "Each community can have its own setting for people you know only from it."
+                : `${ownSetting} ${ownSetting === 1 ? "community has" : "communities have"} their own setting.`}
+            </p>
+            {communities.map((c) => (
+              <Row key={c.id} title={c.name}>
+                <Select
+                  label={`Messages from people in ${c.name}`}
+                  value={perCommunity[c.id] ?? "default"}
+                  onChange={(v) => {
+                    const next = { ...perCommunity };
+                    if (v === "default") delete next[c.id];
+                    else next[c.id] = v as (typeof messageChoices)[number]["value"];
+                    privacy({ communityMessages: next });
+                  }}
+                  options={[{ value: "default", label: `Default (${messageChoices.find((m) => m.value === messages)?.label})` }, ...messageChoices]}
+                />
+              </Row>
+            ))}
+          </div>
+        )}
       </Section>
     );
   }
@@ -2195,14 +2249,14 @@ function PrivacySection({ sub }: { sub?: string }) {
     return (
       <Section id="privacy" crumb={crumb} title={page.label} description="Who sees your picture, About me and status. Everyone else sees your name and colour.">
         <div className={card}>
-          <Row title="Your profile" detail="Small groups have up to 200 people.">
+          <Row title="Your profile" detail="Small groups and communities have up to 200 people.">
             <Select
               label="Who sees your profile"
               value={profile}
               onChange={(v) => privacy({ profileTo: v })}
               options={[
-                { value: "groups", label: "Friends and your groups" },
-                { value: "smallGroups", label: "Friends and small groups" },
+                { value: "groups", label: "Friends, your groups and communities" },
+                { value: "smallGroups", label: "Friends, small groups and communities" },
                 { value: "friends", label: "Friends only" },
               ]}
             />
@@ -2224,6 +2278,14 @@ function PrivacySection({ sub }: { sub?: string }) {
               label="Pictures and files from people who aren't your friends"
               value={p.mediaFromOthers}
               onChange={(v) => privacy({ mediaFromOthers: v })}
+              options={media}
+            />
+          </Row>
+          <Row title="From communities" detail="People who aren't your friends, in a community's channels.">
+            <Select
+              label="Pictures and files from communities"
+              value={p.mediaFromCommunities ?? "blur"}
+              onChange={(v) => privacy({ mediaFromCommunities: v })}
               options={media}
             />
           </Row>
@@ -2267,11 +2329,13 @@ function PrivacySection({ sub }: { sub?: string }) {
 
   // The overview: each page and what it's set to.
   const summary: Record<string, string> = {
-    requests: [requests.link && "anyone with your link", requests.friendsOfFriends && "friends of friends", requests.groups && "your groups"]
+    requests: [requests.link && "anyone with your link", requests.friendsOfFriends && "friends of friends", requests.groups && "your groups and communities"]
       .filter(Boolean)
       .join(", ") || "Nobody",
-    messages: messages === "anyone" ? "People from your groups can write" : messages === "request" ? "As a request" : "Off",
-    profile: profile === "groups" ? "Friends and your groups" : profile === "smallGroups" ? "Friends and small groups" : "Friends only",
+    messages:
+      (messages === "anyone" ? "People from your groups and communities can write" : messages === "request" ? "As a request" : "Off") +
+      (ownSetting ? ` · ${ownSetting} ${ownSetting === 1 ? "community has" : "communities have"} their own` : ""),
+    profile: profile === "groups" ? "Friends, your groups and communities" : profile === "smallGroups" ? "Friends, small groups and communities" : "Friends only",
     pictures: `From others: ${media.find((m) => m.value === p.mediaFromOthers)?.label.toLowerCase()}`,
     online: `Online: ${p.onlineTo === "everyone" ? "everyone" : p.onlineTo === "friends" ? "friends only" : "nobody"} · Typing: ${p.showTyping ? "shown" : "hidden"}`,
   };

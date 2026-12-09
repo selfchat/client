@@ -3980,7 +3980,8 @@ export type MessagesFrom =
  */
 "request" | 
 /**
- * People from a shared group can write to you straight away.
+ * People from a shared group or community can write to you straight
+ * away.
  */
 "anyone"
 /**
@@ -4240,6 +4241,21 @@ mediaFromFriends: MediaRule;
  */
 mediaFromOthers: MediaRule; 
 /**
+ * Pictures and files from people who aren't your friends, in a
+ * community's channels.
+ */
+mediaFromCommunities: MediaRule; 
+/**
+ * Communities whose people can't send you a friend request, even with
+ * "People in your groups and communities" on.
+ */
+requestsNotFrom?: string[]; 
+/**
+ * Direct messages from people in one community, by its id: overrides
+ * [`Self::messages`] for them.
+ */
+communityMessages?: Partial<{ [key in string]: MessagesFrom }>; 
+/**
  * Who sees when you're online.
  */
 onlineTo: OnlineTo; 
@@ -4296,11 +4312,11 @@ nameColor?: string | null }
  */
 export type ProfileTo = 
 /**
- * Friends and everyone in your groups.
+ * Friends and everyone in your groups and communities.
  */
 "groups" | 
 /**
- * Friends, and groups of up to [`SMALL_GROUP`] people.
+ * Friends, and groups and communities of up to [`SMALL_GROUP`] people.
  */
 "smallGroups" | 
 /**
@@ -4424,7 +4440,8 @@ link: boolean;
  */
 friendsOfFriends: boolean; 
 /**
- * People in your groups.
+ * People in your groups and communities (except the communities in
+ * [`PrivacySettings::requests_not_from`]).
  */
 groups: boolean }
 /**

@@ -420,6 +420,25 @@ impl Core {
         self.with(|s| s.store.set_community_event(id, event))
     }
 
+    /// Who is in a community now, for your privacy settings.
+    pub(crate) fn community_members_now(&self, id: &str, members: &[String]) -> Result<()> {
+        self.with(|s| s.store.set_community_members(id, members))
+    }
+
+    /// Someone joined (`true`) or left one of your communities.
+    pub(crate) fn community_member(&self, id: &str, identity: &str, member: bool) -> Result<()> {
+        self.with(|s| s.store.set_community_member(id, identity, member))
+    }
+
+    /// How pictures and files from someone in a community's channels show,
+    /// by your privacy settings.
+    pub(crate) fn community_media(&self, mut m: crate::Message) -> crate::Message {
+        if let Ok(rule) = self.with(|s| Self::community_media_rule(s, &m.author_id)) {
+            m.media = rule;
+        }
+        m
+    }
+
     pub(crate) fn community_renamed(&self, id: &str, name: &str) -> Result<()> {
         self.with(|s| s.store.set_community_name(id, name))
     }

@@ -116,6 +116,10 @@ impl Core {
         }
         // A friend of a friend doesn't need your link; with "Anyone with
         // your link or code" off, nobody else gets in.
+        // Someone from a community you share, when its people may ask.
+        if Self::requests_from_communities(s, from)? {
+            return Ok(true);
+        }
         let sw = s.store.settings()?.privacy.requests_now();
         let vouched = sw.friends_of_friends && !Self::vouched_by(s, from, first)?.is_empty();
         if !sw.link && !vouched {

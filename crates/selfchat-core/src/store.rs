@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, SearchFilter, SearchHas, Settings};
 
-const SCHEMA_VERSION: i64 = 38;
+const SCHEMA_VERSION: i64 = 39;
 
 /// A community you're in, as kept on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -451,8 +451,20 @@ CREATE TABLE communities (
 );
 "#;
 
+/// Who is in each community you're in, as last read from its server, so
+/// your privacy settings can tell someone from a shared community without
+/// asking the server first.
+const MIGRATION_39: &str = r#"
+CREATE TABLE community_members (
+    community_id TEXT NOT NULL,
+    identity_id  TEXT NOT NULL,
+    PRIMARY KEY (community_id, identity_id)
+);
+CREATE INDEX community_members_identity ON community_members (identity_id);
+"#;
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39];
 
 /// Whether a step failed because something an earlier step makes isn't
 /// there.
@@ -857,8 +869,52 @@ impl Store {
     }
 
     pub fn remove_community(&self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM communities WHERE id = ?1", [id])?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM communities WHERE id = ?1", [id])?;
+        tx.execute("DELETE FROM community_members WHERE community_id = ?1", [id])?;
+        tx.commit()?;
         Ok(())
+    }
+
+    /// Who is in a community now, as its server says: replaces what was
+    /// kept, in one step.
+    pub fn set_community_members(&self, id: &str, members: &[String]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM community_members WHERE community_id = ?1", [id])?;
+        {
+            let mut stmt = tx.prepare("INSERT OR IGNORE INTO community_members (community_id, identity_id) VALUES (?1, ?2)")?;
+            for m in members {
+                stmt.execute(params![id, m])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Someone joined (`true`) or left one of your communities.
+    pub fn set_community_member(&self, id: &str, identity: &str, member: bool) -> Result<()> {
+        if member {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO community_members (community_id, identity_id)
+                 SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM communities WHERE id = ?1)",
+                params![id, identity],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM community_members WHERE community_id = ?1 AND identity_id = ?2", params![id, identity])?;
+        }
+        Ok(())
+    }
+
+    /// The communities you share with someone, each with how many people
+    /// are in it.
+    pub fn shared_communities(&self, identity: &str) -> Result<Vec<(String, usize)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.community_id, (SELECT COUNT(*) FROM community_members a WHERE a.community_id = m.community_id)
+             FROM community_members m JOIN communities c ON c.id = m.community_id
+             WHERE m.identity_id = ?1 ORDER BY m.community_id",
+        )?;
+        let rows = stmt.query_map([identity], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     /// Moves a community's last seen event forward (never back).
