@@ -2133,7 +2133,7 @@ pub async fn call_levels(app: AppHandle) -> Option<selfchat_core::CallLevels> {
 
 // Communities -----------------------------------------------------------------
 
-use selfchat_core::communities::{CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunityView};
+use selfchat_core::communities::{CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityView};
 
 /// The communities you're in, each read from its community server. One
 /// that can't be reached comes back offline, with only its name.
@@ -2186,6 +2186,41 @@ pub async fn community_messages(
     before: Option<String>,
 ) -> R<CommunityMessagePage> {
     Ok(running_net(&app).await?.community_messages(&community_id, &channel_id, before).await?)
+}
+
+/// Searches a community's messages (one channel's, with `filter.chatId`),
+/// newest first; a page older than `olderThan` when given.
+#[tauri::command]
+#[specta::specta]
+pub async fn search_community(
+    app: AppHandle,
+    community_id: String,
+    words: String,
+    filter: selfchat_core::SearchFilter,
+    older_than: Option<String>,
+) -> R<CommunitySearchPage> {
+    Ok(running_net(&app).await?.search_community(&community_id, &words, &filter, older_than).await?)
+}
+
+/// Adds an emoji of a community's own from a picture you chose.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_community_emoji(app: AppHandle, community_id: String, name: String, picture: OutgoingFile) -> R<()> {
+    Ok(running_net(&app).await?.add_community_emoji(&community_id, &name, &picture).await?)
+}
+
+/// Gives one of a community's emoji another name.
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_community_emoji(app: AppHandle, community_id: String, emoji_id: String, name: String) -> R<()> {
+    Ok(running_net(&app).await?.rename_community_emoji(&community_id, &emoji_id, &name).await?)
+}
+
+/// Removes one of a community's emoji.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_community_emoji(app: AppHandle, community_id: String, emoji_id: String) -> R<()> {
+    Ok(running_net(&app).await?.remove_community_emoji(&community_id, &emoji_id).await?)
 }
 
 #[tauri::command]

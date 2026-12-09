@@ -43,8 +43,35 @@ pub struct CommunityView {
     pub categories: Vec<CommunityCategoryView>,
     /// Who's in its voice channels right now.
     pub voice: Vec<CommunityVoiceView>,
+    /// The community's own emoji, written `:name:`.
+    pub emoji: Vec<CommunityEmojiView>,
+    /// Its server can search its messages.
+    pub can_search: bool,
+    /// Its server keeps emoji of its own.
+    pub can_have_emoji: bool,
     /// Its server couldn't be reached: only the name is known.
     pub offline: bool,
+}
+
+/// One of a community's own emoji.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityEmojiView {
+    pub id: String,
+    pub name: String,
+    /// Its picture: a community file id, shown like a file in a message.
+    pub file: String,
+}
+
+/// A page of a community search's results, newest first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunitySearchPage {
+    pub messages: Vec<Message>,
+    /// Older pages have more.
+    pub more: bool,
 }
 
 /// Someone in a voice channel.
@@ -178,7 +205,7 @@ fn can(who: proto::Who<'_>, roles: &[proto::CommunityRole], place: proto::Place<
 }
 
 /// The community as you see it; `me` is your identity.
-pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str) -> CommunityView {
+pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str, features: &[String]) -> CommunityView {
     let roles = state.roles;
     let my_roles: Vec<String> = state.members.iter().find(|m| m.identity == me).map(|m| m.roles.clone()).unwrap_or_default();
     let who = proto::Who { identity: me, owner: state.owner == me, roles: &my_roles };
@@ -253,6 +280,9 @@ pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str) -> Comm
                 muted_by_moderator: m.muted_by_moderator,
             })
             .collect(),
+        emoji: state.emoji.into_iter().map(|e| CommunityEmojiView { id: e.id, name: e.name, file: e.file }).collect(),
+        can_search: features.iter().any(|f| f == "search"),
+        can_have_emoji: features.iter().any(|f| f == "emoji"),
         offline: false,
     }
 }
@@ -273,6 +303,9 @@ pub(crate) fn offline_view(c: &StoredCommunity) -> CommunityView {
         loose: vec![],
         categories: vec![],
         voice: vec![],
+        emoji: vec![],
+        can_search: false,
+        can_have_emoji: false,
         offline: true,
     }
 }

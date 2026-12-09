@@ -143,6 +143,18 @@ export interface Community {
   offline?: boolean;
   /** What you may do in the community as a whole. */
   can: Permission[];
+  /** The community's own emoji, written `:name:`. */
+  emoji: CommunityEmoji[];
+  /** Its server can search its messages, and keep emoji of its own. */
+  canSearch: boolean;
+  canHaveEmoji: boolean;
+}
+
+/** One of a community's own emoji: `file` is its picture, fetched like a file in a message. */
+export interface CommunityEmoji {
+  id: string;
+  name: string;
+  file: string;
 }
 
 /** Your id in a community's members, whichever account you're signed in as. */
@@ -729,6 +741,9 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     })),
     offline: v.offline,
     can: v.can,
+    emoji: v.emoji,
+    canSearch: v.canSearch,
+    canHaveEmoji: v.canHaveEmoji,
   };
 }
 

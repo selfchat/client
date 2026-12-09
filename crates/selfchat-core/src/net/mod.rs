@@ -196,6 +196,9 @@ pub struct Net {
     community_subs: Mutex<HashSet<String>>,
     /// The name and name colour each community server last took from us.
     community_profiles: Mutex<HashMap<String, (String, Option<String>)>>,
+    /// What each community server said it can do when we signed in
+    /// ([`selfchat_proto::community::ServerInfo::features`]).
+    community_features: Mutex<HashMap<String, Vec<String>>>,
     /// Wakes the community loop: your name may have changed.
     community_wake: Arc<Notify>,
     /// Files in community messages, fetched for this run only.
@@ -362,6 +365,7 @@ impl Net {
             community_conns: Mutex::new(HashMap::new()),
             community_subs: Mutex::new(HashSet::new()),
             community_profiles: Mutex::new(HashMap::new()),
+            community_features: Mutex::new(HashMap::new()),
             community_wake: Arc::new(Notify::new()),
             community_files: community_files::CommunityFiles::new(core.files_dir().with_file_name("community-files")),
             restocked: Mutex::new(HashMap::new()),

@@ -126,8 +126,15 @@ function build(spec: Spec): Community {
     categories,
     offline: spec.serverOffline,
     can: [],
+    // Every sample community has a few emoji of its own (pictures drawn by mock.ts).
+    emoji: spec.serverOffline ? [] : SAMPLE_EMOJI.map((name) => ({ id: `${spec.id}-emoji-${name}`, name, file: `demo-emoji-${name}` })),
+    canSearch: !spec.serverOffline,
+    canHaveEmoji: !spec.serverOffline,
   });
 }
+
+/** The sample communities' own emoji. */
+export const SAMPLE_EMOJI = ["bookworm", "teatime", "plot_twist", "five_stars"];
 
 const EVERYONE_CAN: Permission[] = ["viewChannel", "sendMessages", "attachFiles", "addReactions", "joinVoice", "speak", "invite"];
 const everyone: Role = { id: EVERYONE, name: "everyone", color: null, everyone: true, position: 0, permissions: EVERYONE_CAN, listed: false };

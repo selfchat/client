@@ -785,6 +785,14 @@ const DEMO_PHOTOS: [string, number, number][] = [
 ];
 
 /** A made-up landscape standing in for a photo in the preview. */
+/** A sample community emoji's picture: a round badge with its first letters. */
+function demoEmoji(id: string): string {
+  const name = id.slice("demo-emoji-".length);
+  const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="hsl(${hue} 70% 55%)"/><text x="32" y="41" font-family="system-ui,sans-serif" font-size="26" font-weight="700" text-anchor="middle" fill="#fff">${name.slice(0, 2).toUpperCase()}</text></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
 function demoPhoto(id: string): string {
   const [, w, h] = DEMO_PHOTOS.find(([p]) => p === id) ?? [id, 1600, 1200];
   const hue = (Number(id.slice(-1)) * 47 + 180) % 360;
@@ -1215,7 +1223,7 @@ export const mockApi: CoreApi = {
   linkPreview: async () => null,
   downloadLinkVideo: async () => null,
   setEmbed: async () => {},
-  attachmentUrl: (_m, id) => previewFiles.get(id) ?? (id.startsWith("demo-photo-") ? demoPhoto(id) : ""),
+  attachmentUrl: (_m, id) => previewFiles.get(id) ?? (id.startsWith("demo-photo-") ? demoPhoto(id) : id.startsWith("demo-emoji-") ? demoEmoji(id) : ""),
   saveAttachmentAs: async () => false,
   downloadAttachment: async () => {},
   pickFiles: pickInBrowser,
@@ -1877,6 +1885,15 @@ export const mockApi: CoreApi = {
   },
   async updateCommunityRole() {},
   async deleteCommunityRole() {},
+  // The preview's communities live in the app's own store; their channels' messages are here.
+  async searchCommunity(communityId, words, filter) {
+    // A sample channel's id starts with its community's (see mock-communities.ts).
+    const found = await mockApi.searchMessages(words, filter);
+    return { messages: found.filter((m) => m.chatId.startsWith(`${communityId}-`)), more: false };
+  },
+  async addCommunityEmoji() {},
+  async renameCommunityEmoji() {},
+  async removeCommunityEmoji() {},
   async setCommunityRoleOrder() {},
   async setCommunityMemberRoles() {},
   async setCommunityOverride() {},

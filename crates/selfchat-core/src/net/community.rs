@@ -14,9 +14,9 @@ use selfchat_proto::community::{
 };
 
 use super::{endpoint_id, net_err, Net, CONNECT_TIMEOUT, REQUEST_TIMEOUT};
-use crate::communities::{self, CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunityView};
+use crate::communities::{self, CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityView};
 use crate::store::StoredCommunity;
-use crate::{Error, Message, Result};
+use crate::{Error, Message, OutgoingFile, Result};
 
 /// How often to look for servers whose subscription isn't running.
 const SYNC_EVERY: Duration = Duration::from_secs(15);
@@ -62,7 +62,9 @@ impl Net {
         let cert = serde_json::from_value(serde_json::to_value(self.core.net_identity()?.cert).map_err(|_| unexpected())?)
             .map_err(|_| unexpected())?;
         match Self::ask(&conn, &CommunityRequest::Hello { cert }).await? {
-            CommunityResponse::Welcome { .. } => {}
+            CommunityResponse::Welcome { server: info, .. } => {
+                self.community_features.lock().expect("community features lock").insert(server.to_string(), info.features);
+            }
             CommunityResponse::Error { message, .. } => return Err(Error::Protocol(message)),
             _ => return Err(unexpected()),
         }
@@ -127,6 +129,11 @@ impl Net {
             CommunityResponse::Error { message, .. } => Err(Error::Protocol(message)),
             other => Ok(other),
         }
+    }
+
+    /// What a community server said it can do, as of signing in.
+    fn features_of(&self, server: &str) -> Vec<String> {
+        self.community_features.lock().expect("community features lock").get(server).cloned().unwrap_or_default()
     }
 
     pub(super) fn stored(&self, community: &str) -> Result<StoredCommunity> {
@@ -202,7 +209,7 @@ impl Net {
         };
         self.core.remember_community(&stored, secret)?;
         self.sync_communities();
-        Ok(communities::view(state, server, &self.core.my_identity()?))
+        Ok(communities::view(state, server, &self.core.my_identity()?, &self.features_of(server)))
     }
 
     /// Leaves a community. Owners can't.
@@ -239,7 +246,8 @@ impl Net {
                 if community.summary.name != c.name {
                     let _ = self.core.community_renamed(&c.id, &community.summary.name);
                 }
-                Ok(communities::view(community, &c.server, &self.core.my_identity()?))
+                self.remember_emoji_files(&c.id, &community.emoji);
+                Ok(communities::view(community, &c.server, &self.core.my_identity()?, &self.features_of(&c.server)))
             }
             Ok(_) => Err(unexpected()),
             Err(Error::Network(e)) => {
@@ -290,6 +298,66 @@ impl Net {
         let me = self.core.my_identity()?;
         let page = messages.iter().map(|m| communities::message(m.clone(), &me, &messages)).collect();
         Ok(CommunityMessagePage { messages: page, more })
+    }
+
+    /// Searches a community's messages for `words` with the same filters
+    /// as a chat's search (`filter.chat_id` is a channel), newest first: a
+    /// page older than `older_than` (a message id) when given.
+    pub async fn search_community(&self, community: &str, words: &str, filter: &crate::SearchFilter, older_than: Option<String>) -> Result<CommunitySearchPage> {
+        let c = self.stored(community)?;
+        let has = filter.has.map(|h| match h {
+            crate::SearchHas::File => proto::SearchHas::File,
+            crate::SearchHas::Image => proto::SearchHas::Image,
+            crate::SearchHas::Video => proto::SearchHas::Video,
+            crate::SearchHas::Link => proto::SearchHas::Link,
+        });
+        let query = proto::SearchQuery {
+            words: words.trim().into(),
+            channel: filter.chat_id.clone(),
+            from: filter.from.clone(),
+            mentions: filter.mentions.clone(),
+            has,
+            before: filter.before,
+            after: filter.after,
+            older_than,
+            limit: 50,
+        };
+        let req = CommunityRequest::Search { community: c.id.clone(), query };
+        let CommunityResponse::Messages { messages, more } = self.community_call(&c.server, &req).await? else {
+            return Err(unexpected());
+        };
+        self.remember_community_files(community, &messages);
+        let me = self.core.my_identity()?;
+        let page = messages.iter().map(|m| communities::message(m.clone(), &me, &messages)).collect();
+        Ok(CommunitySearchPage { messages: page, more })
+    }
+
+    // Emoji -----------------------------------------------------------------
+
+    /// Adds an emoji of the community's own from a picture you chose.
+    pub async fn add_community_emoji(&self, community: &str, name: &str, picture: &OutgoingFile) -> Result<()> {
+        let c = self.stored(community)?;
+        if !proto::valid_emoji_name(name) {
+            return Err(Error::Protocol("An emoji's name is 2 to 32 lowercase letters, digits or _.".into()));
+        }
+        self.upload_community_emoji(&c.server, &c.id, name, picture).await
+    }
+
+    /// Gives one of a community's emoji another name.
+    pub async fn rename_community_emoji(&self, community: &str, emoji: &str, name: &str) -> Result<()> {
+        let c = self.stored(community)?;
+        if !proto::valid_emoji_name(name) {
+            return Err(Error::Protocol("An emoji's name is 2 to 32 lowercase letters, digits or _.".into()));
+        }
+        self.community_call(&c.server, &CommunityRequest::RenameEmoji { emoji: emoji.into(), name: name.into() }).await?;
+        Ok(())
+    }
+
+    /// Removes one of a community's emoji.
+    pub async fn remove_community_emoji(&self, community: &str, emoji: &str) -> Result<()> {
+        let c = self.stored(community)?;
+        self.community_call(&c.server, &CommunityRequest::RemoveEmoji { emoji: emoji.into() }).await?;
+        Ok(())
     }
 
     // Writing ---------------------------------------------------------------

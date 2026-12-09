@@ -68,6 +68,7 @@ import type {
   CommunityInvitePreview,
   CommunityInviteView,
   CommunityMessagePage,
+  CommunitySearchPage,
   OverrideTarget,
   Permission,
   Report,
@@ -414,6 +415,12 @@ export interface CoreApi {
   leaveCommunity(communityId: string): Promise<void>;
   /** A page of a channel's messages, oldest first, older than `before` (a message id). */
   communityMessages(communityId: string, channelId: string, before: string | null): Promise<CommunityMessagePage>;
+  /** Searches a community's messages on its server (one channel's with `filter.chatId`), newest first; older than `olderThan` for the next page. */
+  searchCommunity(communityId: string, words: string, filter: SearchFilter, olderThan: string | null): Promise<CommunitySearchPage>;
+  /** Adds an emoji of the community's own from a picture you chose (PNG, GIF or WebP, 256 KB at most). */
+  addCommunityEmoji(communityId: string, name: string, picture: OutgoingFile): Promise<void>;
+  renameCommunityEmoji(communityId: string, emojiId: string, name: string): Promise<void>;
+  removeCommunityEmoji(communityId: string, emojiId: string): Promise<void>;
   /**
    * Sends to a channel, uploading its files first. `nonce` is your own id
    * for it, so sending again never posts it twice; `mentions` are identities.
