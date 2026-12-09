@@ -235,8 +235,54 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
   useEffect(() => {
     if (!dragging.current) setOrder(joined ? joined.split("|") : []);
   }, [joined]);
+  // Dragging a community onto another makes a folder of the two; onto a
+  // folder puts it in. Held over the middle of a neighbour, the swap that
+  // would move it out of the way waits, so there's something to drop onto.
+  const pointer = useRef(0);
+  // Read before the drag handles the same move, so a swap can be held back in time.
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      pointer.current = e.clientY;
+    };
+    window.addEventListener("pointermove", move, true);
+    return () => window.removeEventListener("pointermove", move, true);
+  }, []);
+  const draggedKey = useRef<string | null>(null);
+  const [onto, setOntoState] = useState<string | null>(null);
+  const ontoRef = useRef<string | null>(null);
+  const setOnto = (k: string | null) => {
+    ontoRef.current = k;
+    setOntoState(k);
+  };
+  const overMiddle = (key: string) => {
+    const r = document.querySelector(`[data-rail-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
+    if (!r) return false;
+    const edge = Math.min(r.height, 44) * 0.28;
+    return pointer.current > r.top + edge && pointer.current < r.top + Math.min(r.height, 44) - edge;
+  };
+  const dragHandlers = (key: string) => ({
+    onDragStart: () => {
+      draggedKey.current = key;
+    },
+    onDrag: () => {
+      if (ontoRef.current && !overMiddle(ontoRef.current)) setOnto(null);
+    },
+  });
   const dropped = () => {
     dragging.current = false;
+    const target = ontoRef.current;
+    const d = draggedKey.current;
+    draggedKey.current = null;
+    setOnto(null);
+    if (target && d && !d.startsWith("folder:")) {
+      setOrder(keys);
+      if (target.startsWith("folder:")) set(addToFolder(rail, d, target.slice("folder:".length)));
+      else {
+        const folders = rail.filter((e) => e.kind === "folder").length;
+        set(newFolder(rail, target, { id: `f${Date.now().toString(36)}`, name: "Folder", color: FOLDER_COLORS[folders % FOLDER_COLORS.length]! }, d));
+      }
+      return;
+    }
     if (order.join("|") !== joined) set(reorder(rail, order));
   };
 
@@ -269,6 +315,24 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
         values={order}
         onReorder={(next) => {
           dragging.current = true;
+          const d = draggedKey.current;
+          const moved = next.find((k, i) => k !== d && order[i] !== k);
+          const r = moved && document.querySelector(`[data-rail-key="${CSS.escape(moved)}"]`)?.getBoundingClientRect();
+          if (d && moved && r) {
+            // Swap only once the pointer is past the neighbour's middle; over
+            // the middle, a community drops onto it instead.
+            const h = Math.min(r.height, 44);
+            const edge = h * 0.28;
+            const down = order.indexOf(moved) > order.indexOf(d);
+            const past = down ? pointer.current > r.top + h - edge : pointer.current < r.top + edge;
+            if (!past) {
+              setOnto(!d.startsWith("folder:") && overMiddle(moved) ? moved : null);
+              // The same order as a new list: the group only asks again once its list changes.
+              setOrder((o) => [...o]);
+              return;
+            }
+          }
+          setOnto(null);
           setOrder(next);
         }}
         aria-label="Your communities"
@@ -277,7 +341,15 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
         {shown.map((e) =>
           e.kind === "community" ? (
             byId.get(e.id) && (
-              <RailItem key={e.id} community={byId.get(e.id)!} active={e.id === active} onContextMenu={(ev) => menu.open(ev, items(byId.get(e.id)!))} onDropped={dropped} />
+              <RailItem
+                key={e.id}
+                community={byId.get(e.id)!}
+                active={e.id === active}
+                onContextMenu={(ev) => menu.open(ev, items(byId.get(e.id)!))}
+                onDropped={dropped}
+                drag={dragHandlers(e.id)}
+                dropTarget={onto === e.id}
+              />
             )
           ) : (
             <FolderItem
@@ -289,6 +361,9 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
               onFolderMenu={(ev) => menu.open(ev, folderItems(e))}
               onDropped={dropped}
               onReorder={(ids) => set(reorderFolder(rail, e.id, ids))}
+              onTakeOut={(id) => set(takeOut(rail, id))}
+              drag={dragHandlers(keyOf(e))}
+              dropTarget={onto === keyOf(e)}
             />
           ),
         )}
@@ -349,16 +424,26 @@ function Badge({ count }: { count: number }) {
   );
 }
 
+interface DragHandlers {
+  onDragStart: () => void;
+  onDrag: () => void;
+}
+
 function RailItem({
   community: c,
   active,
   onContextMenu,
   onDropped,
+  drag,
+  dropTarget,
 }: {
   community: Community;
   active: boolean;
   onContextMenu: (e: React.MouseEvent) => void;
-  onDropped: () => void;
+  onDropped: (info: { y: number }) => void;
+  drag?: DragHandlers;
+  /** Something's held over it, to make a folder with it. */
+  dropTarget?: boolean;
 }) {
   const go = useGoToCommunity();
   const unread = hasUnread(c);
@@ -370,9 +455,14 @@ function RailItem({
       value={c.id}
       transition={spring.smooth}
       whileDrag={{ scale: 1.08, zIndex: 10 }}
-      onDragEnd={onDropped}
+      onDragStart={drag?.onDragStart}
+      onDrag={drag?.onDrag}
+      onDragEnd={(_, info) => onDropped({ y: info.point.y - window.scrollY })}
+      data-rail-key={c.id}
       className="relative flex w-full justify-center"
     >
+      {/* Held over it: drop to make a folder. */}
+      {dropTarget && <span aria-hidden className="pointer-events-none absolute -inset-y-1 left-1/2 w-[52px] -translate-x-1/2 rounded-[17px] bg-volt-soft ring-2 ring-volt" />}
       {/* The bar on the left edge: tall for where you are, a dot for unread. */}
       {active && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-2 bottom-2 -left-px w-[3px] rounded-r-full bg-volt" />}
       {!active && unread && <span aria-hidden className="absolute top-1/2 -left-px h-2 w-[3px] -translate-y-1/2 rounded-r-full bg-fg" />}
@@ -441,6 +531,9 @@ function FolderItem({
   onFolderMenu,
   onDropped,
   onReorder,
+  onTakeOut,
+  drag,
+  dropTarget,
 }: {
   folder: Folder;
   communities: Community[];
@@ -449,7 +542,12 @@ function FolderItem({
   onFolderMenu: (e: React.MouseEvent) => void;
   onDropped: () => void;
   onReorder: (ids: string[]) => void;
+  /** A community dragged out of the open folder. */
+  onTakeOut: (id: string) => void;
+  drag: DragHandlers;
+  dropTarget: boolean;
 }) {
+  const list = useRef<HTMLUListElement>(null);
   const controls = useDragControls();
   const isOpen = useOpenFolders((s) => s.open.includes(folder.id));
   const toggle = useOpenFolders((s) => s.toggle);
@@ -468,12 +566,16 @@ function FolderItem({
       dragControls={controls}
       transition={spring.smooth}
       whileDrag={{ scale: 1.05, zIndex: 10 }}
+      onDragStart={drag.onDragStart}
+      onDrag={drag.onDrag}
       onDragEnd={onDropped}
+      data-rail-key={`folder:${folder.id}`}
       className="relative flex w-full flex-col items-center"
     >
+      {dropTarget && <span aria-hidden className="pointer-events-none absolute -top-1 left-1/2 h-[52px] w-[52px] -translate-x-1/2 rounded-[17px] bg-volt-soft ring-2 ring-volt" />}
       {!isOpen && holdsActive && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-2 bottom-2 -left-px w-[3px] rounded-r-full bg-volt" />}
       {!isOpen && !holdsActive && unread && <span aria-hidden className="absolute top-[22px] -left-px h-2 w-[3px] -translate-y-1/2 rounded-r-full bg-fg" />}
-      <div className={cn("flex w-12 flex-col items-center rounded-[16px] transition-colors", isOpen && FOLDER_BG[color])}>
+      <div className={cn("relative flex w-12 flex-col items-center rounded-[16px] transition-colors", isOpen && FOLDER_BG[color])}>
         <FolderButton
           folder={folder}
           communities={communities}
@@ -488,6 +590,7 @@ function FolderItem({
           {isOpen && (
             <motion.div {...collapse} className="w-full overflow-hidden">
               <Reorder.Group
+                ref={list}
                 as="ul"
                 axis="y"
                 values={inner}
@@ -498,7 +601,18 @@ function FolderItem({
                 {inner.map((id) => {
                   const c = communities.find((x) => x.id === id);
                   return c ? (
-                    <RailItem key={id} community={c} active={id === active} onContextMenu={(e) => onMenu(e, c)} onDropped={() => inner.join("|") !== innerKey && onReorder(inner)} />
+                    <RailItem
+                      key={id}
+                      community={c}
+                      active={id === active}
+                      onContextMenu={(e) => onMenu(e, c)}
+                      onDropped={({ y }) => {
+                        // Let go outside the folder: it comes out, where the folder is.
+                        const r = list.current?.getBoundingClientRect();
+                        if (r && (y < r.top - 24 || y > r.bottom + 12)) return onTakeOut(id);
+                        if (inner.join("|") !== innerKey) onReorder(inner);
+                      }}
+                    />
                   ) : null;
                 })}
               </Reorder.Group>
