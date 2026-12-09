@@ -11,6 +11,7 @@ import { clockTime, longDate } from "../lib/format";
 import { formatSize } from "../lib/images";
 import { useProfileTrigger } from "./profile-card";
 import { EmojiButton } from "./emoji-button";
+import { STARTER_EMOJI, countEmoji, emojiInfo, emojiNow, frequentEmoji, loadEmoji, shortName } from "../lib/emoji";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
@@ -44,16 +45,17 @@ function waitingText(people: Map<string, Person>, me: string): string {
 const DEFAULT_QUICK = ["😂", "👍", "❤️"];
 const RECENT_KEY = "selfchat.recentReactions";
 
-function recentReactions(): string[] {
+function recentReactions(count = 3): string[] {
   try {
     const r = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
-    return [...new Set([...r, ...DEFAULT_QUICK])].slice(0, 3);
+    return [...new Set([...r, ...DEFAULT_QUICK, ...STARTER_EMOJI])].slice(0, count);
   } catch {
-    return DEFAULT_QUICK;
+    return [...DEFAULT_QUICK, ...STARTER_EMOJI].slice(0, count);
   }
 }
 
 function rememberReaction(emoji: string) {
+  countEmoji(emoji);
   try {
     const r = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
     localStorage.setItem(RECENT_KEY, JSON.stringify([emoji, ...r.filter((e) => e !== emoji)].slice(0, 8)));
@@ -190,6 +192,10 @@ function ChatMessageRow({
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState(false);
   const [picker, setPicker] = useState(false);
+  // Emoji names for the right-click menu's reactions, loaded once by the first message you point at.
+  useEffect(() => {
+    if (hover) void loadEmoji().catch(() => {});
+  }, [hover]);
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const local = m.id.startsWith("local-");
   const failed = m.mine && m.status === "failed";
@@ -280,18 +286,28 @@ function ChatMessageRow({
         { label: "Open link", icon: <ExternalLink />, run: () => openLink(link) },
         { label: "Copy link", icon: <Link2 />, run: () => void navigator.clipboard.writeText(link) },
       );
-    const reacting: MenuItem[] =
-      !local && !m.deleted
-        ? [
-            {
-              label: "Add reaction",
-              icon: <SmilePlus />,
-              run: () => {},
-              items: recentReactions().map((emoji) => ({ label: emoji, icon: null, run: () => react(emoji, true) })),
-            },
-          ]
-        : [];
-    rightClick.open(e, [...first, ...reacting, ...messageItems()]);
+    const canReact = !local && !m.deleted;
+    const list = emojiNow();
+    const named = (emoji: string) => {
+      const info = list && emojiInfo(list, emoji);
+      return info ? shortName(info) : emoji;
+    };
+    const reacting: MenuItem[] = canReact
+      ? [
+          {
+            label: "Add reaction",
+            icon: <SmilePlus />,
+            run: () => {},
+            items: [
+              ...frequentEmoji(16).map((emoji) => ({ label: named(emoji), emoji, icon: null, run: () => react(emoji, true) })),
+              { label: "More reactions", icon: <SmilePlus />, run: () => setPicker(true) },
+            ],
+          },
+        ]
+      : [];
+    // Your most used reactions across the top, one click each.
+    const quick = canReact ? recentReactions(4).map((emoji) => ({ emoji, label: `React ${named(emoji)}`, run: () => react(emoji, true) })) : undefined;
+    rightClick.open(e, [...first, ...reacting, ...messageItems()], quick);
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
@@ -542,6 +558,7 @@ function ChatMessageRow({
             label="Add reaction"
             icon={<SmilePlus className="size-4" />}
             below
+            open={picker}
             onOpenChange={setPicker}
           />
           <ToolButton label="Reply" onClick={onReply}>
