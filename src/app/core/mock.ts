@@ -686,6 +686,15 @@ function demo(scenario: string | null = null): Db {
     mockGroupCalls.set(gid, { call: "demo-full", startedAt: now - 15 * minute, people: [bob, carol, dave, erin, frank] });
   }
 
+  // `?demo=long-chat`: ten thousand messages in the trip group, to try scrolling a long chat.
+  if (scenario === "long-chat") {
+    const lines = ["On my way", "Sounds good", "Who's bringing the map?", "Here's the plan for Saturday:\n- meet at 8\n- fuel at the bridge\n- lunch at the lake", "Ha, yes", "**Remember** the tent pegs", "Can't wait"];
+    for (let i = 0; i < 10_000; i++) {
+      const who = [me(), bob, carol][i % 3]!;
+      db.messages.push(demoMessage(groupId, who, `${lines[(i * 7) % lines.length]} (${i + 1})`, now - 6 * 864e5 + i * 45_000));
+    }
+  }
+
   // The sample communities (Communities tab) have a few channels with a history.
   db.messages.push(...sampleChannelMessages(demoMessage, me(), now));
 

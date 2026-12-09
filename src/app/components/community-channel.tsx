@@ -494,7 +494,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
       </AnimatePresence>
       <AnimatePresence initial={false}>{searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}</AnimatePresence>
 
-      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
+      <div ref={scroller} data-chat-scroller onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
         <div ref={content}>
           {!list && !failed && (
             <div className="flex justify-center py-6">
