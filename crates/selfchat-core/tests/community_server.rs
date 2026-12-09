@@ -225,6 +225,18 @@ async fn create_invite_join_and_talk() {
     until("Bob sees Alice talking", Box::new(move || nb2.call_levels().is_some_and(|l| l.talking.contains(&alice2)))).await;
     assert!(nb.community(&made.id).await.unwrap().voice.iter().any(|v| v.channel == lounge && v.identity == alice_id));
 
+    // Call details: Bob sees the numbers for his link to the community
+    // server, what he hears and how it's going, not "Gathering call details…".
+    let nb5 = nb.clone();
+    until(
+        "Bob's Call details fill in",
+        Box::new(move || {
+            nb5.call_stats().is_some_and(|s| s.audio_received > 20 && s.audio_sent > 0 && s.rtt_ms.is_some() && s.quality.is_some())
+                && nb5.current_call().is_some_and(|c| c.quality.is_some())
+        }),
+    )
+    .await;
+
     // Bob mutes: Alice sees it, and hears nothing from him.
     nb.set_microphone(false);
     let (na3, bob3) = (na.clone(), bob_id.clone());
