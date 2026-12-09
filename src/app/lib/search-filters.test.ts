@@ -69,3 +69,17 @@ test("chips name what each filter found, and can be removed", () => {
   );
   assert.equal(removeFilter("from:ali has:links trip", p.used[0].raw), "has:links trip");
 });
+
+test("in: names a channel, only where there are channels", () => {
+  const channels = [
+    { id: "c1", name: "general" },
+    { id: "c2", name: "recommendations" },
+  ];
+  const p = parseSearch("in:#rec trip", people, now, channels);
+  assert.equal(p.channel, "c2");
+  assert.equal(p.words, "trip");
+  assert.deepEqual(p.used.map((u) => [u.key, u.value]), [["in", "#recommendations"]]);
+  assert.equal(parseSearch("in:general", people, now).channel, null, "a chat has no channels");
+  assert.equal(parseSearch("in:nowhere", people, now, channels).words, "in:nowhere");
+  assert.equal(completeFilter("hi in:gen", "in", "general"), "hi in:general ");
+});

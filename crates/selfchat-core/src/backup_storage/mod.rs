@@ -771,6 +771,23 @@ impl Core {
         self.sealed_backup()
     }
 
+    /// The backup to put in `folder`, sealed with the words that folder
+    /// belongs to. Checked and sealed in one step: if your recovery words
+    /// changed since the backup started, it stops rather than leave a
+    /// backup the new words open in the old words' folder. Replacing the
+    /// words starts a new backup anyway.
+    pub(crate) fn backup_for_folder(&self, folder: &str) -> Result<Vec<u8>> {
+        if let Err(e) = self.watch_changes(now_ms(), true) {
+            tracing::debug!(error = %e, "couldn't look for changes before a backup");
+        }
+        self.with(|s| {
+            if account_folder(&s.words) != folder {
+                return Err(Error::Protocol("Your recovery words changed during the backup. It starts again with the new ones.".into()));
+            }
+            backup::seal(&s.words, &backup::BackupData::collect(&s.store)?)
+        })
+    }
+
     /// Looks for a change to what a backup holds: at most once a minute
     /// (unless `now_too`), and only when the database changed at all. Gives
     /// when it last did.
@@ -961,8 +978,9 @@ impl Core {
         let storage = access.open(&folder)?;
         let plan = Run { device, schedule: record.schedule, keep: record.keep, asked, changed_at: Some(changed), settle: SETTLE };
         let core = self.clone();
+        let for_folder = folder.clone();
         let make = async move {
-            tokio::task::spawn_blocking(move || core.backup_to_send())
+            tokio::task::spawn_blocking(move || core.backup_for_folder(&for_folder))
                 .await
                 .map_err(|_| Error::Protocol("Couldn't make the backup.".into()))?
         };

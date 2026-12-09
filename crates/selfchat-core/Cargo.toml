@@ -23,10 +23,10 @@ rand = "0.8"
 chacha20poly1305 = "0.10"
 blake3 = "1"
 # Sealing mail to a friend's identity key, so mailboxes can't see who sent it.
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 # The app lock PIN is stored as a slow hash.
 argon2 = "0.5"
-x25519-dalek = "2"
+x25519-dalek = "3"
 base64 = "0.22"
 hex = "0.4"
 zeroize = { version = "1", features = ["derive"] }
@@ -44,12 +44,14 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 tracing = "0.1"
 # End-to-end encryption
-openmls = "0.9"
-openmls_basic_credential = "0.6"
-openmls_memory_storage = "0.6"
-openmls_rust_crypto = "0.6"
+# 0.10 is a release candidate: the first OpenMLS on ed25519-dalek 3 and
+# crypto-bigint 0.7. State saved by 0.9 loads (mls::tests).
+openmls = "=0.10.0-rc.2"
+openmls_basic_credential = "=0.7.0-rc.2"
+openmls_memory_storage = "=0.7.0-rc.2"
+openmls_rust_crypto = "=0.7.0-rc.2"
 # Deleting key packages that were never used.
-openmls_traits = "0.6"
+openmls_traits = "=0.7.0-rc.2"
 # Peer-to-peer transport: iroh, found through the Mainline DHT and mDNS
 # unstable-net-report: the connection check reads iroh's report on this network.
 iroh = { version = "1.4", features = ["unstable-net-report"] }
@@ -92,5 +94,5 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [dev-dependencies]
 tempfile = "3"
 # A real personal node for the offline-delivery tests.
-selfchat-mailbox = { git = "https://github.com/selfchat/mailbox-server", tag = "v0.29.1", default-features = false, features = ["iroh"] }
+selfchat-mailbox = { git = "https://github.com/selfchat/mailbox-server", tag = "v0.30.0", default-features = false, features = ["iroh"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

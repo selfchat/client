@@ -4,6 +4,7 @@
  * the tabs switch between them. The same in direct chats, groups and
  * community channels.
  */
+import { useCommunityEmoji } from "./community-emoji-context";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Smile } from "@selfchat/ui/icons";
@@ -34,6 +35,7 @@ export function ExpressionButtons({
   gifs?: { ready: boolean; status: GifStatus | undefined };
 }) {
   const [tab, setTab] = useState<Tab | null>(null);
+  const custom = useCommunityEmoji();
   // The emoji list, ready for the panel and for `:name` suggestions as you type.
   useEffect(() => {
     void loadEmoji().catch(() => {});
@@ -114,6 +116,7 @@ export function ExpressionButtons({
               <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
                 {tab === "emoji" ? (
                   <EmojiPanel
+                    custom={custom ?? undefined}
                     onPick={(e) => {
                       onEmoji(e);
                       close();

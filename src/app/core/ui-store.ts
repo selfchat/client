@@ -22,6 +22,9 @@ interface UiState {
   jumpTo: (j: { chatId: string; id: string; sentAt: number } | null) => void;
   open: (d: Exclude<DialogName, null>, chatId?: string) => void;
   close: () => void;
+  /** A selfchat link opened from outside the app, waiting in the dialog or page it's for. */
+  linkOpened: string | null;
+  setLinkOpened: (link: string | null) => void;
   toggleInspector: () => void;
   /** Asks the open chat to start searching (the Mac's Edit › Find). Counts up on each ask. */
   findAsked: number;
@@ -59,6 +62,8 @@ export const useUi = create<UiState>((set) => ({
   jumpTo: (jump) => set({ jump }),
   open: (dialog, chatId) => set({ dialog, dialogChatId: chatId ?? null }),
   close: () => set({ dialog: null, dialogChatId: null }),
+  linkOpened: null,
+  setLinkOpened: (linkOpened) => set({ linkOpened }),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
   findAsked: 0,
   findInChat: () => set((s) => ({ findAsked: s.findAsked + 1 })),

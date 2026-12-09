@@ -19,8 +19,6 @@ import {
   CheckCheck,
   Copy,
   EyeOff,
-  Flag,
-  ShieldCheck,
   UserPlus,
   Folder as FolderIcon,
   FolderInput,
@@ -37,7 +35,7 @@ import {
 } from "@selfchat/ui/icons";
 import { useAppState, useChats, useUpdateSettings } from "../core/queries";
 import { Avatar, Button, Dialog, Field, Input, Pane, cn, collapse, spring } from "@selfchat/ui";
-import { canManageChannels, firstTextChannel, hasUnread, may, mentionCount, useCommunities, type Community } from "../core/communities";
+import { canManageChannels, firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
 import { MUTE_FOR, useCommunityPrefs } from "../lib/community-prefs";
 import { errorMessage } from "../core/errors";
 import { useUi } from "../core/ui-store";
@@ -147,16 +145,7 @@ export function useCommunityItems() {
         icon: hideMuted ? <Check /> : <EyeOff />,
         run: () => setPrefs(c.id, { hideMuted: !hideMuted }),
       },
-      {
-        label: "Community settings",
-        icon: <Settings />,
-        run: () => {},
-        items: [
-          { label: "Overview…", icon: <Settings />, run: () => show("settings", c.id) },
-          { label: "Roles…", icon: <ShieldCheck />, run: () => show("roles", c.id) },
-          ...(may(c, "manageMessages") ? [{ label: "Reports…", icon: <Flag />, run: () => show("reports", c.id) }] : []),
-        ],
-      },
+      { label: "Community settings", icon: <Settings />, run: () => show("settings", c.id) },
       ...(manage
         ? [
             { label: "Create channel…", icon: <Plus />, run: () => show("addChannel", c.id, null) },

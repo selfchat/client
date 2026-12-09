@@ -93,6 +93,58 @@ impl Net {
         }
     }
 
+    /// Remembers a community's emoji pictures, so they can be fetched like
+    /// files in its messages. Their size comes with the download.
+    pub(crate) fn remember_emoji_files(&self, community: &str, emoji: &[proto::CommunityEmoji]) {
+        let mut known = self.community_files.known.lock().expect("community files lock");
+        for e in emoji {
+            known.entry(e.file.clone()).or_insert_with(|| {
+                let file = CommunityFile { id: e.file.clone(), name: e.name.clone(), mime: e.mime.clone(), size: 0, width: None, height: None };
+                (community.to_string(), file)
+            });
+        }
+    }
+
+    /// Uploads a picture as one of a community's own emoji.
+    pub(crate) async fn upload_community_emoji(&self, server: &str, community: &str, name: &str, f: &OutgoingFile) -> Result<()> {
+        let (mut reader, size, default_name) = crate::files::outgoing_reader(f)?;
+        if size > proto::limits::EMOJI_FILE {
+            return Err(Error::Protocol("That picture is too big for an emoji: 256 KB at most.".into()));
+        }
+        let mime = crate::rich::clean_mime(f.mime.as_deref().filter(|m| !m.is_empty()).unwrap_or_else(|| crate::rich::mime_for(&default_name)));
+        if !matches!(mime.as_str(), "image/png" | "image/gif" | "image/webp") {
+            return Err(Error::Protocol("An emoji is a PNG, GIF or WebP picture.".into()));
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        reader.read_to_end(&mut bytes)?;
+        let req = CommunityRequest::AddEmoji { community: community.into(), name: name.into(), mime, size: bytes.len() as u64 };
+        match self.send_with_bytes(server, &req, &bytes).await? {
+            CommunityResponse::Emoji { .. } => Ok(()),
+            _ => Err(Error::Protocol("The community server gave an unexpected answer.".into())),
+        }
+    }
+
+    /// A request whose bytes follow it on the stream (an upload), and its answer.
+    async fn send_with_bytes(&self, server: &str, req: &CommunityRequest, bytes: &[u8]) -> Result<CommunityResponse> {
+        let conn = self.community_conn(server).await?;
+        let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
+        send.write_all(&dm::encode_frame(req)?).await.map_err(net_err)?;
+        // A refused upload stops reading early; its answer says why.
+        let wrote = send.write_all(bytes).await;
+        let _ = send.finish();
+        let answer = tokio::time::timeout(REQUEST_TIMEOUT, super::community::read_frame(&mut recv)).await;
+        match answer {
+            Ok(Ok(body)) => match super::community::decode::<CommunityResponse>(&body)? {
+                CommunityResponse::Error { message, .. } => Err(Error::Protocol(message)),
+                other => Ok(other),
+            },
+            _ => {
+                wrote.map_err(net_err)?;
+                Err(Error::Network("The file didn't finish uploading to the community server.".into()))
+            }
+        }
+    }
+
     /// Whether this is a file in a community message seen this run.
     pub fn is_community_file(&self, file: &str) -> bool {
         self.community_files.known.lock().expect("community files lock").contains_key(file)
@@ -108,23 +160,9 @@ impl Net {
         let mut bytes = Vec::with_capacity(size as usize);
         reader.read_to_end(&mut bytes)?;
         let req = CommunityRequest::Upload { channel: channel.into(), name, mime, size: bytes.len() as u64, width: f.width, height: f.height };
-        let conn = self.community_conn(server).await?;
-        let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
-        send.write_all(&dm::encode_frame(&req)?).await.map_err(net_err)?;
-        // A refused upload stops reading early; its answer says why.
-        let wrote = send.write_all(&bytes).await;
-        let _ = send.finish();
-        let answer = tokio::time::timeout(REQUEST_TIMEOUT, super::community::read_frame(&mut recv)).await;
-        match answer {
-            Ok(Ok(body)) => match super::community::decode::<CommunityResponse>(&body)? {
-                CommunityResponse::Uploaded { file } => Ok(file.id),
-                CommunityResponse::Error { message, .. } => Err(Error::Protocol(message)),
-                _ => Err(Error::Protocol("The community server gave an unexpected answer.".into())),
-            },
-            _ => {
-                wrote.map_err(net_err)?;
-                Err(Error::Network("The file didn't finish uploading to the community server.".into()))
-            }
+        match self.send_with_bytes(server, &req, &bytes).await? {
+            CommunityResponse::Uploaded { file } => Ok(file.id),
+            _ => Err(Error::Protocol("The community server gave an unexpected answer.".into())),
         }
     }
 
@@ -141,7 +179,11 @@ impl Net {
         let mut last = Error::Network("Couldn't reach the community server.".into());
         for _ in 0..2 {
             match self.download_community_file(&server, &file, &path).await {
-                Ok(()) => return Ok(file),
+                Ok(size) => {
+                    let file = CommunityFile { size, ..file };
+                    self.community_files.known.lock().expect("community files lock").insert(id.to_string(), (community, file.clone()));
+                    return Ok(file);
+                }
                 Err(e @ Error::Protocol(_)) => return Err(e),
                 Err(e) => {
                     last = e;
@@ -152,7 +194,8 @@ impl Net {
         Err(last)
     }
 
-    async fn download_community_file(&self, server: &str, file: &CommunityFile, path: &Path) -> Result<()> {
+    /// Fetches a file into `path`; returns its size.
+    async fn download_community_file(&self, server: &str, file: &CommunityFile, path: &Path) -> Result<u64> {
         let conn = self.community_conn(server).await?;
         let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
         send.write_all(&dm::encode_frame(&CommunityRequest::Download { file: file.id.clone() })?).await.map_err(net_err)?;
@@ -187,7 +230,10 @@ impl Net {
         .await;
         drop(out);
         match result {
-            Ok(()) => Ok(std::fs::rename(&tmp, path)?),
+            Ok(()) => {
+                std::fs::rename(&tmp, path)?;
+                Ok(size)
+            }
             Err(e) => {
                 let _ = std::fs::remove_file(&tmp);
                 Err(e)

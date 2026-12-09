@@ -28,9 +28,9 @@ tauri-build = { version = "2", features = [] }
 selfchat-core = { workspace = true, features = ["specta"] }
 selfchat-proto.workspace = true
 # The built-in mailbox: the same node as selfchat-server, in-process.
-selfchat-mailbox = { git = "https://github.com/selfchat/mailbox-server", tag = "v0.29.1", default-features = false, features = ["iroh", "gifs"] }
+selfchat-mailbox = { git = "https://github.com/selfchat/mailbox-server", tag = "v0.30.0", default-features = false, features = ["iroh", "gifs"] }
 # GIF search from selfchat/gif-relay, for searching directly.
-selfchat-gifs = { git = "https://github.com/selfchat/gif-relay", tag = "v0.1.0" }
+selfchat-gifs = { git = "https://github.com/selfchat/gif-relay", tag = "v0.2.0" }
 serde.workspace = true
 base64 = "0.22"
 serde_json.workspace = true
@@ -49,11 +49,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
 specta-typescript = "=0.0.9"
 
-# Desktop only: starting with the computer, one copy at a time, updates and
+# Desktop only: starting with the computer, one copy at a time, selfchat links, updates and
 # the system idle time. iPad and phones have none of these.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = "2"
-tauri-plugin-single-instance = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+# selfchat links clicked in a browser or another app open in selfchat.
+tauri-plugin-deep-link = "2"
 tauri-plugin-updater = "2"
 # Push to talk while selfchat isn't in front.
 tauri-plugin-global-shortcut = "2"

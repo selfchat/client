@@ -470,4 +470,83 @@ mod tests {
         assert!(matches!(b.process(b"g", &removal).unwrap(), Processed::Commit { removed_me: false, .. }));
         assert_eq!(b.members(b"g").unwrap().len(), 2);
     }
+
+    /// Devices whose keys never change, so state saved by one version of
+    /// OpenMLS can be loaded by the next.
+    fn fixed_device(n: u8) -> Mls {
+        let words = RecoveryWords::from_entropy(&[n; 32]);
+        let key = DeviceKey::from_bytes(&[n.wrapping_add(100); 32]);
+        let cert = words.identity().certify(&key, 1_700_000_000);
+        Mls::new(&key, &cert, None).unwrap()
+    }
+
+    fn fixed_device_from(n: u8, snapshot: &[u8]) -> Mls {
+        let words = RecoveryWords::from_entropy(&[n; 32]);
+        let key = DeviceKey::from_bytes(&[n.wrapping_add(100); 32]);
+        let cert = words.identity().certify(&key, 1_700_000_000);
+        Mls::new(&key, &cert, Some(snapshot)).unwrap()
+    }
+
+    const SAVED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mls-saved");
+
+    /// Writes the saved state `state_saved_before_an_update_still_works`
+    /// loads. Run it only on the OpenMLS version whose state you want to
+    /// keep (it was made on OpenMLS 0.9):
+    /// `cargo test -p selfchat-core --lib mls::tests::save_state_for_later -- --ignored`
+    #[test]
+    #[ignore]
+    fn save_state_for_later() {
+        let (alice, bob, carol) = (fixed_device(1), fixed_device(2), fixed_device(3));
+        alice.create_group(b"saved").unwrap();
+        let kb = alice.validate_key_package(&bob.key_package().unwrap()).unwrap().0;
+        let (_, welcome) = alice.add_members(b"saved", &[kb]).unwrap();
+        bob.join(&welcome).unwrap();
+        // A few messages each way, so both sides have moved their ratchets on.
+        for i in 0..3 {
+            let ct = alice.encrypt(b"saved", format!("hello {i}").as_bytes()).unwrap();
+            bob.process(b"saved", &ct).unwrap();
+            let ct = bob.encrypt(b"saved", format!("hi {i}").as_bytes()).unwrap();
+            alice.process(b"saved", &ct).unwrap();
+        }
+        // One message Bob hasn't read yet, and a key package Carol published.
+        let waiting = alice.encrypt(b"saved", b"sent before the update").unwrap();
+        let carol_kp = carol.key_package().unwrap();
+        std::fs::create_dir_all(SAVED).unwrap();
+        for (name, bytes) in [
+            ("alice.bin", alice.snapshot()),
+            ("bob.bin", bob.snapshot()),
+            ("carol.bin", carol.snapshot()),
+            ("carol-key-package.bin", carol_kp),
+            ("waiting.bin", waiting),
+        ] {
+            std::fs::write(format!("{SAVED}/{name}"), bytes).unwrap();
+        }
+    }
+
+    /// State saved by an older OpenMLS (see `save_state_for_later`) loads,
+    /// reads what was waiting, keeps talking, and admits someone from a key
+    /// package published before the update.
+    #[test]
+    fn state_saved_before_an_update_still_works() {
+        let read = |name: &str| std::fs::read(format!("{SAVED}/{name}")).unwrap();
+        let alice = fixed_device_from(1, &read("alice.bin"));
+        let bob = fixed_device_from(2, &read("bob.bin"));
+        let carol = fixed_device_from(3, &read("carol.bin"));
+
+        match bob.process(b"saved", &read("waiting.bin")).unwrap() {
+            Processed::App { data, .. } => assert_eq!(data, b"sent before the update"),
+            _ => panic!("expected the waiting message"),
+        }
+        let ct = bob.encrypt(b"saved", b"after the update").unwrap();
+        assert!(matches!(alice.process(b"saved", &ct).unwrap(), Processed::App { data, .. } if data == b"after the update"));
+
+        let (kc, _) = alice.validate_key_package(&read("carol-key-package.bin")).unwrap();
+        let (commit, welcome) = alice.add_members(b"saved", &[kc]).unwrap();
+        assert!(matches!(bob.process(b"saved", &commit).unwrap(), Processed::Commit { .. }));
+        assert_eq!(carol.join(&welcome).unwrap(), b"saved");
+        let ct = carol.encrypt(b"saved", b"hello both").unwrap();
+        assert!(matches!(alice.process(b"saved", &ct).unwrap(), Processed::App { .. }));
+        assert!(matches!(bob.process(b"saved", &ct).unwrap(), Processed::App { .. }));
+        assert_eq!(bob.members(b"saved").unwrap().len(), 3);
+    }
 }

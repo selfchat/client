@@ -7,6 +7,12 @@
 
 
 export const commands = {
+/**
+ * The links opened since the last call, oldest first.
+ */
+async takeOpenedLinks() : Promise<string[]> {
+    return await TAURI_INVOKE("take_opened_links");
+},
 async getState() : Promise<Result<AppState, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_state") };
@@ -2038,6 +2044,51 @@ async communityMessages(communityId: string, channelId: string, before: string |
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Searches a community's messages (one channel's, with `filter.chatId`),
+ * newest first; a page older than `olderThan` when given.
+ */
+async searchCommunity(communityId: string, words: string, filter: SearchFilter, olderThan: string | null) : Promise<Result<CommunitySearchPage, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("search_community", { communityId, words, filter, olderThan }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds an emoji of a community's own from a picture you chose.
+ */
+async addCommunityEmoji(communityId: string, name: string, picture: OutgoingFile) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_community_emoji", { communityId, name, picture }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Gives one of a community's emoji another name.
+ */
+async renameCommunityEmoji(communityId: string, emojiId: string, name: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_community_emoji", { communityId, emojiId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Removes one of a community's emoji.
+ */
+async removeCommunityEmoji(communityId: string, emojiId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_community_emoji", { communityId, emojiId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async sendCommunityMessage(communityId: string, channelId: string, text: string, nonce: string, replyTo: string | null, files: OutgoingFile[], mentions: string[]) : Promise<Result<Message, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("send_community_message", { communityId, channelId, text, nonce, replyTo, files, mentions }) };
@@ -2961,6 +3012,14 @@ can: Permission[];
  */
 voiceLimit: number | null }
 /**
+ * One of a community's own emoji.
+ */
+export type CommunityEmojiView = { id: string; name: string; 
+/**
+ * Its picture: a community file id, shown like a file in a message.
+ */
+file: string }
+/**
  * What an invite leads to, before joining.
  */
 export type CommunityInvitePreview = { 
@@ -3046,6 +3105,14 @@ position: number;
  */
 listed?: boolean; permissions?: Permission[] }
 /**
+ * A page of a community search's results, newest first.
+ */
+export type CommunitySearchPage = { messages: Message[]; 
+/**
+ * Older pages have more.
+ */
+more: boolean }
+/**
  * A community you're in, with its channels and members.
  */
 export type CommunityView = { 
@@ -3081,6 +3148,18 @@ loose: string[]; categories: CommunityCategoryView[];
  * Who's in its voice channels right now.
  */
 voice: CommunityVoiceView[]; 
+/**
+ * The community's own emoji, written `:name:`.
+ */
+emoji: CommunityEmojiView[]; 
+/**
+ * Its server can search its messages.
+ */
+canSearch: boolean; 
+/**
+ * Its server keeps emoji of its own.
+ */
+canHaveEmoji: boolean; 
 /**
  * Its server couldn't be reached: only the name is known.
  */
@@ -3901,7 +3980,8 @@ export type MessagesFrom =
  */
 "request" | 
 /**
- * People from a shared group can write to you straight away.
+ * People from a shared group or community can write to you straight
+ * away.
  */
 "anyone"
 /**
@@ -4070,6 +4150,10 @@ export type Permission =
  */
 "invite" | "removeMembers" | "banMembers" | 
 /**
+ * Add, rename and remove the community's own emoji.
+ */
+"manageEmoji" | 
+/**
  * Everything, everywhere, like the owner (except removing the owner).
  */
 "manageCommunity" | 
@@ -4157,6 +4241,21 @@ mediaFromFriends: MediaRule;
  */
 mediaFromOthers: MediaRule; 
 /**
+ * Pictures and files from people who aren't your friends, in a
+ * community's channels.
+ */
+mediaFromCommunities: MediaRule; 
+/**
+ * Communities whose people can't send you a friend request, even with
+ * "People in your groups and communities" on.
+ */
+requestsNotFrom?: string[]; 
+/**
+ * Direct messages from people in one community, by its id: overrides
+ * [`Self::messages`] for them.
+ */
+communityMessages?: Partial<{ [key in string]: MessagesFrom }>; 
+/**
  * Who sees when you're online.
  */
 onlineTo: OnlineTo; 
@@ -4213,11 +4312,11 @@ nameColor?: string | null }
  */
 export type ProfileTo = 
 /**
- * Friends and everyone in your groups.
+ * Friends and everyone in your groups and communities.
  */
 "groups" | 
 /**
- * Friends, and groups of up to [`SMALL_GROUP`] people.
+ * Friends, and groups and communities of up to [`SMALL_GROUP`] people.
  */
 "smallGroups" | 
 /**
@@ -4341,7 +4440,8 @@ link: boolean;
  */
 friendsOfFriends: boolean; 
 /**
- * People in your groups.
+ * People in your groups and communities (except the communities in
+ * [`PrivacySettings::requests_not_from`]).
  */
 groups: boolean }
 /**

@@ -1,4 +1,4 @@
-import { Fragment, useRef } from "react";
+import { useRef } from "react";
 import { CallRow } from "./call";
 import { ChatMessage, type Person } from "./message";
 import { messageKey, useAppState } from "../core/queries";
@@ -7,6 +7,14 @@ import { dayLabel, isSameDay } from "../lib/format";
 
 // Messages from the same person within this gap are grouped.
 const GROUP_MS = 5 * 60 * 1000;
+
+/**
+ * A row the browser skips drawing while it's off screen, sized from its
+ * last drawn height (or a guess until then). The row under the pointer or
+ * holding focus is drawn in full, so its toolbar and menus aren't cut off.
+ */
+const ROW =
+  "[content-visibility:auto] [contain-intrinsic-block-size:auto_64px] hover:[content-visibility:visible] focus-within:[content-visibility:visible]";
 
 
 /** The messages of a chat or channel: day dividers, grouped runs and the unread divider. */
@@ -66,7 +74,9 @@ export function MessageList({
         const author = people.get(m.mine ? me : m.authorId) ?? { name: "Someone", color: "#6c7168", avatar: null };
         return (
           // The key it had while sending, so the row stays put when it's confirmed.
-          <Fragment key={messageKey(m.id)}>
+          // Rows off screen aren't drawn (ROW): long chats scroll smoothly,
+          // and every message stays in the page for jumping and finding.
+          <div key={messageKey(m.id)} data-row className={ROW}>
             {newDay && (
               <div className="my-3 flex items-center gap-3 px-4 text-[11.5px] text-faint">
                 <span className="h-px flex-1 bg-line" />
@@ -106,7 +116,7 @@ export function MessageList({
               mineColor={mineColor}
             />
             )}
-          </Fragment>
+          </div>
         );
       })}
     </>
@@ -117,7 +127,21 @@ export function MessageList({
 export function jumpTo(id: string) {
   const el = document.getElementById(`msg-${id}`);
   if (!el) return;
-  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  const box = el.closest<HTMLElement>("[data-chat-scroller]");
+  const far = box && Math.abs(el.getBoundingClientRect().top - box.getBoundingClientRect().top) > box.clientHeight * 2;
+  if (!far) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  else {
+    // Rows on the way haven't been drawn, so their heights are guesses:
+    // go straight there, then again as the rows around it are drawn.
+    el.scrollIntoView({ block: "center" });
+    let tries = 0;
+    const settle = () => {
+      const was = el.getBoundingClientRect().top;
+      el.scrollIntoView({ block: "center" });
+      if (++tries < 6 && Math.abs(el.getBoundingClientRect().top - was) > 1) setTimeout(settle, 40);
+    };
+    setTimeout(settle, 40);
+  }
   el.classList.add("bg-volt-soft");
   setTimeout(() => el.classList.remove("bg-volt-soft"), 1200);
 }

@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, ChevronRight, Copy, Flag, Hash, Search, Server, ShieldCheck, Trash2, Volume2 } from "@selfchat/ui/icons";
+import { Check, Copy, Hash, Search, Server, Trash2, Volume2 } from "@selfchat/ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { AnimatePresence, motion } from "motion/react";
@@ -13,8 +13,8 @@ import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch
 import { ConfirmDialog } from "./confirm-dialog";
 import { PrivacyNote } from "./community-setup";
 import { LIVE, may, useCommunities, type Community } from "../core/communities";
-import { MemberRolesDialog, PermissionsDialog, RoleDialog, RolesDialog, myRolesText } from "./community-roles";
-import { ReportDialog, ReportsDialog } from "./community-reports";
+import { MemberRolesDialog, PermissionsDialog, RoleDialog, myRolesText } from "./community-roles";
+import { ReportDialog } from "./community-reports";
 import { api, errorMessage } from "../core/api";
 import type { CommunityInviteView } from "../core/bindings";
 import { qk, useChats, useProfile } from "../core/queries";
@@ -51,7 +51,14 @@ type Kind =
   | "report"
   | "reports";
 
+/** The sections of the community settings window (community-settings.tsx). */
+export type SettingsSection = "overview" | "emoji" | "members" | "roles" | "invites" | "reports";
+
 interface DialogState {
+  /** The community settings window: which community, at which section. Dialogs open over it. */
+  settings: { communityId: string; section: SettingsSection } | null;
+  openSettings: (communityId: string, section?: SettingsSection) => void;
+  closeSettings: () => void;
   kind: Kind | null;
   communityId: string | null;
   /** What the dialog is about: the category a new channel starts in, or the channel or category to change. */
@@ -61,10 +68,17 @@ interface DialogState {
 }
 
 export const useCommunityDialog = create<DialogState>((set) => ({
+  settings: null,
+  openSettings: (communityId, section = "overview") => set({ settings: { communityId, section } }),
+  closeSettings: () => set({ settings: null }),
   kind: null,
   communityId: null,
   target: null,
-  show: (kind, communityId, target = null) => set({ kind, communityId, target }),
+  show: (kind, communityId, target = null) =>
+    // Settings, roles and reports are sections of the settings window, not dialogs.
+    kind === "settings" || kind === "roles" || kind === "reports"
+      ? set({ settings: { communityId, section: kind === "settings" ? "overview" : kind } })
+      : set({ kind, communityId, target }),
   hide: () => set({ kind: null }),
 }));
 
@@ -84,7 +98,6 @@ export function CommunityDialogs() {
   return (
     <>
       <InviteDialog open={kind === "invite"} onClose={hide} community={c} />
-      <SettingsDialog open={kind === "settings"} onClose={hide} community={c} />
       <NotificationsDialog open={kind === "notifications"} onClose={hide} community={c} />
       <AddChannelDialog open={kind === "addChannel"} onClose={hide} community={c} categoryId={target} />
       <AddCategoryDialog open={kind === "addCategory"} onClose={hide} community={c} />
@@ -96,12 +109,10 @@ export function CommunityDialogs() {
         onDelete={() => target && show("deleteChannel", c.id, target)}
       />
       <RenameCategoryDialog open={kind === "renameCategory"} onClose={hide} community={c} categoryId={target} />
-      <RolesDialog open={kind === "roles"} onClose={hide} community={c} onOpenRole={(id) => show("role", c.id, id)} />
-      <RoleDialog open={kind === "role"} onClose={hide} community={c} roleId={target} onBack={() => show("roles", c.id)} />
+      <RoleDialog open={kind === "role"} onClose={hide} community={c} roleId={target} onBack={hide} />
       <MemberRolesDialog open={kind === "memberRoles"} onClose={hide} community={c} memberId={target} />
       <PermissionsDialog open={kind === "permissions"} onClose={hide} community={c} placeId={target} />
       <ReportDialog open={kind === "report"} onClose={hide} community={c} target={target} />
-      <ReportsDialog open={kind === "reports"} onClose={hide} community={c} onRemove={(id) => show("removeMember", c.id, id)} />
       <ConfirmDialog
         open={kind === "deleteChannel"}
         onClose={hide}
@@ -332,7 +343,8 @@ function SendToFriends({ link }: { link: string }) {
 }
 
 /** The community's invites that still work, each with when it stops and Turn off. */
-function InvitesList({ community }: { community: Community }) {
+/** Every invite that still works, who made it, its uses and expiry, and Turn off. */
+export function InvitesList({ community }: { community: Community }) {
   const [invites, setInvites] = useState<CommunityInviteView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -373,7 +385,6 @@ function InvitesList({ community }: { community: Community }) {
   };
   return (
     <div className="flex flex-col gap-1.5">
-      <h3 className="text-[12px] tracking-wide text-muted uppercase">Invites</h3>
       {error && (
         <p role="alert" className="text-[13px] text-danger">
           {error}
@@ -413,23 +424,14 @@ function InvitesList({ community }: { community: Community }) {
   );
 }
 
-function SettingsDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
+/** A community's name, description and address, in community settings. Read-only unless you may manage it. */
+export function OverviewSection({ community }: { community: Community }) {
   const owner = may(community, "manageCommunity");
-  const show = useCommunityDialog((s) => s.show);
   const updateCommunity = useCommunities((s) => s.updateCommunity);
   const [name, setName] = useState(community.name);
   const [description, setDescription] = useState(community.description ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (open) {
-      setName(community.name);
-      setDescription(community.description ?? "");
-      setError(null);
-    }
-    // Only when it opens: a live update mustn't wipe what you're typing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
   const changed = name.trim() !== community.name || description.trim() !== (community.description ?? "");
   const save = async () => {
     if (!name.trim() || !changed || busy) return;
@@ -447,70 +449,41 @@ function SettingsDialog({ open, onClose, community }: { open: boolean; onClose: 
     }
   };
   return (
-    <Dialog open={open} onClose={onClose} title="Community settings" description={`How ${community.name} is set up.`}>
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} readOnly={!owner} maxLength={100} aria-label="Community name" />
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <Field label="Name">
+        <Input value={name} onChange={(e) => setName(e.target.value)} readOnly={!owner} maxLength={100} aria-label="Community name" />
+      </Field>
+      {(owner || community.description) && (
+        <Field label="Description" hint={owner ? "What the community is for. People see it before they join." : undefined}>
+          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} readOnly={!owner} maxLength={1024} rows={3} aria-label="Description" />
         </Field>
-        {(owner || community.description) && (
-          <Field label="Description" hint={owner ? "What the community is for. People see it before they join." : undefined}>
-            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} readOnly={!owner} maxLength={1024} rows={2} aria-label="Description" />
-          </Field>
-        )}
-        {error && (
-          <p role="alert" className="text-[13px] text-danger">
-            {error}
-          </p>
-        )}
-        {owner && (
-          <div className="flex justify-end">
-            <Button type="submit" variant="primary" disabled={!name.trim() || !changed || busy}>
-              {busy && <Spinner />}
-              Save
-            </Button>
-          </div>
-        )}
-        <AddressRow community={community} />
-        <div className="rounded-2xl border border-line bg-surface px-2 py-1">
-          <SettingsLink
-            icon={<ShieldCheck />}
-            title="Roles"
-            detail={`Yours: ${myRolesText(community)}`}
-            onClick={() => show("roles", community.id)}
-          />
-          {may(community, "manageMessages") && (
-            <SettingsLink icon={<Flag />} title="Reports" detail="Messages and people members reported." onClick={() => show("reports", community.id)} />
-          )}
+      )}
+      {error && (
+        <p role="alert" className="text-[13px] text-danger">
+          {error}
+        </p>
+      )}
+      {owner && (
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" disabled={!name.trim() || !changed || busy}>
+            {busy && <Spinner />}
+            Save
+          </Button>
         </div>
-        <PrivacyNote />
-        {open && <InvitesList community={community} />}
-        <p className="text-[13px] text-faint">Changing the picture comes in a later update.</p>
-      </form>
-    </Dialog>
+      )}
+      <AddressRow community={community} />
+      <p className="text-[12.5px] text-faint">Your roles: {myRolesText(community)}</p>
+      <PrivacyNote />
+    </form>
   );
 }
 
-/** A row in settings that opens another dialog. */
-function SettingsLink({ icon, title, detail, onClick }: { icon: React.ReactNode; title: string; detail: string; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-hover [&>svg]:size-4">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-surface-2 text-muted [&_svg]:size-4">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block font-medium">{title}</span>
-        <span className="block truncate text-[12.5px] text-faint">{detail}</span>
-      </span>
-      <ChevronRight className="text-faint" />
-    </button>
-  );
-}
-
-/** A channel's name and topic, for owners and moderators, and deleting it. */
 function ChannelSettingsDialog({
   open,
   onClose,

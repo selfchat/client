@@ -452,7 +452,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       </AnimatePresence>
       {!group && chat.members[0] && <KeyChangedBar contact={chat.members[0]} />}
 
-      <div ref={scroller} onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
+      <div ref={scroller} data-chat-scroller onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
         <div ref={content}>
         {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
         {list && hasOlder(chat.id) && (

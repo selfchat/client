@@ -398,3 +398,20 @@ async fn new_recovery_words_replace_the_backups_the_old_ones_open() {
     assert_eq!(after.len(), 1, "{after:?}");
     assert_ne!(after[0].split('/').next(), before[0].split('/').next(), "in the new words' folder");
 }
+
+/// A backup that started before the recovery words were replaced doesn't
+/// put a backup the new words open in the old words' folder.
+#[test]
+fn a_backup_started_before_new_words_stops() {
+    let a = alice();
+    let old = a.core.with(|s| Ok(account_folder(&s.words))).unwrap();
+    assert!(a.core.backup_for_folder(&old).is_ok());
+    // The words change while that backup is on its way.
+    a.core.replace_recovery_words(&[]).unwrap();
+    assert!(a.core.backup_for_folder(&old).is_err(), "the old folder gets nothing sealed with the new words");
+    let new = a.core.with(|s| Ok(account_folder(&s.words))).unwrap();
+    assert_ne!(new, old);
+    let sealed = a.core.backup_for_folder(&new).unwrap();
+    let words = RecoveryWords::parse(&a.core.recovery_words().unwrap().join(" ")).unwrap();
+    assert!(backup::open(&sealed, &words).is_ok(), "the new folder's backup opens with the new words");
+}

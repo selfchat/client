@@ -154,6 +154,22 @@ impl Core {
         Ok(())
     }
 
+    /// A direct chat with someone who isn't your friend, whom you share no
+    /// group with, and whose only communities with you have more than
+    /// [`crate::SMALL_GROUP`] people.
+    fn only_big_communities(&self, s: &Session, chat_id: &str) -> Result<bool> {
+        if s.store.chat_kind(chat_id)?.as_deref() != Some("direct") {
+            return Ok(false);
+        }
+        let me = s.me();
+        let Some(them) = s.store.chat_members(chat_id)?.into_iter().find(|m| *m != me) else { return Ok(false) };
+        if !s.store.is_contact_hidden(&them)? || s.store.shares_group(&them)? {
+            return Ok(false);
+        }
+        let shared = s.store.shared_communities(&them)?;
+        Ok(!shared.is_empty() && shared.iter().all(|(_, size)| *size > crate::SMALL_GROUP))
+    }
+
     /// Your profile for one chat. With "Your profile: friends only", a chat
     /// with anyone who isn't your friend gets only your name and colour;
     /// what they already had stays as it was.
@@ -161,8 +177,14 @@ impl Core {
         let msg = Self::profile_message(p);
         match s.store.settings()?.privacy.profile_now() {
             crate::ProfileTo::Groups => return Ok(msg),
-            // Small groups get it too; bigger ones only from friends.
-            crate::ProfileTo::SmallGroups if s.store.chat_members(chat_id)?.len() <= crate::SMALL_GROUP => return Ok(msg),
+            // Small groups get it too; bigger ones only from friends. A
+            // direct chat with someone you know only from big communities
+            // counts as one of those communities.
+            crate::ProfileTo::SmallGroups
+                if s.store.chat_members(chat_id)?.len() <= crate::SMALL_GROUP && !self.only_big_communities(s, chat_id)? =>
+            {
+                return Ok(msg)
+            }
             _ => {}
         }
         let me = s.me();

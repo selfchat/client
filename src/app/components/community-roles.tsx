@@ -7,7 +7,8 @@
  */
 import { useEffect, useState } from "react";
 import { Reorder, useDragControls } from "motion/react";
-import { ChevronRight, GripVertical, Plus, Trash2, UserRound } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal, Pencil, Plus, Search, Trash2, UserRound } from "@selfchat/ui/icons";
+import { useContextMenu, type MenuItem } from "./people";
 import { Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, cn } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import {
@@ -84,23 +85,28 @@ function useChange() {
 // The list -----------------------------------------------------------------
 
 /** The community's roles in order, highest first: drag the ones below yours to reorder, or open one to change it. */
-export function RolesDialog({ open, onClose, community, onOpenRole }: { open: boolean; onClose: () => void; community: Community; onOpenRole: (id: string) => void }) {
-  const { createRole, setRoleOrder } = useCommunities.getState();
+/**
+ * The roles list in community settings: every role with its member count,
+ * highest first, a search box, Create role, and "Default permissions" (what
+ * everyone may do) at the bottom. Drag the ones below yours to reorder
+ * them; each has Edit and a menu.
+ */
+export function RolesSection({ community, onOpenRole }: { community: Community; onOpenRole: (id: string) => void }) {
+  const { createRole, setRoleOrder, deleteRole } = useCommunities.getState();
   const mine = rolesBelowMe(community).map((r) => r.id);
   const fixed = serverRoles(community).filter((r) => !r.everyone && !mine.includes(r.id));
   const [order, setOrder] = useState(mine);
+  const [query, setQuery] = useState("");
+  const [deleting, setDeleting] = useState<Role | null>(null);
   const change = useChange();
   const manage = may(community, "manageRoles");
+  const menu = useContextMenu();
   // Follow the server, except while you're dragging.
   const [dragging, setDragging] = useState(false);
   const key = mine.join(",");
   useEffect(() => {
     if (!dragging) setOrder(key ? key.split(",") : []);
   }, [key, dragging]);
-  useEffect(() => {
-    if (open) change.setError(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
   const save = (next: string[]) => {
     if (next.join(",") === mine.join(",")) return;
     void change.run(() => setRoleOrder(community.id, [...fixed.map((r) => r.id), ...next]));
@@ -122,22 +128,70 @@ export function RolesDialog({ open, onClose, community, onOpenRole }: { open: bo
       const id = await createRole(community.id, { name: "New role", color: null, permissions: [] });
       onOpenRole(id);
     });
+  const q = query.trim().toLowerCase();
+  const matches = (r: Role) => !q || r.name.toLowerCase().includes(q);
+  /** A role's menu: edit, and for the ones below yours, move and delete. */
+  const openMenu = (e: React.MouseEvent, r: Role) => {
+    const at = order.indexOf(r.id);
+    const items: MenuItem[] = [{ label: manage && at >= 0 ? "Edit role" : "View role", icon: <Pencil />, run: () => onOpenRole(r.id) }];
+    if (manage && at >= 0) {
+      items.push(
+        { label: "Move up", icon: <ArrowUp />, disabled: at === 0, run: () => move(r.id, -1) },
+        { label: "Move down", icon: <ArrowDown />, disabled: at === order.length - 1, run: () => move(r.id, 1) },
+        { label: "Delete role", icon: <Trash2 />, danger: true, run: () => setDeleting(r) },
+      );
+    }
+    menu.open(e, items);
+  };
+  const row = (r: Role, extra: { detail?: string; grip?: boolean } = {}) => ({
+    role: r,
+    count: r.everyone ? community.members.length : count(r.id),
+    onOpen: () => onOpenRole(r.id),
+    onMenu: (e: React.MouseEvent) => openMenu(e, r),
+    editable: manage && (r.everyone || order.includes(r.id)),
+    ...extra,
+  });
+  const searching = !!q;
   return (
-    <Dialog open={open} onClose={onClose} title="Roles" description="What people may do. Higher roles come first; you can change the ones below yours.">
-      <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
+      {menu.menu}
+      <div className="flex items-center gap-2">
+        <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] border border-line bg-surface px-3 focus-within:border-line-strong">
+          <Search className="size-3.5 shrink-0 text-faint" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search roles"
+            aria-label="Search roles"
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-fg outline-none placeholder:text-faint"
+          />
+        </label>
+        {manage && (
+          <Button variant="primary" disabled={change.busy} onClick={create}>
+            {change.busy ? <Spinner /> : <Plus />}
+            Create role
+          </Button>
+        )}
+      </div>
+      {everyone && !searching && (
         <ul className="rounded-2xl border border-line bg-surface px-2 py-1">
-          {fixed.map((r) => (
-            <RoleRow key={r.id} role={r} count={count(r.id)} onOpen={() => onOpenRole(r.id)} />
-          ))}
+          <RoleRow {...row(everyone, { detail: "What every member may do" })} title="Default permissions" />
+        </ul>
+      )}
+      <ul className="rounded-2xl border border-line bg-surface px-2 py-1">
+        {fixed.filter(matches).map((r) => (
+          <RoleRow key={r.id} {...row(r)} />
+        ))}
+        {searching ? (
+          order.map(role).filter((r): r is Role => !!r && matches(r)).map((r) => <RoleRow key={r.id} {...row(r)} />)
+        ) : (
           <Reorder.Group as="div" axis="y" values={order} onReorder={setOrder} className="flex flex-col">
             {order.map((id) => {
               const r = role(id);
               return r ? (
                 <DraggableRole
                   key={id}
-                  role={r}
-                  count={count(id)}
-                  onOpen={() => onOpenRole(id)}
+                  row={row(r)}
                   onMove={(by) => move(id, by)}
                   onDragStart={() => setDragging(true)}
                   onDragEnd={() => {
@@ -148,62 +202,86 @@ export function RolesDialog({ open, onClose, community, onOpenRole }: { open: bo
               ) : null;
             })}
           </Reorder.Group>
-          {everyone && <RoleRow role={everyone} count={community.members.length} onOpen={() => onOpenRole(everyone.id)} detail="Every member" />}
-        </ul>
-        <Problem text={change.error} />
-        {manage && (
-          <div className="flex justify-end">
-            <Button variant="primary" disabled={change.busy} onClick={create}>
-              {change.busy ? <Spinner /> : <Plus />}
-              Create role
-            </Button>
-          </div>
         )}
-      </div>
-    </Dialog>
-  );
-}
-
-function RoleRow({ role, count, onOpen, detail, grip }: { role: Role; count: number; onOpen: () => void; detail?: string; grip?: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-1">
-      {grip ?? <span className="w-7 shrink-0" />}
-      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-hover">
-        <Dot color={role.color} />
-        <span className="min-w-0 flex-1 truncate font-medium">{role.name}</span>
-        <span className="text-[12.5px] text-faint">{detail ?? (count === 1 ? "1 person" : `${count} people`)}</span>
-        <ChevronRight className="size-4 text-faint" />
-      </button>
+        {searching && ![...fixed, ...order.map(role)].some((r) => r && matches(r)) && (
+          <li className="px-2 py-3 text-[13px] text-faint">No roles match “{query.trim()}”.</li>
+        )}
+      </ul>
+      <Problem text={change.error} />
+      <ConfirmDialog
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        title="Delete role"
+        description={`${deleting?.name ?? "The role"} goes, and ${deleting && count(deleting.id) === 1 ? "the 1 person" : `the ${deleting ? count(deleting.id) : 0} people`} with it lose what it allowed.`}
+        action="Delete role"
+        danger
+        onConfirm={() => (deleting ? deleteRole(community.id, deleting.id) : undefined)}
+      />
     </div>
   );
 }
 
+interface RowProps {
+  role: Role;
+  count: number;
+  onOpen: () => void;
+  onMenu: (e: React.MouseEvent) => void;
+  editable: boolean;
+  detail?: string;
+  title?: string;
+}
+
+function RoleRow({ role, count, onOpen, onMenu, editable, detail, title, grip }: RowProps & { grip?: React.ReactNode }) {
+  return (
+    <li className="flex list-none items-center gap-1" onContextMenu={onMenu}>
+      {grip ?? <span className="w-7 shrink-0" />}
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-hover">
+        <Dot color={role.color} />
+        <span className="min-w-0 flex-1 truncate font-medium">{title ?? role.name}</span>
+        <span className="flex items-center gap-1 text-[12.5px] text-faint">
+          {!detail && <UserRound className="size-3.5" />}
+          {detail ?? count}
+        </span>
+      </button>
+      <Button size="sm" variant="ghost" onClick={onOpen}>
+        {editable ? "Edit" : "View"}
+      </Button>
+      <button
+        type="button"
+        aria-label={`More for ${title ?? role.name}`}
+        data-tooltip="More"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          onMenu({ ...e, clientX: r.left, clientY: r.bottom + 4, preventDefault: () => {} } as React.MouseEvent);
+        }}
+        className="flex size-8 shrink-0 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
+      >
+        <MoreHorizontal className="size-4" />
+      </button>
+    </li>
+  );
+}
+
 function DraggableRole({
-  role,
-  count,
-  onOpen,
+  row,
   onMove,
   onDragStart,
   onDragEnd,
 }: {
-  role: Role;
-  count: number;
-  onOpen: () => void;
+  row: RowProps;
   onMove: (by: number) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
 }) {
   const controls = useDragControls();
   return (
-    <Reorder.Item as="div" value={role.id} dragListener={false} dragControls={controls} onDragStart={onDragStart} onDragEnd={onDragEnd} className="relative rounded-lg bg-surface">
+    <Reorder.Item as="div" value={row.role.id} dragListener={false} dragControls={controls} onDragStart={onDragStart} onDragEnd={onDragEnd} className="relative rounded-lg bg-surface">
       <RoleRow
-        role={role}
-        count={count}
-        onOpen={onOpen}
+        {...row}
         grip={
           <button
             type="button"
-            aria-label={`Move ${role.name}`}
+            aria-label={`Move ${row.role.name}`}
             data-tooltip="Drag, or use the arrow keys"
             className="flex size-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-faint hover:bg-hover active:cursor-grabbing"
             onPointerDown={(e) => controls.start(e)}

@@ -282,6 +282,8 @@ export interface EmojiSuggestion {
   emoji: string;
   /** Its short name, without colons. */
   name: string;
+  /** A community's own emoji: its picture, shown instead of `emoji`. */
+  picture?: string;
 }
 
 /** The ":name" just before the cursor, if any: two letters at least. */
@@ -634,7 +636,11 @@ export const Composer = forwardRef<
                   </>
                 ) : (
                   <>
-                    <span className="emoji-glyph w-6 text-center text-[20px] leading-none">{m.e.emoji}</span>
+                    {m.e.picture ? (
+                      <img src={m.e.picture} alt="" className="size-6 object-contain" />
+                    ) : (
+                      <span className="emoji-glyph w-6 text-center text-[20px] leading-none">{m.e.emoji}</span>
+                    )}
                     <span className="text-[13.5px] text-fg">:{m.e.name}:</span>
                   </>
                 )}

@@ -54,7 +54,7 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     } else if (opened.current !== id) {
       opened.current = id;
       const divider = el.querySelector<HTMLElement>("[data-unread-divider]");
-      el.scrollTop = divider ? divider.offsetTop - 12 : el.scrollHeight;
+      el.scrollTop = divider ? divider.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 12 : el.scrollHeight;
       atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       jumpedBack.current = false;
       setNewBelow(0);
@@ -85,6 +85,37 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     stay.observe(el);
     return () => stay.disconnect();
   }, [id]);
+
+  // Rows off screen are drawn only when they come near (see ROW in
+  // message-list), so one above you can change height as you scroll up.
+  // Most browsers keep what you're reading still; where one doesn't, move
+  // the scroll by the same amount.
+  const rows = useRef<ResizeObserver | null>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || CSS.supports("overflow-anchor", "auto")) return;
+    const heights = new WeakMap<Element, number>();
+    const ro = new ResizeObserver((entries) => {
+      const top = el.getBoundingClientRect().top;
+      let shift = 0;
+      for (const e of entries) {
+        const h = e.borderBoxSize[0]?.blockSize ?? e.contentRect.height;
+        const was = heights.get(e.target);
+        heights.set(e.target, h);
+        if (was !== undefined && e.target.getBoundingClientRect().bottom <= top + 1) shift += h - was;
+      }
+      if (shift && !atBottom.current) el.scrollTop += shift;
+    });
+    rows.current = ro;
+    return () => {
+      ro.disconnect();
+      rows.current = null;
+    };
+  }, [id]);
+  useEffect(() => {
+    const ro = rows.current;
+    if (ro) content.current?.querySelectorAll("[data-row]").forEach((r) => ro.observe(r));
+  }, [list]);
 
   const onScroll = () => {
     const el = scroller.current;
