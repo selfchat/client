@@ -213,3 +213,16 @@ export function saveTone(tone: number) {
   }
 }
 
+/** `:name` suggestions for the message bar: the list loads on the first `:` typed. */
+export const composerEmoji = {
+  find(query: string): { emoji: string; name: string }[] {
+    const list = emojiNow();
+    if (!list) {
+      void loadEmoji().catch(() => {});
+      return [];
+    }
+    const tone = savedTone();
+    return searchEmoji(list, query, 8).map((e) => ({ emoji: withTone(e, tone), name: e.names[0] }));
+  },
+  picked: countEmoji,
+};

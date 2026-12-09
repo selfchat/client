@@ -32,6 +32,8 @@ import { JumpToLatest, useChatScroll } from "./chat-scroll";
 import { AttachButton, ComposerAbove, DropOverlay, gifFile, useOutgoingFiles } from "./outgoing-files";
 import { useGifsAvailable } from "./gif-button";
 import { ExpressionButtons } from "./expression-buttons";
+import { livePieces } from "../lib/live-format";
+import { composerEmoji } from "../lib/emoji";
 import { PinnedList, PinsButton } from "./pinned";
 import { CommunityOfflineBar } from "./community-offline";
 import { useCommunityDialog } from "./community-dialogs";
@@ -559,6 +561,8 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
         onSend={(t) => void submit(t)}
         canSendEmpty={outgoing.files.length > 0}
         people={mentionable}
+        format={livePieces}
+        emoji={composerEmoji}
         onPasteFiles={offline || !canAttach ? undefined : outgoing.pasted}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}

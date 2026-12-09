@@ -6,6 +6,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Shimmer, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, type Mentionable } from "@selfchat/ui";
 import { useGifsAvailable } from "../../../components/gif-button";
 import { ExpressionButtons } from "../../../components/expression-buttons";
+import { livePieces } from "../../../lib/live-format";
+import { composerEmoji } from "../../../lib/emoji";
 import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { MessageInfoDialog } from "../../../components/message-info";
@@ -519,6 +521,8 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           onSend={(t) => void submit(t)}
           canSendEmpty={files.length > 0}
           people={mentionable}
+          format={livePieces}
+          emoji={composerEmoji}
           onPasteFiles={outgoing.pasted}
           onEditLast={editLast}
           onEscape={() => setReplyTo(null)}

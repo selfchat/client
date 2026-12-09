@@ -106,6 +106,11 @@ export const Paperclip = icon("Paperclip", `<path d="m20 11.5-8.2 8.2a5 5 0 0 1-
 export const Smile = icon("Smile", `<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/>`);
 export const SmilePlus = icon("SmilePlus", `<path d="M20.9 11.2A9 9 0 1 1 12.8 3"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/><path d="M19 2.5v5M16.5 5h5"/>`);
 export const Copy = icon("Copy", `<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>`);
+// Formatting in the message bar.
+export const Bold = icon("Bold", `<path d="M7 5h5.5a3.5 3.5 0 0 1 0 7H7zM7 12h6.5a3.5 3.5 0 0 1 0 7H7z"/>`);
+export const Italic = icon("Italic", `<path d="M10 5h8M6 19h8M14 5l-4 14"/>`);
+export const Strikethrough = icon("Strikethrough", `<path d="M4 12h16"/><path d="M16.5 7.5A4.5 3 0 0 0 12 5c-2.5 0-4.5 1.3-4.5 3.2 0 1.5 1 2.4 2.5 3"/><path d="M7.5 16c.5 1.8 2.2 3 4.5 3 2.6 0 4.5-1.3 4.5-3.3 0-.6-.2-1.2-.5-1.7"/>`);
+export const Code = icon("Code", `<path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/>`);
 export const Pencil = icon("Pencil", `<path d="M14.5 5.5 18.5 9.5M4 20l1-4.5L15.5 5a2 2 0 0 1 3 0l.5.5a2 2 0 0 1 0 3L8.5 19z"/>`);
 export const Eraser = icon("Eraser", `<path d="m7.2 20.5-3.5-3.5a2 2 0 0 1 0-2.8l9.9-9.9a2 2 0 0 1 2.8 0l4.1 4.1a2 2 0 0 1 0 2.8L11.6 20.5z"/><path d="M20.5 20.5h-9M8.5 9.5l6 6"/>`);
 export const Trash2 = icon("Trash2", `<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/>`);
