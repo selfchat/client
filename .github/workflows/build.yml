@@ -1,0 +1,191 @@
+name: Build and publish
+
+# Builds a tagged version of the app for every platform, signs the
+# updates, and publishes them on this repository's releases page with the
+# update feed (latest.json). Then it hands the same tag to
+# selfchat/client-releases, which copies the release there, so apps that
+# still check the old feed keep getting updates (until it's archived,
+# selfchat/client#278).
+#
+# Normally automatic: merging a pull request bumps the version and tags it
+# with the release notes as the tag's message (release-on-merge.yml), which
+# then starts this workflow.
+#
+# By hand:
+#   gh workflow run build.yml -R selfchat/client -f tag=v0.1.0
+#
+# Test build of any branch, nothing published:
+#   gh workflow run build.yml -R selfchat/client -f tag=my-branch -f publish=false
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "selfchat/client tag to build, e.g. v0.1.0 (or a branch, for a test build)"
+        required: true
+      publish:
+        description: "Publish a release. Off: build only, to test."
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  # The tag to build.
+  TAG: ${{ inputs.tag }}
+
+concurrency:
+  group: build-${{ inputs.tag }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            runner: windows-latest
+            args: ""
+            # LLVM's linker is several times faster than link.exe.
+            linker: rust-lld.exe
+          # Apple silicon and Intel Macs build side by side, each on its own
+          # runner, instead of one after the other for a universal app: the
+          # Mac build was the slowest by far. The update feed has both.
+          - name: macOS (Apple silicon)
+            runner: macos-latest
+            args: "--target aarch64-apple-darwin"
+            rust_target: aarch64-apple-darwin
+          - name: macOS (Intel)
+            runner: macos-latest
+            args: "--target x86_64-apple-darwin"
+            rust_target: x86_64-apple-darwin
+          - name: Linux
+            runner: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.linker || '' }}
+    steps:
+      - name: Check out ${{ env.TAG }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          path: app
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev libssl-dev libasound2-dev
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.rust_target }}
+      # The whole build folder from the last release, so cargo only
+      # recompiles what changed (usually just selfchat's own crates).
+      # sccache cached none of the Rust compiles here, once versions moved.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+          key: ${{ matrix.rust_target || matrix.name }}
+          cache-targets: true
+          cache-on-failure: true
+
+      - run: pnpm install --frozen-lockfile
+        working-directory: app
+
+      - name: Build only (test build)
+        if: ${{ !inputs.publish }}
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          OPENSSL_SRC_PERL: ${{ runner.os == 'Windows' && 'C:\Strawberry\perl\bin\perl.exe' || 'perl' }}
+          # A GIF key built into the app, so GIFs work without setting one up.
+          # With no secret, it's empty and left out.
+          SELFCHAT_KLIPY_KEY: ${{ secrets.SELFCHAT_KLIPY_KEY }}
+        with:
+          projectPath: app
+          args: ${{ matrix.args }}
+
+      - name: Build, sign and upload
+        if: ${{ inputs.publish }}
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # OpenSSL (for SQLCipher) is built from source; use Strawberry Perl on Windows.
+          OPENSSL_SRC_PERL: ${{ runner.os == 'Windows' && 'C:\Strawberry\perl\bin\perl.exe' || 'perl' }}
+          # A GIF key built into the app, so GIFs work without setting one up.
+          # With no secret, it's empty and left out.
+          SELFCHAT_KLIPY_KEY: ${{ secrets.SELFCHAT_KLIPY_KEY }}
+        with:
+          projectPath: app
+          tagName: ${{ env.TAG }}
+          releaseName: selfchat ${{ env.TAG }}
+          releaseBody: |
+            Install it, pick a name, and send a friend your link. Already have selfchat? It updates itself.
+
+            See the [README](https://github.com/selfchat/client#first-launch) for first-launch notes on Windows and Mac.
+          releaseDraft: true
+          includeUpdaterJson: true
+          args: ${{ matrix.args }}
+
+  publish:
+    name: Publish
+    needs: build
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Release notes from the tag's message
+        run: |
+          set -euo pipefail
+          ref=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha' 2>/dev/null || true)
+          if [ "${ref%% *}" = "tag" ]; then
+            gh api "repos/$REPO/git/tags/${ref#* }" --jq .message > notes.md
+            {
+              echo
+              echo "---"
+              echo "Already have selfchat? It updates itself. New here? See the [README](https://github.com/selfchat/client#first-launch) for first-launch notes on Windows and Mac."
+            } >> notes.md
+            gh release edit "$TAG" -R "$REPO" --notes-file notes.md
+          fi
+      - name: Make the release public, so apps see the update
+        run: gh release edit "$TAG" -R "$REPO" --draft=false --latest
+
+      # The same release on selfchat/client-releases, where apps from
+      # before this move look for updates: its workflow copies it there
+      # when the tag arrives. A deploy key that can only write to
+      # selfchat/client-releases, kept in the job's temp folder.
+      - name: Copy the release to selfchat/client-releases
+        env:
+          RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/releases-key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASES_DEPLOY_KEY" > "$key"
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
+          git clone --depth 1 git@github.com:selfchat/client-releases.git releases
+          cd releases
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "selfchat $TAG, copied from selfchat/client"
+          git push origin "$TAG"

@@ -74,6 +74,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdEMDkzMkQ2QTY1QzIzOTQKUldTVUkxeW0xaklKZmR6UFVKSDBNNStOVy9SL1FuSXNDdEtRTzl1c3pzZDJJU0Q1b05RdTM5ZFkK",
       "endpoints": [
+        "https://github.com/selfchat/client/releases/latest/download/latest.json",
         "https://github.com/selfchat/client-releases/releases/latest/download/latest.json"
       ],
       "windows": {

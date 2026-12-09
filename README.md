@@ -9,7 +9,27 @@ This is the app, for Windows, macOS and Linux, with iPhone and Android on
 the way. It's free and open source: read it, build it, change it, and help
 make it better.
 
-**[Download selfchat](https://github.com/selfchat/client-releases/releases/latest)**
+**[Download selfchat](https://github.com/selfchat/client/releases/latest)**
+
+| Your computer | Download |
+| --- | --- |
+| Windows 10 or 11 | `selfchat_x.y.z_x64-setup.exe` |
+| Mac with Apple silicon (M1 and later) | `selfchat_x.y.z_aarch64.dmg` |
+| Mac with an Intel processor | `selfchat_x.y.z_x64.dmg` |
+| Linux | `selfchat_x.y.z_amd64.AppImage`, or the `.deb` |
+
+Once installed, selfchat updates itself. Every update is signed, and the app
+checks the signature before installing it.
+
+## First launch
+
+These early builds aren't signed with an Apple or Microsoft certificate yet:
+
+- **Windows:** if SmartScreen says it protected your PC, choose **More info**,
+  then **Run anyway**.
+- **Mac:** right-click the app, choose **Open**, then **Open** again. If macOS
+  says the app is damaged, run `xattr -cr /Applications/selfchat.app` in
+  Terminal once.
 
 ## What it does
 
@@ -117,16 +137,18 @@ are hidden. `pnpm dev:browser` links to the website's own dev server at
 ## Release
 
 Merging a pull request into `main` releases it: the version goes up, `main`
-is tagged, and the build in
-[selfchat/client-releases](https://github.com/selfchat/client-releases)
-builds Windows, macOS (Apple silicon and Intel) and Linux, signs the
-updates with the updater key, and publishes them with `latest.json`.
+is tagged, and [the build](.github/workflows/build.yml) makes Windows,
+macOS (Apple silicon and Intel, side by side) and Linux, signs the updates
+with the updater key, and publishes them here with `latest.json`. It then
+copies the release to
+[selfchat/client-releases](https://github.com/selfchat/client-releases),
+where apps from before 0.18.1 look for updates.
 Installed apps offer the update within a few hours, or straight away from
 Settings → About and updates. Labels and release notes are explained in
 [CONTRIBUTING.md](CONTRIBUTING.md#releases).
 
 The updater's private key and password are GitHub secrets in
-selfchat/client-releases. Keep the copy in `~/.tauri/selfchat-updater.key` (and its
+selfchat/client. Keep the copy in `~/.tauri/selfchat-updater.key` (and its
 `.password`) somewhere safe: without them no update can be signed, and
 installed apps would never update again.
 
@@ -147,7 +169,7 @@ privately from the [Security tab](https://github.com/selfchat/client/security).
 | [community-server](https://github.com/selfchat/community-server) | The community server |
 | [gif-relay](https://github.com/selfchat/gif-relay) | The GIF relay |
 | [website](https://github.com/selfchat/website) | The landing page and guides |
-| [client-releases](https://github.com/selfchat/client-releases), [mailbox-server-releases](https://github.com/selfchat/mailbox-server-releases), [community-server-releases](https://github.com/selfchat/community-server-releases) | Downloads, built from the source by GitHub Actions |
+| [client-releases](https://github.com/selfchat/client-releases), [mailbox-server-releases](https://github.com/selfchat/mailbox-server-releases), [community-server-releases](https://github.com/selfchat/community-server-releases) | Copies of the downloads, for apps and servers from before downloads moved to each repository's own releases page |
 
 ## Licence
 

@@ -5,8 +5,8 @@
 free for public repositories. Our machine only runs:
 
 - releases, as the fallback when GitHub can't run them (see Releases
-  below), which hold the deploy key for selfchat/client-releases and a
-  token that writes tags and packages;
+  below), which hold a token that writes tags and packages and starts
+  the installer build;
 - removing stale branches, when `RELEASE_RUNNER` points there.
 
 So code from a pull request (its tests, build scripts and package
@@ -17,7 +17,9 @@ something behind for it. `CI_RUNNER` is no longer read; delete it:
 gh variable delete CI_RUNNER -R selfchat/client
 ```
 
-Everything in selfchat/client-releases runs on GitHub's runners too. It's
+The installer builds (`build.yml`) run on GitHub's runners too: Windows
+and Mac need GitHub's machines. Everything in selfchat/client-releases,
+which only copies releases now, runs on GitHub's runners as well. It's
 public, so a self-hosted runner there would run strangers' pull request
 code.
 
@@ -53,9 +55,11 @@ The Tauri desktop shell isn't built on Linux in CI, so WebKitGTK and
 
 Every repository the app depends on (selfchat/proto,
 selfchat/mailbox-server, selfchat/gif-relay) is public, so CI fetches them
-over https with no key. No CI job holds a deploy key; only releases do,
-and they keep it in the job's temp folder, check GitHub's published host
-key, and delete it even when the job fails.
+over https with no key. No CI job holds a deploy key; only the installer
+build (`build.yml`, always on GitHub's runners) does, to push the tag to
+selfchat/client-releases. It keeps the key in the job's temp folder,
+checks GitHub's published host key, and deletes it even when the job
+fails.
 
 Workflows that run pull request code get `permissions: contents: read`.
 No job writes `~/.ssh`, `~/.gitconfig`, `~/.npmrc` or
