@@ -94,7 +94,7 @@ impl Core {
             return Ok(false);
         }
         let wrote = s.store.has_message_from(chat_id, &them)?;
-        if wrote && s.store.settings()?.privacy.messages_now() == crate::MessagesFrom::Anyone {
+        if wrote && Self::messages_from(s, &them)? == crate::MessagesFrom::Anyone {
             return Ok(false);
         }
         Ok(wrote || s.store.chat_creator(chat_id)?.as_deref() == Some(them.as_str()))

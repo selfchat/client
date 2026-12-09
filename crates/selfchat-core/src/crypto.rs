@@ -103,6 +103,26 @@ mod tests {
         assert_ne!(seal_to(&alice_key, b"for Alice").unwrap(), sealed);
     }
 
+    /// Mail sealed before a crypto crate update still opens after it.
+    #[test]
+    fn sealed_before_an_update_still_opens() {
+        let alice = selfchat_proto::identity::RecoveryWords::from_entropy(&[7; 32]);
+        let seed = alice.derive(selfchat_proto::identity::LABEL_IDENTITY);
+        let sealed = hex::decode(SEALED_BEFORE).unwrap();
+        assert_eq!(open_sealed(&seed, &sealed).unwrap(), b"sealed before the update");
+    }
+
+    /// Prints a new value for `SEALED_BEFORE`.
+    #[test]
+    #[ignore]
+    fn print_sealed_before() {
+        let alice = selfchat_proto::identity::RecoveryWords::from_entropy(&[7; 32]);
+        let key = alice.identity().id().verifying_key().unwrap();
+        println!("{}", hex::encode(seal_to(&key, b"sealed before the update").unwrap()));
+    }
+
+    const SEALED_BEFORE: &str = "eff59fdcc7f95c75020d744fed237502aa7f79cfd8f6d52def62c90847883537de308f8c5a7286f3f2b350c8a0d13579ebcd22dfbdb425059ea859d848c318bd7162c1ac06c97fe596e5c0fc5d43fd7c93231a3ba46ccfc05a34cf7ba550bc1b";
+
     #[test]
     fn round_trip_and_tamper() {
         let key = random_key();

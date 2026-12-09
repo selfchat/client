@@ -33,7 +33,12 @@ export function useCommunityMessages(communityId: string, channelId: string, ena
       const first = page.messages[0];
       const kept = first ? was.filter((m) => m.sentAt < first.sentAt && !m.id.startsWith("local-")) : [];
       if (!kept.length) older.set(channelId, page.more);
-      return [...kept, ...page.messages];
+      // Messages still on their way stay, unless the server's copy is already here.
+      const now = qc.getQueryData<Message[]>(communityMessagesKey(channelId)) ?? [];
+      const sending = now.filter(
+        (m) => m.id.startsWith("local-") && !page.messages.some((p) => p.mine && p.body === m.body && p.sentAt >= m.sentAt - 60_000),
+      );
+      return [...kept, ...page.messages, ...sending];
     },
     enabled,
   });

@@ -236,6 +236,12 @@ impl Net {
     /// One community, read from its server; offline when it can't be reached.
     pub async fn community(&self, community: &str) -> Result<CommunityView> {
         let c = self.stored(community)?;
+        let ticket = {
+            let mut reads = self.community_reads.lock().unwrap_or_else(|e| e.into_inner());
+            let n = reads.entry(c.id.clone()).or_insert(0);
+            *n += 1;
+            *n
+        };
         // Not answering within the list's wait counts as offline, so the app
         // says so in seconds rather than after every connection attempt.
         let read = tokio::time::timeout(LIST_WAIT, self.community_call(&c.server, &CommunityRequest::Community { community: c.id.clone() }))
@@ -243,8 +249,13 @@ impl Net {
             .unwrap_or_else(|_| Err(Error::Network("The community server took too long to answer.".into())));
         match read {
             Ok(CommunityResponse::Community { community }) => {
-                if community.summary.name != c.name {
-                    let _ = self.core.community_renamed(&c.id, &community.summary.name);
+                let newest = self.community_reads.lock().unwrap_or_else(|e| e.into_inner()).get(&c.id) == Some(&ticket);
+                if newest {
+                    if community.summary.name != c.name {
+                        let _ = self.core.community_renamed(&c.id, &community.summary.name);
+                    }
+                    let members: Vec<String> = community.members.iter().map(|m| m.identity.clone()).collect();
+                    let _ = self.core.community_members_now(&c.id, &members);
                 }
                 self.remember_emoji_files(&c.id, &community.emoji);
                 Ok(communities::view(community, &c.server, &self.core.my_identity()?, &self.features_of(&c.server)))
@@ -296,7 +307,7 @@ impl Net {
         messages.reverse();
         self.remember_community_files(community, &messages);
         let me = self.core.my_identity()?;
-        let page = messages.iter().map(|m| communities::message(m.clone(), &me, &messages)).collect();
+        let page = messages.iter().map(|m| self.core.community_media(communities::message(m.clone(), &me, &messages))).collect();
         Ok(CommunityMessagePage { messages: page, more })
     }
 
@@ -328,7 +339,7 @@ impl Net {
         };
         self.remember_community_files(community, &messages);
         let me = self.core.my_identity()?;
-        let page = messages.iter().map(|m| communities::message(m.clone(), &me, &messages)).collect();
+        let page = messages.iter().map(|m| self.core.community_media(communities::message(m.clone(), &me, &messages))).collect();
         Ok(CommunitySearchPage { messages: page, more })
     }
 
@@ -400,7 +411,7 @@ impl Net {
             return Err(unexpected());
         };
         self.remember_community_files(community, std::slice::from_ref(&message));
-        Ok(communities::message(message, &self.core.my_identity()?, &[]))
+        Ok(self.core.community_media(communities::message(message, &self.core.my_identity()?, &[])))
     }
 
     /// Pins or unpins a message (owners and moderators).
@@ -420,7 +431,7 @@ impl Net {
             .iter()
             .filter_map(|m| {
                 let pin = m.pinned.clone()?;
-                Some(crate::PinnedMessage { message: communities::message(m.clone(), &me, &messages), pinned_by: pin.by, pinned_at: pin.at })
+                Some(crate::PinnedMessage { message: self.core.community_media(communities::message(m.clone(), &me, &messages)), pinned_by: pin.by, pinned_at: pin.at })
             })
             .collect())
     }
@@ -787,6 +798,10 @@ impl Net {
 
     fn live_event(&self, e: LiveEvent) {
         let community = e.community.as_str();
+        // Replayed after a reconnect and already handled: don't alert twice.
+        if e.id > 0 && !self.core.community_event_seen(community, e.id as i64).unwrap_or(true) {
+            return;
+        }
         match &e.event {
             EventKind::Typing { channel, by } => self.core.community_typing(community, channel, by),
             EventKind::MessageNew { message } => {
@@ -803,6 +818,14 @@ impl Net {
             }
             EventKind::MessageDeleted { channel, .. } | EventKind::Reaction { channel, .. } => {
                 self.core.community_changed(community, Some(channel))
+            }
+            EventKind::MemberJoined { member } => {
+                let _ = self.core.community_member(community, &member.identity, true);
+                self.core.community_changed(community, None);
+            }
+            EventKind::MemberLeft { identity } if self.core.my_identity().is_ok_and(|me| &me != identity) => {
+                let _ = self.core.community_member(community, identity, false);
+                self.core.community_changed(community, None);
             }
             EventKind::MemberLeft { identity } if self.core.my_identity().is_ok_and(|me| &me == identity) => {
                 // Removed or banned: it's no longer yours.
@@ -823,9 +846,6 @@ impl Net {
             }
             EventKind::Unknown => {}
             _ => self.core.community_changed(community, None),
-        }
-        if e.id > 0 {
-            let _ = self.core.community_event_seen(community, e.id as i64);
         }
     }
 }

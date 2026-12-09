@@ -134,13 +134,66 @@ impl Core {
         })
     }
 
+    /// How pictures and files from `author` show in a community's
+    /// channels: friends by your rule for friends, everyone else by your
+    /// rule for communities.
+    pub(crate) fn community_media_rule(s: &Session, author: &str) -> Result<MediaRule> {
+        if author == s.me() {
+            return Ok(MediaRule::Show);
+        }
+        let privacy = s.store.settings()?.privacy;
+        Ok(if s.store.contact(author)?.is_some() && !s.store.is_contact_hidden(author)? {
+            privacy.media_from_friends
+        } else {
+            privacy.media_from_communities
+        })
+    }
+
+    /// Direct messages from `author`, who isn't your friend. Someone you know
+    /// only from communities gets the most open of those communities'
+    /// choices (each its own, or your default); anyone else, your default.
+    pub(crate) fn messages_from(s: &Session, author: &str) -> Result<MessagesFrom> {
+        let privacy = s.store.settings()?.privacy;
+        let default = privacy.messages_now();
+        let shared = s.store.shared_communities(author)?;
+        if shared.is_empty() || s.store.shares_group(author)? {
+            let communities = shared.iter().filter_map(|(c, _)| privacy.community_messages.get(c).copied());
+            return Ok(communities.chain([default]).max_by_key(|m| openness(*m)).unwrap_or(default));
+        }
+        Ok(shared
+            .iter()
+            .map(|(c, _)| privacy.community_messages.get(c).copied().unwrap_or(default))
+            .max_by_key(|m| openness(*m))
+            .unwrap_or(default))
+    }
+
+    /// Whether `who` is in a community you share whose people may send you a
+    /// friend request ("People in your groups and communities", less the
+    /// communities you left out).
+    pub(crate) fn requests_from_communities(s: &Session, who: &str) -> Result<bool> {
+        let privacy = s.store.settings()?.privacy;
+        if !privacy.requests_now().groups {
+            return Ok(false);
+        }
+        Ok(s.store.shared_communities(who)?.iter().any(|(c, _)| !privacy.requests_not_from.contains(c)))
+    }
+
     /// "Direct messages from people who aren't your friends: off": their
     /// messages in a direct chat don't reach you.
     pub(crate) fn messages_off_from(&self, s: &Session, chat_id: &str, author: &str) -> Result<bool> {
         Ok(author != s.me()
             && s.store.chat_kind(chat_id)?.as_deref() == Some("direct")
             && s.store.is_contact_hidden(author)?
-            && s.store.settings()?.privacy.messages_now() == MessagesFrom::Off)
+            && Self::messages_from(s, author)? == MessagesFrom::Off)
+    }
+}
+
+/// How far a direct-messages choice lets people in: higher is more open.
+fn openness(m: MessagesFrom) -> u8 {
+    match m {
+        MessagesFrom::Off => 0,
+        MessagesFrom::Request => 1,
+        MessagesFrom::Anyone => 2,
     }
 }
 
@@ -222,5 +275,110 @@ mod tests {
         assert!(alice.typing_targets(&chat.id).unwrap().is_empty(), "your typing isn't sent");
         alice.set_typing_from(&chat.id, &bob_id, true);
         assert!(alice.typing_in(&chat.id).unwrap().is_empty(), "and you don't see others typing");
+    }
+
+    /// People you know only from communities, by your privacy settings:
+    /// friend requests (with a community left out), direct messages (each
+    /// community's own choice), pictures and files, and the choices
+    /// arriving from your other devices.
+    #[test]
+    fn community_privacy_choices() {
+        let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+        let (alice, _) = core(dirs[0].path());
+        let (bob, _) = core(dirs[1].path());
+        alice.create_account("Alice", "#c8f542").unwrap();
+        bob.create_account("Bob", "#42d6f5").unwrap();
+        alice.add_friend(&bob.friend_link().unwrap().full).unwrap();
+        let bob_id = bob.with(|s| Ok(s.me())).unwrap();
+        let someone = || selfchat_proto::identity::RecoveryWords::generate().identity().id().encode();
+        let (carol, dave, erin, stranger) = (someone(), someone(), someone(), someone());
+        // Carol is in a small community, Dave in a big one, Erin in both.
+        alice
+            .with(|s| {
+                for (id, n) in [("small", 3usize), ("big", 250)] {
+                    s.store.add_community(&crate::store::StoredCommunity { id: id.into(), server: "srv".into(), name: id.into(), relay: None, last_event: 0 }, None, 1)?;
+                    let mut members: Vec<String> = (0..n - 2).map(|i| format!("member-{id}-{i}")).collect();
+                    members.push(erin.clone());
+                    members.push(if id == "small" { carol.clone() } else { dave.clone() });
+                    s.store.set_community_members(id, &members)?;
+                }
+                assert_eq!(s.store.shared_communities(&erin)?, vec![("big".into(), 250), ("small".into(), 3)]);
+                assert!(s.store.shared_communities(&stranger)?.is_empty());
+                Ok(())
+            })
+            .unwrap();
+        let set = |f: &dyn Fn(&mut PrivacySettings)| {
+            let mut st = alice.state().unwrap().settings;
+            f(&mut st.privacy);
+            alice.update_settings(st).unwrap();
+        };
+
+        // Friend requests: from both communities, until one is left out.
+        set(&|p| p.requests = Some(RequestSwitches { link: false, friends_of_friends: false, groups: true }));
+        alice
+            .with(|s| {
+                assert!(Core::requests_from_communities(s, &carol)? && Core::requests_from_communities(s, &dave)?);
+                assert!(Core::first_contact_allowed(s, &dave, None)?, "Dave may ask without your link");
+                assert!(!Core::first_contact_allowed(s, &stranger, None)?, "someone from nowhere may not");
+                Ok(())
+            })
+            .unwrap();
+        set(&|p| p.requests_not_from = vec!["big".into()]);
+        alice
+            .with(|s| {
+                assert!(Core::requests_from_communities(s, &carol)?);
+                assert!(!Core::requests_from_communities(s, &dave)?, "the big community is left out");
+                assert!(Core::requests_from_communities(s, &erin)?, "Erin is in the small one too");
+                Ok(())
+            })
+            .unwrap();
+        set(&|p| p.requests = Some(RequestSwitches { link: false, friends_of_friends: false, groups: false }));
+        alice.with(|s| { assert!(!Core::requests_from_communities(s, &carol)?); Ok(()) }).unwrap();
+
+        // Direct messages: each community's choice, the most open one wins.
+        set(&|p| {
+            p.messages = Some(MessagesFrom::Off);
+            p.community_messages = [("big".to_string(), MessagesFrom::Anyone)].into();
+        });
+        alice
+            .with(|s| {
+                assert_eq!(Core::messages_from(s, &dave)?, MessagesFrom::Anyone);
+                assert_eq!(Core::messages_from(s, &carol)?, MessagesFrom::Off, "the small one follows the default");
+                assert_eq!(Core::messages_from(s, &erin)?, MessagesFrom::Anyone);
+                assert_eq!(Core::messages_from(s, &stranger)?, MessagesFrom::Off);
+                Ok(())
+            })
+            .unwrap();
+
+        // Pictures and files in channels: friends by the friends' rule.
+        alice
+            .with(|s| {
+                assert_eq!(Core::community_media_rule(s, &dave)?, MediaRule::Blur);
+                assert_eq!(Core::community_media_rule(s, &bob_id)?, MediaRule::Show);
+                Ok(())
+            })
+            .unwrap();
+        set(&|p| p.media_from_communities = MediaRule::DontDownload);
+        alice.with(|s| { assert_eq!(Core::community_media_rule(s, &dave)?, MediaRule::DontDownload); Ok(()) }).unwrap();
+
+        // From another of your devices: the community choices come along.
+        let mut theirs = alice.state().unwrap().settings.privacy;
+        theirs.requests_not_from = vec!["small".into()];
+        theirs.community_messages = [("small".to_string(), MessagesFrom::Request)].into();
+        theirs.media_from_communities = MediaRule::Show;
+        alice.with(|s| alice.apply_privacy(s, theirs.clone(), crate::now_ms() + 1_000)).unwrap();
+        let now = alice.state().unwrap().settings.privacy;
+        assert_eq!(now.requests_not_from, vec!["small".to_string()]);
+        assert_eq!(now.community_messages.get("small"), Some(&MessagesFrom::Request));
+        assert_eq!(now.media_from_communities, MediaRule::Show);
+
+        // Leaving a community forgets who was in it.
+        alice.with(|s| s.store.remove_community("big")).unwrap();
+        alice.with(|s| { assert!(s.store.shared_communities(&dave)?.is_empty()); Ok(()) }).unwrap();
+
+        // Settings from before communities had choices read as the defaults.
+        let old: PrivacySettings = serde_json::from_str(r#"{"mediaFromOthers":"dontDownload"}"#).unwrap();
+        assert_eq!(old.media_from_communities, MediaRule::Blur);
+        assert!(old.requests_not_from.is_empty() && old.community_messages.is_empty());
     }
 }

@@ -1,37 +1,25 @@
-# CI on a self-hosted runner
+# Our own runner
 
-While the repository is private, the Linux jobs in `ci.yml` (What
-changed, Rust tests, UI typecheck and build) and `security.yml`
-(Dependency audit, Secret scan, Code scan) run on the machine the
-`CI_RUNNER` repository variable names:
+**Pull request checks never run on our machine.** Every job in `ci.yml`,
+`security.yml` and `e2e-nightly.yml` runs on GitHub's runners, which are
+free for public repositories. Our machine only runs:
 
-```sh
-gh variable set CI_RUNNER -R selfchat/client --body '["self-hosted","ARM64"]'
-```
+- releases, as the fallback when GitHub can't run them (see Releases
+  below), which hold the deploy key for selfchat/client-releases and a
+  token that writes tags and packages;
+- removing stale branches, when `RELEASE_RUNNER` points there.
 
-Delete the variable to move them back to GitHub's runners, with no commit:
+So code from a pull request (its tests, build scripts and package
+scripts) never runs where a release later runs, and can't leave
+something behind for it. `CI_RUNNER` is no longer read; delete it:
 
 ```sh
 gh variable delete CI_RUNNER -R selfchat/client
 ```
 
-**Once the repository is public, these jobs always run on GitHub's
-runners**, whatever `CI_RUNNER` says: they're free for public
-repositories, and pull request code then never runs on our machine. Pull
-requests from forks always run on GitHub's runners too.
-
-Always on GitHub's runners:
-- the Windows UI tests, nightly or not;
-- everything in selfchat/client-releases. It's public, so a self-hosted
-  runner there would run strangers' pull request code, and GitHub's
-  runners are free for it anyway.
-
-On the runner `RELEASE_RUNNER` names (GitHub's by default; see Releases
-below):
-- releases (`release-on-merge.yml`), which hold the deploy key for
-  selfchat/client-releases and a token that writes tags and packages,
-  with our machine (`RELEASE_FALLBACK_RUNNER`) as their fallback;
-- removing stale branches, which can push.
+Everything in selfchat/client-releases runs on GitHub's runners too. It's
+public, so a self-hosted runner there would run strangers' pull request
+code.
 
 ## The machine
 
@@ -63,19 +51,16 @@ The Tauri desktop shell isn't built on Linux in CI, so WebKitGTK and
 
 ## Safety
 
-The Rust tests job reads the private selfchat/mailbox-server with
-`SERVER_DEPLOY_KEY`. The key and GitHub's host key go in the job's temp
-folder and are used through `GIT_SSH_COMMAND`; https is rewritten to SSH
-through `GIT_CONFIG_*` variables for that job only. The key is only used
-by `cargo fetch`, and deleted before the tests (the pull request's own
-code) run, even when the job fails. The Windows UI tests do the same.
+Every repository the app depends on (selfchat/proto,
+selfchat/mailbox-server, selfchat/gif-relay) is public, so CI fetches them
+over https with no key. No CI job holds a deploy key; only releases do,
+and they keep it in the job's temp folder, check GitHub's published host
+key, and delete it even when the job fails.
 
-Workflows that run pull request code get `permissions: contents: read`. No job writes `~/.ssh`, `~/.gitconfig`,
-`~/.npmrc` or `~/.cargo/config.toml`: on a self-hosted machine those stay
-for the next job, and the next repository's.
-
-Once the repository is public, this machine runs only releases and
-stale-branch cleanup, never pull request code.
+Workflows that run pull request code get `permissions: contents: read`.
+No job writes `~/.ssh`, `~/.gitconfig`, `~/.npmrc` or
+`~/.cargo/config.toml`: on a self-hosted machine those would stay for the
+next job, and the next repository's.
 
 ## Releases
 
@@ -89,7 +74,7 @@ run again elsewhere, so nothing is released twice. selfchat/proto,
 selfchat/community-server and selfchat/mailbox-server do the same in their
 `release.yml`.
 
-Both variables are JSON labels or lists, like `CI_RUNNER`, and both have
+Both variables are JSON labels or lists, and both have
 defaults, so neither needs setting:
 
 ```sh
@@ -103,6 +88,5 @@ A job that waits in GitHub's queue without failing doesn't fall back: if
 releases sit queued for long, point `RELEASE_RUNNER` at our machine for a
 while, then cancel and re-run them.
 
-Now that the repositories are public, pull request checks always run on
-GitHub's runners, so pull request code never runs on the machine that
-falls back for releases.
+Pull request checks always run on GitHub's runners, so pull request code
+never runs on the machine that falls back for releases.
