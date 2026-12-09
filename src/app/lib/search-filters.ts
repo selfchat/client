@@ -1,6 +1,7 @@
 /**
  * Filters typed into a search box: `from:Alice`, `mentions:Bob`,
- * `has:picture`, `before:2026-12-01`, `after:yesterday`, `during:today`.
+ * `has:picture`, `before:2026-12-01`, `after:yesterday`, `during:today`,
+ * and in a community `in:general` (one channel).
  * What's left over are the words to find. Names with spaces go in quotes
  * (`from:"Alice Smith"`). A filter that names nobody or no date is left
  * in the words, so a typo never quietly widens the search.
@@ -12,7 +13,13 @@ export interface SearchPerson {
   name: string;
 }
 
-export type FilterKey = "from" | "mentions" | "has" | "before" | "after" | "during";
+export type FilterKey = "from" | "mentions" | "has" | "before" | "after" | "during" | "in";
+
+/** A channel `in:` can name. */
+export interface SearchChannel {
+  id: string;
+  name: string;
+}
 
 /** The filters, in the order the suggestions show them. */
 /** How a filter in use reads on its chip. */
@@ -23,6 +30,7 @@ export const CHIP_LABEL: Record<FilterKey, string> = {
   before: "Before",
   after: "After",
   during: "On",
+  in: "In",
 };
 
 /** `text` without one filter (its exact text), for a chip's remove button. */
@@ -39,7 +47,15 @@ export const FILTERS: { key: FilterKey; label: string; hint: string }[] = [
   { key: "before", label: "Sent before a date", hint: "before: 2026-12-01" },
   { key: "after", label: "Sent after a date", hint: "after: yesterday" },
   { key: "during", label: "Sent on a date", hint: "during: today" },
+  { key: "in", label: "In a specific channel", hint: "in: channel" },
 ];
+
+/** The channel a typed name means: an exact name first, then one that starts with it. */
+export function findChannel(name: string, channels: SearchChannel[]): SearchChannel | null {
+  const n = name.trim().toLowerCase().replace(/^#/, "");
+  if (!n) return null;
+  return channels.find((c) => c.name.toLowerCase() === n) ?? channels.find((c) => c.name.toLowerCase().startsWith(n)) ?? null;
+}
 
 /** What `has:` accepts, and the word each shows as. */
 export const HAS: { value: SearchHas; word: string; label: string }[] = [
@@ -92,6 +108,8 @@ export interface ParsedSearch {
   words: string;
   /** Everything the filters ask for (the chat isn't set here). */
   filter: Omit<SearchFilter, "chatId">;
+  /** The channel `in:` named, in a community. */
+  channel: string | null;
   /** Whether any filter applied. */
   filtered: boolean;
   /** Each filter that applied: its key, what it names, and the text it came from. */
@@ -99,8 +117,9 @@ export interface ParsedSearch {
 }
 
 /** Splits a typed search into its words and its filters. */
-export function parseSearch(text: string, people: SearchPerson[], now = new Date()): ParsedSearch {
+export function parseSearch(text: string, people: SearchPerson[], now = new Date(), channels: SearchChannel[] = []): ParsedSearch {
   const filter: Omit<SearchFilter, "chatId"> = { from: null, has: null, mentions: null, before: null, after: null };
+  let channel: string | null = null;
   const words: string[] = [];
   const used: ParsedSearch["used"] = [];
   let i = 0;
@@ -133,6 +152,12 @@ export function parseSearch(text: string, people: SearchPerson[], now = new Date
         filter.has = h;
         named = HAS.find((x) => x.value === h)!.label;
       }
+    } else if (key === "in" && channels.length) {
+      const c = findChannel(value, channels);
+      if (c) {
+        channel = c.id;
+        named = `#${c.name}`;
+      }
     } else if (key === "before" || key === "after" || key === "during") {
       const day = parseDay(value, now);
       if (day != null) {
@@ -148,12 +173,12 @@ export function parseSearch(text: string, people: SearchPerson[], now = new Date
     if (named != null) used.push({ key: key as FilterKey, value: named, raw });
     else words.push(raw);
   }
-  return { words: words.join(" "), filter, filtered: used.length > 0, used };
+  return { words: words.join(" "), filter, channel, filtered: used.length > 0, used };
 }
 
 /** The filter being typed at the end of `text`, for suggestions: its key and what's typed after it. */
 export function typingFilter(text: string): { key: FilterKey; value: string; start: number } | null {
-  const m = /(?:^|\s)(from|mentions|has|before|after|during):("?[^"\s]*)$/i.exec(text);
+  const m = /(?:^|\s)(from|mentions|has|before|after|during|in):("?[^"\s]*)$/i.exec(text);
   if (!m) return null;
   return { key: m[1].toLowerCase() as FilterKey, value: m[2].replace(/^"/, ""), start: text.length - m[0].trimStart().length };
 }

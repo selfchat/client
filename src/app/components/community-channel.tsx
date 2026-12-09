@@ -432,6 +432,18 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
     [channel.id, channel.name, community.members],
   );
 
+  // A community whose server searches: the channels you can see, for `in:`.
+  const searchIn = useMemo(
+    () => ({
+      id: community.id,
+      name: community.name,
+      channels: Object.values(community.channels)
+        .filter((c) => c.kind === "text" && may(community, "viewChannel", c.id))
+        .map((c) => ({ id: c.id, name: c.name })),
+    }),
+    [community],
+  );
+
   useEffect(() => {
     composer.current?.focus();
   }, []);
@@ -492,7 +504,9 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
           </motion.div>
         )}
       </AnimatePresence>
-      <AnimatePresence initial={false}>{searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}</AnimatePresence>
+      <AnimatePresence initial={false}>
+        {searching && <ChatSearch chat={chat} community={community.canSearch ? searchIn : undefined} onClose={() => setSearching(false)} />}
+      </AnimatePresence>
 
       <div ref={scroller} data-chat-scroller onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
         <div ref={content}>
