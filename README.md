@@ -142,7 +142,7 @@ macOS (Apple silicon and Intel, side by side) and Linux, signs the updates
 with the updater key, and publishes them here with `latest.json`. It then
 copies the release to
 [selfchat/client-releases](https://github.com/selfchat/client-releases),
-where apps from before 0.18 look for updates.
+where apps from before 0.18.1 look for updates.
 Installed apps offer the update within a few hours, or straight away from
 Settings → About and updates. Labels and release notes are explained in
 [CONTRIBUTING.md](CONTRIBUTING.md#releases).
