@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "selfchat",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "identifier": "app.selfchat.desktop",
   "build": {
     "beforeDevCommand": "pnpm --filter @selfchat/app dev",
@@ -65,7 +65,11 @@
   },
   "plugins": {
     "deep-link": {
-      "desktop": { "schemes": ["selfchat"] }
+      "desktop": {
+        "schemes": [
+          "selfchat"
+        ]
+      }
     },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdEMDkzMkQ2QTY1QzIzOTQKUldTVUkxeW0xaklKZmR6UFVKSDBNNStOVy9SL1FuSXNDdEtRTzl1c3pzZDJJU0Q1b05RdTM5ZFkK",
