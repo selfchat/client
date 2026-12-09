@@ -1685,6 +1685,12 @@ export const mockApi: CoreApi = {
   // A browser can't hear keys outside its tab; the in-app key still works.
   async setTalkKeyAnywhere() {},
   onTalkKey: () => () => {},
+  // `?link=selfchat://…`: a link opened from outside, to try where it goes.
+  onLinksOpened(cb) {
+    const link = new URLSearchParams(location.search).get("link");
+    const t = link ? setTimeout(() => cb([link]), 300) : undefined;
+    return () => clearTimeout(t);
+  },
   voiceSettings: async () => structuredClone(mockVoice),
   captureSources: async () => (CAN_DO_VIDEO ? mockCaptureSources() : null),
   captureSource: async (id, maxHeight, maxFps) => mockCaptureStream(id, maxHeight, maxFps),

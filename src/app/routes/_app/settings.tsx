@@ -88,6 +88,7 @@ import { MAX_SECONDS, readSoundFile, useCustomSound } from "../../lib/custom-sou
 import { ReplaceWordsDialog, SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
+import { openedLinkKind } from "../../lib/opened-links";
 import { CustomStatusDialog, statusText } from "../../components/custom-status";
 import { MyCode } from "../../components/dialogs";
 import { InlineEdit } from "../../components/inline-edit";
@@ -1079,6 +1080,15 @@ function MailboxSection() {
   const mailbox = useSetMailbox();
   const backups = useBackupStorages().data;
   const [adding, setAdding] = useState(false);
+  // A pairing link opened from outside the app (see opened-links.tsx): add that server.
+  const linkOpened = useUi((u) => u.linkOpened);
+  const [pairLink, setPairLink] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (!linkOpened || openedLinkKind(linkOpened) !== "pair") return;
+    useUi.getState().setLinkOpened(null);
+    setPairLink(linkOpened);
+    setAdding(true);
+  }, [linkOpened]);
   if (!s || !nodes) return null;
   // Computers can run a built-in mailbox; phones and tablets can't.
   const canHaveBuiltIn = !isMobileDevice;
@@ -1117,7 +1127,14 @@ function MailboxSection() {
           {adding && (
             <motion.div key="panel" {...collapse} className="overflow-hidden">
               <div className="pb-3">
-                <AddServer onClose={() => setAdding(false)} />
+                <AddServer
+                  key={pairLink}
+                  link={pairLink}
+                  onClose={() => {
+                    setAdding(false);
+                    setPairLink(undefined);
+                  }}
+                />
               </div>
             </motion.div>
           )}

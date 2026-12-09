@@ -605,6 +605,8 @@ export interface CoreApi {
   setTalkKeyAnywhere(key: TalkKey | null): Promise<void>;
   /** Your push to talk key held (true) or let go while it works anywhere. Returns a function that stops listening. */
   onTalkKey(cb: (held: boolean) => void): () => void;
+  /** selfchat links opened from outside the app (a browser, another app), including the one that started it. Returns a function that stops listening. */
+  onLinksOpened(cb: (links: string[]) => void): () => void;
   /** How you talk on calls on this computer, and what's done to your microphone's sound. */
   voiceSettings(): Promise<VoiceSettings>;
   /** Changes how you talk. A call that's on follows at once. */

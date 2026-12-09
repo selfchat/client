@@ -450,6 +450,19 @@ export const tauriApi: CoreApi = {
       void unlisten.then((f) => f());
     };
   },
+  // Links wait in the app until taken: take any there now (the one that
+  // started selfchat), then each time another is opened.
+  onLinksOpened(cb) {
+    const take = () =>
+      void commands.takeOpenedLinks().then((links) => {
+        if (links.length) cb(links);
+      });
+    const unlisten = listen("link-opened", take);
+    take();
+    return () => {
+      void unlisten.then((f) => f());
+    };
+  },
   voiceSettings: () => un(commands.voiceSettings()),
   // Listed and captured natively where the app can (Windows); elsewhere
   // null, and the system's own picker asks what to share.

@@ -7,6 +7,12 @@
 
 
 export const commands = {
+/**
+ * The links opened since the last call, oldest first.
+ */
+async takeOpenedLinks() : Promise<string[]> {
+    return await TAURI_INVOKE("take_opened_links");
+},
 async getState() : Promise<Result<AppState, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_state") };

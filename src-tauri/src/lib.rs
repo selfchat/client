@@ -6,6 +6,7 @@ mod capture;
 mod commands;
 mod files;
 mod hello;
+mod links;
 mod mailbox;
 mod memory;
 mod power;
@@ -48,6 +49,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::*;
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            links::take_opened_links,
             get_state,
             create_account,
             restore_account,
@@ -441,6 +443,8 @@ pub fn run() {
     // One copy at a time: opening selfchat again shows the running one.
     // Dev builds skip this so test profiles can run side by side.
     #[cfg(all(desktop, not(debug_assertions)))]
+    // With its deep-link feature, a selfchat link that opened a second copy
+    // reaches this one (see links.rs).
     let app = app.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
     #[cfg(all(desktop, debug_assertions))]
     use tauri_plugin_single_instance as _;
@@ -451,7 +455,9 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::AUTOSTART_ARG]),
         ))
-        .plugin(talk_key::plugin());
+        .plugin(talk_key::plugin())
+        // selfchat links clicked elsewhere (see links.rs).
+        .plugin(tauri_plugin_deep_link::init());
     // Released builds only: a dev build's installer would replace the
     // selfchat installed on this computer.
     #[cfg(all(desktop, not(debug_assertions)))]
@@ -517,6 +523,7 @@ pub fn run() {
             });
         })
         .manage(NetState::default())
+        .manage(links::Opened::default())
         .manage(LinkSession::default())
         .manage(OfferSession::default())
         .manage(HelpState::default())
@@ -564,6 +571,8 @@ pub fn run() {
             power::watch(app.handle());
             #[cfg(desktop)]
             talk_key::manage(app.handle());
+            #[cfg(desktop)]
+            links::install(app);
             let window = main_window(app.handle())?;
             tray::first_show(&window);
             Ok(())

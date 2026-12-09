@@ -16,6 +16,7 @@ import { CallBar } from "../components/call";
 import { ProfileCardLayer } from "../components/profile-card";
 import { CommunityDialogs } from "../components/community-dialogs";
 import { CommunitySettingsWindow } from "../components/community-settings";
+import { useOpenedLinks } from "../components/opened-links";
 import { Announcer } from "../components/announcer";
 import { AppLockGate } from "../components/app-lock";
 import { LinkCheckDialog } from "../components/link-check";
@@ -39,6 +40,7 @@ function AppLayout() {
   useMessageNotifications(params.chatId ?? params.channelId ?? null);
   useUnreadBadge();
   useMacMenu();
+  useOpenedLinks();
   useVoiceNotices();
   useRememberBeforeSettings();
   return (
