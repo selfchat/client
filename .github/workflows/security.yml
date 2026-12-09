@@ -33,7 +33,7 @@ jobs:
           toolchain: stable
       # Rust: RustSec advisories for everything in Cargo.lock. Allowed
       # advisories, each with a reason and an issue, are in .cargo/audit.toml.
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-audit@0.22
       - run: cargo audit
@@ -41,7 +41,7 @@ jobs:
       # Node 26 first: pnpm's setup installs it with whatever Node is on the
       # machine, and a machine of our own has an older one (18), which its
       # installer fails on. The second setup-node below adds the cache.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       # pnpm goes in this job's own folder: the default (~/setup-pnpm) is
@@ -49,7 +49,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           dest: ${{ runner.temp }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - run: pnpm audit --audit-level=moderate
@@ -78,7 +78,7 @@ jobs:
       # Node 26 first: pnpm's setup installs it with whatever Node is on the
       # machine, and a machine of our own has an older one (18), which its
       # installer fails on. The second setup-node below adds the cache.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       # pnpm goes in this job's own folder: the default (~/setup-pnpm) is
@@ -86,7 +86,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           dest: ${{ runner.temp }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: pnpm
