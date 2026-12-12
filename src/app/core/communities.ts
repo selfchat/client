@@ -349,7 +349,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
       return id;
     }
     const id = `${communityId}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "channel"}-${Date.now().toString(36)}`;
-    get().update(communityId, (c) => ({
+    get().update(communityId, (c) => recompute({
       ...c,
       channels: { ...c.channels, [id]: { id, name, kind, unread: 0, mentions: 0, muted: false, voice: [], followsCategory: true, overrides: [], can: c.can } },
       loose: categoryId ? c.loose : [...c.loose, id],
@@ -409,7 +409,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     }
     get().update(communityId, (c) => {
       const gone = c.categories.find((k) => k.id === categoryId);
-      return { ...c, loose: [...c.loose, ...(gone?.channels ?? [])], categories: c.categories.filter((k) => k.id !== categoryId) };
+      return recompute({ ...c, loose: [...c.loose, ...(gone?.channels ?? [])], categories: c.categories.filter((k) => k.id !== categoryId) });
     });
   },
   updateCommunity: async (communityId, { name, description }) => {

@@ -4,6 +4,7 @@
  * links and channels are added to the sample.
  */
 import { useEffect, useState } from "react";
+import { permissionsFor } from "../lib/permissions";
 import { useCommunityPrefs } from "../lib/community-prefs";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, Copy, Hash, Search, Server, Trash2, Volume2 } from "@selfchat/ui/icons";
@@ -87,7 +88,7 @@ export const useCommunityDialog = create<DialogState>((set) => ({
 export function CommunityDialogs() {
   const { kind, communityId, target, hide, show } = useCommunityDialog();
   const navigate = useNavigate();
-  const { deleteChannel, deleteCategory, removeMember } = useCommunities.getState();
+  const { deleteChannel, removeMember } = useCommunities.getState();
   const community = useCommunities((s) => s.communities.find((c) => c.id === communityId));
   // Keep the last community while the dialog fades out.
   const [shown, setShown] = useState<Community | undefined>(community);
@@ -145,15 +146,9 @@ export function CommunityDialogs() {
         danger
         onConfirm={() => (target ? removeMember(c.id, target, true) : undefined)}
       />
-      <ConfirmDialog
-        open={kind === "deleteCategory"}
-        onClose={hide}
-        title="Delete category"
-        description={`${(target && c.categories.find((k) => k.id === target)?.name) || "The category"} goes; its channels move above the categories, with their messages.`}
-        action="Delete category"
-        danger
-        onConfirm={() => (target ? deleteCategory(c.id, target) : undefined)}
-      />
+      {kind === "deleteCategory" && target && (
+        <DeleteCategory key={target} community={c} id={target} onClose={hide} />
+      )}
     </>
   );
 }
@@ -173,6 +168,59 @@ function CopyButton({ text, label }: { text: string; label: string }) {
       {done ? <Check /> : <Copy />}
       {done ? "Copied" : "Copy"}
     </Button>
+  );
+}
+
+function DeleteCategory({ community, id, onClose }: { community: Community; id: string; onClose: () => void }) {
+  const [keep, setKeep] = useState(true);
+  const category = community.categories.find((k) => k.id === id);
+  if (!category) return null;
+  const following = category.channels.filter((key) => community.channels[key]?.followsCategory);
+  const hasRules = following.length > 0 && category.overrides.length > 0;
+  return (
+    <ConfirmDialog
+      open
+      onClose={onClose}
+      title="Delete category"
+      description={
+        <>
+          {category.channels.length
+            ? `Channels in ${category.name} move above the categories with their messages.`
+            : `Delete ${category.name}?`}
+          {hasRules && (
+            <label className="mt-3 flex items-start gap-2">
+              <Checkbox checked={keep} onCheckedChange={(checked) => setKeep(checked === true)} aria-label="Keep category permissions" />
+              <span>
+                <span className="block font-medium text-fg">Keep category permissions</span>
+                {keep ? "Channels that follow this category will keep a copy of its permissions." :
+                  "Channels that follow this category will use role permissions. More people may see their messages."}
+              </span>
+            </label>
+          )}
+        </>
+      }
+      action="Delete category"
+      danger
+      onConfirm={async () => {
+        const store = useCommunities.getState();
+        if (keep && hasRules) {
+          for (const key of following) {
+            const current = useCommunities.getState().communities.find((c) => c.id === community.id);
+            if (!current?.categories.find((k) => k.id === id)?.channels.includes(key)) {
+              throw new Error("The channel list changed. Check the category and try again.");
+            }
+            await store.followCategory(community.id, key, false);
+          }
+        }
+        const latest = useCommunities.getState().communities.find((c) => c.id === community.id);
+        const updated = latest?.categories.find((k) => k.id === id);
+        if (!updated || updated.channels.some((key) => !category.channels.includes(key)) ||
+          (keep && updated.overrides.length && updated.channels.some((key) => latest?.channels[key]?.followsCategory))) {
+          throw new Error("The category changed. Review its channels before deleting it.");
+        }
+        await store.deleteCategory(community.id, id);
+      }}
+    />
   );
 }
 
@@ -667,6 +715,12 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"text" | "voice">("text");
   const [category, setCategory] = useState<string>("");
+  const parent = community.categories.find((k) => k.id === category);
+  const allowed = category ? !!parent && may(community, "manageChannels", category) : may(community, "manageChannels");
+  const visible = open ? community.members.filter((m) => permissionsFor(
+    { identity: m.id, roles: m.roles, owner: !!m.owner }, community.roles,
+    { kind: "channel", followsCategory: true, overrides: [], category: parent?.overrides ?? null },
+  ).has("viewChannel")).length : 0;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -679,7 +733,7 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
   }, [open, categoryId]);
   const clean = name.trim();
   const submit = async () => {
-    if (!clean || busy) return;
+    if (!clean || busy || !allowed) return;
     setBusy(true);
     setError(null);
     try {
@@ -735,16 +789,24 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
             label="Category"
             value={category}
             onChange={setCategory}
-            options={[{ value: "", label: "No category" }, ...community.categories.map((k) => ({ value: k.id, label: k.name }))]}
+            options={[{ value: "", label: "No category" }, ...community.categories.filter((k) => may(community, "manageChannels", k.id)).map((k) => ({ value: k.id, label: k.name }))]}
           />
         </Field>
+        <p className="text-[13px] text-muted" role="status">
+          {allowed ? (
+            <>
+              {parent ? `Same permissions as ${parent.name}.` : "Uses the community’s role permissions."}{" "}
+              {visible === community.members.length ? "Everyone can see this channel." : `${visible} of ${community.members.length} people can see this channel.`}
+            </>
+          ) : "Choose a category where you can add channels."}
+        </p>
         {error && (
           <p role="alert" className="text-[13px] text-danger">
             {error}
           </p>
         )}
         <div className="mt-1 flex justify-end">
-          <Button type="submit" variant="primary" disabled={!clean || busy}>
+          <Button type="submit" variant="primary" disabled={!allowed || !clean || busy}>
             {busy && <Spinner />}
             Add channel
           </Button>
