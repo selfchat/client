@@ -13,7 +13,7 @@ import { useProfileTrigger } from "./profile-card";
 import { EmojiButton } from "./emoji-button";
 import { useCommunityEmoji } from "./community-emoji-context";
 import { withCommunityEmoji } from "../lib/community-emoji";
-import { STARTER_EMOJI, countEmoji, emojiInfo, emojiNow, frequentEmoji, loadEmoji, shortName } from "../lib/emoji";
+import { STARTER_EMOJI, countEmoji, emojiInfo, emojiNow, loadEmoji, shortName } from "../lib/emoji";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
@@ -311,28 +311,15 @@ function ChatMessageRow({
         { label: "Open link", icon: <ExternalLink />, run: () => openLink(link) },
         { label: "Copy link", icon: <Link2 />, run: () => void navigator.clipboard.writeText(link) },
       );
-    const canReact = !local && !m.deleted;
+    const canReact = !local && !m.deleted && !target.closest("[data-profile-trigger]");
     const list = emojiNow();
     const named = (emoji: string) => {
       const info = list && emojiInfo(list, emoji);
       return info ? shortName(info) : emoji;
     };
-    const reacting: MenuItem[] = canReact
-      ? [
-          {
-            label: "Add reaction",
-            icon: <SmilePlus />,
-            run: () => {},
-            items: [
-              ...frequentEmoji(16).map((emoji) => ({ label: named(emoji), emoji, icon: null, run: () => react(emoji, true) })),
-              { label: "More reactions", icon: <SmilePlus />, run: () => setPicker(true) },
-            ],
-          },
-        ]
-      : [];
     // Your most used reactions across the top, one click each.
     const quick = canReact ? recentReactions(4).map((emoji) => ({ emoji, label: `React ${named(emoji)}`, run: () => react(emoji, true) })) : undefined;
-    rightClick.open(e, [...first, ...reacting, ...messageItems()], quick);
+    rightClick.open(e, [...first, ...messageItems()], quick);
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
