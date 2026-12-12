@@ -287,18 +287,6 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
           <div aria-hidden className="h-px w-8 shrink-0 bg-line" />
         </>
       )}
-      {communities.length > 1 && (
-        <button
-          type="button"
-          aria-label="Find a community"
-          data-tooltip="Find a community"
-          data-tooltip-side="right"
-          onClick={() => open("findCommunity")}
-          className="mt-2.5 flex size-9 shrink-0 items-center justify-center rounded-[12px] text-muted transition-colors hover:bg-hover hover:text-fg"
-        >
-          <Search className="size-4" />
-        </button>
-      )}
       <Reorder.Group
         as="ul"
         axis="y"
