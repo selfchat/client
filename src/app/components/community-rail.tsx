@@ -1,5 +1,4 @@
-import { useCommunityDialog as communityDialogs } from "./community-dialogs";
-import { SECTIONS } from "./community-settings";
+import { useCommunitySection, SECTIONS } from "./community-settings";
 import { api } from "../core/api";
 import { LIVE, may, meIn } from "../core/communities";
 import { DEFAULT_EXPIRES, DEFAULT_MAX_USES, expiresAt, maxUses } from "../lib/invite-limits";
@@ -127,6 +126,7 @@ export function useCommunityItems() {
   const show = useCommunityDialog((s) => s.show);
   const { rail, set } = useRail();
   const profile = useAppState().data?.profile;
+  const openSection = useCommunitySection();
   const naming = useFolderNaming((s) => s.start);
   const prefs = useCommunityPrefs((s) => s.prefs);
   const setPrefs = useCommunityPrefs((s) => s.set);
@@ -147,11 +147,7 @@ export function useCommunityItems() {
       await copy(link);
     };
     const settings = SECTIONS.filter((section) => section.shown(c)).map(({ id, label, icon: Icon }) => ({
-      label, icon: <Icon />, run: () => {
-        const dialogs = communityDialogs.getState();
-        if ("openSettings" in dialogs && typeof dialogs.openSettings === "function") dialogs.openSettings(c.id, id);
-        else void navigate({ to: "/settings", hash: `community/${encodeURIComponent(c.id)}/${id}` });
-      },
+      label, icon: <Icon />, run: () => openSection(c.id, id),
     }));
     return [
       { label: "Mark as read", icon: <CheckCheck />, run: () => readCommunity(c.id) },
@@ -176,7 +172,7 @@ export function useCommunityItems() {
       { label: "Privacy settings", icon: <Settings />, run: () => void navigate({ to: "/settings", hash: "privacy" }) },
       ...(profile ? [{ label: "Your profile in this community", icon: <UserPlus />, run: () => {
         const anchor = document.querySelector<HTMLElement>(`[data-rail-key="${CSS.escape(c.id)}"] button`);
-        useUi.getState().openProfile(profile.identityId, anchor?.getBoundingClientRect() ?? new DOMRect(16, 80, 40, 40));
+        useUi.getState().openProfile(profile.identityId, anchor?.getBoundingClientRect() ?? new DOMRect(16, 80, 40, 40), c.id);
       } }] : []),
       ...(manage
         ? [

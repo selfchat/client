@@ -23,6 +23,15 @@ import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./
 import { CommunityOwnerBadge } from "./community-owner";
 import { menuAtButton } from "../lib/menu-point";
 
+export function useCommunitySection() {
+  const navigate = useNavigate();
+  return (community: string, section: SettingsSection) => {
+    const dialogs = useCommunityDialog.getState();
+    if ("openSettings" in dialogs && typeof dialogs.openSettings === "function") dialogs.openSettings(community, section);
+    else void navigate({ to: "/settings", hash: `community/${encodeURIComponent(community)}/${section}` });
+  };
+}
+
 interface Section {
   id: SettingsSection;
   label: string;

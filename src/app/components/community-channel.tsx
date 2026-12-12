@@ -302,7 +302,7 @@ function ChannelHeader({
       ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channel.id, false) }
       : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channel.id, true) },
     { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
-    { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
+    ...(may(community, "invite") ? [{ label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) }] : []),
     ...(canManageChannels(community)
       ? [
           { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channel.id) },

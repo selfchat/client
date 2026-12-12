@@ -90,6 +90,10 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
 
   const me = state?.profile;
   const isMe = me?.identityId === identity;
+  const communityId = useUi((s) => s.profile?.communityId);
+  const ownCommunity = useCommunities((s) => isMe && communityId ? s.communities.find((c) => c.id === communityId) : undefined);
+  const self = ownCommunity?.members.find((m) => m.id === ownCommunity.me);
+  const myRoles = ownCommunity?.roles.filter((role) => role.owner ? self?.owner : self?.roles.includes(role.id));
   // Someone from one of your communities, if that's where you know them from.
   const fromCommunity = isMe ? null : findMember(identity);
   const requested = useCommunities((s) => s.requested.includes(identity));
@@ -245,6 +249,12 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
           <div className="mt-3">
             <h4 className="text-[11.5px] font-medium tracking-wide text-faint uppercase">About me</h4>
             <p className="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-fg/90">{about}</p>
+          </div>
+        )}
+        {ownCommunity && (
+          <div className="mt-3 text-[13px]">
+            <h4 className="font-medium">{ownCommunity.name}</h4>
+            <p className="text-muted">{myRoles?.map((role) => role.name).join(", ") || "Member"}</p>
           </div>
         )}
         {!isMe && (shared.length > 0 || contact!.friend || fromCommunity) && (
