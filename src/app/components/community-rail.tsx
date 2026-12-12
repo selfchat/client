@@ -40,7 +40,7 @@ import { MUTE_FOR, useCommunityPrefs } from "../lib/community-prefs";
 import { errorMessage } from "../core/errors";
 import { useUi } from "../core/ui-store";
 import { useContextMenu, type MenuItem } from "./people";
-import { useCommunityDialog } from "./community-dialogs";
+import { useCommunityAction } from "./community-dialogs";
 import { ROLE_DOT } from "./community-roles";
 import {
   FOLDER_COLORS,
@@ -117,7 +117,7 @@ export function useCommunityItems() {
   const { readCommunity, setMuted, leave } = useCommunities.getState();
   const navigate = useNavigate();
   const params = useParams({ strict: false });
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const { rail, set } = useRail();
   const naming = useFolderNaming((s) => s.start);
   const prefs = useCommunityPrefs((s) => s.prefs);
@@ -139,7 +139,7 @@ export function useCommunityItems() {
             run: () => {},
             items: MUTE_FOR.map((m) => ({ label: m.label, icon: <BellOff />, run: () => setMuted(c.id, true, m.ms) })),
           },
-      { label: "Notification settings…", icon: <Bell />, run: () => show("notifications", c.id) },
+      { label: "Notification settings", icon: <Bell />, run: () => show("notifications", c.id) },
       {
         label: "Hide muted channels",
         icon: hideMuted ? <Check /> : <EyeOff />,

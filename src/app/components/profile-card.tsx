@@ -19,7 +19,7 @@ import { useUi } from "../core/ui-store";
 import { statusText } from "./custom-status";
 import { bannerStyle } from "../lib/banner";
 import { personItems, usePeopleActions, type MenuItem } from "./people";
-import { useCommunityDialog } from "./community-dialogs";
+import { useCommunityAction } from "./community-dialogs";
 import { PRESENCE_TEXT } from "./presence-label";
 import { useMyStatus } from "./status-menu";
 
@@ -136,7 +136,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
   const direct = chats.find((c) => c.kind === "direct" && c.members.some((m) => m.identityId === identity));
 
   // Owners and moderators can remove or ban them from the community you know them from.
-  const showCommunityDialog = useCommunityDialog((s) => s.show);
+  const showCommunityDialog = useCommunityAction();
   const moderation: MenuItem[] = [];
   if (fromCommunity) {
     const { community: c, member } = fromCommunity;

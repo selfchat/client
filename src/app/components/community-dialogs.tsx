@@ -1,3 +1,5 @@
+import { communitySettingsHash, isCommunityEditor } from "../lib/community-settings";
+import { CommunityEditor } from "./community-editor";
 /**
  * Dialogs for a community: invite people, its settings, its notification
  * settings, and adding a channel. In the browser preview, invites are sample
@@ -12,8 +14,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, Textarea, cn, collapse } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import { PrivacyNote } from "./community-setup";
-import { LIVE, may, useCommunities, type Community } from "../core/communities";
-import { MemberRolesDialog, PermissionsDialog, RoleDialog, myRolesText } from "./community-roles";
+import { LIVE, canManageChannels, isBelowMe, may, useCommunities, type Community } from "../core/communities";
+import { MemberRolesEditor, PermissionsEditor, RoleEditor, myRolesText } from "./community-roles";
 import { ReportDialog } from "./community-reports";
 import { api, errorMessage } from "../core/api";
 import type { CommunityInviteView } from "../core/bindings";
@@ -51,14 +53,10 @@ type Kind =
   | "report"
   | "reports";
 
-/** The sections of the community settings window (community-settings.tsx). */
+/** The sections of the community settings pages (community-settings.tsx). */
 export type SettingsSection = "overview" | "emoji" | "members" | "roles" | "invites" | "reports";
 
 interface DialogState {
-  /** The community settings window: which community, at which section. Dialogs open over it. */
-  settings: { communityId: string; section: SettingsSection } | null;
-  openSettings: (communityId: string, section?: SettingsSection) => void;
-  closeSettings: () => void;
   kind: Kind | null;
   communityId: string | null;
   /** What the dialog is about: the category a new channel starts in, or the channel or category to change. */
@@ -68,23 +66,55 @@ interface DialogState {
 }
 
 export const useCommunityDialog = create<DialogState>((set) => ({
-  settings: null,
-  openSettings: (communityId, section = "overview") => set({ settings: { communityId, section } }),
-  closeSettings: () => set({ settings: null }),
   kind: null,
   communityId: null,
   target: null,
   show: (kind, communityId, target = null) =>
-    // Settings, roles and reports are sections of the settings window, not dialogs.
-    kind === "settings" || kind === "roles" || kind === "reports"
-      ? set({ settings: { communityId, section: kind === "settings" ? "overview" : kind } })
-      : set({ kind, communityId, target }),
+    set({ kind, communityId, target }),
   hide: () => set({ kind: null }),
 }));
 
+export function useCommunityAction(): DialogState["show"] {
+  const navigate = useNavigate();
+  const show = useCommunityDialog((s) => s.show);
+  return (kind, id, target) => {
+    if (kind === "settings" || kind === "roles" || kind === "reports" || isCommunityEditor(kind)) {
+      void navigate({ to: "/settings", hash: communitySettingsHash(id, kind === "settings" ? "overview" : kind, target) });
+    } else show(kind, id, target);
+  };
+}
+
+export function CommunitySettingsEditor({ community, page, target, back }: {
+  community: Community;
+  page: string;
+  target: string | null;
+  back: () => void;
+}) {
+  const show = useCommunityDialog((s) => s.show);
+  const member = community.members.find((m) => m.id === target);
+  const channel = target && community.channels[target];
+  const category = community.categories.some((item) => item.id === target);
+  const unavailable =
+    (page === "memberRoles" && (!member || !may(community, "manageRoles") || !isBelowMe(community, member))) ||
+    (page === "role" && !community.roles.some((role) => role.id === target)) ||
+    (page === "channelSettings" && (!channel || !canManageChannels(community))) ||
+    (page === "renameCategory" && (!category || !canManageChannels(community))) ||
+    (page === "permissions" && ((!channel && !category) || !canManageChannels(community)));
+  if (unavailable) return <p role="status">These settings are no longer available.</p>;
+  const props = { community, open: true, onClose: back };
+  switch (page) {
+    case "notifications": return <NotificationsEditor {...props} />;
+    case "channelSettings": return <ChannelSettingsEditor {...props} channelId={target} onDelete={() => show("deleteChannel", community.id, target)} />;
+    case "renameCategory": return <RenameCategoryEditor {...props} categoryId={target} />;
+    case "role": return <RoleEditor {...props} roleId={target} onBack={back} />;
+    case "memberRoles": return <MemberRolesEditor {...props} memberId={target} />;
+    case "permissions": return <PermissionsEditor {...props} placeId={target} />;
+  }
+}
+
 /** Mount once, in the app's layout. */
 export function CommunityDialogs() {
-  const { kind, communityId, target, hide, show } = useCommunityDialog();
+  const { kind, communityId, target, hide } = useCommunityDialog();
   const navigate = useNavigate();
   const { deleteChannel, deleteCategory, removeMember } = useCommunities.getState();
   const community = useCommunities((s) => s.communities.find((c) => c.id === communityId));
@@ -98,20 +128,8 @@ export function CommunityDialogs() {
   return (
     <>
       <InviteDialog open={kind === "invite"} onClose={hide} community={c} />
-      <NotificationsDialog open={kind === "notifications"} onClose={hide} community={c} />
       <AddChannelDialog open={kind === "addChannel"} onClose={hide} community={c} categoryId={target} />
       <AddCategoryDialog open={kind === "addCategory"} onClose={hide} community={c} />
-      <ChannelSettingsDialog
-        open={kind === "channelSettings"}
-        onClose={hide}
-        community={c}
-        channelId={target}
-        onDelete={() => target && show("deleteChannel", c.id, target)}
-      />
-      <RenameCategoryDialog open={kind === "renameCategory"} onClose={hide} community={c} categoryId={target} />
-      <RoleDialog open={kind === "role"} onClose={hide} community={c} roleId={target} onBack={hide} />
-      <MemberRolesDialog open={kind === "memberRoles"} onClose={hide} community={c} memberId={target} />
-      <PermissionsDialog open={kind === "permissions"} onClose={hide} community={c} placeId={target} />
       <ReportDialog open={kind === "report"} onClose={hide} community={c} target={target} />
       <ConfirmDialog
         open={kind === "deleteChannel"}
@@ -484,7 +502,7 @@ export function OverviewSection({ community }: { community: Community }) {
   );
 }
 
-function ChannelSettingsDialog({
+function ChannelSettingsEditor({
   open,
   onClose,
   community,
@@ -539,7 +557,7 @@ function ChannelSettingsDialog({
     }
   };
   return (
-    <Dialog open={open} onClose={onClose} title={text ? "Channel settings" : "Voice channel settings"} description={`What ${text ? "#" : ""}${channel.name} is called and what it's for.`}>
+    <CommunityEditor open={open} onClose={onClose} title={text ? "Channel settings" : "Voice channel settings"} description={`What ${text ? "#" : ""}${channel.name} is called and what it's for.`}>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -574,14 +592,14 @@ function ChannelSettingsDialog({
           </Button>
         </div>
       </form>
-    </Dialog>
+    </CommunityEditor>
   );
 }
 
 /** The highest limit a voice channel can have (the protocol's `limits::VOICE_LIMIT`). */
 const VOICE_LIMIT = 99;
 
-function RenameCategoryDialog({ open, onClose, community, categoryId }: { open: boolean; onClose: () => void; community: Community; categoryId: string | null }) {
+function RenameCategoryEditor({ open, onClose, community, categoryId }: { open: boolean; onClose: () => void; community: Community; categoryId: string | null }) {
   const category = community.categories.find((k) => k.id === categoryId);
   const renameCategory = useCommunities((s) => s.renameCategory);
   const [name, setName] = useState("");
@@ -610,7 +628,7 @@ function RenameCategoryDialog({ open, onClose, community, categoryId }: { open: 
     }
   };
   return (
-    <Dialog open={open} onClose={onClose} title="Rename category" description={`A new name for ${category.name}.`}>
+    <CommunityEditor open={open} onClose={onClose} title="Rename category" description={`A new name for ${category.name}.`}>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -633,14 +651,14 @@ function RenameCategoryDialog({ open, onClose, community, categoryId }: { open: 
           </Button>
         </div>
       </form>
-    </Dialog>
+    </CommunityEditor>
   );
 }
 
-function NotificationsDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
+function NotificationsEditor({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
   const setMuted = useCommunities((s) => s.setMuted);
   return (
-    <Dialog open={open} onClose={onClose} title="Notification settings" description={`What ${community.name} may bring to your attention.`}>
+    <CommunityEditor open={open} onClose={onClose} title="Notification settings" description={`What ${community.name} may bring to your attention.`}>
       <div className="rounded-2xl border border-line bg-surface px-4">
         <div className="flex items-center gap-3 py-3">
           <span className="min-w-0 flex-1">
@@ -650,7 +668,7 @@ function NotificationsDialog({ open, onClose, community }: { open: boolean; onCl
           <Switch checked={community.muted} onCheckedChange={(on) => setMuted(community.id, on)} label="Mute this community" />
         </div>
       </div>
-    </Dialog>
+    </CommunityEditor>
   );
 }
 
