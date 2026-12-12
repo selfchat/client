@@ -8,7 +8,7 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
@@ -128,7 +128,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
       { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, categoryId) },
       step(-1, "Move up", <ArrowUp />),
       step(1, "Move down", <ArrowDown />),
-      { label: "Rename category", icon: <Pencil />, run: () => show("renameCategory", community.id, categoryId) },
+      { label: "Category settings", icon: <Settings />, run: () => show("renameCategory", community.id, categoryId) },
       { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, categoryId) },
       { label: "Delete category", icon: <Trash2 />, danger: true, run: () => show("deleteCategory", community.id, categoryId) },
     ]);
@@ -263,6 +263,18 @@ function CategoryBlock({ category: k, ...list }: List & { category: Category }) 
             <span className="ml-auto min-w-5 rounded-full bg-volt px-1.5 text-center text-[11px] font-semibold text-on-volt normal-case">{mentions}</span>
           )}
         </button>
+        {manage && (
+          <button
+            type="button"
+            data-no-drag
+            aria-label={`Category settings for ${k.name}`}
+            data-tooltip={`Category settings for ${k.name}`}
+            onClick={() => show("renameCategory", community.id, k.id)}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-faint hover:bg-hover hover:text-fg pointer-coarse:size-8"
+          >
+            <Settings className="size-4" />
+          </button>
+        )}
         {manage && (
           <button
             type="button"

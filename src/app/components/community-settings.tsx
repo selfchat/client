@@ -149,7 +149,13 @@ function SettingsPage({ community: c, page, target, onClose }: { community: Comm
           </button>
           <div ref={box} className="flex-1 overflow-y-auto">
             <AnimatePresence mode="wait" initial={false}>
-              <motion.div key={page + "/" + target} {...fade} onAnimationStart={() => box.current?.scrollTo(0, 0)} className="mx-auto flex max-w-[720px] flex-col gap-5 px-10 py-9 max-md:px-4 max-md:py-4">
+              <motion.div key={page + "/" + target} {...fade} onAnimationStart={() => {
+                const heading = page === "permissions" && box.current?.querySelector<HTMLElement>("[data-permissions]");
+                if (heading) {
+                  heading.focus({ preventScroll: true });
+                  heading.scrollIntoView({ block: "start" });
+                } else box.current?.scrollTo(0, 0);
+              }} className="mx-auto flex max-w-[720px] flex-col gap-5 px-10 py-9 max-md:px-4 max-md:py-4">
                 {editor ? (
                   <CommunitySettingsEditor community={c} page={page} target={target} back={back} />
                 ) : (

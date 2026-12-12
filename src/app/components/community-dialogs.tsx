@@ -102,13 +102,13 @@ export function CommunitySettingsEditor({ community, page, target, back }: {
     (page === "permissions" && ((!channel && !category) || !canManageChannels(community)));
   if (unavailable) return <p role="status">These settings are no longer available.</p>;
   const props = { community, open: true, onClose: back };
-  switch (page) {
+  const editor = page === "permissions" ? (channel ? "channelSettings" : "renameCategory") : page;
+  switch (editor) {
     case "notifications": return <NotificationsEditor {...props} />;
     case "channelSettings": return <ChannelSettingsEditor {...props} channelId={target} onDelete={() => show("deleteChannel", community.id, target)} />;
-    case "renameCategory": return <RenameCategoryEditor {...props} categoryId={target} />;
+    case "renameCategory": return <CategorySettingsEditor {...props} categoryId={target} />;
     case "role": return <RoleEditor {...props} roleId={target} onBack={back} />;
     case "memberRoles": return <MemberRolesEditor {...props} memberId={target} />;
-    case "permissions": return <PermissionsEditor {...props} placeId={target} />;
   }
 }
 
@@ -592,6 +592,7 @@ function ChannelSettingsEditor({
           </Button>
         </div>
       </form>
+      <PermissionsEditor community={community} placeId={channel.id} />
     </CommunityEditor>
   );
 }
@@ -599,7 +600,7 @@ function ChannelSettingsEditor({
 /** The highest limit a voice channel can have (the protocol's `limits::VOICE_LIMIT`). */
 const VOICE_LIMIT = 99;
 
-function RenameCategoryEditor({ open, onClose, community, categoryId }: { open: boolean; onClose: () => void; community: Community; categoryId: string | null }) {
+function CategorySettingsEditor({ open, onClose, community, categoryId }: { open: boolean; onClose: () => void; community: Community; categoryId: string | null }) {
   const category = community.categories.find((k) => k.id === categoryId);
   const renameCategory = useCommunities((s) => s.renameCategory);
   const [name, setName] = useState("");
@@ -628,7 +629,7 @@ function RenameCategoryEditor({ open, onClose, community, categoryId }: { open: 
     }
   };
   return (
-    <CommunityEditor open={open} onClose={onClose} title="Rename category" description={`A new name for ${category.name}.`}>
+    <CommunityEditor open={open} onClose={onClose} title="Category settings" description={`Change the name and permissions for ${category.name}.`}>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -651,6 +652,7 @@ function RenameCategoryEditor({ open, onClose, community, categoryId }: { open: 
           </Button>
         </div>
       </form>
+      <PermissionsEditor community={community} placeId={category.id} />
     </CommunityEditor>
   );
 }
