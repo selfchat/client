@@ -69,12 +69,21 @@ function rememberReaction(emoji: string) {
   }
 }
 
+function Mention({ identity, text }: { identity?: string; text: string }) {
+  const trigger = useProfileTrigger(identity);
+  return (
+    <span {...trigger} className={cn("rounded-md bg-volt-soft px-1 font-medium text-volt-text", identity && "cursor-pointer hover:underline")}>
+      {text}
+    </span>
+  );
+}
+
 /**
  * Links, @mentions and emoji in a message's text. `plain` (a request's
  * message) shows links as text you can't click.
  */
-export function MessageText({ text, mentionNames, plain }: { text: string; mentionNames: string[]; plain?: boolean }) {
-  const names = [...mentionNames].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+export function MessageText({ text, mentions, plain }: { text: string; mentions: Map<string, string | undefined>; plain?: boolean }) {
+  const names = [...mentions.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const pattern = new RegExp(
     `(https?://[^\\s<>]+[^\\s<>.,;:!?'")\\]])${names.length ? `|(@(?:${names.join("|")}))` : ""}`,
     "gu",
@@ -104,9 +113,7 @@ export function MessageText({ text, mentionNames, plain }: { text: string; menti
       );
     } else {
       out.push(
-        <span key={`m${i}`} className="rounded-md bg-volt-soft px-1 font-medium text-volt-text">
-          {m[2]}
-        </span>,
+        <Mention key={`m${i}`} text={m[0]} identity={plain ? undefined : mentions.get(m[0].slice(1))} />,
       );
     }
     last = i + m[0].length;
@@ -249,7 +256,12 @@ function ChatMessageRow({
       </div>
     );
   }
-  const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
+  const mentions = new Map<string, string | undefined>();
+  for (const id of m.mentions) {
+    const name = people.get(id)?.name;
+    // Messages store names in the text, so two people with the same name are ambiguous.
+    if (name) mentions.set(name, mentions.has(name) && mentions.get(name) !== id ? undefined : id);
+  }
   const react = (emoji: string, on: boolean) => {
     // A community's own emoji stays out of the quick reactions, which every chat shows.
     if (on && !emoji.startsWith(":")) rememberReaction(emoji);
@@ -473,7 +485,7 @@ function ChatMessageRow({
             >
               <RichText
                 text={m.body}
-                renderText={(text, key) => <MessageText key={key} text={text} mentionNames={mentionNames} plain={quiet} />}
+                renderText={(text, key) => <MessageText key={key} text={text} mentions={mentions} plain={quiet} />}
               />
               {m.editedAt && (
                 <span className="ml-1.5 text-[11px] text-faint" data-tooltip={`Edited ${longDate(m.editedAt)}`}>
