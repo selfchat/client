@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildEmoji, emojiInfo, rankUses, searchEmoji, shortName, typingEmoji, withTone } from "./emoji.ts";
+import { buildEmoji, emojiInfo, exactEmoji, rankUses, searchEmoji, shortName, typingEmoji, withTone } from "./emoji.ts";
 
 const raw = [
   { label: "regional indicator A", hexcode: "1F1E6", emoji: "🇦", version: 0 },
@@ -92,4 +92,13 @@ test("emoji used often and lately come first", () => {
   const day = 24 * 3600_000;
   const ranked = rankUses({ "😂": { n: 10, at: now - 60 * day }, "👍": { n: 3, at: now }, "🔥": { n: 1, at: now - 30 * day } }, now);
   assert.deepEqual(ranked, ["👍", "😂", "🔥"]);
+});
+
+test("finishing a short name uses exact names and aliases, never a partial or tag match", () => {
+  assert.equal(exactEmoji(list, "joy", 0), "😂");
+  assert.equal(exactEmoji(list, "THUMBSUP", 0), "👍");
+  assert.equal(exactEmoji(list, "+1", 0), "👍");
+  assert.equal(exactEmoji(list, "jo", 0), undefined);
+  assert.equal(exactEmoji(list, "lol", 0), undefined);
+  assert.equal(exactEmoji(list, "unknown", 0), undefined);
 });

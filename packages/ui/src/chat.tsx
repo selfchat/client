@@ -359,7 +359,7 @@ export const Composer = forwardRef<
     /** Cuts the text into formatted pieces, to show formatting while typing. */
     format?: (text: string) => FormatPiece[];
     /** Emoji for a `:name` being typed, and a note when one is picked. */
-    emoji?: { find: (query: string) => EmojiSuggestion[]; picked?: (emoji: string) => void };
+    emoji?: { preload?: () => void; resolve?: (name: string) => string | undefined; find: (query: string) => EmojiSuggestion[]; picked?: (emoji: string) => void };
   }
 >(
   (
@@ -384,6 +384,7 @@ export const Composer = forwardRef<
     },
     ref,
   ) => {
+    useEffect(() => emoji?.preload?.(), [emoji]);
     const [text, setText] = useState(initialText ?? "");
     const onTextRef = useRef(onTextChange);
     onTextRef.current = onTextChange;
@@ -688,6 +689,21 @@ export const Composer = forwardRef<
               rows={1}
               value={text}
               onChange={(e) => {
+                const { value, selectionStart: end } = e.target;
+                if (value[end - 1] === ":" && !(e.nativeEvent as InputEvent).isComposing) {
+                  const code = /:([a-z0-9_+-]+):$/i.exec(value.slice(0, end));
+                  const glyph = code && emoji?.resolve?.(code[1]!);
+                  if (code && glyph) {
+                    const next = value.slice(0, code.index) + glyph + value.slice(end);
+                    const at = code.index + glyph.length;
+                    setText(next);
+                    setCursor(at);
+                    noteTyping(next);
+                    emoji?.picked?.(glyph);
+                    requestAnimationFrame(() => inner.current?.setSelectionRange(at, at));
+                    return;
+                  }
+                }
                 setText(e.target.value);
                 setCursor(e.target.selectionStart);
                 setPick(0);
