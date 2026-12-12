@@ -1,3 +1,4 @@
+import { CommunitySettingsPage } from "../../components/community-settings";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatSize } from "../../lib/images";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
@@ -238,6 +239,11 @@ const groups: { label: string; pages: Page[] }[] = [
 const pages = groups.flatMap((g) => g.pages);
 
 function SettingsScreen() {
+  const hash = useLocation({ select: (l) => l.hash });
+  return hash.startsWith("community/") ? <CommunitySettingsPage hash={hash} /> : <PersonalSettings />;
+}
+
+function PersonalSettings() {
   const hash = useLocation({ select: (l) => l.hash });
   const navigate = useNavigate();
   const router = useRouter();

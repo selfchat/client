@@ -37,7 +37,7 @@ import { composerEmoji } from "../lib/emoji";
 import { CommunityEmojiProvider, useCommunityEmoji, withCustomEmoji } from "./community-emoji-context";
 import { PinnedList, PinsButton } from "./pinned";
 import { CommunityOfflineBar } from "./community-offline";
-import { useCommunityDialog } from "./community-dialogs";
+import { useCommunityAction } from "./community-dialogs";
 import { useContextMenu, type MenuItem } from "./people";
 import { mentionsIn, type Person } from "./message";
 import { ChatSearch } from "./search";
@@ -288,7 +288,7 @@ function ChannelHeader({
   const narrow = useNarrow();
   const setChannelsOpen = useUi((s) => s.setChannelsOpen);
   const menu = useContextMenu();
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const { readChannel, setChannelMuted } = useCommunities.getState();
   // The same as the channel's right-click menu, plus what a phone's bar has no room for.
   const items = (): MenuItem[] => [
@@ -410,7 +410,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
   const moderator = useCanPin(community, channel);
   const canSend = may(community, "sendMessages", channel.id);
   const canAttach = canSend && may(community, "attachFiles", channel.id);
-  const showDialog = useCommunityDialog((s) => s.show);
+  const showDialog = useCommunityAction();
   // What search needs to know about the channel.
   const chat = useMemo<ChatSummary>(
     () => ({

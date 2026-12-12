@@ -19,7 +19,7 @@ import { useUi } from "../core/ui-store";
 import { CallDock } from "./call";
 import { MeCard } from "./status-menu";
 import { useContextMenu, type MenuItem } from "./people";
-import { useCommunityDialog } from "./community-dialogs";
+import { useCommunityAction } from "./community-dialogs";
 import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, voiceCount } from "./community-voice";
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
 import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
@@ -45,7 +45,7 @@ interface List {
 
 export function ChannelsPane({ community, activeChannel, className }: { community: Community; activeChannel: string | undefined; className?: string }) {
   const menu = useContextMenu();
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const { readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
   const manage = canManageChannels(community);
   const scroller = useRef<HTMLDivElement>(null);
@@ -229,7 +229,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
 function CategoryBlock({ category: k, ...list }: List & { category: Category }) {
   const { community, manage, dnd, order, categoryMenu } = list;
   const fold = useCommunities((s) => s.fold);
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const channels = k.channels.map((id) => community.channels[id]!).filter(Boolean);
   const unread = channels.some((r) => !r.muted && r.unread > 0);
   const mentions = channels.reduce((n, r) => n + (r.muted ? 0 : r.mentions), 0);
@@ -342,7 +342,7 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
     if (voice && call?.chatId !== channel.id) void (call ? api.hangUp().then(() => joinVoiceChannel(channel.id)) : joinVoiceChannel(channel.id));
   };
   const unread = !channel.muted && channel.unread > 0;
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const k = community.categories.find((c) => c.channels.includes(channel.id));
   const locked = isPrivate(channel.followsCategory && k ? k.overrides : channel.overrides);
   const manage = canManageChannels(community);

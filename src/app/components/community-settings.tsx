@@ -1,21 +1,15 @@
-/**
- * Community settings: one window over the app, with sections down the
- * left (Overview; People: Members, Roles, Invites; Moderation: Reports)
- * and Leave community at the bottom. Only the sections you may use show.
- * Escape or the close button leaves it; dialogs (a role, someone's roles,
- * removing someone) open over it.
- */
+import { communitySettingsHash, isCommunityEditor, readCommunitySettings } from "../lib/community-settings";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Ban, Flag, Link, LogOut, MoreHorizontal, Pencil, Search, Settings, ShieldCheck, Smile, Trash2, Upload, UserMinus, UserPlus, UserRound, Users, X } from "@selfchat/ui/icons";
-import { Avatar, Button, Input, Select, cn, fade, pop, spring, useFocusTrap } from "@selfchat/ui";
+import { Avatar, Button, Input, Select, cn, fade, spring } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { EMOJI_FILE_MAX, EMOJI_TYPES, emojiNameFrom, validEmojiName } from "../lib/community-emoji";
 import { canBan, canRemove, isBelowMe, may, memberContact, ME, roleOf, useCommunities, type Community, type CommunityEmoji, type Member } from "../core/communities";
 import { useChats, useContacts, useProfile } from "../core/queries";
 import { useUi } from "../core/ui-store";
-import { InvitesList, OverviewSection, useCommunityDialog, type SettingsSection } from "./community-dialogs";
+import { InvitesList, OverviewSection, CommunitySettingsEditor, useCommunityAction, useCommunityDialog, type SettingsSection } from "./community-dialogs";
 import { RolesSection } from "./community-roles";
 import { ReportsSection } from "./community-reports";
 import { ROLE_TEXT } from "./community-members";
@@ -60,59 +54,44 @@ const SECTIONS: Section[] = [
   },
 ];
 
-/** Mount once, in the app's layout. */
-export function CommunitySettingsWindow() {
-  const at = useCommunityDialog((s) => s.settings);
-  const close = useCommunityDialog((s) => s.closeSettings);
-  const community = useCommunities((s) => s.communities.find((c) => c.id === at?.communityId));
-  // Gone (you left it): close.
-  useEffect(() => {
-    if (at && !community) close();
-  }, [at, community, close]);
-  return <AnimatePresence>{at && community && <SettingsWindow key={community.id} community={community} section={at.section} onClose={close} />}</AnimatePresence>;
+export function CommunitySettingsPage({ hash }: { hash: string }) {
+  const { id, page, target } = readCommunitySettings(hash);
+  const router = useRouter();
+  const community = useCommunities((s) => s.communities.find((c) => c.id === id));
+  const close = () => router.history.push(useUi.getState().beforeSettings ?? "/communities");
+  if (!community) return <Button onClick={close}>Back to chats</Button>;
+  return <SettingsPage key={community.id} community={community} page={page} target={target} onClose={close} />;
 }
 
-function SettingsWindow({ community: c, section, onClose }: { community: Community; section: SettingsSection; onClose: () => void }) {
-  const open = useCommunityDialog((s) => s.openSettings);
-  const dialogOpen = useCommunityDialog((s) => s.kind !== null);
+function SettingsPage({ community: c, page, target, onClose }: { community: Community; page: string; target: string | null; onClose: () => void }) {
   const navigate = useNavigate();
   const leave = useCommunities((s) => s.leave);
+  const open = (section: SettingsSection) => void navigate({ to: "/settings", hash: communitySettingsHash(c.id, section), replace: true });
   const box = useRef<HTMLDivElement>(null);
-  useFocusTrap(box, true);
-  // Focus moves into the window, so keys (Escape) reach it, not the message bar behind.
-  useEffect(() => {
-    box.current?.querySelector<HTMLElement>("nav [aria-current=page]")?.focus({ focusVisible: false } as FocusOptions);
-  }, []);
+  const editor = isCommunityEditor(page);
+  const section = page === "role" ? "roles" : page === "memberRoles" ? "members" : page;
+  const back = () => page === "role" ? open("roles") : page === "memberRoles" ? open("members") : onClose();
   const shown = SECTIONS.filter((s) => s.shown(c));
   const current = shown.find((s) => s.id === section) ?? shown[0]!;
   const groups = [...new Set(shown.map((s) => s.group))];
-  // Escape closes the window, unless a dialog over it takes it first.
+  // Let confirmations and menus handle Escape first.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !useCommunityDialog.getState().kind && !e.defaultPrevented) onClose();
+      if (e.key === "Escape" && !useCommunityDialog.getState().kind && !e.defaultPrevented && !document.querySelector('[aria-modal="true"]')) back();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
+  });
   const leaveIt = () => {
     if (!confirm(`Leave ${c.name}? You can join again with a new invite.`)) return;
     leave(c.id)
       .then(() => {
-        onClose();
         void navigate({ to: "/communities" });
       })
       .catch((e) => alert(errorMessage(e)));
   };
   return (
-    <motion.div {...fade} className="fixed inset-0 z-40 bg-ground/80 backdrop-blur-[2px]" aria-hidden={dialogOpen || undefined}>
-      <motion.div
-        ref={box}
-        {...pop}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${c.name} settings`}
-        className="absolute inset-2 flex gap-2 max-md:flex-col"
-      >
+    <div className="flex min-h-0 min-w-0 flex-1 gap-2 max-md:flex-col">
         <nav aria-label="Community settings" className="flex w-[240px] shrink-0 flex-col rounded-[14px] border border-line bg-pane shadow-pane max-md:w-full">
           <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
             <Avatar name={c.name} color={c.color} size="sm" className="rounded-[10px]" />
@@ -129,17 +108,17 @@ function SettingsWindow({ community: c, section, onClose }: { community: Communi
                       <button
                         key={s.id}
                         type="button"
-                        aria-current={s.id === current.id ? "page" : undefined}
-                        onClick={() => open(c.id, s.id)}
+                        aria-current={s.id === section ? "page" : undefined}
+                        onClick={() => open(s.id)}
                         className={cn(
                           "relative isolate flex items-center gap-2.5 rounded-[10px] px-3 py-[7px] text-left text-[13.5px] whitespace-nowrap",
-                          s.id === current.id ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
+                          s.id === section ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
                         )}
                       >
-                        {s.id === current.id && (
+                        {s.id === section && (
                           <motion.span layoutId="community-settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[10px] bg-surface-2" />
                         )}
-                        <s.icon className={cn("size-4 shrink-0", s.id === current.id ? "text-volt-text" : "text-faint")} />
+                        <s.icon className={cn("size-4 shrink-0", s.id === section ? "text-volt-text" : "text-faint")} />
                         {s.label}
                       </button>
                     ))}
@@ -158,35 +137,40 @@ function SettingsWindow({ community: c, section, onClose }: { community: Communi
             </button>
           </div>
         </nav>
-        <section className="relative flex min-w-0 flex-1 flex-col rounded-[14px] border border-line bg-pane shadow-pane">
+        <section className="relative flex min-h-0 min-w-0 flex-1 flex-col rounded-[14px] border border-line bg-pane shadow-pane">
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            data-tooltip="Close (Esc)"
+            data-tooltip="Close settings"
             className="absolute top-4 right-4 z-10 flex size-9 items-center justify-center rounded-full border border-line text-muted hover:bg-hover hover:text-fg"
           >
             <X className="size-4" />
           </button>
-          <div className="flex-1 overflow-y-auto">
+          <div ref={box} className="flex-1 overflow-y-auto">
             <AnimatePresence mode="wait" initial={false}>
-              <motion.div key={current.id} {...fade} className="mx-auto flex max-w-[720px] flex-col gap-5 px-10 py-9 max-md:px-4 max-md:py-4">
-                <header>
-                  <h2 className="font-display text-[22px] font-semibold tracking-tight">{current.label}</h2>
-                  <p className="mt-1 text-[13.5px] text-muted">{current.description(c)}</p>
-                </header>
-                <SectionBody community={c} section={current.id} onClose={onClose} />
+              <motion.div key={page + "/" + target} {...fade} onAnimationStart={() => box.current?.scrollTo(0, 0)} className="mx-auto flex max-w-[720px] flex-col gap-5 px-10 py-9 max-md:px-4 max-md:py-4">
+                {editor ? (
+                  <CommunitySettingsEditor community={c} page={page} target={target} back={back} />
+                ) : (
+                  <>
+                    <header className="pr-10">
+                      <h2 className="font-display text-[22px] font-semibold tracking-tight">{current.label}</h2>
+                      <p className="mt-1 text-[13.5px] text-muted">{current.description(c)}</p>
+                    </header>
+                    <SectionBody community={c} section={current.id} onClose={onClose} />
+                  </>
+                )}
               </motion.div>
             </AnimatePresence>
           </div>
         </section>
-      </motion.div>
-    </motion.div>
+    </div>
   );
 }
 
 function SectionBody({ community: c, section, onClose }: { community: Community; section: SettingsSection; onClose: () => void }) {
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   switch (section) {
     case "overview":
       return <OverviewSection community={c} />;
@@ -266,7 +250,7 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
   const chats = useChats().data ?? [];
   const actions = usePeopleActions();
   const openProfile = useUi((s) => s.openProfile);
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const menu = useContextMenu();
   const identity = m.id === ME ? profile?.identityId : m.id;
   const known = m.id === ME ? profile : contacts.find((x) => x.identityId === m.id);
@@ -280,7 +264,7 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
       const chat = chats.find((x) => x.kind === "direct" && x.members.some((p) => p.identityId === m.id));
       list.push(...personItems(contact, actions, { chatId: chat?.id }));
     }
-    if (may(c, "manageRoles") && isBelowMe(c, m)) list.push({ label: "Roles…", icon: <ShieldCheck />, run: () => show("memberRoles", c.id, m.id) });
+    if (may(c, "manageRoles") && isBelowMe(c, m)) list.push({ label: "Roles", icon: <ShieldCheck />, run: () => show("memberRoles", c.id, m.id) });
     if (canRemove(c, m)) list.push({ label: `Remove from ${c.name}`, icon: <UserMinus />, danger: true, run: () => show("removeMember", c.id, m.id) });
     if (canBan(c, m)) list.push({ label: `Ban from ${c.name}`, icon: <Ban />, danger: true, run: () => show("banMember", c.id, m.id) });
     return list;
