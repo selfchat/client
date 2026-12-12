@@ -32,7 +32,7 @@ interface Section {
   shown: (c: Community) => boolean;
 }
 
-const SECTIONS: Section[] = [
+export const SECTIONS: Section[] = [
   { id: "overview", label: "Overview", group: "", icon: Settings, shown: () => true, description: (c) => `How ${c.name} is set up.` },
   {
     id: "emoji",

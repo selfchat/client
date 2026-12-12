@@ -1,3 +1,8 @@
+import { SECTIONS } from "./community-settings";
+import { api } from "../core/api";
+import { LIVE, may, meIn } from "../core/communities";
+import { DEFAULT_EXPIRES, DEFAULT_MAX_USES, expiresAt, maxUses } from "../lib/invite-limits";
+import { toast } from "@selfchat/ui";
 /**
  * Your communities, as a narrow column of pictures in the order you
  * choose (drag), with folders that hold several (right-click a community,
@@ -120,6 +125,7 @@ export function useCommunityItems() {
   const params = useParams({ strict: false });
   const show = useCommunityDialog((s) => s.show);
   const { rail, set } = useRail();
+  const profile = useAppState().data?.profile;
   const naming = useFolderNaming((s) => s.start);
   const prefs = useCommunityPrefs((s) => s.prefs);
   const setPrefs = useCommunityPrefs((s) => s.set);
@@ -128,10 +134,29 @@ export function useCommunityItems() {
     const inFolder = folderOf(rail, c.id);
     const manage = canManageChannels(c);
     const hideMuted = !!prefs[c.id]?.hideMuted;
-    const copy = (text: string) => void navigator.clipboard.writeText(text);
+    const copy = async (text: string) => {
+      await navigator.clipboard.writeText(text);
+      toast({ id: "community-copy", text: "Copied" });
+    };
+    const fail = (e: unknown) => toast({ id: "community-copy", text: errorMessage(e) });
+    const copyLink = async () => {
+      const link = LIVE
+        ? (await api.createCommunityInvite(c.id, maxUses(DEFAULT_MAX_USES), expiresAt(DEFAULT_EXPIRES, Date.now()))).link
+        : `selfchat://community/${c.id}?server=${c.address}`;
+      await copy(link);
+    };
+    const settings = SECTIONS.filter((section) => section.shown(c)).map(({ id, label, icon: Icon }) => ({
+      label, icon: <Icon />, run: () => {
+        const dialogs = useCommunityDialog.getState();
+        if ("openSettings" in dialogs && typeof dialogs.openSettings === "function") dialogs.openSettings(c.id, id);
+        else void navigate({ to: "/settings", hash: `community/${encodeURIComponent(c.id)}/${id}` });
+      },
+    }));
+    const notify = prefs[c.id]?.notifications ?? "all";
+    const choices = [["all", "All messages"], ["mentions", "Only mentions"], ["nothing", "Nothing"]] as const;
     return [
       { label: "Mark as read", icon: <CheckCheck />, run: () => readCommunity(c.id) },
-      { label: "Invite people", icon: <UserPlus />, run: () => show("invite", c.id) },
+      ...(may(c, "invite") ? [{ label: "Invite people", icon: <UserPlus />, run: () => show("invite", c.id) }] : []),
       c.muted
         ? { label: "Unmute community", icon: <Bell />, run: () => setMuted(c.id, false) }
         : {
@@ -140,13 +165,25 @@ export function useCommunityItems() {
             run: () => {},
             items: MUTE_FOR.map((m) => ({ label: m.label, icon: <BellOff />, run: () => setMuted(c.id, true, m.ms) })),
           },
-      { label: "Notification settings…", icon: <Bell />, run: () => show("notifications", c.id) },
       {
-        label: "Hide muted channels",
+        label: "Notification settings", icon: <Bell />, run: () => {},
+        items: choices.map(([mode, label]) => ({
+          label, checked: notify === mode, icon: notify === mode ? <Check /> : <Bell />,
+          run: () => setPrefs(c.id, { notifications: mode }),
+        })),
+      },
+      {
+        label: "Hide muted channels", divider: true, checked: hideMuted,
         icon: hideMuted ? <Check /> : <EyeOff />,
         run: () => setPrefs(c.id, { hideMuted: !hideMuted }),
       },
-      { label: "Community settings", icon: <Settings />, run: () => show("settings", c.id) },
+      { label: "Show all channels", checked: !hideMuted, icon: !hideMuted ? <Check /> : <EyeOff />, run: () => setPrefs(c.id, { hideMuted: !hideMuted }) },
+      { label: "Community settings", divider: true, icon: <Settings />, run: () => {}, items: settings },
+      { label: "Privacy settings", icon: <Settings />, run: () => void navigate({ to: "/settings", hash: "privacy" }) },
+      ...(profile ? [{ label: "Your profile in this community", icon: <UserPlus />, run: () => {
+        const anchor = document.querySelector<HTMLElement>(`[data-rail-key="${CSS.escape(c.id)}"] button`);
+        useUi.getState().openProfile(profile.identityId, anchor?.getBoundingClientRect() ?? new DOMRect(16, 80, 40, 40));
+      } }] : []),
       ...(manage
         ? [
             { label: "Create channel…", icon: <Plus />, run: () => show("addChannel", c.id, null) },
@@ -177,8 +214,9 @@ export function useCommunityItems() {
         ],
       },
       ...(inFolder ? [{ label: "Take out of folder", icon: <LogOut />, run: () => set(takeOut(rail, c.id)) }] : []),
-      { label: "Copy server address", icon: <Copy />, run: () => copy(c.address) },
-      {
+      ...(may(c, "invite") ? [{ label: "Copy community link", divider: true, icon: <Copy />, run: () => void copyLink().catch(fail) }] : []),
+      { label: "Copy address", icon: <Copy />, run: () => void copy(c.address).catch(fail) },
+      ...(meIn(c)?.owner ? [] : [{
         label: "Leave community",
         icon: <LogOut />,
         danger: true,
@@ -190,7 +228,7 @@ export function useCommunityItems() {
             })
             .catch((e) => alert(errorMessage(e)));
         },
-      },
+      }]),
     ];
   };
 }

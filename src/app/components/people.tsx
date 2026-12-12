@@ -20,6 +20,8 @@ export interface MenuItem {
   icon: ReactNode;
   run: () => void;
   danger?: boolean;
+  checked?: boolean;
+  divider?: boolean;
   /** Shown but can't be chosen (Move up on the first channel). */
   disabled?: boolean;
   /** Opens a second list beside this one (Move to category), and `run` is not used. */
@@ -240,7 +242,7 @@ function FloatingMenu({ x, y, items, quick, trigger, onClose }: OpenMenu & { onC
 /** The choices of one menu (not of a list opened beside it) that can be picked. */
 function choices(menu: Element | null): HTMLElement[] {
   if (!menu) return [];
-  return [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')].filter((el) => el.closest('[role="menu"]') === menu);
+  return [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)')].filter((el) => el.closest('[role="menu"]') === menu);
 }
 
 /** The rows of a menu; a row with `items` opens them beside it. */
@@ -252,10 +254,11 @@ function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void 
         const sub = it.items;
         const open = !!sub && openAt === i;
         return (
-          <div key={`${i} ${it.label}`} className="relative" onMouseEnter={() => setOpenAt(sub ? i : null)}>
+          <div key={`${i} ${it.label}`} className={cn("relative", it.divider && "mt-1 border-t border-line pt-1")} onMouseEnter={() => setOpenAt(sub ? i : null)}>
             <button
               type="button"
-              role="menuitem"
+              role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+              aria-checked={it.checked}
               disabled={it.disabled}
               aria-haspopup={sub ? "menu" : undefined}
               aria-expanded={sub ? open : undefined}
