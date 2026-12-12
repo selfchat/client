@@ -8,6 +8,7 @@ import { channelPath } from "../core/chat-tabs";
  * channels can drag channels and categories (or move them from their menus)
  * and add a channel from a category's +.
  */
+import { VolumeOff } from "@selfchat/ui/icons";
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
@@ -16,14 +17,14 @@ import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
 import { isPrivate } from "../lib/permissions";
-import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
+import { may, canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
 import { CallDock } from "./call";
 import { MeCard } from "./status-menu";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
-import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, voiceCount } from "./community-voice";
+import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, VoiceActivity, leaveVoiceChannel } from "./community-voice";
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
 import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
 import { useNarrow } from "../lib/narrow";
@@ -348,7 +349,10 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
     setChannelsOpen(false);
     void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: channel.id } });
     // A voice channel joins as you click it.
-    if (voice && call?.chatId !== channel.id) void (call ? api.hangUp().then(() => joinVoiceChannel(channel.id)) : joinVoiceChannel(channel.id));
+    if (!voice) return;
+    if (call?.chatId === channel.id) leaveVoiceChannel();
+    else if (call) void api.hangUp().then(() => joinVoiceChannel(channel.id)).catch(() => alert("Couldn’t leave the current call."));
+    else void joinVoiceChannel(channel.id);
   };
   const unread = !channel.muted && channel.unread > 0;
   const show = useCommunityDialog((s) => s.show);
@@ -372,12 +376,12 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
         bold={unread}
         faint={channel.muted}
         unread={channel.muted ? 0 : channel.mentions}
-        trailing={voice && channel.voiceLimit ? <span className="text-[11.5px] text-faint tabular-nums">{voiceCount(channel, call?.chatId === channel.id)}</span> : undefined}
+        trailing={voice && (channel.voiceLimit || channel.voice.length || call?.chatId === channel.id) ? <VoiceActivity key={channel.id} channel={channel} joined={call?.chatId === channel.id} /> : undefined}
         hoverAction={
           <>
-            <button type="button" aria-label="Invite people" data-tooltip="Invite people" onClick={() => show("invite", community.id)} className={small}>
+            {may(community, "invite") && <button type="button" aria-label="Invite people" data-tooltip="Invite people" onClick={() => show("invite", community.id)} className={small}>
               <UserPlus />
-            </button>
+            </button>}
             {manage && (
               <button
                 type="button"
@@ -429,6 +433,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
               {p.name}
               {p.you && <span className="text-faint"> (you)</span>}
             </span>
+            {p.deafened && <VolumeOff aria-label="Sound off" className="size-3.5 shrink-0 text-faint" />}
             {(p.muted || p.silenced) && (
               <MicOff aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"} className={cn("size-3.5 shrink-0", p.silenced ? "text-danger" : "text-faint")} />
             )}

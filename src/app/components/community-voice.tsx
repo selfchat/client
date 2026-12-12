@@ -27,6 +27,7 @@ export interface VoicePerson {
   you: boolean;
   talking: boolean;
   muted: boolean;
+  deafened: boolean;
   /** A moderator turned their microphone off. */
   silenced: boolean;
 }
@@ -84,6 +85,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
     // On a server, from what you hear (only while you're in the channel).
     talking: LIVE ? !!levels?.talking.includes(m.id) : talking === m.id,
     muted: muted.includes(m.id),
+    deafened: !!channel.voiceDeafened?.includes(m.id),
     silenced: silenced.includes(m.id),
   }));
   if (inChannel && profile) {
@@ -95,6 +97,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
       you: true,
       talking: !!levels?.me,
       muted: !call?.microphone,
+      deafened: !!call?.deafened,
       silenced: !!call?.mutedByModerator || silenced.includes(ME),
     });
   }
@@ -123,10 +126,25 @@ export function TalkingAvatar({ person, size }: { person: VoicePerson; size: "xs
   );
 }
 
-/** How full a voice channel with a limit is, as "3/10"; null without a limit. */
-export function voiceCount(channel: Channel, inIt: boolean): string | null {
-  if (!channel.voiceLimit) return null;
-  return `${channel.voice.length + (inIt ? 1 : 0)}/${channel.voiceLimit}`;
+/** Keep the clock local so the channel list doesn't render every second. */
+export function VoiceActivity({ channel, joined }: { channel: Channel; joined: boolean }) {
+  const count = channel.voice.length + Number(joined);
+  const [now, setNow] = useState(Date.now);
+  const [start] = useState(Date.now);
+  const busy = count > 1;
+  useEffect(() => {
+    if (!busy) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
+  const seconds = Math.max(0, Math.floor((now - (channel.occupiedSince ?? start)) / 1000));
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted tabular-nums">
+      {busy && <span data-tooltip="Time active on this device">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>}
+      <span aria-label={`${count} in voice`}>{count}{channel.voiceLimit ? `/${channel.voiceLimit}` : ""}</span>
+    </span>
+  );
 }
 
 /**

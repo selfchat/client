@@ -9,7 +9,7 @@ import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
+import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2, VolumeOff } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
 import { hasOlder, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
@@ -681,6 +681,7 @@ function VoiceTile({ person: p, onMenu, source }: { source: ReturnType<typeof us
     >
       <span {...trigger} aria-label={`${p.name}'s profile`} className="relative flex cursor-pointer rounded-[27px]">
         <TalkingAvatar person={p} size="xl" />
+        {p.deafened && <span className="absolute -bottom-1 -left-1 flex size-6 items-center justify-center rounded-full bg-surface-2 text-fg ring-2 ring-surface"><VolumeOff aria-label="Sound off" className="size-3.5" /></span>}
         {(p.muted || p.silenced) && (
           <span
             aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"}

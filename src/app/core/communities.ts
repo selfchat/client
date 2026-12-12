@@ -99,6 +99,9 @@ export interface Channel {
   voice: string[];
   /** Of those, whose microphone is off. */
   voiceMuted?: string[];
+  voiceDeafened?: string[];
+  /** When this device first saw the voice channel occupied. */
+  occupiedSince?: number;
   /** Of those (and you), whose microphone a moderator turned off. */
   voiceSilenced?: string[];
   /** A voice channel's most people at once; none for any number. */
@@ -752,6 +755,8 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       mentions: was?.mentions ?? 0,
       muted: was?.muted ?? false,
       voice: v.voice.filter((p) => p.channel === ch.id && p.identity !== who.me).map((p) => p.identity),
+      occupiedSince: v.voice.some((p) => p.channel === ch.id) ? was?.occupiedSince ?? Date.now() : undefined,
+      voiceDeafened: v.voice.filter((p) => p.channel === ch.id && p.deafened).map((p) => p.identity),
       voiceMuted: v.voice.filter((p) => p.channel === ch.id && p.muted).map((p) => p.identity),
       voiceSilenced: v.voice.filter((p) => p.channel === ch.id && p.mutedByModerator).map((p) => (p.identity === who.me ? ME : p.identity)),
       voiceLimit: ch.voiceLimit ?? undefined,
