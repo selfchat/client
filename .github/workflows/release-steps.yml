@@ -137,7 +137,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "Release v$v" -m "From #${{ steps.pr.outputs.number }}."
           git tag -a "v$v" --cleanup=verbatim -F notes.md
-          git push origin HEAD:main "v$v"
+          git push --atomic origin HEAD:main "v$v"
 
       # build.yml builds the installers here, publishes them with the
       # update feed, and copies the release to selfchat/client-releases.

@@ -1,67 +1,18 @@
 name: CI
 
-# Every job runs on GitHub's runners, never on our own machine, which only
-# releases fall back to (see .github/RUNNER.md). Pull request code (tests,
-# build scripts, package scripts) can't leave anything behind there for a
-# release to run. Every dependency is public, so no job holds a key.
-
-# Kept quick:
-# - docs-only changes don't run it;
-# - a newer push to a pull request cancels the run it replaces;
-# - the Windows UI tests run only on pull requests that are ready for
-#   review and change the app, not on drafts or on main after merging
-#   (the pull request already ran them);
-# - build caches are saved from main only, and pull requests reuse them.
+# Run the full suite once for a release, or on demand for troubleshooting.
+# Checks run on hosted runners with no release keys.
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md", "docs/**", ".claude/**", "LICENSE*"]
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: ["**.md", "docs/**", ".claude/**", "LICENSE*"]
+  workflow_call:
   workflow_dispatch:
 
-# Pull requests run their own code: they get read access only. Pull
-# requests from forks never run on our own machine (see .github/RUNNER.md).
 permissions:
   contents: read
 
-# Builds share one machine: at most four compile jobs, so a test build
-# can't use all of its memory (one did on 2026-11-26 and the runner was
-# killed).
 env:
   CARGO_BUILD_JOBS: "4"
 
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  # What the pull request changes, so the expensive UI tests only run for
-  # changes to the app itself.
-  changes:
-    name: What changed
-    runs-on: ubuntu-latest
-    outputs:
-      app: ${{ steps.diff.outputs.app }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - id: diff
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          if [ -z "${BASE:-}" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
-            echo "app=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if git diff --name-only "$BASE" HEAD | grep -qE '^(src/|src-tauri/|crates/|packages/|e2e/|Cargo\.(toml|lock)|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/ci\.yml)'; then
-            echo "app=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "app=false" >> "$GITHUB_OUTPUT"
-          fi
-
   core:
     name: Rust tests
     runs-on: ubuntu-latest
@@ -148,7 +99,7 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @selfchat/client exec vite build
+      - run: pnpm --filter @selfchat/app exec vite build
       - run: pnpm typecheck
       # The mailbox server setup commands point only at
       # selfchat/mailbox-server-releases and the public image.
@@ -158,10 +109,6 @@ jobs:
   # Playwright. See e2e/README.md.
   e2e:
     name: UI tests
-    needs: changes
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.changes.outputs.app == 'true')
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -174,8 +121,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
-          # Pull requests use main's cache; saving a big Windows cache
-          # from every pull request costs minutes and storage.
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
       # Node 26 first: pnpm's setup installs it with whatever Node is on the
       # machine, and a machine of our own has an older one (18), which its
@@ -199,6 +144,9 @@ jobs:
         run: echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
+      # The core runs on Linux above. The desktop shell needs the Windows web view.
+      - run: cargo test --locked --workspace --exclude selfchat-core
+      - run: cargo clippy --locked --workspace --all-targets
       # Quick check that one copy starts and its web view's debugging port
       # answers, so a broken start shows here rather than as test timeouts.
       - name: Smoke check

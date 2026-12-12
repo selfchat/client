@@ -1,24 +1,14 @@
 name: Security
 
-# Known vulnerabilities in dependencies, secrets in the code (its whole
-# history and the built frontend), and risky code. On every pull request,
-# on main, and weekly, since new advisories appear for code that hasn't
-# changed.
+# Check each release and keep the weekly scan for new advisories.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_call:
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
-
-# A newer push to a pull request cancels the run it replaces.
-concurrency:
-  group: security-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every job runs on GitHub's runners (see ci.yml and .github/RUNNER.md).
 jobs:

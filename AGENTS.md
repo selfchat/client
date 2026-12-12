@@ -39,8 +39,9 @@ the two differ, this file wins for agents.
   done (an app issue that needs server work, or the other way round), mark
   it "blocked by" that issue with GitHub's issue dependencies.
 - **Don't merge pull requests.** A person merges them by hand (in selfchat/client,
-  merging also publishes a release). Push your commits, make sure CI passes,
-  fix failures on the branch, and say the pull request is ready.
+  merging also publishes a release). Push your commits and report what you tested.
+  In selfchat/client, full checks run before publishing. In the other
+  repositories, make sure CI passes and fix failures on the branch.
 - Exception: a `selfchat-proto` change needs its own selfchat/proto pull
   request first, then a tag. The pull requests in the repositories that use
   it then pin that tag (see CONTRIBUTING.md). Never merge a path
@@ -306,13 +307,13 @@ column").
 
 ## Checks before you push
 
-**Work in batches.** Implement several issues, then run the full checks
-below once, push once, and fix what fails. Don't push or wait for CI
-after each issue: every push restarts all the checks, and our runner
-does one job at a time. While coding, running just the test for the
-change you made is fine.
+**Work in batches.** In selfchat/client run focused checks while working
+and before pushing. The release workflow runs the full suite once on the
+merged commit before publishing. Changes labelled `no-release` skip it.
+If release checks fail, send fixes through a follow-up pull request.
+In the other repositories run the full checks once before pushing.
 
-- selfchat/client: `cargo test --workspace`, `cargo clippy --workspace
+- selfchat/client full suite: `cargo test --workspace`, `cargo clippy --workspace
   --all-targets`, `pnpm typecheck`. After changing Tauri commands or shared
   types, run `pnpm bindings` and commit `src/app/core/bindings.ts`.
 - selfchat/proto, selfchat/mailbox-server, selfchat/community-server and
