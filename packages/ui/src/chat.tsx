@@ -1,3 +1,4 @@
+import { useMenuPosition } from "./menu-position";
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Bold, Italic, Strikethrough, Code, EyeOff } from "./icons";
 import { AnimatePresence, motion } from "motion/react";
@@ -385,6 +386,7 @@ export const Composer = forwardRef<
     ref,
   ) => {
     useEffect(() => emoji?.preload?.(), [emoji]);
+    const placeMenu = useMenuPosition("suggestions");
     const [text, setText] = useState(initialText ?? "");
     const onTextRef = useRef(onTextChange);
     onTextRef.current = onTextChange;
@@ -612,6 +614,7 @@ export const Composer = forwardRef<
         {matches.length > 0 && (
           <motion.div
             {...popUp}
+            ref={placeMenu}
             role="listbox"
             aria-label={matches[0]!.kind === "person" ? "People to mention" : "Emoji"}
             className="absolute right-2 bottom-full left-2 z-30 mb-1 rounded-xl border border-line bg-surface p-1 shadow-pane"
@@ -700,7 +703,9 @@ export const Composer = forwardRef<
                     setCursor(at);
                     noteTyping(next);
                     emoji?.picked?.(glyph);
-                    requestAnimationFrame(() => inner.current?.setSelectionRange(at, at));
+                    requestAnimationFrame(() => {
+                      if (inner.current?.value === next) inner.current.setSelectionRange(at, at);
+                    });
                     return;
                   }
                 }

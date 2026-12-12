@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 /**
  * A person's profile card: opens next to their picture or name when you
  * click it (in messages, member lists, the Friends page), and for you too.
@@ -72,6 +73,7 @@ export function ProfileCardLayer() {
 }
 
 function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: DOMRect; onClose: () => void }) {
+  const placeMenu = useMenuPosition();
   const state = useAppState().data;
   const contacts = useContacts().data ?? [];
   const chats = useChats().data ?? [];
@@ -105,10 +107,16 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
   // Next to what was clicked, flipping to the left near the right edge and
   // kept on screen.
   useLayoutEffect(() => {
-    const height = box.current?.offsetHeight ?? 360;
     const right = anchor.right + 8 + WIDTH <= window.innerWidth - EDGE;
     const left = right ? anchor.right + 8 : Math.max(EDGE, anchor.left - 8 - WIDTH);
-    const top = Math.min(Math.max(EDGE, anchor.top), window.innerHeight - height - EDGE);
+    const beside = right || anchor.left >= WIDTH + 8 + EDGE;
+    const above = anchor.top - EDGE - 8;
+    const below = window.innerHeight - anchor.bottom - EDGE - 8;
+    const available = beside ? window.innerHeight - EDGE * 2 : Math.max(above, below);
+    if (box.current) box.current.style.maxHeight = Math.max(0, available) + "px";
+    const height = box.current?.offsetHeight ?? 360;
+    const preferred = beside ? anchor.top : below >= above ? anchor.bottom + 8 : anchor.top - height - 8;
+    const top = Math.max(EDGE, Math.min(preferred, window.innerHeight - height - EDGE));
     setPos({ left, top, origin: right ? "top left" : "top right" });
   }, [anchor, contact, more]);
 
@@ -169,7 +177,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
       tabIndex={-1}
       aria-label={`${name}'s profile`}
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? 0, width: WIDTH, transformOrigin: pos?.origin }}
-      className="fixed z-[60] overflow-hidden rounded-[18px] border border-line bg-pane shadow-pane"
+      className="fixed z-[60] max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[18px] border border-line bg-pane shadow-pane"
     >
       {/* A banner in their colour, softened so text on the card stays calm. */}
       <div className="h-[72px]" style={bannerStyle(isMe ? me!.banner : contact!.banner, color)} />
@@ -190,6 +198,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
               <motion.div
                 {...popDown}
                 style={{ transformOrigin: "top right" }}
+                ref={placeMenu}
                 role="menu"
                 className="absolute top-full right-0 z-10 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1 shadow-pane"
               >

@@ -35,11 +35,13 @@ function VolumeCard({ at, onClose }: { at: VolumeTarget; onClose: () => void }) 
   }, [at.x, at.y]);
   useEffect(() => {
     box.current?.querySelector("input")?.focus({ preventScroll: true });
+    window.addEventListener("resize", onClose);
     const outside = (e: Event) => !box.current?.contains(e.target as Node) && onClose();
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", key);
     return () => {
+      window.removeEventListener("resize", onClose);
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", key);
     };
@@ -53,7 +55,7 @@ function VolumeCard({ at, onClose }: { at: VolumeTarget; onClose: () => void }) 
       aria-label={`${at.name}'s volume`}
       tabIndex={-1}
       style={{ ...pos, width: WIDTH, transformOrigin: "top left" }}
-      className="fixed z-50 flex flex-col gap-2 rounded-xl border border-line bg-surface p-3 shadow-pane"
+      className="fixed z-50 flex max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-auto flex-col gap-2 rounded-xl border border-line bg-surface p-3 shadow-pane"
       onContextMenu={(e) => e.preventDefault()}
     >
       <CallVolume label={`${at.name}'s volume`} value={value} onChange={(v) => volumes.set(at.identity, v)} />

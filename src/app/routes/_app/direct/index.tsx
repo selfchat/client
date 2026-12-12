@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 import { useEffect, useRef, useState } from "react";
 import { plainText } from "../../../lib/markdown";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -279,6 +280,7 @@ function FriendRow({ contact: c }: { contact: Contact }) {
 }
 
 function FriendMenu({ contact: c }: { contact: Contact }) {
+  const placeMenu = useMenuPosition();
   const [open, setOpen] = useState(false);
   const actions = usePeopleActions();
   const box = useRef<HTMLDivElement>(null);
@@ -312,7 +314,8 @@ function FriendMenu({ contact: c }: { contact: Contact }) {
         <motion.div
           {...popDown}
           style={{ transformOrigin: "top right" }}
-          role="menu"
+          ref={placeMenu}
+            role="menu"
           className="absolute top-full right-0 z-30 mt-1 w-56 rounded-xl border border-line bg-surface p-1 shadow-pane"
         >
           <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] text-faint">Safety code</div>

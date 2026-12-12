@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 /**
  * The emoji panel: large emoji in sections, a rail down the side to jump
  * between them (the ones you use most first), search by name or word,
@@ -247,7 +248,7 @@ const EmojiSection = memo(function EmojiSection({
       style={{ contentVisibility: "auto", containIntrinsicSize: `auto ${rows * CELL + 30}px` }}
     >
       <h3 className="sticky top-0 z-10 bg-surface px-1 pt-2.5 pb-1 text-[11.5px] font-medium text-faint">{section.label}</h3>
-      <div className="grid" style={{ gridTemplateColumns: `repeat(${COLS}, ${CELL}px)` }}>
+      <div className="grid" style={{ gridTemplateColumns: `repeat(${COLS}, minmax(0, 1fr))` }}>
         {section.items.map(({ emoji, info, picture }) => {
           const shown = info ? withTone(info, tone) : emoji;
           return (
@@ -259,8 +260,8 @@ const EmojiSection = memo(function EmojiSection({
               onClick={() => onPick(emoji, info)}
               onPointerEnter={() => show.current({ emoji: shown, info, picture })}
               onFocus={() => show.current({ emoji: shown, info, picture })}
-              className="emoji-glyph flex items-center justify-center rounded-lg text-[32px] leading-none hover:bg-hover focus-visible:bg-hover"
-              style={{ width: CELL, height: CELL }}
+              className="emoji-glyph flex items-center justify-center rounded-lg text-[clamp(21px,7vw,32px)] leading-none hover:bg-hover focus-visible:bg-hover"
+              style={{ height: CELL }}
             >
               {picture ? <img src={picture} alt="" draggable={false} className="size-8 object-contain" /> : shown}
             </button>
@@ -300,6 +301,7 @@ function Footer({ show, tone }: { show: { current: Show }; tone: number }) {
 
 /** The hand button: choose the skin tone emoji are sent in. */
 function TonePicker({ tone, onTone }: { tone: number; onTone: (t: number) => void }) {
+  const placeMenu = useMenuPosition();
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
@@ -317,6 +319,7 @@ function TonePicker({ tone, onTone }: { tone: number; onTone: (t: number) => voi
         {open && (
           <motion.div
             {...popDown}
+            ref={placeMenu}
             role="listbox"
             aria-label="Skin tone"
             style={{ transformOrigin: "top right" }}

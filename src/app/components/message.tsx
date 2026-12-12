@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
 import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Flag, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "@selfchat/ui/icons";
@@ -686,6 +687,7 @@ function MoreMenu({
   onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const placeMenu = useMenuPosition("below", undefined, box);
   useEffect(() => {
     const close = (e: PointerEvent) => !box.current?.parentElement?.contains(e.target as Node) && onClose();
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -699,8 +701,8 @@ function MoreMenu({
   return (
     <motion.div
       {...popDown}
-      ref={box}
-      role="menu"
+      ref={placeMenu}
+            role="menu"
       style={{ transformOrigin: "top right" }}
       className="absolute top-full right-0 z-30 mt-1 w-48 rounded-xl border border-line bg-surface p-1 shadow-pane"
     >

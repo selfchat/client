@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -937,6 +938,7 @@ function TransferDialog({ chat, to, onClose }: { chat: ChatSummary; to: Contact 
 
 /** The owner's menu for what one member may do. */
 function PermissionsButton({ chat, identity, name, onTransfer }: { chat: ChatSummary; identity: string; name: string; onTransfer: () => void }) {
+  const placeMenu = useMenuPosition();
   const [open, setOpen] = useState(false);
   const set = useSetGroupGrant();
   const box = useRef<HTMLDivElement>(null);
@@ -972,6 +974,7 @@ function PermissionsButton({ chat, identity, name, onTransfer }: { chat: ChatSum
           <motion.div
             {...popDown}
             style={{ transformOrigin: "top right" }}
+            ref={placeMenu}
             role="dialog"
             aria-label={`What ${name} may do`}
             className="absolute top-full right-2 z-30 mt-1 w-64 rounded-xl border border-line bg-surface p-3 shadow-pane"

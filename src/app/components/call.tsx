@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 /**
  * Calls on screen: the bar under the title bar while a call rings or runs,
  * the ringtone and notification for a call ringing this device, and the
@@ -1483,9 +1484,9 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const ref = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const placeMenu = useMenuPosition(above ? "above" : "below", ref, menuRef);
   const { devices, choose, setVolume } = useCallAudio(open);
   const levels = useCallLevels(open && kind === "microphone");
   const voice = useVoiceSettings();
@@ -1510,12 +1511,6 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
 
   const WIDTH = 280;
   const toggle = () => {
-    const r = ref.current?.getBoundingClientRect();
-    if (r) {
-      // Centred on the arrow, kept on screen.
-      const left = Math.min(Math.max(8, r.left + r.width / 2 - WIDTH / 2), window.innerWidth - WIDTH - 8);
-      setPos(above ? { bottom: window.innerHeight - r.top + 6, left } : { top: r.bottom + 6, left });
-    }
     setPicking(false);
     setOpen((o) => !o);
   };
@@ -1549,13 +1544,13 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
       </Button>
       {createPortal(
         <AnimatePresence>
-          {open && pos && (
+          {open && (
             <motion.div
               {...(above ? popUp : popDown)}
-              ref={menuRef}
+              ref={placeMenu}
               role="menu"
               aria-label={text.menu}
-              style={{ position: "fixed", ...pos, width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
+              style={{ position: "fixed", width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
               className="z-50 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-line bg-pane p-1.5 shadow-pane"
             >
               <button

@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
@@ -81,7 +82,8 @@ export function MeCard() {
   const navigate = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+  const placeMenu = useMenuPosition("above", ref, menuRef);
+  const placeSub = useMenuPosition("side");
   const [editingStatus, setEditingStatus] = useState(false);
   const switches = useCallSwitches().data;
   const [signingOut, setSigningOut] = useState(false);
@@ -119,13 +121,13 @@ export function MeCard() {
     <div ref={ref} className="group/me relative border-t border-line">
       {createPortal(
         <AnimatePresence>
-        {open && pos && (
+        {open && (
         <motion.div
           key="status-menu"
           {...popUp}
-          ref={menuRef}
+          ref={placeMenu}
           role="menu"
-          style={{ position: "fixed", left: pos.left, bottom: pos.bottom, transformOrigin: "bottom left" }}
+          style={{ position: "fixed", transformOrigin: "bottom left" }}
           className="z-50 w-[264px] rounded-xl border border-line bg-pane p-1.5 shadow-pane"
         >
           <button
@@ -171,6 +173,7 @@ export function MeCard() {
                 <motion.div
                   initial={{ opacity: 0, x: -4 }}
                   animate={{ opacity: 1, x: 0, transition: ease }}
+                  ref={placeSub}
                   role="menu"
                   className="absolute top-0 left-full z-50 ml-1.5 w-44 rounded-xl border border-line bg-pane p-1.5 shadow-pane">
                   {DURATIONS.map((d) => (
@@ -235,10 +238,7 @@ export function MeCard() {
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={(e) => {
-          // The menu sits above the page so its submenu isn't clipped by the panel.
-          const r = e.currentTarget.getBoundingClientRect();
-          setPos({ left: r.left + 8, bottom: window.innerHeight - r.top + 8 });
+        onClick={() => {
           setOpen((o) => !o);
           setSub(null);
         }}
