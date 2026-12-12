@@ -4,6 +4,7 @@
  * links and channels are added to the sample.
  */
 import { useEffect, useState } from "react";
+import { useCommunityPrefs } from "../lib/community-prefs";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, Copy, Hash, Search, Server, Trash2, Volume2 } from "@selfchat/ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
@@ -639,9 +640,15 @@ function RenameCategoryDialog({ open, onClose, community, categoryId }: { open: 
 
 function NotificationsDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
   const setMuted = useCommunities((s) => s.setMuted);
+  const mode = useCommunityPrefs((s) => s.prefs[community.id]?.notifications ?? "all");
+  const setPrefs = useCommunityPrefs((s) => s.set);
   return (
     <Dialog open={open} onClose={onClose} title="Notification settings" description={`What ${community.name} may bring to your attention.`}>
       <div className="rounded-2xl border border-line bg-surface px-4">
+        <Field label="Notify me about" className="border-b border-line py-3">
+          <Select label="Notify me about" value={mode} onChange={(notifications) => setPrefs(community.id, { notifications })}
+            options={[{ value: "all", label: "All messages" }, { value: "mentions", label: "Only mentions" }, { value: "nothing", label: "Nothing" }]} />
+        </Field>
         <div className="flex items-center gap-3 py-3">
           <span className="min-w-0 flex-1">
             <span className="block font-medium">Mute this community</span>

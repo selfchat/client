@@ -1,3 +1,4 @@
+import { useCommunityDialog as communityDialogs } from "./community-dialogs";
 import { SECTIONS } from "./community-settings";
 import { api } from "../core/api";
 import { LIVE, may, meIn } from "../core/communities";
@@ -147,13 +148,11 @@ export function useCommunityItems() {
     };
     const settings = SECTIONS.filter((section) => section.shown(c)).map(({ id, label, icon: Icon }) => ({
       label, icon: <Icon />, run: () => {
-        const dialogs = useCommunityDialog.getState();
+        const dialogs = communityDialogs.getState();
         if ("openSettings" in dialogs && typeof dialogs.openSettings === "function") dialogs.openSettings(c.id, id);
         else void navigate({ to: "/settings", hash: `community/${encodeURIComponent(c.id)}/${id}` });
       },
     }));
-    const notify = prefs[c.id]?.notifications ?? "all";
-    const choices = [["all", "All messages"], ["mentions", "Only mentions"], ["nothing", "Nothing"]] as const;
     return [
       { label: "Mark as read", icon: <CheckCheck />, run: () => readCommunity(c.id) },
       ...(may(c, "invite") ? [{ label: "Invite people", icon: <UserPlus />, run: () => show("invite", c.id) }] : []),
@@ -165,15 +164,10 @@ export function useCommunityItems() {
             run: () => {},
             items: MUTE_FOR.map((m) => ({ label: m.label, icon: <BellOff />, run: () => setMuted(c.id, true, m.ms) })),
           },
+      { label: "Notification settings…", icon: <Bell />, run: () => show("notifications", c.id) },
       {
-        label: "Notification settings", icon: <Bell />, run: () => {},
-        items: choices.map(([mode, label]) => ({
-          label, checked: notify === mode, icon: notify === mode ? <Check /> : <Bell />,
-          run: () => setPrefs(c.id, { notifications: mode }),
-        })),
-      },
-      {
-        label: "Hide muted channels", divider: true, checked: hideMuted,
+        label: "Hide muted channels",
+        divider: true, checked: hideMuted,
         icon: hideMuted ? <Check /> : <EyeOff />,
         run: () => setPrefs(c.id, { hideMuted: !hideMuted }),
       },
@@ -505,11 +499,49 @@ function CommunityButton({
   onClick: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
 }) {
+  const hold = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const held = useRef(false);
+  const clear = () => {
+    if (hold.current) window.clearTimeout(hold.current.timer);
+    hold.current = null;
+  };
+  useEffect(() => clear, []);
   return (
     <button
       type="button"
-      onClick={onClick}
-      onContextMenu={onContextMenu}
+      aria-haspopup="menu"
+      onClick={(e) => {
+        if (!held.current || e.detail === 0) onClick();
+        held.current = false;
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+        e.preventDefault();
+        const r = e.currentTarget.getBoundingClientRect();
+        e.currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.right, clientY: r.top }));
+      }}
+      onPointerDown={(e) => {
+        clear();
+        held.current = false;
+        if (e.pointerType !== "touch") return;
+        const { currentTarget, clientX: x, clientY: y } = e;
+        hold.current = { x, y, timer: window.setTimeout(() => {
+          currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+          held.current = true;
+        }, 500) };
+      }}
+      onPointerMove={(e) => {
+        const h = hold.current;
+        if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 8) clear();
+      }}
+      onPointerUp={clear}
+      onPointerCancel={clear}
+      onContextMenu={(e) => {
+        if (held.current) return e.preventDefault();
+        if (hold.current) held.current = true;
+        clear();
+        onContextMenu(e);
+      }}
       aria-current={active ? "page" : undefined}
       aria-label={`${c.name}${offline ? ", not responding" : ""}${unread ? ", unread" : ""}${mentions ? `, ${mentions} mention${mentions === 1 ? "" : "s"}` : ""}`}
       data-tooltip={offline ? `${c.name} · Not responding` : c.name}
