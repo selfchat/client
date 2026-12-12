@@ -1,3 +1,4 @@
+import { CommunityOwnerBadge } from "./community-owner";
 /**
  * A community's members, grouped by their highest role (in role order),
  * then Online and Offline. A role's colour shows on the names; click
@@ -119,9 +120,10 @@ function MemberRow({ community, member: m }: { community: Community; member: Mem
         )}
         <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />
         <span className="relative min-w-0 flex-1">
-          <span className={cn("block truncate text-[14px]", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
-            {m.name}
-            {m.id === ME && <span className="text-faint"> (you)</span>}
+          <span className={cn("flex items-center gap-1 text-[14px]", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
+            <span className="truncate">{m.name}</span>
+            {m.owner && <CommunityOwnerBadge />}
+            {m.id === ME && <span className="shrink-0 font-normal text-faint">(you)</span>}
           </span>
           {status && <span className="block truncate text-[12px] text-faint">{status}</span>}
         </span>

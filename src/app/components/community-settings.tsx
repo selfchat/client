@@ -20,6 +20,7 @@ import { RolesSection } from "./community-roles";
 import { ReportsSection } from "./community-reports";
 import { ROLE_TEXT } from "./community-members";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
+import { CommunityOwnerBadge } from "./community-owner";
 
 interface Section {
   id: SettingsSection;
@@ -293,9 +294,10 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
       {menu.menu}
       <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />
       <span className="min-w-0 flex-1">
-        <span className={cn("block truncate text-[14px] font-medium", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
-          {m.name}
-          {m.id === ME && <span className="font-normal text-faint"> (you)</span>}
+        <span className={cn("flex items-center gap-1 text-[14px] font-medium", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
+          <span className="truncate">{m.name}</span>
+          {m.owner && <CommunityOwnerBadge />}
+          {m.id === ME && <span className="shrink-0 font-normal text-faint">(you)</span>}
         </span>
         <span className="block truncate text-[12px] text-faint">{m.owner ? "Owner" : tags.length ? tags.map((r) => r.name).join(", ") : role ? role.name : "No roles"}</span>
       </span>

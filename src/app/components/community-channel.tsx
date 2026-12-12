@@ -135,6 +135,9 @@ function useCommunityPeople(community: Community): Map<string, Person> {
     const map = new Map<string, Person>();
     for (const m of community.members) map.set(m.id === ME ? (meIdentity ?? ME) : m.id, { name: m.name, color: m.color, avatar: null, nameColor: m.nameColor });
     if (profile) map.set(profile.identityId, profile);
+    const owner = community.members.find((m) => m.owner);
+    const id = owner?.id === ME ? meIdentity : owner?.id;
+    if (id && map.has(id)) map.set(id, { ...map.get(id)!, communityOwner: true });
     return map;
   }, [community.members, profile, meIdentity]);
 }

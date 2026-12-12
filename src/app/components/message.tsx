@@ -1,3 +1,4 @@
+import { CommunityOwnerBadge } from "./community-owner";
 import { useMenuPosition } from "@selfchat/ui";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
@@ -27,6 +28,7 @@ import type { Contact } from "../core/api";
 import { MINE_CLASS, isPicked, nameStyle, tintVars } from "../lib/readable-colors";
 
 export interface Person {
+  communityOwner?: boolean;
   name: string;
   color: string;
   /** Their name colour, if they picked one. */
@@ -433,6 +435,7 @@ function ChatMessageRow({
             >
               {author.name}
             </span>
+            {author.communityOwner && <CommunityOwnerBadge />}
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
               {clockTime(m.sentAt)}
             </span>
