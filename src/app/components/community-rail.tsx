@@ -564,7 +564,7 @@ function FolderItem({
       {dropTarget && <span aria-hidden className="pointer-events-none absolute -top-1 left-1/2 h-[52px] w-[52px] -translate-x-1/2 rounded-[17px] bg-volt-soft ring-2 ring-volt" />}
       {!isOpen && holdsActive && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-2 bottom-2 -left-px w-[3px] rounded-r-full bg-volt" />}
       {!isOpen && !holdsActive && unread && <span aria-hidden className="absolute top-[22px] -left-px h-2 w-[3px] -translate-y-1/2 rounded-r-full bg-fg" />}
-      <div className={cn("relative flex w-12 flex-col items-center rounded-[16px] transition-colors", isOpen && FOLDER_BG[color])}>
+      <div className={cn("relative flex w-[54px] flex-col items-center rounded-[18px]", isOpen && [FOLDER_BG[color], FOLDER_TEXT[color], "ring-1 ring-current/40 ring-inset"])}>
         <FolderButton
           folder={folder}
           communities={communities}
@@ -585,7 +585,7 @@ function FolderItem({
                 values={inner}
                 onReorder={setInner}
                 aria-label={`In ${folder.name}`}
-                className="flex flex-col items-center gap-2 pt-1 pb-2"
+                className="flex flex-col items-center gap-2 pt-1 pb-1.5 text-fg"
               >
                 {inner.map((id) => {
                   const c = communities.find((x) => x.id === id);
@@ -641,16 +641,21 @@ function FolderButton({
       onPointerDown={(e) => controls.start(e)}
       aria-expanded={open}
       aria-label={`${folder.name}, folder of ${communities.length}${unread ? ", unread" : ""}${mentions ? `, ${mentions} mention${mentions === 1 ? "" : "s"}` : ""}`}
-      data-tooltip={folder.name}
+      data-tooltip={`${folder.name} · ${communities.length} ${communities.length === 1 ? "community" : "communities"}`}
       data-tooltip-side="right"
-      className={cn("relative flex size-11 shrink-0 touch-none items-center justify-center rounded-[14px]", !open && FOLDER_BG[color])}
+      className={cn("relative flex shrink-0 touch-none items-center justify-center", FOLDER_TEXT[color],
+        open ? "h-9 w-full gap-1 rounded-t-[18px] border-b border-current/30" : "mt-1 h-11 w-12 rounded-[12px] rounded-tl-[5px] ring-1 ring-current/60 ring-inset", FOLDER_BG[color])}
     >
       {open ? (
-        <FolderIcon className={cn("size-5", FOLDER_TEXT[color])} />
+        <>
+          <FolderIcon className="size-4" />
+          <span aria-hidden className="text-[12px] font-semibold tabular-nums text-fg">{communities.length}</span>
+        </>
       ) : (
-        <span aria-hidden className="grid grid-cols-2 gap-0.5 p-1">
+        <span aria-hidden className={cn("grid gap-0.5", communities.length > 1 && "grid-cols-2")}>
+          <span className="absolute -top-1 left-0 h-[5px] w-5 rounded-t-md bg-current" />
           {communities.slice(0, 4).map((c) => (
-            <Avatar key={c.id} name={c.name} color={c.color} size="sm" className="size-4 rounded-[5px] text-[7px]" />
+            <Avatar key={c.id} name={c.name} color={c.color} size="sm" className={cn("rounded-[5px] text-[7px]", communities.length === 1 ? "size-6 text-[10px]" : "size-4")} />
           ))}
         </span>
       )}
