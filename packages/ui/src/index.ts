@@ -19,3 +19,5 @@ export { CodeInput, CodeBlocks, codeChars, formatCode } from "./code";
 export { Avatar as AvatarRoot, AvatarImage, AvatarFallback, AvatarBadge } from "./shadcn/avatar";
 
 export { useMenuPosition } from "./menu-position";
+export { Command, CommandInput, CommandList, CommandItem, CommandEmpty } from "./shadcn/command";
+export { Popover, PopoverTrigger, PopoverContent } from "./shadcn/popover";

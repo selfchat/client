@@ -1,3 +1,6 @@
+import { useRouter } from "@tanstack/react-router";
+import { Plus as NewTabIcon } from "@selfchat/ui/icons";
+import { channelPath } from "../core/chat-tabs";
 /**
  * A community's channels: its name and menu at the top, channels outside any
  * category, then categories you can fold, each with its channels and voice
@@ -44,6 +47,7 @@ interface List {
 }
 
 export function ChannelsPane({ community, activeChannel, className }: { community: Community; activeChannel: string | undefined; className?: string }) {
+  const router = useRouter();
   const menu = useContextMenu();
   const show = useCommunityDialog((s) => s.show);
   const { readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
@@ -75,6 +79,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
   const channelMenu: List["channelMenu"] = (at, channelId) => {
     const channel = community.channels[channelId]!;
     const items: MenuItem[] = [
+      { label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(channelPath(community.id, channelId), { newChatTab: true }) },
       { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channelId) },
       channel.muted
         ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channelId, false) }

@@ -1,12 +1,6 @@
-import { useAppState } from "../core/queries";
-import { isMobileDevice } from "../lib/platform";
+import { useNarrow } from "../lib/narrow";
 
-/**
- * Direct messages and your communities in one column down the side
- * (Settings › Appearance › Layout), rather than tabs at the top. Computers
- * only: a phone shows one screen at a time either way.
- */
+/** A phone-sized window uses compact navigation instead of a permanent column. */
 export function useSideLayout(): boolean {
-  const layout = useAppState().data?.settings.layout;
-  return !isMobileDevice && layout === "side";
+  return !useNarrow();
 }

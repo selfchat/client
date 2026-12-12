@@ -1,3 +1,6 @@
+import { useRouter } from "@tanstack/react-router";
+import { Plus as NewTabIcon } from "@selfchat/ui/icons";
+import { chatPath } from "../../../core/chat-tabs";
 import { useMenuPosition } from "@selfchat/ui";
 import { useEffect, useRef, useState } from "react";
 import { plainText } from "../../../lib/markdown";
@@ -248,11 +251,12 @@ function FriendRow({ contact: c }: { contact: Contact }) {
   const chat = chats.find((x) => x.kind === "direct" && x.members.some((m) => m.identityId === c.identityId));
   const message = () => chat && navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
   const actions = usePeopleActions();
+  const router = useRouter();
   const menu = useContextMenu();
   const profile = useProfileTrigger(c.identityId);
   return (
     <li
-      onContextMenu={(e) => menu.open(e, personItems(c, actions, { chatId: chat?.id }))}
+      onContextMenu={(e) => menu.open(e, [...(chat && !c.blocked ? [{ label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(chatPath(chat.id), { newChatTab: true }) }] : []), ...personItems(c, actions, { chatId: chat?.id })])}
       className="group flex items-center gap-3 border-t border-line px-1 py-2.5 hover:rounded-xl hover:border-transparent hover:bg-hover [&+li]:hover:border-transparent">
       <span {...profile} aria-label={`${c.name}'s profile`} className="cursor-pointer rounded-[12px]">
         <Avatar name={c.name} color={c.color} src={c.avatar} status={c.presence} />

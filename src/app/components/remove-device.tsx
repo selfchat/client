@@ -42,6 +42,11 @@ export function RemoveDeviceForm({ onCancel, onBusy }: { onCancel: () => void; o
     setError(null);
     try {
       await api.removeFromThisDevice();
+      try {
+        if (profile) localStorage.removeItem("selfchat.tabs." + profile.identityId);
+      } catch {
+        // Storage may be disabled on this device.
+      }
     } catch (e) {
       setError(errorMessage(e));
       setBusy(false);
