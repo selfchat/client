@@ -37,18 +37,24 @@ const PRESENCE_OF: Record<UserStatus, Presence> = {
 export function useProfileTrigger(identity: string | null | undefined) {
   const openProfile = useUi((s) => s.openProfile);
   if (!identity) return {};
+  const toggle = (el: HTMLElement) => {
+    const { profile, closeProfile } = useUi.getState();
+    if (profile?.identity === identity) closeProfile();
+    else openProfile(identity, el.getBoundingClientRect());
+  };
   return {
     role: "button" as const,
     tabIndex: 0,
     "aria-label": undefined,
+    "data-profile-trigger": identity,
     onClick: (e: React.MouseEvent<HTMLElement>) => {
       e.stopPropagation();
-      openProfile(identity, e.currentTarget.getBoundingClientRect());
+      toggle(e.currentTarget);
     },
     onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        openProfile(identity, e.currentTarget.getBoundingClientRect());
+        toggle(e.currentTarget);
       }
     },
     className: "cursor-pointer",
@@ -107,7 +113,10 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
   }, [anchor, contact, more]);
 
   useEffect(() => {
-    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && onClose();
+    const away = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest<HTMLElement>("[data-profile-trigger]")?.dataset.profileTrigger === identity) return;
+      if (!box.current?.contains(e.target as Node)) onClose();
+    };
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", key);
@@ -117,7 +126,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
       document.removeEventListener("keydown", key);
       window.removeEventListener("resize", onClose);
     };
-  }, [onClose]);
+  }, [identity, onClose]);
 
   if (!isMe && !contact) return null;
   const name = isMe ? me!.name : contact!.name;
