@@ -126,6 +126,11 @@ export function TalkingAvatar({ person, size }: { person: VoicePerson; size: "xs
   );
 }
 
+export function voiceCount(channel: Channel, joined: boolean) {
+  const count = channel.voice.length + Number(joined);
+  return channel.voiceLimit ? `${count}/${channel.voiceLimit}` : count ? String(count) : null;
+}
+
 /** Keep the clock local so the channel list doesn't render every second. */
 export function VoiceActivity({ channel, joined }: { channel: Channel; joined: boolean }) {
   const count = channel.voice.length + Number(joined);
@@ -142,7 +147,7 @@ export function VoiceActivity({ channel, joined }: { channel: Channel; joined: b
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted tabular-nums">
       {busy && <span data-tooltip="Time active on this device">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>}
-      <span aria-label={`${count} in voice`}>{count}{channel.voiceLimit ? `/${channel.voiceLimit}` : ""}</span>
+      <span aria-label={`${count} in voice`}>{voiceCount(channel, joined)}</span>
     </span>
   );
 }

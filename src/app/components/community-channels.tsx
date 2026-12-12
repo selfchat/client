@@ -8,6 +8,7 @@ import { channelPath } from "../core/chat-tabs";
  * channels can drag channels and categories (or move them from their menus)
  * and add a channel from a category's +.
  */
+import { VoiceActivity, leaveVoiceChannel } from "./community-voice";
 import { VolumeOff } from "@selfchat/ui/icons";
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -24,7 +25,7 @@ import { CallDock } from "./call";
 import { MeCard } from "./status-menu";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
-import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, VoiceActivity, leaveVoiceChannel } from "./community-voice";
+import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, voiceCount } from "./community-voice";
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
 import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
 import { useNarrow } from "../lib/narrow";
@@ -376,7 +377,7 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
         bold={unread}
         faint={channel.muted}
         unread={channel.muted ? 0 : channel.mentions}
-        trailing={voice && (channel.voiceLimit || channel.voice.length || call?.chatId === channel.id) ? <VoiceActivity key={channel.id} channel={channel} joined={call?.chatId === channel.id} /> : undefined}
+        trailing={voice && voiceCount(channel, call?.chatId === channel.id) ? <VoiceActivity key={channel.id} channel={channel} joined={call?.chatId === channel.id} /> : undefined}
         hoverAction={
           <>
             {may(community, "invite") && <button type="button" aria-label="Invite people" data-tooltip="Invite people" onClick={() => show("invite", community.id)} className={small}>
