@@ -42,6 +42,7 @@ import { useUi } from "../core/ui-store";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityDialog } from "./community-dialogs";
 import { ROLE_DOT } from "./community-roles";
+import { menuAtButton } from "../lib/menu-point";
 import {
   FOLDER_COLORS,
   addToFolder,
@@ -361,11 +362,12 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
         <button
           type="button"
           aria-label="Join or create a community"
+          aria-expanded={menu.expanded}
           data-tooltip="Join or create a community"
           data-tooltip-side="right"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            menu.open({ ...e, preventDefault: () => {}, clientX: r.right + 6, clientY: r.top - 90 }, [
+            menu.open(menuAtButton(e, r.right + 6, r.top - 90), [
               { label: "Join a community", icon: <LogIn />, run: () => open("joinCommunity") },
               { label: "Create a community", icon: <Plus />, run: () => open("createCommunity") },
             ]);

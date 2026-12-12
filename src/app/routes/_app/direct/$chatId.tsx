@@ -53,6 +53,7 @@ import { MessageList } from "../../../components/message-list";
 import { JumpToLatest, useChatScroll } from "../../../components/chat-scroll";
 import { PinnedList, PinsButton } from "../../../components/pinned";
 import { AttachButton, ComposerAbove, DropOverlay, gifFile, useOutgoingFiles } from "../../../components/outgoing-files";
+import { menuAtButton } from "../../../lib/menu-point";
 
 /** How messages reach the others in a chat, for its header. */
 type MessageRoute = "direct" | "connecting" | "relay" | "mailbox";
@@ -427,6 +428,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           variant="ghost"
           size="bar"
           aria-label="More"
+          aria-expanded={chatMenu.expanded}
           data-tooltip="More"
           data-tooltip-side="bottom"
           onClick={(e) => {
@@ -439,7 +441,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                 ]
               : [];
             chatMenu.open(
-              { ...e, preventDefault: () => {}, clientX: r.right - 192, clientY: r.bottom + 4 },
+              menuAtButton(e, r.right - 192, r.bottom + 4),
               [...phoneItems, ...chatItems(chat, true)],
             );
           }}

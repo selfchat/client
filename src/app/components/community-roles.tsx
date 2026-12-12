@@ -23,6 +23,7 @@ import {
   type RoleColor,
 } from "../core/communities";
 import { errorMessage } from "../core/api";
+import { menuAtButton, type MenuPoint } from "../lib/menu-point";
 import {
   EVERYONE,
   PERMISSION_GROUPS,
@@ -131,7 +132,7 @@ export function RolesSection({ community, onOpenRole }: { community: Community; 
   const q = query.trim().toLowerCase();
   const matches = (r: Role) => !q || r.name.toLowerCase().includes(q);
   /** A role's menu: edit, and for the ones below yours, move and delete. */
-  const openMenu = (e: React.MouseEvent, r: Role) => {
+  const openMenu = (e: MenuPoint, r: Role) => {
     const at = order.indexOf(r.id);
     const items: MenuItem[] = [{ label: manage && at >= 0 ? "Edit role" : "View role", icon: <Pencil />, run: () => onOpenRole(r.id) }];
     if (manage && at >= 0) {
@@ -147,7 +148,7 @@ export function RolesSection({ community, onOpenRole }: { community: Community; 
     role: r,
     count: r.everyone ? community.members.length : count(r.id),
     onOpen: () => onOpenRole(r.id),
-    onMenu: (e: React.MouseEvent) => openMenu(e, r),
+    onMenu: (e: MenuPoint) => openMenu(e, r),
     editable: manage && (r.everyone || order.includes(r.id)),
     ...extra,
   });
@@ -225,7 +226,7 @@ interface RowProps {
   role: Role;
   count: number;
   onOpen: () => void;
-  onMenu: (e: React.MouseEvent) => void;
+  onMenu: (e: MenuPoint) => void;
   editable: boolean;
   detail?: string;
   title?: string;
@@ -252,7 +253,7 @@ function RoleRow({ role, count, onOpen, onMenu, editable, detail, title, grip }:
         data-tooltip="More"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          onMenu({ ...e, clientX: r.left, clientY: r.bottom + 4, preventDefault: () => {} } as React.MouseEvent);
+          onMenu(menuAtButton(e, r.left, r.bottom + 4));
         }}
         className="flex size-8 shrink-0 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
       >

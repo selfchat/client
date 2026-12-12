@@ -21,6 +21,7 @@ import { ReportsSection } from "./community-reports";
 import { ROLE_TEXT } from "./community-members";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import { CommunityOwnerBadge } from "./community-owner";
+import { menuAtButton } from "../lib/menu-point";
 
 interface Section {
   id: SettingsSection;
@@ -304,10 +305,11 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
       <button
         type="button"
         aria-label={`More for ${m.name}`}
+        aria-expanded={menu.expanded}
         data-tooltip="More"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          menu.open({ clientX: r.left - 150, clientY: r.bottom + 4, preventDefault: () => {} }, items(r));
+          menu.open(menuAtButton(e, r.left - 150, r.bottom + 4), items(r));
         }}
         className="flex size-8 shrink-0 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
       >

@@ -1,10 +1,11 @@
+import type { MenuPoint } from "../lib/menu-point";
 import { useMenuPosition } from "@selfchat/ui";
 /**
  * What you can do with a person, wherever they show up: add them as a
  * friend, remove them, block or unblock them. Also a right-click menu to
  * offer it from any row.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -121,21 +122,25 @@ export function personItems(
   return items;
 }
 
+type OpenMenu = { x: number; y: number; items: MenuItem[]; quick?: QuickItem[]; trigger?: Element };
+
 /** A right-click menu: `open(e, items)` from `onContextMenu`, and render `menu`. */
 export function useContextMenu() {
-  const [at, setAt] = useState<{ x: number; y: number; items: MenuItem[]; quick?: QuickItem[] } | null>(null);
-  const open = (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">, items: MenuItem[], quick?: QuickItem[]) => {
+  const [at, setAt] = useState<OpenMenu | null>(null);
+  const open = (e: MenuPoint, items: MenuItem[], quick?: QuickItem[]) => {
     e.preventDefault();
-    if (items.length || quick?.length) setAt({ x: e.clientX, y: e.clientY, items, quick });
+    if (!items.length && !quick?.length) return;
+    const { clientX: x, clientY: y, trigger } = e;
+    setAt((prev) => trigger && prev?.trigger === trigger ? null : { x, y, items, quick, trigger });
   };
   const menu = createPortal(
     <AnimatePresence>{at && <FloatingMenu key={`${at.x},${at.y}`} {...at} onClose={() => setAt(null)} />}</AnimatePresence>,
     document.body,
   );
-  return { open, menu };
+  return { open, menu, expanded: !!at?.trigger };
 }
 
-function FloatingMenu({ x, y, items, quick, onClose }: { x: number; y: number; items: MenuItem[]; quick?: QuickItem[]; onClose: () => void }) {
+function FloatingMenu({ x, y, items, quick, trigger, onClose }: OpenMenu & { onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
   // What had the keyboard before the menu opened, to hand it back.
@@ -153,17 +158,30 @@ function FloatingMenu({ x, y, items, quick, onClose }: { x: number; y: number; i
   useLayoutEffect(() => {
     const place = () => {
       const el = box.current;
-      if (el) setPos({
+      if (!el) return;
+      el.style.removeProperty("max-height");
+      const rect = trigger?.getBoundingClientRect();
+      let top = y;
+      if (rect && y >= rect.bottom && y + el.offsetHeight > window.innerHeight - 8) {
+        const above = rect.top - 12;
+        const below = window.innerHeight - y - 8;
+        el.style.maxHeight = Math.max(0, above, below) + "px";
+        if (above > below) top = rect.top - 4 - el.offsetHeight;
+      }
+      setPos({
         left: Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8)),
-        top: Math.max(8, Math.min(y, window.innerHeight - el.offsetHeight - 8)),
+        top: Math.max(8, Math.min(top, window.innerHeight - el.offsetHeight - 8)),
       });
     };
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [x, y]);
+  }, [x, y, trigger]);
   useEffect(() => {
-    const outside = (e: Event) => !box.current?.contains(e.target as Node) && onClose();
+    const outside = (e: Event) => {
+      if (e.type === "pointerdown" && trigger?.contains(e.target as Node)) return;
+      if (!box.current?.contains(e.target as Node)) onClose();
+    };
     const key = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", key);
@@ -175,7 +193,7 @@ function FloatingMenu({ x, y, items, quick, onClose }: { x: number; y: number; i
       window.removeEventListener("blur", onClose);
       window.removeEventListener("wheel", outside);
     };
-  }, [x, y, onClose]);
+  }, [x, y, trigger, onClose]);
   return (
     <motion.div
       {...popDown}

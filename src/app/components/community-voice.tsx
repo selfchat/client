@@ -16,6 +16,7 @@ import { useCallLevels } from "./call";
 import { PersonVolume, type VolumeTarget } from "./person-volume";
 import { useContextMenu, type MenuItem } from "./people";
 import { LIVE, ME, findChannel, may, useCommunities, type Community, type Member, type Channel } from "../core/communities";
+import { type MenuPoint } from "../lib/menu-point";
 
 export interface VoicePerson {
   id: string;
@@ -139,7 +140,7 @@ export function useVoicePersonMenu(community: Community, channel: Channel) {
   const [volume, setVolume] = useState<VolumeTarget | null>(null);
   const { muteInVoice, moveInVoice, disconnectFromVoice } = useCommunities.getState();
   const act = (work: Promise<void>) => void work.catch((e) => toast({ id: "voice-moderation", text: errorMessage(e) }));
-  const open = (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">, p: VoicePerson) => {
+  const open = (e: MenuPoint, p: VoicePerson) => {
     const items: MenuItem[] = [];
     if (!p.you) {
       const quiet = volumes.of(p.id) === 0;

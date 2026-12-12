@@ -29,6 +29,7 @@ import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
 import { useNarrow } from "../lib/narrow";
 import { useCommunityPrefs } from "../lib/community-prefs";
 import { useCommunityItems } from "./community-rail";
+import { menuAtButton } from "../lib/menu-point";
 
 /** Where a menu opens: the pointer, or where a finger was held. */
 type MenuAt = { clientX: number; clientY: number; preventDefault: () => void };
@@ -153,9 +154,10 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
         <button
           type="button"
           aria-haspopup="menu"
+          aria-expanded={menu.expanded}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            menu.open({ ...e, preventDefault: () => {}, clientX: r.left + 4, clientY: r.bottom + 4 }, communityItems(community));
+            menu.open(menuAtButton(e, r.left + 4, r.bottom + 4), communityItems(community));
           }}
           className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 text-left hover:bg-hover"
         >
@@ -415,7 +417,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
             onKeyDown={(e) => {
               if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
               const r = e.currentTarget.getBoundingClientRect();
-              menu.open({ clientX: r.left + 24, clientY: r.bottom, preventDefault: () => e.preventDefault() }, p);
+              menu.open(menuAtButton(e, r.left + 24, r.bottom), p);
             }}
             className="flex items-center gap-2 rounded-lg px-1.5 py-0.5 outline-none hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-volt"
           >

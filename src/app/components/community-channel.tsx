@@ -44,6 +44,7 @@ import { ChatSearch } from "./search";
 import { useProfileTrigger } from "./profile-card";
 import { MembersPane } from "./community-members";
 import { TalkingAvatar, joinVoiceChannel, leaveVoiceChannel, useInChannel, useVoiceChannel, useVoicePersonMenu, type VoicePerson } from "./community-voice";
+import { menuAtButton, type MenuPoint } from "../lib/menu-point";
 
 const members = sidePanel(240);
 
@@ -359,11 +360,12 @@ function ChannelHeader({
         variant="ghost"
         size="bar"
         aria-label="More"
+        aria-expanded={menu.expanded}
         data-tooltip="More"
         data-tooltip-side="bottom"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          menu.open({ ...e, preventDefault: () => {}, clientX: r.right - 192, clientY: r.bottom + 4 }, items());
+          menu.open(menuAtButton(e, r.right - 192, r.bottom + 4), items());
         }}
       >
         <MoreHorizontal />
@@ -657,7 +659,7 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
   );
 }
 
-function VoiceTile({ person: p, onMenu }: { person: VoicePerson; onMenu: (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">) => void }) {
+function VoiceTile({ person: p, onMenu }: { person: VoicePerson; onMenu: (e: MenuPoint) => void }) {
   const profile = useProfile();
   const trigger = useProfileTrigger(p.you ? profile?.identityId : p.id);
   return (
@@ -672,7 +674,7 @@ function VoiceTile({ person: p, onMenu }: { person: VoicePerson; onMenu: (e: Pic
       onKeyDown={(e) => {
         if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
         const r = e.currentTarget.getBoundingClientRect();
-        onMenu({ clientX: r.left + r.width / 2, clientY: r.bottom - 12, preventDefault: () => e.preventDefault() });
+        onMenu(menuAtButton(e, r.left + r.width / 2, r.bottom - 12));
       }}
       className={cn("flex flex-col items-center gap-3 rounded-2xl border bg-surface px-3 py-5", p.talking ? "border-success/60" : "border-line")}
     >
