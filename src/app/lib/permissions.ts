@@ -66,7 +66,7 @@ export const PERMISSION_TEXT: Record<Exclude<Permission, "unknown">, { title: st
   joinVoice: { title: "Join voice channels", detail: "Go into voice channels and listen." },
   speak: { title: "Talk", detail: "Be heard in voice channels." },
   muteOthers: { title: "Turn off others' microphones", detail: "Silence someone in a voice channel." },
-  moveOthers: { title: "Move people", detail: "Move someone to another voice channel." },
+  moveOthers: { title: "Move people", detail: "Move someone to another voice channel or take them out of voice." },
   invite: { title: "Invite people", detail: "Make invite links." },
   removeMembers: { title: "Remove people", detail: "Remove people whose roles are below theirs." },
   banMembers: { title: "Ban people", detail: "Remove people for good, so they can't join again." },

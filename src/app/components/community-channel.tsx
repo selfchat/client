@@ -628,7 +628,7 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3" aria-label={`In ${channel.name}`}>
             <AnimatePresence initial={false}>
               {people.map((p) => (
-                <VoiceTile key={p.id} person={p} onMenu={(e) => menu.open(e, p)} />
+                <VoiceTile source={menu.source} key={p.id} person={p} onMenu={(e) => menu.open(e, p)} />
               ))}
             </AnimatePresence>
           </ul>
@@ -659,11 +659,12 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
   );
 }
 
-function VoiceTile({ person: p, onMenu }: { person: VoicePerson; onMenu: (e: MenuPoint) => void }) {
+function VoiceTile({ person: p, onMenu, source }: { source: ReturnType<typeof useVoicePersonMenu>["source"]; person: VoicePerson; onMenu: (e: MenuPoint) => void }) {
   const profile = useProfile();
   const trigger = useProfileTrigger(p.you ? profile?.identityId : p.id);
   return (
     <motion.li
+      {...source(p)}
       layout="position"
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}

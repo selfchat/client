@@ -325,6 +325,8 @@ function ChannelList({ category, ids, ...list }: List & { category: string | nul
             layoutDependency={order}
             transition={spring.smooth}
             {...dnd.source("channel", id, (at) => channelMenu({ clientX: at.x, clientY: at.y, preventDefault: () => {} }, id))}
+            data-voice-room={channel.kind === "voice" ? id : undefined}
+            data-community={community.id}
             data-dnd-row={id}
             className={cn(manage && "touch-manipulation select-none [-webkit-touch-callout:none]")}
           >
@@ -407,6 +409,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
         {people.map((p) => (
           <motion.li
             key={p.id}
+            {...menu.source(p)}
             layout="position"
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0, transition: spring.smooth }}

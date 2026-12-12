@@ -21,6 +21,18 @@ test("roles add up, and the owner may do everything", () => {
   assert.ok(permissionsFor({ identity: "dave", owner: false, roles: ["boss"] }, boss).has("banMembers"));
 });
 
+test("voice moderation respects channel rules but the owner's roles never limit them", () => {
+  const voiceRoles = [{ id: "host", position: 3, permissions: ["moveOthers" as const] }, ...roles];
+  const host = { ...bob, roles: ["host"] };
+  const at = { kind: "channel" as const, followsCategory: true, overrides: [], category: [
+    { who: { kind: "role" as const, id: "host" }, allow: [], deny: ["moveOthers" as const] },
+  ] };
+  assert.ok(!permissionsFor(bob, voiceRoles).has("moveOthers"));
+  assert.ok(permissionsFor(host, voiceRoles).has("moveOthers"));
+  assert.ok(!permissionsFor(host, voiceRoles, at).has("moveOthers"));
+  assert.deepEqual(permissionsFor({ ...host, owner: true }, voiceRoles, at), permissionsFor({ ...bob, owner: true }, voiceRoles));
+});
+
 test("a channel only one role can see", () => {
   const overrides = [
     { who: { kind: "role" as const, id: EVERYONE }, allow: [], deny: ["viewChannel" as const] },
