@@ -2,13 +2,15 @@
  * Who is in a voice channel: the people already there, and you once you join
  * (joining takes the call slot, like a call, so its controls and live pill
  * show). On a community server, who's there and who's muted come from the
- * server, and who's talking from the call's levels. In the preview the
- * people there take turns talking.
+ * server, and who's talking from the call's levels, or from the server for a
+ * voice channel you're not in. In the preview the people there take turns
+ * talking.
  */
-import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { LogOut, Mic, MicOff, Volume2, VolumeOff } from "@selfchat/ui/icons";
-import { Avatar, fade, toast } from "@selfchat/ui";
+import { Avatar, cn, fade, toast } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useCall, useContactPictures, useProfile } from "../core/queries";
 import { usePersonVolumes } from "../core/voice";
@@ -16,6 +18,7 @@ import { useCallLevels } from "./call";
 import { PersonVolume, type VolumeTarget } from "./person-volume";
 import { useContextMenu, type MenuItem } from "./people";
 import { LIVE, ME, findChannel, may, useCommunities, type Community, type Member, type Channel } from "../core/communities";
+import { type MenuPoint } from "../lib/menu-point";
 
 export interface VoicePerson {
   id: string;
@@ -25,6 +28,7 @@ export interface VoicePerson {
   you: boolean;
   talking: boolean;
   muted: boolean;
+  deafened: boolean;
   /** A moderator turned their microphone off. */
   silenced: boolean;
 }
@@ -55,6 +59,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
   const pictures = useContactPictures();
   const inChannel = call?.chatId === channel.id;
   const levels = useCallLevels(inChannel && call?.state === "active");
+  const told = useCommunities((s) => s.talking[channel.id]);
   const [talking, setTalking] = useState<string | null>(null);
   const others = channel.voice.map((id) => community.members.find((m) => m.id === id)).filter((m): m is Member => !!m);
 
@@ -80,9 +85,10 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
     color: m.color,
     avatar: pictures.get(m.id) ?? null,
     you: false,
-    // On a server, from what you hear (only while you're in the channel).
-    talking: LIVE ? !!levels?.talking.includes(m.id) : talking === m.id,
+    // On a server, from what you hear, or from what it says while you hear nothing.
+    talking: !LIVE ? talking === m.id : !!(inChannel && !call.deafened ? levels?.talking : told)?.includes(m.id),
     muted: muted.includes(m.id),
+    deafened: !!channel.voiceDeafened?.includes(m.id),
     silenced: silenced.includes(m.id),
   }));
   if (inChannel && profile) {
@@ -94,6 +100,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
       you: true,
       talking: !!levels?.me,
       muted: !call?.microphone,
+      deafened: !!call?.deafened,
       silenced: !!call?.mutedByModerator || silenced.includes(ME),
     });
   }
@@ -122,10 +129,30 @@ export function TalkingAvatar({ person, size }: { person: VoicePerson; size: "xs
   );
 }
 
-/** How full a voice channel with a limit is, as "3/10"; null without a limit. */
-export function voiceCount(channel: Channel, inIt: boolean): string | null {
-  if (!channel.voiceLimit) return null;
-  return `${channel.voice.length + (inIt ? 1 : 0)}/${channel.voiceLimit}`;
+export function voiceCount(channel: Channel, joined: boolean) {
+  const count = channel.voice.length + Number(joined);
+  return channel.voiceLimit ? `${count}/${channel.voiceLimit}` : count ? String(count) : null;
+}
+
+/** Keep the clock local so the channel list doesn't render every second. */
+export function VoiceActivity({ channel, joined }: { channel: Channel; joined: boolean }) {
+  const count = channel.voice.length + Number(joined);
+  const [now, setNow] = useState(Date.now);
+  const [start] = useState(Date.now);
+  const busy = count > 1;
+  useEffect(() => {
+    if (!busy) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
+  const seconds = Math.max(0, Math.floor((now - (channel.occupiedSince ?? start)) / 1000));
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted tabular-nums">
+      {busy && <span data-tooltip="Time active on this device">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>}
+      <span aria-label={`${count} in voice`}>{voiceCount(channel, joined)}</span>
+    </span>
+  );
 }
 
 /**
@@ -140,7 +167,8 @@ export function useVoicePersonMenu(community: Community, channel: Channel) {
   const [volume, setVolume] = useState<VolumeTarget | null>(null);
   const { muteInVoice, moveInVoice, disconnectFromVoice } = useCommunities.getState();
   const act = (work: Promise<void>) => void work.catch((e) => toast({ id: "voice-moderation", text: errorMessage(e) }));
-  const open = (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">, p: VoicePerson) => {
+  const drag = useVoiceDrag(community, channel);
+  const open = (e: MenuPoint, p: VoicePerson) => {
     const items: MenuItem[] = [];
     if (!p.you) {
       const quiet = volumes.of(p.id) === 0;
@@ -172,11 +200,90 @@ export function useVoicePersonMenu(community: Community, channel: Channel) {
   };
   const element = (
     <>
+      {drag.overlay}
       {menu.menu}
       <PersonVolume at={volume} onClose={() => setVolume(null)} />
     </>
   );
-  return { open, element };
+  return { open, element, source: drag.source };
+}
+
+/** Keep moving a person separate from dragging the channel they are in. */
+function useVoiceDrag(community: Community, channel: Channel) {
+  const [drag, setDrag] = useState<{ name: string; x: number; y: number; over: string | null } | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  function source(person: VoicePerson) {
+    if (person.you || !may(community, "moveOthers", channel.id)) return { "data-no-drag": true };
+    return {
+      "data-no-drag": true,
+      style: { cursor: "grab", userSelect: "none", touchAction: "none" } as const,
+      onDragStartCapture: (e: React.DragEvent) => e.preventDefault(),
+      onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+        if (e.button !== 0 || !e.isPrimary) return;
+        const { clientX, clientY, pointerId } = e;
+        pending.current?.abort();
+        const controller = new AbortController();
+        pending.current = controller;
+        const options = { signal: controller.signal, capture: true };
+        let active = false;
+        const cancel = () => {
+          controller.abort();
+          setDrag(null);
+        };
+        function target(event: PointerEvent) {
+          const c = useCommunities.getState().communities.find((item) => item.id === community.id);
+          if (!c || !c.channels[channel.id]?.voice.includes(person.id) || !may(c, "moveOthers", channel.id)) return null;
+          const hit = document.elementFromPoint(event.clientX, event.clientY);
+          if (hit?.closest("[data-voice-remove]")) return { remove: true, name: "", id: "" };
+          const row = hit?.closest<HTMLElement>("[data-voice-room]");
+          const id = row?.dataset.voiceRoom;
+          const room = id && c.channels[id];
+          if (!room || row?.dataset.community !== c.id || room.kind !== "voice" || room.id === channel.id || !may(c, "moveOthers", room.id)) return null;
+          return { remove: false, name: room.name, id: room.id };
+        }
+        window.addEventListener("pointermove", (event) => {
+          if (event.pointerId !== pointerId) return;
+          if (!active && Math.hypot(event.clientX - clientX, event.clientY - clientY) < 7) return;
+          active = true;
+          setDrag({ name: person.name, x: event.clientX, y: event.clientY, over: target(event)?.name ?? null });
+        }, options);
+        window.addEventListener("pointerup", (event) => {
+          if (event.pointerId !== pointerId) return;
+          const to = active && target(event);
+          cancel();
+          if (!active) return;
+          const block = (click: MouseEvent) => { click.preventDefault(); click.stopPropagation(); };
+          window.addEventListener("click", block, { capture: true, once: true });
+          setTimeout(() => window.removeEventListener("click", block, true), 0);
+          if (!to) return;
+          const store = useCommunities.getState();
+          const action = to.remove ? store.disconnectFromVoice(community.id, person.id) : store.moveInVoice(community.id, person.id, to.id);
+          void action.catch((error) => toast({ id: "voice-moderation", text: errorMessage(error) }));
+        }, options);
+        window.addEventListener("pointercancel", cancel, options);
+        window.addEventListener("blur", cancel, { signal: controller.signal });
+        window.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") { event.stopPropagation(); cancel(); }
+        }, options);
+      },
+    };
+  }
+  const overlay = createPortal(
+    <AnimatePresence>
+      {drag && (
+        <motion.div key="voice-drag" {...fade} className="pointer-events-none fixed inset-0 z-[100]">
+          <div className="absolute max-w-48 truncate rounded-lg border border-line bg-surface px-3 py-2 text-sm text-fg shadow-pane"
+            style={{ left: Math.max(4, Math.min(drag.x + 12, window.innerWidth - 200)), top: Math.max(4, drag.y - 48) }}>
+            {drag.name}{drag.over && ` → ${drag.over}`}
+          </div>
+          <div data-voice-remove className={cn("pointer-events-auto absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-danger bg-surface px-5 py-4 text-danger shadow-pane", drag.over === "" && "ring-2 ring-danger")}>
+            <LogOut className="size-4" /> Take out of voice channel
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>, document.body);
+  return { source, overlay };
 }
 
 /** Says what a moderator did to you in a voice channel. */

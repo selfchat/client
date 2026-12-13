@@ -1,3 +1,4 @@
+import { prefsOf, shouldNotify } from "../lib/community-prefs";
 /**
  * Away when idle, notifications for new messages, and the unread count on
  * the tray and taskbar.
@@ -184,6 +185,8 @@ export function useMessageNotifications(currentChatId: string | null) {
     const me = qc.getQueryData<AppState>(qk.state)?.profile?.identityId;
     const mention = e.mentionsMe || mentionsYou(e.text, community, me);
     useCommunities.getState().received(community.id, channel.id, mention);
+    const mode = prefsOf(community.id)?.notifications;
+    if (!shouldNotify(mode, mention)) return;
     const muted = community.muted || channel.muted;
     const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === channel.id;
     if (reading) return void playSound("reading", { muted, mention });

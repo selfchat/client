@@ -444,7 +444,7 @@ export interface CoreApi {
   /** "I'm typing in this channel"; send again every few seconds. */
   communityTyping(communityId: string, channelId: string): Promise<void>;
   /** Adds a channel or voice channel; returns its id. */
-  createCommunityChannel(communityId: string, name: string, voice: boolean, categoryId: string | null): Promise<string>;
+  createCommunityChannel(communityId: string, name: string, voice: boolean, categoryId: string | null, roles: string[] | null): Promise<string>;
   /** Joins a voice channel in a community, as your call (leaving any voice channel you're in). */
   joinVoiceChannel(communityId: string, channelId: string, name: string): Promise<CallInfo>;
   /** Adds a category after the others; returns its id. */
@@ -458,7 +458,8 @@ export interface CoreApi {
   deleteCommunityChannel(communityId: string, channelId: string): Promise<void>;
   renameCommunityCategory(communityId: string, categoryId: string, name: string): Promise<void>;
   /** Deletes a category; its channels move above the categories. */
-  deleteCommunityCategory(communityId: string, categoryId: string): Promise<void>;
+  deleteCommunityCategory(communityId: string, categoryId: string, channels: string[] | null): Promise<void>;
+  setCommunityChannelLimit(communityId: string, channelId: string, value: number, voice: boolean): Promise<void>;
   /** Changes the community's name or description (the owner only); null leaves it as it is. */
   updateCommunity(communityId: string, name: string | null, description: string | null): Promise<void>;
   /** Removes someone from a community; with `ban`, they can't join again. */

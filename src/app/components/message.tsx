@@ -1,3 +1,5 @@
+import { CommunityOwnerBadge } from "./community-owner";
+import { useMenuPosition } from "@selfchat/ui";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
 import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Flag, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "@selfchat/ui/icons";
@@ -13,7 +15,7 @@ import { useProfileTrigger } from "./profile-card";
 import { EmojiButton } from "./emoji-button";
 import { useCommunityEmoji } from "./community-emoji-context";
 import { withCommunityEmoji } from "../lib/community-emoji";
-import { STARTER_EMOJI, countEmoji, emojiInfo, emojiNow, frequentEmoji, loadEmoji, shortName } from "../lib/emoji";
+import { STARTER_EMOJI, countEmoji, emojiInfo, emojiNow, loadEmoji, shortName } from "../lib/emoji";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
 import { linkOnly } from "../lib/link-only";
@@ -26,6 +28,7 @@ import type { Contact } from "../core/api";
 import { MINE_CLASS, isPicked, nameStyle, tintVars } from "../lib/readable-colors";
 
 export interface Person {
+  communityOwner?: boolean;
   name: string;
   color: string;
   /** Their name colour, if they picked one. */
@@ -66,12 +69,21 @@ function rememberReaction(emoji: string) {
   }
 }
 
+function Mention({ identity, text }: { identity?: string; text: string }) {
+  const trigger = useProfileTrigger(identity);
+  return (
+    <span {...trigger} className={cn("rounded-md bg-volt-soft px-1 font-medium text-volt-text", identity && "cursor-pointer hover:underline")}>
+      {text}
+    </span>
+  );
+}
+
 /**
  * Links, @mentions and emoji in a message's text. `plain` (a request's
  * message) shows links as text you can't click.
  */
-export function MessageText({ text, mentionNames, plain }: { text: string; mentionNames: string[]; plain?: boolean }) {
-  const names = [...mentionNames].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+export function MessageText({ text, mentions, plain }: { text: string; mentions: Map<string, string | undefined>; plain?: boolean }) {
+  const names = [...mentions.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const pattern = new RegExp(
     `(https?://[^\\s<>]+[^\\s<>.,;:!?'")\\]])${names.length ? `|(@(?:${names.join("|")}))` : ""}`,
     "gu",
@@ -101,9 +113,7 @@ export function MessageText({ text, mentionNames, plain }: { text: string; menti
       );
     } else {
       out.push(
-        <span key={`m${i}`} className="rounded-md bg-volt-soft px-1 font-medium text-volt-text">
-          {m[2]}
-        </span>,
+        <Mention key={`m${i}`} text={m[0]} identity={plain ? undefined : mentions.get(m[0].slice(1))} />,
       );
     }
     last = i + m[0].length;
@@ -246,7 +256,12 @@ function ChatMessageRow({
       </div>
     );
   }
-  const mentionNames = m.mentions.map((id) => people.get(id)?.name).filter((n): n is string => !!n);
+  const mentions = new Map<string, string | undefined>();
+  for (const id of m.mentions) {
+    const name = people.get(id)?.name;
+    // Messages store names in the text, so two people with the same name are ambiguous.
+    if (name) mentions.set(name, mentions.has(name) && mentions.get(name) !== id ? undefined : id);
+  }
   const react = (emoji: string, on: boolean) => {
     // A community's own emoji stays out of the quick reactions, which every chat shows.
     if (on && !emoji.startsWith(":")) rememberReaction(emoji);
@@ -311,28 +326,15 @@ function ChatMessageRow({
         { label: "Open link", icon: <ExternalLink />, run: () => openLink(link) },
         { label: "Copy link", icon: <Link2 />, run: () => void navigator.clipboard.writeText(link) },
       );
-    const canReact = !local && !m.deleted;
+    const canReact = !local && !m.deleted && !target.closest("[data-profile-trigger]");
     const list = emojiNow();
     const named = (emoji: string) => {
       const info = list && emojiInfo(list, emoji);
       return info ? shortName(info) : emoji;
     };
-    const reacting: MenuItem[] = canReact
-      ? [
-          {
-            label: "Add reaction",
-            icon: <SmilePlus />,
-            run: () => {},
-            items: [
-              ...frequentEmoji(16).map((emoji) => ({ label: named(emoji), emoji, icon: null, run: () => react(emoji, true) })),
-              { label: "More reactions", icon: <SmilePlus />, run: () => setPicker(true) },
-            ],
-          },
-        ]
-      : [];
     // Your most used reactions across the top, one click each.
     const quick = canReact ? recentReactions(4).map((emoji) => ({ emoji, label: `React ${named(emoji)}`, run: () => react(emoji, true) })) : undefined;
-    rightClick.open(e, [...first, ...reacting, ...messageItems()], quick);
+    rightClick.open(e, [...first, ...messageItems()], quick);
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
@@ -445,6 +447,7 @@ function ChatMessageRow({
             >
               {author.name}
             </span>
+            {author.communityOwner && <CommunityOwnerBadge />}
             <span className="text-[11.5px] text-faint" data-tooltip={longDate(m.sentAt)}>
               {clockTime(m.sentAt)}
             </span>
@@ -482,7 +485,7 @@ function ChatMessageRow({
             >
               <RichText
                 text={m.body}
-                renderText={(text, key) => <MessageText key={key} text={text} mentionNames={mentionNames} plain={quiet} />}
+                renderText={(text, key) => <MessageText key={key} text={text} mentions={mentions} plain={quiet} />}
               />
               {m.editedAt && (
                 <span className="ml-1.5 text-[11px] text-faint" data-tooltip={`Edited ${longDate(m.editedAt)}`}>
@@ -699,6 +702,7 @@ function MoreMenu({
   onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const placeMenu = useMenuPosition("below", undefined, box);
   useEffect(() => {
     const close = (e: PointerEvent) => !box.current?.parentElement?.contains(e.target as Node) && onClose();
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -712,8 +716,8 @@ function MoreMenu({
   return (
     <motion.div
       {...popDown}
-      ref={box}
-      role="menu"
+      ref={placeMenu}
+            role="menu"
       style={{ transformOrigin: "top right" }}
       className="absolute top-full right-0 z-30 mt-1 w-48 rounded-xl border border-line bg-surface p-1 shadow-pane"
     >

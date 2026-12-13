@@ -34,6 +34,8 @@ pub(crate) struct VoiceRoom {
     pub(super) community: String,
     /// The channel you're in; a moderator can move you.
     channel: Mutex<String>,
+    requested_kbps: AtomicU32,
+    tuning: Mutex<(Tuning, bool)>,
     server: String,
     /// The connection to the server; a new one after a drop.
     conn: Mutex<Connection>,
@@ -63,8 +65,40 @@ struct Heard {
     identity: Mutex<String>,
     jitter: Mutex<JitterBuffer>,
     arrivals: Mutex<JitterMeter>,
-    decoder: Mutex<VoiceDecoder>,
+    decoder: Mutex<ChannelDecoder>,
     level: AtomicU32,
+}
+
+// Mix in 10 ms steps. Keep the second half of a 20 ms packet for the next step.
+struct ChannelDecoder {
+    opus: opus::Decoder,
+    remaining: Option<Vec<f32>>,
+    samples: usize,
+}
+
+impl ChannelDecoder {
+    fn new() -> std::result::Result<Self, opus::Error> {
+        Ok(Self {
+            opus: opus::Decoder::new(call::SAMPLE_RATE, opus::Channels::Stereo)?,
+            remaining: None,
+            samples: FRAME_SAMPLES,
+        })
+    }
+
+    fn decode(&mut self, packet: &[u8]) -> Vec<f32> {
+        let size = if packet.is_empty() { self.samples } else { FRAME_SAMPLES };
+        let mut pcm = vec![0.0; size * 2];
+        let n = self.opus.decode_float(packet, &mut pcm, false).unwrap_or(0);
+        if n != FRAME_10MS && n != FRAME_SAMPLES {
+            return vec![0.0; FRAME_10MS * 2];
+        }
+        self.samples = n;
+        pcm.truncate(n * 2);
+        if n == FRAME_SAMPLES {
+            self.remaining = Some(pcm.split_off(FRAME_10MS * 2));
+        }
+        pcm
+    }
 }
 
 impl VoiceRoom {
@@ -213,6 +247,8 @@ impl Net {
         let room = Arc::new(VoiceRoom {
             community: community.into(),
             channel: Mutex::new(channel.into()),
+            requested_kbps: AtomicU32::new(0),
+            tuning: Mutex::new((starting_tuning(), false)),
             server: stored.server.clone(),
             conn: Mutex::new(conn),
             me: you.identity.clone(),
@@ -243,6 +279,17 @@ impl Net {
             let _ = self.community_call(&stored.server, &CommunityRequest::LeaveVoice).await;
             return Err(Error::Protocol("You're in a call. Hang up first.".into()));
         }
+        let weak = self.weak();
+        let current = room.clone();
+        tokio::spawn(async move {
+            let Some(n) = weak.upgrade() else { return };
+            let req = CommunityRequest::Community { community: current.community.clone() };
+            if let Ok(CommunityResponse::Community { community }) = n.community_call(&current.server, &req).await {
+                let id = current.channel();
+                let kbps = community.channels.iter().find(|c| c.id == id).and_then(|c| c.voice_kbps);
+                current.requested_kbps.store(kbps.unwrap_or(0), Ordering::Relaxed);
+            }
+        });
         tokio::spawn(run_voice(self.weak(), room));
         self.call_changed();
         Ok(info)
@@ -266,6 +313,15 @@ impl Net {
         });
     }
 
+    pub(in crate::net) fn refresh_voice_tuning(&self, community: &str, channels: &[selfchat_proto::community::Channel]) {
+        let Some(room) = self.slot(|s| s.as_ref().and_then(|s| s.voice.clone())) else { return };
+        if room.community == community {
+            let id = room.channel();
+            let kbps = channels.iter().find(|c| c.id == id).and_then(|c| c.voice_kbps);
+            room.requested_kbps.store(kbps.unwrap_or(0), Ordering::Relaxed);
+        }
+    }
+
     /// Someone joined, changed or left a voice channel in a community; `by`
     /// is the moderator who did it, if one did.
     pub(in crate::net) fn voice_changed(&self, community: &str, joined_or_changed: Option<&VoiceMember>, left: Option<(&str, &str)>, by: Option<&str>) {
@@ -282,6 +338,8 @@ impl Net {
                 if mine && m.channel != room.channel() {
                     // A moderator moved you: the same seat, somewhere else.
                     *lock(&room.channel) = m.channel.clone();
+                    room.requested_kbps.store(0, Ordering::Relaxed);
+                    *lock(&room.tuning) = (starting_tuning(), false);
                     members.clear();
                     lock(&room.voices).clear();
                     moved = true;
@@ -343,6 +401,7 @@ impl Net {
                 let Some(n) = weak.upgrade() else { return };
                 let req = CommunityRequest::Community { community: room.community.clone() };
                 if let Ok(CommunityResponse::Community { community }) = n.community_call(&room.server, &req).await {
+                    n.refresh_voice_tuning(&room.community, &community.channels);
                     let channel = room.channel();
                     let mut members = lock(&room.members);
                     for m in community.voice.into_iter().filter(|m| m.channel == channel) {
@@ -388,7 +447,7 @@ async fn run_voice(net: Weak<Net>, room: Arc<VoiceRoom>) {
     let Some(n) = net.upgrade() else { return };
     let id = call_id(&room.channel());
     let device = n.audio.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    let ports = match device.open() {
+    let ports = match device.open_voice() {
         Ok(p) => p,
         Err(problem) => {
             n.set_call_problem(&id, problem);
@@ -496,7 +555,7 @@ async fn hear(room: &VoiceRoom, conn: &Connection) {
             if let Some(h) = voices.get(&voice.from) {
                 h.clone()
             } else {
-                let Ok(decoder) = VoiceDecoder::new() else { continue };
+                let Ok(decoder) = ChannelDecoder::new() else { continue };
                 let h = Arc::new(Heard {
                     identity: Mutex::new(room.identity_of(voice.from).unwrap_or_default()),
                     jitter: Mutex::new(JitterBuffer::default()),
@@ -508,7 +567,12 @@ async fn hear(room: &VoiceRoom, conn: &Connection) {
                 h
             }
         };
-        lock(&heard.arrivals).observe(voice.seq, std::time::Instant::now());
+        let ms = match opus::packet::get_nb_samples(voice.opus, call::SAMPLE_RATE) {
+            Ok(FRAME_10MS) => 10,
+            Ok(FRAME_SAMPLES) => 20,
+            _ => continue,
+        };
+        lock(&heard.arrivals).observe_duration(voice.seq, std::time::Instant::now(), ms);
         lock(&heard.jitter).push(voice.seq, voice.opus.to_vec());
     }
 }
@@ -524,33 +588,49 @@ async fn speak(
     encoder: &mut VoiceEncoder,
     aec: Arc<Mutex<VoiceProcessor>>,
 ) {
-    let mut tick = tokio::time::interval(Duration::from_millis(call::FRAME_MS as u64));
+    let mut tick = tokio::time::interval(Duration::from_millis(10));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut pending: Vec<f32> = Vec::with_capacity(MIC_MAX);
     let mut last_frame = Instant::now();
     let mut seq: u32 = 0;
-    encoder.tune(starting_tuning());
+    let mut music = VoiceEncoder::music().ok();
+    let mut previous = None;
     let mut gate = VoiceGate::default();
     loop {
         tick.tick().await;
         let voice = device.voice();
-        lock(&aec).set(voice.processing);
+        let (tuning, stereo) = *lock(&room.tuning);
+        let stereo = stereo && music.is_some();
+        if previous != Some((tuning, stereo)) {
+            pending.clear();
+            encoder.tune(tuning);
+            if let Some(music) = music.as_mut() { music.tune(tuning); }
+            previous = Some((tuning, stereo));
+        }
+        let width = if stereo { 2 } else { 1 };
+        if !stereo { lock(&aec).set(voice.processing); }
         while let Ok(mut frame) = mic.try_recv() {
-            if frame.len() != FRAME_10MS {
-                continue;
-            }
-            lock(&aec).capture(&mut frame);
+            if frame.len() == FRAME_10MS * 2 {
+                if !stereo {
+                    for i in 0..FRAME_10MS { frame[i] = (frame[2 * i] + frame[2 * i + 1]) * 0.5; }
+                    frame.truncate(FRAME_10MS);
+                }
+            } else if frame.len() == FRAME_10MS {
+                if stereo { frame = frame.into_iter().flat_map(|x| [x, x]).collect(); }
+            } else { continue; }
+            if !stereo { lock(&aec).capture(&mut frame); }
             pending.extend_from_slice(&frame);
             last_frame = Instant::now();
         }
-        let over = pending.len().saturating_sub(MIC_MAX);
+        let over = pending.len().saturating_sub(MIC_MAX * width);
         pending.drain(..over);
         let mut frames: Vec<Vec<f32>> = Vec::new();
-        while pending.len() >= FRAME_SAMPLES {
-            frames.push(pending.drain(..FRAME_SAMPLES).collect());
+        let samples = if short_frame(tuning) { FRAME_10MS } else { FRAME_SAMPLES };
+        while pending.len() >= samples * width {
+            frames.push(pending.drain(..samples * width).collect());
         }
         if frames.is_empty() && last_frame.elapsed() > MIC_QUIET {
-            frames.push(vec![0.0; FRAME_SAMPLES]);
+            frames.push(vec![0.0; samples * width]);
         }
         for mut frame in frames {
             let on = room.mic.load(Ordering::Relaxed);
@@ -566,7 +646,8 @@ async fn speak(
             if !sending {
                 frame.fill(0.0);
             }
-            if let Some(opus) = encoder.encode(&frame) {
+            let active = if stereo { music.as_mut().unwrap() } else { &mut *encoder };
+            if let Some(opus) = active.encode(&frame) {
                 let loudness = if sending { VoiceSend::level_of(level) } else { SILENT };
                 let packet = VoiceSend { seq, level: loudness, opus: &opus }.encode();
                 if room.conn().send_datagram(packet.into()).is_ok() {
@@ -575,6 +656,60 @@ async fn speak(
             }
         }
     }
+}
+
+// At 510 kbps, 10 ms fits in one datagram but 20 ms does not.
+fn short_frame(tuning: Tuning) -> bool {
+    tuning.bitrate * call::FRAME_MS as u32 > call::MAX_PAYLOAD as u32 * 8_000
+}
+
+fn channel_tuning(kbps: u32, direct: Option<bool>, quality: CallQuality) -> (Tuning, bool) {
+    if kbps == 0 || direct != Some(true) || quality != CallQuality::Excellent {
+        return (tuning_for(relay_cap(quality, direct != Some(true))), false);
+    }
+    let bitrate = kbps.clamp(6, 510).saturating_mul(1000);
+    (Tuning { bitrate, ..tuning_for(quality) }, bitrate > 128_000)
+}
+
+#[test]
+fn voice_music_reaches_stereo_output_in_small_packets() {
+    let mut encoder = VoiceEncoder::music().unwrap();
+    let mut decoder = ChannelDecoder::new().unwrap();
+    let tuning = channel_tuning(510, Some(true), CallQuality::Excellent).0;
+    assert_eq!(tuning.bitrate, 510_000);
+    assert!(short_frame(tuning));
+    encoder.tune(tuning);
+    let speaker = Speaker::default();
+    for step in 0..10 {
+        let pcm: Vec<_> = (0..FRAME_10MS).flat_map(|i| {
+            [((step * FRAME_10MS + i) as f32 * 0.1).sin() * 0.5, 0.0]
+        }).collect();
+        let packet = encoder.encode(&pcm).unwrap();
+        assert!(packet.len() <= call::MAX_PAYLOAD);
+        let decoded = decoder.decode(&packet);
+        assert!(decoder.remaining.is_none());
+        speaker.push_stereo(&decoded);
+    }
+    let mut feed = crate::audio::SpeakerFeed::new(48_000, 2);
+    let mut output = vec![0.0; FRAME_10MS * 16];
+    feed.fill(&speaker, &mut output);
+    let left: Vec<_> = output.iter().step_by(2).copied().collect();
+    let right: Vec<_> = output.iter().skip(1).step_by(2).copied().collect();
+    assert!(rms(&left) > 0.2 && rms(&right) < 0.05);
+    assert_eq!(decoder.decode(&[]).len(), FRAME_10MS * 2);
+    let mono = VoiceEncoder::new().unwrap().encode(&vec![0.0; FRAME_SAMPLES]).unwrap();
+    decoder.decode(&mono);
+    assert_eq!(decoder.remaining.unwrap().len(), FRAME_10MS * 2);
+}
+
+#[test]
+fn only_excellent_direct_voice_uses_music() {
+    let excellent = CallQuality::Excellent;
+    assert_eq!(channel_tuning(256, Some(true), excellent).0.bitrate, 256_000);
+    assert!(channel_tuning(256, Some(true), excellent).1);
+    assert!(!channel_tuning(256, Some(false), excellent).1);
+    assert!(!channel_tuning(256, Some(true), CallQuality::Good).1);
+    assert!(!channel_tuning(0, Some(true), excellent).1);
 }
 
 /// Once a second, Call details and the signal bars: the connection to the
@@ -617,7 +752,11 @@ async fn watch(net: &Weak<Net>, room: &VoiceRoom, id: &str, speaker: &Speaker) {
         // One connection, to the server; a row per person for their voice
         // as it arrives through it.
         all.connections = voice_rows(room, all.rtt_ms);
-        all.codec = format!("Opus {} kbps, {} kHz mono, {} ms", VOICE_BITRATE / 1000, call::SAMPLE_RATE / 1000, call::FRAME_MS);
+        let target = channel_tuning(room.requested_kbps.load(Ordering::Relaxed), all.direct, quality);
+        *lock(&room.tuning) = target;
+        all.bitrate_kbps = target.0.bitrate / 1000;
+        let mode = if target.1 { "stereo" } else { "mono" };
+        all.codec = format!("Opus {} kbps, {} kHz {mode}, {} ms", all.bitrate_kbps, call::SAMPLE_RATE / 1000, if short_frame(target.0) { 10 } else { 20 });
         all.quality = Some(quality);
         n.update_path(id, all.direct, all.rtt_ms);
         let changed = n.slot(|s| match s.as_mut().filter(|s| s.info.id == id) {
@@ -680,21 +819,26 @@ fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec:
     let voices: Vec<Arc<Heard>> = lock(&room.voices).values().cloned().collect();
     let mut mix: Option<Vec<f32>> = None;
     for h in voices {
-        let next = {
+        let mut decoder = lock(&h.decoder);
+        let pcm = if let Some(tail) = decoder.remaining.take() {
+            tail
+        } else {
             let mut jitter = lock(&h.jitter);
             if !starving && jitter.depth() == 0 {
                 continue;
             }
-            jitter.pop()
-        };
-        let pcm = match next {
-            Next::Packet(packet) => lock(&h.decoder).decode(Some(&packet)),
-            Next::Lost => lock(&h.decoder).decode(None),
-            Next::Wait => {
-                Levels::hold(&h.level, -90.0);
-                continue;
+            let next = jitter.pop();
+            drop(jitter);
+            match next {
+                Next::Packet(packet) => decoder.decode(&packet),
+                Next::Lost => decoder.decode(&[]),
+                Next::Wait => {
+                    Levels::hold(&h.level, -90.0);
+                    continue;
+                }
             }
         };
+        drop(decoder);
         Levels::hold(&h.level, level_db(rms(&pcm)));
         let mut pcm = pcm;
         let volume = device.volume_of(&lock(&h.identity));
@@ -714,10 +858,9 @@ fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec:
     }
     {
         let mut aec = lock(aec);
-        for half in pcm.chunks(FRAME_10MS) {
-            aec.render(half);
-        }
+        let mono: Vec<_> = pcm.chunks_exact(2).map(|p| (p[0] + p[1]) * 0.5).collect();
+        aec.render(&mono);
     }
-    speaker.push(&pcm);
+    speaker.push_stereo(&pcm);
     true
 }

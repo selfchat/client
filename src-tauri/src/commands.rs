@@ -2290,8 +2290,9 @@ pub async fn create_community_channel(
     name: String,
     voice: bool,
     category_id: Option<String>,
+    roles: Option<Vec<String>>,
 ) -> R<String> {
-    Ok(running_net(&app).await?.create_community_channel(&community_id, &name, voice, category_id).await?)
+    Ok(running_net(&app).await?.create_channel_with_access(&community_id, &name, voice, category_id, roles).await?)
 }
 
 /// Joins a voice channel in a community, as this device's call.
@@ -2359,7 +2360,16 @@ pub async fn rename_community_category(app: AppHandle, community_id: String, cat
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_community_category(app: AppHandle, community_id: String, category_id: String) -> R<()> {
+pub async fn set_community_channel_limit(app: AppHandle, community_id: String, channel_id: String, value: u32, voice: bool) -> R<()> {
+    Ok(running_net(&app).await?.set_channel_limit(&community_id, channel_id, value, voice).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_community_category(app: AppHandle, community_id: String, category_id: String, channels: Option<Vec<String>>) -> R<()> {
+    if let Some(channels) = channels {
+        return Ok(running_net(&app).await?.delete_category_with_channels(&community_id, category_id, channels).await?);
+    }
     Ok(running_net(&app).await?.delete_community_category(&community_id, &category_id).await?)
 }
 

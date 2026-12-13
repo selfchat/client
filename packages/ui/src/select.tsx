@@ -39,7 +39,7 @@ export function Select<T extends string | number>({
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const [pos, setPos] = useState<{ right: number; top: number; width: number; up: boolean } | null>(null);
+  const [pos, setPos] = useState<{ right: number; top: number; width: number; height: number; up: boolean } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const id = useId();
@@ -61,12 +61,21 @@ export function Select<T extends string | number>({
     if (!open || !button.current) return;
     const r = button.current.getBoundingClientRect();
     const height = Math.min(options.length * 34 + 8, 280);
-    const up = r.bottom + GAP + height > window.innerHeight - EDGE && r.top - GAP - height > EDGE;
+    const below = window.innerHeight - r.bottom - EDGE - GAP;
+    const above = r.top - EDGE - GAP;
+    const up = below < height && above > below;
+    const available = Math.max(0, Math.min(height, up ? above : below));
     // Lined up with the button's right edge; at least as wide as it, and
     // wider when an option needs it.
     const right = Math.max(EDGE, window.innerWidth - r.right);
-    setPos({ right, top: up ? r.top - GAP - height : r.bottom + GAP, width: Math.max(r.width, 160), up });
+    setPos({ right, top: up ? r.top - GAP - available : r.bottom + GAP, width: Math.min(window.innerWidth - 16, Math.max(r.width, 160)), height: available, up });
   }, [open, options.length]);
+
+  useLayoutEffect(() => {
+    if (!open || !list.current || !pos) return;
+    const right = Math.max(EDGE, Math.min(pos.right, window.innerWidth - list.current.offsetWidth - EDGE));
+    if (right !== pos.right) setPos({ ...pos, right });
+  }, [open, pos]);
 
   useEffect(() => {
     if (!open) return;
@@ -154,7 +163,7 @@ export function Select<T extends string | number>({
               role="listbox"
               aria-label={label}
               {...(pos.up ? popUp : popDown)}
-              style={{ right: pos.right, top: pos.top, minWidth: pos.width, transformOrigin: pos.up ? "bottom right" : "top right" }}
+              style={{ right: pos.right, top: pos.top, minWidth: pos.width, maxHeight: pos.height, transformOrigin: pos.up ? "bottom right" : "top right" }}
               className="fixed z-[70] max-h-[280px] w-max max-w-[min(360px,calc(100vw-16px))] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
             >
               {options.map((o, i) => {

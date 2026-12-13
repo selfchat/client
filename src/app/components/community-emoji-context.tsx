@@ -27,12 +27,14 @@ export function useCommunityEmoji(): CustomEmojiSet | null {
   return useContext(CommunityEmoji);
 }
 
-type Suggestions = { find: (query: string) => EmojiSuggestion[]; picked?: (emoji: string) => void };
+type Suggestions = { preload?: () => void; resolve?: (name: string) => string | undefined; find: (query: string) => EmojiSuggestion[]; picked?: (emoji: string) => void };
 
 /** `:name` suggestions with the community's own emoji first; picking one types `:name:`. */
 export function withCustomEmoji(base: Suggestions, custom: CustomEmojiSet | null): Suggestions {
   if (!custom) return base;
   return {
+    preload: base.preload,
+    resolve: (name) => custom.items.some((e) => e.name === name) ? undefined : base.resolve?.(name),
     find(query) {
       const q = query.toLowerCase();
       const own = custom.items

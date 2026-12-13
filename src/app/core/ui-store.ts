@@ -41,8 +41,8 @@ interface UiState {
   channelsOpen: boolean;
   setChannelsOpen: (on: boolean) => void;
   /** The profile card that's open: whose, and what was clicked to open it. */
-  profile: { identity: string; anchor: DOMRect; at: number } | null;
-  openProfile: (identity: string, anchor: DOMRect) => void;
+  profile: { identity: string; anchor: DOMRect; at: number; communityId?: string } | null;
+  openProfile: (identity: string, anchor: DOMRect, communityId?: string) => void;
   closeProfile: () => void;
 }
 
@@ -76,6 +76,6 @@ export const useUi = create<UiState>((set) => ({
   channelsOpen: false,
   setChannelsOpen: (channelsOpen) => set({ channelsOpen }),
   profile: null,
-  openProfile: (identity, anchor) => set({ profile: { identity, anchor, at: Date.now() } }),
+  openProfile: (identity, anchor, communityId) => set({ profile: { identity, anchor, communityId, at: Date.now() } }),
   closeProfile: () => set({ profile: null }),
 }));

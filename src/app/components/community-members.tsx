@@ -1,3 +1,6 @@
+import { memberGroups } from "../lib/community-members";
+import { useMemo } from "react";
+import { CommunityOwnerBadge } from "./community-owner";
 /**
  * A community's members, grouped by their highest role (in role order),
  * then Online and Offline. A role's colour shows on the names; click
@@ -23,34 +26,29 @@ export const ROLE_TEXT: Record<RoleColor, string> = {
   amber: "text-role-amber",
 };
 
-interface Group {
-  key: string;
-  label: string;
-  members: Member[];
-}
-
-/** Role groups first (people who are around), then everyone else online, then offline. */
-export function memberGroups(c: Community): Group[] {
-  const online = (m: Member) => m.status !== "offline";
-  // Each person shows under their highest role that's listed apart.
-  const listedRole = (m: Member) =>
-    m.owner ? "owner" : c.roles.find((r) => r.listed && !r.owner && !r.everyone && m.roles.includes(r.id))?.id;
-  const groups: Group[] = [];
-  for (const role of c.roles.filter((r) => r.listed)) {
-    const members = c.members.filter((m) => listedRole(m) === role.id && online(m));
-    if (members.length) groups.push({ key: role.id, label: role.name, members });
-  }
-  const rest = c.members.filter((m) => online(m) && !listedRole(m));
-  if (rest.length) groups.push({ key: "online", label: "Online", members: rest });
-  const offline = c.members.filter((m) => !online(m));
-  if (offline.length) groups.push({ key: "offline", label: "Offline", members: offline });
-  return groups;
-}
-
 export function MembersPane({ community, className }: { community: Community; className?: string }) {
-  const groups = memberGroups(community);
+  const groups = useMemo(() => memberGroups(community), [community]);
+  const profile = useProfile();
+  const contacts = useContacts().data;
+  const byId = useMemo(() => new Map(contacts?.map((c) => [c.identityId, c])), [contacts]);
+  const chats = useChats().data;
+  const actions = usePeopleActions();
+  const menu = useContextMenu();
+  const openMenu = (e: React.MouseEvent<HTMLElement>, m: Member) => {
+    const identity = m.id === ME ? profile?.identityId : m.id;
+    if (!identity) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const items: MenuItem[] = [{ label: "View profile", icon: <UserRound />, run: () => useUi.getState().openProfile(identity, rect) }];
+    if (m.id !== ME) {
+      const contact = byId.get(m.id) ?? memberContact(m);
+      const chat = chats?.find((x) => x.kind === "direct" && x.members.some((p) => p.identityId === m.id));
+      items.push(...personItems(contact, actions, { chatId: chat?.id }));
+    }
+    menu.open(e, items);
+  };
   return (
     <Pane className={cn("w-[240px] shrink-0", className)}>
+      {menu.menu}
       <PaneHeader>
         <h2 className="flex-1 font-medium">Members</h2>
         <span className="text-[12.5px] text-faint">{community.members.length}</span>
@@ -63,7 +61,7 @@ export function MembersPane({ community, className }: { community: Community; cl
             </h3>
             <ul className="flex flex-col gap-0.5">
               {g.members.map((m) => (
-                <MemberRow key={m.id} community={community} member={m} />
+                <MemberRow key={m.id} community={community} member={m} known={m.id === ME ? profile : byId.get(m.id)} onContextMenu={(e) => openMenu(e, m)} />
               ))}
             </ul>
           </section>
@@ -73,36 +71,20 @@ export function MembersPane({ community, className }: { community: Community; cl
   );
 }
 
-function MemberRow({ community, member: m }: { community: Community; member: Member }) {
-  const profile = useProfile();
-  const identity = m.id === ME ? profile?.identityId : m.id;
-  const trigger = useProfileTrigger(identity);
-  const openProfile = useUi((s) => s.openProfile);
-  const contacts = useContacts().data ?? [];
-  const chats = useChats().data ?? [];
-  const actions = usePeopleActions();
-  const menu = useContextMenu();
-  // Right-click: their profile, then what you can do with them (as anywhere else in the app).
-  const onContextMenu = (e: React.MouseEvent<HTMLElement>) => {
-    if (!identity) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const items: MenuItem[] = [{ label: "View profile", icon: <UserRound />, run: () => openProfile(identity, rect) }];
-    if (m.id !== ME) {
-      const contact = contacts.find((c) => c.identityId === m.id) ?? memberContact(m);
-      const chat = chats.find((x) => x.kind === "direct" && x.members.some((p) => p.identityId === m.id));
-      items.push(...personItems(contact, actions, { chatId: chat?.id }));
-    }
-    menu.open(e, items);
-  };
+function MemberRow({ community, member: m, known, onContextMenu }: {
+  community: Community;
+  member: Member;
+  known: ReturnType<typeof useProfile> | import("../core/api").Contact | undefined;
+  onContextMenu: React.MouseEventHandler<HTMLElement>;
+}) {
+  const trigger = useProfileTrigger(m.id === ME ? known?.identityId : m.id);
   const role = roleOf(community, m);
   const offline = m.status === "offline";
   // What the app knows of them: you, and people you've added.
-  const known = m.id === ME ? profile : contacts.find((c) => c.identityId === m.id);
   const status = statusText(known?.status);
   const banner = known?.banner;
   return (
-    <li>
-      {menu.menu}
+    <li className="[content-visibility:auto] [contain-intrinsic-size:auto_40px]">
       <span
         {...trigger}
         onContextMenu={onContextMenu}
@@ -119,9 +101,10 @@ function MemberRow({ community, member: m }: { community: Community; member: Mem
         )}
         <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />
         <span className="relative min-w-0 flex-1">
-          <span className={cn("block truncate text-[14px]", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
-            {m.name}
-            {m.id === ME && <span className="text-faint"> (you)</span>}
+          <span className={cn("flex items-center gap-1 text-[14px]", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
+            <span className="truncate">{m.name}</span>
+            {m.owner && <CommunityOwnerBadge />}
+            {m.id === ME && <span className="shrink-0 font-normal text-faint">(you)</span>}
           </span>
           {status && <span className="block truncate text-[12px] text-faint">{status}</span>}
         </span>

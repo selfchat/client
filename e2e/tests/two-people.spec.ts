@@ -41,7 +41,8 @@ test("blocking stops messages", async ({}, info) => {
   await expect(message(bob, "Before the block")).toBeVisible();
 
   // Bob blocks Alice from the chat list.
-  await bob.page.getByRole("button").filter({ hasText: "Alice" }).first().click({ button: "right" });
+  const chats = bob.page.getByRole("region", { name: /direct messages/i });
+  await chats.getByRole("button").filter({ hasText: "Alice" }).click({ button: "right" });
   await bob.page.getByRole("menuitem", { name: "Block" }).click();
   await expect(bob.page.getByText("You blocked Alice")).toBeVisible();
 

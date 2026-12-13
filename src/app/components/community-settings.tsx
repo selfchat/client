@@ -14,6 +14,17 @@ import { RolesSection } from "./community-roles";
 import { ReportsSection } from "./community-reports";
 import { ROLE_TEXT } from "./community-members";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
+import { CommunityOwnerBadge } from "./community-owner";
+import { menuAtButton } from "../lib/menu-point";
+
+export function useCommunitySection() {
+  const navigate = useNavigate();
+  return (community: string, section: SettingsSection) => {
+    const dialogs = useCommunityDialog.getState();
+    if ("openSettings" in dialogs && typeof dialogs.openSettings === "function") dialogs.openSettings(community, section);
+    else void navigate({ to: "/settings", hash: `community/${encodeURIComponent(community)}/${section}` });
+  };
+}
 
 interface Section {
   id: SettingsSection;
@@ -24,7 +35,7 @@ interface Section {
   shown: (c: Community) => boolean;
 }
 
-const SECTIONS: Section[] = [
+export const SECTIONS: Section[] = [
   { id: "overview", label: "Overview", group: "", icon: Settings, shown: () => true, description: (c) => `How ${c.name} is set up.` },
   {
     id: "emoji",
@@ -283,19 +294,21 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
       {menu.menu}
       <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />
       <span className="min-w-0 flex-1">
-        <span className={cn("block truncate text-[14px] font-medium", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
-          {m.name}
-          {m.id === ME && <span className="font-normal text-faint"> (you)</span>}
+        <span className={cn("flex items-center gap-1 text-[14px] font-medium", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
+          <span className="truncate">{m.name}</span>
+          {m.owner && <CommunityOwnerBadge />}
+          {m.id === ME && <span className="shrink-0 font-normal text-faint">(you)</span>}
         </span>
         <span className="block truncate text-[12px] text-faint">{m.owner ? "Owner" : tags.length ? tags.map((r) => r.name).join(", ") : role ? role.name : "No roles"}</span>
       </span>
       <button
         type="button"
         aria-label={`More for ${m.name}`}
+        aria-expanded={menu.expanded}
         data-tooltip="More"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          menu.open({ clientX: r.left - 150, clientY: r.bottom + 4, preventDefault: () => {} }, items(r));
+          menu.open(menuAtButton(e, r.left - 150, r.bottom + 4), items(r));
         }}
         className="flex size-8 shrink-0 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg"
       >

@@ -127,6 +127,8 @@ pub struct CommunityChannelView {
     pub can: Vec<proto::Permission>,
     /// A voice channel's most people at once; none for any number.
     pub voice_limit: Option<u32>,
+    pub slow_mode_seconds: Option<u32>,
+    pub voice_kbps: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -247,6 +249,8 @@ pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str, feature
                     overrides: c.overrides.clone(),
                     can: can(who, &roles, proto::Place::channel(&c.overrides, c.follows_category, category)),
                     voice_limit: c.voice_limit,
+                    slow_mode_seconds: c.slow_mode_seconds,
+                    voice_kbps: c.voice_kbps,
                 }
             })
             .collect(),

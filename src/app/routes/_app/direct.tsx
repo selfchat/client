@@ -1,3 +1,6 @@
+import { useRouter } from "@tanstack/react-router";
+import { Plus as NewTabIcon } from "@selfchat/ui/icons";
+import { chatPath } from "../../core/chat-tabs";
 import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { plainText } from "../../lib/markdown";
 import { useState } from "react";
@@ -99,6 +102,7 @@ function subtitleFor(chat: ChatSummary) {
 function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean; onClick: () => void }) {
   const typing = useTyping(chat.id).data ?? [];
   const actions = usePeopleActions();
+  const router = useRouter();
   const menu = useContextMenu();
   const chatItems = useChatItems();
   const person = chat.kind === "direct" ? chat.members[0] : undefined;
@@ -134,7 +138,7 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
     <>
     {menu.menu}
     <RoomRow
-      onContextMenu={(e) => menu.open(e, [...chatItems(chat, active), ...(person ? personItems(person, actions, { friendOnly: true }) : [])])}
+      onContextMenu={(e) => menu.open(e, [{ label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(chatPath(chat.id), { newChatTab: true }) }, ...chatItems(chat, active), ...(person ? personItems(person, actions, { friendOnly: true }) : [])])}
       title={chat.title || "Unknown"}
       leading={<ChatAvatar chat={chat} />}
       subtitle={subtitle}

@@ -311,8 +311,8 @@ impl SystemAudio {
     }
 }
 
-impl AudioDevice for SystemAudio {
-    fn open(&self) -> Result<AudioPorts, String> {
+impl SystemAudio {
+    fn open_streams(&self, stereo: bool) -> Result<AudioPorts, String> {
         let (tx, mic) = tokio::sync::mpsc::channel(32);
         let speaker = Arc::new(Speaker::default());
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -323,12 +323,19 @@ impl AudioDevice for SystemAudio {
         let rebuild = control_tx.clone();
         std::thread::Builder::new()
             .name("call-audio".into())
-            .spawn(move || run(tx, out, choice, gains, rebuild, control_rx, ready_tx))
+            .spawn(move || run((tx, stereo), out, choice, gains, rebuild, control_rx, ready_tx))
             .map_err(|_| "Couldn't start the call's audio.".to_string())?;
         ready_rx.recv_timeout(OPEN_WITHIN).map_err(|_| "The microphone or speakers didn't start.".to_string())??;
         *self.live.lock().unwrap_or_else(|p| p.into_inner()) = Some(control_tx.clone());
         Ok(AudioPorts { mic, speaker, guard: Box::new(Guard(control_tx)) })
     }
+
+}
+
+impl AudioDevice for SystemAudio {
+    fn open(&self) -> Result<AudioPorts, String> { self.open_streams(false) }
+
+    fn open_voice(&self) -> Result<AudioPorts, String> { self.open_streams(true) }
 
     // Asked for every 20 ms of a call: read in place, without a copy of
     // everything else.
@@ -387,7 +394,7 @@ fn look(choice: &Choice, before: Option<&(Seen, Seen)>) -> (Seen, Seen) {
 
 /// The audio thread: keeps streams on the chosen devices until told to stop.
 fn run(
-    mic: tokio::sync::mpsc::Sender<Vec<f32>>,
+    mic: (tokio::sync::mpsc::Sender<Vec<f32>>, bool),
     speaker: Arc<Speaker>,
     choice: Arc<Mutex<Choice>>,
     gains: Arc<Gains>,
@@ -470,7 +477,7 @@ fn find(devices: Result<impl Iterator<Item = cpal::Device>, cpal::Error>, id: &s
 
 fn start(
     choice: &Choice,
-    mic: tokio::sync::mpsc::Sender<Vec<f32>>,
+    mic: (tokio::sync::mpsc::Sender<Vec<f32>>, bool),
     speaker: Arc<Speaker>,
     gains: Arc<Gains>,
     rebuild: Sender<Control>,
@@ -537,7 +544,7 @@ fn start(
 fn input_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
-    mic: tokio::sync::mpsc::Sender<Vec<f32>>,
+    mic: (tokio::sync::mpsc::Sender<Vec<f32>>, bool),
     gains: Arc<Gains>,
     on_error: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream, String>
@@ -545,7 +552,12 @@ where
     T: SizedSample,
     f32: FromSample<T>,
 {
-    let mut chunker = MicChunker::new(config.sample_rate, config.channels);
+    let (mic, stereo) = mic;
+    let mut chunker = if stereo {
+        MicChunker::for_voice(config.sample_rate, config.channels)
+    } else {
+        MicChunker::new(config.sample_rate, config.channels)
+    };
     let mut samples = Vec::new();
     device
         .build_input_stream(

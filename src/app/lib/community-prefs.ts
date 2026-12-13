@@ -12,6 +12,11 @@ export interface CommunityPrefs {
   mutedUntil?: number | true;
   /** Hide channels you've muted, unless you're in one. */
   hideMuted?: boolean;
+  notifications?: "all" | "mentions" | "nothing";
+}
+
+export function shouldNotify(mode: CommunityPrefs["notifications"], mentioned: boolean) {
+  return mode !== "nothing" && (mode !== "mentions" || mentioned);
 }
 
 type All = Record<string, CommunityPrefs>;

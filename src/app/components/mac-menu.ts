@@ -1,3 +1,4 @@
+import { useNewTab } from "../core/chat-tabs";
 /**
  * The Mac's menu bar: the app menu (About, Settings, Hide, Quit), File,
  * Edit (with copy and paste, which Mac windows need a menu for), View,
@@ -72,6 +73,7 @@ export function useMacMenu() {
           await Submenu.new({
             text: "File",
             items: [
+              await MenuItem.new({ text: "New tab", action: () => useNewTab.getState().setOpen(true) }),
               await MenuItem.new({ text: "Add a friend…", accelerator: "CmdOrCtrl+N", action: () => ui().open("addFriend") }),
               await MenuItem.new({ text: "New group…", accelerator: "Shift+CmdOrCtrl+N", action: () => ui().open("newGroup") }),
               await sep(),

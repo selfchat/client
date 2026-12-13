@@ -86,6 +86,8 @@ export function ExpressionButtons({
                 left: pos.left,
                 top: pos.top,
                 width: EMOJI_PANEL_W,
+                maxWidth: "calc(100vw - 16px)",
+                maxHeight: "calc(100dvh - 16px)",
                 height: EMOJI_PANEL_H + (gifs ? TABS_H : 0),
                 transformOrigin: pos.up ? "bottom right" : "top right",
               }}

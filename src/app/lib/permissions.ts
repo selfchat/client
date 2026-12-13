@@ -13,6 +13,13 @@ export type { OverrideTarget, Permission, PermissionOverride };
 /** The role every member has. */
 export const EVERYONE = "everyone";
 
+export function privateChannelRules(roles: string[]): PermissionOverride[] {
+  return [
+    { who: { kind: "role", id: EVERYONE }, allow: [], deny: ["viewChannel"] },
+    ...roles.map((id): PermissionOverride => ({ who: { kind: "role", id }, allow: ["viewChannel"], deny: [] })),
+  ];
+}
+
 /** Whether a channel is private: everyone is kept from seeing it (by its own permissions, or its category's when it follows them). */
 export function isPrivate(overrides: PermissionOverride[]): boolean {
   return overrides.some((o) => o.who.kind === "role" && o.who.id === EVERYONE && !!o.deny?.includes("viewChannel"));
@@ -66,7 +73,7 @@ export const PERMISSION_TEXT: Record<Exclude<Permission, "unknown">, { title: st
   joinVoice: { title: "Join voice channels", detail: "Go into voice channels and listen." },
   speak: { title: "Talk", detail: "Be heard in voice channels." },
   muteOthers: { title: "Turn off others' microphones", detail: "Silence someone in a voice channel." },
-  moveOthers: { title: "Move people", detail: "Move someone to another voice channel." },
+  moveOthers: { title: "Move people", detail: "Move someone to another voice channel or take them out of voice." },
   invite: { title: "Invite people", detail: "Make invite links." },
   removeMembers: { title: "Remove people", detail: "Remove people whose roles are below theirs." },
   banMembers: { title: "Ban people", detail: "Remove people for good, so they can't join again." },

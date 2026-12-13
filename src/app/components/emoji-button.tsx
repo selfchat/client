@@ -20,9 +20,7 @@ const EDGE = 8;
 export function usePickerPanel(open: boolean, close: () => void, width: number, height: number, below?: boolean) {
   const box = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  // `bottom` (from the window's bottom edge) keeps a panel shorter than
-  // `height` right above its button when it opens upward.
-  const [pos, setPos] = useState<{ left: number; top: number; bottom: number; up: boolean } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; up: boolean } | null>(null);
 
   // Line up the right edges, then keep it inside the window.
   useLayoutEffect(() => {
@@ -35,7 +33,7 @@ export function usePickerPanel(open: boolean, close: () => void, width: number, 
       const roomBelow = window.innerHeight - r.bottom - EDGE - 8 >= height;
       const up = below ? !roomBelow && roomAbove : roomAbove || !roomBelow;
       const top = up ? Math.max(EDGE, r.top - 8 - height) : Math.min(r.bottom + 8, window.innerHeight - height - EDGE);
-      setPos({ left, top, bottom: window.innerHeight - r.top + 8, up });
+      setPos({ left, top: Math.max(EDGE, top), up });
     };
     place();
     window.addEventListener("resize", place);
@@ -125,7 +123,7 @@ export function EmojiButton({
           style={{ left: pos.left, top: pos.top, transformOrigin: pos.up ? "bottom right" : "top right" }}
           className="fixed z-50 overflow-hidden rounded-[14px] border border-line bg-surface shadow-pane"
         >
-          <div style={{ width: PICKER_W - 2, height: PICKER_H - 2 }}>
+          <div style={{ width: PICKER_W - 2, height: PICKER_H - 2, maxWidth: "calc(100vw - 18px)", maxHeight: "calc(100dvh - 18px)" }}>
             <EmojiPanel
               custom={custom ?? undefined}
               onPick={(emoji) => {
