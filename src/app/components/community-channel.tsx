@@ -12,7 +12,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
-import { hasOlder, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
+import { hasOlder, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
 import {
   communityHasOlder,
   forgetCommunityHistory,
@@ -37,7 +37,7 @@ import { composerEmoji } from "../lib/emoji";
 import { CommunityEmojiProvider, useCommunityEmoji, withCustomEmoji } from "./community-emoji-context";
 import { PinnedList, PinsButton } from "./pinned";
 import { CommunityOfflineBar } from "./community-offline";
-import { useCommunityDialog } from "./community-dialogs";
+import { useCommunityAction } from "./community-dialogs";
 import { useContextMenu, type MenuItem } from "./people";
 import { mentionsIn, type Person } from "./message";
 import { ChatSearch } from "./search";
@@ -130,13 +130,14 @@ function useCanPin(community: Community, channel: Channel): boolean {
 /** Everyone in the community by identity, with you under your own. */
 function useCommunityPeople(community: Community): Map<string, Person> {
   const profile = useProfile();
+  const pictures = useContactPictures();
   const meIdentity = profile?.identityId;
   return useMemo(() => {
     const map = new Map<string, Person>();
-    for (const m of community.members) map.set(m.id === ME ? (meIdentity ?? ME) : m.id, { name: m.name, color: m.color, avatar: null, nameColor: m.nameColor });
+    for (const m of community.members) map.set(m.id === ME ? (meIdentity ?? ME) : m.id, { name: m.name, color: m.color, avatar: pictures.get(m.id) ?? null, nameColor: m.nameColor });
     if (profile) map.set(profile.identityId, profile);
     return map;
-  }, [community.members, profile, meIdentity]);
+  }, [community.members, profile, meIdentity, pictures]);
 }
 
 /** Beside the channel: what's pinned in it. */
@@ -287,7 +288,7 @@ function ChannelHeader({
   const narrow = useNarrow();
   const setChannelsOpen = useUi((s) => s.setChannelsOpen);
   const menu = useContextMenu();
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const { readChannel, setChannelMuted } = useCommunities.getState();
   // The same as the channel's right-click menu, plus what a phone's bar has no room for.
   const items = (): MenuItem[] => [
@@ -405,18 +406,18 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
   const { pins, pin } = useChannelPins(community, channel);
 
   const people = useCommunityPeople(community);
-  const mentionable: Mentionable[] = community.members.filter((m) => m.id !== ME).map((m) => ({ id: m.id, name: m.name, color: m.color }));
+  const mentionable: Mentionable[] = community.members.filter((m) => m.id !== ME).map((m) => ({ id: m.id, name: m.name, color: m.color, avatar: people.get(m.id)?.avatar }));
   const moderator = useCanPin(community, channel);
   const canSend = may(community, "sendMessages", channel.id);
   const canAttach = canSend && may(community, "attachFiles", channel.id);
-  const showDialog = useCommunityDialog((s) => s.show);
+  const showDialog = useCommunityAction();
   // What search needs to know about the channel.
   const chat = useMemo<ChatSummary>(
     () => ({
       id: channel.id,
       kind: "group",
       title: `#${channel.name}`,
-      members: community.members.filter((m) => m.id !== ME).map((m) => memberContact(m)),
+      members: community.members.filter((m) => m.id !== ME).map((m) => ({ ...memberContact(m), avatar: people.get(m.id)?.avatar ?? null })),
       lastMessage: null,
       groupCall: null,
       unread: 0,
@@ -432,7 +433,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
       closed: false,
       mutedUntil: null,
     }),
-    [channel.id, channel.name, community.members],
+    [channel.id, channel.name, community.members, people],
   );
 
   // A community whose server searches: the channels you can see, for `in:`.

@@ -1,3 +1,4 @@
+import { CommunityEditor } from "./community-editor";
 /**
  * Roles in a community: the list (Community settings › Roles), one role's
  * name, colour and permissions, the roles one person has, and what roles
@@ -9,7 +10,7 @@ import { useEffect, useState } from "react";
 import { Reorder, useDragControls } from "motion/react";
 import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal, Pencil, Plus, Search, Trash2, UserRound } from "@selfchat/ui/icons";
 import { useContextMenu, type MenuItem } from "./people";
-import { Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, cn } from "@selfchat/ui";
+import { Button, Checkbox, Field, Input, Select, Spinner, Switch, cn } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import {
   ROLE_COLORS,
@@ -303,7 +304,7 @@ function DraggableRole({
 // One role -----------------------------------------------------------------
 
 /** A role's name, colour, whether it's listed apart, and its permissions. Read-only unless it's below yours. */
-export function RoleDialog({ open, onClose, community, roleId, onBack }: { open: boolean; onClose: () => void; community: Community; roleId: string | null; onBack: () => void }) {
+export function RoleEditor({ open, onClose, community, roleId, onBack }: { open: boolean; onClose: () => void; community: Community; roleId: string | null; onBack: () => void }) {
   const role = community.roles.find((r) => r.id === roleId);
   const { updateRole, deleteRole } = useCommunities.getState();
   const [name, setName] = useState("");
@@ -345,7 +346,7 @@ export function RoleDialog({ open, onClose, community, roleId, onBack }: { open:
   const toggle = (p: Permission, on: boolean) => setPermissions((list) => (on ? [...list, p] : list.filter((x) => x !== p)));
   return (
     <>
-      <Dialog
+      <CommunityEditor
         open={open && !deleting}
         onClose={onClose}
         title={everyone ? "everyone" : role.name}
@@ -394,6 +395,7 @@ export function RoleDialog({ open, onClose, community, roleId, onBack }: { open:
               </div>
             </>
           )}
+          <h2 className="font-semibold">Permissions</h2>
           {PERMISSION_GROUPS.map((g) => (
             <section key={g.title} aria-label={g.title} className="flex flex-col gap-1.5">
               <h3 className="text-[12px] tracking-wide text-muted uppercase">{g.title}</h3>
@@ -436,7 +438,7 @@ export function RoleDialog({ open, onClose, community, roleId, onBack }: { open:
             )}
           </div>
         </form>
-      </Dialog>
+      </CommunityEditor>
       <ConfirmDialog
         open={open && deleting}
         onClose={() => setDeleting(false)}
@@ -457,7 +459,7 @@ export function RoleDialog({ open, onClose, community, roleId, onBack }: { open:
 // One person's roles -------------------------------------------------------
 
 /** Give and take someone's roles: the ones below your own. */
-export function MemberRolesDialog({ open, onClose, community, memberId }: { open: boolean; onClose: () => void; community: Community; memberId: string | null }) {
+export function MemberRolesEditor({ open, onClose, community, memberId }: { open: boolean; onClose: () => void; community: Community; memberId: string | null }) {
   const member = community.members.find((m) => m.id === memberId);
   const setMemberRoles = useCommunities((s) => s.setMemberRoles);
   const change = useChange();
@@ -471,7 +473,7 @@ export function MemberRolesDialog({ open, onClose, community, memberId }: { open
   const toggle = (id: string, on: boolean) =>
     void change.run(() => setMemberRoles(community.id, member.id, on ? [...member.roles, id] : member.roles.filter((r) => r !== id)));
   return (
-    <Dialog open={open} onClose={onClose} title="Roles" description={`Choose ${member.name}'s roles. You can give and take the ones below yours.`}>
+    <CommunityEditor open={open} onClose={onClose} title="Roles" description={`Choose ${member.name}'s roles. You can give and take the ones below yours.`}>
       <div className="flex flex-col gap-3">
         {roles.length === 0 ? (
           <p className="text-[13px] text-faint">This community has no roles yet. Make them in Community settings › Roles.</p>
@@ -495,7 +497,7 @@ export function MemberRolesDialog({ open, onClose, community, memberId }: { open
         )}
         <Problem text={change.error} />
       </div>
-    </Dialog>
+    </CommunityEditor>
   );
 }
 
@@ -518,20 +520,14 @@ function targetFrom(key: string): OverrideTarget {
 }
 
 /** What roles and people may do differently in one channel or category. */
-export function PermissionsDialog({ open, onClose, community, placeId }: { open: boolean; onClose: () => void; community: Community; placeId: string | null }) {
+export function PermissionsEditor({ community, placeId }: { community: Community; placeId: string }) {
   const { setOverride, followCategory } = useCommunities.getState();
   const channel = placeId ? community.channels[placeId] : undefined;
   const category = placeId ? community.categories.find((k) => k.id === placeId) : undefined;
   const parent = channel ? community.categories.find((k) => k.channels.includes(channel.id)) : undefined;
   const [picked, setPicked] = useState<string>(`role:${EVERYONE}`);
   const change = useChange();
-  useEffect(() => {
-    if (open) {
-      setPicked(`role:${EVERYONE}`);
-      change.setError(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, placeId]);
+  const [restore, setRestore] = useState<string | null>(null);
   if (!placeId || (!channel && !category)) return null;
   const following = !!channel && channel.followsCategory && !!parent;
   const overrides: PermissionOverride[] = (following ? parent!.overrides : (channel?.overrides ?? category?.overrides)) ?? [];
@@ -563,10 +559,14 @@ export function PermissionsDialog({ open, onClose, community, placeId }: { open:
     const next = withChoice(override, p, choice);
     void change.run(() => setOverride(community.id, placeId, current, next.allow ?? [], next.deny ?? []));
   };
-  const title = channel ? (channel.kind === "voice" ? `${channel.name}` : `#${channel.name}`) : category!.name;
   return (
-    <Dialog open={open} onClose={onClose} title={channel ? "Channel permissions" : "Category permissions"} description={`Who can do what in ${title}, besides what their roles allow.`}>
-      <div className="flex flex-col gap-4">
+      <section className="flex flex-col gap-4 border-t border-line pt-5">
+        <div>
+          <h2 data-permissions tabIndex={-1} className="scroll-mt-5 font-semibold">Permissions</h2>
+          <p className="text-[13px] text-muted">
+            Changes take effect immediately. {category && "Only channels using this category’s permissions change with it."}
+          </p>
+        </div>
         {channel && parent && (
           <div className="rounded-2xl border border-line bg-surface px-4">
             <label className="flex items-center gap-3 py-3">
@@ -579,7 +579,10 @@ export function PermissionsDialog({ open, onClose, community, placeId }: { open:
               <Switch
                 checked={following}
                 disabled={!editable || change.busy}
-                onCheckedChange={(on) => void change.run(() => followCategory(community.id, channel.id, on))}
+                onCheckedChange={(on) => {
+                  if (on) setRestore(parent.id);
+                  else void change.run(() => followCategory(community.id, channel.id, false));
+                }}
                 label={`Same as ${parent.name}`}
               />
             </label>
@@ -627,8 +630,18 @@ export function PermissionsDialog({ open, onClose, community, placeId }: { open:
         )}
         <Problem text={change.error} />
         {!editable && <p className="text-[13px] text-faint">Only people who can manage this channel can change these.</p>}
-      </div>
-    </Dialog>
+        {channel && parent && editable && !following && (
+          <ConfirmDialog
+            open={restore === parent.id}
+            onClose={() => setRestore(null)}
+            title="Use category permissions?"
+            description={`This replaces the permissions for ${channel.name} with those of ${parent.name} and follows future changes.`}
+            action="Use category permissions"
+            danger
+            onConfirm={() => followCategory(community.id, channel.id, true)}
+          />
+        )}
+      </section>
   );
 }
 

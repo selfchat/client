@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { playSound } from "./sounds";
 import { useCommunities } from "./communities";
@@ -604,4 +604,10 @@ export function useCall() {
 /** Your microphone and sound, in a call or between calls. Kept fresh by `call` events. */
 export function useCallSwitches() {
   return useQuery({ queryKey: ["call", "switches"], queryFn: () => api.callSwitches() });
+}
+
+/** Pictures shared with this device, indexed once for each community view. */
+export function useContactPictures() {
+  const { data } = useContacts();
+  return useMemo(() => new Map(data?.map((c) => [c.identityId, c.avatar])), [data]);
 }
