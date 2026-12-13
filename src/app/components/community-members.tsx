@@ -1,3 +1,4 @@
+import { memberGroups } from "../lib/community-members";
 import { useMemo } from "react";
 import { CommunityOwnerBadge } from "./community-owner";
 /**
@@ -24,27 +25,6 @@ export const ROLE_TEXT: Record<RoleColor, string> = {
   rose: "text-role-rose",
   amber: "text-role-amber",
 };
-
-interface Group {
-  key: string;
-  label: string;
-  members: Member[];
-}
-
-/** Role groups first (people who are around), then everyone else online, then offline. */
-export function memberGroups(c: Community): Group[] {
-  const listed = c.roles.filter((r) => r.listed);
-  const groups = new Map<string, Group>();
-  for (const role of listed) groups.set(role.id, { key: role.id, label: role.name, members: [] });
-  const online: Group = { key: "online", label: "Online", members: [] };
-  const offline: Group = { key: "offline", label: "Offline", members: [] };
-  for (const member of c.members) {
-    const id = member.owner ? "owner" : listed.find((r) => !r.owner && !r.everyone && member.roles.includes(r.id))?.id;
-    const group = member.status === "offline" ? offline : (id && groups.get(id)) || online;
-    group.members.push(member);
-  }
-  return [...groups.values(), online, offline].filter((group) => group.members.length);
-}
 
 export function MembersPane({ community, className }: { community: Community; className?: string }) {
   const groups = useMemo(() => memberGroups(community), [community]);
