@@ -242,8 +242,13 @@ function AddressRow({ community }: { community: Community }) {
   );
 }
 
+export async function createInvite(id: string, address: string, expires = DEFAULT_EXPIRES, uses = DEFAULT_MAX_USES): Promise<CommunityInviteView> {
+  const limits = { maxUses: maxUses(uses), expiresAt: expiresAt(expires, Date.now()) };
+  if (!LIVE) return { code: "sample", link: `selfchat://community/${id}?server=${address}`, uses: 0, by: "", ...limits };
+  return api.createCommunityInvite(id, limits.maxUses, limits.expiresAt);
+}
+
 function InviteDialog({ open, onClose, community }: { open: boolean; onClose: () => void; community: Community }) {
-  const sample = `selfchat://community/${community.id}?server=${community.address}`;
   const [expires, setExpires] = useState<ExpiresChoice>(DEFAULT_EXPIRES);
   const [uses, setUses] = useState<MaxUsesChoice>(DEFAULT_MAX_USES);
   const [invite, setInvite] = useState<CommunityInviteView | null>(null);
@@ -261,19 +266,13 @@ function InviteDialog({ open, onClose, community }: { open: boolean; onClose: ()
     let cancelled = false;
     setInvite(null);
     setError(null);
-    const limits = { maxUses: maxUses(uses), expiresAt: expiresAt(expires, Date.now()) };
-    if (!LIVE) {
-      setInvite({ code: "sample", link: sample, uses: 0, by: "", ...limits });
-      return;
-    }
-    api
-      .createCommunityInvite(community.id, limits.maxUses, limits.expiresAt)
+    createInvite(community.id, community.address, expires, uses)
       .then((i) => !cancelled && setInvite(i))
       .catch((e) => !cancelled && setError(errorMessage(e)));
     return () => {
       cancelled = true;
     };
-  }, [open, community.id, expires, uses, sample]);
+  }, [open, community.id, community.address, expires, uses]);
   return (
     <Dialog open={open} onClose={onClose} title="Invite people" description={`Anyone with this link can join ${community.name}.`}>
       <div className="flex flex-col gap-3">

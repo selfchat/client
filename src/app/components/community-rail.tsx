@@ -1,7 +1,6 @@
 import { useCommunitySection, SECTIONS } from "./community-settings";
-import { api } from "../core/api";
-import { LIVE, may, meIn } from "../core/communities";
-import { DEFAULT_EXPIRES, DEFAULT_MAX_USES, expiresAt, maxUses } from "../lib/invite-limits";
+import { createInvite } from "./community-dialogs";
+import { may, meIn } from "../core/communities";
 import { toast } from "@selfchat/ui";
 /**
  * Your communities, as a narrow column of pictures in the order you
@@ -141,10 +140,8 @@ export function useCommunityItems() {
     };
     const fail = (e: unknown) => toast({ id: "community-copy", text: errorMessage(e) });
     const copyLink = async () => {
-      const link = LIVE
-        ? (await api.createCommunityInvite(c.id, maxUses(DEFAULT_MAX_USES), expiresAt(DEFAULT_EXPIRES, Date.now()))).link
-        : `selfchat://community/${c.id}?server=${c.address}`;
-      await copy(link);
+      const invite = await createInvite(c.id, c.address);
+      await copy(invite.link);
     };
     const settings = SECTIONS.filter((section) => section.shown(c)).map(({ id, label, icon: Icon }) => ({
       label, icon: <Icon />, run: () => openSection(c.id, id),
@@ -181,7 +178,7 @@ export function useCommunityItems() {
           ]
         : []),
       {
-        label: "Add to folder",
+        label: inFolder ? "Move to folder" : "Add to folder",
         icon: <FolderInput />,
         run: () => {},
         items: [
