@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::crypto;
 use crate::error::{Error, Result};
 use crate::identity::RecoveryWords;
-use crate::store::{ChatExtras, ChatRow, ContactRow, MessageRow, PersonState, Store};
+use crate::store::{ChatExtras, ChatRow, ContactRow, MessageRow, PersonState, ReceiptCopy, Store};
 use crate::types::{ChatKind, GifInfo, Profile, Settings};
 
 const MAGIC: &[u8] = b"SELFCHAT-BACKUP\x01";
@@ -27,6 +27,9 @@ pub(crate) struct BackupData {
     /// Reactions: (message, identity, emoji, when).
     #[serde(default)]
     pub reactions: Vec<(String, String, String, i64)>,
+    /// When your messages were delivered to each person and read.
+    #[serde(default)]
+    pub receipts: Vec<ReceiptCopy>,
     /// Group owners and permissions, and chats you left, closed, muted or cleared.
     #[serde(default)]
     pub chat_extras: Vec<ChatExtras>,
@@ -100,6 +103,7 @@ impl BackupData {
             messages: store.all_messages()?,
             pins: store.all_pins()?,
             reactions: store.all_reactions()?,
+            receipts: store.all_receipts()?,
             chat_extras: store.chat_extras()?,
             people: store.people_state()?,
             deleted_for_me: store.deleted_for_me_ids()?,
@@ -163,6 +167,9 @@ impl BackupData {
             }
             for (message, identity, emoji, at) in &self.reactions {
                 s.set_reaction(message, identity, emoji, true, *at)?;
+            }
+            for r in &self.receipts {
+                s.merge_receipt(&self.profile.identity_id, r)?;
             }
             for e in &self.chat_extras {
                 s.put_chat_extras(e)?;

@@ -54,8 +54,8 @@ export function MessageInfoDialog({
         ) : (
           <Group receipts={sorted} person={person} sentHere={info.data!.sentHere} />
         ))}
-        {info.data && !info.data.sentHere && receipts && receipts.length > 0 && (
-          <p className="mt-3 text-[12px] text-faint">Sent from another of your devices. Delivery times are on that one.</p>
+        {info.data && !info.data.sentHere && receipts?.some((r) => !r.deliveredAt && !r.readAt) && (
+          <p className="mt-3 text-[12px] text-faint">Sent from another of your devices. New delivery times show here once that device is online.</p>
         )}
       </div>
     </Dialog>
@@ -83,7 +83,8 @@ function TimeRow({ label, value }: { label: string; value: string }) {
 }
 
 /** A group: read by, delivered to, and still waiting. Sent from another of
- * your devices, it can't tell delivered from waiting: those are "Not read yet". */
+ * your devices, someone without a time may have it already, if that device
+ * hasn't said so yet: those are "Not read yet". */
 function Group({ receipts, person, sentHere }: { receipts: MessageReceipt[]; person: (id: string) => Person; sentHere: boolean }) {
   const read = receipts.filter((r) => r.readAt).sort((a, b) => b.readAt! - a.readAt!);
   const delivered = receipts.filter((r) => !r.readAt && r.deliveredAt);

@@ -91,6 +91,9 @@ const KNOWN_ADDR_MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const UNREACHABLE_FOR_MS: i64 = 30 * 1000;
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_secs(3);
+/// How often your other devices are told when your messages were delivered
+/// and read, at most.
+const SHARE_RECEIPTS_EVERY: Duration = Duration::from_secs(3);
 /// How often to check that the relays your mailbox servers run still answer.
 const OWN_RELAY_CHECK: Duration = Duration::from_secs(60);
 const RECORD_TTL: u32 = 60 * 60;
@@ -258,6 +261,8 @@ pub struct Net {
     mic_test: Mutex<Option<crate::audio::MicTest>>,
     /// When messages held for unknown groups were last dropped.
     held_swept: Mutex<Option<std::time::Instant>>,
+    /// When your other devices were last told about receipts.
+    receipts_shared: Mutex<Option<std::time::Instant>>,
     /// When each person last started calls to you, to limit ringing.
     rings: Mutex<HashMap<String, Vec<i64>>>,
     /// Relays your own mailbox servers run, already added to this device's.
@@ -399,6 +404,7 @@ impl Net {
             reconnect_for: cfg.reconnect_for,
             mic_test: Mutex::new(None),
             held_swept: Mutex::new(None),
+            receipts_shared: Mutex::new(None),
             rings: Mutex::new(HashMap::new()),
             own_relays: Mutex::new(HashSet::new()),
             own_relay_check: Mutex::new(None),
@@ -1465,6 +1471,16 @@ impl Net {
                 }
             }
             Err(e) => tracing::warn!(error = %e, "couldn't plan chat setup"),
+        }
+        // Tell your other devices when your messages were delivered and read.
+        {
+            let mut last = self.receipts_shared.lock().expect("receipts lock");
+            if last.is_none_or(|t| t.elapsed() >= SHARE_RECEIPTS_EVERY) {
+                *last = Some(std::time::Instant::now());
+                if let Err(e) = self.core.share_receipts() {
+                    tracing::debug!(error = %e, "couldn't tell your other devices about receipts");
+                }
+            }
         }
         // Deliver queued requests, in order, per device.
         match self.core.outbox_due(now_ms()) {

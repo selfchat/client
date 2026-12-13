@@ -3937,8 +3937,9 @@ status: MessageStatus;
  */
 people: MessageReceipt[]; 
 /**
- * Sent from this device. Delivery times come back only to the device a
- * message was sent from; your other devices have read times alone.
+ * Sent from this device. Delivery times come back to the device a
+ * message was sent from, which then tells your other devices: on those,
+ * a missing time may only mean they haven't heard yet.
  */
 sentHere: boolean }
 /**

@@ -1,6 +1,6 @@
 //! Notes between your own devices: closing a chat, clearing its history,
 //! deleting messages for yourself, muting, your mailboxes, backup storage,
-//! favourite GIFs and "Hold messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
+//! favourite GIFs, when your messages were delivered and read, and "Hold messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
 //! (derived from your recovery words) and sent as `Request::Own`, through
 //! the outbox like everything else, so a device that's off gets it later.
 
@@ -8,6 +8,7 @@ use selfchat_proto::dm::{self, Request};
 use selfchat_proto::identity::DeviceCert;
 use serde::{Deserialize, Serialize};
 
+use crate::store::ReceiptCopy;
 use crate::{crypto, now_ms, Core, CoreEvent, Error, HoldSettings, Result, Session};
 
 const LABEL_OWN: &str = "selfchat/own-notes/v1";
@@ -15,6 +16,10 @@ const AAD: &[u8] = b"selfchat/own-note/v1";
 /// How long a read note is remembered, so a copy can't be replayed.
 /// Mail on a mailbox is deleted well before this.
 const SEEN_FOR_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+
+/// The most receipts in one note, so it stays small enough for a mailbox
+/// server; the rest go in the next.
+const RECEIPTS_PER_NOTE: u32 = 200;
 
 /// What one of your devices tells the others.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +81,9 @@ pub(crate) enum OwnNote {
     DeviceName { device: String, name: String },
     /// The column of communities (order and folders) changed at `at` (ms).
     CommunityRail { rail: Vec<crate::RailEntry>, at: i64 },
+    /// When your messages reached people and were read, as the sending
+    /// device saw it.
+    Receipts { receipts: Vec<ReceiptCopy> },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -97,6 +105,21 @@ impl Core {
         }
         self.wake();
         Ok(())
+    }
+
+    /// Tells your other devices when your messages were delivered and read,
+    /// as noted here since last time. Called now and then rather than for
+    /// each receipt, so a busy group makes one note instead of many.
+    pub(crate) fn share_receipts(&self) -> Result<()> {
+        self.with(|s| {
+            s.store.transaction(|store| {
+                let receipts = store.take_receipts_to_share(RECEIPTS_PER_NOTE)?;
+                if receipts.is_empty() {
+                    return Ok(());
+                }
+                self.tell_own(s, &OwnNote::Receipts { receipts })
+            })
+        })
     }
 
     pub(crate) fn seal_own(s: &Session, note: &OwnNote) -> Result<String> {
@@ -232,6 +255,20 @@ impl Core {
             OwnNote::DeviceName { device, name } => {
                 self.apply_device_name(s, &device, &name)?;
                 events.push(CoreEvent::Devices);
+            }
+            OwnNote::Receipts { receipts } => {
+                let me = s.me();
+                let mut chats = Vec::new();
+                for r in receipts.iter().take(RECEIPTS_PER_NOTE as usize) {
+                    if s.store.merge_receipt(&me, r)? {
+                        if let Some(chat) = s.store.message_chat(&r.message)? {
+                            if !chats.contains(&chat) {
+                                chats.push(chat);
+                            }
+                        }
+                    }
+                }
+                events.extend(chats.into_iter().map(|chat_id| CoreEvent::Messages { chat_id }));
             }
             OwnNote::Unknown => {}
         }
