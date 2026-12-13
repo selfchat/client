@@ -124,7 +124,16 @@ async fn link_a_device_and_stay_in_sync() {
         })
         .await;
     }
-    // Delivery times stay on the laptop it was sent from, and the phone knows.
+    // The laptop it was sent from tells the phone when it was delivered, and
+    // both settle on the same times.
+    eventually("both show the same times", || {
+        let times = |d: &Device| {
+            let r = d.core.message_info(&from_laptop.id).unwrap().people.remove(0);
+            (r.stored_at, r.delivered_at, r.read_at)
+        };
+        times(&laptop) == times(&phone) && times(&phone).1 < times(&phone).2
+    })
+    .await;
     assert!(laptop.core.message_info(&from_laptop.id).unwrap().sent_here);
     assert!(!phone.core.message_info(&from_laptop.id).unwrap().sent_here);
 

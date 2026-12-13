@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, SearchFilter, SearchHas, Settings};
 
-const SCHEMA_VERSION: i64 = 39;
+const SCHEMA_VERSION: i64 = 40;
 
 /// A community you're in, as kept on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -463,8 +463,15 @@ CREATE TABLE community_members (
 CREATE INDEX community_members_identity ON community_members (identity_id);
 "#;
 
+/// Receipts this device noted and hasn't told your other devices about yet
+/// (`share`), so Message info shows the same times on all of them.
+const MIGRATION_40: &str = r#"
+ALTER TABLE message_receipts ADD COLUMN share INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX message_receipts_share ON message_receipts (share) WHERE share = 1;
+"#;
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_40];
 
 /// Whether a step failed because something an earlier step makes isn't
 /// there.
@@ -505,6 +512,10 @@ struct Column {
     kind: String,
     not_null: bool,
     default: Option<String>,
+}
+
+fn receipt_copy_from_row(r: &rusqlite::Row) -> rusqlite::Result<ReceiptCopy> {
+    Ok(ReceiptCopy { message: r.get(0)?, identity: r.get(1)?, stored_at: r.get(2)?, delivered_at: r.get(3)?, read_at: r.get(4)? })
 }
 
 fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<Vec<Column>> {
@@ -654,6 +665,21 @@ pub struct ReceiptRow {
     pub identity: String,
     pub stored_at: Option<i64>,
     pub delivered_at: Option<i64>,
+    pub read_at: Option<i64>,
+}
+
+/// A receipt with the message it's for, as your own devices tell each other
+/// about it and as backups keep it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiptCopy {
+    pub message: String,
+    pub identity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_at: Option<i64>,
 }
 
@@ -2730,7 +2756,7 @@ impl Store {
     /// Returns how many receipts or messages changed.
     pub fn mark_mine_read(&self, chat_id: &str, me: &str, reader: &str, up_to: i64, at: i64) -> Result<usize> {
         let receipts = self.conn.execute(
-            "UPDATE message_receipts SET read_at = ?4, delivered_at = COALESCE(delivered_at, ?4)
+            "UPDATE message_receipts SET read_at = ?4, delivered_at = COALESCE(delivered_at, ?4), share = 1
              WHERE chat_id = ?1 AND identity = ?2 AND read_at IS NULL
                AND EXISTS (SELECT 1 FROM messages m
                            WHERE m.id = message_receipts.message_id AND m.author_id = ?5 AND m.sent_at <= ?3)",
@@ -2761,10 +2787,10 @@ impl Store {
     /// mailbox server). Only the first time counts. True if it changed.
     pub fn mark_receipt(&self, message_id: &str, identity: &str, stored: bool, at: i64) -> Result<bool> {
         let sql = if stored {
-            "UPDATE message_receipts SET stored_at = ?3
+            "UPDATE message_receipts SET stored_at = ?3, share = 1
              WHERE message_id = ?1 AND identity = ?2 AND stored_at IS NULL AND delivered_at IS NULL"
         } else {
-            "UPDATE message_receipts SET delivered_at = ?3
+            "UPDATE message_receipts SET delivered_at = ?3, share = 1
              WHERE message_id = ?1 AND identity = ?2 AND delivered_at IS NULL"
         };
         Ok(self.conn.execute(sql, params![message_id, identity, at])? > 0)
@@ -2780,6 +2806,59 @@ impl Store {
             Ok(ReceiptRow { identity: r.get(0)?, stored_at: r.get(1)?, delivered_at: r.get(2)?, read_at: r.get(3)? })
         })?;
         rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Up to `limit` receipts your other devices haven't been told about,
+    /// which then count as told.
+    pub fn take_receipts_to_share(&self, limit: u32) -> Result<Vec<ReceiptCopy>> {
+        // The order doesn't matter: each is merged on its own.
+        let mut stmt = self.conn.prepare(
+            "UPDATE message_receipts SET share = 0
+             WHERE rowid IN (SELECT rowid FROM message_receipts WHERE share = 1 LIMIT ?1)
+             RETURNING message_id, identity, stored_at, delivered_at, read_at",
+        )?;
+        let rows = stmt.query_map([limit], receipt_copy_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Every receipt that says something, for a backup.
+    pub fn all_receipts(&self) -> Result<Vec<ReceiptCopy>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT message_id, identity, stored_at, delivered_at, read_at FROM message_receipts ORDER BY message_id, identity",
+        )?;
+        let rows = stmt.query_map([], receipt_copy_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Takes in a receipt another of your devices noted. Each time kept is
+    /// the earliest any device saw, so whatever order they tell each other
+    /// in, they all end with the same. Only for messages of yours (`me`)
+    /// that are here. True if anything changed.
+    pub fn merge_receipt(&self, me: &str, r: &ReceiptCopy) -> Result<bool> {
+        fn earliest(c: &str) -> String {
+            format!("COALESCE(min({c}, excluded.{c}), {c}, excluded.{c})")
+        }
+        let (stored, delivered, read) = (earliest("stored_at"), earliest("delivered_at"), earliest("read_at"));
+        let changed = self.conn.execute(
+            &format!(
+                "INSERT INTO message_receipts (message_id, chat_id, identity, stored_at, delivered_at, read_at)
+                 SELECT id, chat_id, ?2, ?3, ?4, ?5 FROM messages WHERE id = ?1 AND author_id = ?6
+                 ON CONFLICT (message_id, identity) DO UPDATE
+                 SET stored_at = {stored}, delivered_at = {delivered}, read_at = {read}
+                 WHERE stored_at IS NOT {stored} OR delivered_at IS NOT {delivered} OR read_at IS NOT {read}"
+            ),
+            params![r.message, r.identity, r.stored_at, r.delivered_at, r.read_at, me],
+        )? > 0;
+        if changed && r.read_at.is_some() {
+            // The last person's read receipt may be this one.
+            self.conn.execute(
+                "UPDATE messages SET status = 'read'
+                 WHERE id = ?1 AND status IN ('waiting', 'stored', 'delivered')
+                   AND NOT EXISTS (SELECT 1 FROM message_receipts WHERE message_id = ?1 AND read_at IS NULL)",
+                [&r.message],
+            )?;
+        }
+        Ok(changed)
     }
 
     pub fn message_chat(&self, id: &str) -> Result<Option<String>> {
@@ -3356,6 +3435,66 @@ mod tests {
         // A later receipt doesn't move the time.
         s.mark_mine_read("g", "me", "carol", 3, 20).unwrap();
         assert_eq!(s.receipts("new").unwrap().into_iter().find(|r| r.identity == "carol").unwrap().read_at, Some(11));
+    }
+
+    #[test]
+    fn receipts_from_two_devices_end_up_the_same_in_any_order() {
+        let device = || {
+            let s = Store::open_in_memory(&random_key()).unwrap();
+            s.ensure_chat("g", ChatKind::Group, &["me", "bob", "carol"], 0).unwrap();
+            for (id, author) in [("mine", "me"), ("theirs", "bob")] {
+                s.put_message(&MessageRow {
+                    id: id.into(),
+                    chat_id: "g".into(),
+                    author_id: author.into(),
+                    body: "hi".into(),
+                    sent_at: 1,
+                    status: "delivered".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            }
+            s.add_receipts("mine", "g", &["bob".into(), "carol".into()]).unwrap();
+            s
+        };
+        let times = |s: &Store| {
+            let mut r = s.receipts("mine").unwrap();
+            r.sort_by(|a, b| a.identity.cmp(&b.identity));
+            r.into_iter().map(|r| (r.stored_at, r.delivered_at, r.read_at)).collect::<Vec<_>>()
+        };
+        // The laptop sent it, so it alone hears about delivery. Both hear
+        // Bob read it, at slightly different times.
+        let (laptop, phone) = (device(), device());
+        assert!(laptop.take_receipts_to_share(10).unwrap().is_empty(), "nothing to say yet");
+        laptop.mark_receipt("mine", "carol", true, 3).unwrap();
+        laptop.mark_receipt("mine", "bob", false, 5).unwrap();
+        laptop.mark_mine_read("g", "me", "bob", 1, 12).unwrap();
+        phone.mark_mine_read("g", "me", "bob", 1, 10).unwrap();
+
+        let from_laptop = laptop.take_receipts_to_share(10).unwrap();
+        let from_phone = phone.take_receipts_to_share(10).unwrap();
+        assert_eq!((from_laptop.len(), from_phone.len()), (2, 1));
+        assert!(laptop.take_receipts_to_share(10).unwrap().is_empty(), "each is told once");
+        for r in from_laptop.iter().rev() {
+            assert!(phone.merge_receipt("me", r).unwrap());
+            assert!(!phone.merge_receipt("me", r).unwrap(), "the same again changes nothing");
+        }
+        for r in &from_phone {
+            assert!(laptop.merge_receipt("me", r).unwrap());
+        }
+        assert_eq!(times(&laptop), vec![(None, Some(5), Some(10)), (Some(3), None, None)]);
+        assert_eq!(times(&phone), times(&laptop));
+        assert!(phone.take_receipts_to_share(10).unwrap().is_empty(), "what another device said isn't passed on");
+
+        // The last one to read it marks it read, also when only told.
+        assert_eq!(phone.message_status("mine").unwrap().as_deref(), Some("delivered"));
+        let carol = ReceiptCopy { message: "mine".into(), identity: "carol".into(), stored_at: None, delivered_at: Some(20), read_at: Some(20) };
+        assert!(phone.merge_receipt("me", &carol).unwrap());
+        assert_eq!(phone.message_status("mine").unwrap().as_deref(), Some("read"));
+
+        // Not for other people's messages, or ones that aren't here.
+        assert!(!phone.merge_receipt("me", &ReceiptCopy { message: "theirs".into(), ..carol.clone() }).unwrap());
+        assert!(!phone.merge_receipt("me", &ReceiptCopy { message: "gone".into(), ..carol }).unwrap());
     }
 
     #[test]
