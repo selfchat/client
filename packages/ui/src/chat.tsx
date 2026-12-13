@@ -1,3 +1,4 @@
+import { useMenuPosition } from "./menu-position";
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Bold, Italic, Strikethrough, Code, EyeOff } from "./icons";
 import { AnimatePresence, motion } from "motion/react";
@@ -359,7 +360,7 @@ export const Composer = forwardRef<
     /** Cuts the text into formatted pieces, to show formatting while typing. */
     format?: (text: string) => FormatPiece[];
     /** Emoji for a `:name` being typed, and a note when one is picked. */
-    emoji?: { find: (query: string) => EmojiSuggestion[]; picked?: (emoji: string) => void };
+    emoji?: { preload?: () => void; resolve?: (name: string) => string | undefined; find: (query: string) => EmojiSuggestion[]; picked?: (emoji: string) => void };
   }
 >(
   (
@@ -384,6 +385,8 @@ export const Composer = forwardRef<
     },
     ref,
   ) => {
+    useEffect(() => emoji?.preload?.(), [emoji]);
+    const placeMenu = useMenuPosition("suggestions");
     const [text, setText] = useState(initialText ?? "");
     const onTextRef = useRef(onTextChange);
     onTextRef.current = onTextChange;
@@ -611,6 +614,7 @@ export const Composer = forwardRef<
         {matches.length > 0 && (
           <motion.div
             {...popUp}
+            ref={placeMenu}
             role="listbox"
             aria-label={matches[0]!.kind === "person" ? "People to mention" : "Emoji"}
             className="absolute right-2 bottom-full left-2 z-30 mb-1 rounded-xl border border-line bg-surface p-1 shadow-pane"
@@ -688,6 +692,23 @@ export const Composer = forwardRef<
               rows={1}
               value={text}
               onChange={(e) => {
+                const { value, selectionStart: end } = e.target;
+                if (value[end - 1] === ":" && !(e.nativeEvent as InputEvent).isComposing) {
+                  const code = /:([a-z0-9_+-]+):$/i.exec(value.slice(0, end));
+                  const glyph = code && emoji?.resolve?.(code[1]!);
+                  if (code && glyph) {
+                    const next = value.slice(0, code.index) + glyph + value.slice(end);
+                    const at = code.index + glyph.length;
+                    setText(next);
+                    setCursor(at);
+                    noteTyping(next);
+                    emoji?.picked?.(glyph);
+                    requestAnimationFrame(() => {
+                      if (inner.current?.value === next) inner.current.setSelectionRange(at, at);
+                    });
+                    return;
+                  }
+                }
                 setText(e.target.value);
                 setCursor(e.target.selectionStart);
                 setPick(0);

@@ -9,7 +9,7 @@ import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
+import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2, VolumeOff } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
 import { hasOlder, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
@@ -44,6 +44,7 @@ import { ChatSearch } from "./search";
 import { useProfileTrigger } from "./profile-card";
 import { MembersPane } from "./community-members";
 import { TalkingAvatar, joinVoiceChannel, leaveVoiceChannel, useInChannel, useVoiceChannel, useVoicePersonMenu, type VoicePerson } from "./community-voice";
+import { menuAtButton, type MenuPoint } from "../lib/menu-point";
 
 const members = sidePanel(240);
 
@@ -136,6 +137,9 @@ function useCommunityPeople(community: Community): Map<string, Person> {
     const map = new Map<string, Person>();
     for (const m of community.members) map.set(m.id === ME ? (meIdentity ?? ME) : m.id, { name: m.name, color: m.color, avatar: pictures.get(m.id) ?? null, nameColor: m.nameColor });
     if (profile) map.set(profile.identityId, profile);
+    const owner = community.members.find((m) => m.owner);
+    const id = owner?.id === ME ? meIdentity : owner?.id;
+    if (id && map.has(id)) map.set(id, { ...map.get(id)!, communityOwner: true });
     return map;
   }, [community.members, profile, meIdentity, pictures]);
 }
@@ -299,7 +303,7 @@ function ChannelHeader({
       ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channel.id, false) }
       : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channel.id, true) },
     { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
-    { label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) },
+    ...(may(community, "invite") ? [{ label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) }] : []),
     ...(canManageChannels(community)
       ? [
           { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channel.id) },
@@ -357,11 +361,12 @@ function ChannelHeader({
         variant="ghost"
         size="bar"
         aria-label="More"
+        aria-expanded={menu.expanded}
         data-tooltip="More"
         data-tooltip-side="bottom"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          menu.open({ ...e, preventDefault: () => {}, clientX: r.right - 192, clientY: r.bottom + 4 }, items());
+          menu.open(menuAtButton(e, r.right - 192, r.bottom + 4), items());
         }}
       >
         <MoreHorizontal />
@@ -624,7 +629,7 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3" aria-label={`In ${channel.name}`}>
             <AnimatePresence initial={false}>
               {people.map((p) => (
-                <VoiceTile key={p.id} person={p} onMenu={(e) => menu.open(e, p)} />
+                <VoiceTile source={menu.source} key={p.id} person={p} onMenu={(e) => menu.open(e, p)} />
               ))}
             </AnimatePresence>
           </ul>
@@ -655,11 +660,12 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
   );
 }
 
-function VoiceTile({ person: p, onMenu }: { person: VoicePerson; onMenu: (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">) => void }) {
+function VoiceTile({ person: p, onMenu, source }: { source: ReturnType<typeof useVoicePersonMenu>["source"]; person: VoicePerson; onMenu: (e: MenuPoint) => void }) {
   const profile = useProfile();
   const trigger = useProfileTrigger(p.you ? profile?.identityId : p.id);
   return (
     <motion.li
+      {...source(p)}
       layout="position"
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -670,12 +676,13 @@ function VoiceTile({ person: p, onMenu }: { person: VoicePerson; onMenu: (e: Pic
       onKeyDown={(e) => {
         if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
         const r = e.currentTarget.getBoundingClientRect();
-        onMenu({ clientX: r.left + r.width / 2, clientY: r.bottom - 12, preventDefault: () => e.preventDefault() });
+        onMenu(menuAtButton(e, r.left + r.width / 2, r.bottom - 12));
       }}
       className={cn("flex flex-col items-center gap-3 rounded-2xl border bg-surface px-3 py-5", p.talking ? "border-success/60" : "border-line")}
     >
       <span {...trigger} aria-label={`${p.name}'s profile`} className="relative flex cursor-pointer rounded-[27px]">
         <TalkingAvatar person={p} size="xl" />
+        {p.deafened && <span className="absolute -bottom-1 -left-1 flex size-6 items-center justify-center rounded-full bg-surface-2 text-fg ring-2 ring-surface"><VolumeOff aria-label="Sound off" className="size-3.5" /></span>}
         {(p.muted || p.silenced) && (
           <span
             aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"}

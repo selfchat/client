@@ -290,7 +290,7 @@ export const tauriApi: CoreApi = {
   communityTyping: async (communityId, channelId) => {
     await un(commands.communityTyping(communityId, channelId));
   },
-  createCommunityChannel: (communityId, name, voice, categoryId) => un(commands.createCommunityChannel(communityId, name, voice, categoryId)),
+  createCommunityChannel: (communityId, name, voice, categoryId, roles) => un(commands.createCommunityChannel(communityId, name, voice, categoryId, roles)),
   joinVoiceChannel: (communityId, channelId, name) => un(commands.joinVoiceChannel(communityId, channelId, name)),
   createCommunityCategory: (communityId, name) => un(commands.createCommunityCategory(communityId, name)),
   setCommunityLayout: async (communityId, loose, categories) => {
@@ -307,8 +307,11 @@ export const tauriApi: CoreApi = {
   renameCommunityCategory: async (communityId, categoryId, name) => {
     await un(commands.renameCommunityCategory(communityId, categoryId, name));
   },
-  deleteCommunityCategory: async (communityId, categoryId) => {
-    await un(commands.deleteCommunityCategory(communityId, categoryId));
+  setCommunityChannelLimit: async (communityId, channelId, value, voice) => {
+    await un(commands.setCommunityChannelLimit(communityId, channelId, value, voice));
+  },
+  deleteCommunityCategory: async (communityId, categoryId, channels) => {
+    await un(commands.deleteCommunityCategory(communityId, categoryId, channels));
   },
   updateCommunity: async (communityId, name, description) => {
     await un(commands.updateCommunity(communityId, name, description));

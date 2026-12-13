@@ -1,3 +1,7 @@
+import { useRouter } from "@tanstack/react-router";
+import { Plus as NewTabIcon } from "@selfchat/ui/icons";
+import { chatPath } from "../../../core/chat-tabs";
+import { useMenuPosition } from "@selfchat/ui";
 import { useEffect, useRef, useState } from "react";
 import { plainText } from "../../../lib/markdown";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -247,11 +251,12 @@ function FriendRow({ contact: c }: { contact: Contact }) {
   const chat = chats.find((x) => x.kind === "direct" && x.members.some((m) => m.identityId === c.identityId));
   const message = () => chat && navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
   const actions = usePeopleActions();
+  const router = useRouter();
   const menu = useContextMenu();
   const profile = useProfileTrigger(c.identityId);
   return (
     <li
-      onContextMenu={(e) => menu.open(e, personItems(c, actions, { chatId: chat?.id }))}
+      onContextMenu={(e) => menu.open(e, [...(chat && !c.blocked ? [{ label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(chatPath(chat.id), { newChatTab: true }) }] : []), ...personItems(c, actions, { chatId: chat?.id })])}
       className="group flex items-center gap-3 border-t border-line px-1 py-2.5 hover:rounded-xl hover:border-transparent hover:bg-hover [&+li]:hover:border-transparent">
       <span {...profile} aria-label={`${c.name}'s profile`} className="cursor-pointer rounded-[12px]">
         <Avatar name={c.name} color={c.color} src={c.avatar} status={c.presence} />
@@ -279,6 +284,7 @@ function FriendRow({ contact: c }: { contact: Contact }) {
 }
 
 function FriendMenu({ contact: c }: { contact: Contact }) {
+  const placeMenu = useMenuPosition();
   const [open, setOpen] = useState(false);
   const actions = usePeopleActions();
   const box = useRef<HTMLDivElement>(null);
@@ -312,7 +318,8 @@ function FriendMenu({ contact: c }: { contact: Contact }) {
         <motion.div
           {...popDown}
           style={{ transformOrigin: "top right" }}
-          role="menu"
+          ref={placeMenu}
+            role="menu"
           className="absolute top-full right-0 z-30 mt-1 w-56 rounded-xl border border-line bg-surface p-1 shadow-pane"
         >
           <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] text-faint">Safety code</div>

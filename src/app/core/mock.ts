@@ -1884,6 +1884,7 @@ export const mockApi: CoreApi = {
   async deleteCommunityChannel() {},
   async renameCommunityCategory() {},
   async deleteCommunityCategory() {},
+  async setCommunityChannelLimit() {},
   async updateCommunity() {},
   async removeCommunityMember() {},
   async revokeCommunityInvite() {},

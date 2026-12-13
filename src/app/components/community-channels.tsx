@@ -1,3 +1,6 @@
+import { useRouter } from "@tanstack/react-router";
+import { Plus as NewTabIcon } from "@selfchat/ui/icons";
+import { channelPath } from "../core/chat-tabs";
 /**
  * A community's channels: its name and menu at the top, channels outside any
  * category, then categories you can fold, each with its channels and voice
@@ -5,6 +8,8 @@
  * channels can drag channels and categories (or move them from their menus)
  * and add a channel from a category's +.
  */
+import { VoiceActivity, leaveVoiceChannel } from "./community-voice";
+import { VolumeOff } from "@selfchat/ui/icons";
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
@@ -13,7 +18,7 @@ import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
 import { isPrivate } from "../lib/permissions";
-import { canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
+import { may, canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
 import { CallDock } from "./call";
@@ -26,6 +31,7 @@ import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
 import { useNarrow } from "../lib/narrow";
 import { useCommunityPrefs } from "../lib/community-prefs";
 import { useCommunityItems } from "./community-rail";
+import { menuAtButton } from "../lib/menu-point";
 
 /** Where a menu opens: the pointer, or where a finger was held. */
 type MenuAt = { clientX: number; clientY: number; preventDefault: () => void };
@@ -44,6 +50,7 @@ interface List {
 }
 
 export function ChannelsPane({ community, activeChannel, className }: { community: Community; activeChannel: string | undefined; className?: string }) {
+  const router = useRouter();
   const menu = useContextMenu();
   const show = useCommunityAction();
   const { readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
@@ -75,6 +82,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
   const channelMenu: List["channelMenu"] = (at, channelId) => {
     const channel = community.channels[channelId]!;
     const items: MenuItem[] = [
+      { label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(channelPath(community.id, channelId), { newChatTab: true }) },
       { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channelId) },
       channel.muted
         ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channelId, false) }
@@ -148,9 +156,10 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
         <button
           type="button"
           aria-haspopup="menu"
+          aria-expanded={menu.expanded}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            menu.open({ ...e, preventDefault: () => {}, clientX: r.left + 4, clientY: r.bottom + 4 }, communityItems(community));
+            menu.open(menuAtButton(e, r.left + 4, r.bottom + 4), communityItems(community));
           }}
           className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 text-left hover:bg-hover"
         >
@@ -330,6 +339,8 @@ function ChannelList({ category, ids, ...list }: List & { category: string | nul
             layoutDependency={order}
             transition={spring.smooth}
             {...dnd.source("channel", id, (at) => channelMenu({ clientX: at.x, clientY: at.y, preventDefault: () => {} }, id))}
+            data-voice-room={channel.kind === "voice" ? id : undefined}
+            data-community={community.id}
             data-dnd-row={id}
             className={cn(manage && "touch-manipulation select-none [-webkit-touch-callout:none]")}
           >
@@ -351,7 +362,10 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
     setChannelsOpen(false);
     void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: channel.id } });
     // A voice channel joins as you click it.
-    if (voice && call?.chatId !== channel.id) void (call ? api.hangUp().then(() => joinVoiceChannel(channel.id)) : joinVoiceChannel(channel.id));
+    if (!voice) return;
+    if (call?.chatId === channel.id) leaveVoiceChannel();
+    else if (call) void api.hangUp().then(() => joinVoiceChannel(channel.id)).catch(() => alert("Couldn’t leave the current call."));
+    else void joinVoiceChannel(channel.id);
   };
   const unread = !channel.muted && channel.unread > 0;
   const show = useCommunityAction();
@@ -375,12 +389,12 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
         bold={unread}
         faint={channel.muted}
         unread={channel.muted ? 0 : channel.mentions}
-        trailing={voice && channel.voiceLimit ? <span className="text-[11.5px] text-faint tabular-nums">{voiceCount(channel, call?.chatId === channel.id)}</span> : undefined}
+        trailing={voice && voiceCount(channel, call?.chatId === channel.id) ? <VoiceActivity key={channel.id} channel={channel} joined={call?.chatId === channel.id} /> : undefined}
         hoverAction={
           <>
-            <button type="button" aria-label="Invite people" data-tooltip="Invite people" onClick={() => show("invite", community.id)} className={small}>
+            {may(community, "invite") && <button type="button" aria-label="Invite people" data-tooltip="Invite people" onClick={() => show("invite", community.id)} className={small}>
               <UserPlus />
-            </button>
+            </button>}
             {manage && (
               <button
                 type="button"
@@ -412,6 +426,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
         {people.map((p) => (
           <motion.li
             key={p.id}
+            {...menu.source(p)}
             layout="position"
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0, transition: spring.smooth }}
@@ -422,7 +437,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
             onKeyDown={(e) => {
               if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
               const r = e.currentTarget.getBoundingClientRect();
-              menu.open({ clientX: r.left + 24, clientY: r.bottom, preventDefault: () => e.preventDefault() }, p);
+              menu.open(menuAtButton(e, r.left + 24, r.bottom), p);
             }}
             className="flex items-center gap-2 rounded-lg px-1.5 py-0.5 outline-none hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-volt"
           >
@@ -431,6 +446,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
               {p.name}
               {p.you && <span className="text-faint"> (you)</span>}
             </span>
+            {p.deafened && <VolumeOff aria-label="Sound off" className="size-3.5 shrink-0 text-faint" />}
             {(p.muted || p.silenced) && (
               <MicOff aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"} className={cn("size-3.5 shrink-0", p.silenced ? "text-danger" : "text-faint")} />
             )}

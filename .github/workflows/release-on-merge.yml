@@ -1,6 +1,7 @@
 name: Release on merge
 
-# Every pull request merged into main is a release:
+# Check a release once, on the merged commit. A failed check stops both
+# publishing paths before any version, tag or package is created.
 #
 # 1. Bumps the version: patch by default; label the pull request
 #    `release:minor` or `release:major` for bigger steps, or `no-release`
@@ -34,23 +35,71 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  candidate:
+    name: Check whether this merge needs a release
+    if: ${{ !startsWith(github.event.head_commit.message, 'Release v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      publish: ${{ steps.pr.outputs.publish }}
+    steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].number // empty')
+          if [ -z "$number" ]; then
+            echo "No merged pull request. Skipping the release."
+            exit 0
+          fi
+          publish=$(gh pr view "$number" -R "$GITHUB_REPOSITORY" --json labels --jq 'all(.labels[]; .name != "no-release")')
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: candidate
+    if: needs.candidate.outputs.publish == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  security:
+    needs: candidate
+    if: needs.candidate.outputs.publish == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/security.yml
+
+  report:
+    name: Report failed release checks
+    needs: [candidate, tests, security]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::Release stopped. Fix the failed checks before publishing."
+          echo "Release stopped for $GITHUB_SHA. See the failed jobs above." >> "$GITHUB_STEP_SUMMARY"
+
   # The release runs on GitHub's runners (RELEASE_RUNNER, ubuntu-latest by
   # default). If GitHub can't run it at all (an outage, a billing hold),
   # it runs again on our own runner (RELEASE_FALLBACK_RUNNER). A release
   # that started and then failed isn't run twice. See .github/RUNNER.md.
-  # Never the machine pull request checks run on, since this holds the
+  # Never the machine pull request checks run on, since this holds
   # a token that writes tags and packages.
   github:
-    # The release commit itself (pushed with GITHUB_TOKEN) doesn't start
-    # workflows, but skip it anyway if it ever does.
-    if: ${{ !startsWith(github.event.head_commit.message, 'Release v') }}
+    needs: [tests, security]
     uses: ./.github/workflows/release-steps.yml
     with:
       runner: ${{ vars.RELEASE_RUNNER || '"ubuntu-latest"' }}
 
   fallback:
-    needs: github
-    if: ${{ always() && needs.github.result == 'failure' && needs.github.outputs.started != 'true' }}
+    needs: [tests, security, github]
+    if: >-
+      !cancelled() && needs.tests.result == 'success' && needs.security.result == 'success' &&
+      needs.github.result == 'failure' && needs.github.outputs.started != 'true'
     uses: ./.github/workflows/release-steps.yml
     with:
       runner: ${{ vars.RELEASE_FALLBACK_RUNNER || '["self-hosted","ARM64"]' }}

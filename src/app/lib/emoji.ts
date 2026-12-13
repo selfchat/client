@@ -213,8 +213,20 @@ export function saveTone(tone: number) {
   }
 }
 
-/** `:name` suggestions for the message bar: the list loads on the first `:` typed. */
+/** A completed short name must match a name or alias exactly. */
+export function exactEmoji(list: Emoji[], name: string, tone: number) {
+  const key = name.toLowerCase();
+  const match = list.find((e) => e.names.includes(key));
+  return match && withTone(match, tone);
+}
+
 export const composerEmoji = {
+  preload() {
+    void loadEmoji().catch(() => {});
+  },
+  resolve(name: string) {
+    return exactEmoji(emojiNow() ?? [], name, savedTone());
+  },
   find(query: string): { emoji: string; name: string }[] {
     const list = emojiNow();
     if (!list) {

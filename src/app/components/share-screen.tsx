@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 /**
  * Share screen in a call, like the microphone and sound buttons: the button
  * opens selfchat's own picker (a whole screen or one app's window, with
@@ -346,9 +347,9 @@ type Section = "resolution" | "fps" | null;
 function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: boolean }) {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<Section>(null);
-  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const ref = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const placeMenu = useMenuPosition(above ? "above" : "below", ref, menuRef);
   const { options, set } = useShareOptions();
   const sharing = !!call.screen;
 
@@ -369,11 +370,6 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
 
   const WIDTH = 280;
   const toggle = () => {
-    const r = ref.current?.getBoundingClientRect();
-    if (r) {
-      const left = Math.min(Math.max(8, r.left + r.width / 2 - WIDTH / 2), window.innerWidth - WIDTH - 8);
-      setPos(above ? { bottom: window.innerHeight - r.top + 6, left } : { top: r.bottom + 6, left });
-    }
     setSection(null);
     setOpen((o) => !o);
   };
@@ -403,13 +399,13 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
       </Button>
       {createPortal(
         <AnimatePresence>
-          {open && pos && (
+          {open && (
             <motion.div
               {...(above ? popUp : popDown)}
-              ref={menuRef}
+              ref={placeMenu}
               role="menu"
               aria-label="Screen sharing options"
-              style={{ position: "fixed", ...pos, width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
+              style={{ position: "fixed", width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
               className="z-50 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-line bg-pane p-1.5 shadow-pane"
             >
               <button

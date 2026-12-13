@@ -60,8 +60,12 @@ Phase 4: Calls, and so on), with the same names in every repository. Each issue 
   publishing @selfchat/server-api").
 - Description: what changed and why, how it was tested, and what's left
   out. Close issues with `Closes #12`, one per line.
-- Merge only when CI passes. If a check fails, fix it on the branch;
-  don't merge around it.
+- In selfchat/client, run focused checks while developing. A merge into
+  main runs the full test and security checks once before publishing,
+  unless labelled `no-release`. If a check fails, publishing stops.
+  Fix the failure in a follow-up pull request, or rerun failed jobs for
+  a temporary runner problem. CI and Security can also run by hand.
+- In other repositories, merge only when CI passes.
 - Work that needs another repository: protocol changes land in
   selfchat/proto first (see below). Link the pull requests to each other.
 

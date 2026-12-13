@@ -43,6 +43,9 @@ pub trait AudioDevice: Send + Sync + 'static {
     /// found."
     fn open(&self) -> Result<AudioPorts, String>;
 
+    /// Voice channels can also accept interleaved stereo microphone frames.
+    fn open_voice(&self) -> Result<AudioPorts, String> { self.open() }
+
     /// How you talk and what's done to your microphone's sound. Asked for
     /// every 20 ms, so a change applies to a call that's on.
     fn voice(&self) -> VoiceSettings {
@@ -71,7 +74,7 @@ pub struct AudioPorts {
 /// pulls when it needs more.
 #[derive(Default)]
 pub struct Speaker {
-    buf: Mutex<VecDeque<f32>>,
+    buf: Mutex<VecDeque<[f32; 2]>>,
     /// Whether any audio has come yet.
     started: std::sync::atomic::AtomicBool,
     /// Pulls since then that ran short and played silence instead.
@@ -80,21 +83,37 @@ pub struct Speaker {
 
 impl Speaker {
     pub fn push(&self, samples: &[f32]) {
+        self.push_frames(samples.iter().map(|&s| [s, s]));
+    }
+
+    pub fn push_stereo(&self, samples: &[f32]) {
+        self.push_frames(samples.chunks_exact(2).map(|p| [p[0], p[1]]));
+    }
+
+    fn push_frames(&self, frames: impl Iterator<Item = [f32; 2]>) {
         let mut buf = self.buf.lock().unwrap_or_else(|p| p.into_inner());
         self.started.store(true, std::sync::atomic::Ordering::Relaxed);
-        buf.extend(samples.iter().copied());
+        buf.extend(frames);
         let over = buf.len().saturating_sub(SPEAKER_MAX);
         buf.drain(..over);
     }
 
     /// Fills `out`, with silence once there's nothing left.
     pub fn pull(&self, out: &mut [f32]) {
+        let mut frames = vec![[0.0; 2]; out.len()];
+        self.pull_stereo(&mut frames);
+        for (sample, [l, r]) in out.iter_mut().zip(frames) {
+            *sample = (l + r) * 0.5;
+        }
+    }
+
+    fn pull_stereo(&self, out: &mut [[f32; 2]]) {
         let mut buf = self.buf.lock().unwrap_or_else(|p| p.into_inner());
         if buf.len() < out.len() && self.started.load(std::sync::atomic::Ordering::Relaxed) {
             self.starved.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         for s in out.iter_mut() {
-            *s = buf.pop_front().unwrap_or(0.0);
+            *s = buf.pop_front().unwrap_or_default();
         }
     }
 
@@ -545,6 +564,7 @@ impl QualityControl {
 
 /// 20 ms of 48 kHz mono in, an Opus packet out.
 pub struct VoiceEncoder {
+    stereo: bool,
     enc: opus::Encoder,
 }
 
@@ -556,7 +576,12 @@ impl VoiceEncoder {
         let _ = enc.set_bitrate(opus::Bitrate::Bits(VOICE_BITRATE as i32));
         let _ = enc.set_inband_fec(true);
         let _ = enc.set_packet_loss_perc(10);
-        Ok(Self { enc })
+        Ok(Self { enc, stereo: false })
+    }
+
+    pub fn music() -> Result<Self, String> {
+        let enc = opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Audio).map_err(|e| e.to_string())?;
+        Ok(Self { enc, stereo: true })
     }
 
     /// Sets the bitrate, loss protection and band for the connection now.
@@ -567,7 +592,7 @@ impl VoiceEncoder {
     }
 
     pub fn encode(&mut self, frame: &[f32]) -> Option<Vec<u8>> {
-        debug_assert_eq!(frame.len(), FRAME_SAMPLES);
+        debug_assert!(frame.len() == FRAME_SAMPLES || (self.stereo && frame.len() == FRAME_SAMPLES * 2));
         let mut out = vec![0u8; MAX_PAYLOAD];
         let n = self.enc.encode_float(frame, &mut out).ok()?;
         out.truncate(n);
@@ -737,10 +762,14 @@ pub struct JitterMeter {
 
 impl JitterMeter {
     pub fn observe(&mut self, seq: u32, at: std::time::Instant) {
+        self.observe_duration(seq, at, FRAME_MS as u32);
+    }
+
+    pub fn observe_duration(&mut self, seq: u32, at: std::time::Instant, ms: u32) {
         match self.last {
             Some((last_seq, last_at)) if seq > last_seq => {
                 let spacing = at.duration_since(last_at).as_secs_f64() * 1000.0;
-                let sent = f64::from(seq - last_seq) * f64::from(FRAME_MS);
+                let sent = f64::from(seq - last_seq) * f64::from(ms);
                 self.jitter_ms += ((spacing - sent).abs() - self.jitter_ms) / 16.0;
                 self.last = Some((seq, at));
             }
@@ -806,17 +835,37 @@ pub struct MicChunker {
     channels: usize,
     resampler: Resampler,
     mono: Vec<f32>,
+    right: Option<(Resampler, Vec<f32>)>,
     pending: Vec<f32>,
 }
 
 impl MicChunker {
     pub fn new(rate: u32, channels: u16) -> Self {
-        Self { channels: channels.max(1) as usize, resampler: Resampler::new(rate, SAMPLE_RATE), mono: Vec::new(), pending: Vec::new() }
+        Self { channels: channels.max(1) as usize, resampler: Resampler::new(rate, SAMPLE_RATE), mono: Vec::new(), right: None, pending: Vec::new() }
+    }
+
+    pub fn for_voice(rate: u32, channels: u16) -> Self {
+        let mut chunker = Self::new(rate, channels);
+        if channels >= 2 {
+            chunker.right = Some((Resampler::new(rate, SAMPLE_RATE), Vec::new()));
+        }
+        chunker
     }
 
     /// Interleaved samples in; whole 10 ms frames out through `emit`.
     pub fn push(&mut self, interleaved: &[f32], mut emit: impl FnMut(Vec<f32>)) {
         self.mono.clear();
+        if let Some((resampler, right)) = &mut self.right {
+            self.mono.extend(interleaved.chunks_exact(self.channels).map(|c| c[0]));
+            self.resampler.process(&self.mono, &mut self.pending);
+            self.mono.clear();
+            self.mono.extend(interleaved.chunks_exact(self.channels).map(|c| c[1]));
+            resampler.process(&self.mono, right);
+            while self.pending.len() >= FRAME_10MS && right.len() >= FRAME_10MS {
+                emit(self.pending.drain(..FRAME_10MS).zip(right.drain(..FRAME_10MS)).flat_map(|(l, r)| [l, r]).collect());
+            }
+            return;
+        }
         self.mono.extend(interleaved.chunks(self.channels).map(|c| c.iter().sum::<f32>() / c.len() as f32));
         self.resampler.process(&self.mono, &mut self.pending);
         while self.pending.len() >= FRAME_10MS {
@@ -829,9 +878,9 @@ impl MicChunker {
 pub struct SpeakerFeed {
     channels: usize,
     rate: u32,
-    resampler: Resampler,
-    ready: VecDeque<f32>,
-    scratch: Vec<f32>,
+    resamplers: [Resampler; 2],
+    ready: VecDeque<[f32; 2]>,
+    scratch: Vec<[f32; 2]>,
 }
 
 impl SpeakerFeed {
@@ -839,27 +888,35 @@ impl SpeakerFeed {
         Self {
             channels: channels.max(1) as usize,
             rate,
-            resampler: Resampler::new(SAMPLE_RATE, rate),
+            resamplers: std::array::from_fn(|_| Resampler::new(SAMPLE_RATE, rate)),
             ready: VecDeque::new(),
             scratch: Vec::new(),
         }
     }
 
-    /// Fills interleaved `out`, the same sample on every channel.
+    /// Fills interleaved `out`, downmixing only for mono outputs.
     pub fn fill(&mut self, speaker: &Speaker, out: &mut [f32]) {
         let frames = out.len() / self.channels;
         while self.ready.len() < frames {
             // Pull about what's missing, at 48 kHz, plus a little.
             let want = ((frames - self.ready.len()) as u64 * SAMPLE_RATE as u64 / self.rate.max(1) as u64) as usize + 2;
-            self.scratch.resize(want, 0.0);
-            speaker.pull(&mut self.scratch);
-            let mut resampled = Vec::with_capacity(frames);
-            self.resampler.process(&self.scratch, &mut resampled);
-            self.ready.extend(resampled);
+            self.scratch.resize(want, [0.0; 2]);
+            speaker.pull_stereo(&mut self.scratch);
+            let [left, right] = std::array::from_fn(|i| {
+                let input: Vec<_> = self.scratch.iter().map(|pair| pair[i]).collect();
+                let mut output = Vec::with_capacity(frames);
+                self.resamplers[i].process(&input, &mut output);
+                output
+            });
+            self.ready.extend(left.into_iter().zip(right).map(|(l, r)| [l, r]));
         }
         for frame in out.chunks_mut(self.channels) {
-            let s = self.ready.pop_front().unwrap_or(0.0);
-            frame.fill(s);
+            let [left, right] = self.ready.pop_front().unwrap_or_default();
+            frame.fill((left + right) * 0.5);
+            if frame.len() >= 2 {
+                frame[0] = left;
+                frame[1] = right;
+            }
         }
     }
 }
@@ -975,6 +1032,17 @@ mod tests {
         }
         assert!((out.len() as i64 - 4800).abs() <= 2, "{}", out.len());
         assert!((rms(&out) - rms(&input)).abs() < 0.02);
+    }
+
+    #[test]
+    fn voice_capture_keeps_left_and_right_separate() {
+        let mut capture = MicChunker::for_voice(48_000, 2);
+        let samples = [0.2, -0.4].repeat(FRAME_SAMPLES);
+        let mut frames = Vec::new();
+        capture.push(&samples, |f| frames.extend(f));
+        assert_eq!(frames, samples);
+        let packet = VoiceEncoder::music().unwrap().encode(&frames).unwrap();
+        assert!(!packet.is_empty() && packet.len() <= MAX_PAYLOAD);
     }
 
     #[test]

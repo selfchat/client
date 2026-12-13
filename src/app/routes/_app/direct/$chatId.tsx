@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -52,6 +53,7 @@ import { MessageList } from "../../../components/message-list";
 import { JumpToLatest, useChatScroll } from "../../../components/chat-scroll";
 import { PinnedList, PinsButton } from "../../../components/pinned";
 import { AttachButton, ComposerAbove, DropOverlay, gifFile, useOutgoingFiles } from "../../../components/outgoing-files";
+import { menuAtButton } from "../../../lib/menu-point";
 
 /** How messages reach the others in a chat, for its header. */
 type MessageRoute = "direct" | "connecting" | "relay" | "mailbox";
@@ -426,6 +428,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
           variant="ghost"
           size="bar"
           aria-label="More"
+          aria-expanded={chatMenu.expanded}
           data-tooltip="More"
           data-tooltip-side="bottom"
           onClick={(e) => {
@@ -438,7 +441,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                 ]
               : [];
             chatMenu.open(
-              { ...e, preventDefault: () => {}, clientX: r.right - 192, clientY: r.bottom + 4 },
+              menuAtButton(e, r.right - 192, r.bottom + 4),
               [...phoneItems, ...chatItems(chat, true)],
             );
           }}
@@ -937,6 +940,7 @@ function TransferDialog({ chat, to, onClose }: { chat: ChatSummary; to: Contact 
 
 /** The owner's menu for what one member may do. */
 function PermissionsButton({ chat, identity, name, onTransfer }: { chat: ChatSummary; identity: string; name: string; onTransfer: () => void }) {
+  const placeMenu = useMenuPosition();
   const [open, setOpen] = useState(false);
   const set = useSetGroupGrant();
   const box = useRef<HTMLDivElement>(null);
@@ -972,6 +976,7 @@ function PermissionsButton({ chat, identity, name, onTransfer }: { chat: ChatSum
           <motion.div
             {...popDown}
             style={{ transformOrigin: "top right" }}
+            ref={placeMenu}
             role="dialog"
             aria-label={`What ${name} may do`}
             className="absolute top-full right-2 z-30 mt-1 w-64 rounded-xl border border-line bg-surface p-3 shadow-pane"

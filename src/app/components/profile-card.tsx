@@ -1,3 +1,4 @@
+import { useMenuPosition } from "@selfchat/ui";
 /**
  * A person's profile card: opens next to their picture or name when you
  * click it (in messages, member lists, the Friends page), and for you too.
@@ -37,18 +38,24 @@ const PRESENCE_OF: Record<UserStatus, Presence> = {
 export function useProfileTrigger(identity: string | null | undefined) {
   const openProfile = useUi((s) => s.openProfile);
   if (!identity) return {};
+  const toggle = (el: HTMLElement) => {
+    const { profile, closeProfile } = useUi.getState();
+    if (profile?.identity === identity) closeProfile();
+    else openProfile(identity, el.getBoundingClientRect());
+  };
   return {
     role: "button" as const,
     tabIndex: 0,
     "aria-label": undefined,
+    "data-profile-trigger": identity,
     onClick: (e: React.MouseEvent<HTMLElement>) => {
       e.stopPropagation();
-      openProfile(identity, e.currentTarget.getBoundingClientRect());
+      toggle(e.currentTarget);
     },
     onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        openProfile(identity, e.currentTarget.getBoundingClientRect());
+        toggle(e.currentTarget);
       }
     },
     className: "cursor-pointer",
@@ -66,6 +73,7 @@ export function ProfileCardLayer() {
 }
 
 function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: DOMRect; onClose: () => void }) {
+  const placeMenu = useMenuPosition();
   const state = useAppState().data;
   const contacts = useContacts().data ?? [];
   const chats = useChats().data ?? [];
@@ -82,6 +90,10 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
 
   const me = state?.profile;
   const isMe = me?.identityId === identity;
+  const communityId = useUi((s) => s.profile?.communityId);
+  const ownCommunity = useCommunities((s) => isMe && communityId ? s.communities.find((c) => c.id === communityId) : undefined);
+  const self = ownCommunity?.members.find((m) => m.id === ownCommunity.me);
+  const myRoles = ownCommunity?.roles.filter((role) => role.owner ? self?.owner : self?.roles.includes(role.id));
   // Someone from one of your communities, if that's where you know them from.
   const fromCommunity = isMe ? null : findMember(identity);
   const requested = useCommunities((s) => s.requested.includes(identity));
@@ -99,15 +111,24 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
   // Next to what was clicked, flipping to the left near the right edge and
   // kept on screen.
   useLayoutEffect(() => {
-    const height = box.current?.offsetHeight ?? 360;
     const right = anchor.right + 8 + WIDTH <= window.innerWidth - EDGE;
     const left = right ? anchor.right + 8 : Math.max(EDGE, anchor.left - 8 - WIDTH);
-    const top = Math.min(Math.max(EDGE, anchor.top), window.innerHeight - height - EDGE);
+    const beside = right || anchor.left >= WIDTH + 8 + EDGE;
+    const above = anchor.top - EDGE - 8;
+    const below = window.innerHeight - anchor.bottom - EDGE - 8;
+    const available = beside ? window.innerHeight - EDGE * 2 : Math.max(above, below);
+    if (box.current) box.current.style.maxHeight = Math.max(0, available) + "px";
+    const height = box.current?.offsetHeight ?? 360;
+    const preferred = beside ? anchor.top : below >= above ? anchor.bottom + 8 : anchor.top - height - 8;
+    const top = Math.max(EDGE, Math.min(preferred, window.innerHeight - height - EDGE));
     setPos({ left, top, origin: right ? "top left" : "top right" });
   }, [anchor, contact, more]);
 
   useEffect(() => {
-    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && onClose();
+    const away = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest<HTMLElement>("[data-profile-trigger]")?.dataset.profileTrigger === identity) return;
+      if (!box.current?.contains(e.target as Node)) onClose();
+    };
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", key);
@@ -117,7 +138,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
       document.removeEventListener("keydown", key);
       window.removeEventListener("resize", onClose);
     };
-  }, [onClose]);
+  }, [identity, onClose]);
 
   if (!isMe && !contact) return null;
   const name = isMe ? me!.name : contact!.name;
@@ -160,7 +181,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
       tabIndex={-1}
       aria-label={`${name}'s profile`}
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? 0, width: WIDTH, transformOrigin: pos?.origin }}
-      className="fixed z-[60] overflow-hidden rounded-[18px] border border-line bg-pane shadow-pane"
+      className="fixed z-[60] max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[18px] border border-line bg-pane shadow-pane"
     >
       {/* A banner in their colour, softened so text on the card stays calm. */}
       <div className="h-[72px]" style={bannerStyle(isMe ? me!.banner : contact!.banner, color)} />
@@ -181,6 +202,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
               <motion.div
                 {...popDown}
                 style={{ transformOrigin: "top right" }}
+                ref={placeMenu}
                 role="menu"
                 className="absolute top-full right-0 z-10 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1 shadow-pane"
               >
@@ -227,6 +249,12 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
           <div className="mt-3">
             <h4 className="text-[11.5px] font-medium tracking-wide text-faint uppercase">About me</h4>
             <p className="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-fg/90">{about}</p>
+          </div>
+        )}
+        {ownCommunity && (
+          <div className="mt-3 text-[13px]">
+            <h4 className="font-medium">{ownCommunity.name}</h4>
+            <p className="text-muted">{myRoles?.map((role) => role.name).join(", ") || "Member"}</p>
           </div>
         )}
         {!isMe && (shared.length > 0 || contact!.friend || fromCommunity) && (

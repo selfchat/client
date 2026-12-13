@@ -1,3 +1,7 @@
+import { useCommunitySection, SECTIONS } from "./community-settings";
+import { createInvite } from "./community-dialogs";
+import { may, meIn } from "../core/communities";
+import { toast } from "@selfchat/ui";
 /**
  * Your communities, as a narrow column of pictures in the order you
  * choose (drag), with folders that hold several (right-click a community,
@@ -42,6 +46,7 @@ import { useUi } from "../core/ui-store";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityAction } from "./community-dialogs";
 import { ROLE_DOT } from "./community-roles";
+import { menuAtButton } from "../lib/menu-point";
 import {
   FOLDER_COLORS,
   addToFolder,
@@ -119,6 +124,8 @@ export function useCommunityItems() {
   const params = useParams({ strict: false });
   const show = useCommunityAction();
   const { rail, set } = useRail();
+  const profile = useAppState().data?.profile;
+  const openSection = useCommunitySection();
   const naming = useFolderNaming((s) => s.start);
   const prefs = useCommunityPrefs((s) => s.prefs);
   const setPrefs = useCommunityPrefs((s) => s.set);
@@ -127,10 +134,21 @@ export function useCommunityItems() {
     const inFolder = folderOf(rail, c.id);
     const manage = canManageChannels(c);
     const hideMuted = !!prefs[c.id]?.hideMuted;
-    const copy = (text: string) => void navigator.clipboard.writeText(text);
+    const copy = async (text: string) => {
+      await navigator.clipboard.writeText(text);
+      toast({ id: "community-copy", text: "Copied" });
+    };
+    const fail = (e: unknown) => toast({ id: "community-copy", text: errorMessage(e) });
+    const copyLink = async () => {
+      const invite = await createInvite(c.id, c.address);
+      await copy(invite.link);
+    };
+    const settings = SECTIONS.filter((section) => section.shown(c)).map(({ id, label, icon: Icon }) => ({
+      label, icon: <Icon />, run: () => openSection(c.id, id),
+    }));
     return [
       { label: "Mark as read", icon: <CheckCheck />, run: () => readCommunity(c.id) },
-      { label: "Invite people", icon: <UserPlus />, run: () => show("invite", c.id) },
+      ...(may(c, "invite") ? [{ label: "Invite people", icon: <UserPlus />, run: () => show("invite", c.id) }] : []),
       c.muted
         ? { label: "Unmute community", icon: <Bell />, run: () => setMuted(c.id, false) }
         : {
@@ -142,10 +160,17 @@ export function useCommunityItems() {
       { label: "Notification settings", icon: <Bell />, run: () => show("notifications", c.id) },
       {
         label: "Hide muted channels",
+        divider: true, checked: hideMuted,
         icon: hideMuted ? <Check /> : <EyeOff />,
         run: () => setPrefs(c.id, { hideMuted: !hideMuted }),
       },
-      { label: "Community settings", icon: <Settings />, run: () => show("settings", c.id) },
+      { label: "Show all channels", checked: !hideMuted, icon: !hideMuted ? <Check /> : <EyeOff />, run: () => setPrefs(c.id, { hideMuted: !hideMuted }) },
+      { label: "Community settings", divider: true, icon: <Settings />, run: () => {}, items: settings },
+      { label: "Privacy settings", icon: <Settings />, run: () => void navigate({ to: "/settings", hash: "privacy" }) },
+      ...(profile ? [{ label: "Your profile in this community", icon: <UserPlus />, run: () => {
+        const anchor = document.querySelector<HTMLElement>(`[data-rail-key="${CSS.escape(c.id)}"] button`);
+        useUi.getState().openProfile(profile.identityId, anchor?.getBoundingClientRect() ?? new DOMRect(16, 80, 40, 40), c.id);
+      } }] : []),
       ...(manage
         ? [
             { label: "Create channel…", icon: <Plus />, run: () => show("addChannel", c.id, null) },
@@ -153,7 +178,7 @@ export function useCommunityItems() {
           ]
         : []),
       {
-        label: "Add to folder",
+        label: inFolder ? "Move to folder" : "Add to folder",
         icon: <FolderInput />,
         run: () => {},
         items: [
@@ -176,8 +201,9 @@ export function useCommunityItems() {
         ],
       },
       ...(inFolder ? [{ label: "Take out of folder", icon: <LogOut />, run: () => set(takeOut(rail, c.id)) }] : []),
-      { label: "Copy server address", icon: <Copy />, run: () => copy(c.address) },
-      {
+      ...(may(c, "invite") ? [{ label: "Copy community link", divider: true, icon: <Copy />, run: () => void copyLink().catch(fail) }] : []),
+      { label: "Copy address", icon: <Copy />, run: () => void copy(c.address).catch(fail) },
+      ...(meIn(c)?.owner ? [] : [{
         label: "Leave community",
         icon: <LogOut />,
         danger: true,
@@ -189,7 +215,7 @@ export function useCommunityItems() {
             })
             .catch((e) => alert(errorMessage(e)));
         },
-      },
+      }]),
     ];
   };
 }
@@ -286,18 +312,6 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
           <div aria-hidden className="h-px w-8 shrink-0 bg-line" />
         </>
       )}
-      {communities.length > 1 && (
-        <button
-          type="button"
-          aria-label="Find a community"
-          data-tooltip="Find a community"
-          data-tooltip-side="right"
-          onClick={() => open("findCommunity")}
-          className="mt-2.5 flex size-9 shrink-0 items-center justify-center rounded-[12px] text-muted transition-colors hover:bg-hover hover:text-fg"
-        >
-          <Search className="size-4" />
-        </button>
-      )}
       <Reorder.Group
         as="ul"
         axis="y"
@@ -361,11 +375,12 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
         <button
           type="button"
           aria-label="Join or create a community"
+          aria-expanded={menu.expanded}
           data-tooltip="Join or create a community"
           data-tooltip-side="right"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            menu.open({ ...e, preventDefault: () => {}, clientX: r.right + 6, clientY: r.top - 90 }, [
+            menu.open(menuAtButton(e, r.right + 6, r.top - 90), [
               { label: "Join a community", icon: <LogIn />, run: () => open("joinCommunity") },
               { label: "Create a community", icon: <Plus />, run: () => open("createCommunity") },
             ]);
@@ -477,11 +492,49 @@ function CommunityButton({
   onClick: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
 }) {
+  const hold = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const held = useRef(false);
+  const clear = () => {
+    if (hold.current) window.clearTimeout(hold.current.timer);
+    hold.current = null;
+  };
+  useEffect(() => clear, []);
   return (
     <button
       type="button"
-      onClick={onClick}
-      onContextMenu={onContextMenu}
+      aria-haspopup="menu"
+      onClick={(e) => {
+        if (!held.current || e.detail === 0) onClick();
+        held.current = false;
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+        e.preventDefault();
+        const r = e.currentTarget.getBoundingClientRect();
+        e.currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.right, clientY: r.top }));
+      }}
+      onPointerDown={(e) => {
+        clear();
+        held.current = false;
+        if (e.pointerType !== "touch") return;
+        const { currentTarget, clientX: x, clientY: y } = e;
+        hold.current = { x, y, timer: window.setTimeout(() => {
+          currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+          held.current = true;
+        }, 500) };
+      }}
+      onPointerMove={(e) => {
+        const h = hold.current;
+        if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 8) clear();
+      }}
+      onPointerUp={clear}
+      onPointerCancel={clear}
+      onContextMenu={(e) => {
+        if (held.current) return e.preventDefault();
+        if (hold.current) held.current = true;
+        clear();
+        onContextMenu(e);
+      }}
       aria-current={active ? "page" : undefined}
       aria-label={`${c.name}${offline ? ", not responding" : ""}${unread ? ", unread" : ""}${mentions ? `, ${mentions} mention${mentions === 1 ? "" : "s"}` : ""}`}
       data-tooltip={offline ? `${c.name} · Not responding` : c.name}

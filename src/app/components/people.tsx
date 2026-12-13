@@ -1,9 +1,11 @@
+import type { MenuPoint } from "../lib/menu-point";
+import { useMenuPosition } from "@selfchat/ui";
 /**
  * What you can do with a person, wherever they show up: add them as a
  * friend, remove them, block or unblock them. Also a right-click menu to
  * offer it from any row.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -18,11 +20,13 @@ export interface MenuItem {
   icon: ReactNode;
   run: () => void;
   danger?: boolean;
+  checked?: boolean;
+  divider?: boolean;
   /** Shown but can't be chosen (Move up on the first channel). */
   disabled?: boolean;
   /** Opens a second list beside this one (Move to category), and `run` is not used. */
   items?: MenuItem[];
-  /** An emoji drawn large in place of the icon (Add reaction's list). */
+  /** An emoji drawn large in place of the icon. */
   emoji?: string;
 }
 
@@ -120,21 +124,25 @@ export function personItems(
   return items;
 }
 
+type OpenMenu = { x: number; y: number; items: MenuItem[]; quick?: QuickItem[]; trigger?: Element };
+
 /** A right-click menu: `open(e, items)` from `onContextMenu`, and render `menu`. */
 export function useContextMenu() {
-  const [at, setAt] = useState<{ x: number; y: number; items: MenuItem[]; quick?: QuickItem[] } | null>(null);
-  const open = (e: Pick<MouseEvent, "clientX" | "clientY" | "preventDefault">, items: MenuItem[], quick?: QuickItem[]) => {
+  const [at, setAt] = useState<OpenMenu | null>(null);
+  const open = (e: MenuPoint, items: MenuItem[], quick?: QuickItem[]) => {
     e.preventDefault();
-    if (items.length || quick?.length) setAt({ x: e.clientX, y: e.clientY, items, quick });
+    if (!items.length && !quick?.length) return;
+    const { clientX: x, clientY: y, trigger } = e;
+    setAt((prev) => trigger && prev?.trigger === trigger ? null : { x, y, items, quick, trigger });
   };
   const menu = createPortal(
     <AnimatePresence>{at && <FloatingMenu key={`${at.x},${at.y}`} {...at} onClose={() => setAt(null)} />}</AnimatePresence>,
     document.body,
   );
-  return { open, menu };
+  return { open, menu, expanded: !!at?.trigger };
 }
 
-function FloatingMenu({ x, y, items, quick, onClose }: { x: number; y: number; items: MenuItem[]; quick?: QuickItem[]; onClose: () => void }) {
+function FloatingMenu({ x, y, items, quick, trigger, onClose }: OpenMenu & { onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
   // What had the keyboard before the menu opened, to hand it back.
@@ -149,11 +157,33 @@ function FloatingMenu({ x, y, items, quick, onClose }: { x: number; y: number; i
     before?.focus({ preventScroll: true });
     onClose();
   };
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = box.current;
+      if (!el) return;
+      el.style.removeProperty("max-height");
+      const rect = trigger?.getBoundingClientRect();
+      let top = y;
+      if (rect && y >= rect.bottom && y + el.offsetHeight > window.innerHeight - 8) {
+        const above = rect.top - 12;
+        const below = window.innerHeight - y - 8;
+        el.style.maxHeight = Math.max(0, above, below) + "px";
+        if (above > below) top = rect.top - 4 - el.offsetHeight;
+      }
+      setPos({
+        left: Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8)),
+        top: Math.max(8, Math.min(top, window.innerHeight - el.offsetHeight - 8)),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [x, y, trigger]);
   useEffect(() => {
-    // Keep it on screen.
-    const r = box.current?.getBoundingClientRect();
-    if (r) setPos({ left: Math.min(x, window.innerWidth - r.width - 8), top: Math.min(y, window.innerHeight - r.height - 8) });
-    const outside = (e: Event) => !box.current?.contains(e.target as Node) && onClose();
+    const outside = (e: Event) => {
+      if (e.type === "pointerdown" && trigger?.contains(e.target as Node)) return;
+      if (!box.current?.contains(e.target as Node)) onClose();
+    };
     const key = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", key);
@@ -165,14 +195,14 @@ function FloatingMenu({ x, y, items, quick, onClose }: { x: number; y: number; i
       window.removeEventListener("blur", onClose);
       window.removeEventListener("wheel", outside);
     };
-  }, [x, y, onClose]);
+  }, [x, y, trigger, onClose]);
   return (
     <motion.div
       {...popDown}
       ref={box}
       role="menu"
       style={{ ...pos, transformOrigin: "top left" }}
-      className="fixed z-50 w-48 rounded-xl border border-line bg-surface p-1 shadow-pane"
+      className="fixed z-50 w-48 max-w-[calc(100vw-16px)] max-h-[calc(100dvh-16px)] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.key === "Tab") return dismiss();
@@ -204,7 +234,7 @@ function FloatingMenu({ x, y, items, quick, onClose }: { x: number; y: number; i
           ))}
         </div>
       )}
-      <MenuItems items={items} onClose={dismiss} flip={pos.left + 2 * 224 + 16 > window.innerWidth} />
+      <MenuItems items={items} onClose={dismiss} />
     </motion.div>
   );
 }
@@ -212,11 +242,11 @@ function FloatingMenu({ x, y, items, quick, onClose }: { x: number; y: number; i
 /** The choices of one menu (not of a list opened beside it) that can be picked. */
 function choices(menu: Element | null): HTMLElement[] {
   if (!menu) return [];
-  return [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')].filter((el) => el.closest('[role="menu"]') === menu);
+  return [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)')].filter((el) => el.closest('[role="menu"]') === menu);
 }
 
 /** The rows of a menu; a row with `items` opens them beside it. */
-function MenuItems({ items, onClose, flip }: { items: MenuItem[]; onClose: () => void; flip: boolean }) {
+function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
   const [openAt, setOpenAt] = useState<number | null>(null);
   return (
     <>
@@ -224,10 +254,11 @@ function MenuItems({ items, onClose, flip }: { items: MenuItem[]; onClose: () =>
         const sub = it.items;
         const open = !!sub && openAt === i;
         return (
-          <div key={`${i} ${it.label}`} className="relative" onMouseEnter={() => setOpenAt(sub ? i : null)}>
+          <div key={`${i} ${it.label}`} className={cn("relative", it.divider && "mt-1 border-t border-line pt-1")} onMouseEnter={() => setOpenAt(sub ? i : null)}>
             <button
               type="button"
-              role="menuitem"
+              role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+              aria-checked={it.checked}
               disabled={it.disabled}
               aria-haspopup={sub ? "menu" : undefined}
               aria-expanded={sub ? open : undefined}
@@ -258,8 +289,8 @@ function MenuItems({ items, onClose, flip }: { items: MenuItem[]; onClose: () =>
             </button>
             <AnimatePresence>
               {open && (
-                <SideMenu label={it.label} flip={flip} onBack={() => setOpenAt(null)}>
-                  <MenuItems items={sub} onClose={onClose} flip={flip} />
+                <SideMenu label={it.label} onBack={() => setOpenAt(null)}>
+                  <MenuItems items={sub} onClose={onClose} />
                 </SideMenu>
               )}
             </AnimatePresence>
@@ -276,37 +307,24 @@ function enter(row: HTMLElement) {
 }
 
 /** A list opened beside a menu row, nudged to stay inside the window. */
-function SideMenu({ label, flip, onBack, children }: { label: string; flip: boolean; onBack: () => void; children: ReactNode }) {
+function SideMenu({ label, onBack, children }: { label: string; onBack: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
-  const [nudge, setNudge] = useState({ x: 0, y: 0 });
-  useLayoutEffect(() => {
-    const el = box.current;
-    const row = el?.parentElement?.getBoundingClientRect();
-    if (!el || !row) return;
-    // Measured from the row and the list's own size, which its opening animation doesn't change.
-    const left = flip ? row.left - 4 - el.offsetWidth : row.right + 4;
-    setNudge({
-      x: Math.max(8, Math.min(left, window.innerWidth - el.offsetWidth - 8)) - left,
-      y: Math.min(0, window.innerHeight - 8 - row.top - el.offsetHeight),
-    });
-  }, [flip]);
+  const place = useMenuPosition("side", undefined, box);
   return (
-    <div className={cn("absolute z-10", flip ? "right-full mr-1" : "left-full ml-1")} style={{ top: nudge.y, translate: `${nudge.x}px 0` }} ref={box}>
-      <motion.div
-        {...popDown}
-        role="menu"
-        aria-label={label}
-        style={{ transformOrigin: flip ? "top right" : "top left" }}
-        className="max-h-80 w-max max-w-64 min-w-48 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft") return;
-          e.stopPropagation();
-          box.current?.parentElement?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-          onBack();
-        }}
-      >
-        {children}
-      </motion.div>
-    </div>
+    <motion.div
+      ref={place}
+      {...popDown}
+      role="menu"
+      aria-label={label}
+      className="max-h-80 w-max max-w-64 min-w-48 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowLeft") return;
+        e.stopPropagation();
+        box.current?.parentElement?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+        onBack();
+      }}
+    >
+      {children}
+    </motion.div>
   );
 }
