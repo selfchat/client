@@ -221,6 +221,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_deafened,
             set_call_video,
             set_video_decodes,
+            ask_for_keyframe,
             current_call,
             call_switches,
             chat_path,

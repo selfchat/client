@@ -17,8 +17,8 @@ import { decodeVideoMessage, type VideoTrackName } from "../lib/video-frame";
 /** The sharpest camera picture sent in a group call of three or more. */
 const GROUP_MAX_HEIGHT = 720;
 
-/** Everyone's video coming in. */
-export const videoHub = new VideoHub();
+/** Everyone's video coming in. A track that can't be decoded any more asks its sender for a keyframe. */
+export const videoHub = new VideoHub((identity, track) => void api.askForKeyframe(identity, track).catch(() => {}));
 
 type MyVideo = {
   camera: MediaStream | null;

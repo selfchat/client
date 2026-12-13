@@ -8,7 +8,8 @@
  * own. The bytes go through `video-frame.ts`; the call itself is the
  * core's. No app imports, so the browser preview's sample calls can use it.
  */
-import { encodeVideoFrame, type VideoTrackName } from "./video-frame.ts";
+import { FrameOrder } from "./frame-order.ts";
+import { encodeVideoFrame, type VideoFrameHeader, type VideoTrackName } from "./video-frame.ts";
 import { STILL_AFTER, busyness, seemsMotion } from "./screen-motion.ts";
 
 /** Whether this window can encode and decode video at all. */
@@ -634,7 +635,13 @@ export function pumpTrack(track: MediaStreamTrack, sender: VideoSender): () => v
   };
 }
 
-type Incoming = { decoder: VideoDecoder; codec: string; waitingForKey: boolean; hardware: boolean };
+/** One frame from the call, and who sent it. */
+type IncomingFrame = VideoFrameHeader & { identity: string; data: Uint8Array };
+
+type Incoming = { decoder: VideoDecoder; codec: string; hardware: boolean };
+
+/** More frames than this still waiting in a decoder when the next arrives means it's far behind. */
+const MAX_QUEUED = 4;
 
 /** A track that drew nothing for this long has stopped: their picture shows again. */
 export const STALE_AFTER_MS = 3000;
@@ -642,11 +649,14 @@ export const STALE_AFTER_MS = 3000;
 /**
  * Everyone's video coming in: one decoder for each person's track (hardware
  * where the device has one), drawing onto whichever canvases show it. A
- * track that missed a frame waits for the next keyframe; one that stops
- * arriving counts as stopped after a few seconds.
+ * track that missed a frame, or couldn't decode one, asks its sender for a
+ * keyframe with `askForKeyframe`; one that stops arriving counts as stopped
+ * after a few seconds.
  */
 export class VideoHub {
   private incoming = new Map<string, Incoming>();
+  /** Each track's frames, put back in order. */
+  private orders = new Map<string, FrameOrder<IncomingFrame>>();
   private canvases = new Map<string, Set<HTMLCanvasElement>>();
   /** When each track last drew a picture, for "is their video showing". */
   readonly lastDrawn = new Map<string, number>();
@@ -662,6 +672,11 @@ export class VideoHub {
   }
   private listeners = new Set<() => void>();
   private staleTimer: ReturnType<typeof setInterval> | null = null;
+
+  private askForKeyframe?: (identity: string, track: VideoTrackName) => void;
+  constructor(askForKeyframe?: (identity: string, track: VideoTrackName) => void) {
+    this.askForKeyframe = askForKeyframe;
+  }
 
   static key(identity: string, track: VideoTrackName) {
     return `${identity}:${track}`;
@@ -686,10 +701,34 @@ export class VideoHub {
   }
 
   /** One frame from the call. */
-  push(frame: { identity: string; track: VideoTrackName; keyframe: boolean; timestampUs: number; width: number; height: number; codec: string; data: Uint8Array }) {
+  push(frame: IncomingFrame) {
     if (!CAN_DO_VIDEO) return;
     this.staleTimer ??= setInterval(() => this.dropStale(), 1000);
     const key = VideoHub.key(frame.identity, frame.track);
+    let order = this.orders.get(key);
+    if (!order) this.orders.set(key, (order = new FrameOrder()));
+    this.sizes.set(key, { width: frame.width, height: frame.height, codec: frame.codec });
+    const counted = this.count(key);
+    counted.bytes += frame.data.length;
+    const droppedBefore = order.dropped;
+    const now = performance.now();
+    const ready = order.push(frame, now);
+    // Far behind: drop to the next keyframe rather than show old frames.
+    // Looked at before these go in, as several can come at once.
+    const behind = (this.incoming.get(key)?.decoder.decodeQueueSize ?? 0) > MAX_QUEUED;
+    for (const [i, f] of ready.entries()) {
+      if ((!behind || f.keyframe) && this.decode(key, f)) continue;
+      // The rest build on this one.
+      order.broke();
+      counted.dropped += ready.length - i;
+      break;
+    }
+    counted.dropped += order.dropped - droppedBefore;
+    if (order.shouldAsk(now)) this.askForKeyframe?.(frame.identity, frame.track);
+  }
+
+  /** Decodes a track's next frame. False if it can't: the track then needs a keyframe. */
+  private decode(key: string, frame: IncomingFrame): boolean {
     let inc = this.incoming.get(key);
     // A change to hardware acceleration waits for the next full picture, so the video doesn't stop until one comes.
     if (!inc || inc.codec !== frame.codec || (inc.hardware !== hardwareOn && frame.keyframe) || inc.decoder.state === "closed") {
@@ -697,37 +736,25 @@ export class VideoHub {
       const decoder = new VideoDecoder({
         output: (picture) => this.draw(key, picture),
         error: () => {
-          const now = this.incoming.get(key);
-          if (now) now.waitingForKey = true;
+          if (this.incoming.get(key)?.decoder === decoder) this.orders.get(key)?.broke();
         },
       });
       try {
         decoder.configure({ codec: frame.codec, optimizeForLatency: true, hardwareAcceleration: hardwareOn ? "no-preference" : "prefer-software" });
       } catch {
-        return;
+        return false;
       }
-      inc = { decoder, codec: frame.codec, waitingForKey: true, hardware: hardwareOn };
+      inc = { decoder, codec: frame.codec, hardware: hardwareOn };
       this.incoming.set(key, inc);
-    }
-    this.sizes.set(key, { width: frame.width, height: frame.height, codec: frame.codec });
-    const counted = this.count(key);
-    counted.bytes += frame.data.length;
-    if (inc.waitingForKey && !frame.keyframe) {
-      counted.dropped++;
-      return;
+      // A new decoder starts with a keyframe.
+      if (!frame.keyframe) return false;
     }
     try {
       if (inc.decoder.state === "unconfigured") inc.decoder.configure({ codec: frame.codec, optimizeForLatency: true, hardwareAcceleration: inc.hardware ? "no-preference" : "prefer-software" });
-      // Far behind: drop to the next keyframe rather than show old frames.
-      if (inc.decoder.decodeQueueSize > 4 && !frame.keyframe) {
-        inc.waitingForKey = true;
-        counted.dropped++;
-        return;
-      }
       inc.decoder.decode(new EncodedVideoChunk({ type: frame.keyframe ? "key" : "delta", timestamp: frame.timestampUs, data: frame.data }));
-      inc.waitingForKey = false;
+      return true;
     } catch {
-      inc.waitingForKey = true;
+      return false;
     }
   }
 
@@ -782,6 +809,7 @@ export class VideoHub {
     const inc = this.incoming.get(key);
     if (inc && inc.decoder.state !== "closed") inc.decoder.close();
     this.incoming.delete(key);
+    this.orders.delete(key);
     this.sizes.delete(key);
     this.rates.delete(key);
     this.counts.delete(key);

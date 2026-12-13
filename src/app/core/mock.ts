@@ -90,6 +90,7 @@ function changeMockCall(id: string, change: (call: import("./bindings").CallInfo
 const mockVideoWatchers = new Set<(bytes: Uint8Array) => void>();
 /** Sample tracks running, by person and track, each with its stop. */
 const mockTracks = new Map<string, () => void>();
+const mockSenders = new Map<string, VideoSender>();
 
 /** Stops every sample track: the call is over. */
 function stopMockVideo() {
@@ -124,6 +125,7 @@ function runMockTrack(id: string, who: string, track: "camera" | "screen", size:
     clearTimeout(ending);
     sender.close();
     mockTracks.delete(key);
+    mockSenders.delete(key);
     setMockTrack(id, who, track, false);
   };
   const timer = setInterval(() => {
@@ -134,6 +136,7 @@ function runMockTrack(id: string, who: string, track: "camera" | "screen", size:
   }, 1000 / fps);
   const ending = forMs ? setTimeout(stop, forMs) : undefined;
   mockTracks.set(key, stop);
+  mockSenders.set(key, sender);
   setMockTrack(id, who, track, true);
 }
 
@@ -1657,6 +1660,7 @@ export const mockApi: CoreApi = {
   // Your own video goes nowhere in the preview: there's no one to send it to.
   sendVideoFrame: async () => ({ keyframe: false, skipped: false }),
   setVideoDecodes: async () => {},
+  askForKeyframe: async (identity, video) => mockSenders.get(`${identity}:${video}`)?.keyframe(),
   async watchVideo(onFrame) {
     mockVideoWatchers.add(onFrame);
     return () => mockVideoWatchers.delete(onFrame);

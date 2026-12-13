@@ -1776,6 +1776,18 @@ async setVideoDecodes(codecs: string[]) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Asks someone in the call for a keyframe of their camera or shared screen:
+ * the window can't decode it any more without one.
+ */
+async askForKeyframe(identity: string, video: CallVideo) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ask_for_keyframe", { identity, video }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The call on this device right now, if any.
  */
 async currentCall() : Promise<CallInfo | null> {
