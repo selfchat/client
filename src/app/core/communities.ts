@@ -172,6 +172,8 @@ interface CommunitiesState {
   loaded: boolean;
   /** Who is typing in each channel: identity → when it stops showing (ms). */
   typing: Record<string, Record<string, number>>;
+  /** Who is talking in each voice channel, as its server says, by identity. */
+  talking: Record<string, string[]>;
   /** Reads every community from its server. */
   load: () => Promise<void>;
   /** Reads one community again, after a change; drops it if you're no longer in it. */
@@ -179,6 +181,7 @@ interface CommunitiesState {
   /** A community you just created or joined. */
   added: (view: CommunityView) => Promise<Community>;
   setTyping: (channelId: string, identity: string) => void;
+  setTalking: (channelId: string, identities: string[]) => void;
   /** The channel on screen, if any: its new messages aren't unread while the window has focus. */
   viewing: string | null;
   setViewing: (channelId: string | null) => void;
@@ -258,6 +261,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   communities: [],
   loaded: !LIVE,
   typing: {},
+  talking: {},
   load: async () => {
     if (!LIVE) return;
     const [views, who] = await Promise.all([api.listCommunities(), people()]);
@@ -294,6 +298,15 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   },
   setTyping: (channelId, identity) =>
     set((s) => ({ typing: { ...s.typing, [channelId]: { ...s.typing[channelId], [identity]: Date.now() + TYPING_SHOWS_FOR } } })),
+  setTalking: (channelId, identities) => {
+    clearTimeout(talkingEnds.get(channelId));
+    talkingEnds.delete(channelId);
+    set((s) => {
+      const { [channelId]: _, ...talking } = s.talking;
+      return { talking: identities.length ? { ...talking, [channelId]: identities } : talking };
+    });
+    if (identities.length) talkingEnds.set(channelId, setTimeout(() => get().setTalking(channelId, []), TALKING_SHOWS_FOR));
+  },
   viewing: null,
   setViewing: (channelId) => set({ viewing: channelId }),
   received: (communityId, channelId, mentionsYou) => {
@@ -628,6 +641,10 @@ async function identityOf(memberId: string): Promise<string> {
 
 /** How long someone shows as typing after they last said so. */
 const TYPING_SHOWS_FOR = 6000;
+
+/** How long someone shows as talking without word from the server, which repeats it every 3 seconds. */
+const TALKING_SHOWS_FOR = 5000;
+const talkingEnds = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** The owner, shown at the top of the members panel like a role. */
 export const OWNER_ROLE: Role = {

@@ -379,6 +379,8 @@ export function useCoreEvents() {
         }
       } else if (e.kind === "communityTyping") {
         if (e.identity !== qc.getQueryData<AppState>(qk.state)?.profile?.identityId) useCommunities.getState().setTyping(e.channel, e.identity);
+      } else if (e.kind === "communityTalking") {
+        useCommunities.getState().setTalking(e.channel, e.talking);
       } else if (e.kind === "network") {
         later(["network"]);
         later(["mailbox-servers"]);

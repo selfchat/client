@@ -822,6 +822,11 @@ impl Net {
         }
         match &e.event {
             EventKind::Typing { channel, by } => self.core.community_typing(community, channel, by),
+            EventKind::VoiceTalking { channel, talking } => self.core.emit(crate::CoreEvent::CommunityTalking {
+                community_id: community.into(),
+                channel: channel.clone(),
+                talking: talking.clone(),
+            }),
             EventKind::MessageNew { message } => {
                 self.remember_community_files(community, std::slice::from_ref(message));
                 self.core.community_changed(community, Some(&message.channel));

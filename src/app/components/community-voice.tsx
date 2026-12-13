@@ -2,8 +2,9 @@
  * Who is in a voice channel: the people already there, and you once you join
  * (joining takes the call slot, like a call, so its controls and live pill
  * show). On a community server, who's there and who's muted come from the
- * server, and who's talking from the call's levels. In the preview the
- * people there take turns talking.
+ * server, and who's talking from the call's levels, or from the server for a
+ * voice channel you're not in. In the preview the people there take turns
+ * talking.
  */
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
@@ -57,6 +58,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
   const profile = useProfile();
   const inChannel = call?.chatId === channel.id;
   const levels = useCallLevels(inChannel && call?.state === "active");
+  const told = useCommunities((s) => s.talking[channel.id]);
   const [talking, setTalking] = useState<string | null>(null);
   const others = channel.voice.map((id) => community.members.find((m) => m.id === id)).filter((m): m is Member => !!m);
 
@@ -82,8 +84,8 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
     color: m.color,
     avatar: null,
     you: false,
-    // On a server, from what you hear (only while you're in the channel).
-    talking: LIVE ? !!levels?.talking.includes(m.id) : talking === m.id,
+    // On a server, from what you hear, or from what it says while you hear nothing.
+    talking: !LIVE ? talking === m.id : !!(inChannel && !call.deafened ? levels?.talking : told)?.includes(m.id),
     muted: muted.includes(m.id),
     deafened: !!channel.voiceDeafened?.includes(m.id),
     silenced: silenced.includes(m.id),

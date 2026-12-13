@@ -224,6 +224,12 @@ async fn create_invite_join_and_talk() {
     assert_eq!(nb.community(&made.id).await.unwrap().channels.iter().find(|c| c.id == lounge).unwrap().voice_kbps, Some(256));
     let call = na.join_voice_channel(&made.id, &lounge, "Lounge").await.unwrap();
     assert_eq!((call.chat_id.as_str(), call.state, call.group), (lounge.as_str(), CallState::Active, true));
+    // Bob sees Alice talking before he joins.
+    let who = alice.state().unwrap().profile.unwrap().identity_id;
+    wait_for(&bob_events, "Alice talking, from outside", |e| {
+        matches!(e, CoreEvent::CommunityTalking { channel, talking, .. } if *channel == lounge && *talking == [who.clone()])
+    })
+    .await;
     let call = nb.join_voice_channel(&made.id, &lounge, "Lounge").await.unwrap();
     let alice_id = alice.state().unwrap().profile.unwrap().identity_id;
     let bob_id = bob.state().unwrap().profile.unwrap().identity_id;

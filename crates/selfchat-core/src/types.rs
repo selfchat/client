@@ -1659,6 +1659,12 @@ pub enum CoreEvent {
     /// showing after a few seconds without another.
     #[serde(rename_all = "camelCase")]
     CommunityTyping { community_id: String, channel: String, identity: String },
+    /// Who's talking in a community's voice channel now, by identity;
+    /// empty once nobody is. Comes whether or not you're in it, and repeats
+    /// while someone talks: it stops showing after a few seconds without
+    /// another.
+    #[serde(rename_all = "camelCase")]
+    CommunityTalking { community_id: String, channel: String, talking: Vec<String> },
     /// Your devices changed (one linked, removed or seen).
     Devices,
     /// The call on this device started, changed or ended.

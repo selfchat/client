@@ -3330,6 +3330,13 @@ export type CoreEvent =
  */
 { kind: "communityTyping"; communityId: string; channel: string; identity: string } | 
 /**
+ * Who's talking in a community's voice channel now, by identity;
+ * empty once nobody is. Comes whether or not you're in it, and repeats
+ * while someone talks: it stops showing after a few seconds without
+ * another.
+ */
+{ kind: "communityTalking"; communityId: string; channel: string; talking: string[] } | 
+/**
  * Your devices changed (one linked, removed or seen).
  */
 { kind: "devices" } | 
