@@ -6517,7 +6517,7 @@ dependencies = [
  "selfchat-core",
  "selfchat-gifs",
  "selfchat-mailbox",
- "selfchat-proto 0.38.0",
+ "selfchat-proto 0.39.0",
  "serde",
  "serde_json",
  "specta",
@@ -6578,7 +6578,7 @@ dependencies = [
  "rustls",
  "rusty-s3",
  "selfchat-mailbox",
- "selfchat-proto 0.38.0",
+ "selfchat-proto 0.39.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6613,8 +6613,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-mailbox"
-version = "0.32.0"
-source = "git+https://github.com/selfchat/mailbox-server?tag=v0.32.0#1f79f16975dacbb806474cc34ca4c32dae6b2994"
+version = "0.33.0"
+source = "git+https://github.com/selfchat/mailbox-server?tag=v0.33.0#d70050d14239dcab0c21527eaa32aa8e8721a112"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6629,7 +6629,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "rand 0.8.8",
  "reqwest",
- "selfchat-proto 0.38.0",
+ "selfchat-proto 0.39.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -6663,8 +6663,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-proto"
-version = "0.38.0"
-source = "git+https://github.com/selfchat/proto?tag=v0.38.0#dec2d4569eaecf02cd904748c2f558ec53312107"
+version = "0.39.0"
+source = "git+https://github.com/selfchat/proto?tag=v0.39.0#caf3c75b4ebf4eb107cbbbfeece5535661e24f5e"
 dependencies = [
  "base64 0.22.1",
  "bip39",

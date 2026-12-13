@@ -1821,6 +1821,15 @@ pub async fn set_video_decodes(app: AppHandle, codecs: Vec<String>) -> R<()> {
     Ok(())
 }
 
+/// Asks someone in the call for a keyframe of their camera or shared screen:
+/// the window can't decode it any more without one.
+#[tauri::command]
+#[specta::specta]
+pub async fn ask_for_keyframe(app: AppHandle, identity: String, video: selfchat_core::CallVideo) -> R<()> {
+    call_net(&app).await?.ask_for_keyframe(&identity, video.into());
+    Ok(())
+}
+
 /// Turns your camera, or sharing your screen, on or off in the call.
 #[tauri::command]
 #[specta::specta]

@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use iroh::endpoint::{Connection, ConnectionError, LocalTransportAddr};
 use iroh::{EndpointAddr, TransportAddr};
 use selfchat_proto::call::{
-    self, Answer, Answered, AudioPacket, CallDevice, NetworkPacket, StatusPacket, VideoCodec, VideoCodecsPacket, VideoFrame, VideoTrack,
+    self, Answer, Answered, AudioPacket, CallDevice, KeyframeRequest, NetworkPacket, StatusPacket, VideoCodec, VideoCodecsPacket, VideoFrame, VideoTrack,
     FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL,
 };
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
@@ -212,11 +212,49 @@ struct TrackOut {
     /// A frame was skipped (or none sent yet): the frames after it can't be
     /// decoded, so wait for a keyframe.
     need_key: bool,
+    /// The device asked for a keyframe and hasn't been sent one since.
+    asked: bool,
+    /// When the last keyframe went.
+    last_key: Option<Instant>,
+}
+
+/// What to do with the next frame of a track for one device.
+#[derive(Debug, PartialEq, Eq)]
+enum NextFrame {
+    Send,
+    /// It can't use this one: the window should make a keyframe.
+    WantKey,
+    /// Its connection can't keep up.
+    Skip,
+}
+
+impl TrackOut {
+    /// Decides about a frame, at `now`. A device that asked for a keyframe
+    /// gets one at most every [`ANSWER_KEYFRAME_EVERY`]; until then frames
+    /// go as usual.
+    fn next(&mut self, keyframe: bool, now: Instant) -> NextFrame {
+        if self.asked && self.last_key.is_none_or(|t| now.duration_since(t) >= ANSWER_KEYFRAME_EVERY) {
+            self.need_key = true;
+        }
+        if self.need_key && !keyframe {
+            return NextFrame::WantKey;
+        }
+        if self.in_flight.load(Ordering::Relaxed) >= VIDEO_IN_FLIGHT {
+            self.need_key = true;
+            return NextFrame::Skip;
+        }
+        self.need_key = false;
+        if keyframe {
+            self.asked = false;
+            self.last_key = Some(now);
+        }
+        NextFrame::Send
+    }
 }
 
 impl Default for TrackOut {
     fn default() -> Self {
-        Self { in_flight: Arc::new(AtomicUsize::new(0)), need_key: true }
+        Self { in_flight: Arc::new(AtomicUsize::new(0)), need_key: true, asked: false, last_key: None }
     }
 }
 
@@ -224,6 +262,9 @@ impl Default for TrackOut {
 /// than this, and the connection can't keep up: frames are skipped until
 /// the next keyframe, so the video gets choppy but never falls behind.
 const VIDEO_IN_FLIGHT: usize = 6;
+/// How often one device asking for keyframes gets one, at most: each is
+/// large, and crowds out the rest.
+const ANSWER_KEYFRAME_EVERY: Duration = Duration::from_secs(1);
 
 fn track_index(t: VideoTrack) -> usize {
     match t {
@@ -573,7 +614,7 @@ impl Net {
     /// stream, made by the window. It goes on a stream of its own to every
     /// device in the call that can show video, behind the voice. Returns
     /// whether the window should make the next frame a keyframe: someone
-    /// new needs one, or a frame was skipped because a connection couldn't
+    /// new needs one, someone asked for one, or a frame was skipped because a connection couldn't
     /// keep up.
     pub fn send_video(&self, stream: Vec<u8>) -> Result<crate::VideoSent> {
         let (frame, _) = VideoFrame::decode(&stream).ok_or_else(|| Error::Protocol("That isn't a video frame.".into()))?;
@@ -591,18 +632,18 @@ impl Net {
             let in_flight = {
                 let mut out = lock(&p.video_out);
                 let t = &mut out[track_index(frame.track)];
-                if t.need_key && !frame.keyframe {
-                    want_key = true;
-                    continue;
+                match t.next(frame.keyframe, Instant::now()) {
+                    NextFrame::Send => t.in_flight.clone(),
+                    NextFrame::WantKey => {
+                        want_key = true;
+                        continue;
+                    }
+                    NextFrame::Skip => {
+                        want_key = true;
+                        skipped = true;
+                        continue;
+                    }
                 }
-                if t.in_flight.load(Ordering::Relaxed) >= VIDEO_IN_FLIGHT {
-                    t.need_key = true;
-                    want_key = true;
-                    skipped = true;
-                    continue;
-                }
-                t.need_key = false;
-                t.in_flight.clone()
             };
             in_flight.fetch_add(1, Ordering::Relaxed);
             let conn = p.conn.clone();
@@ -621,6 +662,17 @@ impl Net {
             });
         }
         Ok(crate::VideoSent { keyframe: want_key, skipped })
+    }
+
+    /// Asks `identity` for a keyframe of their camera or screen: the window
+    /// can't decode theirs any more without one. The request can get lost,
+    /// so the window asks again while it still can't.
+    pub fn ask_for_keyframe(&self, identity: &str, track: VideoTrack) {
+        let Some(session) = self.slot(|s| s.as_ref().and_then(|s| s.session.clone())) else { return };
+        let request = KeyframeRequest { track }.encode();
+        for p in session.peers().iter().filter(|p| p.cert.identity == identity) {
+            let _ = p.conn.send_datagram(request.to_vec().into());
+        }
     }
 
     /// The video codecs this device can decode, as the window found them,
@@ -1946,6 +1998,9 @@ async fn run_peer(net: Weak<Net>, session: Arc<Session>, peer: Arc<Peer>) {
             if std::mem::replace(&mut *lock(&peer.codecs), list.codecs.clone()) != list.codecs {
                 session.changed.notify_one();
             }
+        } else if let Some(request) = KeyframeRequest::decode(&datagram) {
+            // Answered with the next frame that goes to them.
+            lock(&peer.video_out)[track_index(request.track)].asked = true;
         } else if let Some(network) = NetworkPacket::decode(&datagram) {
             // Their network, for why the call is relayed.
             *lock(&peer.network) = Some(network);
@@ -2704,6 +2759,32 @@ mod tests {
         assert_eq!(ip_version("::ffff:192.168.1.24".parse().unwrap()), IpVersion::V4);
         assert_eq!(kind("::ffff:192.168.1.24"), NetworkKind::Local);
         assert_eq!(ip_version("2001:db8::1".parse().unwrap()), IpVersion::V6);
+    }
+
+    #[test]
+    fn a_device_that_asks_gets_a_keyframe_at_most_once_a_second() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut t = TrackOut::default();
+        assert_eq!(t.next(false, at(0)), NextFrame::WantKey, "the first has to be one");
+        assert_eq!(t.next(true, at(33)), NextFrame::Send);
+        assert_eq!(t.next(false, at(66)), NextFrame::Send);
+        // Asked too soon after the last: frames go on until a second is up.
+        t.asked = true;
+        assert_eq!(t.next(false, at(500)), NextFrame::Send);
+        assert_eq!(t.next(false, at(1033)), NextFrame::WantKey, "not forgotten");
+        assert_eq!(t.next(true, at(1066)), NextFrame::Send);
+        assert_eq!(t.next(false, at(5000)), NextFrame::Send, "once is enough");
+        // Asking with every frame for ten seconds makes ten at most.
+        let mut keys = 0;
+        let mut key = false;
+        for ms in (5000..15_000).step_by(33) {
+            t.asked = true;
+            let next = t.next(key, at(ms));
+            keys += u32::from(key && next == NextFrame::Send);
+            key = next == NextFrame::WantKey;
+        }
+        assert!((8..=10).contains(&keys), "{keys}");
     }
 
     #[test]

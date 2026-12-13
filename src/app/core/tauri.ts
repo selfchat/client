@@ -432,6 +432,9 @@ export const tauriApi: CoreApi = {
   setVideoDecodes: async (codecs) => {
     await un(commands.setVideoDecodes(codecs));
   },
+  askForKeyframe: async (identity, video) => {
+    await un(commands.askForKeyframe(identity, video));
+  },
   watchVideo: async (onFrame) => {
     let on = true;
     const channel = new Channel<ArrayBuffer>();

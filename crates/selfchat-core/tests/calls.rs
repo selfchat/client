@@ -330,6 +330,24 @@ async fn video_goes_to_the_other_side_with_who_sent_it() {
     let (f, data) = VideoFrame::decode(&first[1 + id_len..]).unwrap();
     assert_eq!((f.track, f.width, f.height, f.codec.as_str(), data.len()), (VideoTrack::Camera, 640, 360, "vp8", 2000));
 
+    // Bob can't decode it any more and asks for a keyframe: Alice's window
+    // is told to make one within about a second, though nothing was skipped.
+    let keyframes = || {
+        let got = got.lock().unwrap();
+        got.iter().filter(|m| VideoFrame::decode(&m[1 + m[0] as usize..]).unwrap().0.keyframe).count()
+    };
+    key = false;
+    let before = keyframes();
+    let asked = std::time::Instant::now();
+    bob.net().ask_for_keyframe(&me, VideoTrack::Camera);
+    eventually("Bob gets a new keyframe", || {
+        key = alice.net().send_video(frame(key, seq)).unwrap().keyframe;
+        seq += 1;
+        keyframes() > before
+    })
+    .await;
+    assert!(asked.elapsed() < Duration::from_secs(3), "took {:?}", asked.elapsed());
+
     // Off again: Bob sees her picture again, and nothing more is sent.
     alice.net().set_video_track(VideoTrack::Camera, false);
     eventually("Bob sees Alice's camera is off", || {

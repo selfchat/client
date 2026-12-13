@@ -589,6 +589,8 @@ export interface CoreApi {
   sendVideoFrame(bytes: Uint8Array): Promise<{ keyframe: boolean; skipped: boolean }>;
   /** The codec families this device can decode, to tell the others in calls. */
   setVideoDecodes(codecs: string[]): Promise<void>;
+  /** Asks someone in the call for a keyframe of their camera or screen, when theirs can't be decoded without one. */
+  askForKeyframe(identity: string, video: CallVideo): Promise<void>;
   /** Frames from the call, each with who sent it, until the returned function is called. */
   watchVideo(onFrame: (bytes: Uint8Array) => void): Promise<() => void>;
   /** The call on this device right now, if any. */
