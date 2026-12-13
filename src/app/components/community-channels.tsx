@@ -8,7 +8,7 @@
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Pencil, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
@@ -19,7 +19,7 @@ import { useUi } from "../core/ui-store";
 import { CallDock } from "./call";
 import { MeCard } from "./status-menu";
 import { useContextMenu, type MenuItem } from "./people";
-import { useCommunityDialog } from "./community-dialogs";
+import { useCommunityAction } from "./community-dialogs";
 import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, voiceCount } from "./community-voice";
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
 import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
@@ -45,7 +45,7 @@ interface List {
 
 export function ChannelsPane({ community, activeChannel, className }: { community: Community; activeChannel: string | undefined; className?: string }) {
   const menu = useContextMenu();
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const { readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
   const manage = canManageChannels(community);
   const scroller = useRef<HTMLDivElement>(null);
@@ -128,7 +128,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
       { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, categoryId) },
       step(-1, "Move up", <ArrowUp />),
       step(1, "Move down", <ArrowDown />),
-      { label: "Rename category", icon: <Pencil />, run: () => show("renameCategory", community.id, categoryId) },
+      { label: "Category settings", icon: <Settings />, run: () => show("renameCategory", community.id, categoryId) },
       { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, categoryId) },
       { label: "Delete category", icon: <Trash2 />, danger: true, run: () => show("deleteCategory", community.id, categoryId) },
     ]);
@@ -229,7 +229,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
 function CategoryBlock({ category: k, ...list }: List & { category: Category }) {
   const { community, manage, dnd, order, categoryMenu } = list;
   const fold = useCommunities((s) => s.fold);
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const channels = k.channels.map((id) => community.channels[id]!).filter(Boolean);
   const unread = channels.some((r) => !r.muted && r.unread > 0);
   const mentions = channels.reduce((n, r) => n + (r.muted ? 0 : r.mentions), 0);
@@ -263,6 +263,18 @@ function CategoryBlock({ category: k, ...list }: List & { category: Category }) 
             <span className="ml-auto min-w-5 rounded-full bg-volt px-1.5 text-center text-[11px] font-semibold text-on-volt normal-case">{mentions}</span>
           )}
         </button>
+        {manage && (
+          <button
+            type="button"
+            data-no-drag
+            aria-label={`Category settings for ${k.name}`}
+            data-tooltip={`Category settings for ${k.name}`}
+            onClick={() => show("renameCategory", community.id, k.id)}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-faint hover:bg-hover hover:text-fg pointer-coarse:size-8"
+          >
+            <Settings className="size-4" />
+          </button>
+        )}
         {manage && (
           <button
             type="button"
@@ -342,7 +354,7 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
     if (voice && call?.chatId !== channel.id) void (call ? api.hangUp().then(() => joinVoiceChannel(channel.id)) : joinVoiceChannel(channel.id));
   };
   const unread = !channel.muted && channel.unread > 0;
-  const show = useCommunityDialog((s) => s.show);
+  const show = useCommunityAction();
   const k = community.categories.find((c) => c.channels.includes(channel.id));
   const locked = isPrivate(channel.followsCategory && k ? k.overrides : channel.overrides);
   const manage = canManageChannels(community);

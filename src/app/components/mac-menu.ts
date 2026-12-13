@@ -11,7 +11,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUi } from "../core/ui-store";
-import { useCommunityDialog } from "./community-dialogs";
+import { communitySettingsHash } from "../lib/community-settings";
 import { isMacDesktop } from "../lib/platform";
 import { docsUrl } from "../lib/docs";
 import { TEXT_SIZES, applyTextSize, textSize } from "../lib/text-size";
@@ -79,10 +79,10 @@ export function useMacMenu() {
               await MenuItem.new({ text: "Join a community…", action: () => ui().open("joinCommunity") }),
               // The community you're looking at, if any.
               await MenuItem.new({
-                text: "Community settings…",
+                text: "Community settings",
                 action: () => {
                   const id = /^\/communities\/([^/]+)/.exec(router.state.location.pathname)?.[1];
-                  if (id) useCommunityDialog.getState().openSettings(decodeURIComponent(id));
+                  if (id) void navigate({ to: "/settings", hash: communitySettingsHash(decodeURIComponent(id)) });
                 },
               }),
               await sep(),

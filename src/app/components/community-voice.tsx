@@ -10,7 +10,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { LogOut, Mic, MicOff, Volume2, VolumeOff } from "@selfchat/ui/icons";
 import { Avatar, fade, toast } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
-import { useCall, useProfile } from "../core/queries";
+import { useCall, useContactPictures, useProfile } from "../core/queries";
 import { usePersonVolumes } from "../core/voice";
 import { useCallLevels } from "./call";
 import { PersonVolume, type VolumeTarget } from "./person-volume";
@@ -52,6 +52,7 @@ export function useInChannel(channelId: string): boolean {
 export function useVoiceChannel(community: Community, channel: Channel): VoicePerson[] {
   const call = useCall().data ?? null;
   const profile = useProfile();
+  const pictures = useContactPictures();
   const inChannel = call?.chatId === channel.id;
   const levels = useCallLevels(inChannel && call?.state === "active");
   const [talking, setTalking] = useState<string | null>(null);
@@ -77,7 +78,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
     id: m.id,
     name: m.name,
     color: m.color,
-    avatar: null,
+    avatar: pictures.get(m.id) ?? null,
     you: false,
     // On a server, from what you hear (only while you're in the channel).
     talking: LIVE ? !!levels?.talking.includes(m.id) : talking === m.id,
