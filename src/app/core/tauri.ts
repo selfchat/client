@@ -307,8 +307,8 @@ export const tauriApi: CoreApi = {
   renameCommunityCategory: async (communityId, categoryId, name) => {
     await un(commands.renameCommunityCategory(communityId, categoryId, name));
   },
-  setCommunitySlowMode: async (communityId, channelId, seconds) => {
-    await un(commands.setCommunitySlowMode(communityId, channelId, seconds));
+  setCommunityChannelLimit: async (communityId, channelId, value, voice) => {
+    await un(commands.setCommunityChannelLimit(communityId, channelId, value, voice));
   },
   deleteCommunityCategory: async (communityId, categoryId, channels) => {
     await un(commands.deleteCommunityCategory(communityId, categoryId, channels));

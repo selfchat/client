@@ -43,6 +43,9 @@ pub trait AudioDevice: Send + Sync + 'static {
     /// found."
     fn open(&self) -> Result<AudioPorts, String>;
 
+    /// Voice channels can also accept interleaved stereo microphone frames.
+    fn open_voice(&self) -> Result<AudioPorts, String> { self.open() }
+
     /// How you talk and what's done to your microphone's sound. Asked for
     /// every 20 ms, so a change applies to a call that's on.
     fn voice(&self) -> VoiceSettings {
@@ -545,6 +548,7 @@ impl QualityControl {
 
 /// 20 ms of 48 kHz mono in, an Opus packet out.
 pub struct VoiceEncoder {
+    stereo: bool,
     enc: opus::Encoder,
 }
 
@@ -556,7 +560,12 @@ impl VoiceEncoder {
         let _ = enc.set_bitrate(opus::Bitrate::Bits(VOICE_BITRATE as i32));
         let _ = enc.set_inband_fec(true);
         let _ = enc.set_packet_loss_perc(10);
-        Ok(Self { enc })
+        Ok(Self { enc, stereo: false })
+    }
+
+    pub fn music() -> Result<Self, String> {
+        let enc = opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Audio).map_err(|e| e.to_string())?;
+        Ok(Self { enc, stereo: true })
     }
 
     /// Sets the bitrate, loss protection and band for the connection now.
@@ -567,7 +576,7 @@ impl VoiceEncoder {
     }
 
     pub fn encode(&mut self, frame: &[f32]) -> Option<Vec<u8>> {
-        debug_assert_eq!(frame.len(), FRAME_SAMPLES);
+        debug_assert_eq!(frame.len(), FRAME_SAMPLES * if self.stereo { 2 } else { 1 });
         let mut out = vec![0u8; MAX_PAYLOAD];
         let n = self.enc.encode_float(frame, &mut out).ok()?;
         out.truncate(n);
@@ -806,17 +815,37 @@ pub struct MicChunker {
     channels: usize,
     resampler: Resampler,
     mono: Vec<f32>,
+    right: Option<(Resampler, Vec<f32>)>,
     pending: Vec<f32>,
 }
 
 impl MicChunker {
     pub fn new(rate: u32, channels: u16) -> Self {
-        Self { channels: channels.max(1) as usize, resampler: Resampler::new(rate, SAMPLE_RATE), mono: Vec::new(), pending: Vec::new() }
+        Self { channels: channels.max(1) as usize, resampler: Resampler::new(rate, SAMPLE_RATE), mono: Vec::new(), right: None, pending: Vec::new() }
+    }
+
+    pub fn for_voice(rate: u32, channels: u16) -> Self {
+        let mut chunker = Self::new(rate, channels);
+        if channels >= 2 {
+            chunker.right = Some((Resampler::new(rate, SAMPLE_RATE), Vec::new()));
+        }
+        chunker
     }
 
     /// Interleaved samples in; whole 10 ms frames out through `emit`.
     pub fn push(&mut self, interleaved: &[f32], mut emit: impl FnMut(Vec<f32>)) {
         self.mono.clear();
+        if let Some((resampler, right)) = &mut self.right {
+            self.mono.extend(interleaved.chunks_exact(self.channels).map(|c| c[0]));
+            self.resampler.process(&self.mono, &mut self.pending);
+            self.mono.clear();
+            self.mono.extend(interleaved.chunks_exact(self.channels).map(|c| c[1]));
+            resampler.process(&self.mono, right);
+            while self.pending.len() >= FRAME_10MS && right.len() >= FRAME_10MS {
+                emit(self.pending.drain(..FRAME_10MS).zip(right.drain(..FRAME_10MS)).flat_map(|(l, r)| [l, r]).collect());
+            }
+            return;
+        }
         self.mono.extend(interleaved.chunks(self.channels).map(|c| c.iter().sum::<f32>() / c.len() as f32));
         self.resampler.process(&self.mono, &mut self.pending);
         while self.pending.len() >= FRAME_10MS {
@@ -975,6 +1004,17 @@ mod tests {
         }
         assert!((out.len() as i64 - 4800).abs() <= 2, "{}", out.len());
         assert!((rms(&out) - rms(&input)).abs() < 0.02);
+    }
+
+    #[test]
+    fn voice_capture_keeps_left_and_right_separate() {
+        let mut capture = MicChunker::for_voice(48_000, 2);
+        let samples = [0.2, -0.4].repeat(FRAME_SAMPLES);
+        let mut frames = Vec::new();
+        capture.push(&samples, |f| frames.extend(f));
+        assert_eq!(frames, samples);
+        let packet = VoiceEncoder::music().unwrap().encode(&frames).unwrap();
+        assert!(!packet.is_empty() && packet.len() <= MAX_PAYLOAD);
     }
 
     #[test]

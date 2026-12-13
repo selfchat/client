@@ -459,7 +459,7 @@ export interface CoreApi {
   renameCommunityCategory(communityId: string, categoryId: string, name: string): Promise<void>;
   /** Deletes a category; its channels move above the categories. */
   deleteCommunityCategory(communityId: string, categoryId: string, channels: string[] | null): Promise<void>;
-  setCommunitySlowMode(communityId: string, channelId: string, seconds: number): Promise<void>;
+  setCommunityChannelLimit(communityId: string, channelId: string, value: number, voice: boolean): Promise<void>;
   /** Changes the community's name or description (the owner only); null leaves it as it is. */
   updateCommunity(communityId: string, name: string | null, description: string | null): Promise<void>;
   /** Removes someone from a community; with `ban`, they can't join again. */

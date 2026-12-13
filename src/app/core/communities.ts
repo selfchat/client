@@ -108,6 +108,7 @@ export interface Channel {
   /** A voice channel's most people at once; none for any number. */
   voiceLimit?: number;
   slowModeSeconds?: number;
+  voiceKbps?: number;
   /** It follows its category's permissions instead of its own. */
   followsCategory: boolean;
   /** Its own permissions per role or member. */
@@ -207,7 +208,7 @@ interface CommunitiesState {
   addCategory: (communityId: string, name: string) => Promise<string>;
   request: (identity: string) => void;
   /** Renames a channel, changes its topic or a voice channel's limit (0 for none); left-out fields stay. Throws with words to show. */
-  updateChannel: (communityId: string, channelId: string, change: { name?: string; topic?: string; voiceLimit?: number; slowModeSeconds?: number }) => Promise<void>;
+  updateChannel: (communityId: string, channelId: string, change: { name?: string; topic?: string; voiceLimit?: number; slowModeSeconds?: number; voiceKbps?: number }) => Promise<void>;
   deleteChannel: (communityId: string, channelId: string) => Promise<void>;
   renameCategory: (communityId: string, categoryId: string, name: string) => Promise<void>;
   /** Deletes a category; its channels move above the categories. */
@@ -370,10 +371,11 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     return id;
   },
   request: (identity) => set((s) => ({ requested: [...new Set([...s.requested, identity])] })),
-  updateChannel: async (communityId, channelId, { name, topic, voiceLimit, slowModeSeconds }) => {
+  updateChannel: async (communityId, channelId, { name, topic, voiceLimit, slowModeSeconds, voiceKbps }) => {
     if (LIVE) {
       try {
-        if (slowModeSeconds !== undefined) await api.setCommunitySlowMode(communityId, channelId, slowModeSeconds);
+        if (slowModeSeconds !== undefined) await api.setCommunityChannelLimit(communityId, channelId, slowModeSeconds, false);
+        if (voiceKbps !== undefined) await api.setCommunityChannelLimit(communityId, channelId, voiceKbps, true);
         if (name !== undefined || topic !== undefined || voiceLimit !== undefined) {
           await api.updateCommunityChannel(communityId, channelId, name ?? null, topic ?? null, voiceLimit ?? null);
         }
@@ -387,7 +389,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
       const ch = c.channels[channelId];
       if (!ch) return c;
       const limit = voiceLimit === undefined ? ch.voiceLimit : voiceLimit || undefined;
-      return { ...c, channels: { ...c.channels, [channelId]: { ...ch, name: name ?? ch.name, topic: topic === undefined ? ch.topic : topic || undefined, voiceLimit: limit, slowModeSeconds: slowModeSeconds ?? ch.slowModeSeconds } } };
+      return { ...c, channels: { ...c.channels, [channelId]: { ...ch, name: name ?? ch.name, topic: topic === undefined ? ch.topic : topic || undefined, voiceLimit: limit, slowModeSeconds: slowModeSeconds ?? ch.slowModeSeconds, voiceKbps: voiceKbps ?? ch.voiceKbps } } };
     });
   },
   deleteChannel: async (communityId, channelId) => {
@@ -775,6 +777,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       voiceSilenced: v.voice.filter((p) => p.channel === ch.id && p.mutedByModerator).map((p) => (p.identity === who.me ? ME : p.identity)),
       voiceLimit: ch.voiceLimit ?? undefined,
       slowModeSeconds: ch.slowModeSeconds ?? undefined,
+      voiceKbps: ch.voiceKbps ?? undefined,
       followsCategory: ch.followsCategory,
       overrides: ch.overrides,
       can: ch.can,

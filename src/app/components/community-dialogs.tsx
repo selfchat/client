@@ -561,6 +561,7 @@ function ChannelSettingsDialog({
   const [topic, setTopic] = useState("");
   const [limit, setLimit] = useState("");
   const [slow, setSlow] = useState(0);
+  const [quality, setQuality] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -568,6 +569,7 @@ function ChannelSettingsDialog({
       setName(channel.name);
       setTopic(channel.topic ?? "");
       setSlow(channel.slowModeSeconds ?? 0);
+      setQuality(channel.voiceKbps ?? 0);
       setLimit(channel.voiceLimit ? String(channel.voiceLimit) : "");
       setError(null);
     }
@@ -581,7 +583,8 @@ function ChannelSettingsDialog({
   const limitNumber = Math.min(VOICE_LIMIT, Math.max(0, Math.floor(Number(limit) || 0)));
   const limitChanged = !text && limitNumber !== (channel.voiceLimit ?? 0);
   const slowChanged = text && slow !== (channel.slowModeSeconds ?? 0);
-  const changed = slowChanged || cleanName !== channel.name || topic.trim() !== (channel.topic ?? "") || limitChanged;
+  const qualityChanged = !text && quality !== (channel.voiceKbps ?? 0);
+  const changed = qualityChanged || slowChanged || cleanName !== channel.name || topic.trim() !== (channel.topic ?? "") || limitChanged;
   const save = async () => {
     if (!cleanName || !changed || busy) return;
     setBusy(true);
@@ -592,6 +595,7 @@ function ChannelSettingsDialog({
         topic: topic.trim() !== (channel.topic ?? "") ? topic.trim() : undefined,
         voiceLimit: limitChanged ? limitNumber : undefined,
         slowModeSeconds: slowChanged ? slow : undefined,
+        voiceKbps: qualityChanged ? quality : undefined,
       });
       onClose();
     } catch (e) {
@@ -622,6 +626,13 @@ function ChannelSettingsDialog({
                 value: String(seconds), label: seconds === 0 ? "Off" : seconds < 60 ? `${seconds} seconds` :
                   seconds < 3600 ? (seconds === 60 ? "1 minute" : `${seconds / 60} minutes`) : seconds === 3600 ? "1 hour" : "6 hours",
               }))} />
+          </Field>
+        )}
+        {!text && (
+          <Field label="Sound quality" hint="Fixed rates need an excellent direct connection. The current maximum sent is 400 kbps.">
+            <Select label="Sound quality" value={String(quality)} onChange={(value) => setQuality(Number(value))}
+              options={[...new Set([0, 32, 64, 96, 128, 192, 256, 320, 400, 510, channel.voiceKbps ?? 0])].sort((a, b) => a - b)
+                .map((kbps) => ({ value: String(kbps), label: kbps ? `${kbps} kbps` : "Automatic" }))} />
           </Field>
         )}
         {!text && (

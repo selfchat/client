@@ -2247,9 +2247,9 @@ async renameCommunityCategory(communityId: string, categoryId: string, name: str
     else return { status: "error", error: e  as any };
 }
 },
-async setCommunitySlowMode(communityId: string, channelId: string, seconds: number) : Promise<Result<null, CommandError>> {
+async setCommunityChannelLimit(communityId: string, channelId: string, value: number, voice: boolean) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("set_community_slow_mode", { communityId, channelId, seconds }) };
+    return { status: "ok", data: await TAURI_INVOKE("set_community_channel_limit", { communityId, channelId, value, voice }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

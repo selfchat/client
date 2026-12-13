@@ -251,6 +251,7 @@ impl Net {
             Ok(CommunityResponse::Community { community }) => {
                 let newest = self.community_reads.lock().unwrap_or_else(|e| e.into_inner()).get(&c.id) == Some(&ticket);
                 if newest {
+                    self.refresh_voice_tuning(&c.id, &community.channels);
                     if community.summary.name != c.name {
                         let _ = self.core.community_renamed(&c.id, &community.summary.name);
                     }
@@ -497,8 +498,9 @@ impl Net {
         self.community_do(community, req).await
     }
 
-    pub async fn set_channel_limit(&self, community: &str, channel: String, seconds: u32) -> Result<()> {
-        self.community_do(community, CommunityRequest::SetSlowMode { channel, seconds }).await
+    pub async fn set_channel_limit(&self, community: &str, channel: String, value: u32, voice: bool) -> Result<()> {
+        let request = if voice { CommunityRequest::SetVoiceQuality { channel, kbps: value } } else { CommunityRequest::SetSlowMode { channel, seconds: value } };
+        self.community_do(community, request).await
     }
 
     pub async fn delete_category_with_channels(&self, community: &str, category: String, channels: Vec<String>) -> Result<()> {

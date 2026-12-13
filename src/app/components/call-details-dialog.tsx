@@ -38,7 +38,8 @@ export function CallDetailsDialog({
   const s = latest && statsShown(latest, hideIps);
   const times = samples.map((x) => x.at);
   // A voice channel: everything goes through its community server.
-  const server = findChannel(call.chatId) != null;
+  const channel = findChannel(call.chatId)?.channel;
+  const server = !!channel;
   const description = server
     ? `Your voice channel in ${call.friendName}, updated every second.`
     : call.group
@@ -69,7 +70,11 @@ export function CallDetailsDialog({
               {s.rttMs != null && ` · ${s.rttMs} ms`}
               {` · ${s.bitrateKbps} kbps voice`}
             </span>
-            <span className="ml-auto text-[12px] text-faint">The voice's quality follows the connection.</span>
+            <span className="ml-auto text-[12px] text-faint">{channel?.voiceKbps ? (
+                <>Channel setting · {channel.voiceKbps} kbps
+                  {s.direct !== true || s.quality !== "excellent" ? " · Using automatic quality" : s.bitrateKbps < channel.voiceKbps ? " · Limited by packet size" : ""}
+                </>
+              ) : "Automatic sound quality"}</span>
           </div>
           {s.direct === false && s.relayReason && !call.group && !server && (
             <RelayReasonNote text={relayReasonText(s.relayReason, call.friendName)} yours={reasonIsYours(s.relayReason)} onClose={onClose} />

@@ -2360,8 +2360,8 @@ pub async fn rename_community_category(app: AppHandle, community_id: String, cat
 
 #[tauri::command]
 #[specta::specta]
-pub async fn set_community_slow_mode(app: AppHandle, community_id: String, channel_id: String, seconds: u32) -> R<()> {
-    Ok(running_net(&app).await?.set_channel_limit(&community_id, channel_id, seconds).await?)
+pub async fn set_community_channel_limit(app: AppHandle, community_id: String, channel_id: String, value: u32, voice: bool) -> R<()> {
+    Ok(running_net(&app).await?.set_channel_limit(&community_id, channel_id, value, voice).await?)
 }
 
 #[tauri::command]

@@ -269,7 +269,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update_community_channel,
             delete_community_channel,
             rename_community_category,
-            set_community_slow_mode,
+            set_community_channel_limit,
             delete_community_category,
             update_community,
             remove_community_member,
