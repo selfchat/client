@@ -2157,9 +2157,9 @@ async communityTyping(communityId: string, channelId: string) : Promise<Result<n
 /**
  * Adds a channel (or voice channel), returning its id.
  */
-async createCommunityChannel(communityId: string, name: string, voice: boolean, categoryId: string | null) : Promise<Result<string, CommandError>> {
+async createCommunityChannel(communityId: string, name: string, voice: boolean, categoryId: string | null, roles: string[] | null) : Promise<Result<string, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("create_community_channel", { communityId, name, voice, categoryId }) };
+    return { status: "ok", data: await TAURI_INVOKE("create_community_channel", { communityId, name, voice, categoryId, roles }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2247,9 +2247,17 @@ async renameCommunityCategory(communityId: string, categoryId: string, name: str
     else return { status: "error", error: e  as any };
 }
 },
-async deleteCommunityCategory(communityId: string, categoryId: string) : Promise<Result<null, CommandError>> {
+async setCommunitySlowMode(communityId: string, channelId: string, seconds: number) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_community_category", { communityId, categoryId }) };
+    return { status: "ok", data: await TAURI_INVOKE("set_community_slow_mode", { communityId, channelId, seconds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteCommunityCategory(communityId: string, categoryId: string, channels: string[] | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_community_category", { communityId, categoryId, channels }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3010,7 +3018,7 @@ can: Permission[];
 /**
  * A voice channel's most people at once; none for any number.
  */
-voiceLimit: number | null }
+voiceLimit: number | null; slowModeSeconds: number | null; voiceKbps: number | null }
 /**
  * One of a community's own emoji.
  */

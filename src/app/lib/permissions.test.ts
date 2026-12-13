@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { EVERYONE, choiceIn, permissionsFor, rankOf, withChoice, type RoleRules, type Who } from "./permissions.ts";
+import { EVERYONE, choiceIn, privateChannelRules, permissionsFor, rankOf, withChoice, type RoleRules, type Who } from "./permissions.ts";
 
 const roles: RoleRules[] = [
   { id: "moderators", position: 2, permissions: ["manageMessages", "removeMembers"] },
@@ -31,6 +31,13 @@ test("voice moderation respects channel rules but the owner's roles never limit 
   assert.ok(permissionsFor(host, voiceRoles).has("moveOthers"));
   assert.ok(!permissionsFor(host, voiceRoles, at).has("moveOthers"));
   assert.deepEqual(permissionsFor({ ...host, owner: true }, voiceRoles, at), permissionsFor({ ...bob, owner: true }, voiceRoles));
+});
+
+test("a new private channel starts with only the chosen roles and community managers", () => {
+  const at = { kind: "channel" as const, followsCategory: false, category: null, overrides: privateChannelRules(["readers"]) };
+  assert.ok(!permissionsFor(bob, roles, at).has("viewChannel"));
+  assert.ok(permissionsFor(carol, roles, at).has("viewChannel"));
+  assert.ok(permissionsFor({ ...bob, owner: true }, roles, at).has("viewChannel"));
 });
 
 test("a channel only one role can see", () => {

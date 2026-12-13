@@ -461,9 +461,17 @@ impl Net {
     /// Adds a channel or voice channel at the end of `category`, or above
     /// every category.
     pub async fn create_community_channel(&self, community: &str, name: &str, voice: bool, category: Option<String>) -> Result<String> {
+        self.create_channel_with_access(community, name, voice, category, None).await
+    }
+
+    pub async fn create_channel_with_access(&self, community: &str, name: &str, voice: bool, category: Option<String>, roles: Option<Vec<String>>) -> Result<String> {
         let c = self.stored(community)?;
         let kind = if voice { proto::ChannelKind::Voice } else { proto::ChannelKind::Text };
-        let req = CommunityRequest::CreateChannel { community: c.id.clone(), name: name.trim().into(), kind, category };
+        let name = name.trim().into();
+        let req = match roles {
+            Some(roles) => CommunityRequest::CreatePrivateChannel { community: c.id.clone(), name, kind, category, roles },
+            None => CommunityRequest::CreateChannel { community: c.id.clone(), name, kind, category },
+        };
         let CommunityResponse::Channel { channel } = self.community_call(&c.server, &req).await? else { return Err(unexpected()) };
         Ok(channel.id)
     }
@@ -487,6 +495,14 @@ impl Net {
             voice_limit,
         };
         self.community_do(community, req).await
+    }
+
+    pub async fn set_channel_limit(&self, community: &str, channel: String, seconds: u32) -> Result<()> {
+        self.community_do(community, CommunityRequest::SetSlowMode { channel, seconds }).await
+    }
+
+    pub async fn delete_category_with_channels(&self, community: &str, category: String, channels: Vec<String>) -> Result<()> {
+        self.community_do(community, CommunityRequest::DeleteCategoryWithChannels { category, channels }).await
     }
 
     /// Deletes a channel and its messages. Owners and moderators.

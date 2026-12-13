@@ -13,6 +13,7 @@ import {
   ALL_PERMISSIONS,
   EVERYONE,
   permissionsFor,
+  privateChannelRules,
   rankOf,
   type At,
   type OverrideTarget,
@@ -106,6 +107,7 @@ export interface Channel {
   voiceSilenced?: string[];
   /** A voice channel's most people at once; none for any number. */
   voiceLimit?: number;
+  slowModeSeconds?: number;
   /** It follows its category's permissions instead of its own. */
   followsCategory: boolean;
   /** Its own permissions per role or member. */
@@ -200,16 +202,16 @@ interface CommunitiesState {
   moveChannel: (communityId: string, channelId: string, to: Place) => void;
   /** Move a category, with its channels, to a position among the categories. */
   moveCategory: (communityId: string, categoryId: string, index: number) => void;
-  addChannel: (communityId: string, channel: { name: string; kind: "text" | "voice"; categoryId: string | null }) => Promise<string>;
+  addChannel: (communityId: string, channel: { name: string; kind: "text" | "voice"; categoryId: string | null; roles?: string[] }) => Promise<string>;
   /** Adds a category after the others; returns its id. */
   addCategory: (communityId: string, name: string) => Promise<string>;
   request: (identity: string) => void;
   /** Renames a channel, changes its topic or a voice channel's limit (0 for none); left-out fields stay. Throws with words to show. */
-  updateChannel: (communityId: string, channelId: string, change: { name?: string; topic?: string; voiceLimit?: number }) => Promise<void>;
+  updateChannel: (communityId: string, channelId: string, change: { name?: string; topic?: string; voiceLimit?: number; slowModeSeconds?: number }) => Promise<void>;
   deleteChannel: (communityId: string, channelId: string) => Promise<void>;
   renameCategory: (communityId: string, categoryId: string, name: string) => Promise<void>;
   /** Deletes a category; its channels move above the categories. */
-  deleteCategory: (communityId: string, categoryId: string) => Promise<void>;
+  deleteCategory: (communityId: string, categoryId: string, channels?: string[]) => Promise<void>;
   /** The owner changes the community's name or description. */
   updateCommunity: (communityId: string, change: { name?: string; description?: string }) => Promise<void>;
   /** Removes someone, and with `ban` stops them joining again. */
@@ -342,16 +344,16 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     get().update(communityId, (c) => moveCategory(c, categoryId, index));
     saveLayout(communityId);
   },
-  addChannel: async (communityId, { name, kind, categoryId }) => {
+  addChannel: async (communityId, { name, kind, categoryId, roles }) => {
     if (LIVE) {
-      const id = await api.createCommunityChannel(communityId, name, kind === "voice", categoryId);
+      const id = await api.createCommunityChannel(communityId, name, kind === "voice", categoryId, roles ?? null);
       await get().reload(communityId);
       return id;
     }
     const id = `${communityId}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "channel"}-${Date.now().toString(36)}`;
     get().update(communityId, (c) => recompute({
       ...c,
-      channels: { ...c.channels, [id]: { id, name, kind, unread: 0, mentions: 0, muted: false, voice: [], followsCategory: true, overrides: [], can: c.can } },
+      channels: { ...c.channels, [id]: { id, name, kind, unread: 0, mentions: 0, muted: false, voice: [], followsCategory: !roles, overrides: roles ? privateChannelRules(roles) : [], can: c.can } },
       loose: categoryId ? c.loose : [...c.loose, id],
       categories: c.categories.map((k) => (k.id === categoryId ? { ...k, channels: [...k.channels, id] } : k)),
     }));
@@ -368,16 +370,24 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     return id;
   },
   request: (identity) => set((s) => ({ requested: [...new Set([...s.requested, identity])] })),
-  updateChannel: async (communityId, channelId, { name, topic, voiceLimit }) => {
+  updateChannel: async (communityId, channelId, { name, topic, voiceLimit, slowModeSeconds }) => {
     if (LIVE) {
-      await api.updateCommunityChannel(communityId, channelId, name ?? null, topic ?? null, voiceLimit ?? null);
+      try {
+        if (slowModeSeconds !== undefined) await api.setCommunitySlowMode(communityId, channelId, slowModeSeconds);
+        if (name !== undefined || topic !== undefined || voiceLimit !== undefined) {
+          await api.updateCommunityChannel(communityId, channelId, name ?? null, topic ?? null, voiceLimit ?? null);
+        }
+      } catch (error) {
+        await get().reload(communityId);
+        throw error;
+      }
       return get().reload(communityId);
     }
     get().update(communityId, (c) => {
       const ch = c.channels[channelId];
       if (!ch) return c;
       const limit = voiceLimit === undefined ? ch.voiceLimit : voiceLimit || undefined;
-      return { ...c, channels: { ...c.channels, [channelId]: { ...ch, name: name ?? ch.name, topic: topic === undefined ? ch.topic : topic || undefined, voiceLimit: limit } } };
+      return { ...c, channels: { ...c.channels, [channelId]: { ...ch, name: name ?? ch.name, topic: topic === undefined ? ch.topic : topic || undefined, voiceLimit: limit, slowModeSeconds: slowModeSeconds ?? ch.slowModeSeconds } } };
     });
   },
   deleteChannel: async (communityId, channelId) => {
@@ -402,14 +412,18 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     }
     get().update(communityId, (c) => ({ ...c, categories: c.categories.map((k) => (k.id === categoryId ? { ...k, name: name.trim() } : k)) }));
   },
-  deleteCategory: async (communityId, categoryId) => {
+  deleteCategory: async (communityId, categoryId, channels) => {
     if (LIVE) {
-      await api.deleteCommunityCategory(communityId, categoryId);
+      await api.deleteCommunityCategory(communityId, categoryId, channels ?? null);
       return get().reload(communityId);
     }
     get().update(communityId, (c) => {
       const gone = c.categories.find((k) => k.id === categoryId);
-      return recompute({ ...c, loose: [...c.loose, ...(gone?.channels ?? [])], categories: c.categories.filter((k) => k.id !== categoryId) });
+      if (channels && (!gone || channels.length !== gone.channels.length || gone.channels.some((id) => !channels.includes(id)))) {
+        throw new Error("The channel list changed. Review the category before deleting it.");
+      }
+      const remaining = channels ? Object.fromEntries(Object.entries(c.channels).filter(([id]) => !channels.includes(id))) : c.channels;
+      return recompute({ ...c, channels: remaining, loose: channels ? c.loose : [...c.loose, ...(gone?.channels ?? [])], categories: c.categories.filter((k) => k.id !== categoryId) });
     });
   },
   updateCommunity: async (communityId, { name, description }) => {
@@ -760,6 +774,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       voiceMuted: v.voice.filter((p) => p.channel === ch.id && p.muted).map((p) => p.identity),
       voiceSilenced: v.voice.filter((p) => p.channel === ch.id && p.mutedByModerator).map((p) => (p.identity === who.me ? ME : p.identity)),
       voiceLimit: ch.voiceLimit ?? undefined,
+      slowModeSeconds: ch.slowModeSeconds ?? undefined,
       followsCategory: ch.followsCategory,
       overrides: ch.overrides,
       can: ch.can,

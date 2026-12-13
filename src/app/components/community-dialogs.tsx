@@ -4,7 +4,8 @@
  * links and channels are added to the sample.
  */
 import { useEffect, useState } from "react";
-import { permissionsFor } from "../lib/permissions";
+import { rolesBelowMe } from "../core/communities";
+import { permissionsFor, privateChannelRules } from "../lib/permissions";
 import { useCommunityPrefs } from "../lib/community-prefs";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, Copy, Hash, Search, Server, Trash2, Volume2 } from "@selfchat/ui/icons";
@@ -173,6 +174,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 function DeleteCategory({ community, id, onClose }: { community: Community; id: string; onClose: () => void }) {
   const [keep, setKeep] = useState(true);
+  const [remove, setRemove] = useState<string[] | null>(null);
   const category = community.categories.find((k) => k.id === id);
   if (!category) return null;
   const following = category.channels.filter((key) => community.channels[key]?.followsCategory);
@@ -184,10 +186,17 @@ function DeleteCategory({ community, id, onClose }: { community: Community; id: 
       title="Delete category"
       description={
         <>
-          {category.channels.length
+          {remove ? category.name : category.channels.length
             ? `Channels in ${category.name} move above the categories with their messages.`
             : `Delete ${category.name}?`}
-          {hasRules && (
+          {category.channels.length > 0 && category.channels.every((channel) => may(community, "manageChannels", channel)) && (
+            <label className="mt-3 flex items-start gap-2 text-danger">
+              <Checkbox checked={!!remove} onCheckedChange={(on) => setRemove(on === true ? [...category.channels] : null)} aria-label="Delete channels and messages" />
+              Delete channels and messages
+            </label>
+          )}
+          {remove && <span className="mt-2 block text-danger">This permanently deletes {remove.length} channels and all their messages.</span>}
+          {hasRules && !remove && (
             <label className="mt-3 flex items-start gap-2">
               <Checkbox checked={keep} onCheckedChange={(checked) => setKeep(checked === true)} aria-label="Keep category permissions" />
               <span>
@@ -199,10 +208,11 @@ function DeleteCategory({ community, id, onClose }: { community: Community; id: 
           )}
         </>
       }
-      action="Delete category"
+      action={remove ? "Delete category and channels" : "Delete category"}
       danger
       onConfirm={async () => {
         const store = useCommunities.getState();
+        if (remove) return store.deleteCategory(community.id, id, remove);
         if (keep && hasRules) {
           for (const key of following) {
             const current = useCommunities.getState().communities.find((c) => c.id === community.id);
@@ -550,12 +560,14 @@ function ChannelSettingsDialog({
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
   const [limit, setLimit] = useState("");
+  const [slow, setSlow] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (open && channel) {
       setName(channel.name);
       setTopic(channel.topic ?? "");
+      setSlow(channel.slowModeSeconds ?? 0);
       setLimit(channel.voiceLimit ? String(channel.voiceLimit) : "");
       setError(null);
     }
@@ -568,7 +580,8 @@ function ChannelSettingsDialog({
   // A voice channel's most people at once: empty or 0 for any number.
   const limitNumber = Math.min(VOICE_LIMIT, Math.max(0, Math.floor(Number(limit) || 0)));
   const limitChanged = !text && limitNumber !== (channel.voiceLimit ?? 0);
-  const changed = cleanName !== channel.name || topic.trim() !== (channel.topic ?? "") || limitChanged;
+  const slowChanged = text && slow !== (channel.slowModeSeconds ?? 0);
+  const changed = slowChanged || cleanName !== channel.name || topic.trim() !== (channel.topic ?? "") || limitChanged;
   const save = async () => {
     if (!cleanName || !changed || busy) return;
     setBusy(true);
@@ -578,6 +591,7 @@ function ChannelSettingsDialog({
         name: cleanName !== channel.name ? cleanName : undefined,
         topic: topic.trim() !== (channel.topic ?? "") ? topic.trim() : undefined,
         voiceLimit: limitChanged ? limitNumber : undefined,
+        slowModeSeconds: slowChanged ? slow : undefined,
       });
       onClose();
     } catch (e) {
@@ -601,6 +615,15 @@ function ChannelSettingsDialog({
         <Field label="Topic" hint="Shown at the top of the channel.">
           <Textarea value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={1024} rows={2} placeholder="What people talk about here" />
         </Field>
+        {text && (
+          <Field label="Slow mode" hint="Time between messages from the same person. People who can manage messages are exempt.">
+            <Select label="Slow mode" value={String(slow)} onChange={(value) => setSlow(Number(value))}
+              options={[0, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 21600].map((seconds) => ({
+                value: String(seconds), label: seconds === 0 ? "Off" : seconds < 60 ? `${seconds} seconds` :
+                  seconds < 3600 ? (seconds === 60 ? "1 minute" : `${seconds / 60} minutes`) : seconds === 3600 ? "1 hour" : "6 hours",
+              }))} />
+          </Field>
+        )}
         {!text && (
           <Field label="Most people at once" hint={`Up to ${VOICE_LIMIT}, or leave it empty for any number. People who may move others can still join when it's full.`}>
             <Input type="number" inputMode="numeric" min={0} max={VOICE_LIMIT} value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="Any number" />
@@ -714,11 +737,16 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"text" | "voice">("text");
   const [category, setCategory] = useState<string>("");
+  const [restricted, setRestricted] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const roles = rolesBelowMe(community);
+  const chosen = roles.filter((r) => selected.includes(r.id)).map((r) => r.id);
+  const overrides = restricted ? privateChannelRules(chosen) : [];
   const parent = community.categories.find((k) => k.id === category);
   const allowed = category ? !!parent && may(community, "manageChannels", category) : may(community, "manageChannels");
   const visible = open ? community.members.filter((m) => permissionsFor(
     { identity: m.id, roles: m.roles, owner: !!m.owner }, community.roles,
-    { kind: "channel", followsCategory: true, overrides: [], category: parent?.overrides ?? null },
+    { kind: "channel", followsCategory: !restricted, overrides, category: parent?.overrides ?? null },
   ).has("viewChannel")).length : 0;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -727,16 +755,18 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
       setName("");
       setKind("text");
       setCategory(categoryId ?? "");
+      setRestricted(false);
+      setSelected([]);
       setError(null);
     }
   }, [open, categoryId]);
   const clean = name.trim();
   const submit = async () => {
-    if (!clean || busy || !allowed) return;
+    if (!clean || busy || !allowed || (restricted && !chosen.length)) return;
     setBusy(true);
     setError(null);
     try {
-      const id = await addChannel(community.id, { name: kind === "text" ? clean.toLowerCase().replace(/\s+/g, "-") : clean, kind, categoryId: category || null });
+      const id = await addChannel(community.id, { name: kind === "text" ? clean.toLowerCase().replace(/\s+/g, "-") : clean, kind, categoryId: category || null, roles: restricted ? chosen : undefined });
       onClose();
       void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: id } });
     } catch (e) {
@@ -791,10 +821,30 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
             options={[{ value: "", label: "No category" }, ...community.categories.filter((k) => may(community, "manageChannels", k.id)).map((k) => ({ value: k.id, label: k.name }))]}
           />
         </Field>
+        {roles.length > 0 && (
+          <div className="rounded-xl border border-line bg-surface p-3">
+            <label className="flex items-center justify-between gap-2 font-medium">
+              Private channel
+              <Switch checked={restricted} onCheckedChange={setRestricted} label="Private channel" />
+            </label>
+            {restricted && (
+              <fieldset className="mt-2 max-h-40 overflow-y-auto">
+                <legend className="text-[13px] text-muted">Choose who can see this channel. Owners and people who manage the community always have access.</legend>
+                {roles.map((r) => (
+                  <label key={r.id} className="flex items-center gap-2 py-1.5">
+                    <Checkbox checked={chosen.includes(r.id)} aria-label={r.name} onCheckedChange={(on) =>
+                      setSelected((ids) => on === true ? [...ids, r.id] : ids.filter((id) => id !== r.id))} />
+                    {r.name}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </div>
+        )}
         <p className="text-[13px] text-muted" role="status">
           {allowed ? (
             <>
-              {parent ? `Same permissions as ${parent.name}.` : "Uses the community’s role permissions."}{" "}
+              {restricted ? "Uses its own permissions." : parent ? `Same permissions as ${parent.name}.` : "Uses the community’s role permissions."}{" "}
               {visible === community.members.length ? "Everyone can see this channel." : `${visible} of ${community.members.length} people can see this channel.`}
             </>
           ) : "Choose a category where you can add channels."}
@@ -805,7 +855,7 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
           </p>
         )}
         <div className="mt-1 flex justify-end">
-          <Button type="submit" variant="primary" disabled={!allowed || !clean || busy}>
+          <Button type="submit" variant="primary" disabled={!allowed || !clean || busy || (restricted && !chosen.length)}>
             {busy && <Spinner />}
             Add channel
           </Button>
