@@ -204,6 +204,24 @@ async fn create_invite_join_and_talk() {
     nb.set_audio_device(Arc::new(bob_audio.clone()));
     assert!(na.join_voice_channel(&made.id, &general, "general").await.is_err(), "a text channel");
     let lounge = na.create_community_channel(&made.id, "Lounge", true, None).await.unwrap();
+    // A new channel must be private before the first event reaches members.
+    let readers = na.create_community_role(&made.id, "Readers", None, vec![]).await.unwrap();
+    let shelf = na.create_community_category(&made.id, "Private shelf").await.unwrap();
+    let private = na.create_channel_with_access(&made.id, "reviews", false, Some(shelf.clone()), Some(vec![readers.clone()])).await.unwrap();
+    assert!(!nb.community(&made.id).await.unwrap().channels.iter().any(|c| c.id == private));
+    let bob_id = bob.state().unwrap().profile.unwrap().identity_id;
+    na.set_community_member_roles(&made.id, &bob_id, vec![readers]).await.unwrap();
+    na.set_channel_limit(&made.id, private.clone(), 30, false).await.unwrap();
+    let refreshed = nb.community(&made.id).await.unwrap();
+    assert_eq!(refreshed.channels.iter().find(|c| c.id == private).unwrap().slow_mode_seconds, Some(30));
+    nb.send_community_message(&made.id, &private, "First", "slow1", None, vec![], vec![]).await.unwrap();
+    assert!(nb.send_community_message(&made.id, &private, "Second", "slow2", None, vec![], vec![]).await.is_err());
+    assert!(na.delete_category_with_channels(&made.id, shelf.clone(), vec![]).await.is_err());
+    na.delete_category_with_channels(&made.id, shelf, vec![private.clone()]).await.unwrap();
+    assert!(!na.community(&made.id).await.unwrap().channels.iter().any(|c| c.id == private));
+    assert!(nb.set_channel_limit(&made.id, lounge.clone(), 256, true).await.is_err());
+    na.set_channel_limit(&made.id, lounge.clone(), 256, true).await.unwrap();
+    assert_eq!(nb.community(&made.id).await.unwrap().channels.iter().find(|c| c.id == lounge).unwrap().voice_kbps, Some(256));
     let call = na.join_voice_channel(&made.id, &lounge, "Lounge").await.unwrap();
     assert_eq!((call.chat_id.as_str(), call.state, call.group), (lounge.as_str(), CallState::Active, true));
     let call = nb.join_voice_channel(&made.id, &lounge, "Lounge").await.unwrap();
