@@ -629,7 +629,7 @@ function ChannelSettingsDialog({
           </Field>
         )}
         {!text && (
-          <Field label="Sound quality" hint="Fixed rates need an excellent direct connection. The current maximum sent is 400 kbps.">
+          <Field label="Sound quality" hint="Fixed rates need an excellent direct connection.">
             <Select label="Sound quality" value={String(quality)} onChange={(value) => setQuality(Number(value))}
               options={[...new Set([0, 32, 64, 96, 128, 192, 256, 320, 400, 510, channel.voiceKbps ?? 0])].sort((a, b) => a - b)
                 .map((kbps) => ({ value: String(kbps), label: kbps ? `${kbps} kbps` : "Automatic" }))} />
