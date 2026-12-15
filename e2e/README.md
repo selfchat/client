@@ -19,6 +19,8 @@ pnpm --filter @selfchat/e2e test
   everyone, and blocking.
 - `groups.spec.ts`: a group of three, with the owner letting one member
   rename it.
+- `text-size.spec.ts`: the largest text size keeps menus and panels inside
+  the window.
 - `real-network.spec.ts`: friend codes and linking a device over the real
   DHT. These are slow and need the internet, so they run nightly, and
   locally only with `SELFCHAT_E2E_REAL_NETWORK=1`.
