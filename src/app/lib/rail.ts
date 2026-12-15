@@ -120,7 +120,7 @@ export function removeFolder(rail: RailEntry[], folderId: string): RailEntry[] {
   );
 }
 
-export function changeFolder(rail: RailEntry[], folderId: string, change: { name?: string; color?: FolderColor }): RailEntry[] {
+export function changeFolder(rail: RailEntry[], folderId: string, change: { name?: string; color?: string }): RailEntry[] {
   return rail.map((e) =>
     e.kind === "folder" && e.id === folderId ? { ...e, name: change.name?.trim() || e.name, color: change.color ?? e.color } : e,
   );

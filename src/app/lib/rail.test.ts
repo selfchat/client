@@ -85,3 +85,11 @@ test("folder drops distinguish gaps, the source, communities and open or closed 
   assert.deepEqual(at(400), { target: "folder:h" });
   assert.deepEqual(at(480), { index: 4 });
 });
+
+test("custom folder colours survive saving, reordering and renaming", () => {
+  const rail = newFolder([c("a"), c("b")], "b", { id: "f", name: "Games", color: "sky" });
+  const saved = changeFolder(rail, "f", { color: "#123456" });
+  const restored = railOf(reorder(saved, ["folder:f", "a"]), ["a", "b"]);
+  assert.equal(folderOf(changeFolder(restored, "f", { name: "Art" }), "b")?.color, "#123456");
+  assert.equal(folderOf(rail, "b")?.color, "sky");
+});

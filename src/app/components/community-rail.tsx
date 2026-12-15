@@ -15,6 +15,8 @@ import { toast } from "@selfchat/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { create } from "zustand";
+import { CustomColor } from "./color-picker";
+import { isHex, pickVars } from "../lib/readable-colors";
 import { AnimatePresence, motion, Reorder, useDragControls, type DragControls } from "motion/react";
 import {
   Bell,
@@ -69,6 +71,7 @@ import {
 } from "../lib/rail";
 
 /** A folder's colour behind its pictures. Spelled out so the styles are generated. */
+const CUSTOM_FOLDER = "bg-current/15 text-(--pick) [[data-theme=paper]_&]:text-(--pick-paper)";
 const FOLDER_BG: Record<FolderColor, string> = {
   volt: "bg-role-volt/15",
   aqua: "bg-role-aqua/15",
@@ -223,9 +226,10 @@ export function useCommunityItems() {
 }
 
 /** Which folder's name and colour are being changed: after New folder, or Rename folder. */
-const useFolderNaming = create<{ folder: string | null; start: (id: string) => void; stop: () => void }>((set) => ({
+const useFolderNaming = create<{ folder: string | null; custom: boolean; start: (id: string, custom?: boolean) => void; stop: () => void }>((set) => ({
   folder: null,
-  start: (folder) => set({ folder }),
+  custom: false,
+  start: (folder, custom = false) => set({ folder, custom }),
   stop: () => set({ folder: null }),
 }));
 
@@ -427,12 +431,16 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
         label: "Colour",
         icon: <Palette />,
         run: () => {},
-        items: FOLDER_COLORS.map((color) => ({
+        items: [...FOLDER_COLORS.map((color) => ({
           label: COLOR_NAME[color],
           icon: <span aria-hidden className={cn("size-3 rounded-full", ROLE_DOT[color])} />,
           disabled: folderColor(f) === color,
           run: () => set(changeFolder(rail, f.id, { color })),
-        })),
+        })), {
+          label: "Custom colour…",
+          icon: <Palette />,
+          run: () => useFolderNaming.getState().start(f.id, true),
+        }],
       },
       { label: "Mark all as read", icon: <CheckCheck />, run: () => inside.forEach((c) => readCommunity(c.id)) },
       allMuted
@@ -619,6 +627,7 @@ function FolderItem({
   const isOpen = useOpenFolders((s) => s.open.includes(folder.id));
   const toggle = useOpenFolders((s) => s.toggle);
   const color = folderColor(folder);
+  const custom = isHex(folder.color);
   const unread = communities.some(hasUnread);
   const mentions = communities.reduce((n, c) => n + mentionCount(c), 0);
   const holdsActive = communities.some((c) => c.id === active);
@@ -642,7 +651,7 @@ function FolderItem({
       {dropTarget && <span aria-hidden className="pointer-events-none absolute -top-1 left-1/2 h-[52px] w-[52px] -translate-x-1/2 rounded-[17px] bg-volt-soft ring-2 ring-volt" />}
       {!isOpen && holdsActive && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-2 bottom-2 -left-px w-[3px] rounded-r-full bg-volt" />}
       {!isOpen && !holdsActive && unread && <span aria-hidden className="absolute top-[22px] -left-px h-2 w-[3px] -translate-y-1/2 rounded-r-full bg-fg" />}
-      <div className={cn("relative flex w-[54px] flex-col items-center rounded-[18px]", isOpen && [FOLDER_BG[color], FOLDER_TEXT[color], "ring-1 ring-current/40 ring-inset"])}>
+      <div style={custom ? pickVars(folder.color) : undefined} className={cn("relative flex w-[54px] flex-col items-center rounded-[18px]", isOpen && [custom ? CUSTOM_FOLDER : [FOLDER_BG[color], FOLDER_TEXT[color]], "ring-1 ring-current/40 ring-inset"])}>
         <FolderButton
           folder={folder}
           communities={communities}
@@ -710,6 +719,7 @@ function FolderButton({
   onContextMenu: (e: React.MouseEvent) => void;
 }) {
   const color = folderColor(folder);
+  const custom = isHex(folder.color);
   return (
     <button
       type="button"
@@ -720,8 +730,9 @@ function FolderButton({
       aria-label={`${folder.name}, folder of ${communities.length}${unread ? ", unread" : ""}${mentions ? `, ${mentions} mention${mentions === 1 ? "" : "s"}` : ""}`}
       data-tooltip={`${folder.name} · ${communities.length} ${communities.length === 1 ? "community" : "communities"}`}
       data-tooltip-side="right"
-      className={cn("relative flex shrink-0 touch-none items-center justify-center", FOLDER_TEXT[color],
-        open ? "h-9 w-full gap-1 rounded-t-[18px] border-b border-current/30" : "mt-1 h-11 w-12 rounded-[12px] rounded-tl-[5px] ring-1 ring-current/60 ring-inset", FOLDER_BG[color])}
+      style={custom ? pickVars(folder.color) : undefined}
+      className={cn("relative flex shrink-0 touch-none items-center justify-center", custom ? CUSTOM_FOLDER : [FOLDER_TEXT[color], FOLDER_BG[color]],
+        open ? "h-9 w-full gap-1 rounded-t-[18px] border-b border-current/30" : "mt-1 h-11 w-12 rounded-[12px] rounded-tl-[5px] ring-1 ring-current/60 ring-inset")}
     >
       {open ? (
         <>
@@ -743,14 +754,16 @@ function FolderButton({
 
 /** A folder's name and colour: after New folder, and from Rename folder. */
 function FolderDialog({ rail, onSave }: { rail: RailEntry[]; onSave: (rail: RailEntry[]) => void }) {
-  const { folder: id, stop } = useFolderNaming();
+  const { folder: id, stop, custom } = useFolderNaming();
   const folder = rail.find((e): e is Folder => e.kind === "folder" && e.id === id);
   const [name, setName] = useState("");
-  const [color, setColor] = useState<FolderColor>("sky");
+  const [color, setColor] = useState("sky");
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     if (folder) {
       setName(folder.name);
-      setColor(folderColor(folder));
+      setColor(isHex(folder.color) ? folder.color : custom ? "#7cb8ff" : folderColor(folder));
+      setEditing(custom || isHex(folder.color));
     }
     // Only when it opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -778,13 +791,26 @@ function FolderDialog({ rail, onSave }: { rail: RailEntry[]; onSave: (rail: Rail
               aria-checked={color === c}
               aria-label={COLOR_NAME[c]}
               data-tooltip={COLOR_NAME[c]}
-              onClick={() => setColor(c)}
+              onClick={() => { setEditing(false); setColor(c); }}
               className={cn("flex size-8 items-center justify-center rounded-full border", color === c ? "border-volt-text" : "border-transparent hover:border-line-strong")}
             >
               <span className={cn("size-5 rounded-full", ROLE_DOT[c])} />
             </button>
           ))}
         </div>
+        <Button type="button" aria-expanded={editing} onClick={() => {
+          if (!editing && !isHex(color)) setColor("#7cb8ff");
+          setEditing(!editing);
+        }}>
+          <Palette /> Custom colour
+        </Button>
+        <AnimatePresence initial={false}>
+          {editing && (
+            <motion.div key="colour" {...collapse} className="overflow-hidden">
+              <CustomColor draft solidOnly label="Folder colour" value={isHex(color) ? color : "#7cb8ff"} onChange={setColor} />
+            </motion.div>
+          )}
+        </AnimatePresence>
         <div className="flex justify-end">
           <Button type="submit" variant="primary" disabled={!name.trim()}>
             Save
