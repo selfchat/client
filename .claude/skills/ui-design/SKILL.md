@@ -56,10 +56,11 @@ the naming skill ("space" for a community), the naming skill wins.
   things that float.
 - Only use the tokens (Tailwind names in brackets), never raw colours:
   - surfaces, back to front: `ground` (window) → `pane` (the panels at the
-    sides: lists, members, details) → `canvas` (the main pane you read in,
+    sides: lists, members, details; the
+    communities bar has its own grey, `rail`) → `canvas` (the main pane you read in,
     `<Pane main>`, and dialogs and menus) → `surface` (cards, inputs) →
     `surface-2` (chips, icon wells) and `hover`. The step from `pane` to
-    `canvas` is what tells the sides from the middle: keep it easy to see
+    `canvas` is what tells the sides from the middle: subtle, but there
   - lines: `line`, and `line-strong` for hover and focus
   - text: `fg` (titles, messages), `muted` (secondary), `faint` (times,
     hints). All three meet 4.5:1 contrast on panes; don't go lighter.

@@ -14,16 +14,17 @@
 [data-theme="graphite"],
 .dark {
   color-scheme: dark;
-  --sc-ground: #050606; /* chrome: the window ground and gutters */
-  --sc-pane: #0c0e0e; /* panel: side panes, the darker of the two shades */
-  --sc-canvas: #181d1c; /* canvas: the main pane, the one you read in, clearly lighter */
-  --sc-surface: #212726; /* raised: popovers, menus, dialogs */
-  --sc-surface-2: #2b3230; /* selected */
+  --sc-ground: #070808; /* chrome: the window ground and gutters */
+  --sc-pane: #0f1211; /* panel: side panes, the darker of the two shades */
+  --sc-rail: #212725; /* the communities bar: grey, apart from the panels beside it */
+  --sc-canvas: #161b1a; /* canvas: the main pane, the one you read in, a subtle step lighter */
+  --sc-surface: #1e2422; /* raised: popovers, menus, dialogs */
+  --sc-surface-2: #282f2d; /* selected */
   --sc-field: #080a0a; /* field: sunken inputs */
-  --sc-composer: #212726; /* the message box: a step up from the canvas, no tint */
-  --sc-composer-edge: #303836;
-  --sc-hover: #272e2c;
-  --sc-border: #2a312f; /* line */
+  --sc-composer: #1e2422; /* the message box: a step up from the canvas, no tint */
+  --sc-composer-edge: #2c3331;
+  --sc-hover: #242a28;
+  --sc-border: #272e2c; /* line */
   --sc-border-strong: #65706b; /* line-control: outlines of controls */
   --sc-fg: #eef2f0; /* ink */
   --sc-muted: #a6afab; /* ink-2 */
@@ -65,6 +66,7 @@
   color-scheme: light;
   --sc-ground: #e2e7e4;
   --sc-pane: #f6f8f7;
+  --sc-rail: #ebf0ed;
   --sc-canvas: #ffffff;
   --sc-surface: #ffffff;
   --sc-surface-2: #eef2f0;
@@ -111,6 +113,7 @@
 @theme inline {
   --color-ground: var(--sc-ground);
   --color-pane: var(--sc-pane);
+  --color-rail: var(--sc-rail);
   --color-surface: var(--sc-surface);
   --color-surface-2: var(--sc-surface-2);
   --color-hover: var(--sc-hover);

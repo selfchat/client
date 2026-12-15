@@ -3487,7 +3487,7 @@ function MediaSection() {
 
 /** Each theme's own colours, so its preview shows it whatever theme is on. */
 const themePreview = {
-  graphite: { ground: "#050606", pane: "#0c0e0e", canvas: "#181d1c", surface: "#2b3230", line: "#2a312f", fg: "#eef2f0" },
+  graphite: { ground: "#070808", pane: "#0f1211", canvas: "#161b1a", surface: "#282f2d", line: "#272e2c", fg: "#eef2f0" },
   paper: { ground: "#e2e7e4", pane: "#f6f8f7", canvas: "#ffffff", surface: "#eef2f0", line: "#dce3df", fg: "#0f1211" },
 };
 function ThemeMini({ t }: { t: (typeof themePreview)["paper"] }) {

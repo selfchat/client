@@ -361,12 +361,12 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
   const shown = order.map((k) => rail.find((e) => keyOf(e) === k)).filter((e): e is RailEntry => !!e);
 
   return (
-    <Pane className={cn("w-[64px] shrink-0 items-center", home && "max-md:hidden")}>
+    <Pane className={cn("w-[64px] shrink-0 items-center bg-rail", home && "max-md:hidden")}>
       {menu.menu}
       {home && (
         <>
           <HomeItem />
-          <div aria-hidden className="h-px w-8 shrink-0 bg-line" />
+          <div aria-hidden className="h-px w-8 shrink-0 bg-line-strong/50" />
         </>
       )}
       <Reorder.Group
@@ -437,7 +437,7 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
           ),
         )}
       </Reorder.Group>
-      <div className="flex w-full justify-center border-t border-line py-2.5">
+      <div className="flex w-full justify-center border-t border-line-strong/30 py-2.5">
         <button
           type="button"
           aria-label="Join or create a community"
@@ -451,7 +451,7 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
               { label: "Create a community", icon: <Plus />, run: () => open("createCommunity") },
             ]);
           }}
-          className="flex size-10 items-center justify-center rounded-[13px] bg-surface-2 text-muted transition-colors hover:bg-hover hover:text-fg"
+          className="flex size-10 items-center justify-center rounded-[13px] bg-canvas text-muted transition-colors hover:bg-surface hover:text-fg"
         >
           <Plus className="size-4" />
         </button>
@@ -492,7 +492,7 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
 
 function Badge({ count }: { count: number }) {
   return (
-    <span className="absolute -right-1 -bottom-1 min-w-[18px] rounded-full bg-volt px-1 text-center text-[11px] leading-[18px] font-semibold text-on-volt ring-2 ring-pane">
+    <span className="absolute -right-1 -bottom-1 min-w-[18px] rounded-full bg-volt px-1 text-center text-[11px] leading-[18px] font-semibold text-on-volt ring-2 ring-rail">
       {count > 99 ? "99+" : count}
     </span>
   );
@@ -620,11 +620,11 @@ function CommunityButton({
           (c.muted || offline) && !active && "opacity-55",
           offline && "grayscale",
           !active && "group-hover:brightness-110",
-          active && "ring-2 ring-volt ring-offset-2 ring-offset-pane",
+          active && "ring-2 ring-volt ring-offset-2 ring-offset-rail",
         )}
       />
       {offline ? (
-        <span role="img" aria-label="Not responding" className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-full bg-danger text-white ring-2 ring-pane">
+        <span role="img" aria-label="Not responding" className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-full bg-danger text-white ring-2 ring-rail">
           <X className="size-3" strokeWidth={3} />
         </span>
       ) : (
@@ -966,7 +966,7 @@ function HomeItem() {
         data-tooltip-side="right"
         className={cn(
           "relative flex size-11 items-center justify-center rounded-[14px] transition-colors",
-          here ? "bg-volt text-on-volt" : "bg-surface-2 text-muted hover:bg-hover hover:text-fg",
+          here ? "bg-volt text-on-volt" : "bg-canvas text-muted hover:bg-surface hover:text-fg",
         )}
       >
         <MessageCircle className="size-5" />
