@@ -87,7 +87,7 @@ export function RoomRow({
       className={cn(
         "group flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors",
         active ? "bg-surface-2" : "hover:bg-hover",
-        action && "pr-[4.5rem]",
+        action && "pr-[5.5rem]",
         hoverAction && "group-hover/room:pr-16 group-has-[:focus-visible]/room:pr-16 group-hover/room:bg-hover",
       )}
     >
