@@ -10,7 +10,7 @@ import { useMenuPosition } from "@selfchat/ui";
 import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import { Car, Clock, Coffee, Flag, Heart, Leaf, Lightbulb, Search, Smile, Trophy } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Spinner, cn, popDown } from "@selfchat/ui";
+import { Avatar, Spinner, cn, popDown } from "@selfchat/ui";
 import {
   EMOJI_GROUPS,
   SKIN_TONES,
@@ -63,6 +63,7 @@ interface Section {
 
 /** A community's own emoji, for the panel: its name and picture. */
 export interface CustomEmojiSet {
+  color: string;
   /** The community's name, for the section and the footer. */
   label: string;
   items: { name: string; picture: string }[];
@@ -168,7 +169,7 @@ export function EmojiPanel({ onPick, custom }: { onPick: (emoji: string) => void
       </div>
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Emoji sections" className="flex w-11 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line py-1">
-          {sections.map(({ key, label, items }) => {
+          {sections.map(({ key, label }) => {
             const on = !results && active === key;
             const Icon = key === "custom" ? null : GROUP_ICON[key];
             return (
@@ -184,7 +185,7 @@ export function EmojiPanel({ onPick, custom }: { onPick: (emoji: string) => void
                   on ? "bg-hover text-fg" : "text-faint",
                 )}
               >
-                {Icon ? <Icon className="size-[18px]" /> : <img src={items[0]?.picture} alt="" className="size-5 object-contain" />}
+                {Icon ? <Icon className="size-[18px]" /> : custom && <Avatar name={custom.label} color={custom.color} size="sm" className="size-5 rounded-md text-[9px]" />}
               </button>
             );
           })}

@@ -140,7 +140,7 @@ function OneColor({ value, onChange, label }: { value: string; onChange: (hex: s
  * gradient); `onChange` gets the new one a moment after it stops changing,
  * so dragging doesn't send a new colour for every step.
  */
-export function CustomColor({ value, onChange, label }: { value: string; onChange: (c: string) => void; label: string }) {
+export function CustomColor({ value, onChange, label, solidOnly, draft }: { solidOnly?: boolean; draft?: boolean; value: string; onChange: (c: string) => void; label: string }) {
   const start = parseGradient(value) ?? { from: isHex(value) ? value : "#7cb8ff", to: "#c9a2ff", angle: 90 };
   const [mode, setMode] = useState<"one" | "gradient">(parseGradient(value) ? "gradient" : "one");
   const [one, setOne] = useState(isHex(value) ? value : start.from);
@@ -148,6 +148,7 @@ export function CustomColor({ value, onChange, label }: { value: string; onChang
   const [stop, setStop] = useState<"from" | "to">("from");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const save = (c: string) => {
+    if (draft) return onChange(c);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => onChange(c), 400);
   };
@@ -172,10 +173,10 @@ export function CustomColor({ value, onChange, label }: { value: string; onChang
   );
   return (
     <div className="flex flex-col gap-3 py-3">
-      <div role="tablist" aria-label={`${label}: one colour or a gradient`} className="flex gap-1">
+      {!solidOnly && <div role="tablist" aria-label={`${label}: one colour or a gradient`} className="flex gap-1">
         {tab("one", "One colour")}
         {tab("gradient", "Gradient")}
-      </div>
+      </div>}
       {mode === "one" ? (
         <OneColor
           label={label}
@@ -230,7 +231,7 @@ export function CustomColor({ value, onChange, label }: { value: string; onChang
           </label>
         </>
       )}
-      <p className="text-[12.5px] text-faint">Colours are made a little lighter or darker where they'd be hard to read.</p>
+      {(!draft || solidOnly) && <p className="text-[12.5px] text-faint">Colours are made a little lighter or darker where they'd be hard to read.</p>}
     </div>
   );
 }

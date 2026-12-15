@@ -2,11 +2,11 @@ import { communitySettingsHash, isCommunityEditor, readCommunitySettings } from 
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Ban, Flag, Link, LogOut, MoreHorizontal, Pencil, Search, Settings, ShieldCheck, Smile, Trash2, Upload, UserMinus, UserPlus, UserRound, Users, X } from "@selfchat/ui/icons";
+import { Folder, Hash, Volume2, Ban, Flag, Link, LogOut, MoreHorizontal, Pencil, Search, Settings, ShieldCheck, Smile, Trash2, Upload, UserMinus, UserPlus, UserRound, Users, X } from "@selfchat/ui/icons";
 import { Avatar, Button, Input, Select, cn, fade, spring } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { EMOJI_FILE_MAX, EMOJI_TYPES, emojiNameFrom, validEmojiName } from "../lib/community-emoji";
-import { canBan, canRemove, isBelowMe, may, memberContact, ME, roleOf, useCommunities, type Community, type CommunityEmoji, type Member } from "../core/communities";
+import { canManageChannels, canBan, canRemove, isBelowMe, may, memberContact, ME, roleOf, useCommunities, type Community, type CommunityEmoji, type Member } from "../core/communities";
 import { useChats, useContacts, useProfile } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { InvitesList, OverviewSection, CommunitySettingsEditor, useCommunityAction, useCommunityDialog, type SettingsSection } from "./community-dialogs";
@@ -36,7 +36,11 @@ interface Section {
 }
 
 export const SECTIONS: Section[] = [
-  { id: "overview", label: "Overview", group: "", icon: Settings, shown: () => true, description: (c) => `How ${c.name} is set up.` },
+  { id: "overview", label: "Overview", group: "Community", icon: Settings, shown: () => true, description: (c) => `How ${c.name} is set up.` },
+  {
+    id: "channels", label: "Channels", group: "Community", icon: Hash, shown: canManageChannels,
+    description: () => "Choose a channel or category to change its settings and permissions.",
+  },
   {
     id: "emoji",
     label: "Emoji",
@@ -80,8 +84,9 @@ function SettingsPage({ community: c, page, target, onClose }: { community: Comm
   const open = (section: SettingsSection) => void navigate({ to: "/settings", hash: communitySettingsHash(c.id, section), replace: true });
   const box = useRef<HTMLDivElement>(null);
   const editor = isCommunityEditor(page);
-  const section = page === "role" ? "roles" : page === "memberRoles" ? "members" : page;
-  const back = () => page === "role" ? open("roles") : page === "memberRoles" ? open("members") : onClose();
+  const channelEditor = ["channelSettings", "renameCategory", "permissions"].includes(page);
+  const section = channelEditor ? "channels" : page === "role" ? "roles" : page === "memberRoles" ? "members" : page;
+  const back = () => channelEditor ? open("channels") : page === "role" ? open("roles") : page === "memberRoles" ? open("members") : onClose();
   const shown = SECTIONS.filter((s) => s.shown(c));
   const current = shown.find((s) => s.id === section) ?? shown[0]!;
   const groups = [...new Set(shown.map((s) => s.group))];
@@ -191,6 +196,37 @@ function SectionBody({ community: c, section, onClose }: { community: Community;
   switch (section) {
     case "overview":
       return <OverviewSection community={c} />;
+    case "channels": {
+      const row = (id: string, name: string, kind: "category" | "text" | "voice") => {
+        const Icon = kind === "category" ? Folder : kind === "voice" ? Volume2 : Hash;
+        const label = kind === "category" ? "Category settings" : kind === "voice" ? "Voice channel settings" : "Channel settings";
+        return (
+          <button key={id} type="button" aria-label={`${label} for ${name}`}
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-sm hover:bg-hover"
+            onClick={() => show(kind === "category" ? "renameCategory" : "channelSettings", c.id, id)}>
+            <Icon className="size-4 shrink-0 text-muted" />
+            <span className="flex-1 truncate text-left">{name}</span>
+            <Pencil className="size-4 shrink-0 text-muted" />
+          </button>
+        );
+      };
+      const channels = (ids: string[]) => ids.map((id) => {
+        const channel = c.channels[id];
+        return channel && row(id, channel.name, channel.kind);
+      });
+      return (
+        <div className="flex flex-col gap-3">
+          {!c.loose.length && !c.categories.length && <p className="text-sm text-muted">No channels yet.</p>}
+          {c.loose.length > 0 && <div className="rounded-xl border border-line bg-surface p-1">{channels(c.loose)}</div>}
+          {c.categories.map((category) => (
+            <div key={category.id} className="rounded-xl border border-line bg-surface p-1">
+              {row(category.id, category.name, "category")}
+              <div className="pl-5">{channels(category.channels)}</div>
+            </div>
+          ))}
+        </div>
+      );
+    }
     case "emoji":
       return <EmojiSection community={c} />;
     case "members":

@@ -7,6 +7,18 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { CaptureSource } from "./api";
 
+const sessions = new WeakMap<MediaStream, number>();
+
+export async function shareGameAudio(stream: MediaStream, channel: string) {
+  const session = sessions.get(stream);
+  if (!session) throw new Error("Choose a game window to share its sound.");
+  await invoke("share_game_audio", { session, channel });
+}
+
+export function detectGames() {
+  return invoke<string[]>("detect_games");
+}
+
 /** Windows only sends a frame when something changes; a still screen is drawn again this often so it keeps going. */
 const REDRAW_MS = 1000;
 
@@ -57,6 +69,7 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
     clearInterval(redraw);
     last?.close();
     last = null;
+    sessions.delete(stream);
     if (session) void invoke("stop_capture", { session }).catch(() => {});
   };
   // Stopping the share (the call's Stop sharing) stops the capture too.
@@ -123,5 +136,6 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
   }
   // Start with a picture rather than an empty frame, unless it's slow to come.
   await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 4000))]);
+  if (!done) sessions.set(stream, session);
   return stream;
 }

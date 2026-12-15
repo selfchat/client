@@ -584,8 +584,7 @@ impl Net {
     /// when it's off. Off again at the start of every call.
     pub fn set_video_track(&self, track: VideoTrack, on: bool) {
         let changed = self.slot(|s| match s.as_mut() {
-            // Voice channels carry voice only.
-            Some(s) if s.voice.is_some() => false,
+            Some(s) if s.voice.is_some() && (track == VideoTrack::Camera || (on && s.info.games.is_none())) => false,
             Some(s) => {
                 let (flag, shown) = match track {
                     VideoTrack::Camera => (&s.video.camera, &mut s.info.camera),
@@ -593,6 +592,9 @@ impl Net {
                 };
                 let was = flag.swap(on, Ordering::Relaxed);
                 *shown = on;
+                if let Some(room) = &s.voice {
+                    room.set_screen(on);
+                }
                 if on && !was {
                     // A track starting again starts with a keyframe.
                     if let Some(session) = &s.session {
@@ -618,6 +620,9 @@ impl Net {
     /// keep up.
     pub fn send_video(&self, stream: Vec<u8>) -> Result<crate::VideoSent> {
         let (frame, _) = VideoFrame::decode(&stream).ok_or_else(|| Error::Protocol("That isn't a video frame.".into()))?;
+        if let Some(room) = self.slot(|s| s.as_ref().and_then(|s| s.voice.clone())) {
+            return Ok(room.send_screen(frame, stream));
+        }
         let Some(session) = self.slot(|s| s.as_ref().and_then(|s| s.session.clone())) else { return Ok(crate::VideoSent::default()) };
         if !session.video.on(frame.track) {
             return Ok(crate::VideoSent::default());
@@ -847,6 +852,7 @@ impl Net {
             camera: false,
             screen: false,
             muted_by_moderator: false,
+            games: None,
         };
         self.slot(|s| {
             if s.is_some() {
@@ -1074,6 +1080,7 @@ impl Net {
                     camera: false,
                     screen: false,
                     muted_by_moderator: false,
+                    games: None,
                 }, self.switches());
                 slot.device = Some(remote.to_owned());
                 slot.caller = Some(from.clone());
@@ -1218,6 +1225,7 @@ impl Net {
             camera: false,
             screen: false,
             muted_by_moderator: false,
+            games: None,
         }, self.switches());
         slot.started_at = Some(going.started_at);
         self.slot(|s| {

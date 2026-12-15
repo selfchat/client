@@ -18,7 +18,31 @@ use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// The commands here, for the handler in `lib.rs`.
-pub const COMMANDS: [&str; 4] = ["capture_sources", "start_capture", "stop_capture", "set_capture_limits"];
+pub const COMMANDS: [&str; 6] = ["detect_games", "share_game_audio", "capture_sources", "start_capture", "stop_capture", "set_capture_limits"];
+
+#[tauri::command]
+pub async fn detect_games() -> Vec<String> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(imp::games).await.unwrap_or_default();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+#[tauri::command]
+pub async fn share_game_audio(app: tauri::AppHandle, session: u32, channel: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        let net = app.state::<crate::NetState>().0.lock().await.clone().ok_or("The call ended.")?;
+        let send = net.game_audio(&channel).map_err(|e| e.to_string())?;
+        imp::sound(session, send).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, session, channel);
+        Err("This device can't share game audio.".into())
+    }
+}
 
 /// A screen or an app's window you can share (`CaptureSource` in the app).
 #[derive(Debug, Clone, Serialize)]
@@ -344,7 +368,7 @@ mod imp {
     }
 
     /// The app a window belongs to, from its program's name ("Code", "Firefox").
-    fn app_name(hwnd: HWND) -> Option<String> {
+    fn process_id(hwnd: HWND) -> Option<u32> {
         let mut pid = 0u32;
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
@@ -353,8 +377,13 @@ mod imp {
         }
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         if pid == unsafe { GetCurrentProcessId() } {
-            return Some("selfchat".into());
+            return None;
         }
+        Some(pid)
+    }
+
+    fn executable(hwnd: HWND) -> Option<String> {
+        let pid = process_id(hwnd)?;
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
         let mut buf = [0u16; 1024];
@@ -366,13 +395,73 @@ mod imp {
         if !ok {
             return None;
         }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        if let Some(name) = description(&path) {
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+
+    fn app_name(hwnd: HWND) -> Option<String> {
+        let path = executable(hwnd)?;
+        program_name(&path)
+    }
+
+    fn program_name(path: &str) -> Option<String> {
+        if let Some(name) = description(path) {
             return Some(name);
         }
         let stem = std::path::Path::new(&path).file_stem()?.to_string_lossy().to_string();
         let mut chars = stem.chars();
         Some(chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or(stem))
+    }
+
+    fn game_path(path: &str) -> bool {
+        let Some(dir) = std::path::Path::new(path).parent() else { return false };
+        let lower = path.to_ascii_lowercase().replace(char::from(92), "/");
+        // Avoid probing network paths or treating launcher helpers as games.
+        if lower.starts_with("//") || !lower.ends_with(".exe") { return false; }
+        let file = lower.rsplit('/').next().unwrap_or_default();
+        if ["launcher", "crashreport", "crashpad", "unins", "updater", "anticheat"].iter().any(|word| file.contains(word)) {
+            return false;
+        }
+        lower.ends_with("-win64-shipping.exe") || lower.contains("/steamapps/common/")
+            || lower.contains("/xboxgames/") || dir.join("UnityPlayer.dll").is_file()
+            || dir.join("gameinfo.txt").is_file()
+    }
+
+    #[test]
+    fn detects_game_installations_without_using_window_titles() {
+        assert!(game_path("C:/Library/SteamApps/Common/Chess/Chess.exe"));
+        assert!(game_path("C:/XboxGames/Chess/Content/Chess.exe"));
+        assert!(game_path("C:/Games/Chess-Win64-Shipping.exe"));
+        assert!(!game_path("C:/Library/steamapps/common/Chess/CrashReporter.exe"));
+        assert!(!game_path("C:/Tools/Notes.exe"));
+        assert!(!game_path("//remote/steamapps/common/Chess/Chess.exe"));
+    }
+
+    pub fn games() -> Vec<String> {
+        // Include minimised games. Never read titles or capture thumbnails.
+        unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
+            // SAFETY: EnumWindows calls synchronously with the Vec below.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- synchronous window enumeration
+            unsafe {
+                if IsWindowVisible(hwnd).as_bool() && GetWindow(hwnd, GW_OWNER).is_err() {
+                    (*(data.0 as *mut Vec<HWND>)).push(hwnd);
+                }
+            }
+            BOOL(1)
+        }
+        let mut windows: Vec<HWND> = Vec::new();
+        // SAFETY: the callback borrows windows only for this call.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- synchronous window enumeration
+        unsafe { let _ = EnumWindows(Some(collect), LPARAM(&mut windows as *mut _ as isize)); }
+        let mut games = Vec::new();
+        for hwnd in windows {
+            let Some(path) = executable(hwnd) else { continue };
+            if !game_path(&path) { continue; }
+            if let Some(name) = program_name(&path) {
+                if !name.trim().is_empty() && name.len() <= 96 && !games.contains(&name) { games.push(name); }
+            }
+        }
+        games.sort();
+        games
     }
 
     /// The name a program gives itself ("Microsoft Edge"), from its file's
@@ -549,6 +638,8 @@ mod imp {
     /// One capture going on, kept until it's stopped or its window closes.
     struct Capture {
         session: GraphicsCaptureSession,
+        pid: Option<u32>,
+        sound_started: bool,
         pool: Direct3D11CaptureFramePool,
         stopped: Arc<AtomicBool>,
         limits: Arc<Limits>,
@@ -610,6 +701,7 @@ mod imp {
         }
         let (kind, raw) = id.split_once(':').ok_or("That isn't something to share.")?;
         let raw: isize = raw.parse().map_err(|_| "That isn't something to share.")?;
+        let pid = if kind == "window" { process_id(HWND(raw as *mut c_void)) } else { None };
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(err)?;
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let item: GraphicsCaptureItem = unsafe {
@@ -761,7 +853,7 @@ mod imp {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get_or_insert_with(HashMap::new)
-            .insert(number, Capture { session, pool, stopped, limits });
+            .insert(number, Capture { session, pool, stopped, limits, pid, sound_started: false });
         Ok(number)
     }
 
@@ -770,6 +862,27 @@ mod imp {
             c.limits.max_height.store(max_height, Ordering::Relaxed);
             c.limits.max_fps.store(max_fps.max(1), Ordering::Relaxed);
         }
+    }
+
+    pub async fn sound(number: u32, send: impl FnMut(&[f32]) -> bool + Send + 'static) -> Result<(), String> {
+        let (pid, stopped) = {
+            let mut captures = CAPTURES.lock().unwrap_or_else(|p| p.into_inner());
+            let c = captures.as_mut().and_then(|m| m.get_mut(&number)).ok_or("That window closed.")?;
+            let pid = c.pid.ok_or("Choose a game window to share its sound.")?;
+            if c.sound_started { return Err("Already sharing sound.".into()); }
+            c.sound_started = true;
+            (pid, c.stopped.clone())
+        };
+        let (ready, started) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            if wasapi::initialize_mta().is_err() { return; }
+            let _ = crate::game_audio::capture(pid, stopped, send, ready);
+            // SAFETY: all audio objects dropped on the thread that initialised COM.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- balance initialize_mta
+            unsafe { wasapi::deinitialize(); }
+        });
+        tokio::time::timeout(Duration::from_secs(5), started).await.ok().and_then(Result::ok)
+            .ok_or_else(|| "Couldn't share this app's sound. Your screen is still shared.".into())
     }
 
     pub fn stop(number: u32) {

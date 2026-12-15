@@ -3,6 +3,8 @@
 
 mod audio;
 mod capture;
+#[cfg(windows)]
+mod game_audio;
 mod commands;
 mod files;
 mod hello;
@@ -223,6 +225,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             hang_up,
             set_microphone,
             set_deafened,
+            set_game_activity,
             set_call_video,
             set_video_decodes,
             ask_for_keyframe,
@@ -486,6 +489,8 @@ pub fn run() {
             let raw: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
                 video::send_video,
                 video::watch_video,
+                capture::detect_games,
+                capture::share_game_audio,
                 capture::capture_sources,
                 capture::start_capture,
                 capture::stop_capture,

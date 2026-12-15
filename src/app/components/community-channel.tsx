@@ -5,6 +5,8 @@
  * or, in a voice channel, a tile for each person in it. The members or
  * pinned panel sits beside it, or slides over it in a narrow window.
  */
+import { ActivityControls, GameDetails, LiveBadge } from "./game-activity";
+import { watchStream } from "./call";
 import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -639,6 +641,7 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
         {joined ? (
           <>
             <p className="text-[13px] text-muted">You're in {channel.name}. Mute, turn off sound or leave from the controls in the bottom left. Right-click someone for their volume.</p>
+            <ActivityControls key={channel.id} channel={channel.id} />
             <Button variant="danger" onClick={leaveVoiceChannel}>
               <LogOut /> Leave voice channel
             </Button>
@@ -697,6 +700,9 @@ function VoiceTile({ person: p, onMenu, source }: { source: ReturnType<typeof us
         {p.name}
         {p.you && <span className="font-normal text-faint"> (you)</span>}
       </span>
+      {p.live && <LiveBadge />}
+      {p.live && !p.you && <Button size="sm" onClick={() => watchStream(p.id)}>Watch stream</Button>}
+      {p.game && <GameDetails game={p.game} you={p.you} />}
     </motion.li>
   );
 }

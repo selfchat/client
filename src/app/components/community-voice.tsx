@@ -26,6 +26,8 @@ export interface VoicePerson {
   color: string;
   avatar: string | null;
   you: boolean;
+  live: boolean;
+  game?: import("../core/bindings").GameActivity;
   talking: boolean;
   muted: boolean;
   deafened: boolean;
@@ -85,6 +87,8 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
     color: m.color,
     avatar: pictures.get(m.id) ?? null,
     you: false,
+    live: !!(inChannel && call.people.some((person) => person.identity === m.id && person.screen)),
+    game: inChannel ? call.games?.[m.id] : undefined,
     // On a server, from what you hear, or from what it says while you hear nothing.
     talking: !LIVE ? talking === m.id : !!(inChannel && !call.deafened ? levels?.talking : told)?.includes(m.id),
     muted: muted.includes(m.id),
@@ -98,6 +102,8 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
       color: profile.color,
       avatar: profile.avatar ?? null,
       you: true,
+      live: !!call.screen,
+      game: call.games?.[profile.identityId],
       talking: !!levels?.me,
       muted: !call?.microphone,
       deafened: !!call?.deafened,

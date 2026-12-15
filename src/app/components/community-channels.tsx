@@ -8,6 +8,7 @@ import { channelPath } from "../core/chat-tabs";
  * channels can drag channels and categories (or move them from their menus)
  * and add a channel from a category's +.
  */
+import { LiveBadge } from "./game-activity";
 import { VoiceActivity, leaveVoiceChannel } from "./community-voice";
 import { VolumeOff } from "@selfchat/ui/icons";
 import { useRef } from "react";
@@ -445,7 +446,9 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
             <span className={cn("min-w-0 flex-1 truncate text-[13px]", p.talking ? "text-fg" : "text-muted")}>
               {p.name}
               {p.you && <span className="text-faint"> (you)</span>}
+              {p.game && <span className="block truncate text-[11.5px] text-muted">Playing {p.game.title}</span>}
             </span>
+            {p.live && <LiveBadge />}
             {p.deafened && <VolumeOff aria-label="Sound off" className="size-3.5 shrink-0 text-faint" />}
             {(p.muted || p.silenced) && (
               <MicOff aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"} className={cn("size-3.5 shrink-0", p.silenced ? "text-danger" : "text-faint")} />

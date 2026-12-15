@@ -14,8 +14,11 @@ import { AnimatePresence, motion } from "motion/react";
 import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Monitor, MonitorUp, MonitorX, RefreshCw, Settings, Video } from "@selfchat/ui/icons";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
-import { Button, Dialog, Select, Spinner, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
+import { Button, Dialog, Select, Spinner, Switch, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
 import { chooseScreen, startScreenShare, stopScreenShare, useMyVideo, useScreenShare, type ShareOptions } from "../core/video";
+import { useCall } from "../core/queries";
+import { shareGameAudio } from "../core/native-capture";
+import { canDetectGames } from "../core/game-detection";
 import { cameraPlatform } from "../lib/camera";
 import { useVideoSettings } from "../core/voice";
 import { api, type CallInfo, type CaptureSource } from "../core/api";
@@ -84,30 +87,57 @@ function refusedText(): string {
  * share, or the system's where it must. While you're sharing, what you
  * choose takes the place of what you were sharing.
  */
+// A picker can outlive the call or a moderator can move you while it is open.
+async function audience() {
+  const call = await api.currentCall();
+  return call ? JSON.stringify([call.id, call.chatId, call.answeredAt]) : null;
+}
+
+async function sameAudience(stream: MediaStream, expected: string | null) {
+  if (expected && (await audience().catch(() => null)) === expected) return true;
+  stream.getTracks().forEach((t) => t.stop());
+  return false;
+}
+
 export async function shareScreen() {
+  const expected = await audience().catch(() => null);
+  if (!expected) return;
   const sources = await api.captureSources().catch(() => null);
   if (sources) {
-    usePicker.setState({ open: true });
+    usePicker.setState({ open: true, expected });
     return;
   }
   const options = useShareOptions.getState().options;
   try {
     const stream = await chooseScreen(options);
-    await startScreenShare(stream, options);
+    if (await sameAudience(stream, expected)) await startScreenShare(stream, options);
   } catch (e) {
     shareFailed(e);
   }
 }
 
 /** Shares the screen or window you chose in selfchat's picker. */
-async function shareSource(source: CaptureSource) {
+async function shareSource(source: CaptureSource, soundChannel?: string) {
+  const expected = usePicker.getState().expected;
   const options = useShareOptions.getState().options;
   try {
     const stream = await api.captureSource(source.id, options.maxHeight, options.maxFps);
+    if (!(await sameAudience(stream, expected))) return;
     const track = stream.getVideoTracks()[0];
     // Sharp text to start; the sender switches to motion when a game or a video plays.
     if (track) track.contentHint = "detail";
     await startScreenShare(stream, options, source.kind === "window" ? (source.app ?? source.name) : source.name);
+    if (soundChannel && useScreenShare.getState().stream === stream) {
+      try {
+        await shareGameAudio(stream, soundChannel);
+      } catch {
+        if (useScreenShare.getState().stream === stream) {
+          useMyVideo.getState().set({ error: "Couldn't share this app's sound. Your screen is still shared." });
+        }
+        return;
+      }
+      if (useScreenShare.getState().stream === stream) useScreenShare.setState({ withAudio: true });
+    }
   } catch (e) {
     shareFailed(e);
   }
@@ -123,7 +153,7 @@ function shareFailed(e: unknown) {
 }
 
 /** Whether selfchat's own picker is open. */
-const usePicker = create<{ open: boolean }>(() => ({ open: false }));
+const usePicker = create<{ open: boolean; expected: string | null }>(() => ({ open: false, expected: null }));
 
 /** How often the thumbnails catch up while the picker is open. */
 const REFRESH_MS = 2000;
@@ -147,6 +177,8 @@ function optionsLine(o: ShareOptions): string {
  */
 export function ScreenPicker() {
   const open = usePicker((s) => s.open);
+  const call = useCall().data;
+  const [sound, setSound] = useState(false);
   const close = () => usePicker.setState({ open: false });
   const [sources, setSources] = useState<CaptureSource[] | null>(null);
   const [tab, setTab] = useState<CaptureSource["kind"]>("window");
@@ -163,6 +195,7 @@ export function ScreenPicker() {
   useEffect(() => {
     if (!open) return;
     setSources(null);
+    setSound(false);
     setSettings(false);
     let live = true;
     let first = true;
@@ -188,7 +221,7 @@ export function ScreenPicker() {
   const list = (sources ?? []).filter((s) => s.kind === tab);
   const share = (source: CaptureSource) => {
     close();
-    void shareSource(source);
+    void shareSource(source, sound && source.kind === "window" && call?.games ? call.chatId : undefined);
   };
   const current = TABS.find((t) => t.id === tab)!;
 
@@ -201,7 +234,7 @@ export function ScreenPicker() {
             type="button"
             role="tab"
             aria-selected={tab === id}
-            onClick={() => setTab(id)}
+            onClick={() => { setTab(id); setSound(false); }}
             className={cn(
               "relative isolate flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-[13.5px] whitespace-nowrap transition-colors",
               tab === id ? "font-medium text-fg" : "text-muted hover:text-fg",
@@ -214,6 +247,15 @@ export function ScreenPicker() {
         ))}
       </div>
 
+      {canDetectGames && call?.games && tab === "window" && (
+        <div className="mt-3 flex items-center justify-between gap-4 rounded-xl bg-surface-2 px-3 py-2">
+          <div>
+            <p className="text-sm font-medium">Share game audio</p>
+            <p className="text-[12.5px] text-muted">Everyone here hears this app and its other windows, even when your microphone is off.</p>
+          </div>
+          <Switch label="Share game audio" checked={sound} onCheckedChange={setSound} />
+        </div>
+      )}
       <div role="list" aria-label={current.label} className="-mx-1 mt-4 grid max-h-[58vh] grid-cols-1 gap-x-4 gap-y-3 overflow-y-auto p-1 sm:grid-cols-2">
         {!sources ? (
           <div className="col-span-full flex justify-center py-20">

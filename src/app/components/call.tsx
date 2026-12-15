@@ -43,6 +43,7 @@ import { useCallKeys, useShortcutLabel, useVoiceSettings } from "../core/voice";
 import { CallVolume, LevelMeter, SignalBars } from "./audio-controls";
 import { SelfView } from "./camera";
 import { useInFront } from "../lib/in-front";
+import { useGameDetection } from "../core/game-detection";
 import { setCamera, stopScreenShare, useCallVideo, useMyVideo, useScreenShare, useShowingTracks, videoHub } from "../core/video";
 import { CAN_SHARE_SCREEN, ScreenPicker, ShareControl, shareScreen } from "./share-screen";
 import type { VideoTrackName } from "../lib/video-frame";
@@ -110,6 +111,7 @@ export function CallBar() {
   useCallKeys(call);
   useCallSampling(call?.state === "active" ? call.id : null);
   useCallVideo(call);
+  useGameDetection(call);
 
   useEffect(() => {
     if (!notice) return;
@@ -143,11 +145,16 @@ export function useCallLevels(live: boolean) {
   return useQuery({ queryKey: ["call-levels"], queryFn: () => api.callLevels(), enabled: live, refetchInterval: live ? 150 : false }).data;
 }
 
-/** Whether the strip at the top is open to the big call view. Kept for the call. */
-const useCallOpen = create<{ open: boolean; toggle: () => void; close: () => void }>((set) => ({
+/** Open the call on the person selected in the voice channel. */
+export function watchStream(identity: string) {
+  useCallOpen.setState({ open: true, watch: identity });
+}
+
+const useCallOpen = create<{ open: boolean; watch: string | null; toggle: () => void; close: () => void }>((set) => ({
   open: false,
+  watch: null,
   toggle: () => set((s) => ({ open: !s.open })),
-  close: () => set({ open: false }),
+  close: () => set({ open: false, watch: null }),
 }));
 
 /**
@@ -198,6 +205,13 @@ function CallPanel({ call }: { call: CallInfo }) {
   const myCamera = useMyVideo((s) => s.camera);
   // Something you clicked to see big, while it shows.
   const [pinned, setPinned] = useState<{ identity: string; track: VideoTrackName } | null>(null);
+  const watch = useCallOpen((s) => s.watch);
+  useEffect(() => {
+    if (watch) {
+      setPinned({ identity: watch, track: "screen" });
+      useCallOpen.setState({ watch: null });
+    }
+  }, [watch]);
   const isShowing = (x: { identity: string; track: VideoTrackName }) => (x.track === "screen" ? screens : showing).includes(x.identity);
   const pin = pinned && isShowing(pinned) ? pinned : null;
   // A shared screen takes the stage; in a direct call, so does their camera.
@@ -209,6 +223,7 @@ function CallPanel({ call }: { call: CallInfo }) {
   const stage = stagePick && stageTile ? { ...stageTile, track: stagePick.track } : null;
   const grid = !stage && call.group && (showing.length > 0 || !!myCamera);
   const sharing = useScreenShare((s) => s.stream);
+  const withAudio = useScreenShare((s) => s.withAudio);
   const sharingWhat = useScreenShare((s) => s.what);
   const videoError = useMyVideo((s) => s.error);
   const stageBox = useRef<HTMLDivElement>(null);
@@ -399,7 +414,7 @@ function CallPanel({ call }: { call: CallInfo }) {
               </span>
               <p className="min-w-0 flex-1 truncate text-[12.5px]">
                 <span className="font-medium">You're sharing</span>
-                <span className="text-muted">{sharingWhat ? ` · ${sharingWhat}` : " your screen"}</span>
+                <span className="text-muted">{sharingWhat ? ` · ${sharingWhat}` : " your screen"}{withAudio && " with game audio"}</span>
               </p>
               <Button size="sm" variant="ghost" className="text-fg" onClick={() => void shareScreen()}>
                 <RefreshCw />
@@ -1103,7 +1118,7 @@ function CallControls({ call, big = false, bar = false, up = false }: { call: Ca
   const microphoneKey = useShortcutLabel("microphone");
   const soundKey = useShortcutLabel("sound");
   const tip = (text: string, key: string | null) => (key ? `${text} (${key})` : text);
-  // A voice channel carries voice only: no camera or screen.
+  // Voice channels can share a screen once the server acknowledges support.
   const voiceOnly = findChannel(call.chatId)?.channel.kind === "voice";
   return (
     <div className={cn("flex shrink-0 items-center", big ? "gap-2" : "gap-0.5")}>
@@ -1162,7 +1177,7 @@ function CallControls({ call, big = false, bar = false, up = false }: { call: Ca
         </Button>
       )}
       {/* In the big view and the small call at the top; the corner dock has no room, and the sharing bar stops it. */}
-      {CAN_DO_VIDEO && CAN_SHARE_SCREEN && (big || bar) && !voiceOnly && <ShareControl call={call} big={big} above={above} />}
+      {CAN_DO_VIDEO && CAN_SHARE_SCREEN && (big || bar) && (!voiceOnly || call.games != null) && <ShareControl call={call} big={big} above={above} />}
       <Button
         size={size}
         variant="danger"

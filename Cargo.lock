@@ -6517,7 +6517,7 @@ dependencies = [
  "selfchat-core",
  "selfchat-gifs",
  "selfchat-mailbox",
- "selfchat-proto 0.39.0",
+ "selfchat-proto 0.40.0",
  "serde",
  "serde_json",
  "specta",
@@ -6540,6 +6540,7 @@ dependencies = [
  "tracing-subscriber",
  "user-idle",
  "uuid",
+ "wasapi",
  "webview2-com",
  "windows",
  "windows-future",
@@ -6578,7 +6579,7 @@ dependencies = [
  "rustls",
  "rusty-s3",
  "selfchat-mailbox",
- "selfchat-proto 0.39.0",
+ "selfchat-proto 0.40.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6613,8 +6614,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-mailbox"
-version = "0.33.0"
-source = "git+https://github.com/selfchat/mailbox-server?tag=v0.33.0#d70050d14239dcab0c21527eaa32aa8e8721a112"
+version = "0.35.0"
+source = "git+https://github.com/selfchat/mailbox-server?tag=v0.35.0#607c33bab60463d26d460bb5d01fee30600949ac"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6629,7 +6630,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "rand 0.8.8",
  "reqwest",
- "selfchat-proto 0.39.0",
+ "selfchat-proto 0.40.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -6663,8 +6664,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-proto"
-version = "0.39.0"
-source = "git+https://github.com/selfchat/proto?tag=v0.39.0#caf3c75b4ebf4eb107cbbbfeece5535661e24f5e"
+version = "0.40.0"
+source = "git+https://github.com/selfchat/proto?tag=v0.40.0#e28a7e20ee77c859dea4b22bf51b2197369cc92b"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -8213,7 +8214,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -8850,6 +8851,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
+]
+
+[[package]]
+name = "wasapi"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32e4ed60842571ae526fc0acb9b6fdba517eb22d32611ab1f5b7bec128e12425"
+dependencies = [
+ "log",
+ "num-integer",
+ "thiserror 2.0.21",
+ "windows",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
