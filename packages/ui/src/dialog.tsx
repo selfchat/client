@@ -60,7 +60,7 @@ export function Dialog({
         aria-describedby={description ? about : undefined}
         tabIndex={-1}
         className={cn(
-          "relative max-h-full w-full max-w-md overflow-x-hidden overflow-y-auto rounded-[18px] border border-line bg-pane p-5 shadow-pane outline-none sm:p-6",
+          "relative max-h-full w-full max-w-md overflow-x-hidden overflow-y-auto rounded-[18px] border border-line bg-canvas p-5 shadow-pane outline-none sm:p-6",
           className,
         )}
       >

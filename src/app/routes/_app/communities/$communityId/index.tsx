@@ -26,7 +26,7 @@ function NoChannel() {
   if (channel) return <Navigate to="/communities/$communityId/$channelId" params={{ communityId, channelId: channel }} />;
   if (community.offline) return <CommunityOfflinePage community={community} />;
   return (
-    <Pane className="flex-1 items-center justify-center">
+    <Pane main className="flex-1 items-center justify-center">
       <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
         <span className="flex size-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">
           <Hash className="size-5" />

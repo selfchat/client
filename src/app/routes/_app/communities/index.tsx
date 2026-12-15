@@ -23,12 +23,12 @@ function NoCommunities() {
   if (first) return <Navigate to="/communities/$communityId" params={{ communityId: first.id }} />;
   if (!loaded)
     return (
-      <Pane className="flex-1 items-center justify-center">
+      <Pane main className="flex-1 items-center justify-center">
         <Spinner />
       </Pane>
     );
   return (
-    <Pane className="flex-1 items-center justify-center">
+    <Pane main className="flex-1 items-center justify-center">
       <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
         <span className="flex size-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">
           <LayoutGrid className="size-5" />

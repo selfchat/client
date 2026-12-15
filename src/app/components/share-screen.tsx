@@ -527,7 +527,7 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
               role="menu"
               aria-label="Screen sharing options"
               style={{ position: "fixed", width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
-              className="z-50 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-line bg-pane p-1.5 shadow-pane"
+              className="z-50 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-line bg-canvas p-1.5 shadow-pane"
             >
               {sharing && <ShareItem icon={<MonitorX />} label="Stop sharing" run={() => void stopScreenShare()} close={() => setOpen(false)} />}
               {game && (

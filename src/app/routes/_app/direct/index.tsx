@@ -41,7 +41,7 @@ function Friends() {
     .filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
-    <Pane className="min-w-0 flex-1">
+    <Pane main className="min-w-0 flex-1">
       <PaneHeader className="gap-1.5">
         <BackToChats />
         <Users className="size-4 text-muted" />

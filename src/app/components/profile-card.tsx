@@ -189,7 +189,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
       tabIndex={-1}
       aria-label={`${name}'s profile`}
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? 0, width: WIDTH, transformOrigin: pos?.origin }}
-      className="fixed z-[60] max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[18px] border border-line bg-pane shadow-pane"
+      className="fixed z-[60] max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[18px] border border-line bg-canvas shadow-pane"
     >
       {/* A banner in their colour, softened so text on the card stays calm. */}
       <div className="h-[104px]" style={bannerStyle(isMe ? me!.banner : contact!.banner, color)} />
@@ -234,7 +234,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
         </div>
       )}
       <div className="px-4 pb-4">
-        <div className="-mt-10 w-fit rounded-[30px] bg-pane p-1">
+        <div className="-mt-10 w-fit rounded-[30px] bg-canvas p-1">
           <Avatar name={name} color={color} src={avatar} size="xl" status={presence} />
         </div>
         <h3 className="mt-2 truncate font-display text-[19px] font-semibold tracking-tight">

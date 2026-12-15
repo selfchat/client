@@ -494,7 +494,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
   };
 
   return (
-    <Pane className="relative min-w-0 flex-1">
+    <Pane main className="relative min-w-0 flex-1">
       <DropOverlay shown={outgoing.dragging && !offline} to={`#${channel.name}`} note="Up to 10 files, 100 MB each. Everyone in the channel can see them." />
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <ChannelHeader
@@ -607,7 +607,7 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
   const call = useCall().data ?? null;
   const menu = useVoicePersonMenu(community, channel);
   return (
-    <Pane className="min-w-0 flex-1">
+    <Pane main className="min-w-0 flex-1">
       {menu.element}
       <ChannelHeader community={community} channel={channel} membersShown={membersShown} onToggleMembers={onToggleMembers} />
       <AnimatePresence initial={false}>

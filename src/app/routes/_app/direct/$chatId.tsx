@@ -121,7 +121,7 @@ function ChatScreen() {
 
   if (!chat) {
     return (
-      <Pane className="flex-1 items-center justify-center">
+      <Pane main className="flex-1 items-center justify-center">
         <Spinner />
       </Pane>
     );
@@ -297,7 +297,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       : null;
 
   return (
-    <Pane className="relative min-w-0 flex-1">
+    <Pane main className="relative min-w-0 flex-1">
       <DropOverlay shown={outgoing.dragging && !chat.left} to={name} note="Up to 10 files, 100 MB each, end-to-end encrypted." />
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <MessageInfoDialog message={infoFor} chat={chat} people={people} onClose={() => setInfoFor(null)} />
@@ -1281,7 +1281,7 @@ function InvitePane({ chat }: { chat: ChatSummary }) {
   const inviter = chat.members.find((m) => m.identityId === chat.invitedBy);
   const others = chat.members.filter((m) => m.identityId !== chat.invitedBy);
   return (
-    <Pane className="min-w-0 flex-1 items-center justify-center p-6">
+    <Pane main className="min-w-0 flex-1 items-center justify-center p-6">
       <div className="flex max-w-sm flex-col items-center text-center">
         <ChatAvatar chat={chat} size="xl" />
         <h2 className="mt-4 font-display text-xl font-semibold tracking-tight">{chat.title}</h2>
