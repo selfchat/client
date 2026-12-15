@@ -43,6 +43,7 @@ import { useCallKeys, useShortcutLabel, useVoiceSettings } from "../core/voice";
 import { CallVolume, LevelMeter, SignalBars } from "./audio-controls";
 import { SelfView } from "./camera";
 import { useInFront } from "../lib/in-front";
+import { useGameDetection } from "../core/game-detection";
 import { setCamera, stopScreenShare, useCallVideo, useMyVideo, useScreenShare, useShowingTracks, videoHub } from "../core/video";
 import { CAN_SHARE_SCREEN, ScreenPicker, ShareControl, shareScreen } from "./share-screen";
 import type { VideoTrackName } from "../lib/video-frame";
@@ -110,6 +111,7 @@ export function CallBar() {
   useCallKeys(call);
   useCallSampling(call?.state === "active" ? call.id : null);
   useCallVideo(call);
+  useGameDetection(call);
 
   useEffect(() => {
     if (!notice) return;
@@ -221,6 +223,7 @@ function CallPanel({ call }: { call: CallInfo }) {
   const stage = stagePick && stageTile ? { ...stageTile, track: stagePick.track } : null;
   const grid = !stage && call.group && (showing.length > 0 || !!myCamera);
   const sharing = useScreenShare((s) => s.stream);
+  const withAudio = useScreenShare((s) => s.withAudio);
   const sharingWhat = useScreenShare((s) => s.what);
   const videoError = useMyVideo((s) => s.error);
   const stageBox = useRef<HTMLDivElement>(null);
@@ -411,7 +414,7 @@ function CallPanel({ call }: { call: CallInfo }) {
               </span>
               <p className="min-w-0 flex-1 truncate text-[12.5px]">
                 <span className="font-medium">You're sharing</span>
-                <span className="text-muted">{sharingWhat ? ` · ${sharingWhat}` : " your screen"}</span>
+                <span className="text-muted">{sharingWhat ? ` · ${sharingWhat}` : " your screen"}{withAudio && " with game audio"}</span>
               </p>
               <Button size="sm" variant="ghost" className="text-fg" onClick={() => void shareScreen()}>
                 <RefreshCw />

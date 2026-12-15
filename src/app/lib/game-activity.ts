@@ -15,3 +15,9 @@ export function playingTime(started: number, now: number): string {
   if (minutes < 1) return "Just started";
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
+
+/** Keep the current game while it runs. Never move an invite to another game. */
+export function detectedGame(names: string[], previous: string | null): string | null {
+  if (previous && names.includes(previous)) return previous;
+  return names.length === 1 ? names[0]! : null;
+}

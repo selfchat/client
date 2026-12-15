@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Button, Dialog, Field, Input } from "@selfchat/ui";
+import { Button, Dialog, Field, Input, Switch } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import type { GameActivity } from "../core/bindings";
+import { canDetectGames, useDetection } from "../core/game-detection";
 import { useCall, useProfile } from "../core/queries";
 import { stopScreenShare, useScreenShare } from "../core/video";
 import { gameLink, playingTime } from "../lib/game-activity";
@@ -33,6 +34,7 @@ export function GameDetails({ game, you }: { game: GameActivity; you: boolean })
 export function ActivityControls({ channel }: { channel: string }) {
   const call = useCall().data;
   const profile = useProfile();
+  const detecting = useDetection((s) => s.channel === channel);
   const sharing = useScreenShare((s) => s.what);
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -45,10 +47,12 @@ export function ActivityControls({ channel }: { channel: string }) {
   const save = async (game: GameActivity | null) => {
     setBusy(true);
     try {
+      useDetection.setState({ channel: null });
       await api.setGameActivity(channel, game);
       setOpen(false);
     } catch (e) {
       setError(errorMessage(e));
+      setOpen(true);
     } finally {
       setBusy(false);
     }
@@ -59,6 +63,16 @@ export function ActivityControls({ channel }: { channel: string }) {
         <Button onClick={() => void (call.screen ? stopScreenShare() : shareScreen())}>
           {call.screen ? "Stop sharing" : "Share screen"}
         </Button>
+      )}
+      {canDetectGames && (
+        <div className="flex items-center gap-2 text-[13px]" data-tooltip={mine && !detecting ? "Clear your current game activity first." : "Automatically show recognised game names to everyone here until you leave."}>
+          Detect games
+          <Switch label="Detect games" checked={detecting} disabled={busy || (!detecting && !!mine)}
+            onCheckedChange={(on) => {
+              if (on) useDetection.setState({ channel });
+              else void save(null);
+            }} />
+        </div>
       )}
       <Button onClick={() => {
         setTitle(mine?.title ?? "");
@@ -76,6 +90,7 @@ export function ActivityControls({ channel }: { channel: string }) {
           void save({ title: title.trim(), details: details.trim(), join: link ?? "",
             started: mine?.title === title.trim() ? mine.started : Math.floor(Date.now() / 1000) });
         }}>
+          {detecting && <p className="text-[13px] text-muted">Saving your own activity turns off automatic detection.</p>}
           <Field label="Game"><Input data-autofocus required maxLength={96} value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
           {sharing && <Button type="button" size="sm" variant="ghost" onClick={() => setTitle(sharing.slice(0, 96))}>Use shared window name</Button>}
           <Field label="Details (optional)"><Input maxLength={160} value={details} onChange={(e) => setDetails(e.target.value)} /></Field>

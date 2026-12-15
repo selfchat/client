@@ -40,6 +40,7 @@ export type ShareOptions = {
 
 /** The screen, window or tab you're sharing, while you share it. */
 export const useScreenShare = create<{
+  withAudio?: boolean;
   stream: MediaStream | null;
   options: ShareOptions | null;
   /** What it is, in a word or two ("Screen 1", an app's name), where known. */
@@ -77,7 +78,7 @@ export async function chooseScreen(options: ShareOptions): Promise<MediaStream> 
 export async function startScreenShare(stream: MediaStream, options: ShareOptions, what: string | null = null) {
   useMyVideo.getState().set({ error: null });
   const before = useScreenShare.getState().stream;
-  useScreenShare.setState({ stream, options, what });
+  useScreenShare.setState({ stream, options, what, withAudio: false });
   before?.getTracks().forEach((t) => t.stop());
   // Stopping from the system's own "Stop sharing" (or its window closing) ends it here too, unless it was already switched away from.
   stream.getVideoTracks()[0]?.addEventListener("ended", () => {
@@ -96,7 +97,7 @@ export async function startScreenShare(stream: MediaStream, options: ShareOption
 export async function stopScreenShare() {
   const { stream } = useScreenShare.getState();
   stream?.getTracks().forEach((t) => t.stop());
-  useScreenShare.setState({ stream: null, options: null, what: null });
+  useScreenShare.setState({ stream: null, options: null, what: null, withAudio: false });
   await api.setCallVideo("screen", false).catch(() => {});
 }
 
