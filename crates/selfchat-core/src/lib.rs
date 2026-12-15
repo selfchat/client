@@ -754,6 +754,27 @@ impl Core {
         })
     }
 
+    /// What to publish under a friend's code once you've added them with it:
+    /// that it's used, signed by you for this code.
+    pub(crate) fn friend_code_used_record(&self, code: &str) -> Result<Vec<String>> {
+        self.with(|s| Ok(selfchat_proto::friend_code::used_record_by(&s.identity, code, now_ms())))
+    }
+
+    /// Whether the person who marked your friend code used has really asked
+    /// to be your friend (or is one). A marker from an older app doesn't say
+    /// who (`None`): then anyone who asked since the code was made counts.
+    pub(crate) fn asked_to_be_your_friend(&self, identity: Option<&str>, since: i64) -> Result<bool> {
+        self.with(|s| {
+            let me = s.me();
+            let Some(them) = identity else { return s.store.direct_chat_started_since(&me, since) };
+            if them == me || s.store.is_blocked(them)? || s.store.is_declined(them)? {
+                return Ok(false);
+            }
+            let asked = s.store.chat_creator(&direct_chat_id(&me, them))?.as_deref() == Some(them);
+            Ok(asked || !s.store.is_contact_hidden(them)?)
+        })
+    }
+
     /// Your friend link: the short form to show, and the same link with
     /// connection hints to copy or put in the QR code.
     pub fn friend_link(&self) -> Result<FriendLinks> {

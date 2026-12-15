@@ -2612,6 +2612,19 @@ impl Store {
             .flatten())
     }
 
+    /// Whether someone else started a direct chat with you since then (ms).
+    pub fn direct_chat_started_since(&self, me: &str, since: i64) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM chats WHERE kind = 'direct' AND created_at >= ?2 AND creator IS NOT NULL AND creator <> ?1 LIMIT 1",
+                params![me, since],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
     pub fn set_chat_left(&self, chat_id: &str, at: Option<i64>) -> Result<()> {
         self.conn
             .execute("UPDATE chats SET left_at = ?2 WHERE id = ?1", params![chat_id, at])?;

@@ -4,8 +4,10 @@
 //! A code is 8 characters (`7KQ2-M9XD`), so there are far too many to look
 //! up in bulk, and works for 10 minutes. The record under it is signed by
 //! your identity key, so nobody can put someone else's link under a code.
-//! It works once: whoever adds you with it marks it used, and your device
-//! stops publishing it.
+//! It works once: whoever adds you with it marks it used, signed with their
+//! identity key, and your device stops publishing it. Anyone who sees a code
+//! could mark it used, so your device only believes a marker once whoever it
+//! names has really asked to be your friend, and otherwise puts the code back.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +17,7 @@ use iroh_dns::pkarr::SignedPacket;
 use n0_mainline::{Dht, MutableItem};
 use selfchat_proto::friend_code::{self, FoundRecord};
 
-use super::{net_err, Net};
+use super::{net_err, DeviceCodeBoard, Net};
 use crate::{now_ms, Error, FoundFriend, FriendCode, Result};
 
 /// How long to keep looking for a code on the DHT.
@@ -24,6 +26,72 @@ const FIND_FOR: Duration = Duration::from_secs(20);
 const FRESH_FOR_MS: i64 = 2 * 60 * 1000;
 /// How often your device publishes your code again, and checks it wasn't used.
 const REPUBLISH_EVERY: Duration = Duration::from_secs(30);
+/// How long a friend request may take to arrive after a used marker, before
+/// the code is put back. Once per code, so new markers can't keep it away.
+const BELIEVE_FOR: Duration = Duration::from_secs(90);
+/// The same, on the board tests use instead of the DHT.
+const BOARD_EVERY: Duration = Duration::from_millis(200);
+const BOARD_BELIEVE_FOR: Duration = Duration::from_secs(3);
+/// The most used markers remembered for a code.
+const MAX_MARKERS: usize = 16;
+
+/// Where codes are published: the DHT, or a board in tests.
+enum Place {
+    Dht(Dht),
+    Board(DeviceCodeBoard),
+}
+
+impl Place {
+    /// What's published under a code, if anything readable.
+    async fn read(&self, code: &str) -> Option<Vec<String>> {
+        match self {
+            Place::Dht(dht) => {
+                let key = SecretKey::from_bytes(&friend_code::rendezvous_secret(code));
+                let item = dht.get_mutable_most_recent(key.public().as_bytes(), None).await.ok()??;
+                let packet = SignedPacket::from_parts_unchecked(
+                    item.key(),
+                    item.signature(),
+                    iroh_dns::pkarr::Timestamp::from_micros(item.seq() as u64),
+                    item.value(),
+                )
+                .ok()?;
+                Some(packet.txt_records(friend_code::RECORD_NAME))
+            }
+            Place::Board(board) => {
+                let text = board.lock().expect("board lock").get(&format!("friend:{code}")).cloned()?;
+                Some(text.lines().map(str::to_owned).collect())
+            }
+        }
+    }
+
+    /// Publishes TXT strings under a code.
+    async fn put(&self, code: &str, txt: &[String]) -> Result<()> {
+        match self {
+            Place::Dht(dht) => {
+                let key = SecretKey::from_bytes(&friend_code::rendezvous_secret(code));
+                put_code(dht, &key, txt).await
+            }
+            Place::Board(board) => {
+                board.lock().expect("board lock").insert(format!("friend:{code}"), txt.join("\n"));
+                Ok(())
+            }
+        }
+    }
+
+    fn every(&self) -> Duration {
+        match self {
+            Place::Dht(_) => REPUBLISH_EVERY,
+            Place::Board(_) => BOARD_EVERY,
+        }
+    }
+
+    fn believe_for(&self) -> Duration {
+        match self {
+            Place::Dht(_) => BELIEVE_FOR,
+            Place::Board(_) => BOARD_BELIEVE_FOR,
+        }
+    }
+}
 
 fn no_dht() -> Error {
     Error::Network("Friend codes need finding devices online, which is turned off.".into())
@@ -49,48 +117,21 @@ impl Net {
             used: false,
         };
         let txt = self.core.friend_code_record(&code.code, code.expires_at)?;
-        let task = if let Some(board) = &self.link_board {
+        let place = self.code_place()?;
+        if let Place::Board(board) = &place {
             board.lock().expect("board lock").insert(format!("friend:{}", code.code), txt.join("\n"));
-            let weak = self.weak();
-            let (board, key, expires_at) = (board.clone(), format!("friend:{}", code.code), code.expires_at);
-            tokio::spawn(async move {
-                while now_ms() < expires_at {
-                    let used = board.lock().expect("board lock").get(&key).is_some_and(|t| {
-                        let lines: Vec<String> = t.lines().map(str::to_owned).collect();
-                        friend_code::read_record(&lines, key.trim_start_matches("friend:")) == Some(FoundRecord::Used)
-                    });
-                    if used {
-                        if let Some(n) = weak.upgrade() {
-                            n.friend_code_used();
-                        }
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-            })
-        } else {
-            let dht = self.dht.clone().ok_or_else(no_dht)?;
-            let weak = self.weak();
-            let (code_text, expires_at) = (code.code.clone(), code.expires_at);
-            tokio::spawn(async move {
-                let key = SecretKey::from_bytes(&friend_code::rendezvous_secret(&code_text));
-                while now_ms() < expires_at {
-                    // Someone added you with it: it's used up, stop.
-                    if let Some(FoundRecord::Used) = read_code(&dht, &key, &code_text).await {
-                        if let Some(n) = weak.upgrade() {
-                            n.friend_code_used();
-                        }
-                        return;
-                    }
-                    if let Err(e) = put_code(&dht, &key, &txt).await {
-                        tracing::debug!(error = %e, "couldn't publish the friend code");
-                    }
-                    tokio::time::sleep(REPUBLISH_EVERY).await;
-                }
-            })
-        };
+        }
+        let task = tokio::spawn(keep_published(self.weak(), place, code.code.clone(), txt, now_ms(), code.expires_at));
         *current = Some((code.clone(), task));
         Ok(code)
+    }
+
+    /// Where friend codes are published and found.
+    fn code_place(&self) -> Result<Place> {
+        match &self.link_board {
+            Some(board) => Ok(Place::Board(board.clone())),
+            None => Ok(Place::Dht(self.dht.clone().ok_or_else(no_dht)?)),
+        }
     }
 
     /// Your code was used: show that until you ask for a new one.
@@ -110,22 +151,16 @@ impl Net {
         }
         let code = friend_code::normalize(input)
             .ok_or_else(|| Error::Protocol("A friend code has 8 letters and numbers, like 7KQ2-M9XD.".into()))?;
-        let found = if let Some(board) = &self.link_board {
-            let txt = board.lock().expect("board lock").get(&format!("friend:{code}")).cloned();
-            txt.and_then(|t| friend_code::read_record(&t.lines().map(str::to_owned).collect::<Vec<_>>(), &code))
-        } else {
-            let dht = self.dht.as_ref().ok_or_else(no_dht)?;
-            let key = SecretKey::from_bytes(&friend_code::rendezvous_secret(&code));
-            let started = std::time::Instant::now();
-            loop {
-                if let Some(found) = read_code(dht, &key, &code).await {
-                    break Some(found);
-                }
-                if started.elapsed() > FIND_FOR {
-                    break None;
-                }
-                tokio::time::sleep(Duration::from_secs(2)).await;
+        let place = self.code_place()?;
+        let started = std::time::Instant::now();
+        let found = loop {
+            if let Some(found) = place.read(&code).await.and_then(|txt| friend_code::read_record(&txt, &code)) {
+                break Some(found);
             }
+            if matches!(place, Place::Board(_)) || started.elapsed() > FIND_FOR {
+                break None;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
         };
         let (link, name, expires_at) = match found {
             Some(FoundRecord::Live { link, name, expires_at }) => (link, name, expires_at),
@@ -149,31 +184,58 @@ impl Net {
         Ok(FoundFriend { name, link, code, safety })
     }
 
-    /// After adding someone with their code: mark it used, so nobody else can.
+    /// After adding someone with their code: mark it used, signed by you, so
+    /// nobody else can use it.
     pub async fn use_friend_code(&self, input: &str) -> Result<()> {
         let code = friend_code::normalize(input).ok_or_else(|| Error::Protocol("That isn't a friend code.".into()))?;
-        let txt = friend_code::used_record();
-        if let Some(board) = &self.link_board {
-            board.lock().expect("board lock").insert(format!("friend:{code}"), txt.join("\n"));
-            return Ok(());
-        }
-        let dht = self.dht.as_ref().ok_or_else(no_dht)?;
-        let key = SecretKey::from_bytes(&friend_code::rendezvous_secret(&code));
-        put_code(dht, &key, &txt).await
+        let txt = self.core.friend_code_used_record(&code)?;
+        self.code_place()?.put(&code, &txt).await
     }
 }
 
-/// What's published under a code's key, if anything readable.
-async fn read_code(dht: &Dht, key: &SecretKey, code: &str) -> Option<FoundRecord> {
-    let item = dht.get_mutable_most_recent(key.public().as_bytes(), None).await.ok()??;
-    let packet = SignedPacket::from_parts_unchecked(
-        item.key(),
-        item.signature(),
-        iroh_dns::pkarr::Timestamp::from_micros(item.seq() as u64),
-        item.value(),
-    )
-    .ok()?;
-    friend_code::read_record(&packet.txt_records(friend_code::RECORD_NAME), code)
+/// Keeps a code published until it expires or someone has used it.
+async fn keep_published(net: std::sync::Weak<Net>, place: Place, code: String, txt: Vec<String>, made_at: i64, expires_at: i64) {
+    // When a used marker was first seen: from then on there's a while for
+    // the friend request to arrive.
+    let mut marked: Option<std::time::Instant> = None;
+    // The markers seen, to put back if a request arrives after the code was.
+    let mut markers: Vec<Vec<String>> = Vec::new();
+    while now_ms() < expires_at {
+        let found = place.read(&code).await;
+        if let Some(marker) = found.as_ref().filter(|t| friend_code::read_record(t, &code) == Some(FoundRecord::Used)) {
+            marked.get_or_insert_with(std::time::Instant::now);
+            if !markers.contains(marker) && markers.len() < MAX_MARKERS {
+                markers.push(marker.clone());
+            }
+        }
+        if !markers.is_empty() {
+            let Some(net) = net.upgrade() else { return };
+            let core = net.core.clone();
+            let used = markers.iter().find(|m| {
+                let by = friend_code::used_by(m, &code).map(|u| u.identity);
+                core.asked_to_be_your_friend(by.as_deref(), made_at).unwrap_or(false)
+            });
+            if let Some(marker) = used {
+                // The code may have been put back meanwhile.
+                if found.as_ref() != Some(marker) {
+                    if let Err(e) = place.put(&code, marker).await {
+                        tracing::debug!(error = %e, "couldn't mark the friend code used");
+                    }
+                }
+                net.friend_code_used();
+                return;
+            }
+        }
+        let waiting = marked.is_some_and(|at| at.elapsed() < place.believe_for());
+        // The board keeps what's on it; the DHT needs telling again.
+        let there = matches!(place, Place::Board(_)) && found.as_ref() == Some(&txt);
+        if !waiting && !there {
+            if let Err(e) = place.put(&code, &txt).await {
+                tracing::debug!(error = %e, "couldn't publish the friend code");
+            }
+        }
+        tokio::time::sleep(place.every()).await;
+    }
 }
 
 /// Publishes TXT strings under a code's key.
