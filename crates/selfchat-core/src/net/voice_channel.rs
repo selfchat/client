@@ -28,7 +28,7 @@ use std::sync::atomic::AtomicU64;
 use selfchat_proto::community::{CommunityRequest, CommunityResponse, VoiceAudio, VoiceMember, VoiceSend, SILENT};
 
 use super::*;
-use selfchat_proto::community_screen::{Presence, Screen, MAX_SCREEN};
+use selfchat_proto::community_screen::{GameAudio, Presence, Screen, MAX_SCREEN};
 use crate::GameActivity;
 
 #[derive(Default)]
@@ -61,6 +61,9 @@ pub(crate) struct VoiceRoom {
     members: Mutex<Vec<VoiceMember>>,
     /// The voice from each speaker, by their number.
     voices: Mutex<HashMap<u32, Arc<Heard>>>,
+    // Independent jitter buffers keep game sound out of voice activity and push to talk.
+    games: Mutex<HashMap<u32, Arc<Heard>>>,
+    game_seq: AtomicU32,
     levels: Levels,
     /// Voice packets sent, for Call details.
     sent: AtomicU64,
@@ -238,6 +241,29 @@ fn call_id(channel: &str) -> String {
 }
 
 impl Net {
+    /// A sink for 20 ms of 48 kHz stereo from the shared process. A move,
+    /// stop or reconnect invalidates it, even if another call starts.
+    pub fn game_audio(&self, channel: &str) -> Result<impl FnMut(&[f32]) -> bool + Send + 'static> {
+        let room = self.slot(|s| s.as_ref().filter(|s| s.info.chat_id == channel && s.info.screen).and_then(|s| s.voice.clone()))
+            .ok_or_else(|| Error::Protocol("Share a game window in this voice channel first.".into()))?;
+        let seat = room.seat.load(Ordering::SeqCst);
+        let channel = channel.to_owned();
+        let mut encoder = opus::Encoder::new(call::SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Audio)
+            .map_err(|e| Error::Protocol(e.to_string()))?;
+        let _ = encoder.set_bitrate(opus::Bitrate::Bits(96000));
+        Ok(move |pcm: &[f32]| {
+            if room.has_left() || room.channel() != channel || seat != room.seat.load(Ordering::SeqCst)
+                || !lock(&room.activity).screen { return false; }
+            if room.silenced.load(Ordering::Relaxed) || pcm.len() != FRAME_SAMPLES * 2 { return true; }
+            let mut bytes = [0; 880];
+            let Ok(n) = encoder.encode_float(pcm, &mut bytes) else { return false };
+            let seq = room.game_seq.fetch_add(1, Ordering::Relaxed);
+            let Some(packet) = (GameAudio { seat, channel: &channel, seq, opus: &bytes[..n] }).encode() else { return false };
+            let _ = room.conn().send_datagram(packet.into());
+            true
+        })
+    }
+
     pub fn set_game_activity(&self, channel: &str, game: Option<GameActivity>) -> Result<()> {
         let room = self.slot(|s| s.as_ref().filter(|s| s.info.chat_id == channel && s.info.games.is_some()).and_then(|s| s.voice.clone()))
             .ok_or_else(|| Error::Protocol("Join a voice channel that supports game activity.".into()))?;
@@ -334,6 +360,8 @@ impl Net {
             silenced: AtomicBool::new(you.muted_by_moderator),
             members: Mutex::new(members),
             voices: Mutex::new(HashMap::new()),
+            games: Mutex::default(),
+            game_seq: AtomicU32::new(0),
             levels: Levels::default(),
             sent: AtomicU64::new(0),
             mic: slot.mic.clone(),
@@ -505,6 +533,8 @@ impl Net {
     fn voice_people_changed(&self, room: &Arc<VoiceRoom>) {
         let people = room.people();
         let (games, screen) = {
+            let live: Vec<_> = lock(&room.activity).seen.iter().filter_map(|(&id, (_, p))| p.screen.then_some(id)).collect();
+            lock(&room.games).retain(|id, _| live.contains(id));
             let members = lock(&room.members);
             let state = lock(&room.activity);
             let mut games = HashMap::new();
@@ -695,15 +725,23 @@ async fn hear(net: &Weak<Net>, room: &Arc<VoiceRoom>, conn: &Connection) {
             }
             continue;
         }
-        let Some(voice) = VoiceAudio::decode(&datagram) else { continue };
+        let (voice, streams) = if let Some(sound) = GameAudio::decode(&datagram) {
+            if sound.channel != room.channel() || room.deaf.load(Ordering::Relaxed)
+                || !lock(&room.activity).seen.get(&sound.seat).is_some_and(|(_, p)| p.screen) { continue; }
+            (VoiceAudio { from: sound.seat, seq: sound.seq, opus: sound.opus }, &room.games)
+        } else if let Some(voice) = VoiceAudio::decode(&datagram) {
+            (voice, &room.voices)
+        } else { continue };
+        // Resolve the seat before taking the stream lock. Moves lock members first.
+        let identity = room.identity_of(voice.from);
         let heard = {
-            let mut voices = lock(&room.voices);
+            let mut voices = lock(streams);
             if let Some(h) = voices.get(&voice.from) {
                 h.clone()
             } else {
                 let Ok(decoder) = ChannelDecoder::new() else { continue };
                 let h = Arc::new(Heard {
-                    identity: Mutex::new(room.identity_of(voice.from).unwrap_or_default()),
+                    identity: Mutex::new(identity.unwrap_or_default()),
                     jitter: Mutex::new(JitterBuffer::default()),
                     arrivals: Mutex::new(JitterMeter::default()),
                     decoder: Mutex::new(decoder),
@@ -962,7 +1000,8 @@ async fn play(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec
 
 fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec: &Mutex<VoiceProcessor>) -> bool {
     let starving = speaker.buffered() < FRAME_SAMPLES;
-    let voices: Vec<Arc<Heard>> = lock(&room.voices).values().cloned().collect();
+    let mut voices: Vec<Arc<Heard>> = lock(&room.voices).values().cloned().collect();
+    voices.extend(lock(&room.games).values().cloned());
     let mut mix: Option<Vec<f32>> = None;
     for h in voices {
         let mut decoder = lock(&h.decoder);

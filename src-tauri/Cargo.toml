@@ -77,6 +77,7 @@ objc2-foundation = { version = "0.3", features = ["std", "NSArray", "NSString"] 
 jni = "0.21"
 
 [target.'cfg(windows)'.dependencies]
+wasapi = "0.28"
 # Asking the web view to keep its memory low while the window is hidden (memory.rs).
 webview2-com = "0.39"
 # Telling whether the computer is locked or going to sleep, for Away.

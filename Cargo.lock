@@ -6540,6 +6540,7 @@ dependencies = [
  "tracing-subscriber",
  "user-idle",
  "uuid",
+ "wasapi",
  "webview2-com",
  "windows",
  "windows-future",
@@ -6685,7 +6686,7 @@ dependencies = [
 [[package]]
 name = "selfchat-proto"
 version = "0.40.0"
-source = "git+https://github.com/selfchat/proto?rev=6490e78be4246c06bcfdb9c1c48e60e8d0586739#6490e78be4246c06bcfdb9c1c48e60e8d0586739"
+source = "git+https://github.com/selfchat/proto?rev=35430cbaca2ba009e8984149fdbbc42baabeea84#35430cbaca2ba009e8984149fdbbc42baabeea84"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -8234,7 +8235,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -8871,6 +8872,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
+]
+
+[[package]]
+name = "wasapi"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32e4ed60842571ae526fc0acb9b6fdba517eb22d32611ab1f5b7bec128e12425"
+dependencies = [
+ "log",
+ "num-integer",
+ "thiserror 2.0.21",
+ "windows",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
