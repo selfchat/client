@@ -742,7 +742,7 @@ async fn hear(net: &Weak<Net>, room: &Arc<VoiceRoom>, conn: &Connection) {
                 let Ok(decoder) = ChannelDecoder::new() else { continue };
                 let h = Arc::new(Heard {
                     identity: Mutex::new(identity.unwrap_or_default()),
-                    jitter: Mutex::new(JitterBuffer::default()),
+                    jitter: Mutex::new(JitterBuffer::with_pauses()),
                     arrivals: Mutex::new(JitterMeter::default()),
                     decoder: Mutex::new(decoder),
                     level: AtomicU32::new(quiet()),
@@ -896,13 +896,15 @@ fn only_excellent_direct_voice_uses_music() {
     assert!(!channel_tuning(0, Some(true), excellent).1);
 }
 
-/// Once a second, Call details and the signal bars: the connection to the
-/// server, and the voices heard on it, judged as a call's are.
+/// Once a second, Call details and the signal bars: your own connection to
+/// the server, which also sets how your voice is sent. How well each other
+/// person's voice arrives is theirs alone ([`voice_rows`]): someone with a
+/// bad connection never lowers your bars or your bitrate.
 async fn watch(net: &Weak<Net>, room: &VoiceRoom, id: &str, speaker: &Speaker) {
     let mut last = (Instant::now(), 0, 0);
     let mut control = QualityControl::default();
     let mut window = LinkWindow::default();
-    let mut before = (0u64, 0u64, 0u32, 0u32);
+    let mut before = (0u64, 0u64);
     loop {
         tokio::time::sleep(PATH_EVERY).await;
         let Some(n) = net.upgrade() else { return };
@@ -917,22 +919,21 @@ async fn watch(net: &Weak<Net>, room: &VoiceRoom, id: &str, speaker: &Speaker) {
             depth = depth.max(j.depth());
         }
         let mut stats = with_audio(link_stats(&room.conn(), &mut last), counts, depth, 0.0);
-        // The last second, both ways, as a call judges it.
-        let missing = stats.audio_lost + stats.audio_late;
-        let expected = missing + stats.audio_received;
         let totals = room.conn().stats();
         let (net_lost, net_sent) = (totals.lost_packets, totals.udp_tx.datagrams);
         window.push(LinkSecond {
             network_lost: u32::try_from(net_lost.saturating_sub(before.0)).unwrap_or(u32::MAX),
             network_sent: u32::try_from(net_sent.saturating_sub(before.1)).unwrap_or(u32::MAX),
-            voice_missing: missing.saturating_sub(before.2),
-            voice_expected: expected.saturating_sub(before.3),
+            ..LinkSecond::default()
         });
-        before = (net_lost, net_sent, missing, expected);
-        let quality = control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, window.loss_percent()));
+        before = (net_lost, net_sent);
+        stats.loss_percent = (window.loss_percent() * 10.0).round() / 10.0;
+        let quality = control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, stats.loss_percent));
         stats.quality = Some(quality);
         let mut meter = Meter { sent: room.sent.load(Ordering::Relaxed), ..Meter::default() };
+        let loss = stats.loss_percent;
         let mut all = fold_stats(vec![stats], &mut meter, speaker);
+        all.loss_percent = loss;
         // One connection, to the server; a row per person for their voice
         // as it arrives through it.
         all.connections = voice_rows(room, all.rtt_ms);

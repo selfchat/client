@@ -657,6 +657,10 @@ pub struct JitterBuffer {
     /// many were sent.
     first: Option<u32>,
     highest: Option<u32>,
+    /// Whether the sender's silence doesn't arrive (see [`Self::with_pauses`]),
+    /// and how many packets of it there were.
+    pauses: bool,
+    quiet: u64,
 }
 
 /// What a [`JitterBuffer`] has seen, for Call details.
@@ -683,6 +687,8 @@ impl JitterBuffer {
     const GIVE_UP: u32 = 5;
     /// Held at most, as a multiple of `target`, before skipping ahead.
     const TOO_DEEP: usize = 4;
+    /// More packets than this missing in a row are a pause (200 ms).
+    const PAUSE: u32 = 10;
 
     pub fn new(target: usize) -> Self {
         Self {
@@ -693,7 +699,16 @@ impl JitterBuffer {
             counts: JitterCounts::default(),
             first: None,
             highest: None,
+            pauses: false,
+            quiet: 0,
         }
+    }
+
+    /// For voice channels: the community server passes on only people who
+    /// are talking, so a long gap in the numbers is silence, not loss. A
+    /// short one still counts as lost.
+    pub fn with_pauses() -> Self {
+        Self { pauses: true, ..Self::default() }
     }
 
     /// Packets held right now.
@@ -704,7 +719,7 @@ impl JitterBuffer {
     /// What it has seen so far.
     pub fn counts(&self) -> JitterCounts {
         let expected = match (self.first, self.highest) {
-            (Some(a), Some(b)) => u64::from(b - a) + 1,
+            (Some(a), Some(b)) => (u64::from(b - a) + 1).saturating_sub(self.quiet),
             _ => 0,
         };
         JitterCounts { lost: expected.saturating_sub(self.counts.received + self.counts.late), ..self.counts }
@@ -717,6 +732,10 @@ impl JitterBuffer {
         }
         if self.packets.insert(seq, packet).is_none() {
             self.counts.received += 1;
+            let missing = self.highest.map_or(0, |h| seq.saturating_sub(h).saturating_sub(1));
+            if self.pauses && missing > Self::PAUSE {
+                self.quiet += u64::from(missing);
+            }
             self.first = Some(self.first.map_or(seq, |f| f.min(seq)));
             self.highest = Some(self.highest.map_or(seq, |h| h.max(seq)));
         }
@@ -947,6 +966,22 @@ mod tests {
 
     fn tone(n: usize, offset: usize) -> Vec<f32> {
         (0..n).map(|i| 0.4 * (2.0 * std::f32::consts::PI * 440.0 * (i + offset) as f32 / SAMPLE_RATE as f32).sin()).collect()
+    }
+
+    #[test]
+    fn silence_a_server_doesnt_pass_on_isnt_loss() {
+        let talk = |jb: &mut JitterBuffer| {
+            for seq in (1..=50).chain(400..=450).filter(|s| *s != 20) {
+                jb.push(seq, vec![0]);
+                jb.pop();
+            }
+            jb.counts()
+        };
+        // Seven seconds of quiet between two sentences, and one packet lost.
+        let heard = talk(&mut JitterBuffer::with_pauses());
+        assert_eq!((heard.received, heard.lost), (100, 1));
+        // In a call silence is sent, so a gap that long is all loss.
+        assert_eq!(talk(&mut JitterBuffer::default()).lost, 350);
     }
 
     #[test]

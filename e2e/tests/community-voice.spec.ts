@@ -161,6 +161,14 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   for (const d of [alice, bob]) await expect(d.page.getByRole("button", { name: "Share screen", exact: true }).first()).toBeEnabled();
   await shot(alice, "1-joined");
 
+  // Nobody is talking: silence isn't sent on, and mustn't count as packets lost.
+  await alice.page.waitForTimeout(12_000);
+  for (const d of [alice, bob]) {
+    const stats = await invoke<{ lossPercent: number; quality: string; connections: { lossPercent: number }[] }>(d, "call_stats");
+    expect(stats.quality).toMatch(/good|excellent/);
+    for (const c of [stats, ...stats.connections]) expect(c.lossPercent).toBeLessThan(5);
+  }
+
   // Alice starts a game: it's found by its program, by itself, and Bob sees its name.
   run(game);
   await expect(alice.page.getByRole("button", { name: "Share Chess Masters" }).first()).toBeVisible({ timeout: 20_000 });
