@@ -1,3 +1,4 @@
+import { elapsedClock } from "../lib/clock";
 import { useMenuPosition } from "@selfchat/ui";
 /**
  * Calls on screen: the bar under the title bar while a call rings or runs,
@@ -89,14 +90,8 @@ export async function attempt(action: () => Promise<void>) {
   }
 }
 
-/** "3:07", or "1:02:03" for an hour or more. */
-export function callClock(ms: number) {
-  const secs = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor(secs / 60) % 60;
-  const s = String(secs % 60).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
-}
+/** "3:07", "1:02:03" past an hour, "2d 3h" past a day. */
+export const callClock = elapsedClock;
 
 /** The bar for the call on this device, or a note about one that couldn't start. Mount once. */
 export function CallBar() {
