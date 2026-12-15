@@ -22,6 +22,8 @@ use selfchat_core::{CallState, Core, CoreEvent};
 #[derive(Clone, Default)]
 struct FakeAudio {
     heard: Arc<Mutex<Vec<f32>>>,
+    /// Other people's shared sound is muted here.
+    no_streams: Arc<AtomicBool>,
 }
 
 struct Stop(Arc<AtomicBool>);
@@ -33,6 +35,10 @@ impl Drop for Stop {
 }
 
 impl AudioDevice for FakeAudio {
+    fn stream_volume_of(&self, _identity: &str) -> f32 {
+        if self.no_streams.load(Ordering::Relaxed) { 0.0 } else { 1.0 }
+    }
+
     fn open(&self) -> Result<AudioPorts, String> {
         let (tx, mic) = tokio::sync::mpsc::channel(64);
         let speaker = Arc::new(Speaker::default());
@@ -300,6 +306,14 @@ async fn create_invite_join_and_talk() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(alice_audio.loudness(400) > 0.02, "game sound with the microphone off");
+    // Alice mutes Bob's stream for herself.
+    alice_audio.no_streams.store(true, Ordering::Relaxed);
+    for _ in 0..40 {
+        assert!(game(&tone));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(alice_audio.loudness(300) < 0.001, "nothing from a muted stream");
+    alice_audio.no_streams.store(false, Ordering::Relaxed);
     nb.set_microphone(true);
 
     // Alice, the owner, turns Bob's microphone off: his call shows it.

@@ -37,6 +37,12 @@ pub const FRAME_10MS: usize = FRAME_SAMPLES / 2;
 /// this is delay nobody wants.
 const SPEAKER_MAX: usize = SAMPLE_RATE as usize * 300 / 1000;
 
+/// What the volume of someone's shared sound is kept under, apart from
+/// their voice's (the app uses the same: `streamKey` in voice.ts).
+pub fn stream_key(identity: &str) -> String {
+    format!("stream:{identity}")
+}
+
 /// A microphone and speakers for a call.
 pub trait AudioDevice: Send + Sync + 'static {
     /// Starts both. Fails with a sentence to show, like "No microphone was
@@ -55,6 +61,12 @@ pub trait AudioDevice: Send + Sync + 'static {
     /// How loud to play one person, by identity, as a gain: 1 as they come.
     fn volume_of(&self, _identity: &str) -> f32 {
         1.0
+    }
+
+    /// How loud to play the sound of what one person shares, as a gain. Kept
+    /// with people's own volumes, under `stream_key`.
+    fn stream_volume_of(&self, identity: &str) -> f32 {
+        self.volume_of(&stream_key(identity))
     }
 }
 

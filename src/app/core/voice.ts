@@ -67,6 +67,28 @@ export function useVoiceSettings() {
 }
 
 /** How loud you play each person in group calls, in percent. */
+const BEFORE = "selfchat-volumes-before";
+
+/** How loud the people you muted were, so unmuting goes back to it. */
+function volumesBefore(): Record<string, number> {
+  try {
+    return (JSON.parse(localStorage.getItem(BEFORE) ?? "{}") as Record<string, number> | null) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function saveVolumesBefore(v: Record<string, number>) {
+  try {
+    localStorage.setItem(BEFORE, JSON.stringify(v));
+  } catch {
+    // Unmuting goes back to 100% then.
+  }
+}
+
+/** What the volume of someone's shared sound is kept under, apart from their voice's (the same as `stream_key` in the core). */
+export const streamKey = (identity: string) => `stream:${identity}`;
+
 export function usePersonVolumes() {
   const qc = useQueryClient();
   const volumes = useQuery({ queryKey: VOLUMES_KEY, queryFn: () => api.personVolumes(), staleTime: Infinity }).data ?? {};
@@ -74,7 +96,18 @@ export function usePersonVolumes() {
     qc.setQueryData<Record<string, number>>(VOLUMES_KEY, (v) => ({ ...v, [identity]: percent }));
     void api.setPersonVolume(identity, percent).catch(() => void qc.invalidateQueries({ queryKey: VOLUMES_KEY }));
   };
-  return { of: (identity: string) => volumes[identity] ?? 100, set };
+  const of = (identity: string) => volumes[identity] ?? 100;
+  return {
+    of,
+    set,
+    /** Mutes them, or goes back to how loud they were before. */
+    toggle: (identity: string) => {
+      const now = of(identity);
+      const before = volumesBefore();
+      if (now > 0) saveVolumesBefore({ ...before, [identity]: now });
+      set(identity, now > 0 ? 0 : (before[identity] ?? 100));
+    },
+  };
 }
 
 // Shortcuts ---------------------------------------------------------------

@@ -60,9 +60,14 @@ function VolumeCard({ at, onClose }: { at: VolumeTarget; onClose: () => void }) 
     >
       <CallVolume label={`${at.name}'s volume`} value={value} onChange={(v) => volumes.set(at.identity, v)} />
       <p className="text-[11.5px] text-faint">Only changes what you hear.</p>
-      <Button size="sm" variant="ghost" disabled={value === 100} onClick={() => volumes.set(at.identity, 100)}>
-        Back to 100%
-      </Button>
+      <div className="flex gap-2">
+        <Button size="sm" className="flex-1" aria-pressed={value === 0} onClick={() => volumes.toggle(at.identity)}>
+          {value === 0 ? "Unmute" : "Mute"}
+        </Button>
+        <Button size="sm" variant="ghost" className="flex-1" disabled={value === 100} onClick={() => volumes.set(at.identity, 100)}>
+          Back to 100%
+        </Button>
+      </div>
     </motion.div>
   );
 }
