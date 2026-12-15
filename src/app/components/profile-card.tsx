@@ -7,15 +7,15 @@ import { useMenuPosition } from "@selfchat/ui";
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Ban, Check, Flag, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
 import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
 import { nameStyle } from "../lib/readable-colors";
 import type { Contact, Presence, UserStatus } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
-import { canBan, canRemove, findMember, isBelowMe, may, memberContact, roleOf, useCommunities } from "../core/communities";
-import { ROLE_TEXT } from "./community-members";
+import { canBan, canRemove, findMember, isBelowMe, may, memberContact, useCommunities } from "../core/communities";
+import { RolePills } from "./community-roles";
 import { useUi } from "../core/ui-store";
 import { statusText } from "./custom-status";
 import { bannerStyle } from "../lib/banner";
@@ -23,6 +23,7 @@ import { personItems, usePeopleActions, type MenuItem } from "./people";
 import { useCommunityAction } from "./community-dialogs";
 import { PRESENCE_TEXT } from "./presence-label";
 import { useMyStatus } from "./status-menu";
+import { ProfileStream } from "./call-stage";
 
 const WIDTH = 320;
 const EDGE = 12;
@@ -90,12 +91,15 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
 
   const me = state?.profile;
   const isMe = me?.identityId === identity;
-  const communityId = useUi((s) => s.profile?.communityId);
+  // The community you're looking at, unless it was opened for another.
+  const onScreen = useParams({ strict: false }).communityId;
+  const communityId = useUi((s) => s.profile?.communityId) ?? onScreen;
+  // Their roles can change while the card is open.
+  useCommunities((s) => s.communities);
   const ownCommunity = useCommunities((s) => isMe && communityId ? s.communities.find((c) => c.id === communityId) : undefined);
   const self = ownCommunity?.members.find((m) => m.id === ownCommunity.me);
-  const myRoles = ownCommunity?.roles.filter((role) => role.owner ? self?.owner : self?.roles.includes(role.id));
   // Someone from one of your communities, if that's where you know them from.
-  const fromCommunity = isMe ? null : findMember(identity);
+  const fromCommunity = isMe ? null : findMember(identity, communityId);
   const requested = useCommunities((s) => s.requested.includes(identity));
   const requestFriend = useCommunities((s) => s.request);
   const [note, setNote] = useState(false);
@@ -106,7 +110,10 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
     contacts.find((c) => c.identityId === identity) ??
     chats.flatMap((c) => c.members).find((m) => m.identityId === identity) ??
     communityContact;
-  const role = fromCommunity && roleOf(fromCommunity.community, fromCommunity.member);
+  const editRoles = (id: string) => {
+    onClose();
+    showCommunityDialog("memberRoles", id, self?.id ?? identity);
+  };
 
   // Next to what was clicked, flipping to the left near the right edge and
   // kept on screen.
@@ -245,6 +252,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
                 : "Not your friend yet"}
         </p>
         {custom && <p className="mt-2 rounded-xl bg-surface px-3 py-2 text-[13px]">{custom}</p>}
+        <ProfileStream identity={identity} name={name} you={isMe} onWatch={onClose} />
         {about && (
           <div className="mt-3">
             <h4 className="text-[11.5px] font-medium tracking-wide text-faint uppercase">About me</h4>
@@ -254,7 +262,16 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
         {ownCommunity && (
           <div className="mt-3 text-[13px]">
             <h4 className="font-medium">{ownCommunity.name}</h4>
-            <p className="text-muted">{myRoles?.map((role) => role.name).join(", ") || "Member"}</p>
+            {self && (
+              <div className="mt-1.5">
+                <RolePills community={ownCommunity} member={self} onEdit={() => editRoles(ownCommunity.id)} />
+              </div>
+            )}
+          </div>
+        )}
+        {fromCommunity && (
+          <div className="mt-3">
+            <RolePills community={fromCommunity.community} member={fromCommunity.member} onEdit={() => editRoles(fromCommunity.community.id)} />
           </div>
         )}
         {!isMe && (shared.length > 0 || contact!.friend || fromCommunity) && (
@@ -263,14 +280,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
               <span className="flex items-center gap-2">
                 <Users className="size-3.5 shrink-0 text-faint" />
                 <span className="truncate">
-                  {role ? (
-                    <>
-                      <span className={role.color ? ROLE_TEXT[role.color] : undefined}>{role.name.replace(/s$/, "")}</span> in{" "}
-                    </>
-                  ) : (
-                    "Member of "
-                  )}
-                  {fromCommunity.community.name}
+                  Member of {fromCommunity.community.name}
                 </span>
               </span>
             )}

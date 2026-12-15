@@ -89,7 +89,7 @@ function MemberRow({ community, member: m, known, onContextMenu }: {
         {...trigger}
         onContextMenu={onContextMenu}
         className={cn("relative flex items-center gap-2.5 overflow-hidden rounded-[10px] px-2 py-1 hover:bg-hover", trigger.className, offline && "opacity-60")}
-        aria-label={`${m.name}${role ? `, ${role.name.replace(/s$/, "")}` : ""}, ${m.status === "busy" ? "do not disturb" : m.status}${status ? `, ${status}` : ""}`}
+        aria-label={`${m.name}${role ? `, ${role.name}` : ""}, ${m.status === "busy" ? "do not disturb" : m.status}${status ? `, ${status}` : ""}`}
       >
         {banner && (
           // Their banner, faintly, fading out towards their name.

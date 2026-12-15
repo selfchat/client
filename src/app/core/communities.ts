@@ -909,9 +909,10 @@ export function mentionCount(c: Community): number {
   return c.muted ? 0 : allChannels(c).reduce((n, r) => n + (r.muted ? 0 : r.mentions), 0);
 }
 
-/** A person from any of your communities, by id: for profile cards. */
-export function findMember(identity: string): { member: Member; community: Community } | null {
-  for (const community of useCommunities.getState().communities) {
+/** A person from any of your communities, by id, the one you're looking at (`first`) before others: for profile cards. */
+export function findMember(identity: string, first?: string): { member: Member; community: Community } | null {
+  const all = useCommunities.getState().communities;
+  for (const community of [...all.filter((c) => c.id === first), ...all]) {
     const member = community.members.find((m) => m.id === identity);
     if (member) return { member, community };
   }
@@ -942,7 +943,13 @@ export function memberContact(m: Member, meIdentity?: string): Contact {
   };
 }
 
-/** The channel (and its community) with this id, for the call bar and the live pill. */
+/** Whether this call is a voice channel in a community, not a call with friends. */
+export function inVoiceChannel(call: { id: string; chatId: string }): boolean {
+  // The core names them; the preview's are known by their channel.
+  return call.id.startsWith("voice:") || findChannel(call.chatId)?.channel.kind === "voice";
+}
+
+/** The channel (and its community) with this id, for the corner and the live pill. */
 export function findChannel(channelId: string): { community: Community; channel: Channel } | null {
   for (const community of useCommunities.getState().communities) {
     const channel = community.channels[channelId];

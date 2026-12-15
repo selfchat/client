@@ -8,11 +8,13 @@ import { CommunityEditor } from "./community-editor";
  */
 import { useEffect, useState } from "react";
 import { Reorder, useDragControls } from "motion/react";
-import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal, Pencil, Plus, Search, Trash2, UserRound } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal, Pencil, Plus, Search, Trash2, UserRound, X } from "@selfchat/ui/icons";
 import { useContextMenu, type MenuItem } from "./people";
 import { Button, Checkbox, Field, Input, Select, Spinner, Switch, cn } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import {
+  isBelowMe,
+  type Member,
   ROLE_COLORS,
   meIn,
   may,
@@ -51,8 +53,8 @@ export const ROLE_DOT: Record<RoleColor, string> = {
 
 const COLOR_NAME: Record<RoleColor, string> = { volt: "Volt", aqua: "Aqua", sky: "Sky", lilac: "Lilac", rose: "Rose", amber: "Amber" };
 
-function Dot({ color }: { color: RoleColor | null }) {
-  return <span aria-hidden className={cn("size-3 shrink-0 rounded-full", color ? ROLE_DOT[color] : "border border-line-strong")} />;
+function Dot({ color, small = false }: { color: RoleColor | null; small?: boolean }) {
+  return <span aria-hidden className={cn(small ? "size-2.5" : "size-3", "shrink-0 rounded-full", color ? ROLE_DOT[color] : "border border-line-strong")} />;
 }
 
 function Problem({ text }: { text: string | null }) {
@@ -454,6 +456,65 @@ export function RoleEditor({ open, onClose, community, roleId, onBack }: { open:
         }}
       />
     </>
+  );
+}
+
+/** How many roles a profile card shows before "+3". */
+const PILLS = 4;
+
+/**
+ * Someone's roles as pills, each with its colour. If you may change them,
+ * the ones below yours have a button to take them, and + opens the rest.
+ */
+export function RolePills({ community, member, onEdit }: { community: Community; member: Member; onEdit: () => void }) {
+  const setMemberRoles = useCommunities((s) => s.setMemberRoles);
+  const change = useChange();
+  const [all, setAll] = useState(false);
+  const roles = community.roles.filter((r) => (r.owner ? member.owner : !r.everyone && member.roles.includes(r.id)));
+  const edit = may(community, "manageRoles") && isBelowMe(community, member);
+  const below = new Set(edit ? rolesBelowMe(community).map((r) => r.id) : []);
+  const shown = all ? roles : roles.slice(0, PILLS);
+  const pill = "flex h-6 max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-[12px] font-medium";
+  return (
+    <div>
+      <ul aria-label="Roles" className="flex flex-wrap gap-1.5">
+        {shown.map((r) => (
+          <li key={r.id} className={pill}>
+            <Dot color={r.color} small />
+            <span className="truncate">{r.name}</span>
+            {below.has(r.id) && (
+              <button
+                type="button"
+                aria-label={`Take the role ${r.name}`}
+                data-tooltip="Take this role"
+                disabled={change.busy}
+                onClick={() => void change.run(() => setMemberRoles(community.id, member.id, member.roles.filter((id) => id !== r.id)))}
+                className="-mr-1 flex size-4 items-center justify-center rounded text-faint hover:text-fg"
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </li>
+        ))}
+        {roles.length > shown.length && (
+          <li>
+            <button type="button" aria-label={`Show ${roles.length - shown.length} more roles`} onClick={() => setAll(true)} className={cn(pill, "text-muted hover:text-fg")}>
+              +{roles.length - shown.length}
+            </button>
+          </li>
+        )}
+        {roles.length === 0 && !edit && <li className={cn(pill, "text-muted")}>Member</li>}
+        {edit && (
+          <li>
+            <button type="button" aria-label="Give a role" data-tooltip="Give a role" onClick={onEdit} className={cn(pill, "text-muted hover:text-fg")}>
+              <Plus className="size-3.5" />
+              {roles.length === 0 && "Give a role"}
+            </button>
+          </li>
+        )}
+      </ul>
+      <Problem text={change.error} />
+    </div>
   );
 }
 
