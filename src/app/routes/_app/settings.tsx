@@ -203,7 +203,7 @@ const groups: { label: string; pages: Page[] }[] = [
         icon: Gamepad2,
         keywords: "game playing activity detect found running program exe add show hide communities voice channel join link last played",
         body: () => (
-          <Section id="games" title="Games" description="Games are found by themselves while you're in a call. Choose which ones show, and where.">
+          <Section id="games" title="Games" description="selfchat finds the game you're playing. Choose which ones show, and where.">
             <GamesSettings />
           </Section>
         ),

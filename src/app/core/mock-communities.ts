@@ -18,6 +18,8 @@ const NAMES = [
   "Alice", "Bob", "Carol", "Dave", "Erin", "Frank", "Grace", "Heidi", "Ivan", "Judy", "Mallory", "Niaj", "Olivia",
   "Peggy", "Rupert", "Sybil", "Trent", "Victor", "Walter", "Xena", "Yara", "Zane", "Amir", "Bea", "Cyrus", "Dina",
 ];
+/** `?demo=crowd`: Reading hour is full, to see how voice channels look with many people in them. */
+export const CROWD = typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "crowd";
 const colorOf = (name: string) => COLORS[NAMES.indexOf(name) % COLORS.length]!;
 const ABOUT: Record<string, string> = {
   Bob: "Climbing, coffee and bad puns. Usually up a hill.",
@@ -126,6 +128,7 @@ function build(spec: Spec): Community {
     categories,
     offline: spec.serverOffline,
     can: [],
+    playing: spec.people.includes("Erin") ? { [personId("Erin")]: { title: "Chess", details: "", join: "", started: Math.floor(Date.now() / 1000) - 25 * 60 } } : {},
     // Every sample community has a few emoji of its own (pictures drawn by mock.ts).
     emoji: spec.serverOffline ? [] : SAMPLE_EMOJI.map((name) => ({ id: `${spec.id}-emoji-${name}`, name, file: `demo-emoji-${name}` })),
     canSearch: !spec.serverOffline,
@@ -159,7 +162,7 @@ export function sampleCommunities(): Community[] {
       roles: [moderator, plain("leads", "Reading leads", "lilac")],
       holders: { owner: ["Alice"], moderator: ["Bob"], leads: ["Carol", "Grace", "Olivia"] },
       people: NAMES.slice(0, 24),
-      offline: ["Rupert", "Sybil", "Trent", "Victor", "Walter", "Xena", "Yara", "Zane", "Heidi"],
+      offline: CROWD ? ["Xena", "Yara"] : ["Rupert", "Sybil", "Trent", "Victor", "Walter", "Xena", "Yara", "Zane", "Heidi"],
       channels: {
         loose: [{ id: "announcements", name: "announcements", topic: "News about meetings and picks" }],
         categories: [
@@ -181,7 +184,7 @@ export function sampleCommunities(): Community[] {
           {
             name: "Voice",
             channels: [
-              { id: "reading-hour", name: "Reading hour", kind: "voice", voice: ["Bob", "Dave", "Carol"] },
+              { id: "reading-hour", name: "Reading hour", kind: "voice", voice: CROWD ? NAMES.slice(1, 18) : ["Bob", "Dave", "Carol"] },
               { id: "lounge", name: "Lounge", kind: "voice" },
             ],
           },

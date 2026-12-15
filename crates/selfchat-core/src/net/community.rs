@@ -14,7 +14,7 @@ use selfchat_proto::community::{
 };
 
 use super::{endpoint_id, net_err, Net, CONNECT_TIMEOUT, REQUEST_TIMEOUT};
-use crate::communities::{self, CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityView};
+use crate::communities::{self, CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityServerStatus, CommunityView};
 use crate::store::StoredCommunity;
 use crate::{Error, Message, OutgoingFile, Result};
 
@@ -24,6 +24,45 @@ const SYNC_EVERY: Duration = Duration::from_secs(15);
 /// A slower one shows offline, and its subscription reads it again once it
 /// answers.
 const LIST_WAIT: Duration = Duration::from_secs(8);
+
+/// How long the newest community server release is remembered.
+const LATEST_FOR: Duration = Duration::from_secs(60 * 60);
+/// Where community server releases are published; the newest one's page
+/// redirects to its tag, `community-v1.2.3`.
+const RELEASES: &str = "https://github.com/selfchat/community-server-releases/releases/latest";
+
+/// The newest community server release's version, from where its page
+/// redirects (no account or API key needed).
+async fn latest_release() -> Option<String> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .user_agent("selfchat")
+        .build()
+        .ok()?;
+    let res = client.head(RELEASES).send().await.ok()?;
+    let to = res.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+    release_version(to)
+}
+
+/// `…/releases/tag/community-v1.2.3` → `1.2.3`.
+fn release_version(location: &str) -> Option<String> {
+    let tag = location.rsplit('/').next()?;
+    let v = tag.strip_prefix("community-v").or_else(|| tag.strip_prefix('v'))?;
+    parse_version(v).map(|_| v.to_string())
+}
+
+fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
+    // A pre-release or build suffix doesn't count.
+    let core = v.trim().split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    Some((parts.next()??, parts.next().flatten().unwrap_or(0), parts.next().flatten().unwrap_or(0)))
+}
+
+/// Whether version `a` is older than `b`; false when either can't be read.
+fn is_older(a: &str, b: &str) -> bool {
+    matches!((parse_version(a), parse_version(b)), (Some(a), Some(b)) if a < b)
+}
 
 fn unexpected() -> Error {
     Error::Protocol("The community server gave an unexpected answer.".into())
@@ -41,6 +80,14 @@ pub(super) async fn read_frame(recv: &mut RecvStream) -> Result<Vec<u8>> {
 
 pub(super) fn decode<T: for<'de> serde::Deserialize<'de>>(body: &[u8]) -> Result<T> {
     serde_json::from_slice(body).map_err(|_| unexpected())
+}
+
+/// Games told to communities, by (server, community).
+#[derive(Default)]
+pub(super) struct Told {
+    games: std::collections::HashMap<(String, String), crate::GameActivity>,
+    /// Being told now: one at a time each, so they arrive in order.
+    telling: std::collections::HashSet<(String, String)>,
 }
 
 impl Net {
@@ -63,6 +110,7 @@ impl Net {
             .map_err(|_| unexpected())?;
         match Self::ask(&conn, &CommunityRequest::Hello { cert }).await? {
             CommunityResponse::Welcome { server: info, .. } => {
+                self.community_versions.lock().expect("community versions lock").insert(server.to_string(), info.version);
                 self.community_features.lock().expect("community features lock").insert(server.to_string(), info.features);
             }
             CommunityResponse::Error { message, .. } => return Err(Error::Protocol(message)),
@@ -73,6 +121,8 @@ impl Net {
         // A new sign-in: tell it your name again (it may have been
         // updated meanwhile to know names). The community loop does.
         self.community_profiles.lock().expect("community profiles lock").remove(server);
+        // It forgot your game when the last connection closed.
+        self.community_games.lock().expect("community games lock").games.retain(|(s, _), _| s != server);
         self.community_wake.notify_one();
         Ok(conn)
     }
@@ -561,6 +611,33 @@ impl Net {
         Ok(invite.into())
     }
 
+    /// Which version the community's server runs, and whether a newer one
+    /// is out. Signs in to the server if it hasn't yet.
+    pub async fn community_server_status(&self, community: &str) -> Result<CommunityServerStatus> {
+        let c = self.stored(community)?;
+        let known = || self.community_versions.lock().expect("community versions lock").get(&c.server).cloned();
+        if known().is_none() {
+            self.community_conn(&c.server).await?;
+        }
+        let version = known();
+        let latest = self.latest_community_server().await;
+        let outdated = matches!((&version, &latest), (Some(v), Some(l)) if is_older(v, l));
+        Ok(CommunityServerStatus { version, latest, outdated })
+    }
+
+    /// The newest community server release, looked up at most once an hour.
+    /// None when it can't be found out (offline, or GitHub not answering).
+    async fn latest_community_server(&self) -> Option<String> {
+        if let Some((at, latest)) = self.community_latest.lock().expect("community latest lock").as_ref() {
+            if at.elapsed() < LATEST_FOR {
+                return latest.clone();
+            }
+        }
+        let latest = latest_release().await;
+        *self.community_latest.lock().expect("community latest lock") = Some((std::time::Instant::now(), latest.clone()));
+        latest
+    }
+
     /// The community's invites that still work: all of them for owners and
     /// moderators, your own for everyone else.
     pub async fn community_invites(&self, community: &str) -> Result<Vec<CommunityInviteView>> {
@@ -692,6 +769,7 @@ impl Net {
                 let Some(n) = weak.upgrade() else { return };
                 n.sync_communities();
                 n.share_profile();
+                n.share_games();
                 // Woken early when something changes, such as your name.
                 let wake = n.community_wake.clone();
                 drop(n);
@@ -736,6 +814,59 @@ impl Net {
                 self.community_profiles.lock().expect("community profiles lock").insert(server.into(), (name, name_color));
             }
             Err(e) => tracing::debug!(%server, error = %e, "couldn't share your name with a community server"),
+        }
+    }
+
+    /// Tells each community the game you're playing, or that you stopped,
+    /// where it doesn't know yet. Servers without the `games` feature, and
+    /// ones you aren't signed in to, aren't asked: signing in comes back
+    /// here.
+    pub(super) fn share_games(&self) {
+        let Ok(known) = self.core.known_communities() else { return };
+        for c in known {
+            if !self.features_of(&c.server).iter().any(|f| f == "games") {
+                continue;
+            }
+            let game = self.core.game_for_community(&c.id);
+            let key = (c.server, c.id);
+            {
+                let mut told = self.community_games.lock().expect("community games lock");
+                if told.games.get(&key) == game.as_ref() || !told.telling.insert(key.clone()) {
+                    continue;
+                }
+            }
+            let weak = self.weak();
+            tokio::spawn(async move {
+                let Some(n) = weak.upgrade() else { return };
+                let req = CommunityRequest::SetGame { community: key.1.clone(), game: game.clone() };
+                let res = n.community_call(&key.0, &req).await;
+                let done = match res {
+                    Ok(_) => true,
+                    // Refused (or too often): tried again when it changes.
+                    Err(Error::Protocol(ref e)) => {
+                        tracing::debug!(error = %e, "a community refused your game");
+                        true
+                    }
+                    Err(ref e) => {
+                        tracing::debug!(error = %e, "couldn't tell a community your game");
+                        false
+                    }
+                };
+                {
+                    let mut told = n.community_games.lock().expect("community games lock");
+                    told.telling.remove(&key);
+                    if done {
+                        match game {
+                            Some(g) => told.games.insert(key, g),
+                            None => told.games.remove(&key),
+                        };
+                    }
+                }
+                // It may have changed meanwhile.
+                if done {
+                    n.community_wake.notify_one();
+                }
+            });
         }
     }
 
@@ -870,5 +1001,28 @@ impl Net {
             EventKind::Unknown => {}
             _ => self.core.community_changed(community, None),
         }
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::{is_older, release_version};
+
+    #[test]
+    fn reads_the_newest_release_from_where_its_page_redirects() {
+        let at = "https://github.com/selfchat/community-server-releases/releases/tag/community-v0.5.1";
+        assert_eq!(release_version(at).as_deref(), Some("0.5.1"));
+        assert_eq!(release_version("https://example.net/releases/tag/v1.2.3").as_deref(), Some("1.2.3"));
+        assert_eq!(release_version("https://example.net/releases"), None, "not a tag");
+    }
+
+    #[test]
+    fn a_server_is_out_of_date_only_when_a_newer_version_is_out() {
+        assert!(is_older("0.5.0", "0.5.1"));
+        assert!(is_older("0.9.9", "0.10.0"), "numbers, not text");
+        assert!(!is_older("0.5.1", "0.5.1"));
+        assert!(!is_older("0.6.0", "0.5.1"), "newer than the newest release (a build of main)");
+        assert!(!is_older("0.6.0-dev", "0.6.0"), "a pre-release counts as its version");
+        assert!(!is_older("unknown", "0.5.1"), "can't tell");
     }
 }

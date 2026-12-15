@@ -6,6 +6,7 @@
  * voice channel you're not in. In the preview the people there take turns
  * talking.
  */
+import { elapsedClock } from "../lib/clock";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
@@ -152,7 +153,7 @@ export function VoiceActivity({ channel, joined }: { channel: Channel; joined: b
   const seconds = Math.max(0, Math.floor((now - (channel.occupiedSince ?? start)) / 1000));
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted tabular-nums">
-      {busy && <span data-tooltip="Time active on this device">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>}
+      {busy && <span data-tooltip="Time active on this device">{elapsedClock(seconds * 1000)}</span>}
       <span aria-label={`${count} in voice`}>{voiceCount(channel, joined)}</span>
     </span>
   );

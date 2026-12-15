@@ -7,17 +7,18 @@ import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { useState, type ReactNode } from "react";
 import { Gamepad2, MonitorUp, TriangleAlert, WifiOff, X } from "@selfchat/ui/icons";
-import { Button, Shimmer, cn, collapse } from "@selfchat/ui";
+import { Avatar, Button, Shimmer, cn, collapse } from "@selfchat/ui";
 import { type CallInfo } from "../core/api";
 import { useCallPlace, useCallShownAt } from "../core/call-places";
 import { findChannel, inVoiceChannel } from "../core/communities";
 import { useGame } from "../core/game-detection";
 import { useCall } from "../core/queries";
 import { useMyVideo, useScreenShare } from "../core/video";
-import { callVideoText } from "../lib/call-video-text";
+import { useWatching, watchCamera, watchToo } from "../core/watching";
+import { LiveBadge } from "./game-activity";
 import { CAN_DO_VIDEO } from "../lib/video-codec";
 import { SignalBars } from "./audio-controls";
-import { CallControls, TalkHint, callClock, signalText, useCallNotice, LeaveButton, useCallPeople, useNow, useQualityNotice } from "./call";
+import { CallControls, TalkHint, callClock, useSignalText, useCallNotice, LeaveButton, useCallPeople, useNow, useQualityNotice } from "./call";
 import { StreamVolume } from "./call-stage";
 import { CallDetailsDialog } from "./call-details-dialog";
 import { CAN_SHARE_SCREEN, shareGame, useShareLine } from "./share-screen";
@@ -45,7 +46,7 @@ export function CallDock() {
 }
 
 /** Finds the name of someone in this call. */
-function useCallNames(call: CallInfo) {
+export function useCallNames(call: CallInfo) {
   const find = useCallPeople(call.chatId);
   const members = findChannel(call.chatId)?.community.members;
   return (id: string) => members?.find((m) => m.id === id)?.name ?? find(id)?.name ?? "Someone";
@@ -126,22 +127,58 @@ export function CallDoing({ call }: { call: CallInfo }) {
   );
 }
 
-/** Whose screen or camera is on, while the call itself is on another page. */
+/**
+ * Who's sharing a screen or has their camera on, while the call itself is on
+ * another page: a row each, with Watch. Streams you watch are in the small
+ * player instead (stream-player.tsx).
+ */
 function VideoNews({ call, onShow }: { call: CallInfo; onShow: () => void }) {
   const name = useCallNames(call);
-  const news = call.state === "active" ? callVideoText(call.people.map((p) => ({ name: name(p.identity), camera: !!p.camera, screen: !!p.screen })), false) : null;
+  const find = useCallPeople(call.chatId);
+  const members = findChannel(call.chatId)?.community.members;
+  const watching = useWatching((w) => w.streams);
+  const rows =
+    call.state === "active"
+      ? call.people.flatMap((p) => (p.screen && !watching.includes(p.identity) ? [{ id: p.identity, screen: true }] : p.camera && !p.screen ? [{ id: p.identity, screen: false }] : [])).slice(0, 3)
+      : [];
   return (
     <AnimatePresence initial={false}>
-      {news && (
-        <motion.div key="news" {...collapse} className="overflow-hidden">
-          <p role="status" className="mx-2.5 mt-2.5 flex items-center gap-2 rounded-lg bg-volt/10 px-2.5 py-1.5 text-[12px]">
-            <span className="min-w-0 flex-1">{news}</span>
-            <button type="button" className="shrink-0 font-medium text-volt-text hover:underline" onClick={onShow}>
-              Show
-            </button>
-          </p>
-        </motion.div>
-      )}
+      {rows.map(({ id, screen }) => {
+        const who = name(id);
+        const color = members?.find((m) => m.id === id)?.color ?? find(id)?.color ?? "#6c7168";
+        return (
+          <motion.div key={`${id}:${screen}`} {...collapse} className="overflow-hidden">
+            <div role="status" className="flex items-center gap-2.5 border-b border-line px-2.5 py-2">
+              <span className="relative shrink-0">
+                <Avatar name={who} color={color} src={find(id)?.avatar ?? null} size="sm" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] leading-tight font-medium">{who}</span>
+                <span className="flex items-center gap-1.5 truncate text-[11.5px] leading-tight text-muted">
+                  {screen ? (
+                    <>
+                      <LiveBadge small /> Sharing their screen
+                    </>
+                  ) : (
+                    "Camera on"
+                  )}
+                </span>
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  if (screen) watchToo(id);
+                  else watchCamera(id);
+                  onShow();
+                }}
+              >
+                {screen ? "Watch" : "Show"}
+              </Button>
+            </div>
+          </motion.div>
+        );
+      })}
     </AnimatePresence>
   );
 }
@@ -151,6 +188,7 @@ function Corner({ call, onDetails }: { call: CallInfo; onDetails: () => void }) 
   // The call itself is on screen, so there's no news to tell.
   const viewOpen = useCallShownAt("view");
   const go = useGoToCall(call);
+  const signal = useSignalText(call);
   return (
     <div className="flex flex-col">
       <CallNotices call={call} className="mx-2.5 mt-2.5" />
@@ -161,8 +199,8 @@ function Corner({ call, onDetails }: { call: CallInfo; onDetails: () => void }) 
           type="button"
           onClick={onDetails}
           disabled={call.state !== "active"}
-          aria-label={`Call details. ${signalText(call)}`}
-          data-tooltip={signalText(call)}
+          aria-label={`Call details. ${signal}`}
+          data-tooltip={signal}
           className="flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-hover disabled:hover:bg-transparent"
         >
           <SignalBars quality={call.reconnecting ? null : call.quality} />
@@ -205,8 +243,9 @@ function Playing({ call }: { call: CallInfo }) {
             }
           />
           {share.withAudio && (
-            <div className="border-b border-line px-2.5 py-1.5">
-              <StreamVolume person={{ id: "me", name: "", you: true }} className="bg-transparent pr-1 text-muted" />
+            <div className="flex items-center gap-2 border-b border-line py-1.5 pr-1 pl-3">
+              <span className="shrink-0 text-[12px] text-muted">Stream volume</span>
+              <StreamVolume person={{ id: "me", name: "", you: true }} className="min-w-0 flex-1 bg-transparent pr-1 text-muted" />
             </div>
           )}
         </motion.div>

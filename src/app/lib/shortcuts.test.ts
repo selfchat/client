@@ -56,16 +56,12 @@ test("keys that would type are told apart", () => {
   assert.equal(typesText(fromEvent(press("ControlRight"))), false);
 });
 
-test("a switching shortcut needs a modifier or a function key; a held one doesn't", () => {
-  assert.equal(refusal(fromEvent(press("KeyM")), "press", "windows"), "Use it with Ctrl or Alt, or pick a function key.");
-  assert.match(refusal(fromEvent(press("KeyM", { shiftKey: true })), "press", "mac")!, /⌘/);
-  assert.equal(refusal(fromEvent(press("F9")), "press", "linux"), null);
-  assert.equal(refusal(fromEvent(press("KeyM", { altKey: true })), "press", "linux"), null);
-  assert.ok(refusal(fromEvent(press("ControlLeft")), "press", "windows"));
-  assert.equal(refusal(fromEvent(press("KeyV")), "hold", "windows"), null);
-  assert.equal(refusal(fromEvent(press("ControlRight")), "hold", "windows"), null);
-  assert.ok(refusal(fromEvent(press("Escape")), "hold", "windows"));
-  assert.ok(refusal(fromEvent(press("Tab")), "hold", "windows"));
+test("any key will do for a shortcut, alone or with others, but not the ones for getting around", () => {
+  for (const key of [press("KeyM"), press("KeyM", { shiftKey: true }), press("F9"), press("KeyM", { altKey: true }), press("ControlRight"), press("Backquote")]) {
+    assert.equal(refusal(fromEvent(key)), null);
+  }
+  assert.ok(refusal(fromEvent(press("Escape"))));
+  assert.ok(refusal(fromEvent(press("Tab"))));
 });
 
 test("shortcuts are named in each computer's words", () => {

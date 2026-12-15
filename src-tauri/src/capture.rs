@@ -542,9 +542,17 @@ mod imp {
                 return None;
             }
             let text = std::slice::from_raw_parts(ptr as *const u16, len as usize);
-            let name = String::from_utf16_lossy(text).trim_end_matches('\0').trim().to_string();
-            (!name.is_empty()).then_some(name)
+            description_text(text)
         }
+    }
+
+    /// The description up to its end. Some programs (one music app among
+    /// them) give the length in bytes rather than characters, so what
+    /// follows the end is the next entry ("FileVersion"), not the name.
+    pub(super) fn description_text(text: &[u16]) -> Option<String> {
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        let name = String::from_utf16_lossy(&text[..end]).trim().to_string();
+        (!name.is_empty()).then_some(name)
     }
 
     /// A 32-bit top-down bitmap to draw into, and its pixels.
@@ -698,6 +706,8 @@ mod imp {
     struct Capture {
         session: GraphicsCaptureSession,
         pid: Option<u32>,
+        /// A whole screen, whose sound is every app's.
+        whole: bool,
         sound_started: bool,
         pool: Direct3D11CaptureFramePool,
         stopped: Arc<AtomicBool>,
@@ -912,7 +922,7 @@ mod imp {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get_or_insert_with(HashMap::new)
-            .insert(number, Capture { session, pool, stopped, limits, pid, sound_started: false });
+            .insert(number, Capture { session, pool, stopped, limits, pid, whole: kind == "screen", sound_started: false });
         Ok(number)
     }
 
@@ -924,18 +934,23 @@ mod imp {
     }
 
     pub async fn sound(number: u32, send: impl FnMut(&[f32]) -> bool + Send + 'static) -> Result<(), String> {
-        let (pid, stopped) = {
+        let (from, stopped) = {
             let mut captures = CAPTURES.lock().unwrap_or_else(|p| p.into_inner());
             let c = captures.as_mut().and_then(|m| m.get_mut(&number)).ok_or("That window closed.")?;
-            let pid = c.pid.ok_or("Choose a game window to share its sound.")?;
+            // A window sends its app's sound; a whole screen, every app's but ours.
+            let from = match (c.pid, c.whole) {
+                (Some(pid), _) => crate::game_audio::SoundOf::App(pid),
+                (None, true) => crate::game_audio::SoundOf::AllBut(std::process::id()),
+                (None, false) => return Err("Choose a window or a screen to share its sound.".into()),
+            };
             if c.sound_started { return Err("Already sharing sound.".into()); }
             c.sound_started = true;
-            (pid, c.stopped.clone())
+            (from, c.stopped.clone())
         };
         let (ready, started) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
             if wasapi::initialize_mta().is_err() { return; }
-            let _ = crate::game_audio::capture(pid, stopped, send, ready);
+            let _ = crate::game_audio::capture(from, stopped, send, ready);
             // SAFETY: all audio objects dropped on the thread that initialised COM.
             // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- balance initialize_mta
             unsafe { wasapi::deinitialize(); }
@@ -964,5 +979,18 @@ mod tests {
         assert_eq!(scaled(1920, 1080, 0), (1920, 1080));
         assert_eq!(scaled(1281, 721, 0), (1280, 720));
         assert_eq!(scaled(800, 600, 1080), (800, 600), "never made bigger");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_name_ends_where_its_text_does() {
+        use super::imp::description_text;
+        let utf16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        // A length in bytes reads on past the name into the next entry.
+        let mut long = utf16("Spotify\0\0\0");
+        long.extend(utf16("\u{8}\u{1}FileVersion"));
+        assert_eq!(description_text(&long).as_deref(), Some("Spotify"));
+        assert_eq!(description_text(&utf16("Microsoft Edge")).as_deref(), Some("Microsoft Edge"), "no end mark at all");
+        assert_eq!(description_text(&utf16("\0junk")), None, "empty");
     }
 }

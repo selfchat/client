@@ -298,6 +298,7 @@ export const tauriApi: CoreApi = {
   },
   createCommunityInvite: (communityId, maxUses, expiresAt) => un(commands.createCommunityInvite(communityId, maxUses, expiresAt)),
   communityInvites: (communityId) => un(commands.communityInvites(communityId)),
+  communityServerStatus: (communityId) => un(commands.communityServerStatus(communityId)),
   updateCommunityChannel: async (communityId, channelId, name, topic, voiceLimit) => {
     await un(commands.updateCommunityChannel(communityId, channelId, name, topic, voiceLimit));
   },
@@ -376,6 +377,9 @@ export const tauriApi: CoreApi = {
   screenLocked: () => commands.screenLocked(),
   setIdle: async (idle) => {
     await un(commands.setIdle(idle));
+  },
+  setGame: async (game, hideFromFriends, hiddenIn) => {
+    await un(commands.setGame(game, hideFromFriends, hiddenIn));
   },
   connectionCheck: () => un(commands.connectionCheck()),
   startDeviceCode: (code) => un(commands.startDeviceCode(code ?? null)),

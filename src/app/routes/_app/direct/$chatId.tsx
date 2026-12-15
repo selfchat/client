@@ -13,6 +13,7 @@ import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { MessageInfoDialog } from "../../../components/message-info";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "../../../components/people";
+import { DoingPanel, PlayingLine } from "../../../components/member-doing";
 import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
@@ -319,7 +320,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                 {chat.members[0].blocked ? (
                   <span>Blocked</span>
                 ) : chat.members[0].friend ? (
-                  <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} className="max-w-[260px] min-w-8 truncate" />
+                  <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} game={chat.members[0].game} className="max-w-[260px] min-w-8 truncate" />
                 ) : (
                   <span>Not your friend yet</span>
                 )}
@@ -621,6 +622,9 @@ function PersonInspector({ contact }: { contact: Contact }) {
         <p className="mt-0.5 text-[12.5px] text-faint">
           {contact.blocked ? "Blocked" : contact.friend ? `Friends since ${longDate(contact.addedAt)}` : "Not your friend yet"}
         </p>
+        <div className="w-full text-left empty:hidden">
+          <DoingPanel identity={contact.identityId} />
+        </div>
       </div>
       {contact.about && (
         <section className="border-b border-line px-5 py-4">
@@ -813,9 +817,12 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
               >
                 <ProfileOpener identity={m.identityId} label={m.name}>
                   <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.friend && !m.blocked ? m.presence : undefined} />
-                  <span className="flex-1 truncate text-[13.5px]">
-                    {m.name}
-                    {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
+                  <span className="min-w-0 flex-1 text-[13.5px]">
+                    <span className="block truncate">
+                      {m.name}
+                      {m.blocked && <span className="ml-1.5 text-[11.5px] text-faint">Blocked</span>}
+                    </span>
+                    {m.friend && !m.blocked && m.game && <PlayingLine game={m.game} className="text-[12px] text-muted" />}
                   </span>
                 </ProfileOpener>
                 {live && can.manage && !isOwner && (

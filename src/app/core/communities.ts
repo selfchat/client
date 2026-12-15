@@ -6,9 +6,9 @@
  */
 import { create } from "zustand";
 import { isTauri } from "@tauri-apps/api/core";
-import { moveCategory, moveChannel, type Place } from "../lib/channel-order";
+import { moveCategory, moveChannel, placeOf, type Place } from "../lib/channel-order";
 import { AVATAR_COLORS, api, type Contact } from "./api";
-import type { CommunityView, OutgoingFile } from "./bindings";
+import type { CommunityView, GameActivity, OutgoingFile } from "./bindings";
 import {
   ALL_PERMISSIONS,
   EVERYONE,
@@ -149,6 +149,8 @@ export interface Community {
   offline?: boolean;
   /** What you may do in the community as a whole. */
   can: Permission[];
+  /** The games members are playing, by identity: yours under your own. */
+  playing: Partial<Record<string, GameActivity>>;
   /** The community's own emoji, written `:name:`. */
   emoji: CommunityEmoji[];
   /** Its server can search its messages, and keep emoji of its own. */
@@ -213,6 +215,8 @@ interface CommunitiesState {
   /** Renames a channel, changes its topic or a voice channel's limit (0 for none); left-out fields stay. Throws with words to show. */
   updateChannel: (communityId: string, channelId: string, change: { name?: string; topic?: string; voiceLimit?: number; slowModeSeconds?: number; voiceKbps?: number }) => Promise<void>;
   deleteChannel: (communityId: string, channelId: string) => Promise<void>;
+  /** A new channel like this one, just below it: its name, kind, topic, limits and permissions, without its messages. Returns its id. */
+  cloneChannel: (communityId: string, channelId: string) => Promise<string>;
   renameCategory: (communityId: string, categoryId: string, name: string) => Promise<void>;
   /** Deletes a category; its channels move above the categories. */
   deleteCategory: (communityId: string, categoryId: string, channels?: string[]) => Promise<void>;
@@ -404,6 +408,32 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
       const limit = voiceLimit === undefined ? ch.voiceLimit : voiceLimit || undefined;
       return { ...c, channels: { ...c.channels, [channelId]: { ...ch, name: name ?? ch.name, topic: topic === undefined ? ch.topic : topic || undefined, voiceLimit: limit, slowModeSeconds: slowModeSeconds ?? ch.slowModeSeconds, voiceKbps: voiceKbps ?? ch.voiceKbps } } };
     });
+  },
+  cloneChannel: async (communityId, channelId) => {
+    const community = () => get().communities.find((c) => c.id === communityId);
+    const from = community()?.channels[channelId];
+    const at = community() && placeOf(community()!, channelId);
+    if (!from || !at) throw new Error("That channel is gone.");
+    const id = await get().addChannel(communityId, { name: from.name, kind: from.kind, categoryId: at.category });
+    const change: Parameters<CommunitiesState["updateChannel"]>[2] = {};
+    if (from.topic) change.topic = from.topic;
+    if (from.voiceLimit) change.voiceLimit = from.voiceLimit;
+    if (from.slowModeSeconds) change.slowModeSeconds = from.slowModeSeconds;
+    if (from.voiceKbps) change.voiceKbps = from.voiceKbps;
+    if (Object.keys(change).length) await get().updateChannel(communityId, id, change);
+    // Its own permissions, exactly: anything it started with that the original hasn't goes.
+    if (!from.followsCategory) {
+      await get().followCategory(communityId, id, false);
+      const same = (a: PermissionOverride, b: PermissionOverride) => JSON.stringify(a.who) === JSON.stringify(b.who);
+      for (const o of community()?.channels[id]?.overrides ?? []) {
+        if (!from.overrides.some((f) => same(f, o))) await get().setOverride(communityId, id, o.who, [], []);
+      }
+      for (const o of from.overrides) await get().setOverride(communityId, id, o.who, o.allow ?? [], o.deny ?? []);
+    }
+    // Just below the original.
+    const now = community() && placeOf(community()!, channelId);
+    if (now) get().moveChannel(communityId, id, { category: now.category, index: now.index + 1 });
+    return id;
   },
   deleteChannel: async (communityId, channelId) => {
     if (LIVE) {
@@ -822,6 +852,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     })),
     offline: v.offline,
     can: v.can,
+    playing: v.playing,
     emoji: v.emoji,
     canSearch: v.canSearch,
     canHaveEmoji: v.canHaveEmoji,
@@ -932,6 +963,7 @@ export function memberContact(m: Member, meIdentity?: string): Contact {
     nameColor: m.nameColor ?? null,
     safetyCode: "",
     presence: m.status,
+    game: null,
     addedAt: 0,
     // People you only know from a community aren't friends.
     friend: false,

@@ -1,17 +1,31 @@
-//! Per-process sound capture. Never fall back to the default output device.
+//! Sound capture for a share: one app's sound, or every app's but selfchat's
+//! own (so the voices you hear aren't sent back). Never the output device as
+//! a whole.
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 use wasapi::{AudioClient, Direction, SampleType, StreamMode, WaveFormat};
 
+/// Whose sound to send.
+#[derive(Clone, Copy)]
+pub enum SoundOf {
+    /// This process and the ones it started: the app you share.
+    App(u32),
+    /// Every app but this process and the ones it started: a whole screen.
+    AllBut(u32),
+}
+
 pub fn capture(
-    pid: u32,
+    from: SoundOf,
     stopped: Arc<AtomicBool>,
     mut send: impl FnMut(&[f32]) -> bool,
     ready: tokio::sync::oneshot::Sender<()>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut client = AudioClient::new_application_loopback_client(pid, true)?;
+    let mut client = match from {
+        SoundOf::App(pid) => AudioClient::new_application_loopback_client(pid, true)?,
+        SoundOf::AllBut(pid) => AudioClient::new_application_loopback_client(pid, false)?,
+    };
     let format = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
     let mode = StreamMode::EventsShared {
         autoconvert: true,
@@ -59,6 +73,28 @@ pub fn capture(
 #[test]
 #[ignore = "requires a Windows audio output device"]
 fn hears_the_chosen_process() {
+    assert!(hears(SoundOf::App(std::process::id())));
+}
+
+/// A whole screen's sound: every app but the one left out, here a process
+/// that plays nothing, so the test's own signal is heard.
+#[cfg(test)]
+#[test]
+#[ignore = "requires a Windows audio output device"]
+fn hears_every_app_but_the_one_left_out() {
+    let mut other = std::process::Command::new("ping")
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let heard = hears(SoundOf::AllBut(other.id()));
+    let _ = other.kill();
+    let _ = other.wait();
+    assert!(heard);
+}
+
+#[cfg(test)]
+fn hears(from: SoundOf) -> bool {
     use std::time::Duration;
     wasapi::initialize_mta().ok().unwrap();
     let stopped = Arc::new(AtomicBool::new(false));
@@ -69,7 +105,7 @@ fn hears_the_chosen_process() {
     let worker = std::thread::spawn(move || {
         wasapi::initialize_mta().ok().unwrap();
         capture(
-            std::process::id(),
+            from,
             stop,
             |pcm| {
                 if pcm.iter().any(|x| x.abs() > 0.00001) {
@@ -124,5 +160,5 @@ fn hears_the_chosen_process() {
     }
     stopped.store(true, Ordering::SeqCst);
     worker.join().unwrap();
-    assert!(heard.load(Ordering::Relaxed));
+    heard.load(Ordering::Relaxed)
 }

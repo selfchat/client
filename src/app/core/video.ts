@@ -36,7 +36,7 @@ export type ShareOptions = {
   /** The most lines to send; 0 sends it as it is. */
   maxHeight: number;
   maxFps: number;
-  /** Include the sound of the app you share, in a voice channel. */
+  /** Include the sound of what you share, in a voice channel: the app's, or a whole screen's (every app's but selfchat's). */
   sound?: boolean;
 };
 

@@ -1,3 +1,4 @@
+import { elapsedClock } from "../lib/clock";
 import { useMenuPosition } from "@selfchat/ui";
 /**
  * Calls on screen: the bar under the title bar while a call rings or runs,
@@ -28,7 +29,7 @@ import {
 } from "../core/api";
 import { useCall, useChats, useContacts, useProfile } from "../core/queries";
 import { isMobileDevice } from "../lib/platform";
-import { useCallSampling } from "../lib/call-history";
+import { useCallHistory, useCallSampling } from "../lib/call-history";
 import { canNotify, isDnd } from "../core/presence";
 import { QUALITY_TEXT } from "../lib/call-details";
 import { peopleInCall, whoText } from "../lib/group-call";
@@ -89,14 +90,8 @@ export async function attempt(action: () => Promise<void>) {
   }
 }
 
-/** "3:07", or "1:02:03" for an hour or more. */
-export function callClock(ms: number) {
-  const secs = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor(secs / 60) % 60;
-  const s = String(secs % 60).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
-}
+/** "3:07", "1:02:03" past an hour, "2d 3h" past a day. */
+export const callClock = elapsedClock;
 
 /** The bar for the call on this device, or a note about one that couldn't start. Mount once. */
 export function CallBar() {
@@ -459,8 +454,22 @@ export function MyScreenPreview({ stream }: { stream: MediaStream }) {
 /** Someone's camera or shared screen, drawn as it arrives from the call. */
 export function PersonVideo({ identity, name, track = "camera" }: { identity: string; name: string; track?: VideoTrackName }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => (canvas.current ? videoHub.show(VideoHub.key(identity, track), canvas.current) : undefined), [identity, track]);
-  return <canvas ref={canvas} role="img" aria-label={track === "screen" ? `${name}'s screen` : `${name}'s camera`} className="h-full w-full object-contain" />;
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    setDrawn(false);
+    return canvas.current ? videoHub.show(VideoHub.key(identity, track), canvas.current, () => setDrawn(true)) : undefined;
+  }, [identity, track]);
+  return (
+    <>
+      <canvas ref={canvas} role="img" aria-label={track === "screen" ? `${name}'s screen` : `${name}'s camera`} className="h-full w-full object-contain" />
+      {/* Until the first picture: a black box would look broken. */}
+      {!drawn && (
+        <span role="status" aria-label="Loading" className="pointer-events-none absolute inset-0 flex items-center justify-center text-white/70">
+          <Spinner />
+        </span>
+      )}
+    </>
+  );
 }
 
 /** The unstable connection notice, once it has lasted; it stays a moment after things recover. */
@@ -492,17 +501,18 @@ export function useCallPeople(chatId: string | undefined) {
 
 /** The way out of the call: solid red, wherever it is. */
 export function LeaveButton({ call, big = false }: { call: CallInfo; big?: boolean }) {
-  const label = inVoiceChannel(call) ? "Leave voice channel" : call.state === "ringing" ? "Cancel call" : "Hang up";
+  const label = inVoiceChannel(call) ? "Leave voice channel" : call.state === "ringing" ? "Cancel call" : "End call";
   return (
     <Button
       size={big ? "icon" : "icon-sm"}
       variant="danger"
-      className={cn("rounded-full bg-danger text-white hover:bg-danger/85", big ? "ml-2 w-14 max-sm:ml-0 max-sm:w-9" : "w-11")}
+      className={cn("rounded-full bg-danger-fill text-on-danger hover:bg-danger-fill/85", big ? "ml-2 w-14 max-sm:ml-0 max-sm:w-9" : "w-11")}
       aria-label={label}
       data-tooltip={label}
       onClick={() => void attempt(() => api.hangUp())}
     >
-      <PhoneOff className="size-4" />
+      {/* Bigger than the other call icons: the way out should be the easiest thing to find. */}
+      <PhoneOff className="!size-6" />
     </Button>
   );
 }
@@ -605,16 +615,27 @@ function callRoute(call: CallInfo, now: number): string | null {
 }
 
 /** "Excellent · 18 ms · Direct", for the bars' tooltip. */
-export function signalText(call: CallInfo): string {
+export function signalText(call: CallInfo, rttMs = call.rttMs): string {
   if (call.reconnecting) return "Reconnecting…";
   if (call.state !== "active") return "Connecting…";
   return [
     call.quality ? QUALITY_TEXT[call.quality] : "Checking the connection",
-    call.rttMs != null ? `${call.rttMs} ms` : null,
+    rttMs != null ? `${rttMs} ms` : null,
     callRoute(call, Date.now()),
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/**
+ * The bars' tooltip with the round trip as it is now: the same once-a-second
+ * sample Call details shows. The call's own round trip only follows big
+ * changes (so the screen isn't redrawn for every wobble), so on its own it
+ * could say 8 ms while Call details said 3.
+ */
+export function useSignalText(call: CallInfo): string {
+  const live = useCallHistory((s) => (s.callId === call.id ? s.samples[s.samples.length - 1]?.stats.rttMs : undefined));
+  return signalText(call, live ?? call.rttMs);
 }
 
 /** The time now, ticking every second while `on`. */

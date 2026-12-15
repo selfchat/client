@@ -125,7 +125,7 @@ communities have voice channels instead.
 | **call** | A voice call with a friend. The chat's button says **Voice call**; everywhere else it's "call". | `call`, `Call*` | phone call, voice chat, ring (for the call) |
 | **ring** | What your devices do while a friend calls you. Every device of yours that's online rings. | `Ring` | buzz, alert |
 | **answer**, **decline** | Taking a call, or saying no to it. | `answer_call`, `decline_call` | accept, pick up, reject |
-| **hang up** | Ending a call, or giving up while it rings. | `hang_up` | end call, leave, disconnect |
+| **End call** | Ending a call (the button and its words). While it rings, **Cancel call**. In a voice channel, **Leave voice channel**. | `hang_up` | hang up, leave, disconnect |
 | **missed call** | A call nobody answered. It shows in the chat for both people. | `CallOutcome::Missed` | unanswered call |
 | **Mute microphone**, **Unmute microphone** | Stopping your voice reaching the call, and letting it through again. Only ever with "microphone": **mute** on its own is for chats. | `microphone` | turn off microphone, mic off, silence |
 | **Turn off sound**, **Turn on sound** | Hearing nothing from a call; your microphone turns off too, and comes back as it was when you turn sound on. Unmuting the microphone turns sound back on. | `deafened`, `set_deafened` | deafen, undeafen, mute speaker |
@@ -144,15 +144,16 @@ communities have voice channels instead.
 | **community server** | The server that runs communities (selfchat/community-server). | `selfchat-community`, `community_server` | guild, instance, homeserver, hub |
 | **community** | A place for a group of people on a community server: its channels, members and roles. One server can run several. | `Community` | space, server (for a community), guild, workspace, hub |
 | **Live** | Someone is sharing a screen or game window in a voice channel. | `screen` | broadcasting |
-| **Show the game I'm playing** | A setting (Settings › **Games**): selfchat finds the game running on this computer and shows its name in your current voice channel. On until you turn it off; **Where it shows** turns it off for one community. | `detect_games`, `useGames` | process scanning, detect games (on screen) |
+| **Show the game I'm playing** | A setting (Settings › **Games**): selfchat finds the game running on this computer and shows it to your friends and communities. **Where it shows** turns it off for friends or for one community. | `detect_games`, `useGames` | process scanning, detect games (on screen) |
 | **In voice** | You're in a voice channel, as the bottom left corner says it. Leaving is **Leave voice channel**. | `CallDock` | voice connected, hang up (for a voice channel) |
 | **Stream volume** | How loud one person's shared sound is for you, apart from their voice; **Mute their stream** silences it. Remembered for that person. **Your stream volume** is how loud everyone hears yours. | `stream_key`, `streamKey` | game volume, broadcast volume |
 | **Full screen** | What you're watching in a call, over the whole display; **Exit full screen** or Esc leaves it. | `FullScreen` | focus view, theatre mode |
 | **Hide people**, **Show people** | Leaving only the shared screen on a call's screen, or bringing everyone's tiles back. | `useShowPeople` | hide participants, theatre mode |
-| **Share game audio** | Include sound from the app window you share in a voice channel. | `GameAudio` | loopback (on screen) |
+| **Share sound** | Include the sound of what you share in a voice channel: a window's app, or a whole screen's (every app but selfchat). | `GameAudio` | Share game audio, loopback (on screen) |
 | **Your games**, **Add a game** | The games seen on this computer, with when each was last played and a switch each, and adding one selfchat didn't find. Kept on this computer. | `KnownGame`, `open_programs` | registered games, game library, whitelist |
-| **Game activity** | What a voice channel sees of the game you're playing: its name, and the details and **Join game** link you can add in Settings › Games. | `GameActivity` | rich presence (on screen) |
+| **Game activity** | The game you're playing: its name and for how long. Friends see it, and so do your communities. In a voice channel it can also have details and a **Join game** link you add in Settings › Games. On screen it reads **Playing** and the game's name. | `GameActivity`, `Playing`, `SetGame` | rich presence (on screen) |
 | **channel** | A place to talk inside a community, the word most people already know. **Voice channel** for voice. | `Channel` | room, chat (for a channel) |
+| **Clone channel** | A new channel or voice channel like one you have, just below it: its name, topic, limits and permissions, not its messages. | `cloneChannel` | duplicate, copy (for a channel) |
 | **category** | A heading in a community's channel list that groups channels and voice channels; it can be folded. | `Category` | section, folder, group |
 | **role**, **member**, **moderator**, **owner** | People and permissions in a community. Every member has **everyone** (lower case, the built-in role); a new community also has **Moderators**. Roles are in an order: you change roles, and remove people, only below your own. Moderators can also delete messages in a group. | same words; `CommunityRole`, `EVERYONE` | admin (use owner or moderator), mod, rank (on screen) |
 | **permissions** | What a role lets people do ("Send messages", "Manage channels"), and what a channel or category allows or doesn't for one role or person. A channel is **Same as** its category until it gets its own. | `Permission`, `PermissionOverride` (code only) | rights, privileges, overrides, sync (on screen) |

@@ -1,4 +1,5 @@
 import { Outlet, createFileRoute, redirect, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { StreamPlayer } from "../components/stream-player";
 import { CommunityRail } from "../components/community-rail";
 import { useSideLayout } from "../components/layout";
 import { useNarrow } from "../lib/narrow";
@@ -58,6 +59,7 @@ function AppLayout() {
       <ProfileCardLayer />
       {/* Here, not only on community pages: a member's profile card can open from anywhere. */}
       <CommunityDialogs />
+      <StreamPlayer />
       <Announcer />
       <AppLockGate />
     </div>

@@ -207,7 +207,15 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   // The call goes on in a text channel, and clicking the voice channel only goes back.
   await bob.page.getByText("general", { exact: true }).first().click();
   await expect(bob.page.getByRole("button", { name: "Leave voice channel" })).toBeVisible();
+  // The stream he's watching goes on, small, in a corner; clicking it goes back.
+  const player = bob.page.getByRole("region", { name: "Alice's stream" });
+  await expect(player).toBeVisible();
+  await expect.poll(() => picture(bob, "Alice's screen"), { timeout: 30_000 }).toMatchObject({ green: true });
   await shot(bob, "6-text-channel");
+  await player.getByRole("button", { name: "Back to Alice's stream" }).click();
+  await expect(bob.page.getByRole("button", { name: "Show everyone" })).toBeVisible();
+  await expect(player).toHaveCount(0);
+  await bob.page.getByRole("button", { name: "Show everyone" }).click();
   await room(bob).getByText("Table 1").click();
   await bob.page.waitForTimeout(1000);
   await expect(room(alice).getByText("Bob")).toBeVisible();
@@ -259,4 +267,16 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   await expect(room(bob).getByText("Alice")).toHaveCount(0);
   await expect(alice.page.getByRole("button", { name: "Join voice channel" })).toBeVisible();
   await shot(alice, "9-left");
+
+  // Out of voice, Bob still sees what Alice plays, in the member list.
+  const playing = bob.page.locator('[aria-label*="Alice"][aria-label*="Playing Chess Masters"]');
+  await bob.page.getByText("general", { exact: true }).first().click();
+  const again = run(game);
+  await expect(playing).toBeVisible({ timeout: 40_000 });
+  await playing.click();
+  await expect(bob.page.getByRole("dialog", { name: "Alice's profile" }).getByText("Chess Masters")).toBeVisible();
+  await shot(bob, "10-profile");
+  await bob.page.keyboard.press("Escape");
+  again.kill();
+  await expect(playing).toHaveCount(0, { timeout: 40_000 });
 });

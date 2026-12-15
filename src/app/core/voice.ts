@@ -10,6 +10,7 @@ import { api, type CallInfo, type VideoSettings, type VoiceSettings } from "./ap
 import { isMobileDevice } from "../lib/platform";
 import { playSound } from "./sounds";
 import {
+  aloneModifier,
   defaultShortcuts,
   holds,
   matches,
@@ -238,6 +239,14 @@ export function useCallKeys(call: CallInfo | null) {
   useEffect(() => {
     if (!on) return;
     let held = false;
+    /** A switch on a modifier alone, pressed and not yet let go: it counts only if nothing else is pressed with it. */
+    let pending: "microphone" | "sound" | null = null;
+    const toggle = (which: "microphone" | "sound") => {
+      const c = now.current;
+      if (!c) return;
+      if (which === "microphone") void api.setMicrophone(!c.microphone).catch(() => {});
+      else void api.setDeafened(!c.deafened).catch(() => {});
+    };
     const release = () => {
       if (!held) return;
       held = false;
@@ -247,12 +256,19 @@ export function useCallKeys(call: CallInfo | null) {
     const down = (e: KeyboardEvent) => {
       const c = now.current;
       if (!c || e.isComposing || useCallShortcuts.getState().capturing) return;
-      if (keys.microphone && matches(keys.microphone, e)) {
-        e.preventDefault();
-        if (!e.repeat) void api.setMicrophone(!c.microphone).catch(() => {});
-      } else if (keys.sound && matches(keys.sound, e)) {
-        e.preventDefault();
-        if (!e.repeat) void api.setDeafened(!c.deafened).catch(() => {});
+      if (!e.repeat) pending = null;
+      const switched = (["microphone", "sound"] as const).find((which) => {
+        const key = keys[which];
+        // A key that types is left to the text box you're typing in.
+        return key && matches(key, e) && !(typesText(key) && inTextBox(e.target));
+      });
+      if (switched) {
+        if (e.repeat) return;
+        if (aloneModifier(keys[switched]!)) pending = switched;
+        else {
+          e.preventDefault();
+          toggle(switched);
+        }
       } else if (pushToTalk && !system && keys.talk && holds(keys.talk, e)) {
         // A key that types is left to the text box you're typing in.
         if (typesText(keys.talk) && inTextBox(e.target)) return;
@@ -264,6 +280,8 @@ export function useCallKeys(call: CallInfo | null) {
       }
     };
     const up = (e: KeyboardEvent) => {
+      if (pending && keys[pending]?.code === e.code) toggle(pending);
+      pending = null;
       if (!held || !keys.talk || !releases(keys.talk, e)) return;
       e.preventDefault();
       release();

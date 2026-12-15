@@ -11,7 +11,7 @@ import { permissionsFor, privateChannelRules } from "../lib/permissions";
 import { useCommunityPrefs } from "../lib/community-prefs";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, Copy, Hash, Search, Server, Volume2 } from "@selfchat/ui/icons";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, Textarea, cn, collapse, toast } from "@selfchat/ui";
@@ -597,6 +597,7 @@ export function OverviewSection({ community }: { community: Community }) {
             {community.address}
           </dd>
         </div>
+        <ServerVersion community={community} />
         <div className="py-3.5">
           <dt className="font-medium">Your roles</dt>
           <dd className="mt-0.5 text-[13px] text-faint">{myRolesText(community)}</dd>
@@ -604,6 +605,42 @@ export function OverviewSection({ community }: { community: Community }) {
       </dl>
       <PrivacyNote />
     </form>
+  );
+}
+
+/** The version the community's server runs, and whether it's behind the newest release. */
+function ServerVersion({ community }: { community: Community }) {
+  const status = useQuery({
+    queryKey: ["community-server-status", community.id],
+    queryFn: () => api.communityServerStatus(community.id),
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+  const s = status.data;
+  return (
+    <div className="border-b border-line py-3.5">
+      <dt className="font-medium">Server version</dt>
+      <dd className="mt-0.5 text-[13px] text-faint">
+        {status.isPending ? (
+          "Checking…"
+        ) : !s?.version ? (
+          "Couldn't reach the server to ask."
+        ) : s.outdated ? (
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-mono text-fg">{s.version}</span>
+            <span className="rounded-full bg-warning/15 px-2 py-px text-[11.5px] font-medium text-warning">Update available</span>
+            <span className="basis-full">
+              Version {s.latest} is out, with the newest fixes. Whoever runs this server can update it.
+            </span>
+          </span>
+        ) : (
+          <span className="flex flex-wrap items-center gap-x-2">
+            <span className="font-mono text-fg">{s.version}</span>
+            {s.latest ? "Up to date" : "Couldn't check for a newer version."}
+          </span>
+        )}
+      </dd>
+    </div>
   );
 }
 

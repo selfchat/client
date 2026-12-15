@@ -589,6 +589,18 @@ async setIdle(idle: boolean) : Promise<Result<null, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The game running on this computer, for your friends and communities to
+ * see, and who it's hidden from. Nothing when you stopped playing.
+ */
+async setGame(game: GameActivity | null, hideFromFriends: boolean, hiddenIn: string[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_game", { game, hideFromFriends, hiddenIn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async connectionCheck() : Promise<Result<CheckItem[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("connection_check") };
@@ -2283,6 +2295,14 @@ async communityInvites(communityId: string) : Promise<Result<CommunityInviteView
     else return { status: "error", error: e  as any };
 }
 },
+async communityServerStatus(communityId: string) : Promise<Result<CommunityServerStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("community_server_status", { communityId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async revokeCommunityInvite(communityId: string, code: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("revoke_community_invite", { communityId, code }) };
@@ -3193,6 +3213,22 @@ export type CommunitySearchPage = { messages: Message[];
  */
 more: boolean }
 /**
+ * Which version a community's server runs, and whether a newer one is out.
+ */
+export type CommunityServerStatus = { 
+/**
+ * What the server said it runs; None if it couldn't be reached.
+ */
+version: string | null; 
+/**
+ * The newest community server release; None if it couldn't be found out.
+ */
+latest: string | null; 
+/**
+ * A newer release is out than the server runs.
+ */
+outdated: boolean }
+/**
  * A community you're in, with its channels and members.
  */
 export type CommunityView = { 
@@ -3228,6 +3264,10 @@ loose: string[]; categories: CommunityCategoryView[];
  * Who's in its voice channels right now.
  */
 voice: CommunityVoiceView[]; 
+/**
+ * The games its members are playing, by identity.
+ */
+playing: Partial<{ [key in string]: GameActivity }>; 
 /**
  * The community's own emoji, written `:name:`.
  */
@@ -3321,7 +3361,11 @@ safetyCode: string;
 /**
  * Their status, as far as this device has heard.
  */
-presence: Presence; addedAt: number; 
+presence: Presence; 
+/**
+ * The game they're playing, if they show it.
+ */
+game: GameActivity | null; addedAt: number; 
 /**
  * On your friends list. People you only know from a group aren't.
  */

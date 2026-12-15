@@ -26,7 +26,7 @@ import { CAN_DO_VIDEO, VideoSender } from "../lib/video-codec";
 import { withSender } from "../lib/video-frame";
 import { backupMocks, demoBackups } from "./mock-backups";
 import { mockCaptureSources, mockCaptureStream } from "./mock-capture";
-import { personId, sampleChannelMessages, voiceChannelLabel, voiceChannelPeople } from "./mock-communities";
+import { CROWD, personId, sampleChannelMessages, voiceChannelLabel, voiceChannelPeople } from "./mock-communities";
 
 const KEY = "selfchat-preview-v1";
 
@@ -52,6 +52,7 @@ let mockMicTest: { hear: boolean } | null = null;
  * to the connection a few seconds into a call.
  * `?demo=call-screen`: the other person shares their screen, camera off.
  * `?demo=call-quiet`: the other person sends no video, to try sharing yours.
+ * `?demo=crowd`: the Reading hour voice channel is full, and four people there share screens.
  */
 let mockScenario: string | null = null;
 /** Group calls going on in the preview, by chat: when they started and who's in them (you too, once you've joined). */
@@ -497,6 +498,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     status: null,
     safetyCode: safetyCode(me(), identityId),
     presence: "online",
+    game: null,
     addedAt: Date.now(),
     friend: true,
     blocked: false,
@@ -635,6 +637,8 @@ function demo(scenario: string | null = null): Db {
   // Dave: a friend who offered to hold your messages.
   const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
   const dave = db.contacts[2]!.identityId;
+  // Bob is playing something.
+  db.contacts[0]!.game = { title: "Space Trader", details: "", join: "", started: Math.floor((now - 72 * minute) / 1000) };
   // Bob and Dave picked name colours; Carol didn't.
   for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "gradient:#c9a2ff,#f57cd8,90"]] as const) {
     const c = db.contacts.find((x) => x.name === name);
@@ -660,6 +664,7 @@ function demo(scenario: string | null = null): Db {
       status: null,
       safetyCode: safetyCode(me(), identityId),
       presence: "offline",
+      game: null,
       addedAt: now - 864e5,
       friend: false,
       blocked: false,
@@ -1560,9 +1565,8 @@ export const mockApi: CoreApi = {
       mockCall = call;
       mockCallSent = 0;
       emitMock({ kind: "call" });
-      // A moment in, the first person there shares their screen.
-      const first = call.people[0];
-      if (first) setTimeout(() => startMockScreen(call.id, first.identity, 0, 10 * 60_000), 1500);
+      // A moment in, the first two people there share their screens (four in a crowd).
+      call.people.slice(0, CROWD ? 4 : 2).forEach((p, i) => setTimeout(() => startMockScreen(call.id, p.identity, i, 10 * 60_000), 1500 + i * 1000));
       return call;
     }
     const chat = db.chats.find((c) => c.id === chatId);
@@ -1895,6 +1899,10 @@ export const mockApi: CoreApi = {
   async communityInvites() {
     return [];
   },
+  // One sample server is a release behind, to show how that looks.
+  async communityServerStatus(communityId) {
+    return delay(communityId === "book-club" ? { version: "0.5.0", latest: "0.5.1", outdated: true } : { version: "0.5.1", latest: "0.5.1", outdated: false });
+  },
   // The preview changes its sample communities itself (core/communities.ts).
   async updateCommunityChannel() {},
   async deleteCommunityChannel() {},
@@ -1984,6 +1992,7 @@ export const mockApi: CoreApi = {
     return delay(db.settings);
   },
   setIdle: async () => {},
+  setGame: async () => {},
   systemIdleSeconds: async () => null,
   screenLocked: async () => false,
 

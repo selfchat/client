@@ -1,6 +1,6 @@
 /**
  * Calls between two friends, in the chat: ringing, answering, the call
- * over the messages, one way to hang up wherever you are, and sharing.
+ * over the messages, one way to end the call wherever you are, and sharing.
  *
  * Runs only with SELFCHAT_E2E_CALLS=1: a call needs a microphone and
  * speakers, which the machines that run the tests don't have.
@@ -11,7 +11,7 @@ import { befriend, createAccount, devices, openChat, send, stopAll, message, typ
 test.skip(!process.env.SELFCHAT_E2E_CALLS, "needs SELFCHAT_E2E_CALLS=1 and sound devices");
 test.afterEach(async ({}, info) => stopAll(info));
 
-test("two friends call: ring, answer, talk in the chat, share and hang up", async ({}, info) => {
+test("two friends call: ring, answer, talk in the chat, share and end the call", async ({}, info) => {
   const shot = (d: Device, name: string) => d.page.screenshot({ path: info.outputPath(`${d.name}-${name}.png`) });
   const [alice, bob] = (await devices(info, "Alice", "Bob")) as [Device, Device];
   await createAccount(alice);
@@ -34,13 +34,13 @@ test("two friends call: ring, answer, talk in the chat, share and hang up", asyn
   for (const d of [alice, bob]) {
     await expect(d.page.getByText("In a call")).toBeVisible({ timeout: 30_000 });
     await expect(d.page.getByRole("list", { name: /^In the call with/ }).getByRole("listitem")).toHaveCount(2);
-    await expect(d.page.getByRole("button", { name: "Hang up" })).toHaveCount(1);
+    await expect(d.page.getByRole("button", { name: "End call" })).toHaveCount(1);
   }
   await shot(alice, "2-in-call");
 
   // Elsewhere in the app, the corner keeps the call and the way out.
   await alice.page.getByRole("button", { name: "Settings" }).first().click();
-  await expect(alice.page.getByRole("button", { name: "Hang up" })).toHaveCount(1);
+  await expect(alice.page.getByRole("button", { name: "End call" })).toHaveCount(1);
   await shot(alice, "3-settings");
   await alice.page.getByRole("button", { name: "Go to Bob" }).click();
 
@@ -59,7 +59,7 @@ test("two friends call: ring, answer, talk in the chat, share and hang up", asyn
   await alice.page.getByRole("button", { name: "Stop sharing" }).first().click();
   await expect(bob.page.getByRole("button", { name: "Show everyone" })).toHaveCount(0);
 
-  await alice.page.getByRole("button", { name: "Hang up" }).click();
+  await alice.page.getByRole("button", { name: "End call" }).click();
   for (const d of [alice, bob]) await expect(d.page.getByRole("list", { name: /^In the call with/ })).toHaveCount(0);
   await expect(calling).toBeEnabled();
 });

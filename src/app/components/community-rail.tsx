@@ -490,9 +490,15 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
   }
 }
 
-function Badge({ count }: { count: number }) {
+/** An unread count on a rail button; `onVolt` turns it dark so it stands out on a button that's volt itself. */
+function Badge({ count, onVolt }: { count: number; onVolt?: boolean }) {
   return (
-    <span className="absolute -right-1 -bottom-1 min-w-[18px] rounded-full bg-volt px-1 text-center text-[11px] leading-[18px] font-semibold text-on-volt ring-2 ring-rail">
+    <span
+      className={cn(
+        "absolute -right-1 -bottom-1 min-w-[18px] rounded-full px-1 text-center text-[11px] leading-[18px] font-semibold ring-2 ring-rail",
+        onVolt ? "bg-on-volt text-volt" : "bg-volt text-on-volt",
+      )}
+    >
       {count > 99 ? "99+" : count}
     </span>
   );
@@ -970,7 +976,7 @@ function HomeItem() {
         )}
       >
         <MessageCircle className="size-5" />
-        {count > 0 && <Badge count={count} />}
+        {count > 0 && <Badge count={count} onVolt={here} />}
       </button>
     </div>
   );

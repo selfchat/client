@@ -148,7 +148,7 @@ async function shareSource(source: Pick<CaptureSource, "id" | "kind" | "name" | 
         await shareGameAudio(stream, soundChannel);
       } catch {
         if (useScreenShare.getState().stream === stream) {
-          useMyVideo.getState().set({ error: "Couldn't share this app's sound. Your screen is still shared." });
+          useMyVideo.getState().set({ error: "Couldn't share the sound. Your screen is still shared." });
         }
         return;
       }
@@ -255,7 +255,7 @@ export function ScreenPicker() {
       void setCamera(true);
       return;
     }
-    void shareSource(source, usePicker.getState().expected, options.sound && canDetectGames && source.kind === "window" && call?.games ? call.chatId : undefined);
+    void shareSource(source, usePicker.getState().expected, options.sound && canDetectGames && (source.kind === "window" || source.kind === "screen") && call?.games ? call.chatId : undefined);
   };
   const current = TABS.find((t) => t.id === tab)!;
 
@@ -281,13 +281,17 @@ export function ScreenPicker() {
         ))}
       </div>
 
-      {canDetectGames && call?.games && tab === "window" && (
+      {canDetectGames && call?.games && (tab === "window" || tab === "screen") && (
         <div className="mt-3 flex items-center justify-between gap-4 rounded-xl bg-surface-2 px-3 py-2">
           <div>
-            <p className="text-sm font-medium">Share game audio</p>
-            <p className="text-[12.5px] text-muted">Everyone here hears this app and its other windows, even when your microphone is off.</p>
+            <p className="text-sm font-medium">Share sound</p>
+            <p className="text-[12.5px] text-muted">
+              {tab === "window"
+                ? "Everyone here hears this app and its other windows, even when your microphone is off."
+                : "Everyone here hears your computer's sound, apart from selfchat, even when your microphone is off."}
+            </p>
           </div>
-          <Switch label="Share game audio" checked={!!options.sound} onCheckedChange={(on) => set({ sound: on })} />
+          <Switch label="Share sound" checked={!!options.sound} onCheckedChange={(on) => set({ sound: on })} />
         </div>
       )}
       <div role="list" aria-label={current.label} className="-mx-1 mt-4 grid max-h-[58vh] grid-cols-1 gap-x-4 gap-y-3 overflow-y-auto p-1 sm:grid-cols-2">
@@ -599,8 +603,8 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
                   className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[13px] font-medium">Share game audio</span>
-                    <span className="block text-[11.5px] text-muted">{sharing ? "From the next app you share." : "Everyone hears the app you share."}</span>
+                    <span className="block text-[13px] font-medium">Share sound</span>
+                    <span className="block text-[11.5px] text-muted">{sharing ? "From the next thing you share." : "Everyone hears what you share."}</span>
                   </span>
                   {options.sound && <Check className="size-4 shrink-0 text-volt-text" />}
                 </button>

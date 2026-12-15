@@ -21,6 +21,7 @@ pub mod crypto;
 mod devices;
 mod connection_check;
 mod files;
+mod game;
 mod gif_key;
 mod groups;
 mod invites;
@@ -158,6 +159,8 @@ pub struct Core {
     key_packages_given: Mutex<KeyPackageLimit>,
     /// Friends' presence and when it expires.
     presence: Mutex<std::collections::HashMap<String, (Presence, i64)>>,
+    /// The game you're playing, and friends'.
+    pub(crate) games: game::Games,
     /// No input in the app for a while: shows as Away.
     idle: Mutex<bool>,
     /// (chat, friend) → until when they count as typing.
@@ -296,6 +299,7 @@ impl Core {
             lookups: Mutex::new(Vec::new()),
             key_packages_given: Mutex::new(KeyPackageLimit::default()),
             presence: Mutex::new(std::collections::HashMap::new()),
+            games: game::Games::default(),
             idle: Mutex::new(false),
             typing: Mutex::new(std::collections::HashMap::new()),
             group_calls: Mutex::new(std::collections::HashMap::new()),
@@ -900,6 +904,10 @@ impl Core {
                     Presence::Checking
                 }
             });
+        c.game = match c.presence {
+            Presence::Offline | Presence::Checking => None,
+            _ => self.games.of(&c.identity_id, now),
+        };
         c
     }
 
@@ -919,7 +927,6 @@ impl Core {
         }
     }
 
-    /// Records a friend's presence for `ttl_secs`.
     /// A friend started or stopped typing in a chat.
     pub(crate) fn set_typing_from(&self, chat_id: &str, identity: &str, typing: bool) {
         let key = (chat_id.to_owned(), identity.to_owned());
@@ -973,11 +980,15 @@ impl Core {
         if let Some(v) = map.remove(old) {
             map.insert(new.to_owned(), v);
         }
+        self.games.moved(old, new);
     }
 
-    pub(crate) fn set_presence(&self, identity: &str, presence: Presence, ttl_secs: u32) {
+    /// Records a friend's presence for `ttl_secs`, and the game the device
+    /// that sent it is playing.
+    pub(crate) fn set_presence(&self, identity: &str, device: &str, presence: Presence, game: Option<GameActivity>, ttl_secs: u32) {
         self.checked.lock().unwrap_or_else(|p| p.into_inner()).insert(identity.to_owned());
         let until = now_ms() + i64::from(ttl_secs.min(3600)) * 1000;
+        let game = self.games.heard(identity, device, game, until);
         let changed = self
             .presence
             .lock()
@@ -985,7 +996,7 @@ impl Core {
             .insert(identity.to_owned(), (presence, until))
             .map(|(p, _)| p)
             != Some(presence);
-        if changed {
+        if changed || game {
             self.emit(CoreEvent::Chats);
         }
     }
@@ -1228,6 +1239,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
     let them = IdentityId::decode(&c.identity_id);
     Contact {
         presence: Presence::Offline,
+        game: None,
         safety_code: them.map(|t| safety_code(me, &t)).unwrap_or_default(),
         friend: true,
         blocked: false,

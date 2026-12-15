@@ -15,6 +15,8 @@ export type Toast = {
   text: string;
   /** `busy` shows a spinner and stays; `done` goes after a few seconds; `error` stays until closed. */
   kind?: "busy" | "done" | "error";
+  /** How long `done` shows, when there's something to decide. */
+  ms?: number;
   /** One button, such as "Try again". */
   action?: { label: string; run: () => void };
 };
@@ -29,7 +31,7 @@ export function toast(t: Toast) {
   clearTimeout(timers.get(t.id));
   timers.delete(t.id);
   toasts = toasts.some((x) => x.id === t.id) ? toasts.map((x) => (x.id === t.id ? t : x)) : [...toasts, t].slice(-3);
-  if ((t.kind ?? "done") === "done") timers.set(t.id, setTimeout(() => dismissToast(t.id), 4000));
+  if ((t.kind ?? "done") === "done") timers.set(t.id, setTimeout(() => dismissToast(t.id), t.ms ?? 4000));
   changed();
 }
 

@@ -69,6 +69,7 @@ import type {
   CommunityView,
   CommunityInvitePreview,
   CommunityInviteView,
+  CommunityServerStatus,
   CommunityMessagePage,
   CommunitySearchPage,
   OverrideTarget,
@@ -471,6 +472,8 @@ export interface CoreApi {
   removeCommunityMember(communityId: string, identity: string, ban: boolean): Promise<void>;
   /** The community's invites that still work: all of them for owners and moderators, your own for others. */
   communityInvites(communityId: string): Promise<CommunityInviteView[]>;
+  /** Which version the community's server runs, and whether a newer one is out. */
+  communityServerStatus(communityId: string): Promise<CommunityServerStatus>;
   /** Turns an invite off: its link stops working at once. */
   revokeCommunityInvite(communityId: string, code: string): Promise<void>;
   /** Makes a role just above everyone, returning its id. */
@@ -525,6 +528,8 @@ export interface CoreApi {
   /** Sets your status; `until` is milliseconds since the epoch, or null for until you change it. */
   setStatus(status: UserStatus, until: number | null): Promise<Settings>;
   setIdle(idle: boolean): Promise<void>;
+  /** The game running on this computer, for friends and communities, and who doesn't see it. */
+  setGame(game: GameActivity | null, hideFromFriends: boolean, hiddenIn: string[]): Promise<void>;
   /** Seconds since any keyboard or mouse input on the computer, or null if unknown. */
   systemIdleSeconds(): Promise<number | null>;
   /** Whether the computer is locked (Windows; false elsewhere). */

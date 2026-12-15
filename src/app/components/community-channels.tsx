@@ -14,9 +14,9 @@ import { VolumeOff } from "@selfchat/ui/icons";
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
-import { Button, Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
-import { api } from "../core/api";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Copy, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { Button, Pane, PaneHeader, RoomRow, cn, collapse, spring, toast } from "@selfchat/ui";
+import { api, errorMessage } from "../core/api";
 import { useCall } from "../core/queries";
 import { isPrivate } from "../lib/permissions";
 import { may, canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
@@ -111,11 +111,24 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
           })),
         },
         { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channelId) },
+        { label: "Clone channel", icon: <Copy />, run: () => void cloneChannel(community.id, channelId) },
         { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, channelId) },
         { label: "Delete channel", icon: <Trash2 />, danger: true, run: () => show("deleteChannel", community.id, channelId) },
       );
     }
     menu.open(at, items);
+  };
+
+  /** A copy of a channel below it, saying how it went. */
+  const cloneChannel = async (communityId: string, channelId: string) => {
+    const name = community.channels[channelId]?.name ?? "the channel";
+    toast({ id: "clone-channel", kind: "busy", text: `Cloning ${name}…` });
+    try {
+      await useCommunities.getState().cloneChannel(communityId, channelId);
+      toast({ id: "clone-channel", text: `Cloned ${name}` });
+    } catch (e) {
+      toast({ id: "clone-channel", kind: "error", text: `Couldn't clone ${name}: ${errorMessage(e)}` });
+    }
   };
 
   const categoryMenu: List["categoryMenu"] = (at, categoryId) => {
@@ -309,13 +322,13 @@ function CategoryBlock({ category: k, ...list }: List & { category: Category }) 
       {into && drag && <DropSlot key="drop-slot" height={drag.slotHeight} />}
       <AnimatePresence initial={false}>
         {!k.folded ? (
-          <motion.div key="channels" {...collapse} className="overflow-hidden">
+          <motion.div key="channels" {...collapse} className="-ml-2 overflow-hidden pl-2">
             <ChannelList {...list} category={k.id} ids={k.channels} />
             {k.channels.length === 0 && <p className="px-2 py-1.5 text-[12.5px] text-faint">No channels in this category.</p>}
           </motion.div>
         ) : (
           // Folded, it still shows the channel you're in and those with something new.
-          <motion.div key="folded" {...collapse} className="overflow-hidden">
+          <motion.div key="folded" {...collapse} className="-ml-2 overflow-hidden pl-2">
             <ChannelList
               {...list}
               category={k.id}
@@ -384,7 +397,8 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
   const small = "flex size-6 items-center justify-center rounded-md text-faint hover:bg-surface-2 hover:text-fg [&_svg]:size-4";
   return (
     <div className="relative">
-      {unread && !active && <span aria-hidden className="absolute top-1/2 -left-1.5 h-2 w-1 -translate-y-1/2 rounded-r-full bg-fg" />}
+      {/* Something new: a mark at the pane's edge, beside a bold name. */}
+      {unread && !active && <span aria-hidden className="absolute top-1/2 -left-2 h-2 w-1 -translate-y-1/2 rounded-r-full bg-fg" />}
       <RoomRow
         title={channel.name}
         icon={
@@ -430,7 +444,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
   const menu = useVoicePersonMenu(community, channel);
   const stream = useStreamCard(community, channel, people);
   return (
-    <ul aria-label={`In ${channel.name}`} className="mt-0.5 mb-1 flex flex-col gap-0.5 pl-7">
+    <ul aria-label={`In ${channel.name}`} className="mt-0.5 mb-1 flex flex-col gap-1 pl-7">
       <AnimatePresence initial={false}>
         {people.map((p) => (
           <motion.li
@@ -459,7 +473,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
             </span>
             {p.live && (
               <button type="button" aria-label={p.you ? "Show your stream" : `Watch ${p.name}'s stream`} onClick={() => stream.watch(p.id)} className="flex rounded-full">
-                <LiveBadge />
+                <LiveBadge small />
               </button>
             )}
             {p.deafened && <VolumeOff aria-label="Sound off" className="size-3.5 shrink-0 text-faint" />}

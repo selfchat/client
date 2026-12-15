@@ -669,6 +669,15 @@ const MAX_QUEUED = 4;
 /** A track that drew nothing for this long has stopped: their picture shows again. */
 export const STALE_AFTER_MS = 3000;
 
+/** Draws a picture onto a canvas, sized to it. */
+function paint(canvas: HTMLCanvasElement | OffscreenCanvas, picture: CanvasImageSource, w: number, h: number) {
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  (canvas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null)?.drawImage(picture, 0, 0);
+}
+
 /**
  * Everyone's video coming in: one decoder for each person's track (hardware
  * where the device has one), drawing onto whichever canvases show it. A
@@ -681,6 +690,14 @@ export class VideoHub {
   /** Each track's frames, put back in order. */
   private orders = new Map<string, FrameOrder<IncomingFrame>>();
   private canvases = new Map<string, Set<HTMLCanvasElement>>();
+  /** Canvases waiting for their first picture, and who to tell. */
+  private waiting = new Map<HTMLCanvasElement, () => void>();
+  /**
+   * Each track's last picture, so a new place to show it (watching a
+   * stream large, the small player) starts with it at once: a still screen
+   * can go a while between frames.
+   */
+  private last = new Map<string, OffscreenCanvas>();
   /** When each track last drew a picture, for "is their video showing". */
   readonly lastDrawn = new Map<string, number>();
   /** The size each track arrives in, for Call details. */
@@ -705,12 +722,24 @@ export class VideoHub {
     return `${identity}:${track}`;
   }
 
-  /** Shows a track on a canvas until the returned function is called. */
-  show(key: string, canvas: HTMLCanvasElement): () => void {
+  /**
+   * Shows a track on a canvas until the returned function is called, with
+   * its last picture straight away if there is one. `drawn` is told when the
+   * canvas first has a picture.
+   */
+  show(key: string, canvas: HTMLCanvasElement, drawn?: () => void): () => void {
     let set = this.canvases.get(key);
     if (!set) this.canvases.set(key, (set = new Set()));
     set.add(canvas);
-    return () => set!.delete(canvas);
+    const last = this.last.get(key);
+    if (last && this.lastDrawn.has(key)) {
+      paint(canvas, last, last.width, last.height);
+      drawn?.();
+    } else if (drawn) this.waiting.set(canvas, drawn);
+    return () => {
+      set!.delete(canvas);
+      this.waiting.delete(canvas);
+    };
   }
 
   /** Calls `f` when a track starts or stops drawing. */
@@ -782,12 +811,19 @@ export class VideoHub {
   }
 
   private draw(key: string, picture: VideoFrame) {
+    const [w, h] = [picture.displayWidth, picture.displayHeight];
     for (const canvas of this.canvases.get(key) ?? []) {
-      if (canvas.width !== picture.displayWidth || canvas.height !== picture.displayHeight) {
-        canvas.width = picture.displayWidth;
-        canvas.height = picture.displayHeight;
+      paint(canvas, picture, w, h);
+      const drawn = this.waiting.get(canvas);
+      if (drawn) {
+        this.waiting.delete(canvas);
+        drawn();
       }
-      canvas.getContext("2d")?.drawImage(picture, 0, 0);
+    }
+    if (typeof OffscreenCanvas !== "undefined") {
+      let last = this.last.get(key);
+      if (!last) this.last.set(key, (last = new OffscreenCanvas(w, h)));
+      paint(last, picture, w, h);
     }
     picture.close();
     this.count(key).frames++;
@@ -836,6 +872,7 @@ export class VideoHub {
     this.sizes.delete(key);
     this.rates.delete(key);
     this.counts.delete(key);
+    this.last.delete(key);
     if (this.lastDrawn.delete(key)) this.changed();
   }
 

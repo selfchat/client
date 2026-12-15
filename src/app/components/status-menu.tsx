@@ -9,6 +9,7 @@ import { Avatar, Button, cn, ease, popUp, Shimmer } from "@selfchat/ui";
 import { api, type Presence, type UserStatus } from "../core/api";
 import { useAppState, useCallSwitches, useNetworkStatus, useSetStatus } from "../core/queries";
 import { useIdle } from "../core/presence";
+import { useMyGame } from "./member-doing";
 import { CustomStatusDialog, statusText } from "./custom-status";
 
 const MINUTE = 60 * 1000;
@@ -76,6 +77,7 @@ export function MeCard() {
   const state = useAppState().data;
   const net = useNetworkStatus().data;
   const { status, shown, until } = useMyStatus();
+  const game = useMyGame();
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState<UserStatus | null>(null);
   const setStatus = useSetStatus();
@@ -255,7 +257,7 @@ export function MeCard() {
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{state.profile.name}</span>
           <span className="block truncate text-[11.5px] text-faint">
-            <Shimmer active={!net?.started}>{net?.online && custom ? custom : line}</Shimmer>
+            <Shimmer active={!net?.started}>{net?.online && game ? `Playing ${game.title}` : net?.online && custom ? custom : line}</Shimmer>
           </span>
         </span>
       </button>
