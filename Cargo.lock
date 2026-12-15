@@ -6614,8 +6614,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-mailbox"
-version = "0.33.0"
-source = "git+https://github.com/selfchat/mailbox-server?tag=v0.33.0#d70050d14239dcab0c21527eaa32aa8e8721a112"
+version = "0.35.0"
+source = "git+https://github.com/selfchat/mailbox-server?tag=v0.35.0#607c33bab60463d26d460bb5d01fee30600949ac"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6630,7 +6630,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "rand 0.8.8",
  "reqwest",
- "selfchat-proto 0.39.0",
+ "selfchat-proto 0.40.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -6645,27 +6645,6 @@ dependencies = [
 name = "selfchat-proto"
 version = "0.36.0"
 source = "git+https://github.com/selfchat/proto?tag=v0.36.0#6dbee2465605889d0aae3dbd80f18f82037c59e5"
-dependencies = [
- "base64 0.22.1",
- "bip39",
- "blake3",
- "chacha20poly1305 0.10.1",
- "ed25519-dalek",
- "hex",
- "hkdf 0.12.4",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "selfchat-proto"
-version = "0.39.0"
-source = "git+https://github.com/selfchat/proto?tag=v0.39.0#caf3c75b4ebf4eb107cbbbfeece5535661e24f5e"
 dependencies = [
  "base64 0.22.1",
  "bip39",
