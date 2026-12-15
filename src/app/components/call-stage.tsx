@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { create } from "zustand";
-import { ChevronDown, ChevronUp, Maximize2, MicOff, MonitorUp, MonitorX, UserPlus, Users, Video, Volume2, VolumeOff } from "@selfchat/ui/icons";
+import { ChevronDown, ChevronUp, Maximize, MicOff, MonitorUp, MonitorX, UserPlus, Users, Video, Volume2, VolumeOff } from "@selfchat/ui/icons";
 import { Avatar, Button, Shimmer, Spinner, cn, collapse, fade, pop, spring } from "@selfchat/ui";
 import type { CallInfo, CallQuality, ChatSummary } from "../core/api";
 import { may, type Channel, type Community } from "../core/communities";
@@ -22,7 +22,7 @@ import type { VideoTrackName } from "../lib/video-frame";
 import { streamKey, usePersonVolumes } from "../core/voice";
 import { useCallPlace, useCallShownAt } from "../core/call-places";
 import { SignalBars } from "./audio-controls";
-import { CallControls, FocusView, MyScreenPreview, PersonVideo, TalkHint, useCallLevels, useCallPeople, useShowPeople } from "./call";
+import { CallControls, FullScreen, MyScreenPreview, PersonVideo, TalkHint, useCallLevels, useCallPeople, useShowPeople } from "./call";
 import { SelfView } from "./camera";
 import { useCommunityAction } from "./community-dialogs";
 import { useVoicePersonMenu, type VoicePerson } from "./community-voice";
@@ -332,13 +332,13 @@ function CallStage({
               )}
               <button
                 type="button"
-                aria-label="Open focus view"
-                data-tooltip="Focus view"
+                aria-label="Full screen"
+                data-tooltip="Full screen"
                 data-tooltip-side="left"
                 onClick={() => setFull(true)}
                 className="flex size-8 items-center justify-center rounded-lg bg-black/55 text-white/90 hover:bg-black/75"
               >
-                <Maximize2 className="size-4" />
+                <Maximize className="size-4" />
               </button>
             </span>
           </div>
@@ -364,14 +364,14 @@ function CallStage({
           <TalkHint />
         </div>
       )}
-      <FocusView open={full && !!stage} title={title} onClose={closeFull} strip={strip ?? null} controls={
+      <FullScreen open={full && !!stage} title={title} onClose={closeFull} strip={strip ?? null} controls={
           <div className="flex items-center gap-2">
             {controls(true)}
             {stage && hasSound(stage) && <StreamVolume person={stage} />}
           </div>
         }>
         <div className="relative h-full w-full">{full && big}</div>
-      </FocusView>
+      </FullScreen>
     </div>
   );
 }

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Maximize, Mic, MicOff, Minimize, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff, X } from "@selfchat/ui/icons";
+import { Check, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Minimize, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff } from "@selfchat/ui/icons";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { sendNotification } from "@tauri-apps/plugin-notification";
@@ -246,8 +246,8 @@ export const useShowPeople = create<{ show: boolean; set: (show: boolean) => voi
   },
 }));
 
-/** How long the mouse stays still before the focus view's bars fade away. */
-const FOCUS_IDLE_MS = 2500;
+/** How long the mouse stays still before the bars in full screen fade away. */
+const BARS_IDLE_MS = 2500;
 
 /** The window full screen: the app's window in the app, the page in a browser. */
 function useFullScreen() {
@@ -277,7 +277,7 @@ function useFullScreen() {
       } else if (want) await document.documentElement.requestFullscreen();
       else if (document.fullscreenElement) await document.exitFullscreen();
     } catch {
-      // Full screen isn't allowed here; the focus view still fills the window.
+      // Full screen isn't allowed here; what you watch still fills the window.
     }
   }, []);
   return { on, set };
@@ -286,13 +286,12 @@ function useFullScreen() {
 const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 /**
- * The focus view: one video (a shared screen or a camera) as big as the
- * window, the others in a strip under it, and the call's buttons. The bars
- * fade away while the mouse is still and come back when it moves. Full
- * screen makes the window cover the display. Esc leaves full screen, then
- * the focus view; F and double-clicking switch full screen.
+ * Full screen: one video (a shared screen or a camera) over the whole
+ * display, with the others and the call's buttons on top of it. They fade
+ * away while the mouse is still and come back when it moves. Esc, F,
+ * double-clicking and its button all leave it.
  */
-export function FocusView({
+export function FullScreen({
   open,
   title,
   onClose,
@@ -315,76 +314,72 @@ export function FocusView({
   const wake = useCallback(() => {
     setIdle(false);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => !over.current && setIdle(true), FOCUS_IDLE_MS);
+    timer.current = setTimeout(() => !over.current && setIdle(true), BARS_IDLE_MS);
   }, []);
   useEffect(() => {
     if (!open) return;
     wake();
     return () => clearTimeout(timer.current);
   }, [open, wake]);
-  // Leaving the focus view leaves full screen too.
-  const fullOn = useRef(full.on);
-  fullOn.current = full.on;
+  // The window covers the display while this is open. Leaving full screen
+  // some other way (the system's own key or button) closes this too.
   const setFull = full.set;
+  const was = useRef(false);
   useEffect(() => {
-    if (!open && fullOn.current) void setFull(false);
+    if (!open || isMobileDevice) return;
+    void setFull(true);
+    return () => {
+      was.current = false;
+      void setFull(false);
+    };
   }, [open, setFull]);
+  useEffect(() => {
+    if (full.on) was.current = open;
+    else if (open && was.current) onClose();
+  }, [full.on, open, onClose]);
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => {
       wake();
       if (e.defaultPrevented || typingIn(e.target)) return;
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
-        if (fullOn.current) void setFull(false);
-        else onClose();
-      } else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey && !isMobileDevice) {
-        e.preventDefault();
-        void setFull(!fullOn.current);
+        onClose();
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [open, onClose, setFull, wake]);
+  }, [open, onClose, wake]);
   const hold = { onPointerEnter: () => (over.current = true), onPointerLeave: () => ((over.current = false), wake()), onFocus: wake };
   const bars = { animate: { opacity: idle ? 0 : 1 }, transition: { duration: 0.2 }, style: { pointerEvents: idle ? "none" : "auto" } } as const;
   return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
-          key="focus"
+          key="full"
           {...fade}
           role="dialog"
           aria-modal="true"
-          aria-label={`${title}, focus view`}
+          aria-label={`${title}, full screen`}
           onPointerMove={wake}
           onPointerDown={wake}
-          className={cn(
-            "fixed inset-x-0 bottom-0 z-40 flex flex-col bg-black text-white",
-            // Below the window's titlebar, so minimise, maximise and close stay in reach; full screen has none.
-            full.on || isMobileDevice ? "top-0" : "top-11",
-            idle && "cursor-none",
-          )}
-          style={{
-            paddingTop: "env(safe-area-inset-top)",
-            paddingRight: "env(safe-area-inset-right)",
-            paddingBottom: "env(safe-area-inset-bottom)",
-            paddingLeft: "env(safe-area-inset-left)",
-          }}
+          className={cn("fixed inset-0 z-40 bg-black text-white", idle && "cursor-none")}
         >
-          <div className="relative min-h-0 flex-1" onDoubleClick={isMobileDevice ? undefined : () => void setFull(!full.on)}>
+          <div className="absolute inset-0" onDoubleClick={isMobileDevice ? undefined : onClose}>
             {children}
-            <motion.div
-              {...bars}
-              {...hold}
-              className={cn(
-                "absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/70 to-transparent px-4 pt-3 pb-8",
-              )}
-            >
-              <p className="min-w-0 flex-1 truncate text-[14px] font-medium">{title}</p>
-            </motion.div>
           </div>
-          <motion.div {...bars} {...hold} className="flex shrink-0 flex-col items-center gap-3 px-4 pt-3 pb-4">
+          <motion.div
+            {...bars}
+            className="pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 to-transparent px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-8"
+            style={{ pointerEvents: "none" }}
+          >
+            <p className="truncate text-[14px] font-medium">{title}</p>
+          </motion.div>
+          <motion.div
+            {...bars}
+            {...hold}
+            className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-3 bg-gradient-to-t from-black/80 to-transparent px-4 pt-10 pb-[calc(16px+env(safe-area-inset-bottom))]"
+          >
             <AnimatePresence initial={false}>
               {strip && people && (
                 <motion.div key="people" {...collapse} className="flex max-w-full justify-center overflow-hidden">
@@ -395,7 +390,7 @@ export function FocusView({
             {/* The call's buttons in the middle; the view's own at the right. */}
             <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-3">
               <span />
-              <div className="rounded-2xl bg-white/10 px-3 py-2 backdrop-blur">{controls}</div>
+              <div className="rounded-2xl bg-black/55 px-3 py-2 backdrop-blur">{controls}</div>
               <div className="flex items-center justify-end gap-1">
                 {strip && (
                   <button
@@ -409,25 +404,14 @@ export function FocusView({
                     <Users className="size-[18px]" />
                   </button>
                 )}
-                {!isMobileDevice && (
-                  <button
-                    type="button"
-                    aria-label={full.on ? "Exit full screen" : "Full screen"}
-                    data-tooltip={full.on ? "Exit full screen (F)" : "Full screen (F)"}
-                    onClick={() => void setFull(!full.on)}
-                    className="flex size-9 items-center justify-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
-                  >
-                    {full.on ? <Minimize className="size-[18px]" /> : <Maximize className="size-[18px]" />}
-                  </button>
-                )}
                 <button
                   type="button"
-                  aria-label="Close focus view"
-                  data-tooltip="Close focus view (Esc)"
+                  aria-label="Exit full screen"
+                  data-tooltip="Exit full screen (Esc)"
                   onClick={onClose}
                   className="flex size-9 items-center justify-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
                 >
-                  <X className="size-[18px]" />
+                  <Minimize className="size-[18px]" />
                 </button>
               </div>
             </div>
