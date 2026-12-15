@@ -36,6 +36,8 @@ export type ShareOptions = {
   /** The most lines to send; 0 sends it as it is. */
   maxHeight: number;
   maxFps: number;
+  /** Include the sound of the app you share, in a voice channel. */
+  sound?: boolean;
 };
 
 /** The screen, window or tab you're sharing, while you share it. */
@@ -45,7 +47,9 @@ export const useScreenShare = create<{
   options: ShareOptions | null;
   /** What it is, in a word or two ("Screen 1", an app's name), where known. */
   what: string | null;
-}>(() => ({ stream: null, options: null, what: null }));
+  /** The app's icon, where known. */
+  icon?: string | null;
+}>(() => ({ stream: null, options: null, what: null, icon: null }));
 
 /**
  * Asks the system which screen, window or tab to share (its own picker),
@@ -75,10 +79,10 @@ export async function chooseScreen(options: ShareOptions): Promise<MediaStream> 
  * one's place: the others see the new screen or app without the share
  * stopping.
  */
-export async function startScreenShare(stream: MediaStream, options: ShareOptions, what: string | null = null) {
+export async function startScreenShare(stream: MediaStream, options: ShareOptions, what: string | null = null, icon: string | null = null) {
   useMyVideo.getState().set({ error: null });
   const before = useScreenShare.getState().stream;
-  useScreenShare.setState({ stream, options, what, withAudio: false });
+  useScreenShare.setState({ stream, options, what, icon, withAudio: false });
   before?.getTracks().forEach((t) => t.stop());
   // Stopping from the system's own "Stop sharing" (or its window closing) ends it here too, unless it was already switched away from.
   stream.getVideoTracks()[0]?.addEventListener("ended", () => {
@@ -97,7 +101,7 @@ export async function startScreenShare(stream: MediaStream, options: ShareOption
 export async function stopScreenShare() {
   const { stream } = useScreenShare.getState();
   stream?.getTracks().forEach((t) => t.stop());
-  useScreenShare.setState({ stream: null, options: null, what: null, withAudio: false });
+  useScreenShare.setState({ stream: null, options: null, what: null, icon: null, withAudio: false });
   await api.setCallVideo("screen", false).catch(() => {});
 }
 
@@ -167,7 +171,7 @@ function useSender(
 
 /**
  * Runs the call's video while there is a call: mount once, next to the
- * call bar. Video from the call reaches the decoders; your camera and
+ * corner. Video from the call reaches the decoders; your camera and
  * shared screen, while they're on in the call, go to the call.
  */
 export function useCallVideo(call: CallInfo | null) {

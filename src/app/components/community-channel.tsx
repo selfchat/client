@@ -5,16 +5,15 @@
  * or, in a voice channel, a tile for each person in it. The members or
  * pinned panel sits beside it, or slides over it in a narrow window.
  */
-import { ActivityControls, GameDetails, LiveBadge } from "./game-activity";
-import { watchStream } from "./call";
+import { VoiceStage } from "./call-stage";
 import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, BellOff, CheckCheck, Hash, LogIn, LogOut, MicOff, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2, VolumeOff } from "@selfchat/ui/icons";
+import { Bell, BellOff, CheckCheck, Hash, LogIn, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
-import { hasOlder, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
+import { hasOlder, useCall, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
 import {
   communityHasOlder,
   forgetCommunityHistory,
@@ -43,10 +42,9 @@ import { useCommunityAction } from "./community-dialogs";
 import { useContextMenu, type MenuItem } from "./people";
 import { mentionsIn, type Person } from "./message";
 import { ChatSearch } from "./search";
-import { useProfileTrigger } from "./profile-card";
 import { MembersPane } from "./community-members";
-import { TalkingAvatar, joinVoiceChannel, leaveVoiceChannel, useInChannel, useVoiceChannel, useVoicePersonMenu, type VoicePerson } from "./community-voice";
-import { menuAtButton, type MenuPoint } from "../lib/menu-point";
+import { joinVoiceChannel, useInChannel, useVoiceChannel, useVoicePersonMenu } from "./community-voice";
+import { menuAtButton } from "../lib/menu-point";
 
 const members = sidePanel(240);
 
@@ -602,10 +600,11 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
   );
 }
 
-/** A voice channel: a tile for each person in it, and a button to join or leave. */
+/** A voice channel: its people and shared screens, and a button to join while you're not in it. */
 function VoiceChannel({ community, channel, membersShown, onToggleMembers }: ChannelProps) {
   const people = useVoiceChannel(community, channel);
   const joined = useInChannel(channel.id);
+  const call = useCall().data ?? null;
   const menu = useVoicePersonMenu(community, channel);
   return (
     <Pane className="min-w-0 flex-1">
@@ -618,92 +617,29 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
           </motion.div>
         )}
       </AnimatePresence>
-      <div className="flex flex-1 flex-col overflow-y-auto p-5">
-        {people.length === 0 ? (
-          <div className="m-auto flex max-w-xs flex-col items-center gap-2 text-center">
-            <span className="flex size-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">
-              <Volume2 className="size-5" />
-            </span>
-            <h3 className="font-display text-xl font-semibold tracking-tight">Nobody's here yet</h3>
-            <p className="text-muted">Join, and anyone who comes in later will find you here.</p>
-          </div>
-        ) : (
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3" aria-label={`In ${channel.name}`}>
-            <AnimatePresence initial={false}>
-              {people.map((p) => (
-                <VoiceTile source={menu.source} key={p.id} person={p} onMenu={(e) => menu.open(e, p)} />
-              ))}
-            </AnimatePresence>
-          </ul>
-        )}
-      </div>
-      <div className="flex flex-col items-center gap-2 border-t border-line px-4 py-4">
-        {joined ? (
-          <>
-            <p className="text-[13px] text-muted">You're in {channel.name}. Mute, turn off sound or leave from the controls in the bottom left. Right-click someone for their volume.</p>
-            <ActivityControls key={channel.id} channel={channel.id} />
-            <Button variant="danger" onClick={leaveVoiceChannel}>
-              <LogOut /> Leave voice channel
-            </Button>
-          </>
-        ) : (
-          <>
-            {!!channel.voiceLimit && (
-              <p className="text-[13px] text-muted">
-                {channel.voice.length} of {channel.voiceLimit} people are here.
-              </p>
-            )}
-            <Button variant="primary" disabled={!!community.offline} onClick={() => void joinVoiceChannel(channel.id)}>
-              <LogIn /> Join voice channel
-            </Button>
-          </>
-        )}
-      </div>
+      {people.length === 0 ? (
+        <div className="m-auto flex max-w-xs flex-col items-center gap-2 p-5 text-center">
+          <span className="flex size-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">
+            <Volume2 className="size-5" />
+          </span>
+          <h3 className="font-display text-xl font-semibold tracking-tight">Nobody's here yet</h3>
+          <p className="text-muted">Join, and anyone who comes in later will find you here.</p>
+        </div>
+      ) : (
+        <VoiceStage community={community} channel={channel} people={people} menu={menu} call={joined ? call : null} />
+      )}
+      {!joined && (
+        <div className="flex flex-col items-center gap-2 px-4 pt-1 pb-5">
+          {!!channel.voiceLimit && (
+            <p className="text-[13px] text-muted">
+              {channel.voice.length} of {channel.voiceLimit} people are here.
+            </p>
+          )}
+          <Button variant="primary" disabled={!!community.offline} onClick={() => void joinVoiceChannel(channel.id)}>
+            <LogIn /> Join voice channel
+          </Button>
+        </div>
+      )}
     </Pane>
   );
 }
-
-function VoiceTile({ person: p, onMenu, source }: { source: ReturnType<typeof useVoicePersonMenu>["source"]; person: VoicePerson; onMenu: (e: MenuPoint) => void }) {
-  const profile = useProfile();
-  const trigger = useProfileTrigger(p.you ? profile?.identityId : p.id);
-  return (
-    <motion.li
-      {...source(p)}
-      layout="position"
-      initial={{ opacity: 0, scale: 0.96 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.96 }}
-      tabIndex={0}
-      aria-label={p.you ? `${p.name} (you)` : p.name}
-      onContextMenu={onMenu}
-      onKeyDown={(e) => {
-        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
-        const r = e.currentTarget.getBoundingClientRect();
-        onMenu(menuAtButton(e, r.left + r.width / 2, r.bottom - 12));
-      }}
-      className={cn("flex flex-col items-center gap-3 rounded-2xl border bg-surface px-3 py-5", p.talking ? "border-success/60" : "border-line")}
-    >
-      <span {...trigger} aria-label={`${p.name}'s profile`} className="relative flex cursor-pointer rounded-[27px]">
-        <TalkingAvatar person={p} size="xl" />
-        {p.deafened && <span className="absolute -bottom-1 -left-1 flex size-6 items-center justify-center rounded-full bg-surface-2 text-fg ring-2 ring-surface"><VolumeOff aria-label="Sound off" className="size-3.5" /></span>}
-        {(p.muted || p.silenced) && (
-          <span
-            aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"}
-            data-tooltip={p.silenced ? "A moderator turned off their microphone" : undefined}
-            className="absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full bg-danger text-white ring-[3px] ring-surface"
-          >
-            <MicOff className="size-3.5" />
-          </span>
-        )}
-      </span>
-      <span className="max-w-full truncate text-[13.5px] font-medium">
-        {p.name}
-        {p.you && <span className="font-normal text-faint"> (you)</span>}
-      </span>
-      {p.live && <LiveBadge />}
-      {p.live && !p.you && <Button size="sm" onClick={() => watchStream(p.id)}>Watch stream</Button>}
-      {p.game && <GameDetails game={p.game} you={p.you} />}
-    </motion.li>
-  );
-}
-

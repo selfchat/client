@@ -1,6 +1,6 @@
 /**
  * The short notice when a call's connection gets bad, saying whose side it
- * is when that can be told. Kept apart from the call bar so `pnpm test:ui`
+ * is when that can be told. Kept apart from the components so `pnpm test:ui`
  * can check it.
  */
 import type { CallInfo, CallPerson } from "../core/bindings";

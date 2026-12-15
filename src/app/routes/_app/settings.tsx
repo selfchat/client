@@ -45,6 +45,7 @@ import {
   ChevronDown,
 } from "@selfchat/ui/icons";
 import { useCommunities } from "../../core/communities";
+import { canDetectGames, useShowGame } from "../../core/game-detection";
 import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
 import {
   api,
@@ -104,6 +105,7 @@ import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { useGifButton } from "../../components/gif-button";
 import { GifSourceChoice, useServerSearches } from "../../components/gif-source";
 import { RemoveDeviceDialog } from "../../components/remove-device";
+import { CallDock } from "../../components/call-dock";
 import { AddDevicePanel } from "../../components/add-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
 import { DocsLink, ExternalLink } from "../../components/docs-link";
@@ -337,6 +339,7 @@ function PersonalSettings() {
             </>
           )}
         </nav>
+        <CallDock />
       </Pane>
       )}
       {showPage && (
@@ -2158,6 +2161,7 @@ function PrivacySection({ sub }: { sub?: string }) {
   const [s, set] = useSetting();
   const navigate = useNavigate();
   const communities = useCommunities((st) => st.communities);
+  const game = useShowGame();
   if (!s) return null;
   const p = s.privacy;
   const privacy = (patch: Partial<Settings["privacy"]>) => set({ privacy: { ...p, ...patch } });
@@ -2372,6 +2376,11 @@ function PrivacySection({ sub }: { sub?: string }) {
           <Row title="Show when I'm typing" detail="Off, you don't see when others are typing either.">
             <Switch label="Show when I'm typing" checked={p.showTyping} onCheckedChange={(v) => privacy({ showTyping: v })} />
           </Row>
+          {canDetectGames && (
+            <Row title="Show the game I'm playing" detail="People in your voice channel see its name while it's running. Only on this computer.">
+              <Switch label="Show the game I'm playing" checked={game.show} onCheckedChange={game.set} />
+            </Row>
+          )}
         </div>
       </Section>
     );
