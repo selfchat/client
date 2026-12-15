@@ -14,9 +14,9 @@ import { VolumeOff } from "@selfchat/ui/icons";
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
-import { Button, Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
-import { api } from "../core/api";
+import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Copy, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { Button, Pane, PaneHeader, RoomRow, cn, collapse, spring, toast } from "@selfchat/ui";
+import { api, errorMessage } from "../core/api";
 import { useCall } from "../core/queries";
 import { isPrivate } from "../lib/permissions";
 import { may, canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
@@ -111,11 +111,24 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
           })),
         },
         { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channelId) },
+        { label: "Clone channel", icon: <Copy />, run: () => void cloneChannel(community.id, channelId) },
         { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, channelId) },
         { label: "Delete channel", icon: <Trash2 />, danger: true, run: () => show("deleteChannel", community.id, channelId) },
       );
     }
     menu.open(at, items);
+  };
+
+  /** A copy of a channel below it, saying how it went. */
+  const cloneChannel = async (communityId: string, channelId: string) => {
+    const name = community.channels[channelId]?.name ?? "the channel";
+    toast({ id: "clone-channel", kind: "busy", text: `Cloning ${name}…` });
+    try {
+      await useCommunities.getState().cloneChannel(communityId, channelId);
+      toast({ id: "clone-channel", text: `Cloned ${name}` });
+    } catch (e) {
+      toast({ id: "clone-channel", kind: "error", text: `Couldn't clone ${name}: ${errorMessage(e)}` });
+    }
   };
 
   const categoryMenu: List["categoryMenu"] = (at, categoryId) => {
