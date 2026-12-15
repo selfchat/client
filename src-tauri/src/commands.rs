@@ -315,8 +315,34 @@ pub async fn pair_mailbox_server(app: AppHandle, link: String) -> R<Vec<Mailbox>
 
 #[tauri::command]
 #[specta::specta]
-pub async fn remove_mailbox(core: CoreState<'_>, id: String) -> R<Vec<Mailbox>> {
+pub async fn remove_mailbox(app: AppHandle, id: String) -> R<Vec<Mailbox>> {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    // Nothing of yours is left waiting on selfchat's once you've turned it
+    // off. Your own server keeps what it holds.
+    if selfchat_core::selfchat_mailbox_id().as_deref() == Some(id.as_str()) {
+        let net = app.state::<NetState>().0.lock().await.clone();
+        if let Some(net) = net {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(10), net.leave_selfchat_mailbox(&id)).await;
+        }
+    }
     core.remove_node(&id)?;
+    Ok(core.mailboxes()?)
+}
+
+/// Whether this version knows selfchat's own mailbox server, so the app can
+/// offer it.
+#[tauri::command]
+#[specta::specta]
+pub async fn selfchat_mailbox_available() -> R<bool> {
+    Ok(selfchat_core::selfchat_mailbox_id().is_some())
+}
+
+/// Joins selfchat's own mailbox server.
+#[tauri::command]
+#[specta::specta]
+pub async fn join_selfchat_mailbox(app: AppHandle) -> R<Vec<Mailbox>> {
+    running_net(&app).await?.join_selfchat_mailbox().await?;
+    let core = app.state::<Arc<Core>>();
     Ok(core.mailboxes()?)
 }
 
@@ -717,6 +743,20 @@ pub async fn set_avatar(core: CoreState<'_>, avatar: Option<String>) -> R<Profil
 #[specta::specta]
 pub async fn set_banner(core: CoreState<'_>, banner: Option<String>) -> R<Profile> {
     Ok(core.set_banner(banner)?)
+}
+
+/// The wallpapers you've set, for chats and the home screen ("home").
+#[tauri::command]
+#[specta::specta]
+pub async fn wallpapers(core: CoreState<'_>) -> R<Vec<selfchat_core::PlacedWallpaper>> {
+    Ok(core.wallpapers()?)
+}
+
+/// Sets a chat's wallpaper, or the home screen's ("home"); None takes it away.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_wallpaper(core: CoreState<'_>, place: String, wallpaper: Option<selfchat_core::Wallpaper>) -> R<()> {
+    Ok(core.set_wallpaper(&place, wallpaper)?)
 }
 
 /// Sets your name colour (`#rrggbb`), or goes back to the usual one (None).
@@ -1179,7 +1219,7 @@ pub async fn gif_status(app: AppHandle) -> R<selfchat_core::GifStatus> {
         route: route.into(),
         friend,
         direct_available: !gif_services(&core).is_empty(),
-        selfchat_relay: selfchat_core::SELFCHAT_GIF_RELAY.is_some(),
+        selfchat_relay: selfchat_core::selfchat_gif_relay().is_some(),
     })
 }
 

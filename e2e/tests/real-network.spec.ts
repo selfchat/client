@@ -54,11 +54,16 @@ test("linking a second device brings the chats", async ({}, info) => {
   await alice.page.keyboard.press("Control+K");
   await alice.page.getByPlaceholder("Jump to a chat, setting or message").fill("Settings");
   await alice.page.keyboard.press("Enter");
-  await alice.page.getByRole("button", { name: "Add a device" }).click();
+  await alice.page.getByRole("link", { name: "Your devices" }).click();
+  await expect(alice.page.getByRole("heading", { name: "Your devices" })).toBeVisible();
+  // The page's own button, not the one in the reminder at the top, which only leads here.
+  await alice.page.getByRole("button", { name: "Add a device" }).last().click();
   await typeCode(alice.page, "Code from the new device", code);
   await alice.page.getByRole("button", { name: "Add", exact: true }).click();
 
-  await expect(laptop.page.getByRole("heading", { name: "Direct messages", exact: true })).toBeVisible({ timeout: 3 * 60 * 1000 });
-  await laptop.page.getByRole("button").filter({ hasText: "Bob" }).first().click();
+  // The laptop opens by itself, with Alice's chats.
+  const bobsChat = laptop.page.getByRole("button").filter({ hasText: "Bob" }).first();
+  await expect(bobsChat).toBeVisible({ timeout: 3 * 60 * 1000 });
+  await bobsChat.click();
   await expect(message(laptop, "Before the laptop")).toBeVisible();
 });

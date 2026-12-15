@@ -40,7 +40,15 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
   const atBottom = useRef(true);
   const opened = useRef<string | null>(null);
   const lastSeen = useRef<string | undefined>(undefined);
-  const keep = useRef<{ height: number; top: number } | null>(null);
+  // While older messages load: a row that's already here, and where it is,
+  // to put it back there once they're above it.
+  const keep = useRef<{ oldest: string | undefined; row: Element; top: number } | null>(null);
+  const keepPlace = (oldest: string | undefined) => {
+    const rows = content.current?.querySelectorAll("[data-row]");
+    // Not the first: its day divider goes when older messages of that day show.
+    const row = rows?.[1] ?? rows?.[0];
+    keep.current = row ? { oldest, row, top: row.getBoundingClientRect().top } : null;
+  };
   const loadingOlder = useRef(false);
   const [newBelow, setNewBelow] = useState(0);
   const [readingBack, setReadingBack] = useState(false);
@@ -48,17 +56,21 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !list) return;
-    if (keep.current) {
-      el.scrollTop = el.scrollHeight - keep.current.height + keep.current.top;
-      keep.current = null;
-    } else if (opened.current !== id) {
+    if (opened.current !== id) {
       opened.current = id;
+      keep.current = null;
       const divider = el.querySelector<HTMLElement>("[data-unread-divider]");
       el.scrollTop = divider ? divider.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 12 : el.scrollHeight;
       atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       jumpedBack.current = false;
       setNewBelow(0);
       setReadingBack(false);
+    } else if (keep.current && keep.current.oldest !== list[0]?.id) {
+      const { row, top } = keep.current;
+      if (row.isConnected) el.scrollTop += row.getBoundingClientRect().top - top;
+      // Scrolled on to the next page before this one showed.
+      if (loadingOlder.current) keepPlace(list[0]?.id);
+      else keep.current = null;
     } else if (lastId !== lastSeen.current) {
       if (atBottom.current || list.at(-1)?.mine) {
         el.scrollTop = el.scrollHeight;
@@ -79,7 +91,7 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     const inner = content.current;
     if (!el || !inner) return;
     const stay = new ResizeObserver(() => {
-      if (atBottom.current && !keep.current) el.scrollTop = el.scrollHeight;
+      if (atBottom.current && !loadingOlder.current) el.scrollTop = el.scrollHeight;
     });
     stay.observe(inner);
     stay.observe(el);
@@ -102,7 +114,12 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
         const h = e.borderBoxSize[0]?.blockSize ?? e.contentRect.height;
         const was = heights.get(e.target);
         heights.set(e.target, h);
-        if (was !== undefined && e.target.getBoundingClientRect().bottom <= top + 1) shift += h - was;
+        // Never drawn: its group had a guess for it, and that's what changed.
+        if (!was || e.target.getBoundingClientRect().bottom > top + 1) continue;
+        // A whole group above you changes by what its rows do.
+        const group = e.target.parentElement?.closest("[data-row-group]");
+        if (group && group.getBoundingClientRect().bottom <= top + 1) continue;
+        shift += h - was;
       }
       if (shift && !atBottom.current) el.scrollTop += shift;
     });
@@ -114,8 +131,29 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
   }, [id]);
   useEffect(() => {
     const ro = rows.current;
-    if (ro) content.current?.querySelectorAll("[data-row]").forEach((r) => ro.observe(r));
+    if (ro) content.current?.querySelectorAll("[data-row], [data-row-group]").forEach((r) => ro.observe(r));
   }, [list]);
+
+  // Groups of rows open two screens before you reach them: opened together
+  // with their first rows, the browser loses what you're reading.
+  const groups = useRef<IntersectionObserver | null>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const io = new IntersectionObserver((entries) => entries.forEach((e) => e.target.toggleAttribute("data-near", e.isIntersecting)), {
+      root: el,
+      rootMargin: "200% 0px",
+    });
+    groups.current = io;
+    return () => {
+      io.disconnect();
+      groups.current = null;
+    };
+  }, [id]);
+  useEffect(() => {
+    const io = groups.current;
+    if (io) content.current?.querySelectorAll("[data-row-group]").forEach((g) => io.observe(g));
+  }, [list, id]);
 
   const onScroll = () => {
     const el = scroller.current;
@@ -127,13 +165,11 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
       setNewBelow(0);
     }
     setReadingBack(!atBottom.current && (below > el.clientHeight || jumpedBack.current));
+    if (keep.current) keep.current.top = keep.current.row.getBoundingClientRect().top;
     if (el.scrollTop < 400 && hasOlder() && !loadingOlder.current) {
       loadingOlder.current = true;
-      keep.current = { height: el.scrollHeight, top: el.scrollTop };
-      void loadOlder().finally(() => {
-        loadingOlder.current = false;
-        requestAnimationFrame(() => (keep.current = null));
-      });
+      keepPlace(list?.[0]?.id);
+      void loadOlder().finally(() => (loadingOlder.current = false));
     }
   };
 
@@ -142,6 +178,10 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
   useEffect(() => {
     setSearching(false);
   }, [id]);
+  const goTo = useRef<string | null>(null);
+  useEffect(() => {
+    goTo.current = null;
+  }, [id]);
   const jumpTarget = useUi((s) => s.jump);
   const clearJump = useUi((s) => s.jumpTo);
   useEffect(() => {
@@ -149,10 +189,24 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     const target = jumpTarget;
     clearJump(null);
     void (async () => {
-      if (!list.some((m) => m.id === target.id) && hasOlder()) await loadOlder(target.sentAt);
-      requestAnimationFrame(() => jump(target.id));
+      const here = list.some((m) => m.id === target.id);
+      if (!here && hasOlder()) {
+        // Drawing a long way back takes a moment: go there once it's done.
+        goTo.current = target.id;
+        await loadOlder(target.sentAt);
+        // Not there after all (deleted): don't go if it turns up much later.
+        setTimeout(() => {
+          if (goTo.current === target.id) goTo.current = null;
+        }, 5000);
+      } else requestAnimationFrame(() => jump(target.id));
     })();
   }, [jumpTarget, id, list]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const target = goTo.current;
+    if (!target || !list?.some((m) => m.id === target)) return;
+    goTo.current = null;
+    jump(target);
+  }, [list]);
   // Edit › Find in the Mac's menu bar.
   // Only asks made while this chat is open count, not one from before.
   const findAsked = useUi((s) => s.findAsked);

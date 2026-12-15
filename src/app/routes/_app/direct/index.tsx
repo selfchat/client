@@ -17,6 +17,8 @@ import { personItems, useContextMenu, usePeopleActions } from "../../../componen
 import { MailboxOffersBanner } from "../../../components/mailbox-friends";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { namesList } from "../../../components/friend-recovery";
+import { WallpaperArea } from "../../../components/wallpaper";
+import { HOME } from "../../../lib/wallpaper";
 
 export const Route = createFileRoute("/_app/direct/")({
   component: Friends,
@@ -56,7 +58,8 @@ function Friends() {
         </Button>
       </PaneHeader>
 
-      <div className="flex-1 overflow-y-auto px-5 py-4">
+      <WallpaperArea place={HOME}>
+      <div className="relative flex-1 overflow-y-auto px-5 py-4">
         <Requests requests={requests} invites={invites} />
         <MailboxOffersBanner />
         {contacts.length === 0 ? (
@@ -90,6 +93,7 @@ function Friends() {
           </>
         )}
       </div>
+      </WallpaperArea>
     </Pane>
   );
 }

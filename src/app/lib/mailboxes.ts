@@ -7,6 +7,7 @@ import type { Mailbox } from "../core/api";
  */
 export function mailboxName(n: Mailbox) {
   if (n.builtin) return "This device";
+  if (n.selfchat) return "selfchat's mailbox server";
   if (n.name) return n.name;
   if (n.builtinOn) return `Built-in mailbox on ${n.builtinOn}`;
   return `${n.id.slice(0, 12)}…`;

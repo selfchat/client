@@ -1,8 +1,9 @@
 import { useEffect, useMemo } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { sameMessages } from "../lib/same-messages";
 import { playSound } from "./sounds";
 import { useCommunities } from "./communities";
-import { api, type AppState, type ChatSummary, type GroupGrant, type MailboxDetails, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
+import { api, type AppState, type ChatSummary, type GroupGrant, type MailboxDetails, type Message, type SendOptions, type Settings, type UserStatus, type Wallpaper } from "./api";
 
 export const qk = {
   state: ["state"] as const,
@@ -12,6 +13,7 @@ export const qk = {
   friendLink: ["friend-link"] as const,
   check: ["connection-check"] as const,
   words: ["recovery-words"] as const,
+  wallpapers: ["wallpapers"] as const,
 };
 
 export const stateQuery = { queryKey: qk.state, queryFn: () => api.getState() };
@@ -29,6 +31,8 @@ export function useChats() {
 }
 
 const PAGE = 200;
+/** The most messages the core gives at once; asking for more would look like the start of the chat. */
+const MOST = 500;
 
 /**
  * How much of each chat's history is loaded: the newest page, more after
@@ -38,26 +42,33 @@ const PAGE = 200;
 const history = new Map<string, { count: number; since: number | null; more: boolean }>();
 
 async function loadHistory(chatId: string): Promise<Message[]> {
-  const want = history.get(chatId) ?? { count: PAGE, since: null, more: true };
   let out: Message[] = [];
   let before: number | null = null;
-  let more = true;
   for (;;) {
-    const page = await api.listMessages(chatId, before, PAGE);
+    // Looked up each time: you may scroll back while this is loading.
+    const want = history.get(chatId) ?? { count: PAGE, since: null, more: true };
+    const enough = out.length >= want.count && (want.since === null || (before !== null && before <= want.since));
+    if (enough) {
+      history.set(chatId, { ...want, more: true });
+      return out;
+    }
+    const limit = Math.min(MOST, Math.max(PAGE, want.count - out.length));
+    const page = await api.listMessages(chatId, before, limit);
     out = [...page, ...out];
-    if (page.length < PAGE) {
-      more = false;
-      break;
+    if (page.length < limit) {
+      history.set(chatId, { ...(history.get(chatId) ?? want), more: false });
+      return out;
     }
     before = page[0]!.sentAt;
-    if (out.length >= want.count && (want.since === null || before <= want.since)) break;
   }
-  history.set(chatId, { ...want, more });
-  return out;
 }
 
 export function useMessages(chatId: string) {
-  return useQuery({ queryKey: qk.messages(chatId), queryFn: () => loadHistory(chatId) });
+  return useQuery({
+    queryKey: qk.messages(chatId),
+    queryFn: () => loadHistory(chatId),
+    structuralSharing: (old, now) => sameMessages(old as Message[] | undefined, now as Message[]),
+  });
 }
 
 /** Whether a chat has older messages than the ones loaded. */
@@ -69,10 +80,23 @@ export function hasOlder(chatId: string): boolean {
 export function useLoadOlder(chatId: string) {
   const qc = useQueryClient();
   return async (since?: number) => {
-    const loaded = qc.getQueryData<Message[]>(qk.messages(chatId))?.length ?? 0;
-    const was = history.get(chatId) ?? { count: PAGE, since: null, more: true };
-    history.set(chatId, since === undefined ? { ...was, count: loaded + PAGE } : { ...was, since: Math.min(since, was.since ?? since) });
-    await qc.refetchQueries({ queryKey: qk.messages(chatId), exact: true });
+    const key = qk.messages(chatId);
+    for (;;) {
+      const oldest = qc.getQueryData<Message[]>(key)?.[0]?.sentAt;
+      if (oldest === undefined || !hasOlder(chatId) || (since !== undefined && oldest <= since)) return;
+      // Only the page that's missing: reading everything again gets slow in a long chat.
+      const page = await api.listMessages(chatId, oldest, PAGE);
+      // You left the chat meanwhile, and it let go of its older messages.
+      const was = history.get(chatId);
+      if (!was) return;
+      const now = qc.getQueryData<Message[]>(key) ?? [];
+      const have = new Set(now.map((m) => m.id));
+      const list = [...page.filter((m) => !have.has(m.id)), ...now];
+      // Before the list shows them, so a refresh from here on reads as far back.
+      history.set(chatId, { ...was, count: Math.max(was.count, list.length), more: page.length === PAGE });
+      qc.setQueryData<Message[]>(key, list);
+      if (since === undefined) return;
+    }
   };
 }
 
@@ -353,6 +377,7 @@ export function useCoreEvents() {
         later(["blocked"]);
       } else if (e.kind === "profile") {
         void qc.invalidateQueries({ queryKey: qk.state });
+        void qc.invalidateQueries({ queryKey: qk.wallpapers });
       } else if (e.kind === "typing") {
         void qc.invalidateQueries({ queryKey: ["typing", e.chatId] });
         void qc.invalidateQueries({ queryKey: ["typing-any"] });
@@ -475,6 +500,22 @@ export function usePairMailboxServer() {
   });
 }
 
+/** Whether selfchat's own mailbox server can be offered. */
+export function useSelfchatMailboxAvailable() {
+  return useQuery({ queryKey: ["selfchat-mailbox"], queryFn: () => api.selfchatMailboxAvailable(), staleTime: Infinity });
+}
+
+export function useJoinSelfchatMailbox() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.joinSelfchatMailbox(),
+    onSuccess: (nodes) => {
+      qc.setQueryData(["mailbox-servers"], nodes);
+      void qc.invalidateQueries({ queryKey: qk.check });
+    },
+  });
+}
+
 export function useRemoveMailbox() {
   const qc = useQueryClient();
   return useMutation({
@@ -570,6 +611,20 @@ export function useSetBanner() {
   return useMutation({
     mutationFn: (banner: string | null) => api.setBanner(banner),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
+  });
+}
+
+/** The wallpaper of a chat, or of the home screen ("home"). */
+export function useWallpaper(place: string): Wallpaper | null {
+  const all = useQuery({ queryKey: qk.wallpapers, queryFn: () => api.wallpapers() }).data;
+  return all?.find((w) => w.place === place)?.wallpaper ?? null;
+}
+
+export function useSetWallpaper() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ place, wallpaper }: { place: string; wallpaper: Wallpaper | null }) => api.setWallpaper(place, wallpaper),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.wallpapers }),
   });
 }
 

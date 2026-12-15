@@ -249,6 +249,41 @@ async fn add_a_friend_with_a_code_that_works_once() {
     assert!(bob_net.find_friend_code("1234").await.is_err());
 }
 
+/// Someone who only saw the code can't use it up: a used marker counts once
+/// the person it names has asked to be your friend, and otherwise the code
+/// works again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_friend_code_marked_used_by_someone_who_never_asked_comes_back() {
+    let lookup = MemoryLookup::new();
+    let board = DeviceCodeBoard::default();
+    let mut alice = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    let mut mallory = Device::new("Mallory");
+    alice.go_online(&lookup, &board).await;
+    bob.go_online(&lookup, &board).await;
+    mallory.go_online(&lookup, &board).await;
+    let (alice_net, bob_net, mallory_net) = (alice.net.clone().unwrap(), bob.net.clone().unwrap(), mallory.net.clone().unwrap());
+
+    let code = alice_net.friend_code(false).unwrap();
+    // Mallory marks it used without adding Alice, then so does an app from
+    // before markers were signed.
+    mallory_net.use_friend_code(&code.code).await.unwrap();
+    assert!(bob_net.find_friend_code(&code.code).await.is_err(), "marked used for now");
+    eventually("the code works again", || board.lock().unwrap()[&format!("friend:{}", code.code)].contains("l0=")).await;
+    let key = format!("friend:{}", code.code);
+    board.lock().unwrap().insert(key.clone(), selfchat_proto::friend_code::used_record().join("\n"));
+    eventually("it's put back at once the second time", || board.lock().unwrap()[&key].contains("l0=")).await;
+    assert!(!alice_net.friend_code(false).unwrap().used);
+
+    // Bob really adds her: now it's used.
+    let found = bob_net.find_friend_code(&code.code).await.unwrap();
+    let chat = bob.core.add_friend(&found.link).unwrap();
+    bob_net.use_friend_code(&found.code).await.unwrap();
+    bob.core.send_message(&chat.id, "it's me").unwrap();
+    eventually("Alice's code shows as used", || alice_net.friend_code(false).unwrap().used).await;
+    eventually("and nobody else can use it", || board.lock().unwrap()[&key].starts_with("u=1")).await;
+}
+
 /// The other way round: the phone that has the account shows a code (as a QR
 /// code) and waits; the new device scans it a moment later and listens under it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

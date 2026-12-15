@@ -43,6 +43,7 @@ import type {
   MailboxSetup,
   MailboxSetupState,
   Mailbox,
+  PlacedWallpaper,
   Profile,
   Settings,
   StagedFile,
@@ -74,6 +75,7 @@ import type {
   Permission,
   Report,
   SearchFilter,
+  Wallpaper,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -141,6 +143,7 @@ export type {
   MailboxSetupState,
   Mailbox,
   Presence,
+  PlacedWallpaper,
   Profile,
   Settings,
   StagedFile,
@@ -170,6 +173,7 @@ export type {
   S3Provider,
   SearchFilter,
   SearchHas,
+  Wallpaper,
 } from "./bindings";
 
 export { CoreError, errorMessage } from "./errors";
@@ -502,6 +506,9 @@ export interface CoreApi {
   disconnectFromVoice(communityId: string, identity: string): Promise<void>;
   /** Pairs with a node using the link `selfchat-server pair` shows. */
   pairMailboxServer(link: string): Promise<Mailbox[]>;
+  /** Whether selfchat's own mailbox server can be offered: this version knows it. */
+  selfchatMailboxAvailable(): Promise<boolean>;
+  joinSelfchatMailbox(): Promise<Mailbox[]>;
   removeMailbox(id: string): Promise<Mailbox[]>;
   /** Starts setting up a server with a command to paste: the token for it (the same one until it's used or cancelled). */
   startMailboxSetup(): Promise<MailboxSetup>;
@@ -560,6 +567,9 @@ export interface CoreApi {
   systemUnlockVerify(): Promise<boolean>;
   /** Sets or removes your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a picture. */
   setBanner(banner: string | null): Promise<Profile>;
+  /** The wallpapers you've set, for chats and the home screen ("home"). */
+  wallpapers(): Promise<PlacedWallpaper[]>;
+  setWallpaper(place: string, wallpaper: Wallpaper | null): Promise<void>;
   /** Your name colour, `#rrggbb`, or null for the usual text colour. */
   setNameColor(color: string | null): Promise<Profile>;
   /** Sets your "About me" ("" clears it). */

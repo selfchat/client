@@ -1,6 +1,6 @@
 //! Notes between your own devices: closing a chat, clearing its history,
 //! deleting messages for yourself, muting, your mailboxes, backup storage,
-//! favourite GIFs, when your messages were delivered and read, and "Hold messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
+//! favourite GIFs, wallpapers, when your messages were delivered and read, and "Hold messages for my friends" reach all your devices, and nobody else. Each note is sealed with a key only your devices have
 //! (derived from your recovery words) and sent as `Request::Own`, through
 //! the outbox like everything else, so a device that's off gets it later.
 
@@ -81,6 +81,8 @@ pub(crate) enum OwnNote {
     DeviceName { device: String, name: String },
     /// The column of communities (order and folders) changed at `at` (ms).
     CommunityRail { rail: Vec<crate::RailEntry>, at: i64 },
+    /// The wallpaper of a chat, or of the home screen, changed at `at` (ms).
+    Wallpaper { place: String, wallpaper: Option<crate::Wallpaper>, at: i64 },
     /// When your messages reached people and were read, as the sending
     /// device saw it.
     Receipts { receipts: Vec<ReceiptCopy> },
@@ -214,6 +216,10 @@ impl Core {
             }
             OwnNote::CommunityRail { rail, at } => {
                 self.apply_rail(s, rail, at)?;
+                events.push(CoreEvent::Profile);
+            }
+            OwnNote::Wallpaper { place, wallpaper, at } => {
+                self.apply_wallpaper(s, &place, wallpaper, at)?;
                 events.push(CoreEvent::Profile);
             }
             OwnNote::Left => {

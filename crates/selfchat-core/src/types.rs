@@ -1144,6 +1144,29 @@ pub struct Settings {
     pub community_rail: Vec<RailEntry>,
 }
 
+/// What's behind a chat's messages, or your home screen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Wallpaper {
+    /// A colour, a gradient or a picture, in the same forms as a banner.
+    pub background: String,
+    /// How much it's dimmed, 0 to 100, on top of what keeps text readable.
+    pub dim: u8,
+    /// How much a picture is blurred, in pixels.
+    pub blur: u8,
+}
+
+/// A wallpaper and where it shows.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct PlacedWallpaper {
+    /// A chat's id, or "home" for the home screen.
+    pub place: String,
+    pub wallpaper: Wallpaper,
+}
+
 /// One place in the column of communities.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -1178,7 +1201,7 @@ impl Settings {
     /// when you gave its address.
     pub fn gif_relay_address(&self) -> Option<String> {
         match self.gif_relay {
-            GifRelayChoice::Selfchat => SELFCHAT_GIF_RELAY.map(str::to_owned),
+            GifRelayChoice::Selfchat => selfchat_gif_relay(),
             GifRelayChoice::Own => self.gif_relay_address.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_owned),
             GifRelayChoice::None => None,
         }
@@ -1189,6 +1212,36 @@ impl Settings {
 /// None until it's running, and then "selfchat's GIF relay" can't be
 /// chosen.
 pub const SELFCHAT_GIF_RELAY: Option<&str> = None;
+
+/// selfchat's own mailbox server: the lasting link
+/// `selfchat-server address` prints. None until it's running, and then
+/// "selfchat's mailbox server" isn't offered anywhere.
+pub const SELFCHAT_MAILBOX: Option<&str> = None;
+
+/// [`SELFCHAT_GIF_RELAY`], or in a debug build the one in
+/// `SELFCHAT_TEST_GIF_RELAY`, to try it before there is one.
+pub fn selfchat_gif_relay() -> Option<String> {
+    test_address("SELFCHAT_TEST_GIF_RELAY").or_else(|| SELFCHAT_GIF_RELAY.map(str::to_owned))
+}
+
+/// [`SELFCHAT_MAILBOX`], or in a debug build the one in
+/// `SELFCHAT_TEST_MAILBOX`.
+pub fn selfchat_mailbox() -> Option<String> {
+    test_address("SELFCHAT_TEST_MAILBOX").or_else(|| SELFCHAT_MAILBOX.map(str::to_owned))
+}
+
+/// The id of selfchat's mailbox server, as in [`Mailbox::id`].
+pub fn selfchat_mailbox_id() -> Option<String> {
+    selfchat_proto::pairing::PairingLink::decode(&selfchat_mailbox()?).ok()?.node
+}
+
+/// Never read in a release build.
+fn test_address(var: &str) -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var(var).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
 
 /// Which GIF relay searches GIFs when no mailbox server can (Settings ›
 /// Files).
@@ -1808,6 +1861,8 @@ pub struct Mailbox {
     pub builtin: bool,
     /// The built-in mailbox on another device of yours: that device's name.
     pub builtin_on: Option<String>,
+    /// selfchat's own mailbox server ([`SELFCHAT_MAILBOX`]).
+    pub selfchat: bool,
     /// What it can do (`"name"`, `"setup"`, …), once known.
     pub features: Vec<String>,
     pub added_at: i64,

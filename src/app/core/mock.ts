@@ -443,6 +443,8 @@ function mockHelpStatus() {
   };
 }
 
+/** Wallpapers chosen in the preview, until it reloads. */
+const mockWallpapers = new Map<string, import("./api").Wallpaper>();
 let mockLock = { on: false, afterMin: 15, hello: true, onNetworkChange: true };
 let mockLinkResets = 0;
 
@@ -723,18 +725,18 @@ const DESKTOP_ID = "QWxpY2VzLWRlc2t0b3AtYnVpbHQtaW4tZGVtby1pZC0x";
 
 function demoMailboxes(scenario: string | null, now: number): Mailbox[] {
   const day = 864e5;
-  const builtin: Mailbox = { id: BUILTIN_ID, name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now - 30 * day, lastSeen: now - 10_000, online: true };
+  const builtin: Mailbox = { id: BUILTIN_ID, name: null, builtin: true, builtinOn: null, selfchat: false, features: ["name", "setup"], addedAt: now - 30 * day, lastSeen: now - 10_000, online: true };
   // What a current mailbox server says it can do.
   const server = ["mailbox", "blobs", "backups", "sync", "name", "setup", "wake"];
-  const home: Mailbox = { id: HOME_ID, name: "Home server", builtin: false, builtinOn: null, features: server, addedAt: now - 9 * day, lastSeen: now - 20_000, online: true };
+  const home: Mailbox = { id: HOME_ID, name: "Home server", builtin: false, builtinOn: null, selfchat: false, features: server, addedAt: now - 9 * day, lastSeen: now - 20_000, online: true };
   if (scenario === "none") return [];
   if (scenario !== "servers") return [builtin, home];
   return [
     builtin,
     home,
-    { id: ATTIC_ID, name: "Attic server", builtin: false, builtinOn: null, features: [...server, "gifs", "relay=https://attic.example.net/"], addedAt: now - 20 * day, lastSeen: now - 5_000, online: true },
-    { id: OFFICE_ID, name: "Office NAS", builtin: false, builtinOn: null, features: ["mailbox", "name", "setup"], addedAt: now - 40 * day, lastSeen: now - 2 * day, online: false },
-    { id: DESKTOP_ID, name: null, builtin: false, builtinOn: "Alice's desktop", features: [], addedAt: now - 12 * day, lastSeen: now - 3 * 3600 * 1000, online: false },
+    { id: ATTIC_ID, name: "Attic server", builtin: false, builtinOn: null, selfchat: false, features: [...server, "gifs", "relay=https://attic.example.net/"], addedAt: now - 20 * day, lastSeen: now - 5_000, online: true },
+    { id: OFFICE_ID, name: "Office NAS", builtin: false, builtinOn: null, selfchat: false, features: ["mailbox", "name", "setup"], addedAt: now - 40 * day, lastSeen: now - 2 * day, online: false },
+    { id: DESKTOP_ID, name: null, builtin: false, builtinOn: "Alice's desktop", selfchat: false, features: [], addedAt: now - 12 * day, lastSeen: now - 3 * 3600 * 1000, online: false },
   ];
 }
 /** A pretend server setup: pairs a few seconds after it starts. */
@@ -978,7 +980,8 @@ export const mockApi: CoreApi = {
     const p = db.settings.privacy;
     const media = (m: Message) =>
       m.mine ? "show" : db.contacts.find((c) => c.identityId === m.authorId)?.friend ? p.mediaFromFriends : p.mediaFromOthers;
-    return delay(all.slice(-limit).map((m) => ({ ...m, media: media(m) })));
+    // At most 500 at once, as the core gives.
+    return delay(all.slice(-Math.min(limit, 500)).map((m) => ({ ...m, media: media(m) })));
   },
 
   async sendMessage(chatId, body, options) {
@@ -1509,6 +1512,11 @@ export const mockApi: CoreApi = {
     persist();
     return delay(db.profile!);
   },
+  wallpapers: () => delay([...mockWallpapers].map(([place, wallpaper]) => ({ place, wallpaper }))),
+  async setWallpaper(place, wallpaper) {
+    if (wallpaper) mockWallpapers.set(place, wallpaper);
+    else mockWallpapers.delete(place);
+  },
   async setNameColor(color) {
     if (color && !/^#[0-9a-f]{6}$/i.test(color)) throw new CoreError("That colour can't be used.");
     if (db.profile) db.profile = { ...db.profile, nameColor: color };
@@ -1829,7 +1837,7 @@ export const mockApi: CoreApi = {
     demoNodes = on
       ? demoNodes.some((n) => n.builtin)
         ? demoNodes
-        : [{ id: BUILTIN_ID, name: null, builtin: true, builtinOn: null, features: ["name", "setup"], addedAt: now, lastSeen: now, online: true }, ...demoNodes]
+        : [{ id: BUILTIN_ID, name: null, builtin: true, builtinOn: null, selfchat: false, features: ["name", "setup"], addedAt: now, lastSeen: now, online: true }, ...demoNodes]
       : demoNodes.filter((n) => !n.builtin);
     persist();
     return delay(db.settings);
@@ -1923,6 +1931,17 @@ export const mockApi: CoreApi = {
   async pairMailboxServer() {
     throw new CoreError("Adding a mailbox needs the desktop app.");
   },
+  selfchatMailboxAvailable: async () => !new URLSearchParams(location.search).has("noservers"),
+  async joinSelfchatMailbox() {
+    await new Promise((r) => setTimeout(r, 900));
+    const now = Date.now();
+    if (!demoNodes.some((n) => n.selfchat))
+      demoNodes = [
+        ...demoNodes,
+        { id: "c2VsZmNoYXRzLW1haWxib3gtc2VydmVy", name: null, builtin: false, builtinOn: null, selfchat: true, features: ["mailbox", "blobs", "backups", "wake"], addedAt: now, lastSeen: now, online: true },
+      ];
+    return delay(demoNodes);
+  },
   async removeMailbox(id) {
     demoNodes = demoNodes.filter((n) => n.id !== id);
     return delay(demoNodes);
@@ -1940,7 +1959,7 @@ export const mockApi: CoreApi = {
     // In the demo, a server "checks in" eight seconds after the command is shown.
     if (mockSetup && Date.now() - mockSetup.startedAt > 8000) {
       const id = "ZGVtby1uZXctc2VydmVyLWlkLWZvci10aGUtcHJldmlldw";
-      demoNodes = [...demoNodes, { id, name: null, builtin: false, builtinOn: null, features: ["name", "setup"], addedAt: Date.now(), lastSeen: Date.now(), online: true }];
+      demoNodes = [...demoNodes, { id, name: null, builtin: false, builtinOn: null, selfchat: false, features: ["name", "setup"], addedAt: Date.now(), lastSeen: Date.now(), online: true }];
       mockSetup = null;
       mockPaired = id;
     }

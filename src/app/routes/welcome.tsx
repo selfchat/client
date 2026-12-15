@@ -5,9 +5,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, ChevronRight, KeyRound, Laptop, Lock, MessageCircle, ServerOff, ShieldCheck, Smartphone, UserPlus } from "@selfchat/ui/icons";
 import { Avatar, Button, Field, Input, Wordmark, cn, slide } from "@selfchat/ui";
 import { api, errorMessage, randomAvatarColor } from "../core/api";
-import { qk, stateQuery } from "../core/queries";
+import { qk, stateQuery, useSelfchatMailboxAvailable } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "../components/recovery";
+import { useGifStatus } from "../components/gif-button";
+import { GifStep, MailboxStep, askBeforeGifs } from "../components/welcome-setup";
 import { DocsLink } from "../components/docs-link";
 import { WindowFrame } from "../components/window-frame";
 import { isIpad, isMobileDevice } from "../lib/platform";
@@ -20,13 +22,14 @@ export const Route = createFileRoute("/welcome")({
   component: Welcome,
 });
 
-type Step = "hello" | "profile" | "protect" | "words" | "confirm";
+type Step = "hello" | "profile" | "protect" | "words" | "confirm" | "mailbox" | "gifs";
 
 /**
  * The first screens: create an account, add this device to one you have,
  * or restore with your recovery words. A new account is asked how to
  * protect itself (another device, or the recovery words), not shown 24
- * words straight away.
+ * words straight away, then who holds their messages while they're offline
+ * and who searches GIFs.
  */
 function Welcome() {
   const [step, setStep] = useState<Step>("hello");
@@ -40,6 +43,10 @@ function Welcome() {
   const qc = useQueryClient();
   const openDialog = useUi((s) => s.open);
 
+  // selfchat's own servers, offered only when this version knows them.
+  const offersMailbox = useSelfchatMailboxAvailable().data ?? false;
+  const offersGifs = useGifStatus().data?.selfchatRelay ?? false;
+
   const finish = async () => {
     await qc.invalidateQueries({ queryKey: qk.state });
     await navigate({ to: "/direct" });
@@ -52,6 +59,8 @@ function Welcome() {
     try {
       const acct = await api.createAccount(name, color);
       setWords(acct.words);
+      await askBeforeGifs().catch(() => {}); // Its own step asks; it's in Settings too.
+      void qc.invalidateQueries({ queryKey: qk.state });
       setStep("protect");
     } catch (e) {
       setError(errorMessage(e));
@@ -77,7 +86,7 @@ function Welcome() {
             <ul className="mt-6 flex flex-col gap-3.5 text-[14px] text-muted">
               <Point icon={<UserPlus />}>No phone number or email. Your username is all friends see.</Point>
               <Point icon={<ShieldCheck />}>End-to-end encrypted. Only you and the people you talk to can read it.</Point>
-              <Point icon={<ServerOff />}>Messages go straight between devices. No company in the middle.</Point>
+              <Point icon={<ServerOff />}>Messages go straight between devices. You choose who holds them while you're offline.</Point>
             </ul>
           </div>
           <p className="relative flex items-center gap-1.5 text-[12.5px] text-faint">
@@ -177,7 +186,7 @@ function Welcome() {
                       />
                     </div>
                     <div className="flex items-center justify-between border-t border-line pt-5">
-                      <Button variant="ghost" onClick={() => void finish()}>
+                      <Button variant="ghost" onClick={() => setStep("mailbox")}>
                         Do this later
                       </Button>
                       <Button variant="primary" size="lg" onClick={() => setStep("words")}>
@@ -198,7 +207,7 @@ function Welcome() {
                     <WordsGrid words={words} />
                     <SaveWordsActions words={words} />
                     <div className="flex items-center justify-between border-t border-line pt-5">
-                      <Button variant="ghost" onClick={() => void finish()}>
+                      <Button variant="ghost" onClick={() => setStep("mailbox")}>
                         Do this later
                       </Button>
                       <Button variant="primary" size="lg" onClick={() => setStep("confirm")}>
@@ -219,11 +228,17 @@ function Welcome() {
                       onBack={() => setStep("words")}
                       onConfirmed={async () => {
                         await api.confirmRecoverySaved();
-                        await finish();
+                        setStep("mailbox");
                       }}
                     />
                   </div>
                 )}
+
+                {step === "mailbox" && (
+                  <MailboxStep offered={offersMailbox} onNext={() => (offersGifs ? setStep("gifs") : void finish())} />
+                )}
+
+                {step === "gifs" && <GifStep onNext={() => void finish()} />}
               </motion.div>
             </AnimatePresence>
           </div>

@@ -35,6 +35,7 @@ import { useUi } from "../core/ui-store";
 import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "./recovery";
 import { AddPeopleDialog, NewGroupDialog } from "./group-dialogs";
 import { ClearHistoryDialog, EndGroupDialog, MuteDialog } from "./chat-actions";
+import { WallpaperDialog } from "./wallpaper";
 import { snippet, useMessageSearch } from "./search";
 import { DocsLink } from "./docs-link";
 import { CreateCommunityDialog } from "./community-setup";
@@ -71,6 +72,7 @@ export function Dialogs() {
       <ClearHistoryDialog open={dialog === "clearHistory"} onClose={close} />
       <EndGroupDialog open={dialog === "endGroup"} onClose={close} />
       <MuteDialog open={dialog === "mute"} onClose={close} />
+      <WallpaperDialog open={dialog === "wallpaper"} onClose={close} />
     </>
   );
 }
