@@ -11,7 +11,7 @@
  * - SELFCHAT_DEBUG_PORT: the web view's debugging port, which Playwright
  *   connects to (debug builds only).
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -27,6 +27,8 @@ let started = 0;
 
 export interface Device {
   name: string;
+  /** Its own account on this computer, used once. */
+  profile: string;
   page: Page;
   browser: Browser;
   child: ChildProcess;
@@ -40,6 +42,7 @@ const running: Device[] = [];
 async function start(name: string, info: TestInfo): Promise<Device> {
   if (!existsSync(APP)) throw new Error(`No app at ${APP}. Build it with: pnpm tauri build --debug --no-bundle`);
   const port = nextPort++;
+  const profile = `e2e-${name.toLowerCase()}-${RUN}-${++started}`;
   const dir = mkdtempSync(path.join(tmpdir(), `selfchat-e2e-${name}-`));
   const log = info.outputPath(`${name}.log`);
   const child = spawn(APP, [], {
@@ -47,7 +50,7 @@ async function start(name: string, info: TestInfo): Promise<Device> {
     cwd: path.join(root, "src-tauri"),
     env: {
       ...process.env,
-      SELFCHAT_PROFILE: `e2e-${name.toLowerCase()}-${RUN}-${++started}`,
+      SELFCHAT_PROFILE: profile,
       WEBVIEW2_USER_DATA_FOLDER: dir,
       // Debug builds open the web view's debugging port on this.
       SELFCHAT_DEBUG_PORT: String(port),
@@ -79,7 +82,7 @@ async function start(name: string, info: TestInfo): Promise<Device> {
   if (!page) throw new Error(`${name} has no page`);
   // Confirms ("Delete this message?", "Block?") are answered yes.
   page.on("dialog", (d) => void d.accept());
-  const device = { name, page, browser, child, dir, log };
+  const device = { name, profile, page, browser, child, dir, log };
   running.push(device);
   return device;
 }
@@ -89,6 +92,23 @@ export async function devices(info: TestInfo, ...names: string[]): Promise<Devic
   const out: Device[] = [];
   for (const n of names) out.push(await start(n, info));
   return out;
+}
+
+/**
+ * Forgets a stopped device: its key-store entries and its data. Nothing uses
+ * a profile twice, and Windows only keeps about 500 entries: once that's
+ * full, no app can save a new one. Only this run's own `dev-e2e-…` names.
+ */
+function forget(profile: string) {
+  if (process.platform !== "win32" || !process.env.APPDATA || !/^e2e-[a-z]+-[a-z0-9]+-\d+$/.test(profile)) return;
+  for (const entry of ["device", "mailbox-device"]) spawnSync("cmdkey", [`/delete:${entry}-dev-${profile}.selfchat`], { stdio: "ignore" });
+  for (const folder of [`dev-${profile}`, `dev-${profile}-mailbox`]) {
+    try {
+      rmSync(path.join(process.env.APPDATA, "app.selfchat.desktop", folder), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    } catch {
+      // Still held by something: it's only a leftover.
+    }
+  }
 }
 
 /** Screenshots of every device when a test fails, then stops them all. */
@@ -103,6 +123,7 @@ export async function stopAll(info: TestInfo) {
     const exited = new Promise((r) => (d.child.exitCode !== null ? r(null) : d.child.once("exit", r)));
     d.child.kill();
     await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
+    forget(d.profile);
     // The web view's own processes can hold its folder a little longer.
     // It's a temporary folder, so a leftover never fails a test.
     try {
