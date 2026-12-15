@@ -13,7 +13,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, ArrowRight, ChevronRight, Clock, Eye, Laptop, LogIn, Plus, Server, Users } from "@selfchat/ui/icons";
+import { ArrowLeft, ArrowRight, ChevronRight, Eye, Laptop, LogIn, Plus, Server, Users } from "@selfchat/ui/icons";
 import { Button, Dialog, Field, Input, Spinner, cn, collapse, slide, spring } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import type { CommunityInvitePreview, CommunityView } from "../core/bindings";
@@ -170,7 +170,6 @@ function ServerSetup({ onBack, onNext }: { onBack: () => void; onNext: () => voi
         It needs no domain or open port: the app reaches your server by its key, even behind a home router.
       </p>
       <DocsLink path="communities/run-a-community-server">Step-by-step guide</DocsLink>
-      <ComingNote>The community server isn't published yet, so these commands work from its first release.</ComingNote>
       <Footer onBack={onBack}>
         <Button variant="primary" onClick={onNext}>
           Next <ArrowRight />
@@ -437,15 +436,6 @@ export function PrivacyNote() {
     <p className="flex items-start gap-2 text-[12.5px] text-faint">
       <Eye className="mt-0.5 size-3.5 shrink-0" aria-hidden />
       Whoever runs a community's server can read its channels. Your direct chats and groups stay end-to-end encrypted.
-    </p>
-  );
-}
-
-function ComingNote({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="flex items-start gap-2 rounded-xl bg-surface px-3.5 py-3 text-[13px] text-muted">
-      <Clock className="mt-0.5 size-4 shrink-0 text-faint" aria-hidden />
-      {children}
     </p>
   );
 }
