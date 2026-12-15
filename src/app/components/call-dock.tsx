@@ -17,7 +17,7 @@ import { useMyVideo, useScreenShare } from "../core/video";
 import { callVideoText } from "../lib/call-video-text";
 import { CAN_DO_VIDEO } from "../lib/video-codec";
 import { SignalBars } from "./audio-controls";
-import { CallControls, TalkHint, callClock, signalText, useCallNotice, LeaveButton, useCallPeople, useNow, useQualityNotice } from "./call";
+import { CallControls, TalkHint, callClock, useSignalText, useCallNotice, LeaveButton, useCallPeople, useNow, useQualityNotice } from "./call";
 import { StreamVolume } from "./call-stage";
 import { CallDetailsDialog } from "./call-details-dialog";
 import { CAN_SHARE_SCREEN, shareGame, useShareLine } from "./share-screen";
@@ -151,6 +151,7 @@ function Corner({ call, onDetails }: { call: CallInfo; onDetails: () => void }) 
   // The call itself is on screen, so there's no news to tell.
   const viewOpen = useCallShownAt("view");
   const go = useGoToCall(call);
+  const signal = useSignalText(call);
   return (
     <div className="flex flex-col">
       <CallNotices call={call} className="mx-2.5 mt-2.5" />
@@ -161,8 +162,8 @@ function Corner({ call, onDetails }: { call: CallInfo; onDetails: () => void }) 
           type="button"
           onClick={onDetails}
           disabled={call.state !== "active"}
-          aria-label={`Call details. ${signalText(call)}`}
-          data-tooltip={signalText(call)}
+          aria-label={`Call details. ${signal}`}
+          data-tooltip={signal}
           className="flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-hover disabled:hover:bg-transparent"
         >
           <SignalBars quality={call.reconnecting ? null : call.quality} />

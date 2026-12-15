@@ -28,7 +28,7 @@ import {
 } from "../core/api";
 import { useCall, useChats, useContacts, useProfile } from "../core/queries";
 import { isMobileDevice } from "../lib/platform";
-import { useCallSampling } from "../lib/call-history";
+import { useCallHistory, useCallSampling } from "../lib/call-history";
 import { canNotify, isDnd } from "../core/presence";
 import { QUALITY_TEXT } from "../lib/call-details";
 import { peopleInCall, whoText } from "../lib/group-call";
@@ -605,16 +605,27 @@ function callRoute(call: CallInfo, now: number): string | null {
 }
 
 /** "Excellent · 18 ms · Direct", for the bars' tooltip. */
-export function signalText(call: CallInfo): string {
+export function signalText(call: CallInfo, rttMs = call.rttMs): string {
   if (call.reconnecting) return "Reconnecting…";
   if (call.state !== "active") return "Connecting…";
   return [
     call.quality ? QUALITY_TEXT[call.quality] : "Checking the connection",
-    call.rttMs != null ? `${call.rttMs} ms` : null,
+    rttMs != null ? `${rttMs} ms` : null,
     callRoute(call, Date.now()),
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/**
+ * The bars' tooltip with the round trip as it is now: the same once-a-second
+ * sample Call details shows. The call's own round trip only follows big
+ * changes (so the screen isn't redrawn for every wobble), so on its own it
+ * could say 8 ms while Call details said 3.
+ */
+export function useSignalText(call: CallInfo): string {
+  const live = useCallHistory((s) => (s.callId === call.id ? s.samples[s.samples.length - 1]?.stats.rttMs : undefined));
+  return signalText(call, live ?? call.rttMs);
 }
 
 /** The time now, ticking every second while `on`. */
