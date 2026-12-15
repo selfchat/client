@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useNarrow } from "../../lib/narrow";
 import {
+  Gamepad2,
   Activity,
   ArrowLeft,
   Archive,
@@ -45,7 +46,7 @@ import {
   ChevronDown,
 } from "@selfchat/ui/icons";
 import { useCommunities } from "../../core/communities";
-import { canDetectGames, useShowGame } from "../../core/game-detection";
+import { GamesSettings } from "../../components/games-settings";
 import { Avatar, Button, Dialog, Field, Input, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
 import {
   api,
@@ -195,6 +196,17 @@ const groups: { label: string; pages: Page[] }[] = [
         keywords:
           "microphone speaker headphones volume calls test hear yourself push to talk voice activity sensitivity noise suppression echo cancellation gain shortcuts keys mute turn off sound camera webcam video preview resolution frame rate",
         body: () => <VoiceSection />,
+      },
+      {
+        id: "games",
+        label: "Games",
+        icon: Gamepad2,
+        keywords: "game playing activity detect found running program exe add show hide communities voice channel join link last played",
+        body: () => (
+          <Section id="games" title="Games" description="Games are found by themselves while you're in a call. Choose which ones show, and where.">
+            <GamesSettings />
+          </Section>
+        ),
       },
       { id: "media", label: "Files", icon: Paperclip, keywords: "photos pictures images download size gif gifs", body: () => <MediaSection /> },
     ],
@@ -2179,7 +2191,6 @@ function PrivacySection({ sub }: { sub?: string }) {
   const [s, set] = useSetting();
   const navigate = useNavigate();
   const communities = useCommunities((st) => st.communities);
-  const game = useShowGame();
   if (!s) return null;
   const p = s.privacy;
   const privacy = (patch: Partial<Settings["privacy"]>) => set({ privacy: { ...p, ...patch } });
@@ -2394,11 +2405,6 @@ function PrivacySection({ sub }: { sub?: string }) {
           <Row title="Show when I'm typing" detail="Off, you don't see when others are typing either.">
             <Switch label="Show when I'm typing" checked={p.showTyping} onCheckedChange={(v) => privacy({ showTyping: v })} />
           </Row>
-          {canDetectGames && (
-            <Row title="Show the game I'm playing" detail="People in your voice channel see its name while it's running. Only on this computer.">
-              <Switch label="Show the game I'm playing" checked={game.show} onCheckedChange={game.set} />
-            </Row>
-          )}
         </div>
       </Section>
     );

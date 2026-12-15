@@ -14,26 +14,48 @@
 //! Raw channel messages skip JSON, so these commands are dispatched by
 //! hand next to the typed ones, like `video.rs` (see `lib.rs`).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// The commands here, for the handler in `lib.rs`.
-pub const COMMANDS: [&str; 6] = ["detect_games", "share_game_audio", "capture_sources", "start_capture", "stop_capture", "set_capture_limits"];
+pub const COMMANDS: [&str; 7] = ["detect_games", "open_programs", "share_game_audio", "capture_sources", "start_capture", "stop_capture", "set_capture_limits"];
 
 /// A game running on this computer (`DetectedGame` in the app).
 #[derive(Debug, Clone, Serialize)]
 pub struct Game {
     pub name: String,
+    /// The program, so it can be told apart on this computer. Never sent to anyone.
+    pub path: String,
     /// Its window, to share it; None while it's minimised.
     pub window: Option<String>,
     pub icon: Option<String>,
 }
 
-/// The games running now, the one used last first (see `games.rs`).
+/// A program someone added as a game themselves (Settings › Games).
+#[derive(Debug, Clone, Deserialize)]
+pub struct AddedGame {
+    pub name: String,
+    pub path: String,
+}
+
+/// The games running now, the one used last first (see `games.rs`), and
+/// those of `added` that are running.
 #[tauri::command]
-pub async fn detect_games() -> Vec<Game> {
+pub async fn detect_games(added: Vec<AddedGame>) -> Vec<Game> {
     #[cfg(windows)]
-    return tauri::async_runtime::spawn_blocking(imp::games).await.unwrap_or_default();
+    return tauri::async_runtime::spawn_blocking(move || imp::games(&added)).await.unwrap_or_default();
+    #[cfg(not(windows))]
+    {
+        let _ = added;
+        Vec::new()
+    }
+}
+
+/// The programs with a window open that aren't known as games, to add one.
+#[tauri::command]
+pub async fn open_programs() -> Vec<Game> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(imp::programs).await.unwrap_or_default();
     #[cfg(not(windows))]
     Vec::new()
 }
@@ -174,7 +196,7 @@ mod imp {
         ICON_BIG, ICON_SMALL2, SMTO_ABORTIFHUNG, WM_GETICON, WS_EX_TOOLWINDOW,
     };
 
-    use super::{scaled, Game, Source};
+    use super::{scaled, AddedGame, Game, Source};
 
     /// How wide the picker's pictures are.
     const THUMB_WIDTH: u32 = 400;
@@ -425,8 +447,9 @@ mod imp {
     /// Icons of games already seen, by program: they're asked for once.
     static GAME_ICONS: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 
-    pub fn games() -> Vec<Game> {
-        // Front to back, minimised ones included. Never reads titles or takes pictures.
+    /// The main windows of other programs, front to back, minimised ones
+    /// included. Never reads titles or takes pictures.
+    fn main_windows() -> Vec<HWND> {
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- synchronous window enumeration
         unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
             // SAFETY: EnumWindows calls synchronously with the Vec below.
@@ -442,19 +465,42 @@ mod imp {
         // SAFETY: the callback borrows windows only for this call.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- synchronous window enumeration
         unsafe { let _ = EnumWindows(Some(collect), LPARAM(&mut windows as *mut _ as isize)); }
+        windows
+    }
+
+    /// Programs you can open that aren't known as games, for adding one by hand.
+    pub fn programs() -> Vec<Game> {
+        let marked = crate::games::marked_by_windows();
+        let mut found: Vec<Game> = Vec::new();
+        for hwnd in main_windows() {
+            if !shareable(hwnd) { continue; }
+            let Some(path) = executable(hwnd) else { continue };
+            if !crate::games::can_be_added(&path) || crate::games::is_game(&path, &marked) || found.iter().any(|g| g.path == path) { continue; }
+            let Some(name) = program_name(&path).map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && n.len() <= 96) else { continue };
+            let icon = game_icon(&path, hwnd);
+            found.push(Game { name, path, window: None, icon });
+        }
+        found.sort_by_key(|g| g.name.to_lowercase());
+        found
+    }
+
+    pub fn games(added: &[AddedGame]) -> Vec<Game> {
         let marked = crate::games::marked_by_windows();
         let mut games: Vec<Game> = Vec::new();
-        for hwnd in windows {
+        for hwnd in main_windows() {
             let Some(path) = executable(hwnd) else { continue };
-            if !crate::games::is_game(&path, &marked) { continue; }
-            let Some(name) = crate::games::name(&path, description(&path)) else { continue };
+            let lower = crate::games::normal(&path);
+            let by_hand = added.iter().find(|a| crate::games::normal(&a.path) == lower);
+            if by_hand.is_none() && !crate::games::is_game(&path, &marked) { continue; }
+            let Some(name) = by_hand.map(|a| a.name.clone()).or_else(|| crate::games::name(&path, description(&path))) else { continue };
             let window = shareable(hwnd).then(|| format!("window:{}", hwnd.0 as isize));
             // One game can have several windows: keep one that can be shared.
             if let Some(seen) = games.iter_mut().find(|g| g.name == name) {
                 seen.window = seen.window.take().or(window);
                 continue;
             }
-            games.push(Game { name, window, icon: game_icon(&path, hwnd) });
+            let icon = game_icon(&path, hwnd);
+            games.push(Game { name, path, window, icon });
         }
         games.sort_by_key(|g| g.window.is_none());
         games

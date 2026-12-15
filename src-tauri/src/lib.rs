@@ -492,6 +492,7 @@ pub fn run() {
                 video::send_video,
                 video::watch_video,
                 capture::detect_games,
+                capture::open_programs,
                 capture::share_game_audio,
                 capture::capture_sources,
                 capture::start_capture,

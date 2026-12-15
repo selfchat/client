@@ -4,10 +4,10 @@
  */
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { Button, Dialog, Field, Input, Switch } from "@selfchat/ui";
+import { Button, Dialog, Field, Input } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import type { GameActivity } from "../core/bindings";
-import { canDetectGames, useGame, useShowGame } from "../core/game-detection";
+import { shownGame, useGame, useGames } from "../core/game-detection";
 import { useCall, useProfile } from "../core/queries";
 import { gameLink, playingTime } from "../lib/game-activity";
 import { openLink } from "./link-check";
@@ -35,7 +35,7 @@ export function GameDetails({ game, you }: { game: GameActivity; you: boolean })
 
 const useGameDialog = create<{ open: boolean }>(() => ({ open: false }));
 
-/** Opens the Game activity dialog, from the voice channel's buttons. */
+/** Opens the Game activity dialog (Settings › Games). */
 export const openGameActivity = () => useGameDialog.setState({ open: true });
 
 /** What you're playing, as your voice channel sees it. Mount once. */
@@ -45,7 +45,6 @@ export function GameActivityDialog() {
   const open = useGameDialog((s) => s.open) && !!call?.games && !!profile;
   const mine = profile ? call?.games?.[profile.identityId] : undefined;
   const { running, own } = useGame();
-  const { show, set: setShow } = useShowGame();
   const [title, setTitle] = useState("");
   const [details, setDetails] = useState("");
   const [join, setJoin] = useState("");
@@ -67,7 +66,7 @@ export function GameActivityDialog() {
     try {
       // Yours stays instead of the game that was found, until you leave or clear it.
       useGame.setState({ own: !!game });
-      if (game || !running || !show) await api.setGameActivity(call.chatId, game);
+      if (game || !shownGame(running, call.chatId, useGames.getState())) await api.setGameActivity(call.chatId, game);
       close();
     } catch (e) {
       setError(errorMessage(e));
@@ -92,15 +91,6 @@ export function GameActivityDialog() {
           });
         }}
       >
-        {canDetectGames && (
-          <div className="flex items-center justify-between gap-4 rounded-xl bg-surface px-3.5 py-3">
-            <div className="min-w-0">
-              <p className="text-[13.5px] font-medium">Show the game I'm playing</p>
-              <p className="text-[12.5px] text-muted">{running ? `Found ${running.name}.` : "Found by itself while it's running."}</p>
-            </div>
-            <Switch label="Show the game I'm playing" checked={show} onCheckedChange={setShow} />
-          </div>
-        )}
         <Field label="Game">
           <Input data-autofocus required maxLength={96} value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>

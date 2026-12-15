@@ -97,6 +97,13 @@ pub fn is_game(path: &str, marked: &HashSet<String>) -> bool {
     Path::new(path).parent().is_some_and(|dir| dir.join("UnityPlayer.dll").is_file() || dir.join("gameinfo.txt").is_file())
 }
 
+/// Whether someone could add the program at `path` as a game: not selfchat
+/// or Windows itself, and not on a network path.
+pub fn can_be_added(path: &str) -> bool {
+    let lower = normal(path);
+    !lower.starts_with("//") && lower.ends_with(".exe") && !lower.contains(":/windows/") && !matches!(file_name(&lower), "selfchat-app.exe" | "explorer.exe")
+}
+
 /// What a Steam game is called, from the store's record of it.
 fn steam_name(path: &str) -> Option<String> {
     let (common, folder) = store_folder(path)?;
@@ -198,6 +205,14 @@ mod tests {
         let marked = HashSet::from([normal("D:\\Games\\Chess\\Chess.exe"), normal("C:\\Apps\\chrome.exe")]);
         assert!(is_game("D:\\Games\\Chess\\chess.exe", &marked));
         assert!(!is_game("C:\\Apps\\chrome.exe", &marked));
+    }
+
+    #[test]
+    fn only_programs_of_yours_can_be_added() {
+        assert!(can_be_added("C:/Tools/Cards.exe"));
+        for path in ["C:/Windows/System32/notepad.exe", "C:/Apps/selfchat/selfchat-app.exe", "//remote/Cards.exe", "C:/Tools/Cards.txt"] {
+            assert!(!can_be_added(path), "{path}");
+        }
     }
 
     #[test]

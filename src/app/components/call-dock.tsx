@@ -12,14 +12,13 @@ import { type CallInfo } from "../core/api";
 import { useCallPlace, useCallShownAt } from "../core/call-places";
 import { findChannel, inVoiceChannel } from "../core/communities";
 import { useGame } from "../core/game-detection";
-import { useCall, useProfile } from "../core/queries";
+import { useCall } from "../core/queries";
 import { useMyVideo, useScreenShare } from "../core/video";
 import { callVideoText } from "../lib/call-video-text";
 import { CAN_DO_VIDEO } from "../lib/video-codec";
 import { SignalBars } from "./audio-controls";
 import { CallControls, TalkHint, callClock, signalText, useCallNotice, LeaveButton, useCallPeople, useNow, useQualityNotice } from "./call";
 import { CallDetailsDialog } from "./call-details-dialog";
-import { openGameActivity } from "./game-activity";
 import { CAN_SHARE_SCREEN, shareGame, useShareLine } from "./share-screen";
 
 /**
@@ -176,29 +175,10 @@ function Corner({ call, onDetails }: { call: CallInfo; onDetails: () => void }) 
         <LeaveButton call={call} />
       </div>
       <div className="px-2.5 pt-2 pb-2.5">
-        <CallControls call={call} fill extra={<GameButton call={call} fill />} />
+        <CallControls call={call} fill />
       </div>
       <TalkHint className="-mt-1 px-3 pb-2" />
     </div>
-  );
-}
-
-/** Opens Game activity; lit while others see a game of yours. */
-export function GameButton({ call, fill = false }: { call: CallInfo; fill?: boolean }) {
-  const me = useProfile()?.identityId;
-  const game = me ? call.games?.[me] : undefined;
-  if (!call.games) return null;
-  return (
-    <Button
-      variant={fill ? "ghost" : "secondary"}
-      size={fill ? "icon-sm" : "icon"}
-      aria-label="Game activity"
-      data-tooltip={game ? `Playing ${game.title}` : "Game activity"}
-      className={cn(fill && "w-auto flex-1 bg-surface-2", game && "bg-volt-soft text-volt-text")}
-      onClick={openGameActivity}
-    >
-      <Gamepad2 />
-    </Button>
   );
 }
 

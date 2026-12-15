@@ -514,9 +514,9 @@ export function LeaveButton({ call, big = false }: { call: CallInfo; big?: boole
  * arrow for its device and volume, Share screen (with your camera behind its
  * arrow; it gets a button of its own while it's on), and hanging up. `big` in the big call view (its menus open downwards there). `fill`
  * spreads them over the corner's width, where hanging up has its own place.
- * `leave` is off where the corner has it. `extra` goes after Share screen.
+ * `leave` is off where the corner has it.
  */
-export function CallControls({ call, big = false, bar = false, up = false, fill = false, leave = !fill, extra }: { call: CallInfo; big?: boolean; bar?: boolean; up?: boolean; fill?: boolean; leave?: boolean; extra?: ReactNode }) {
+export function CallControls({ call, big = false, bar = false, up = false, fill = false, leave = !fill }: { call: CallInfo; big?: boolean; bar?: boolean; up?: boolean; fill?: boolean; leave?: boolean }) {
   const size = big ? "icon" : "icon-sm";
   // Menus open above controls at the bottom (the corner dock, the focus
   // view's floating bar), below everywhere else.
@@ -585,7 +585,6 @@ export function CallControls({ call, big = false, bar = false, up = false, fill 
         </Button>
       )}
       {CAN_DO_VIDEO && CAN_SHARE_SCREEN && <ShareControl call={call} big={big} above={above} fill={fill} />}
-      {extra}
       {leave && <LeaveButton call={call} big={big} />}
     </div>
   );

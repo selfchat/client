@@ -162,7 +162,12 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   await shot(bob, "3-sees-it");
 
   // Pointing at Alice opens her stream's card; Watch stream shows it large.
-  await room(bob).getByRole("listitem").filter({ hasText: "Alice" }).hover();
+  // The list can still be moving as her picture arrives, so point again if it missed.
+  await expect(async () => {
+    await bob.page.mouse.move(0, 0);
+    await room(bob).getByRole("listitem").filter({ hasText: "Alice" }).hover();
+    await expect(bob.page.getByRole("dialog", { name: "Alice's stream" })).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 20_000 });
   await shot(bob, "4-card");
   await bob.page.getByRole("dialog", { name: "Alice's stream" }).getByRole("button", { name: "Watch stream" }).click();
   await expect(bob.page.getByRole("button", { name: "Show everyone" })).toBeVisible();
@@ -191,11 +196,26 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   await expect(bob.page.getByRole("button", { name: "Show everyone" })).toHaveCount(0);
 
   // Not showing the game any more: Bob stops seeing it.
-  await alice.page.getByRole("button", { name: "Game activity" }).first().click();
-  await alice.page.getByRole("switch", { name: "Show the game I'm playing" }).click();
-  await expect(room(bob).getByText("Playing Chess Masters")).toHaveCount(0);
-  await alice.page.getByRole("switch", { name: "Show the game I'm playing" }).click();
-  await expect(room(bob).getByText("Playing Chess Masters")).toBeVisible();
+  await expect(alice.page.getByRole("button", { name: "Game activity" })).toHaveCount(0);
+  await alice.page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await alice.page.getByRole("link", { name: "Games", exact: true }).click();
+  await expect(alice.page.getByText("Playing now", { exact: true })).toBeVisible();
+  await shot(alice, "7-games");
+  // All of them, this community, or only this game: each switch hides it and shows it again.
+  for (const name of ["Show the game I'm playing", /^Show your game in /, "Chess Masters"]) {
+    const on = alice.page.getByRole("switch", { name, exact: true }).first();
+    await on.click();
+    await expect(room(bob).getByText("Playing Chess Masters")).toHaveCount(0);
+    await on.click();
+    await expect(room(bob).getByText("Playing Chess Masters")).toBeVisible({ timeout: 20_000 });
+  }
+  // A program that isn't a game can be added: the open ones are offered.
+  await alice.page.getByRole("button", { name: "Add a game" }).click();
+  await expect(alice.page.getByRole("dialog", { name: "Add a game" })).toBeVisible();
+  await alice.page.waitForTimeout(1500);
+  await shot(alice, "8-add");
+  await alice.page.keyboard.press("Escape");
+  await alice.page.waitForTimeout(500);
   await alice.page.keyboard.press("Escape");
 
   // Closing the game takes it away.
@@ -206,5 +226,5 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   await alice.page.getByRole("button", { name: "Leave voice channel" }).first().click();
   await expect(room(bob).getByText("Alice")).toHaveCount(0);
   await expect(alice.page.getByRole("button", { name: "Join voice channel" })).toBeVisible();
-  await shot(alice, "7-left");
+  await shot(alice, "9-left");
 });

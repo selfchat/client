@@ -29,7 +29,7 @@ import { useVoicePersonMenu, type VoicePerson } from "./community-voice";
 import { GameDetails, LiveBadge } from "./game-activity";
 import { useProfileTrigger } from "./profile-card";
 import { useShareLine } from "./share-screen";
-import { CallNotices, GameButton } from "./call-dock";
+import { CallNotices } from "./call-dock";
 import { PersonVolume, type VolumeTarget } from "./person-volume";
 
 /** Someone in a call, as their tile shows them. */
@@ -299,7 +299,7 @@ function CallStage({
   );
   useCallPlace("view", !!call);
   // The way out is in the corner; here only where there's no corner, or it's covered.
-  const controls = (leave: boolean) => call && <CallControls call={call} big up leave={leave} extra={<GameButton call={call} />} />;
+  const controls = (leave: boolean) => call && <CallControls call={call} big up leave={leave} />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">

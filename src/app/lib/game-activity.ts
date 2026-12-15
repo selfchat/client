@@ -19,6 +19,8 @@ export function playingTime(started: number, now: number): string {
 /** A game running on this computer. */
 export interface DetectedGame {
   name: string;
+  /** Its program, which stays on this computer. */
+  path: string;
   /** Its window, to share it; null while it's minimised. */
   window: string | null;
   icon: string | null;

@@ -18,11 +18,19 @@ export async function shareGameAudio(stream: MediaStream, channel: string) {
   await invoke("share_game_audio", { session, channel });
 }
 
-/** The games running on this computer, the one used last first. */
-export function detectGames(): Promise<DetectedGame[]> {
+/** The games running on this computer, the one used last first, with those of `added` that are running. */
+export function detectGames(added: { name: string; path: string }[]): Promise<DetectedGame[]> {
   // The browser preview has a sample one.
-  if (!isTauri()) return Promise.resolve([{ name: "Chess", window: "window:1", icon: null }]);
-  return invoke<DetectedGame[]>("detect_games");
+  if (!isTauri()) return Promise.resolve([{ name: "Chess", path: "C:/Chess.exe", window: "window:1", icon: null }]);
+  return invoke<DetectedGame[]>("detect_games", { added });
+}
+
+/** Programs with a window open that aren't known as games, to add one of them. */
+export function openPrograms(): Promise<DetectedGame[]> {
+  if (!isTauri()) {
+    return Promise.resolve(["Card Night", "Space Trader", "Text editor"].map((name) => ({ name, path: `C:/${name}.exe`, window: null, icon: null })));
+  }
+  return invoke<DetectedGame[]>("open_programs");
 }
 
 /** Windows only sends a frame when something changes; a still screen is drawn again this often so it keeps going. */

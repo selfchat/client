@@ -17,8 +17,8 @@ test("elapsed game time is bounded and tolerates clock differences", () => {
 });
 
 test("the game being played is the open one used last", () => {
-  const open = (name: string) => ({ name, window: `window:${name}`, icon: null });
-  const minimised = (name: string) => ({ name, window: null, icon: null });
+  const open = (name: string) => ({ name, path: `C:/${name}.exe`, window: `window:${name}`, icon: null });
+  const minimised = (name: string) => ({ name, path: `C:/${name}.exe`, window: null, icon: null });
   assert.equal(runningGame([open("Chess")], null)?.name, "Chess");
   assert.equal(runningGame([open("Cards"), open("Chess")], open("Chess"))?.name, "Cards");
   assert.equal(runningGame([minimised("Cards"), open("Chess")], open("Cards"))?.name, "Chess");
