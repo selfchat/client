@@ -81,6 +81,7 @@ import {
   useRecoveryWords,
   useUpdateProfile,
   useUpdateSettings,
+  useWallpaper,
 } from "../../core/queries";
 import { useUi } from "../../core/ui-store";
 import { useUpdates } from "../../core/updates";
@@ -122,6 +123,7 @@ import { BackupStorageList, useBackupStorages } from "../../components/backup-st
 import { scheduleSummary } from "../../lib/backup-storage";
 import { HIDDEN, shownAddress } from "../../lib/addresses";
 import { isAndroid, isMobileDevice } from "../../lib/platform";
+import { HOME } from "../../lib/wallpaper";
 import { forgetTrustedSites, trustedSites } from "../../lib/trusted-links";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -3453,6 +3455,18 @@ function TextSizeRow() {
   );
 }
 
+function HomeWallpaperRow() {
+  const open = useUi((s) => s.open);
+  const wallpaper = useWallpaper(HOME);
+  return (
+    <Row title="Home screen wallpaper" detail="Shown behind your friends. Choose a chat's wallpaper from the chat's own menu.">
+      <Button size="sm" onClick={() => open("wallpaper", HOME)}>
+        {wallpaper ? "Change" : "Choose"}
+      </Button>
+    </Row>
+  );
+}
+
 function AppearanceSection() {
   const [s, set] = useSetting();
   if (!s) return null;
@@ -3501,6 +3515,7 @@ function AppearanceSection() {
       </div>
       <div className={card}>
         <TextSizeRow />
+        <HomeWallpaperRow />
       </div>
       <ColorCard
         title="My messages colour"

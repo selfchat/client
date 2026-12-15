@@ -3,7 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { sameMessages } from "../lib/same-messages";
 import { playSound } from "./sounds";
 import { useCommunities } from "./communities";
-import { api, type AppState, type ChatSummary, type GroupGrant, type MailboxDetails, type Message, type SendOptions, type Settings, type UserStatus } from "./api";
+import { api, type AppState, type ChatSummary, type GroupGrant, type MailboxDetails, type Message, type SendOptions, type Settings, type UserStatus, type Wallpaper } from "./api";
 
 export const qk = {
   state: ["state"] as const,
@@ -13,6 +13,7 @@ export const qk = {
   friendLink: ["friend-link"] as const,
   check: ["connection-check"] as const,
   words: ["recovery-words"] as const,
+  wallpapers: ["wallpapers"] as const,
 };
 
 export const stateQuery = { queryKey: qk.state, queryFn: () => api.getState() };
@@ -30,9 +31,9 @@ export function useChats() {
 }
 
 const PAGE = 200;
-
 /** The most messages the core gives at once; asking for more would look like the start of the chat. */
 const MOST = 500;
+
 /**
  * How much of each chat's history is loaded: the newest page, more after
  * scrolling back, or back to a message you jumped to. Kept outside the
@@ -376,6 +377,7 @@ export function useCoreEvents() {
         later(["blocked"]);
       } else if (e.kind === "profile") {
         void qc.invalidateQueries({ queryKey: qk.state });
+        void qc.invalidateQueries({ queryKey: qk.wallpapers });
       } else if (e.kind === "typing") {
         void qc.invalidateQueries({ queryKey: ["typing", e.chatId] });
         void qc.invalidateQueries({ queryKey: ["typing-any"] });
@@ -593,6 +595,20 @@ export function useSetBanner() {
   return useMutation({
     mutationFn: (banner: string | null) => api.setBanner(banner),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.state }),
+  });
+}
+
+/** The wallpaper of a chat, or of the home screen ("home"). */
+export function useWallpaper(place: string): Wallpaper | null {
+  const all = useQuery({ queryKey: qk.wallpapers, queryFn: () => api.wallpapers() }).data;
+  return all?.find((w) => w.place === place)?.wallpaper ?? null;
+}
+
+export function useSetWallpaper() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ place, wallpaper }: { place: string; wallpaper: Wallpaper | null }) => api.setWallpaper(place, wallpaper),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.wallpapers }),
   });
 }
 

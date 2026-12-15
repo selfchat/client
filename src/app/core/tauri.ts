@@ -400,6 +400,10 @@ export const tauriApi: CoreApi = {
   systemUnlock: () => commands.systemUnlock(),
   systemUnlockVerify: () => commands.systemUnlockVerify(),
   setBanner: (banner) => un(commands.setBanner(banner)),
+  wallpapers: () => un(commands.wallpapers()),
+  setWallpaper: async (place, wallpaper) => {
+    await un(commands.setWallpaper(place, wallpaper));
+  },
   setNameColor: (color) => un(commands.setNameColor(color)),
   setAbout: (about) => un(commands.setAbout(about)),
   setCustomStatus: (status) => un(commands.setCustomStatus(status)),

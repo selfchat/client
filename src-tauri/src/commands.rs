@@ -719,6 +719,20 @@ pub async fn set_banner(core: CoreState<'_>, banner: Option<String>) -> R<Profil
     Ok(core.set_banner(banner)?)
 }
 
+/// The wallpapers you've set, for chats and the home screen ("home").
+#[tauri::command]
+#[specta::specta]
+pub async fn wallpapers(core: CoreState<'_>) -> R<Vec<selfchat_core::PlacedWallpaper>> {
+    Ok(core.wallpapers()?)
+}
+
+/// Sets a chat's wallpaper, or the home screen's ("home"); None takes it away.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_wallpaper(core: CoreState<'_>, place: String, wallpaper: Option<selfchat_core::Wallpaper>) -> R<()> {
+    Ok(core.set_wallpaper(&place, wallpaper)?)
+}
+
 /// Sets your name colour (`#rrggbb`), or goes back to the usual one (None).
 #[tauri::command]
 #[specta::specta]

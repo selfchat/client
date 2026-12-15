@@ -808,6 +808,28 @@ async setBanner(banner: string | null) : Promise<Result<Profile, CommandError>> 
 }
 },
 /**
+ * The wallpapers you've set, for chats and the home screen ("home").
+ */
+async wallpapers() : Promise<Result<PlacedWallpaper[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("wallpapers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Sets a chat's wallpaper, or the home screen's ("home"); None takes it away.
+ */
+async setWallpaper(place: string, wallpaper: Wallpaper | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_wallpaper", { place, wallpaper }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Sets your name colour (`#rrggbb`), or goes back to the usual one (None).
  */
 async setNameColor(color: string | null) : Promise<Result<Profile, CommandError>> {
@@ -4198,6 +4220,14 @@ export type PermissionOverride = { who: OverrideTarget; allow?: Permission[]; de
  */
 export type PinnedMessage = { message: Message; pinnedBy: string; pinnedAt: number }
 /**
+ * A wallpaper and where it shows.
+ */
+export type PlacedWallpaper = { 
+/**
+ * A chat's id, or "home" for the home screen.
+ */
+place: string; wallpaper: Wallpaper }
+/**
  * What you see next to a friend's name.
  */
 export type Presence = "online" | "away" | "busy" | "offline" | 
@@ -4814,6 +4844,22 @@ automaticSensitivity: boolean;
  * scale (-90 to 0).
  */
 sensitivityDb: number; processing: Processing }
+/**
+ * What's behind a chat's messages, or your home screen.
+ */
+export type Wallpaper = { 
+/**
+ * A colour, a gradient or a picture, in the same forms as a banner.
+ */
+background: string; 
+/**
+ * How much it's dimmed, 0 to 100, on top of what keeps text readable.
+ */
+dim: number; 
+/**
+ * How much a picture is blurred, in pixels.
+ */
+blur: number }
 
 /** tauri-specta globals **/
 

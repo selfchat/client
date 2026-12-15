@@ -443,6 +443,8 @@ function mockHelpStatus() {
   };
 }
 
+/** Wallpapers chosen in the preview, until it reloads. */
+const mockWallpapers = new Map<string, import("./api").Wallpaper>();
 let mockLock = { on: false, afterMin: 15, hello: true, onNetworkChange: true };
 let mockLinkResets = 0;
 
@@ -1509,6 +1511,11 @@ export const mockApi: CoreApi = {
     if (db.profile) db.profile = { ...db.profile, banner };
     persist();
     return delay(db.profile!);
+  },
+  wallpapers: () => delay([...mockWallpapers].map(([place, wallpaper]) => ({ place, wallpaper }))),
+  async setWallpaper(place, wallpaper) {
+    if (wallpaper) mockWallpapers.set(place, wallpaper);
+    else mockWallpapers.delete(place);
   },
   async setNameColor(color) {
     if (color && !/^#[0-9a-f]{6}$/i.test(color)) throw new CoreError("That colour can't be used.");

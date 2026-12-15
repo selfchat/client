@@ -48,6 +48,7 @@ mod mailbox_sync;
 mod siblings;
 pub use mailboxes::{HeldFor, MailboxOfferInfo};
 mod own;
+mod wallpaper;
 pub use people::SEND_TIMEOUT_MS;
 pub use lock::AppLock;
 pub use cleanup::FileCleanup;
