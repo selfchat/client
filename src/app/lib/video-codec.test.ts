@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { forEncoder, codecString, encodeSize, familyOf, qualityCap, videoBitrate } from "./video-codec.ts";
+import { forEncoder, codecString, encodeSize, familyOf, qualityCap, VideoSender, videoBitrate } from "./video-codec.ts";
 
 test("codec strings name their family, at a level that covers the size", () => {
   assert.equal(codecString("h264", 1280, 720, 30), "avc1.640028");
@@ -49,4 +49,58 @@ test("above full HD at 60 fps, the graphics card is asked for 30 at the same bit
   assert.equal(forEncoder({ ...c, framerate: 30 }).bitrate, 12_000_000);
   assert.equal(forEncoder({ ...c, width: 1920, height: 1080 }).framerate, 60);
   assert.equal(forEncoder({ ...c, hardwareAcceleration: "prefer-software" }).framerate, 60);
+});
+
+/** A sender sharing a 1440p screen, with its encoder already running. */
+function sharing() {
+  const sender = new VideoSender("screen", { maxHeight: 0, maxFps: 30 }, async () => ({ keyframe: false, skipped: false }));
+  const inside = sender as unknown as {
+    adapt(): void; height(): number; skips: number; step: number; lastDrop: number; motion: boolean; bitrate: number; busy: number[];
+    second: { frames: number; bytes: number; deltaBytes: number };
+    source: { width: number; height: number }; config: VideoEncoderConfig | null;
+    encoder: { close(): void; configure(): void } | null;
+  };
+  inside.source = { width: 2560, height: 1440 };
+  /** One second that skipped this many frames, with the encoder set up again if it stopped. */
+  const second = (skips: number) => {
+    const size = encodeSize(2560, 1440, inside.height());
+    const full = videoBitrate(size.width, size.height, 30, { screen: true, family: "h264" });
+    if (!inside.config) {
+      inside.bitrate = Math.min(full, Math.max(inside.bitrate || full, full * 0.45));
+      inside.config = { codec: codecString("h264", size.width, size.height, 30), ...size };
+      inside.encoder = { close() {}, configure() {} };
+    }
+    inside.skips = skips;
+    inside.adapt();
+    // A second goes by.
+    inside.lastDrop -= 1000;
+  };
+  return { sender, inside, second };
+}
+
+test("a share that stepped down comes back up, even with a frame skipped now and then", () => {
+  const { sender, inside, second } = sharing();
+  try {
+    for (let i = 0; i < 12; i++) second(3);
+    assert.ok(inside.height() < 1440, "it stepped down");
+    for (let i = 0; i < 900; i++) second(1);
+    assert.equal(inside.height(), 1440);
+  } finally {
+    sender.close();
+  }
+});
+
+test("starting to play a video doesn't break a share", () => {
+  const { sender, inside, second } = sharing();
+  try {
+    for (let i = 0; i < 20 && !inside.motion; i++) {
+      inside.second = { frames: 30, bytes: 0, deltaBytes: 10_000_000 };
+      second(1);
+    }
+    assert.equal(inside.motion, true);
+    assert.equal(inside.skips, 0);
+    second(0);
+  } finally {
+    sender.close();
+  }
 });

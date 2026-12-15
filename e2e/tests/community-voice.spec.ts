@@ -61,7 +61,7 @@ using System; using System.Drawing; using System.Windows.Forms;
 public class Game : Form {
   int t;
   public Game() {
-    Text = "A window title nobody should see"; ClientSize = new Size(640, 360); DoubleBuffered = true;
+    Text = "A window title nobody should see"; ClientSize = new Size(1600, 900); DoubleBuffered = true;
     StartPosition = FormStartPosition.Manual; Location = new Point(40, 40);
     var timer = new Timer { Interval = 33 }; timer.Tick += (s, e) => { t++; Invalidate(); }; timer.Start();
   }
@@ -183,6 +183,8 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   await expect(alice.page.getByRole("button", { name: "Stop sharing" }).first()).toBeVisible();
   await expect(room(bob).getByText("Live")).toBeVisible();
   await expect.poll(() => picture(bob, "Alice's screen"), { timeout: 30_000 }).toMatchObject({ green: true });
+  // A good connection sends it bigger than 720p: a poor one would hold it there.
+  await expect.poll(async () => (await picture(bob, "Alice's screen"))?.height ?? 0, { timeout: 30_000 }).toBeGreaterThan(720);
   for (const d of [alice, bob]) await expect.poll(() => heard(d), { message: `${d.name} hears sharing start` }).toBe(1);
   await expect(alice.page.getByText(/with sound/)).toBeVisible();
   await expect(alice.page.getByRole("alert")).toHaveCount(0);

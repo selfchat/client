@@ -407,7 +407,11 @@ export class VideoSender {
   /** Once a second: less after skips, more after a clean stretch. */
   private adapt() {
     if (!this.config || this.closed) return;
-    this.watchMotion();
+    if (this.watchMotion()) {
+      // Starting again with a new encoder: nothing to adapt until it runs.
+      this.skips = 0;
+      return;
+    }
     this.report();
     const family = familyOf(this.config.codec) ?? "h264";
     const size = { width: this.config.width, height: this.config.height };
@@ -425,7 +429,8 @@ export class VideoSender {
       } else {
         this.retune();
       }
-    } else if (this.skips === 0 && ++this.clean >= CLEAN_TO_GROW * 2 ** this.drops) {
+    } else if ((this.clean += this.skips === 0 ? 1 : 0.5) >= CLEAN_TO_GROW * 2 ** this.drops) {
+      // A skip now and then only slows this down, so it never stays small for good.
       this.clean = 0;
       if (this.bitrate < full) {
         this.bitrate = Math.min(full, Math.round(this.bitrate * 1.15));
@@ -438,17 +443,18 @@ export class VideoSender {
     this.skips = 0;
   }
 
-  /** A shared screen: smooth frames for a game or a video, sharp text for the rest. */
-  private watchMotion() {
-    if (this.track !== "screen") return;
+  /** A shared screen: smooth frames for a game or a video, sharp text for the rest. Whether that changed. */
+  private watchMotion(): boolean {
+    if (this.track !== "screen") return false;
     this.busy = [...this.busy, busyness(this.second.deltaBytes, this.bitrate)].slice(-STILL_AFTER);
     const motion = seemsMotion(this.motion, this.busy);
-    if (motion === this.motion) return;
+    if (motion === this.motion) return false;
     this.motion = motion;
     this.busy = [];
     this.onMotion?.(motion);
     // The encoder is tuned for one or the other: set it up again.
     this.restart();
+    return true;
   }
 
   private retune() {
