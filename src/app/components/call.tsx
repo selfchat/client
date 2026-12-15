@@ -454,8 +454,22 @@ export function MyScreenPreview({ stream }: { stream: MediaStream }) {
 /** Someone's camera or shared screen, drawn as it arrives from the call. */
 export function PersonVideo({ identity, name, track = "camera" }: { identity: string; name: string; track?: VideoTrackName }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => (canvas.current ? videoHub.show(VideoHub.key(identity, track), canvas.current) : undefined), [identity, track]);
-  return <canvas ref={canvas} role="img" aria-label={track === "screen" ? `${name}'s screen` : `${name}'s camera`} className="h-full w-full object-contain" />;
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    setDrawn(false);
+    return canvas.current ? videoHub.show(VideoHub.key(identity, track), canvas.current, () => setDrawn(true)) : undefined;
+  }, [identity, track]);
+  return (
+    <>
+      <canvas ref={canvas} role="img" aria-label={track === "screen" ? `${name}'s screen` : `${name}'s camera`} className="h-full w-full object-contain" />
+      {/* Until the first picture: a black box would look broken. */}
+      {!drawn && (
+        <span role="status" aria-label="Loading" className="pointer-events-none absolute inset-0 flex items-center justify-center text-white/70">
+          <Spinner />
+        </span>
+      )}
+    </>
+  );
 }
 
 /** The unstable connection notice, once it has lasted; it stays a moment after things recover. */
