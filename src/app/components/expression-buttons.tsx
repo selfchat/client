@@ -43,6 +43,8 @@ export function ExpressionButtons({
   const close = () => setTab(null);
   const { box, panel, pos } = usePickerPanel(tab !== null, close, EMOJI_PANEL_W, EMOJI_PANEL_H + (gifs ? TABS_H : 0));
   const toggle = (t: Tab) => setTab((o) => (o === t ? null : t));
+  // Leaves the cursor in the message box, so closing the panel goes back to it.
+  const keepFocus = (e: React.MouseEvent) => e.preventDefault();
   const gifReady = !!gifs?.ready;
 
   return (
@@ -53,6 +55,7 @@ export function ExpressionButtons({
           aria-label={gifReady ? "GIFs" : "GIFs, not set up yet"}
           data-tooltip={gifReady ? "GIFs" : "Turn on GIFs"}
           aria-expanded={tab === "gifs"}
+          onMouseDown={keepFocus}
           onClick={() => toggle("gifs")}
           className={cn(
             "flex h-8 min-w-8 items-center justify-center rounded-lg px-1 text-faint hover:bg-hover hover:text-fg",
@@ -69,6 +72,7 @@ export function ExpressionButtons({
         aria-label="Emoji"
         data-tooltip="Emoji"
         aria-expanded={tab === "emoji"}
+        onMouseDown={keepFocus}
         onClick={() => toggle("emoji")}
         className={cn("flex size-8 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg", tab === "emoji" && "bg-hover text-fg")}
       >

@@ -10,7 +10,7 @@ export { StatusDot, Kbd, LivePill, Pane, PaneHeader, Shimmer, Spinner, type DotS
 export { CommunityTab, RoomRow, MessageItem, Composer, StatusIcon, TypingLine, type DeliveryStatus, type Mentionable, type FormatPiece, type EmojiSuggestion } from "./chat";
 export { TooltipLayer } from "./tooltip";
 export { Toaster, toast, dismissToast, type Toast } from "./toast";
-export { useFocusTrap } from "./focus";
+export { useFocusBefore, useFocusTrap } from "./focus";
 export { EmojiText, isEmojiOnly } from "./emoji-text";
 export { arrive, collapse, drawer, dropSlot, ease, fade, lift, pop, popDown, popUp, reactionPop, sidePanel, spring, slide } from "./motion";
 export { Checkbox } from "./shadcn/checkbox";
