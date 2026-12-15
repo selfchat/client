@@ -22,6 +22,13 @@ pnpm --filter @selfchat/e2e test
 - `real-network.spec.ts`: friend codes and linking a device over the real
   DHT. These are slow and need the internet, so they run nightly, and
   locally only with `SELFCHAT_E2E_REAL_NETWORK=1`.
+- `calls.spec.ts`: a call between two friends, in the chat and in the
+  corner, with a shared screen. Needs a microphone and speakers, so it runs
+  only with `SELFCHAT_E2E_CALLS=1`.
+- `community-voice.spec.ts`: a community voice channel on a real community
+  server, with a running game found and shared. Runs only with
+  `SELFCHAT_COMMUNITY_SERVER=path/to/selfchat-community.exe` (built in
+  selfchat/community-server).
 
 CI runs them on every pull request (`.github/workflows/ci.yml`, job "UI
 tests") and the real-network ones nightly. When a test fails, each device's
