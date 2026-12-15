@@ -26,7 +26,7 @@ import { CAN_DO_VIDEO, VideoSender } from "../lib/video-codec";
 import { withSender } from "../lib/video-frame";
 import { backupMocks, demoBackups } from "./mock-backups";
 import { mockCaptureSources, mockCaptureStream } from "./mock-capture";
-import { personId, sampleChannelMessages, voiceChannelLabel, voiceChannelPeople } from "./mock-communities";
+import { CROWD, personId, sampleChannelMessages, voiceChannelLabel, voiceChannelPeople } from "./mock-communities";
 
 const KEY = "selfchat-preview-v1";
 
@@ -52,6 +52,7 @@ let mockMicTest: { hear: boolean } | null = null;
  * to the connection a few seconds into a call.
  * `?demo=call-screen`: the other person shares their screen, camera off.
  * `?demo=call-quiet`: the other person sends no video, to try sharing yours.
+ * `?demo=crowd`: the Reading hour voice channel is full, and four people there share screens.
  */
 let mockScenario: string | null = null;
 /** Group calls going on in the preview, by chat: when they started and who's in them (you too, once you've joined). */
@@ -1560,8 +1561,8 @@ export const mockApi: CoreApi = {
       mockCall = call;
       mockCallSent = 0;
       emitMock({ kind: "call" });
-      // A moment in, the first two people there share their screens.
-      call.people.slice(0, 2).forEach((p, i) => setTimeout(() => startMockScreen(call.id, p.identity, i, 10 * 60_000), 1500 + i * 1000));
+      // A moment in, the first two people there share their screens (four in a crowd).
+      call.people.slice(0, CROWD ? 4 : 2).forEach((p, i) => setTimeout(() => startMockScreen(call.id, p.identity, i, 10 * 60_000), 1500 + i * 1000));
       return call;
     }
     const chat = db.chats.find((c) => c.id === chatId);
