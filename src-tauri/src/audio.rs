@@ -775,6 +775,11 @@ mod tests {
         audio.set_person_volume("carol".into(), 999);
         let again = SystemAudio::new(path.clone());
         assert_eq!(again.voice(), VoiceSettings { sensitivity_db: -90, ..voice });
+        assert_eq!(again.stream_volume_of("bob"), 1.0, "a person's volume leaves their stream alone");
+        audio.set_person_volume(selfchat_core::audio::stream_key("bob"), 0);
+        let streams = SystemAudio::new(path.clone());
+        assert_eq!((streams.stream_volume_of("bob"), streams.volume_of("bob")), (0.0, 0.4), "a muted stream is remembered");
+        audio.set_person_volume(selfchat_core::audio::stream_key("bob"), 100);
         assert_eq!((again.volume_of("bob"), again.volume_of("carol"), again.volume_of("dave")), (0.4, 2.0, 1.0));
         again.set_person_volume("bob".into(), 100);
         assert_eq!(SystemAudio::new(path).person_volumes().into_keys().collect::<Vec<_>>(), vec!["carol".to_string()]);

@@ -1,5 +1,5 @@
 /**
- * What the small call bar says about screens and cameras. Run with `pnpm test:ui`.
+ * What the corner says about screens and cameras. Run with `pnpm test:ui`.
  */
 import assert from "node:assert/strict";
 import test from "node:test";

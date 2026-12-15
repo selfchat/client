@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { fade, pop } from "./motion";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "./icons";
 import { cn } from "./cn";
@@ -22,6 +22,8 @@ export function Dialog({
   className?: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const name = useId();
+  const about = useId();
   const close = useRef(onClose);
   close.current = onClose;
   useFocusTrap(panel, open);
@@ -54,6 +56,8 @@ export function Dialog({
         ref={panel}
         role="dialog"
         aria-modal="true"
+        aria-labelledby={title ? name : undefined}
+        aria-describedby={description ? about : undefined}
         tabIndex={-1}
         className={cn(
           "relative max-h-full w-full max-w-md overflow-x-hidden overflow-y-auto rounded-[18px] border border-line bg-pane p-5 shadow-pane outline-none sm:p-6",
@@ -69,8 +73,8 @@ export function Dialog({
         >
           <X className="size-4" />
         </button>
-        {title && <h2 className="pr-8 font-display text-xl font-semibold tracking-tight">{title}</h2>}
-        {description && <p className="mt-1.5 text-muted">{description}</p>}
+        {title && <h2 id={name} className="pr-8 font-display text-xl font-semibold tracking-tight">{title}</h2>}
+        {description && <p id={about} className="mt-1.5 text-muted">{description}</p>}
         <div className={cn(title || description ? "mt-5" : undefined)}>{children}</div>
       </motion.div>
     </div>

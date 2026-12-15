@@ -9,20 +9,21 @@ import { channelPath } from "../core/chat-tabs";
  * and add a channel from a category's +.
  */
 import { LiveBadge } from "./game-activity";
-import { VoiceActivity, leaveVoiceChannel } from "./community-voice";
+import { VoiceActivity } from "./community-voice";
 import { VolumeOff } from "@selfchat/ui/icons";
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
-import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
+import { Button, Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
 import { isPrivate } from "../lib/permissions";
 import { may, canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
 import { useUi } from "../core/ui-store";
-import { CallDock } from "./call";
+import { CallDock } from "./call-dock";
+import { useStreamCard } from "./call-stage";
 import { MeCard } from "./status-menu";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityAction } from "./community-dialogs";
@@ -61,7 +62,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
   const shown = dnd.layout;
   const narrow = useNarrow();
   const width = usePaneWidth("channels", 248, 200, 420);
-  const communityItems = useCommunityItems();
+  const communityItems = useCommunityItems("name");
   const order = `${dnd.drag?.id ?? ""}|${shown.loose.join()}|${shown.categories.map((k) => `${k.id}:${k.channels.join()}`).join("|")}`;
 
   // Moving from a menu keeps the keyboard where it was: on what moved.
@@ -177,8 +178,15 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
             </span>
           )}
           {community.muted && <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-faint" />}
-          <ChevronDown className="size-4 shrink-0 text-faint" />
+          <motion.span animate={{ rotate: menu.expanded ? 180 : 0 }} transition={spring.snappy} className="flex shrink-0 text-faint">
+            <ChevronDown className="size-4" />
+          </motion.span>
         </button>
+        {may(community, "invite") && (
+          <Button variant="ghost" size="icon-sm" aria-label="Invite people" data-tooltip="Invite people" data-tooltip-side="bottom" onClick={() => show("invite", community.id)}>
+            <UserPlus />
+          </Button>
+        )}
       </PaneHeader>
 
       {/* `relative` and `layoutScroll`: dragging measures rows against this list, and they glide right when it's scrolled. */}
@@ -362,10 +370,9 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
   const go = () => {
     setChannelsOpen(false);
     void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: channel.id } });
-    // A voice channel joins as you click it.
-    if (!voice) return;
-    if (call?.chatId === channel.id) leaveVoiceChannel();
-    else if (call) void api.hangUp().then(() => joinVoiceChannel(channel.id)).catch(() => alert("Couldn’t leave the current call."));
+    // A voice channel joins as you click it. Already in it, you only go back to it.
+    if (!voice || call?.chatId === channel.id) return;
+    if (call) void api.hangUp().then(() => joinVoiceChannel(channel.id)).catch(() => alert("Couldn’t leave the current call."));
     else void joinVoiceChannel(channel.id);
   };
   const unread = !channel.muted && channel.unread > 0;
@@ -421,6 +428,7 @@ function ChannelContent({ community, channel, active, onContextMenu }: { communi
 function VoiceList({ community, channel }: { community: Community; channel: Channel }) {
   const people = useVoiceChannel(community, channel);
   const menu = useVoicePersonMenu(community, channel);
+  const stream = useStreamCard(community, channel, people);
   return (
     <ul aria-label={`In ${channel.name}`} className="mt-0.5 mb-1 flex flex-col gap-0.5 pl-7">
       <AnimatePresence initial={false}>
@@ -428,6 +436,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
           <motion.li
             key={p.id}
             {...menu.source(p)}
+            {...stream.source(p)}
             layout="position"
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0, transition: spring.smooth }}
@@ -448,7 +457,11 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
               {p.you && <span className="text-faint"> (you)</span>}
               {p.game && <span className="block truncate text-[11.5px] text-muted">Playing {p.game.title}</span>}
             </span>
-            {p.live && <LiveBadge />}
+            {p.live && (
+              <button type="button" aria-label={p.you ? "Show your stream" : `Watch ${p.name}'s stream`} onClick={() => stream.watch(p.id)} className="flex rounded-full">
+                <LiveBadge />
+              </button>
+            )}
             {p.deafened && <VolumeOff aria-label="Sound off" className="size-3.5 shrink-0 text-faint" />}
             {(p.muted || p.silenced) && (
               <MicOff aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"} className={cn("size-3.5 shrink-0", p.silenced ? "text-danger" : "text-faint")} />
@@ -457,6 +470,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
         ))}
       </AnimatePresence>
       {menu.element}
+      {stream.card}
     </ul>
   );
 }

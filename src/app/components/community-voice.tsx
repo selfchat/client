@@ -13,7 +13,8 @@ import { LogOut, Mic, MicOff, Volume2, VolumeOff } from "@selfchat/ui/icons";
 import { Avatar, cn, fade, toast } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useCall, useContactPictures, useProfile } from "../core/queries";
-import { usePersonVolumes } from "../core/voice";
+import { MonitorUp } from "@selfchat/ui/icons";
+import { streamKey, usePersonVolumes } from "../core/voice";
 import { useCallLevels } from "./call";
 import { PersonVolume, type VolumeTarget } from "./person-volume";
 import { useContextMenu, type MenuItem } from "./people";
@@ -43,10 +44,6 @@ export async function joinVoiceChannel(channelId: string) {
   } catch (e) {
     if (LIVE) alert(errorMessage(e));
   }
-}
-
-export function leaveVoiceChannel() {
-  void api.hangUp().catch(() => {});
 }
 
 /** Whether you're in this channel right now. */
@@ -181,9 +178,16 @@ export function useVoicePersonMenu(community: Community, channel: Channel) {
       items.push(
         { label: "Volume…", icon: <Volume2 />, run: () => setVolume({ identity: p.id, name: p.name, x: e.clientX, y: e.clientY }) },
         quiet
-          ? { label: "Unmute for you", icon: <Volume2 />, run: () => volumes.set(p.id, 100) }
-          : { label: "Mute for you", icon: <VolumeOff />, run: () => volumes.set(p.id, 0) },
+          ? { label: "Unmute for you", icon: <Volume2 />, run: () => volumes.toggle(p.id) }
+          : { label: "Mute for you", icon: <VolumeOff />, run: () => volumes.toggle(p.id) },
       );
+      if (p.live) {
+        const stream = streamKey(p.id);
+        items.push(
+          { label: "Stream volume…", icon: <MonitorUp />, run: () => setVolume({ identity: stream, name: `${p.name}'s stream`, x: e.clientX, y: e.clientY }) },
+          { label: volumes.of(stream) === 0 ? "Unmute their stream" : "Mute their stream", icon: volumes.of(stream) === 0 ? <Volume2 /> : <VolumeOff />, run: () => volumes.toggle(stream) },
+        );
+      }
     }
     if (may(community, "muteOthers", channel.id)) {
       const who = p.you ? "your" : "their";

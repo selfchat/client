@@ -12,7 +12,7 @@ import { renderSound } from "../src/app/lib/sound-synth.ts";
 
 const RATE = 44_100;
 /** One round and its rest, as the app's loop plays them; Android repeats the file. */
-const ROUND_SECONDS = 3.6;
+const ROUND_SECONDS = 2.4;
 const FILE = "src-tauri/gen/android/app/src/main/res/raw/ring.wav";
 
 function wav(samples: Float32Array): Buffer {

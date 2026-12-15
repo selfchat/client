@@ -1000,10 +1000,10 @@ async fn play(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec
 
 fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec: &Mutex<VoiceProcessor>) -> bool {
     let starving = speaker.buffered() < FRAME_SAMPLES;
-    let mut voices: Vec<Arc<Heard>> = lock(&room.voices).values().cloned().collect();
-    voices.extend(lock(&room.games).values().cloned());
+    let mut voices: Vec<(Arc<Heard>, bool)> = lock(&room.voices).values().map(|h| (h.clone(), false)).collect();
+    voices.extend(lock(&room.games).values().map(|h| (h.clone(), true)));
     let mut mix: Option<Vec<f32>> = None;
-    for h in voices {
+    for (h, shared) in voices {
         let mut decoder = lock(&h.decoder);
         let pcm = if let Some(tail) = decoder.remaining.take() {
             tail
@@ -1026,7 +1026,10 @@ fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec:
         drop(decoder);
         Levels::hold(&h.level, level_db(rms(&pcm)));
         let mut pcm = pcm;
-        let volume = device.volume_of(&lock(&h.identity));
+        let volume = {
+            let identity = lock(&h.identity);
+            if shared { device.stream_volume_of(&identity) } else { device.volume_of(&identity) }
+        };
         if volume != 1.0 {
             pcm.iter_mut().for_each(|x| *x *= volume);
         }

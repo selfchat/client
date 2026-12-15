@@ -145,6 +145,7 @@ export const VolumeOff = icon("VolumeOff", `<path d="M4 9.5v5h3.5L12 18.5v-13L7.
 export const Video = icon("Video", `<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/>`);
 export const VideoOff = icon("VideoOff", `<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/><path d="m3 3 18 18"/>`);
 export const Radio = icon("Radio", `<circle cx="12" cy="12" r="2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>`);
+export const Gamepad2 = icon("Gamepad2", `<path d="M8 6.5h8a5 5 0 0 1 5 5v3.75a2.25 2.25 0 0 1-4.1 1.3L15.25 14h-6.5L7.1 16.55a2.25 2.25 0 0 1-4.1-1.3V11.5a5 5 0 0 1 5-5z"/><path d="M8.5 8.75v3M7 10.25h3"/><path d="M15 11.25h.01M17 9.25h.01" stroke-width="2.25"/>`);
 export const Monitor = icon("Monitor", `<rect x="3" y="4" width="18" height="12.5" rx="2.5"/><path d="M8.5 20.5h7M12 16.5v4"/>`);
 export const MonitorUp = icon("MonitorUp", `<rect x="3" y="4" width="18" height="12.5" rx="2.5"/><path d="M8.5 20.5h7M12 16.5v4"/><path d="M12 13V7.5M9.5 10 12 7.5l2.5 2.5"/>`);
 export const MonitorX = icon("MonitorX", `<rect x="3" y="4" width="18" height="12.5" rx="2.5"/><path d="M8.5 20.5h7M12 16.5v4"/><path d="m9.5 7.75 5 5M14.5 7.75l-5 5"/>`);

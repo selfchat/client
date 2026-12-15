@@ -300,13 +300,22 @@ export function sampleCommunities(): Community[] {
   ];
 }
 
-/** A voice channel's name for the call bar, for the preview's pretend call. */
+/** A voice channel's name for the corner, for the preview's pretend call. */
 export function voiceChannelLabel(channelId: string): string | null {
   for (const c of sampleCommunities()) {
     const r = c.channels[channelId];
     if (r?.kind === "voice") return r.name;
   }
   return null;
+}
+
+/** Who's in a sample voice channel. */
+export function voiceChannelPeople(channelId: string): string[] {
+  for (const c of sampleCommunities()) {
+    const r = c.channels[channelId];
+    if (r?.kind === "voice") return r.voice;
+  }
+  return [];
 }
 
 type Make = (chatId: string, authorId: string, body: string, sentAt: number, extra?: Partial<Message>) => Message;

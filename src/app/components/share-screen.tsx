@@ -8,18 +8,21 @@ import { useMenuPosition } from "@selfchat/ui";
  * from what's on the screen (lib/screen-motion.ts). Options are kept on
  * this device and apply straight away, also while you're sharing.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Monitor, MonitorUp, MonitorX, RefreshCw, Settings, Video } from "@selfchat/ui/icons";
+import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Gamepad2, Monitor, MonitorUp, MonitorX, RefreshCw, Settings, Video, VideoOff } from "@selfchat/ui/icons";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
 import { Button, Dialog, Select, Spinner, Switch, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
-import { chooseScreen, startScreenShare, stopScreenShare, useMyVideo, useScreenShare, type ShareOptions } from "../core/video";
+import { chooseScreen, setCamera, startScreenShare, stopScreenShare, useMyVideo, useScreenShare, type ShareOptions } from "../core/video";
 import { useCall } from "../core/queries";
 import { shareGameAudio } from "../core/native-capture";
-import { canDetectGames } from "../core/game-detection";
-import { cameraPlatform } from "../lib/camera";
+import { canDetectGames, useGame } from "../core/game-detection";
+import { inVoiceChannel } from "../core/communities";
+import type { DetectedGame } from "../lib/game-activity";
+import { cameraErrorText, cameraPlatform, videoConstraints } from "../lib/camera";
+import { useCameras } from "./camera";
 import { useVideoSettings } from "../core/voice";
 import { api, type CallInfo, type CaptureSource } from "../core/api";
 
@@ -33,12 +36,12 @@ const RESOLUTIONS = [
 const FRAME_RATES = [60, 30, 15, 5].map((f) => ({ value: f, label: `${f} frames a second` }));
 
 const KEY = "selfchat-share-options";
-const DEFAULTS: ShareOptions = { maxHeight: 1080, maxFps: 30 };
+const DEFAULTS: ShareOptions = { maxHeight: 1080, maxFps: 30, sound: true };
 
 function load(): ShareOptions {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<ShareOptions> | null;
-    return { maxHeight: saved?.maxHeight ?? DEFAULTS.maxHeight, maxFps: saved?.maxFps ?? DEFAULTS.maxFps };
+    return { maxHeight: saved?.maxHeight ?? DEFAULTS.maxHeight, maxFps: saved?.maxFps ?? DEFAULTS.maxFps, sound: saved?.sound ?? DEFAULTS.sound };
   } catch {
     return DEFAULTS;
   }
@@ -99,12 +102,12 @@ async function sameAudience(stream: MediaStream, expected: string | null) {
   return false;
 }
 
-export async function shareScreen() {
+export async function shareScreen(tab: CaptureSource["kind"] | null = null) {
   const expected = await audience().catch(() => null);
   if (!expected) return;
   const sources = await api.captureSources().catch(() => null);
   if (sources) {
-    usePicker.setState({ open: true, expected });
+    usePicker.setState({ open: true, expected, tab });
     return;
   }
   const options = useShareOptions.getState().options;
@@ -116,17 +119,30 @@ export async function shareScreen() {
   }
 }
 
-/** Shares the screen or window you chose in selfchat's picker. */
-async function shareSource(source: CaptureSource, soundChannel?: string) {
-  const expected = usePicker.getState().expected;
+/** Shares the game that's running, with its sound unless you turned that off. */
+export async function shareGame(game: DetectedGame) {
+  const call = await api.currentCall().catch(() => null);
+  const expected = await audience().catch(() => null);
+  if (!call || !expected) return;
+  // Minimised, there's nothing to show yet: choose from what's open instead.
+  if (!game.window) return shareScreen("window");
+  const sound = useShareOptions.getState().options.sound && call.games ? call.chatId : undefined;
+  await shareSource({ id: game.window, kind: "window", name: game.name, app: game.name, icon: game.icon }, expected, sound);
+}
+
+/** Shares the screen or window you chose. */
+async function shareSource(source: Pick<CaptureSource, "id" | "kind" | "name" | "app" | "icon">, expected: string | null, soundChannel?: string) {
   const options = useShareOptions.getState().options;
+  const camera = source.id.startsWith(CAMERA) ? source.id.slice(CAMERA.length) : null;
   try {
-    const stream = await api.captureSource(source.id, options.maxHeight, options.maxFps);
+    const stream = camera
+      ? await navigator.mediaDevices.getUserMedia({ video: videoConstraints(camera, options.maxHeight, options.maxFps), audio: false })
+      : await api.captureSource(source.id, options.maxHeight, options.maxFps);
     if (!(await sameAudience(stream, expected))) return;
     const track = stream.getVideoTracks()[0];
     // Sharp text to start; the sender switches to motion when a game or a video plays.
-    if (track) track.contentHint = "detail";
-    await startScreenShare(stream, options, source.kind === "window" ? (source.app ?? source.name) : source.name);
+    if (track) track.contentHint = camera ? "motion" : "detail";
+    await startScreenShare(stream, options, source.kind === "window" ? (source.app ?? source.name) : source.name, source.icon ?? null);
     if (soundChannel && useScreenShare.getState().stream === stream) {
       try {
         await shareGameAudio(stream, soundChannel);
@@ -139,7 +155,8 @@ async function shareSource(source: CaptureSource, soundChannel?: string) {
       if (useScreenShare.getState().stream === stream) useScreenShare.setState({ withAudio: true });
     }
   } catch (e) {
-    shareFailed(e);
+    if (camera) useMyVideo.getState().set({ error: cameraErrorText(e, cameraPlatform(navigator.userAgent, navigator.maxTouchPoints > 1)) });
+    else shareFailed(e);
   }
 }
 
@@ -152,8 +169,14 @@ function shareFailed(e: unknown) {
   useMyVideo.getState().set({ error: name === "NotAllowedError" || name === "SecurityError" ? refusedText() : (e as Error).message || refusedText() });
 }
 
+/** Starts the id of a camera or capture card in the picker; the rest is its id in the window. */
+const CAMERA = "camera:";
+
+/** A capture card plays another screen, so it's shared as one. */
+const isCaptureCard = (name: string) => /capture|hdmi/i.test(name);
+
 /** Whether selfchat's own picker is open. */
-const usePicker = create<{ open: boolean; expected: string | null }>(() => ({ open: false, expected: null }));
+const usePicker = create<{ open: boolean; expected: string | null; tab: CaptureSource["kind"] | null }>(() => ({ open: false, expected: null, tab: null }));
 
 /** How often the thumbnails catch up while the picker is open. */
 const REFRESH_MS = 2000;
@@ -161,7 +184,7 @@ const REFRESH_MS = 2000;
 const TABS = [
   { id: "window", label: "Applications", Icon: AppWindow, empty: "No app windows are open." },
   { id: "screen", label: "Entire screen", Icon: Monitor, empty: "No screens were found." },
-  { id: "device", label: "Devices", Icon: Video, empty: "No video devices, like a capture card, are connected." },
+  { id: "device", label: "Devices", Icon: Video, empty: "No cameras or capture cards are connected." },
 ] as const;
 
 /** The options in a few words, for the picker's footer: "1080p · 30 fps". */
@@ -178,14 +201,14 @@ function optionsLine(o: ShareOptions): string {
 export function ScreenPicker() {
   const open = usePicker((s) => s.open);
   const call = useCall().data;
-  const [sound, setSound] = useState(false);
   const close = () => usePicker.setState({ open: false });
   const [sources, setSources] = useState<CaptureSource[] | null>(null);
+  const { cameras, refresh } = useCameras();
   const [tab, setTab] = useState<CaptureSource["kind"]>("window");
   const [settings, setSettings] = useState(false);
   const { options, set } = useShareOptions();
   const sharing = useScreenShare((s) => !!s.stream);
-  const { settings: video } = useVideoSettings();
+  const { settings: video, change: changeVideo } = useVideoSettings();
   const navigate = useNavigate();
   const goToSettings = (page: string) => {
     close();
@@ -195,8 +218,8 @@ export function ScreenPicker() {
   useEffect(() => {
     if (!open) return;
     setSources(null);
-    setSound(false);
     setSettings(false);
+    refresh();
     let live = true;
     let first = true;
     const load = () =>
@@ -206,7 +229,8 @@ export function ScreenPicker() {
           if (!live || !s) return;
           setSources(s);
           // Start on the first tab that has something in it.
-          if (first) setTab(TABS.find((t) => s.some((x) => x.kind === t.id))?.id ?? "window");
+          const wanted = usePicker.getState().tab;
+          if (first) setTab(wanted && (wanted === "device" || s.some((x) => x.kind === wanted)) ? wanted : (TABS.find((t) => s.some((x) => x.kind === t.id))?.id ?? "window"));
           first = false;
         })
         .catch(() => {});
@@ -216,12 +240,22 @@ export function ScreenPicker() {
       live = false;
       clearInterval(timer);
     };
-  }, [open]);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const list = (sources ?? []).filter((s) => s.kind === tab);
+  // Cameras and capture cards are the window's to list, not the app's.
+  const devices = cameras.map((c): CaptureSource => ({ id: CAMERA + c.id, kind: "device", name: c.name, app: null, width: 0, height: 0, primary: false, thumbnail: null, icon: null }));
+  const list = [...(sources ?? []), ...devices].filter((s) => s.kind === tab);
+  const voice = !!call && inVoiceChannel(call);
   const share = (source: CaptureSource) => {
     close();
-    void shareSource(source, sound && source.kind === "window" && call?.games ? call.chatId : undefined);
+    // With friends a camera is your camera, beside any screen you share. A
+    // voice channel has no cameras, and a capture card shows a screen.
+    if (source.kind === "device" && !voice && !isCaptureCard(source.name)) {
+      if (video) changeVideo({ camera: source.id.replace(CAMERA, ""), cameraName: source.name });
+      void setCamera(true);
+      return;
+    }
+    void shareSource(source, usePicker.getState().expected, options.sound && canDetectGames && source.kind === "window" && call?.games ? call.chatId : undefined);
   };
   const current = TABS.find((t) => t.id === tab)!;
 
@@ -234,7 +268,7 @@ export function ScreenPicker() {
             type="button"
             role="tab"
             aria-selected={tab === id}
-            onClick={() => { setTab(id); setSound(false); }}
+            onClick={() => setTab(id)}
             className={cn(
               "relative isolate flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-[13.5px] whitespace-nowrap transition-colors",
               tab === id ? "font-medium text-fg" : "text-muted hover:text-fg",
@@ -253,7 +287,7 @@ export function ScreenPicker() {
             <p className="text-sm font-medium">Share game audio</p>
             <p className="text-[12.5px] text-muted">Everyone here hears this app and its other windows, even when your microphone is off.</p>
           </div>
-          <Switch label="Share game audio" checked={sound} onCheckedChange={setSound} />
+          <Switch label="Share game audio" checked={!!options.sound} onCheckedChange={(on) => set({ sound: on })} />
         </div>
       )}
       <div role="list" aria-label={current.label} className="-mx-1 mt-4 grid max-h-[58vh] grid-cols-1 gap-x-4 gap-y-3 overflow-y-auto p-1 sm:grid-cols-2">
@@ -361,12 +395,32 @@ export function ScreenPicker() {
 /** Whether this window can share a screen at all. */
 export const CAN_SHARE_SCREEN = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia;
 
-/** Share screen (or Stop sharing), with its options behind the arrow. */
-export function ShareControl({ call, big = false, above = false }: { call: CallInfo; big?: boolean; above?: boolean }) {
+/** "1080p · 30 fps": how you share your screen now. */
+export function useShareLine(): string {
+  return optionsLine(useShareOptions((s) => s.options));
+}
+
+/** A voice channel on a community server from before it could pass on screens. */
+const TOO_OLD = "This community server needs version 0.5 or later to share screens";
+
+/**
+ * Share screen (or Stop sharing), with what to share and its options behind
+ * the arrow. `fill` spreads it over its place in the corner's row.
+ */
+export function ShareControl({ call, big = false, above = false, fill = false }: { call: CallInfo; big?: boolean; above?: boolean; fill?: boolean }) {
   const sharing = !!call.screen;
   const size = big ? "icon" : "icon-sm";
+  if (inVoiceChannel(call) && !call.games) {
+    return (
+      <span data-tooltip={TOO_OLD} className={cn("flex", fill && "flex-1 rounded-[10px] bg-surface-2")}>
+        <Button variant={big ? "secondary" : "ghost"} size={size} disabled aria-label={TOO_OLD} className={cn(fill && "w-full")}>
+          <MonitorUp />
+        </Button>
+      </span>
+    );
+  }
   return (
-    <span className="flex">
+    <span className={cn("flex", fill && "flex-1 rounded-[10px] bg-surface-2", fill && sharing && "bg-volt-soft")}>
       <Button
         variant={big ? "secondary" : "ghost"}
         size={size}
@@ -374,13 +428,33 @@ export function ShareControl({ call, big = false, above = false }: { call: CallI
         aria-label={sharing ? "Stop sharing" : "Share screen"}
         data-tooltip={sharing ? "Stop sharing" : "Share screen"}
         disabled={call.state !== "active"}
-        className={cn("rounded-r-none", sharing && "bg-volt-soft text-volt-text")}
+        className={cn("rounded-r-none", fill && "w-auto min-w-0 flex-1 px-0", sharing && "bg-volt-soft text-volt-text")}
         onClick={() => void (sharing ? stopScreenShare() : shareScreen())}
       >
         {sharing ? <MonitorX /> : <MonitorUp />}
       </Button>
       <ShareMenu call={call} big={big} above={above} />
     </span>
+  );
+}
+
+/** Where selfchat has its own picker, with apps and screens apart. Elsewhere the system's picker asks. */
+const CAN_PICK = canDetectGames;
+
+function ShareItem({ icon, label, run, close }: { icon: ReactNode; label: string; run: () => void; close: () => void }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        close();
+        run();
+      }}
+      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-hover [&_svg]:size-4 [&_svg]:text-muted"
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+    </button>
   );
 }
 
@@ -394,6 +468,11 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
   const placeMenu = useMenuPosition(above ? "above" : "below", ref, menuRef);
   const { options, set } = useShareOptions();
   const sharing = !!call.screen;
+  const what = useScreenShare((s) => s.what);
+  const running = useGame((s) => s.running);
+  const voice = inVoiceChannel(call);
+  // The running game, unless it's what you're sharing already.
+  const game = running?.window && !(sharing && what === running.name) ? running : null;
 
   useEffect(() => {
     if (!open) return;
@@ -450,33 +529,26 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
               style={{ position: "fixed", width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
               className="z-50 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-line bg-pane p-1.5 shadow-pane"
             >
-              <button
-                type="button"
-                role="menuitem"
-                disabled={call.state !== "active"}
-                onClick={() => {
-                  setOpen(false);
-                  void (sharing ? stopScreenShare() : shareScreen());
-                }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-hover disabled:opacity-50"
-              >
-                {sharing ? <MonitorX className="size-4 text-muted" /> : <MonitorUp className="size-4 text-muted" />}
-                <span className="min-w-0 flex-1 truncate">{sharing ? "Stop sharing" : "Share screen…"}</span>
-              </button>
-              {sharing && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false);
-                    void shareScreen();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-hover"
-                >
-                  <RefreshCw className="size-4 text-muted" />
-                  <span className="min-w-0 flex-1 truncate">Share something else…</span>
-                </button>
+              {sharing && <ShareItem icon={<MonitorX />} label="Stop sharing" run={() => void stopScreenShare()} close={() => setOpen(false)} />}
+              {game && (
+                <ShareItem
+                  icon={game.icon ? <img src={game.icon} alt="" className="size-4 rounded" /> : <Gamepad2 />}
+                  label={`Share ${game.name}`}
+                  run={() => void shareGame(game)}
+                  close={() => setOpen(false)}
+                />
               )}
+              {CAN_PICK ? (
+                <>
+                  <ShareItem icon={<AppWindow />} label={sharing ? "Share another app…" : "Share an app…"} run={() => void shareScreen("window")} close={() => setOpen(false)} />
+                  <ShareItem icon={<Monitor />} label="Share an entire screen…" run={() => void shareScreen("screen")} close={() => setOpen(false)} />
+                  {!call.camera && <ShareItem icon={<Video />} label="Share your camera…" run={() => void shareScreen("device")} close={() => setOpen(false)} />}
+                </>
+              ) : (
+                <ShareItem icon={sharing ? <RefreshCw /> : <MonitorUp />} label={sharing ? "Share something else…" : "Share screen…"} run={() => void shareScreen()} close={() => setOpen(false)} />
+              )}
+              {!voice && call.camera && <ShareItem icon={<VideoOff />} label="Turn off camera" run={() => void setCamera(false)} close={() => setOpen(false)} />}
+              {!voice && !call.camera && !CAN_PICK && <ShareItem icon={<Video />} label="Turn on camera" run={() => void setCamera(true)} close={() => setOpen(false)} />}
               <div className="my-1.5 h-px bg-line" />
               {rows.map((row) => (
                 <div key={row.id}>
@@ -518,6 +590,21 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
                   </AnimatePresence>
                 </div>
               ))}
+              {voice && canDetectGames && (
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={!!options.sound}
+                  onClick={() => set({ sound: !options.sound })}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-medium">Share game audio</span>
+                    <span className="block text-[11.5px] text-muted">{sharing ? "From the next app you share." : "Everyone hears the app you share."}</span>
+                  </span>
+                  {options.sound && <Check className="size-4 shrink-0 text-volt-text" />}
+                </button>
+              )}
               <p className="px-2.5 pt-1.5 pb-1 text-[11.5px] text-faint">
                 {motionNow === undefined
                   ? "Smooth for games and videos, sharp for text: picked from what you share."

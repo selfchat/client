@@ -111,6 +111,8 @@ windows = { version = "0.62", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 windows-future = "0.3"
+# The games Windows has marked as games (games.rs).
+windows-registry = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Touch ID (or the Mac's password) for the app lock.

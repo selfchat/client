@@ -10,11 +10,11 @@ import { rolesBelowMe } from "../core/communities";
 import { permissionsFor, privateChannelRules } from "../lib/permissions";
 import { useCommunityPrefs } from "../lib/community-prefs";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Copy, Hash, Search, Server, Trash2, Volume2 } from "@selfchat/ui/icons";
+import { Check, Copy, Hash, Search, Server, Volume2 } from "@selfchat/ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, Textarea, cn, collapse } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, Textarea, cn, collapse, toast } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import { PrivacyNote } from "./community-setup";
 import { LIVE, canManageChannels, isBelowMe, may, useCommunities, type Community } from "../core/communities";
@@ -36,6 +36,7 @@ import {
   type ExpiresChoice,
   type MaxUsesChoice,
 } from "../lib/invite-limits";
+import { settingsList } from "./settings-window";
 
 type Kind =
   | "invite"
@@ -93,7 +94,6 @@ export function CommunitySettingsEditor({ community, page, target, back }: {
   target: string | null;
   back: () => void;
 }) {
-  const show = useCommunityDialog((s) => s.show);
   const member = community.members.find((m) => m.id === target);
   const channel = target && community.channels[target];
   const category = community.categories.some((item) => item.id === target);
@@ -105,11 +105,20 @@ export function CommunitySettingsEditor({ community, page, target, back }: {
     (page === "permissions" && ((!channel && !category) || !canManageChannels(community)));
   if (unavailable) return <p role="status">These settings are no longer available.</p>;
   const props = { community, open: true, onClose: back };
-  const editor = page === "permissions" ? (channel ? "channelSettings" : "renameCategory") : page;
-  switch (editor) {
+  switch (page) {
+    case "permissions":
+      return (
+        <CommunityEditor
+          open
+          title="Permissions"
+          description={`Choose who can do what in this ${channel ? "channel" : "category"}. Changes take effect immediately.${channel ? "" : " Only channels using this category’s permissions change with it."}`}
+        >
+          <PermissionsEditor key={target} community={community} placeId={target!} />
+        </CommunityEditor>
+      );
     case "notifications": return <NotificationsEditor {...props} />;
-    case "channelSettings": return <ChannelSettingsEditor {...props} channelId={target} onDelete={() => show("deleteChannel", community.id, target)} />;
-    case "renameCategory": return <CategorySettingsEditor {...props} categoryId={target} />;
+    case "channelSettings": return <ChannelSettingsEditor key={target} {...props} channelId={target} />;
+    case "renameCategory": return <CategorySettingsEditor key={target} {...props} categoryId={target} />;
     case "role": return <RoleEditor {...props} roleId={target} onBack={back} />;
     case "memberRoles": return <MemberRolesEditor {...props} memberId={target} />;
   }
@@ -418,7 +427,9 @@ function SendToFriends({ link }: { link: string }) {
   );
 }
 
-/** The community's invites that still work, each with when it stops and Turn off. */
+/** Who made it, its code, uses, expiry and Turn off. */
+const INVITE_COLUMNS = "grid grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_72px_minmax(0,1fr)_84px] items-center gap-3 max-sm:grid-cols-[minmax(0,1fr)_auto]";
+
 /** Every invite that still works, who made it, its uses and expiry, and Turn off. */
 export function InvitesList({ community }: { community: Community }) {
   const [invites, setInvites] = useState<CommunityInviteView[] | null>(null);
@@ -429,8 +440,8 @@ export function InvitesList({ community }: { community: Community }) {
     if (!LIVE) {
       const now = Math.floor(Date.now() / 1000);
       setInvites([
-        { code: "a", link: "", uses: 3, maxUses: 10, expiresAt: now + 3 * 86400, by: community.me },
-        { code: "b", link: "", uses: 12, maxUses: null, expiresAt: null, by: community.members.find((m) => m.id !== community.me)?.id ?? community.me },
+        { code: "k7Qm2xVd", link: "", uses: 3, maxUses: 10, expiresAt: now + 3 * 86400, by: community.me },
+        { code: "p9Rt4bHs", link: "", uses: 12, maxUses: null, expiresAt: null, by: community.members.find((m) => m.id !== community.me)?.id ?? community.me },
       ]);
       return;
     }
@@ -443,9 +454,10 @@ export function InvitesList({ community }: { community: Community }) {
     };
   }, [community.id, community.me, community.members]);
   const myIdentity = useProfile()?.identityId;
+  const person = (identity: string) => community.members.find((x) => x.id === (identity === myIdentity ? community.me : identity));
   const name = (identity: string) => {
-    if (identity === community.me || identity === myIdentity) return "you";
-    return community.members.find((x) => x.id === identity)?.name ?? "someone who left";
+    if (identity === community.me || identity === myIdentity) return "You";
+    return person(identity)?.name ?? "Someone who left";
   };
   const turnOff = async (code: string) => {
     setBusy(code);
@@ -475,26 +487,50 @@ export function InvitesList({ community }: { community: Community }) {
       ) : invites.length === 0 ? (
         <p className="text-[13px] text-faint">No invite links work right now.</p>
       ) : (
-        <ul className="rounded-2xl border border-line bg-surface px-4">
+        <div role="table" aria-label="Invite links">
+          <div role="row" className={cn(INVITE_COLUMNS, "pb-2.5 text-[13px] font-medium max-sm:hidden")}>
+            <span role="columnheader">Made by</span>
+            <span role="columnheader">Code</span>
+            <span role="columnheader">Uses</span>
+            <span role="columnheader">Expires</span>
+            <span />
+          </div>
           <AnimatePresence initial={false}>
-            {invites.map((i) => (
-              <motion.li key={i.code} {...collapse} className="overflow-hidden border-b border-line last:border-b-0">
-                <div className="flex items-center gap-3 py-2.5">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">Made by {name(i.by)}</span>
-                    <span className="block text-[12.5px] text-faint">
-                      {usesText(i)} · {i.expiresAt === null ? "Never expires" : `Expires ${whenText(i.expiresAt, Date.now())}`}
+            {invites.map((i) => {
+              const by = person(i.by);
+              return (
+                <motion.div role="row" key={i.code} {...collapse} className="overflow-hidden border-t border-line">
+                  <div className={cn(INVITE_COLUMNS, "py-3 text-[13.5px]")}>
+                    <span role="cell" className="flex min-w-0 items-center gap-2.5">
+                      <Avatar name={by?.name ?? "?"} color={by?.color ?? "#888888"} size="sm" />
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium">{name(i.by)}</span>
+                        <span className="block truncate text-[12px] text-faint sm:hidden">
+                          {usesText(i)} · {i.expiresAt === null ? "Never expires" : `Expires ${whenText(i.expiresAt, Date.now())}`}
+                        </span>
+                      </span>
                     </span>
-                  </span>
-                  <Button size="sm" variant="danger" disabled={busy === i.code} onClick={() => void turnOff(i.code)}>
-                    {busy === i.code && <Spinner />}
-                    Turn off
-                  </Button>
-                </div>
-              </motion.li>
-            ))}
+                    <span role="cell" className="truncate font-mono text-[12.5px] text-muted max-sm:hidden" data-tooltip={i.code}>
+                      {i.code}
+                    </span>
+                    <span role="cell" className="text-muted max-sm:hidden">
+                      {i.maxUses === null ? i.uses : `${i.uses} of ${i.maxUses}`}
+                    </span>
+                    <span role="cell" className="truncate text-muted max-sm:hidden">
+                      {i.expiresAt === null ? "Never" : whenText(i.expiresAt, Date.now())}
+                    </span>
+                    <span role="cell" className="flex justify-end">
+                      <Button size="sm" variant="danger" disabled={busy === i.code} onClick={() => void turnOff(i.code)}>
+                        {busy === i.code && <Spinner />}
+                        Turn off
+                      </Button>
+                    </span>
+                  </div>
+                </motion.div>
+              );
+            })}
           </AnimatePresence>
-        </ul>
+        </div>
       )}
     </div>
   );
@@ -526,7 +562,7 @@ export function OverviewSection({ community }: { community: Community }) {
   };
   return (
     <form
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -553,8 +589,19 @@ export function OverviewSection({ community }: { community: Community }) {
           </Button>
         </div>
       )}
-      <AddressRow community={community} />
-      <p className="text-[12.5px] text-faint">Your roles: {myRolesText(community)}</p>
+      <dl className={cn(settingsList, "mt-5")}>
+        <div className="border-b border-line py-3.5">
+          <dt className="font-medium">Community server</dt>
+          {/* The address is often the server's key: long, one word, so it's cut to fit with the whole of it in the tooltip. */}
+          <dd className="mt-0.5 truncate font-mono text-[12px] text-faint" data-tooltip={community.address}>
+            {community.address}
+          </dd>
+        </div>
+        <div className="py-3.5">
+          <dt className="font-medium">Your roles</dt>
+          <dd className="mt-0.5 text-[13px] text-faint">{myRolesText(community)}</dd>
+        </div>
+      </dl>
       <PrivacyNote />
     </form>
   );
@@ -562,16 +609,12 @@ export function OverviewSection({ community }: { community: Community }) {
 
 function ChannelSettingsEditor({
   open,
-  onClose,
   community,
   channelId,
-  onDelete,
 }: {
   open: boolean;
-  onClose: () => void;
   community: Community;
   channelId: string | null;
-  onDelete: () => void;
 }) {
   const channel = channelId ? community.channels[channelId] : undefined;
   const updateChannel = useCommunities((s) => s.updateChannel);
@@ -615,7 +658,8 @@ function ChannelSettingsEditor({
         slowModeSeconds: slowChanged ? slow : undefined,
         voiceKbps: qualityChanged ? quality : undefined,
       });
-      onClose();
+      setName(cleanName);
+      toast({ id: "saved", text: "Saved" });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -623,7 +667,7 @@ function ChannelSettingsEditor({
     }
   };
   return (
-    <CommunityEditor open={open} onClose={onClose} title={text ? "Channel settings" : "Voice channel settings"} description={`What ${text ? "#" : ""}${channel.name} is called and what it's for.`}>
+    <CommunityEditor open={open} title="Overview" description={`What ${text ? "#" : ""}${channel.name} is called and what it's for.`}>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -663,18 +707,13 @@ function ChannelSettingsEditor({
             {error}
           </p>
         )}
-        <div className="mt-1 flex items-center justify-between gap-2">
-          <Button type="button" variant="danger" onClick={onDelete}>
-            <Trash2 />
-            Delete channel
-          </Button>
+        <div className="mt-1 flex justify-end">
           <Button type="submit" variant="primary" disabled={!cleanName || !changed || busy}>
             {busy && <Spinner />}
             Save
           </Button>
         </div>
       </form>
-      <PermissionsEditor community={community} placeId={channel.id} />
     </CommunityEditor>
   );
 }
@@ -682,7 +721,7 @@ function ChannelSettingsEditor({
 /** The highest limit a voice channel can have (the protocol's `limits::VOICE_LIMIT`). */
 const VOICE_LIMIT = 99;
 
-function CategorySettingsEditor({ open, onClose, community, categoryId }: { open: boolean; onClose: () => void; community: Community; categoryId: string | null }) {
+function CategorySettingsEditor({ open, community, categoryId }: { open: boolean; community: Community; categoryId: string | null }) {
   const category = community.categories.find((k) => k.id === categoryId);
   const renameCategory = useCommunities((s) => s.renameCategory);
   const [name, setName] = useState("");
@@ -703,7 +742,7 @@ function CategorySettingsEditor({ open, onClose, community, categoryId }: { open
     setError(null);
     try {
       await renameCategory(community.id, category.id, clean);
-      onClose();
+      toast({ id: "saved", text: "Saved" });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -711,7 +750,7 @@ function CategorySettingsEditor({ open, onClose, community, categoryId }: { open
     }
   };
   return (
-    <CommunityEditor open={open} onClose={onClose} title="Category settings" description={`Change the name and permissions for ${category.name}.`}>
+    <CommunityEditor open={open} title="Overview" description={`What ${category.name} is called.`}>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -734,7 +773,6 @@ function CategorySettingsEditor({ open, onClose, community, categoryId }: { open
           </Button>
         </div>
       </form>
-      <PermissionsEditor community={community} placeId={category.id} />
     </CommunityEditor>
   );
 }
@@ -745,7 +783,7 @@ function NotificationsEditor({ open, onClose, community }: { open: boolean; onCl
   const setPrefs = useCommunityPrefs((s) => s.set);
   return (
     <CommunityEditor open={open} onClose={onClose} title="Notification settings" description={`What ${community.name} may bring to your attention.`}>
-      <div className="rounded-2xl border border-line bg-surface px-4">
+      <div className={settingsList}>
         <Field label="Notify me about" className="border-b border-line py-3">
           <Select label="Notify me about" value={mode} onChange={(notifications) => setPrefs(community.id, { notifications })}
             options={[{ value: "all", label: "All messages" }, { value: "mentions", label: "Only mentions" }, { value: "nothing", label: "Nothing" }]} />

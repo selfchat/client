@@ -21,8 +21,8 @@ object Notifications {
    * Calls have a channel that rings and a quiet one. A channel's sound can't
    * change, so a new ringtone needs a new channel and the old ones deleted.
    */
-  private const val RING = "ring"
-  private val OLD_RINGTONES = listOf("chime", "bells", "pulse")
+  private const val RING = "trill"
+  private val OLD_RINGTONES = listOf("chime", "bells", "pulse", "ring")
   private const val RING_ID = 3
 
   /** The chat to open: put on the intent that tapping a notification sends to MainActivity. */

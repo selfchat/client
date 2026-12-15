@@ -15,6 +15,7 @@ import { useProfileTrigger } from "./profile-card";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import { statusText } from "./custom-status";
 import { bannerStyle } from "../lib/banner";
+import { DoingLine, doingText, useDoing } from "./member-doing";
 
 /** Names in a role's colour. Spelled out so the styles are generated. */
 export const ROLE_TEXT: Record<RoleColor, string> = {
@@ -56,7 +57,7 @@ export function MembersPane({ community, className }: { community: Community; cl
       <div className="flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3">
         {groups.map((g) => (
           <section key={g.key} aria-label={g.label} className="mt-3">
-            <h3 className="px-2 pb-1 text-[12px] tracking-wide text-muted uppercase">
+            <h3 className="px-2 pb-1 text-[12.5px] font-medium text-muted">
               {g.label} <span className="text-faint">— {g.members.length}</span>
             </h3>
             <ul className="flex flex-col gap-0.5">
@@ -83,13 +84,14 @@ function MemberRow({ community, member: m, known, onContextMenu }: {
   // What the app knows of them: you, and people you've added.
   const status = statusText(known?.status);
   const banner = known?.banner;
+  const doing = useDoing(community, m.id);
   return (
     <li className="[content-visibility:auto] [contain-intrinsic-size:auto_40px]">
       <span
         {...trigger}
         onContextMenu={onContextMenu}
         className={cn("relative flex items-center gap-2.5 overflow-hidden rounded-[10px] px-2 py-1 hover:bg-hover", trigger.className, offline && "opacity-60")}
-        aria-label={`${m.name}${role ? `, ${role.name.replace(/s$/, "")}` : ""}, ${m.status === "busy" ? "do not disturb" : m.status}${status ? `, ${status}` : ""}`}
+        aria-label={`${m.name}${role ? `, ${role.name}` : ""}, ${m.status === "busy" ? "do not disturb" : m.status}${doing ? `, ${doingText(doing)}` : ""}${status ? `, ${status}` : ""}`}
       >
         {banner && (
           // Their banner, faintly, fading out towards their name.
@@ -106,7 +108,11 @@ function MemberRow({ community, member: m, known, onContextMenu }: {
             {m.owner && <CommunityOwnerBadge />}
             {m.id === ME && <span className="shrink-0 font-normal text-faint">(you)</span>}
           </span>
-          {status && <span className="block truncate text-[12px] text-faint">{status}</span>}
+          {doing ? (
+            <DoingLine doing={doing} you={m.id === ME} />
+          ) : (
+            status && <span className="block truncate text-[12px] text-faint">{status}</span>
+          )}
         </span>
       </span>
     </li>

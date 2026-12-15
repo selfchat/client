@@ -26,7 +26,7 @@ import { CAN_DO_VIDEO, VideoSender } from "../lib/video-codec";
 import { withSender } from "../lib/video-frame";
 import { backupMocks, demoBackups } from "./mock-backups";
 import { mockCaptureSources, mockCaptureStream } from "./mock-capture";
-import { personId, sampleChannelMessages, voiceChannelLabel } from "./mock-communities";
+import { personId, sampleChannelMessages, voiceChannelLabel, voiceChannelPeople } from "./mock-communities";
 
 const KEY = "selfchat-preview-v1";
 
@@ -1540,8 +1540,8 @@ export const mockApi: CoreApi = {
     if (channel) {
       const call: CallInfo = {
         games: {},
-        group: false,
-        people: [],
+        group: true,
+        people: voiceChannelPeople(chatId).map((p) => mockPerson(p)),
         id: rid(),
         chatId,
         friendId: chatId,
@@ -1560,6 +1560,9 @@ export const mockApi: CoreApi = {
       mockCall = call;
       mockCallSent = 0;
       emitMock({ kind: "call" });
+      // A moment in, the first person there shares their screen.
+      const first = call.people[0];
+      if (first) setTimeout(() => startMockScreen(call.id, first.identity, 0, 10 * 60_000), 1500);
       return call;
     }
     const chat = db.chats.find((c) => c.id === chatId);

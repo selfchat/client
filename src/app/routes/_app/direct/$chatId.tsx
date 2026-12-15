@@ -47,6 +47,7 @@ import { BackToChats, ChatAvatar, endedText } from "../direct";
 import { groupEnd, useChatItems } from "../../../components/chat-actions";
 import { ChatSearch } from "../../../components/search";
 import { FriendHoldsMine } from "../../../components/mailbox-friends";
+import { ChatCall } from "../../../components/call-stage";
 import { JoinCall, startCall } from "../../../components/call";
 import { CAN_DO_VIDEO } from "../../../lib/video-codec";
 import { MessageList } from "../../../components/message-list";
@@ -454,6 +455,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       <AnimatePresence initial={false}>
         {searching && <ChatSearch chat={chat} onClose={() => setSearching(false)} />}
       </AnimatePresence>
+      <ChatCall chat={chat} />
       {!group && chat.members[0] && <KeyChangedBar contact={chat.members[0]} />}
 
       <WallpaperArea place={chat.id}>

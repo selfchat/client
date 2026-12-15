@@ -183,7 +183,7 @@ export function stopAllLoops() {
  */
 export async function playLoop(
   name: SoundName,
-  { every = 3600, maxMs, onTimeout, volume }: { every?: number; maxMs?: number; onTimeout?: () => void; volume?: number } = {},
+  { every = 2400, maxMs, onTimeout, volume }: { every?: number; maxMs?: number; onTimeout?: () => void; volume?: number } = {},
 ): Promise<LoopHandle> {
   loops.get(name)?.stop();
   let stopped = false;

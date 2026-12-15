@@ -1,5 +1,5 @@
 /**
- * What the small call bar says about video while the call is made small:
+ * What the corner says about video during a call:
  * who's sharing their screen and whose camera is on, so nothing shows
  * without you knowing.
  */
