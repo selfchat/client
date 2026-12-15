@@ -23,5 +23,5 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0"
   },
-  "version": "0.21.1"
+  "version": "0.21.2"
 }
