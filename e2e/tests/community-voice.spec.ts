@@ -101,6 +101,23 @@ const picture = (d: Device, name: string) =>
     return p ? { width: c.width, height: c.height, green: p[1]! > p[0]! + 20 } : null;
   }, name);
 
+/** Counts the app's own sounds from now on: each is one or more notes started together. Voices play outside the window. */
+const listen = (d: Device) =>
+  d.page.evaluate(() => {
+    const w = window as unknown as { sounds: number; counting?: boolean };
+    w.sounds = 0;
+    if (w.counting) return;
+    w.counting = true;
+    let last = -Infinity;
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (performance.now() - last > 150) w.sounds++;
+      last = performance.now();
+      return start.apply(this, args);
+    };
+  });
+const heard = (d: Device) => d.page.evaluate(() => (window as unknown as { sounds: number }).sounds);
+
 test("a voice channel: join, share a running game, watch it, and leave", async ({}, info) => {
   const shot = (d: Device, name: string) => d.page.screenshot({ path: info.outputPath(`${d.name}-${name}.png`) });
   const ownerLink = await communityServer();
@@ -151,11 +168,14 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   await expect(bob.page.getByText("A window title nobody should see")).toHaveCount(0);
   await shot(alice, "2-game");
 
-  // One click shares it. Bob sees Live, and the game's picture.
+  // One click shares it. Bob sees Live, and the game's picture. Both hear it start.
+  await alice.page.waitForTimeout(5000);
+  for (const d of [alice, bob]) await listen(d);
   await alice.page.getByRole("button", { name: "Share Chess Masters" }).first().click();
   await expect(alice.page.getByRole("button", { name: "Stop sharing" }).first()).toBeVisible();
   await expect(room(bob).getByText("Live")).toBeVisible();
   await expect.poll(() => picture(bob, "Alice's screen"), { timeout: 30_000 }).toMatchObject({ green: true });
+  for (const d of [alice, bob]) await expect.poll(() => heard(d), { message: `${d.name} hears sharing start` }).toBe(1);
   await expect(alice.page.getByText(/with sound/)).toBeVisible();
   await expect(alice.page.getByRole("alert")).toHaveCount(0);
   await shot(alice, "3-sharing");
@@ -190,10 +210,12 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   await expect(alice.page.getByRole("button", { name: /^Share (Screen 1|Your screen)$/ })).toBeVisible();
   await alice.page.keyboard.press("Escape");
 
-  // Stopping ends it for both.
+  // Stopping ends it for both, and both hear that too.
+  for (const d of [alice, bob]) await listen(d);
   await alice.page.getByRole("button", { name: "Stop sharing" }).first().click();
   await expect(room(bob).getByText("Live")).toHaveCount(0);
   await expect(bob.page.getByRole("button", { name: "Show everyone" })).toHaveCount(0);
+  for (const d of [alice, bob]) await expect.poll(() => heard(d), { message: `${d.name} hears sharing stop` }).toBe(1);
 
   // Not showing the game any more: Bob stops seeing it.
   await expect(alice.page.getByRole("button", { name: "Game activity" })).toHaveCount(0);

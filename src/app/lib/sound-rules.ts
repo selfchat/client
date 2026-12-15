@@ -111,6 +111,8 @@ export interface CallMoment {
   microphone: boolean;
   deafened?: boolean;
   reconnecting: boolean;
+  /** You're sharing your screen. */
+  screen?: boolean;
   /** Everyone else in it. */
   people: readonly { identity: string; screen?: boolean }[];
 }
@@ -138,13 +140,15 @@ export function callSounds(was: CallMoment | null, now: CallMoment | null, ctx: 
     if (was.reconnecting && !now.reconnecting) out.push("reconnected");
     if (!!was.deafened !== !!now.deafened) out.push(now.deafened ? "deafen" : "undeafen");
     else if (!now.deafened && was.microphone !== now.microphone) out.push(now.microphone ? "unmute" : "mute");
-    // Someone starting or stopping sharing their screen.
+    // Someone starting or stopping sharing their screen, you included. Who
+    // was already sharing comes a moment after you join or reconnect: not news.
     const sharing = (m: CallMoment) => new Set(m.people.filter((p) => p.screen).map((p) => p.identity));
     const sharedBefore = sharing(was);
     const sharedNow = sharing(now);
-    if ([...sharedNow].some((id) => !sharedBefore.has(id))) out.push("shareStarted");
-    else if ([...sharedBefore].some((id) => !sharedNow.has(id) && now.people.some((p) => p.identity === id))) out.push("shareStopped");
-    if (ctx.room(now) && ctx.settled && !was.reconnecting && !now.reconnecting && now.people.length + 1 <= CROWD) {
+    const news = ctx.settled && !was.reconnecting && !now.reconnecting;
+    if ((!was.screen && now.screen) || (news && [...sharedNow].some((id) => !sharedBefore.has(id)))) out.push("shareStarted");
+    else if ((was.screen && !now.screen) || (news && [...sharedBefore].some((id) => !sharedNow.has(id) && now.people.some((p) => p.identity === id)))) out.push("shareStopped");
+    if (ctx.room(now) && news && now.people.length + 1 <= CROWD) {
       const before = new Set(was.people.map((p) => p.identity));
       const after = new Set(now.people.map((p) => p.identity));
       if ([...after].some((id) => !before.has(id))) out.push("join");

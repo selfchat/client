@@ -2834,7 +2834,7 @@ function SoundsSection() {
         <SoundRow s={s} set={set} names={["mute", "unmute"]} title="Mute and unmute" />
         <SoundRow s={s} set={set} names={["deafen", "undeafen"]} title="Sound off and on" />
         <SoundRow s={s} set={set} names={["pttOn", "pttOff"]} title="Push to talk" detail="A tiny tick when you start and stop talking." />
-        <SoundRow s={s} set={set} names={["shareStarted", "shareStopped"]} title="Screen sharing" detail="When someone starts or stops sharing their screen." />
+        <SoundRow s={s} set={set} names={["shareStarted", "shareStopped"]} title="Screen sharing" detail="When you or someone else starts or stops sharing a screen." />
       </div>
 
       <h4 className={groupLabel}>Microphone and speaker</h4>

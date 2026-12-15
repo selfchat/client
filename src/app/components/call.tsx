@@ -632,7 +632,7 @@ export function useNow(on: boolean) {
 }
 
 /** How long after you're in that who else is in a call stops being news. */
-const SETTLE_MS = 3000;
+const SETTLE_MS = 4500;
 
 /**
  * The call's sounds on this device: ringback while your call rings them,
@@ -643,7 +643,7 @@ const SETTLE_MS = 3000;
  */
 function useCallSounds(call: CallInfo | null) {
   const before = useRef<CallInfo | null>(null);
-  /** When this device got into the call that's on. */
+  /** When this device got into the call that's on, or back into it. */
   const joinedAt = useRef(0);
   const ringback = useRef<LoopHandle | null>(null);
   // Why calls ended in a way of their own (declined, busy, dropped), by call.
@@ -660,7 +660,7 @@ function useCallSounds(call: CallInfo | null) {
   useEffect(() => {
     if (!ringingOut) return;
     let stopped = false;
-    void playLoop("ringback", { every: 1800 }).then((h) => (stopped ? h.stop() : (ringback.current = h)));
+    void playLoop("ringback", { every: 2050 }).then((h) => (stopped ? h.stop() : (ringback.current = h)));
     return () => {
       stopped = true;
       ringback.current?.stop();
@@ -671,6 +671,8 @@ function useCallSounds(call: CallInfo | null) {
     const was = before.current;
     before.current = call;
     if (call?.state === "active" && (was?.id !== call.id || was.state !== "active")) joinedAt.current = Date.now();
+    // Back after a drop, people arrive again too.
+    if (was?.reconnecting && call && !call.reconnecting) joinedAt.current = Date.now();
     const ended = was && was.id !== call?.id ? was.id : null;
     const sounds = callSounds(was, call, {
       trouble: ended ? trouble.current.get(ended) : undefined,

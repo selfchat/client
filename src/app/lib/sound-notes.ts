@@ -54,7 +54,7 @@ export const SOUNDS: Record<SoundName, Sound> = {
     ]),
   },
   // While your call rings them: two soft, quick breaths of a chord.
-  ringback: { level: 0.16, room: 0.25, layers: [0, 0.4].flatMap((start) => [pad(A3, start, 0.42, 1, -0.15), pad(E4, start, 0.42, 0.75, 0.15)]) },
+  ringback: { level: 0.16, room: 0.25, layers: [0, 0.46].flatMap((start) => [pad(A3, start, 0.48, 1, -0.15), pad(E4, start, 0.48, 0.75, 0.15)]) },
   // A chord opening up.
   callConnected: { level: 0.25, room: 0.22, layers: [keys(A4, 0, 0.5, 0.8, -0.2), keys(E5, 0.05, 0.5, 0.8), keys(Cs6, 0.1, 0.6, 0.7, 0.2)] },
   // Two chords settling low.
@@ -79,8 +79,8 @@ export const SOUNDS: Record<SoundName, Sound> = {
   leave: { level: 0.11, room: 0.12, layers: [wood(B4, 0, 0.14, 0.8), wood(Fs4, 0.075, 0.26)] },
   // Someone shares their screen: a curtain of glass opening; stopping, it
   // closes on two.
-  shareStarted: { level: 0.13, room: 0.25, layers: [air([400, 3600], 0, 0.3, 0.3), glass(A5, 0.12, 0.3, 0.6, -0.3), glass(Cs6, 0.17, 0.3, 0.6), glass(E6, 0.22, 0.45, 0.6, 0.3)] },
-  shareStopped: { level: 0.12, room: 0.18, layers: [glass(E6, 0, 0.16, 0.55, 0.2), glass(A5, 0.09, 0.3, 0.8, -0.1), air([2400, 300], 0, 0.2, 0.2)] },
+  shareStarted: { level: 0.17, room: 0.25, layers: [air([400, 3600], 0, 0.3, 0.3), glass(A5, 0.12, 0.3, 0.6, -0.3), glass(Cs6, 0.17, 0.3, 0.6), glass(E6, 0.22, 0.45, 0.6, 0.3)] },
+  shareStopped: { level: 0.16, room: 0.18, layers: [glass(E6, 0, 0.16, 0.55, 0.2), glass(A5, 0.09, 0.3, 0.8, -0.1), air([2400, 300], 0, 0.2, 0.2)] },
 
   // Your own controls: quick round notes, down for off and up for on. Your
   // microphone is two; sound off and on is three, reaching lower.
