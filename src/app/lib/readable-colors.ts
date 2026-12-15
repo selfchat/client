@@ -84,7 +84,7 @@ function hex([r, g, b]: Rgb): string {
   return `#${[r, g, b].map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0")).join("")}`;
 }
 
-function luminance(c: string): number {
+export function luminance(c: string): number {
   const [r, g, b] = rgb(c).map((v) => {
     const s = v / 255;
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
@@ -128,6 +128,12 @@ function fromHsl(h: number, s: number, l: number): string {
     return p;
   };
   return hex([channel(h + 1 / 3) * 255, channel(h) * 255, channel(h - 1 / 3) * 255]);
+}
+
+/** `c` with its lightness (0 to 1) changed: hue and saturation stay. */
+export function withLightness(c: string, l: number): string {
+  const [h, s] = toHsl(c);
+  return fromHsl(h, s, l);
 }
 
 const readableOn = (c: string, theme: ThemeName) => BACKGROUNDS[theme].every((bg) => contrast(c, bg) >= MIN_CONTRAST);

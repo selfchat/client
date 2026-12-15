@@ -54,6 +54,7 @@ code that needs it.
 | **picture** | Your profile picture. | `avatar` | avatar (on screen), photo, icon |
 | **name colour** | The colour friends see your username in, picked in Settings › Profile and sent with your profile. Each app makes it readable on its own theme. | `name_color`, `nameColor` (wire) | username colour, display colour, role colour (that's a community's) |
 | **My messages colour** | A colour for your own messages in chats, on this device only (Settings › Appearance). | `my_messages_color` | bubble colour, chat colour, accent, theme colour |
+| **wallpaper** | A colour, gradient or picture behind a chat's messages, or behind the **home screen** (Friends). Only you see it; it follows you to your devices. | `wallpaper` | background, backdrop, chat theme |
 | **friend** | Someone you added, who accepted. | `Contact` with `friend: true` | contact (on screen), buddy, connection |
 | **friend request** | Asking someone to be your friend, until they accept, decline or block. | `request` | invite, message request, connection request |
 | **block** | Nothing from them reaches you; they can't add or message you. | `blocked` | ban, mute (mute is for chats) |

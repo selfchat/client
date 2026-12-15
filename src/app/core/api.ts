@@ -42,6 +42,7 @@ import type {
   MailboxSetup,
   MailboxSetupState,
   Mailbox,
+  PlacedWallpaper,
   Profile,
   Settings,
   StagedFile,
@@ -73,6 +74,7 @@ import type {
   Permission,
   Report,
   SearchFilter,
+  Wallpaper,
 } from "./bindings";
 import { mockApi } from "./mock";
 import { tauriApi } from "./tauri";
@@ -140,6 +142,7 @@ export type {
   MailboxSetupState,
   Mailbox,
   Presence,
+  PlacedWallpaper,
   Profile,
   Settings,
   StagedFile,
@@ -169,6 +172,7 @@ export type {
   S3Provider,
   SearchFilter,
   SearchHas,
+  Wallpaper,
 } from "./bindings";
 
 export { CoreError, errorMessage } from "./errors";
@@ -559,6 +563,9 @@ export interface CoreApi {
   systemUnlockVerify(): Promise<boolean>;
   /** Sets or removes your profile banner: `color:#rrggbb`, `gradient:#a,#b,angle` or a picture. */
   setBanner(banner: string | null): Promise<Profile>;
+  /** The wallpapers you've set, for chats and the home screen ("home"). */
+  wallpapers(): Promise<PlacedWallpaper[]>;
+  setWallpaper(place: string, wallpaper: Wallpaper | null): Promise<void>;
   /** Your name colour, `#rrggbb`, or null for the usual text colour. */
   setNameColor(color: string | null): Promise<Profile>;
   /** Sets your "About me" ("" clears it). */

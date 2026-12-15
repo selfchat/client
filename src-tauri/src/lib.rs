@@ -131,6 +131,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             system_unlock,
             system_unlock_verify,
             set_banner,
+            wallpapers,
+            set_wallpaper,
             set_name_color,
             set_about,
             set_custom_status,

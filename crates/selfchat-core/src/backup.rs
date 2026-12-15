@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::crypto;
 use crate::error::{Error, Result};
 use crate::identity::RecoveryWords;
-use crate::store::{ChatExtras, ChatRow, ContactRow, MessageRow, PersonState, ReceiptCopy, Store};
+use crate::store::{ChatExtras, ChatRow, ContactRow, MessageRow, PersonState, ReceiptCopy, Store, WallpaperRow};
 use crate::types::{ChatKind, GifInfo, Profile, Settings};
 
 const MAGIC: &[u8] = b"SELFCHAT-BACKUP\x01";
@@ -64,6 +64,9 @@ pub(crate) struct BackupData {
     /// your other devices online.
     #[serde(default)]
     pub gif_favorites: Vec<GifFavoriteCopy>,
+    /// Wallpapers, and when each was set or taken away.
+    #[serde(default)]
+    pub wallpapers: Vec<WallpaperRow>,
     /// When it was made (ms), sealed in with the rest, so a mailbox server
     /// can't pass an older backup off as the latest. 0 for backups made
     /// before this was kept.
@@ -130,6 +133,7 @@ impl BackupData {
                 .into_iter()
                 .map(|(gif, data, added_at)| GifFavoriteCopy { gif, data: base64::engine::general_purpose::STANDARD.encode(data), added_at })
                 .collect(),
+            wallpapers: store.wallpapers()?,
             made_at: crate::now_ms(),
         })
     }
@@ -191,6 +195,9 @@ impl BackupData {
             }
             for storage in &self.backup_storage {
                 crate::backup_storage::merge_record(s, storage)?;
+            }
+            for w in &self.wallpapers {
+                s.put_wallpaper(&w.place, w.wallpaper.as_ref(), w.changed_at)?;
             }
             for f in &self.gif_favorites {
                 // One that doesn't read is left out, not the whole restore.

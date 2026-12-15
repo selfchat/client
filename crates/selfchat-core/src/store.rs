@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, SearchFilter, SearchHas, Settings};
 
-const SCHEMA_VERSION: i64 = 40;
+const SCHEMA_VERSION: i64 = 41;
 
 /// A community you're in, as kept on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -470,8 +470,21 @@ ALTER TABLE message_receipts ADD COLUMN share INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX message_receipts_share ON message_receipts (share) WHERE share = 1;
 "#;
 
+/// Wallpapers: one per chat, and one for the home screen ("home"). A row
+/// with no background was taken away, kept so an older change from another
+/// of your devices doesn't bring it back.
+const MIGRATION_41: &str = "
+CREATE TABLE wallpapers (
+    place       TEXT PRIMARY KEY,
+    background  TEXT,
+    dim         INTEGER NOT NULL DEFAULT 0,
+    blur        INTEGER NOT NULL DEFAULT 0,
+    changed_at  INTEGER NOT NULL
+);
+";
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_40];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_40, MIGRATION_41];
 
 /// Whether a step failed because something an earlier step makes isn't
 /// there.
@@ -737,6 +750,15 @@ impl MessageRow {
             media: crate::MediaRule::Show,
         }
     }
+}
+
+/// A wallpaper as it's kept: `None` once it's been taken away.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallpaperRow {
+    pub place: String,
+    pub wallpaper: Option<crate::Wallpaper>,
+    pub changed_at: i64,
 }
 
 pub struct Store {
@@ -1095,6 +1117,38 @@ impl Store {
             )?,
             None => self.conn.execute("DELETE FROM banners WHERE identity = ?1", [identity])?,
         };
+        Ok(())
+    }
+
+    /// Every wallpaper, and the places one was taken away from.
+    pub fn wallpapers(&self) -> Result<Vec<WallpaperRow>> {
+        let mut stmt = self.conn.prepare("SELECT place, background, dim, blur, changed_at FROM wallpapers ORDER BY place")?;
+        let rows = stmt.query_map([], |r| {
+            let (background, dim, blur) = (r.get::<_, Option<String>>(1)?, r.get(2)?, r.get(3)?);
+            Ok(WallpaperRow {
+                place: r.get(0)?,
+                wallpaper: background.map(|background| crate::Wallpaper { background, dim, blur }),
+                changed_at: r.get(4)?,
+            })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// When a place's wallpaper last changed (ms); 0 if it never did.
+    pub fn wallpaper_changed_at(&self, place: &str) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT changed_at FROM wallpapers WHERE place = ?1", [place], |r| r.get(0))
+            .optional()?
+            .unwrap_or(0))
+    }
+
+    pub fn put_wallpaper(&self, place: &str, wallpaper: Option<&crate::Wallpaper>, at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO wallpapers (place, background, dim, blur, changed_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(place) DO UPDATE SET background = ?2, dim = ?3, blur = ?4, changed_at = ?5",
+            params![place, wallpaper.map(|w| &w.background), wallpaper.map_or(0, |w| w.dim), wallpaper.map_or(0, |w| w.blur), at],
+        )?;
         Ok(())
     }
 
@@ -2610,6 +2664,19 @@ impl Store {
             .query_row("SELECT creator FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
             .optional()?
             .flatten())
+    }
+
+    /// Whether someone else started a direct chat with you since then (ms).
+    pub fn direct_chat_started_since(&self, me: &str, since: i64) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM chats WHERE kind = 'direct' AND created_at >= ?2 AND creator IS NOT NULL AND creator <> ?1 LIMIT 1",
+                params![me, since],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
     }
 
     pub fn set_chat_left(&self, chat_id: &str, at: Option<i64>) -> Result<()> {

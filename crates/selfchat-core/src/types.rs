@@ -1139,6 +1139,29 @@ pub struct Settings {
     pub community_rail: Vec<RailEntry>,
 }
 
+/// What's behind a chat's messages, or your home screen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Wallpaper {
+    /// A colour, a gradient or a picture, in the same forms as a banner.
+    pub background: String,
+    /// How much it's dimmed, 0 to 100, on top of what keeps text readable.
+    pub dim: u8,
+    /// How much a picture is blurred, in pixels.
+    pub blur: u8,
+}
+
+/// A wallpaper and where it shows.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct PlacedWallpaper {
+    /// A chat's id, or "home" for the home screen.
+    pub place: String,
+    pub wallpaper: Wallpaper,
+}
+
 /// One place in the column of communities.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

@@ -50,6 +50,7 @@ import { FriendHoldsMine } from "../../../components/mailbox-friends";
 import { JoinCall, startCall } from "../../../components/call";
 import { CAN_DO_VIDEO } from "../../../lib/video-codec";
 import { MessageList } from "../../../components/message-list";
+import { WallpaperArea } from "../../../components/wallpaper";
 import { JumpToLatest, useChatScroll } from "../../../components/chat-scroll";
 import { PinnedList, PinsButton } from "../../../components/pinned";
 import { AttachButton, ComposerAbove, DropOverlay, gifFile, useOutgoingFiles } from "../../../components/outgoing-files";
@@ -455,6 +456,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       </AnimatePresence>
       {!group && chat.members[0] && <KeyChangedBar contact={chat.members[0]} />}
 
+      <WallpaperArea place={chat.id}>
       <div ref={scroller} data-chat-scroller onScroll={onScroll} className="relative flex-1 overflow-y-auto pt-3 pb-6">
         <div ref={content}>
         {list && !hasOlder(chat.id) && <ChatStart chat={chat} name={name} />}
@@ -486,6 +488,8 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         )}
         </div>
       </div>
+
+      </WallpaperArea>
 
       <JumpToLatest newBelow={newBelow} readingBack={readingBack} onClick={toLatest} />
       <TypingLine names={typing} />
