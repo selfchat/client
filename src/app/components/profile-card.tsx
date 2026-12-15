@@ -23,6 +23,7 @@ import { personItems, usePeopleActions, type MenuItem } from "./people";
 import { useCommunityAction } from "./community-dialogs";
 import { PRESENCE_TEXT } from "./presence-label";
 import { useMyStatus } from "./status-menu";
+import { DoingPanel } from "./member-doing";
 import { ProfileStream } from "./call-stage";
 
 const WIDTH = 320;
@@ -191,7 +192,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
       className="fixed z-[60] max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[18px] border border-line bg-pane shadow-pane"
     >
       {/* A banner in their colour, softened so text on the card stays calm. */}
-      <div className="h-[72px]" style={bannerStyle(isMe ? me!.banner : contact!.banner, color)} />
+      <div className="h-[104px]" style={bannerStyle(isMe ? me!.banner : contact!.banner, color)} />
       {!isMe && (
         <div className="absolute top-2.5 right-2.5">
           <button
@@ -236,7 +237,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
         <div className="-mt-10 w-fit rounded-[30px] bg-pane p-1">
           <Avatar name={name} color={color} src={avatar} size="xl" status={presence} />
         </div>
-        <h3 className="mt-2 truncate font-display text-lg font-semibold tracking-tight">
+        <h3 className="mt-2 truncate font-display text-[19px] font-semibold tracking-tight">
           <span style={nameStyle(nameColor).style} className={nameStyle(nameColor).className}>
             {name}
           </span>
@@ -252,26 +253,12 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
                 : "Not your friend yet"}
         </p>
         {custom && <p className="mt-2 rounded-xl bg-surface px-3 py-2 text-[13px]">{custom}</p>}
+        <DoingPanel identity={identity} communityId={isMe ? ownCommunity?.id : fromCommunity?.community.id} onLeave={onClose} />
         <ProfileStream identity={identity} name={name} you={isMe} onWatch={onClose} />
         {about && (
           <div className="mt-3">
-            <h4 className="text-[11.5px] font-medium tracking-wide text-faint uppercase">About me</h4>
-            <p className="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-fg/90">{about}</p>
-          </div>
-        )}
-        {ownCommunity && (
-          <div className="mt-3 text-[13px]">
-            <h4 className="font-medium">{ownCommunity.name}</h4>
-            {self && (
-              <div className="mt-1.5">
-                <RolePills community={ownCommunity} member={self} onEdit={() => editRoles(ownCommunity.id)} />
-              </div>
-            )}
-          </div>
-        )}
-        {fromCommunity && (
-          <div className="mt-3">
-            <RolePills community={fromCommunity.community} member={fromCommunity.member} onEdit={() => editRoles(fromCommunity.community.id)} />
+            <h4 className="text-[12.5px] font-medium">About me</h4>
+            <p className="mt-0.5 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{about}</p>
           </div>
         )}
         {!isMe && (shared.length > 0 || contact!.friend || fromCommunity) && (
@@ -300,6 +287,16 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
                 Safety code starts {contact!.safetyCode.split(" ")[0]}
               </span>
             )}
+          </div>
+        )}
+        {ownCommunity && self && (
+          <div className="mt-3">
+            <RolePills community={ownCommunity} member={self} onEdit={() => editRoles(ownCommunity.id)} />
+          </div>
+        )}
+        {fromCommunity && (
+          <div className="mt-3">
+            <RolePills community={fromCommunity.community} member={fromCommunity.member} onEdit={() => editRoles(fromCommunity.community.id)} />
           </div>
         )}
         <div className="mt-4">
