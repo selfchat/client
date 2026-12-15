@@ -14,7 +14,7 @@ import type { Layer, Sound, Tone } from "./sound-synth";
 
 // A major, with the sixth and second for colour.
 const A3 = 220, B3 = 246.94, D4 = 293.66, E4 = 329.63, Fs4 = 369.99, A4 = 440, B4 = 493.88;
-const Cs5 = 554.37, E5 = 659.25, Fs5 = 739.99, A5 = 880, B5 = 987.77, Cs6 = 1108.73, E6 = 1318.51;
+const Cs5 = 554.37, E5 = 659.25, Fs5 = 739.99, A5 = 880, Cs6 = 1108.73, E6 = 1318.51;
 
 const on = (tone: Tone) => (freq: Layer["freq"], at: number, length: number, gain = 1, pan = 0): Layer => ({ tone, freq, at, length, gain, pan });
 const wood = on("mallet");
@@ -41,16 +41,17 @@ export const SOUNDS: Record<SoundName, Sound> = {
   notSent: { level: 0.19, room: 0.12, layers: [keys(Fs4, 0, 0.2, 0.85), keys(D4, 0.15, 0.4)] },
 
   // Calls --------------------------------------------------------------------
-  // The ringtone: one calm round that climbs, rests and comes home.
+  // The ringtone: two soft trills between two notes over a held one, like an
+  // old phone in the next room.
   ring: {
-    level: 0.36,
+    level: 0.27,
     room: 0.25,
-    layers: [
-      ...[wood(A4, 0, 0.6, 0.75, -0.2), wood(E5, 0.2, 0.6, 0.8, -0.05), wood(A5, 0.4, 0.6, 0.85, 0.1), wood(Cs6, 0.6, 0.9, 1, 0.2)],
-      ...[wood(B5, 1.1, 0.6, 0.85, 0.1), wood(E5, 1.3, 0.6, 0.65, -0.15), wood(A5, 1.5, 1, 0.95)],
-      ...[keys(A3, 0, 1.1, 0.3), keys(E4, 0, 1.1, 0.2), keys(D4, 1.1, 1.2, 0.28), keys(Fs4, 1.1, 1.2, 0.18)],
-      glass(Cs6, 0.6, 0.8, 0.1, 0.3),
-    ],
+    layers: [0, 0.95].flatMap((start) => [
+      ...Array.from({ length: 8 }, (_, i) =>
+        keys(i % 2 ? E5 : Cs5, start + i * 0.07, i === 7 ? 0.5 : 0.16, 0.5 + 0.5 * Math.sin((Math.PI * (i + 1)) / 9), i % 2 ? 0.2 : -0.2),
+      ),
+      keys(A4, start, 0.85, 0.5),
+    ]),
   },
   // While your call rings them: a soft chord breathing in and out.
   ringback: { level: 0.16, room: 0.25, layers: [pad(A3, 0, 1.3, 1, -0.15), pad(E4, 0.05, 1.25, 0.6, 0.15)] },
