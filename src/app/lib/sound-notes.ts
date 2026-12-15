@@ -46,11 +46,11 @@ export const SOUNDS: Record<SoundName, Sound> = {
   ring: {
     level: 0.27,
     room: 0.25,
-    layers: [0, 0.95].flatMap((start) => [
+    layers: [0, 0.7].flatMap((start) => [
       ...Array.from({ length: 8 }, (_, i) =>
-        keys(i % 2 ? E5 : Cs5, start + i * 0.07, i === 7 ? 0.5 : 0.16, 0.5 + 0.5 * Math.sin((Math.PI * (i + 1)) / 9), i % 2 ? 0.2 : -0.2),
+        keys(i % 2 ? E5 : Cs5, start + i * 0.055, i === 7 ? 0.45 : 0.14, 0.5 + 0.5 * Math.sin((Math.PI * (i + 1)) / 9), i % 2 ? 0.2 : -0.2),
       ),
-      keys(A4, start, 0.85, 0.5),
+      keys(A4, start, 0.65, 0.5),
     ]),
   },
   // While your call rings them: a soft chord breathing in and out.
