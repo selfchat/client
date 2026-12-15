@@ -1895,6 +1895,10 @@ export const mockApi: CoreApi = {
   async communityInvites() {
     return [];
   },
+  // One sample server is a release behind, to show how that looks.
+  async communityServerStatus(communityId) {
+    return delay(communityId === "book-club" ? { version: "0.5.0", latest: "0.5.1", outdated: true } : { version: "0.5.1", latest: "0.5.1", outdated: false });
+  },
   // The preview changes its sample communities itself (core/communities.ts).
   async updateCommunityChannel() {},
   async deleteCommunityChannel() {},

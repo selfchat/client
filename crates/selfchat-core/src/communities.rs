@@ -170,6 +170,19 @@ pub struct CommunityMessagePage {
     pub more: bool,
 }
 
+/// Which version a community's server runs, and whether a newer one is out.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityServerStatus {
+    /// What the server said it runs; None if it couldn't be reached.
+    pub version: Option<String>,
+    /// The newest community server release; None if it couldn't be found out.
+    pub latest: Option<String>,
+    /// A newer release is out than the server runs.
+    pub outdated: bool,
+}
+
 /// An invite you made, to share.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

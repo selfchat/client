@@ -298,6 +298,7 @@ export const tauriApi: CoreApi = {
   },
   createCommunityInvite: (communityId, maxUses, expiresAt) => un(commands.createCommunityInvite(communityId, maxUses, expiresAt)),
   communityInvites: (communityId) => un(commands.communityInvites(communityId)),
+  communityServerStatus: (communityId) => un(commands.communityServerStatus(communityId)),
   updateCommunityChannel: async (communityId, channelId, name, topic, voiceLimit) => {
     await un(commands.updateCommunityChannel(communityId, channelId, name, topic, voiceLimit));
   },

@@ -69,6 +69,7 @@ import type {
   CommunityView,
   CommunityInvitePreview,
   CommunityInviteView,
+  CommunityServerStatus,
   CommunityMessagePage,
   CommunitySearchPage,
   OverrideTarget,
@@ -471,6 +472,8 @@ export interface CoreApi {
   removeCommunityMember(communityId: string, identity: string, ban: boolean): Promise<void>;
   /** The community's invites that still work: all of them for owners and moderators, your own for others. */
   communityInvites(communityId: string): Promise<CommunityInviteView[]>;
+  /** Which version the community's server runs, and whether a newer one is out. */
+  communityServerStatus(communityId: string): Promise<CommunityServerStatus>;
   /** Turns an invite off: its link stops working at once. */
   revokeCommunityInvite(communityId: string, code: string): Promise<void>;
   /** Makes a role just above everyone, returning its id. */

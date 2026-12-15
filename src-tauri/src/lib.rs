@@ -275,6 +275,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_community_layout,
             create_community_invite,
             community_invites,
+            community_server_status,
             revoke_community_invite,
             update_community_channel,
             delete_community_channel,

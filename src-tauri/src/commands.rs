@@ -2189,7 +2189,7 @@ pub async fn call_levels(app: AppHandle) -> Option<selfchat_core::CallLevels> {
 
 // Communities -----------------------------------------------------------------
 
-use selfchat_core::communities::{CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityView};
+use selfchat_core::communities::{CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityServerStatus, CommunityView};
 
 /// The communities you're in, each read from its community server. One
 /// that can't be reached comes back offline, with only its name.
@@ -2439,6 +2439,12 @@ pub async fn update_community(app: AppHandle, community_id: String, name: Option
 #[specta::specta]
 pub async fn remove_community_member(app: AppHandle, community_id: String, identity: String, ban: bool) -> R<()> {
     Ok(running_net(&app).await?.remove_community_member(&community_id, &identity, ban).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn community_server_status(app: AppHandle, community_id: String) -> R<CommunityServerStatus> {
+    Ok(running_net(&app).await?.community_server_status(&community_id).await?)
 }
 
 #[tauri::command]

@@ -2283,6 +2283,14 @@ async communityInvites(communityId: string) : Promise<Result<CommunityInviteView
     else return { status: "error", error: e  as any };
 }
 },
+async communityServerStatus(communityId: string) : Promise<Result<CommunityServerStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("community_server_status", { communityId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async revokeCommunityInvite(communityId: string, code: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("revoke_community_invite", { communityId, code }) };
@@ -3192,6 +3200,22 @@ export type CommunitySearchPage = { messages: Message[];
  * Older pages have more.
  */
 more: boolean }
+/**
+ * Which version a community's server runs, and whether a newer one is out.
+ */
+export type CommunityServerStatus = { 
+/**
+ * What the server said it runs; None if it couldn't be reached.
+ */
+version: string | null; 
+/**
+ * The newest community server release; None if it couldn't be found out.
+ */
+latest: string | null; 
+/**
+ * A newer release is out than the server runs.
+ */
+outdated: boolean }
 /**
  * A community you're in, with its channels and members.
  */
