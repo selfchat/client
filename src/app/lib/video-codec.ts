@@ -145,6 +145,23 @@ function annexB(family: CodecFamily): Partial<VideoEncoderConfig> {
   return {};
 }
 
+/** Above this many pixels, the window only offers the graphics card up to `WINDOW_FPS`. */
+const FULL_HD = 1920 * 1088;
+const WINDOW_FPS = 30;
+
+/**
+ * What to ask the window's encoder for. Graphics cards encode 1440p and 4K
+ * well past 60 frames a second, but the window says they can't above 30
+ * and falls back to the processor, at hundreds of megabytes of memory. So
+ * it's asked for 30 and given the real rate; the encoder shares the bitrate
+ * out per frame, so it's asked for that much less.
+ */
+export function forEncoder(c: VideoEncoderConfig): VideoEncoderConfig {
+  const fps = c.framerate ?? WINDOW_FPS;
+  if (c.hardwareAcceleration !== "prefer-hardware" || c.width * c.height <= FULL_HD || fps <= WINDOW_FPS) return c;
+  return { ...c, framerate: WINDOW_FPS, ...(c.bitrate ? { bitrate: Math.round((c.bitrate * WINDOW_FPS) / fps) } : {}) };
+}
+
 /**
  * The encoder to use for a size: the best codec every receiver can decode,
  * on the graphics card first (unless that's turned off), then in software.
@@ -176,7 +193,7 @@ export async function pickEncoder(
   }
   for (const c of tries) {
     try {
-      if ((await VideoEncoder.isConfigSupported(c)).supported) return c;
+      if ((await VideoEncoder.isConfigSupported(forEncoder(c))).supported) return c;
     } catch {
       // Not this one.
     }
@@ -438,7 +455,7 @@ export class VideoSender {
     if (!this.encoder || !this.config) return;
     try {
       this.config = { ...this.config, bitrate: this.bitrate };
-      this.encoder.configure(this.config);
+      this.encoder.configure(forEncoder(this.config));
       if (this.info) this.info = { ...this.info, bitrate: this.bitrate };
     } catch {
       this.restart();
@@ -501,7 +518,7 @@ export class VideoSender {
       },
     });
     try {
-      encoder.configure(config);
+      encoder.configure(forEncoder(config));
     } catch {
       this.onError?.("This device can't encode video for this call.");
       return;

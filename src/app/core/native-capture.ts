@@ -1,22 +1,28 @@
 /**
  * Sharing a screen or window chosen in selfchat's own picker, in the
  * desktop app: the app captures it natively (src-tauri/src/capture.rs) and
- * sends JPEG frames on a channel; they're drawn into a canvas, and the
- * canvas's video track is what the call shares, like any shared screen.
+ * sends JPEG frames on a channel; they become a video track, which is what
+ * the call shares, like any shared screen.
  */
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { CaptureSource } from "./api";
+import type { DetectedGame } from "../lib/game-activity";
 
 const sessions = new WeakMap<MediaStream, number>();
 
 export async function shareGameAudio(stream: MediaStream, channel: string) {
+  // The browser preview shares nothing for real.
+  if (!isTauri()) return;
   const session = sessions.get(stream);
   if (!session) throw new Error("Choose a game window to share its sound.");
   await invoke("share_game_audio", { session, channel });
 }
 
-export function detectGames() {
-  return invoke<string[]>("detect_games");
+/** The games running on this computer, the one used last first. */
+export function detectGames(): Promise<DetectedGame[]> {
+  // The browser preview has a sample one.
+  if (!isTauri()) return Promise.resolve([{ name: "Chess", window: "window:1", icon: null }]);
+  return invoke<DetectedGame[]>("detect_games");
 }
 
 /** Windows only sends a frame when something changes; a still screen is drawn again this often so it keeps going. */
@@ -31,44 +37,125 @@ export async function nativeSources(): Promise<CaptureSource[] | null> {
   }
 }
 
-/** Shares `id` at up to `maxHeight` lines (0: as it is) and `maxFps`; the track ends when its window closes. */
-export async function nativeCapture(id: string, maxHeight: number, maxFps: number): Promise<MediaStream> {
+/** Where a capture's pictures go: the track the call shares. */
+interface Output {
+  track: MediaStreamTrack;
+  /** Shows the next picture. */
+  draw: (jpeg: ArrayBuffer) => Promise<void>;
+  /** Sends the last picture again. */
+  again: () => void;
+  close: () => void;
+}
+
+interface GeneratorTrack extends MediaStreamTrack {
+  writable: WritableStream<VideoFrame>;
+}
+
+/**
+ * Frames decoded straight to video and handed to the encoder as they are:
+ * no canvas in between, which took hundreds of megabytes of graphics
+ * memory. `null` where the window can't do that.
+ */
+function frameOutput(): Output | null {
+  const Generator = (globalThis as { MediaStreamTrackGenerator?: new (o: { kind: "video" }) => GeneratorTrack }).MediaStreamTrackGenerator;
+  if (!Generator || typeof ImageDecoder === "undefined" || typeof VideoFrame === "undefined") return null;
+  const track = new Generator({ kind: "video" });
+  const writer = track.writable.getWriter();
+  let last: VideoFrame | null = null;
+  const show = async (picture: VideoFrame) => {
+    const frame = new VideoFrame(picture, { timestamp: Math.round(performance.now() * 1000) });
+    // The track closes a frame it took; one it refused (it's ending) is ours.
+    await writer.write(frame).catch(() => frame.close());
+  };
+  let closed = false;
+  return {
+    track,
+    async draw(jpeg) {
+      const decoder = new ImageDecoder({ data: jpeg, type: "image/jpeg", transfer: [jpeg] });
+      try {
+        const { image } = await decoder.decode();
+        if (closed) return image.close();
+        last?.close();
+        last = image;
+        await show(image);
+      } finally {
+        decoder.close();
+      }
+    },
+    again: () => void (last && show(last)),
+    close() {
+      closed = true;
+      last?.close();
+      last = null;
+      void writer.close().catch(() => {});
+    },
+  };
+}
+
+/** The same through a canvas, for a window without the above. */
+function canvasOutput(): Output {
   const canvas = document.createElement("canvas");
   canvas.width = 2;
   canvas.height = 2;
   const ctx = canvas.getContext("2d", { alpha: false });
-  if (!ctx) throw new Error("This window can't draw a shared screen.");
-  const fps = Math.max(1, Math.min(60, maxFps || 30));
   // Up to 60 a second: frames go only when drawn, and the capture decides how often.
-  const stream = canvas.captureStream(60);
-  const track = stream.getVideoTracks()[0];
-  if (!track) throw new Error("This window can't share a screen.");
-
-  let session = 0;
-  let done = false;
-  let busy = false;
-  let pending: ArrayBuffer | null = null;
+  const track = canvas.captureStream(60).getVideoTracks()[0];
+  if (!ctx || !track) throw new Error("This window can't share a screen.");
   let last: ImageBitmap | null = null;
-  let lastDrawn = 0;
-  let firstFrame = () => {};
-  const ready = new Promise<void>((resolve) => (firstFrame = resolve));
-
+  let closed = false;
   const paint = (bitmap: ImageBitmap) => {
     if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
     }
     ctx.drawImage(bitmap, 0, 0);
-    lastDrawn = performance.now();
   };
+  return {
+    track,
+    async draw(jpeg) {
+      const bitmap = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
+      if (closed) return bitmap.close();
+      paint(bitmap);
+      last?.close();
+      last = bitmap;
+    },
+    again: () => void (last && paint(last)),
+    close() {
+      closed = true;
+      last?.close();
+      last = null;
+      // Lets go of the canvas's picture now, not when it's next cleaned up.
+      canvas.width = 0;
+      canvas.height = 0;
+    },
+  };
+}
+
+/** Shares `id` at up to `maxHeight` lines (0: as it is) and `maxFps`; the track ends when its window closes. */
+export async function nativeCapture(id: string, maxHeight: number, maxFps: number): Promise<MediaStream> {
+  const output = frameOutput() ?? canvasOutput();
+  const { track } = output;
+  const stream = new MediaStream([track]);
+  const fps = Math.max(1, Math.min(60, maxFps || 30));
+
+  let session = 0;
+  let done = false;
+  let busy = false;
+  let pending: ArrayBuffer | null = null;
+  let lastDrawn = 0;
+  let firstFrame = () => {};
+  const ready = new Promise<void>((resolve) => (firstFrame = resolve));
+
   const redraw = setInterval(() => {
-    if (!done && last && performance.now() - lastDrawn >= REDRAW_MS) paint(last);
+    if (done || busy || performance.now() - lastDrawn < REDRAW_MS) return;
+    lastDrawn = performance.now();
+    output.again();
   }, REDRAW_MS);
 
   const finish = () => {
     clearInterval(redraw);
-    last?.close();
-    last = null;
+    pending = null;
+    output.close();
     sessions.delete(stream);
     if (session) void invoke("stop_capture", { session }).catch(() => {});
   };
@@ -92,15 +179,9 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
   const draw = async (bytes: ArrayBuffer) => {
     busy = true;
     try {
-      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
-      if (done) {
-        bitmap.close();
-      } else {
-        paint(bitmap);
-        last?.close();
-        last = bitmap;
-        firstFrame();
-      }
+      await output.draw(bytes);
+      lastDrawn = performance.now();
+      firstFrame();
     } catch {
       // One frame that didn't decode: the next one comes.
     }
@@ -131,7 +212,7 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
   } catch (e) {
     done = true;
     stopTrack();
-    clearInterval(redraw);
+    finish();
     throw e;
   }
   // Start with a picture rather than an empty frame, unless it's slow to come.

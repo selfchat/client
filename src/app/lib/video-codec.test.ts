@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { codecString, encodeSize, familyOf, qualityCap, videoBitrate } from "./video-codec.ts";
+import { forEncoder, codecString, encodeSize, familyOf, qualityCap, videoBitrate } from "./video-codec.ts";
 
 test("codec strings name their family, at a level that covers the size", () => {
   assert.equal(codecString("h264", 1280, 720, 30), "avc1.640028");
@@ -38,4 +38,15 @@ test("a weak connection caps the picture, a screen less than a camera", () => {
   assert.equal(qualityCap("fair", false), 720);
   assert.equal(qualityCap("good", false), Infinity);
   assert.equal(qualityCap(null, true), Infinity);
+});
+
+test("above full HD at 60 fps, the graphics card is asked for 30 at the same bits a frame", () => {
+  const c = { codec: "avc1.640033", width: 2560, height: 1440, framerate: 60, bitrate: 12_000_000, hardwareAcceleration: "prefer-hardware" } as const;
+  const asked = forEncoder(c);
+  assert.equal(asked.framerate, 30);
+  assert.equal(asked.bitrate, 6_000_000);
+  // What already works is left alone.
+  assert.equal(forEncoder({ ...c, framerate: 30 }).bitrate, 12_000_000);
+  assert.equal(forEncoder({ ...c, width: 1920, height: 1080 }).framerate, 60);
+  assert.equal(forEncoder({ ...c, hardwareAcceleration: "prefer-software" }).framerate, 60);
 });
