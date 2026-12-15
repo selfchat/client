@@ -110,18 +110,16 @@ pub fn ring_notice() {
     let _ = ringing;
 }
 
-/// Your ringtone (Settings › Sounds), or "quiet" on Do not disturb unless
+/// How a call rings: "ring", selfchat's ringtone, or "quiet" on Do not disturb unless
 /// calls may ring through it: the same rule as the app's own ringing.
 fn ringtone() -> String {
-    let Some(s) = current_core().and_then(|c| c.state().ok()).map(|s| s.settings) else { return "chime".into() };
+    let Some(s) = current_core().and_then(|c| c.state().ok()).map(|s| s.settings) else { return "ring".into() };
     let now = selfchat_core::now_ms();
     let dnd = s.status == selfchat_core::UserStatus::DoNotDisturb && s.status_until.is_none_or(|t| t > now);
     if (dnd && !s.ring_on_dnd) || s.ring_volume == 0 {
         "quiet".into()
-    } else if matches!(s.ringtone.as_str(), "chime" | "bells" | "pulse") {
-        s.ringtone
     } else {
-        "chime".into()
+        "ring".into()
     }
 }
 

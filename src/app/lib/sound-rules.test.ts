@@ -29,8 +29,8 @@ test("your switches turn sounds off", () => {
 test("Do not disturb silences messages and ringing, not the call you're in", () => {
   assert.equal(shouldPlay("message", { now: NOW, settings: dnd }), false);
   assert.equal(shouldPlay("mention", { now: NOW, settings: dnd }), false);
-  assert.equal(shouldPlay("ringChime", { now: NOW, settings: dnd }), false);
-  assert.equal(shouldPlay("ringChime", { now: NOW, settings: { ...dnd, ringOnDnd: true } }), true);
+  assert.equal(shouldPlay("ring", { now: NOW, settings: dnd }), false);
+  assert.equal(shouldPlay("ring", { now: NOW, settings: { ...dnd, ringOnDnd: true } }), true);
   assert.equal(shouldPlay("ringback", { now: NOW, settings: dnd }), true);
   assert.equal(shouldPlay("callEnded", { now: NOW, settings: dnd }), true);
   // Do not disturb that has ended doesn't count.

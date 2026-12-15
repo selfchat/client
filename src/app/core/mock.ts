@@ -279,7 +279,6 @@ const defaultSettings: Settings = {
   trayHintShown: false,
   awayAfterMin: 10,
   soundsOff: ["reading"],
-  ringtone: "chime",
   ringVolume: 100,
   ringOnDnd: false,
   gifsSearch: "mailbox",

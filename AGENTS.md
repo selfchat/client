@@ -131,17 +131,28 @@ has one.
 ## Sounds (selfchat/client)
 
 Every sound of selfchat's is made in code with the Web Audio API in
-`src/app/core/sounds.ts`: no audio files, so they're tiny, never
+`src/app/core/sounds.ts`: no audio files (only Android's copy of the
+ringtone, rendered from the same notes), so they're tiny, never
 licensed, and match each other. The one exception is a sound you pick
 yourself for new messages (Settings › Sounds › Your own sound,
 `src/app/lib/custom-sound.ts`); selfchat ships none.
 
-- **A sound is a list of notes** (`freq`, `at`, `length`, `wave`, `gain`)
-  in `SOUNDS`, with a soft attack and a quick fade. Keep them short
-  (under half a second, apart from ringing), soft (sine or triangle
-  waves, gains up to about 0.6) and in the same key as the others (A
-  major: 440, 554.37, 659.25, 880, 1108.73, 1318.51 Hz and octaves), so
-  they sound like one family.
+- **A sound is layers of notes** (`tone`, `freq`, `at`, `length`, `gain`,
+  `pan`) in `SOUNDS` (`src/app/lib/sound-notes.ts`), each on one of
+  selfchat's instruments (`src/app/lib/sound-synth.ts`): `mallet`, `keys`,
+  `glass`, `bubble`, `pad`, `glide`, `thud`, `tick`, `air`. One set for the
+  whole app and one ringtone: no styles to pick.
+- **Never overbearing.** Short (the last note starts within half a second,
+  apart from ringing), soft (`level` about 0.3 at most, less for what you
+  hear often; only ringing is louder), two or three notes, little `room`,
+  and in A major.
+- **Tell sounds apart by instrument and rhythm**, not only by their notes:
+  messages are struck wood, calls are soft chords, coming and going has a
+  breath of air, your own controls click, and trouble breaks up. A test
+  checks that no two sounds of different things are alike.
+- **After changing the ringtone,** run `node scripts/android-ringtone.mts`
+  and commit the file. An Android channel's sound can't change, so give
+  the channel a new name too (`Notifications.kt`).
 - **Meaning by shape:** rising for something arriving or succeeding,
   falling for something ending or failing, a repeated pattern for
   something waiting on you (a call ringing). Two notes is plenty for most.
