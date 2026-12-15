@@ -772,7 +772,32 @@ impl Net {
             .node
             .clone()
             .ok_or_else(|| Error::Protocol("This pairing link is from an older selfchat-server. Update it and try again.".into()))?;
-        self.pair_with(&node_id, link.relay.as_deref(), &link.code).await
+        // A server with open sign-up wants a puzzle solved first.
+        let me = self.core.net_identity()?.cert.identity;
+        let (code, server) = (link.code.clone(), node_id.clone());
+        let code = tokio::task::spawn_blocking(move || crate::open_sign_up::code_for(&code, &me, &server))
+            .await
+            .map_err(|_| Error::Network("Couldn't prepare to join that mailbox server. Try again.".into()))?;
+        self.pair_with(&node_id, link.relay.as_deref(), &code).await
+    }
+
+    /// Joins selfchat's own mailbox server.
+    pub async fn join_selfchat_mailbox(&self) -> Result<()> {
+        let link = crate::selfchat_mailbox()
+            .ok_or_else(|| Error::Protocol("selfchat's mailbox server isn't running yet. Update selfchat and try again.".into()))?;
+        self.pair_mailbox_server(&link).await
+    }
+
+    /// Before selfchat's mailbox server is removed: collects what's waiting
+    /// there, then has it delete the rest of your messages now rather than
+    /// when they expire. Best effort; offline, they expire by themselves.
+    pub async fn leave_selfchat_mailbox(&self, id: &str) {
+        self.collect_from(id).await;
+        let Ok(command) = self.core.release_my_inbox(id) else { return };
+        match self.node_call(id, &NodeRequest::Owner { command }).await {
+            Ok(NodeResponse::Ok) => {}
+            other => tracing::debug!(?other, "couldn't clear the mailbox being removed"),
+        }
     }
 
     /// Pairs with a node given its id, relay hint and pairing code; then
