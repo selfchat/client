@@ -52,6 +52,8 @@ import {
   addToFolder,
   changeFolder,
   folderColor,
+  folderDrop,
+  takeOutAt,
   folderOf,
   keyOf,
   newFolder,
@@ -283,6 +285,22 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
       if (ontoRef.current && !overMiddle(ontoRef.current)) setOnto(null);
     },
   });
+  const column = useRef<HTMLUListElement>(null);
+  const destination = (source: string, y: number) => {
+    if (!column.current) return null;
+    const rows = Array.from(column.current.children, (item) => {
+      const { top, bottom } = item.getBoundingClientRect();
+      return { key: (item as HTMLElement).dataset.railKey!, top, bottom };
+    });
+    return folderDrop(rows, source, y);
+  };
+  const dropOnto = (d: string, target: string) => {
+    if (target.startsWith("folder:")) set(addToFolder(rail, d, target.slice("folder:".length)));
+    else {
+      const folders = rail.filter((e) => e.kind === "folder").length;
+      set(newFolder(rail, target, { id: `f${Date.now().toString(36)}`, name: "Folder", color: FOLDER_COLORS[folders % FOLDER_COLORS.length]! }, d));
+    }
+  };
   const dropped = () => {
     dragging.current = false;
     const target = ontoRef.current;
@@ -291,11 +309,7 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
     setOnto(null);
     if (target && d && !d.startsWith("folder:")) {
       setOrder(keys);
-      if (target.startsWith("folder:")) set(addToFolder(rail, d, target.slice("folder:".length)));
-      else {
-        const folders = rail.filter((e) => e.kind === "folder").length;
-        set(newFolder(rail, target, { id: `f${Date.now().toString(36)}`, name: "Folder", color: FOLDER_COLORS[folders % FOLDER_COLORS.length]! }, d));
-      }
+      dropOnto(d, target);
       return;
     }
     if (order.join("|") !== joined) set(reorder(rail, order));
@@ -313,6 +327,7 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
         </>
       )}
       <Reorder.Group
+        ref={column}
         as="ul"
         axis="y"
         values={order}
@@ -364,7 +379,15 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
               onFolderMenu={(ev) => menu.open(ev, folderItems(e))}
               onDropped={dropped}
               onReorder={(ids) => set(reorderFolder(rail, e.id, ids))}
-              onTakeOut={(id) => set(takeOut(rail, id))}
+              onInnerDrag={(y) => setOnto(destination(keyOf(e), y)?.target ?? null)}
+              onInnerDrop={(id, y) => {
+                setOnto(null);
+                const drop = destination(keyOf(e), y);
+                if (!drop) return false;
+                if (drop.target !== undefined) dropOnto(id, drop.target);
+                else set(takeOutAt(rail, id, drop.index));
+                return true;
+              }}
               drag={dragHandlers(keyOf(e))}
               dropTarget={onto === keyOf(e)}
             />
@@ -430,7 +453,7 @@ function Badge({ count }: { count: number }) {
 
 interface DragHandlers {
   onDragStart: () => void;
-  onDrag: () => void;
+  onDrag: (y: number) => void;
 }
 
 function RailItem({
@@ -460,10 +483,10 @@ function RailItem({
       transition={spring.smooth}
       whileDrag={{ scale: 1.08, zIndex: 10 }}
       onDragStart={drag?.onDragStart}
-      onDrag={drag?.onDrag}
+      onDrag={(_, info) => drag?.onDrag(info.point.y - window.scrollY)}
       onDragEnd={(_, info) => onDropped({ y: info.point.y - window.scrollY })}
       data-rail-key={c.id}
-      className="relative flex w-full justify-center"
+      className="relative flex w-full touch-none justify-center"
     >
       {/* Held over it: drop to make a folder. */}
       {dropTarget && <span aria-hidden className="pointer-events-none absolute -inset-y-1 left-1/2 w-[52px] -translate-x-1/2 rounded-[17px] bg-volt-soft ring-2 ring-volt" />}
@@ -573,7 +596,8 @@ function FolderItem({
   onFolderMenu,
   onDropped,
   onReorder,
-  onTakeOut,
+  onInnerDrag,
+  onInnerDrop,
   drag,
   dropTarget,
 }: {
@@ -585,11 +609,12 @@ function FolderItem({
   onDropped: () => void;
   onReorder: (ids: string[]) => void;
   /** A community dragged out of the open folder. */
-  onTakeOut: (id: string) => void;
+  onInnerDrag: (y: number) => void;
+  onInnerDrop: (id: string, y: number) => boolean;
   drag: DragHandlers;
   dropTarget: boolean;
 }) {
-  const list = useRef<HTMLUListElement>(null);
+  const [moving, setMoving] = useState(false);
   const controls = useDragControls();
   const isOpen = useOpenFolders((s) => s.open.includes(folder.id));
   const toggle = useOpenFolders((s) => s.toggle);
@@ -609,10 +634,10 @@ function FolderItem({
       transition={spring.smooth}
       whileDrag={{ scale: 1.05, zIndex: 10 }}
       onDragStart={drag.onDragStart}
-      onDrag={drag.onDrag}
+      onDrag={(_, info) => drag.onDrag(info.point.y - window.scrollY)}
       onDragEnd={onDropped}
       data-rail-key={`folder:${folder.id}`}
-      className="relative flex w-full flex-col items-center"
+      className={cn("relative flex w-full flex-col items-center", moving && "z-20")}
     >
       {dropTarget && <span aria-hidden className="pointer-events-none absolute -top-1 left-1/2 h-[52px] w-[52px] -translate-x-1/2 rounded-[17px] bg-volt-soft ring-2 ring-volt" />}
       {!isOpen && holdsActive && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-2 bottom-2 -left-px w-[3px] rounded-r-full bg-volt" />}
@@ -630,9 +655,8 @@ function FolderItem({
         />
         <AnimatePresence initial={false}>
           {isOpen && (
-            <motion.div {...collapse} className="w-full overflow-hidden">
+            <motion.div key="contents" {...collapse} className={cn("w-full", !moving && "overflow-hidden")}>
               <Reorder.Group
-                ref={list}
                 as="ul"
                 axis="y"
                 values={inner}
@@ -648,10 +672,10 @@ function FolderItem({
                       community={c}
                       active={id === active}
                       onContextMenu={(e) => onMenu(e, c)}
+                      drag={{ onDragStart: () => setMoving(true), onDrag: onInnerDrag }}
                       onDropped={({ y }) => {
-                        // Let go outside the folder: it comes out, where the folder is.
-                        const r = list.current?.getBoundingClientRect();
-                        if (r && (y < r.top - 24 || y > r.bottom + 12)) return onTakeOut(id);
+                        setMoving(false);
+                        if (onInnerDrop(id, y)) return;
                         if (inner.join("|") !== innerKey) onReorder(inner);
                       }}
                     />

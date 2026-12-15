@@ -51,6 +51,26 @@ export function folderOf(rail: RailEntry[], communityId: string): Folder | undef
   return rail.find((e): e is Folder => e.kind === "folder" && e.communities.includes(communityId));
 }
 
+/** Measure the main list only. The item being dragged moves inside its
+ * folder, so its own rectangle cannot tell us where it will land. */
+export function folderDrop(rows: { key: string; top: number; bottom: number }[], source: string, y: number) {
+  for (const [index, row] of rows.entries()) {
+    if (y < row.top) return { index };
+    if (y > row.bottom) continue;
+    const edge = Math.min(44, row.bottom - row.top) * 0.28;
+    if (y < row.top + edge) return { index };
+    if (y > row.bottom - edge) return { index: index + 1 };
+    return row.key === source ? null : { target: row.key };
+  }
+  return { index: rows.length };
+}
+
+/** Insert at a gap counted before removing the possibly empty source folder. */
+export function takeOutAt(rail: RailEntry[], id: string, index: number): RailEntry[] {
+  if (!folderOf(rail, id)) return rail;
+  return [...without(rail.slice(0, index), id), { kind: "community", id }, ...without(rail.slice(index), id)];
+}
+
 /** Takes a community out of wherever it is (dropping a folder it leaves empty). */
 function without(rail: RailEntry[], communityId: string): RailEntry[] {
   return rail.flatMap((e): RailEntry[] => {

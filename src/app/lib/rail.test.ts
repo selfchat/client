@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addToFolder, changeFolder, folderOf, newFolder, railOf, removeFolder, reorder, reorderFolder, search, takeOut, type RailEntry } from "./rail.ts";
+import { folderDrop, takeOutAt, addToFolder, changeFolder, folderOf, newFolder, railOf, removeFolder, reorder, reorderFolder, search, takeOut, type RailEntry } from "./rail.ts";
 
 const c = (id: string): RailEntry => ({ kind: "community", id });
 const ids = (rail: RailEntry[]) => rail.map((e) => (e.kind === "folder" ? `[${e.name}: ${e.communities.join(" ")}]` : e.id)).join(" ");
@@ -56,4 +56,32 @@ test("search finds by words, names that start with them first", () => {
     ["1"],
   );
   assert.equal(search(list, " ").length, 3);
+});
+
+test("dragging out lands in the chosen gap, even when the source disappears", () => {
+  const rail = newFolder(["a", "b", "c", "d"].map(c), "b", { id: "f", name: "Games", color: "sky" });
+  assert.equal(ids(takeOutAt(rail, "b", 0)), "b a c d");
+  assert.equal(ids(takeOutAt(rail, "b", 3)), "a c b d");
+  assert.equal(ids(takeOutAt(rail, "b", 4)), "a c d b");
+  const two = addToFolder(rail, "d", "f");
+  assert.equal(ids(takeOutAt(two, "b", 3)), "a [Games: d] c b");
+  assert.equal(ids(newFolder(two, "a", { id: "g", name: "New", color: "rose" }, "b")), "[New: a b] [Games: d] c");
+  assert.equal(ids(addToFolder(newFolder(rail, "a", { id: "g", name: "New", color: "rose" }), "b", "g")), "[New: a b] c d");
+});
+
+test("folder drops distinguish gaps, the source, communities and open or closed folders", () => {
+  const at = (y: number) => folderDrop([
+    { key: "folder:f", top: 0, bottom: 150 },
+    { key: "a", top: 158, bottom: 202 },
+    { key: "folder:g", top: 210, bottom: 254 },
+    { key: "folder:h", top: 262, bottom: 460 },
+  ], "folder:f", y);
+  assert.deepEqual(at(-1), { index: 0 });
+  assert.equal(at(100), null);
+  assert.deepEqual(at(154), { index: 1 });
+  assert.deepEqual(at(180), { target: "a" });
+  assert.deepEqual(at(200), { index: 2 });
+  assert.deepEqual(at(232), { target: "folder:g" });
+  assert.deepEqual(at(400), { target: "folder:h" });
+  assert.deepEqual(at(480), { index: 4 });
 });
