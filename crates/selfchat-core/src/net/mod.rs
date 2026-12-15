@@ -207,14 +207,17 @@ pub struct Net {
     community_reads: Mutex<HashMap<String, u64>>,
     /// Wakes the community loop: your name may have changed.
     community_wake: Arc<Notify>,
+    /// The game each community was last told you're playing, by server and
+    /// community, and the ones being told now.
+    community_games: Mutex<community::Told>,
     /// Files in community messages, fetched for this run only.
     community_files: community_files::CommunityFiles,
     /// When each of your nodes last got fresh key packages.
     restocked: Mutex<HashMap<String, i64>>,
     /// Devices that just failed to connect, until when.
     unreachable: Mutex<HashMap<String, i64>>,
-    /// The presence last sent to friends.
-    sent_presence: Mutex<Option<crate::Presence>>,
+    /// The presence and game last sent to friends.
+    sent_presence: Mutex<Option<(crate::Presence, Option<crate::GameActivity>)>>,
     /// Held while sending your status, so an older status (an answer to a
     /// friend's hello) can't arrive after a newer one.
     presence_sending: tokio::sync::Mutex<()>,
@@ -376,6 +379,7 @@ impl Net {
             community_features: Mutex::new(HashMap::new()),
             community_reads: Mutex::new(HashMap::new()),
             community_wake: Arc::new(Notify::new()),
+            community_games: Mutex::default(),
             community_files: community_files::CommunityFiles::new(core.files_dir().with_file_name("community-files")),
             restocked: Mutex::new(HashMap::new()),
             unreachable: Mutex::new(HashMap::new()),
@@ -1121,7 +1125,8 @@ impl Net {
             crate::Presence::Offline | crate::Presence::Checking => dm::PresenceState::Offline,
         };
         let from = self.core.net_identity().ok()?.cert;
-        Some(Request::Presence { from, presence: dm::Presence { state, ttl: PRESENCE_TTL_SECS } })
+        let game = self.core.game_for_friends().filter(|_| state != dm::PresenceState::Offline);
+        Some(Request::Presence { from, presence: dm::Presence { state, ttl: PRESENCE_TTL_SECS, game } })
     }
 
     /// Sends a presence to every friend's devices, in parallel.
@@ -1407,7 +1412,7 @@ impl Net {
         let now = {
             let mut sent = self.sent_presence.lock().expect("presence lock");
             let now = self.core.my_presence();
-            *sent = Some(now);
+            *sent = Some((now, self.core.game_for_friends()));
             now
         };
         let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(now)).await;
@@ -1440,14 +1445,15 @@ impl Net {
                 self.conns.lock().expect("conns lock").retain(|_, c| c.close_reason().is_none());
             }
         }
-        // Tell friends when your status changes. Read under the same lock
+        // Tell friends when your status or game changes. Read under the same lock
         // the first hello takes, so a change can't slip between the two.
         let (now, changed) = {
             let mut sent = self.sent_presence.lock().expect("presence lock");
             let now = self.core.my_presence();
-            let changed = sent.is_some() && *sent != Some(now);
+            let shown = Some((now, self.core.game_for_friends()));
+            let changed = sent.is_some() && *sent != shown;
             if changed {
-                *sent = Some(now);
+                *sent = shown;
             }
             (now, changed)
         };
@@ -1455,6 +1461,8 @@ impl Net {
             let n = self.clone();
             tokio::spawn(async move { n.broadcast_presence(now).await });
         }
+        // Your communities see your game too.
+        self.share_games();
         // Friends just added: find their devices on the DHT now.
         let lookups = self.core.take_lookups();
         if !lookups.is_empty() && self.dht.is_some() {
@@ -1768,7 +1776,7 @@ impl Net {
                 let presence = {
                     let mut sent = n.sent_presence.lock().expect("presence lock");
                     let now = n.core.my_presence();
-                    *sent = Some(now);
+                    *sent = Some((now, n.core.game_for_friends()));
                     now
                 };
                 n.broadcast_presence(presence).await;

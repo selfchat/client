@@ -992,7 +992,9 @@ impl Core {
                         dm::PresenceState::Busy => crate::Presence::Busy,
                         dm::PresenceState::Offline => crate::Presence::Offline,
                     };
-                    self.set_presence(&from.identity, p, presence.ttl);
+                    // Going offline ends the game too.
+                    let game = presence.game.filter(|_| p != crate::Presence::Offline);
+                    self.set_presence(&from.identity, &from.device, p, game, presence.ttl);
                     Ok((Response::Ok, vec![]))
                 }
                 Request::KeyPackage { ref first, .. } if !Self::first_contact_allowed(s, &from.identity, first.as_ref())? => {

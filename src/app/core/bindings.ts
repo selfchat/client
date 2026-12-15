@@ -589,6 +589,18 @@ async setIdle(idle: boolean) : Promise<Result<null, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The game running on this computer, for your friends and communities to
+ * see, and who it's hidden from. Nothing when you stopped playing.
+ */
+async setGame(game: GameActivity | null, hideFromFriends: boolean, hiddenIn: string[]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_game", { game, hideFromFriends, hiddenIn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async connectionCheck() : Promise<Result<CheckItem[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("connection_check") };
@@ -3229,6 +3241,10 @@ loose: string[]; categories: CommunityCategoryView[];
  */
 voice: CommunityVoiceView[]; 
 /**
+ * The games its members are playing, by identity.
+ */
+playing: Partial<{ [key in string]: GameActivity }>; 
+/**
  * The community's own emoji, written `:name:`.
  */
 emoji: CommunityEmojiView[]; 
@@ -3321,7 +3337,11 @@ safetyCode: string;
 /**
  * Their status, as far as this device has heard.
  */
-presence: Presence; addedAt: number; 
+presence: Presence; 
+/**
+ * The game they're playing, if they show it.
+ */
+game: GameActivity | null; addedAt: number; 
 /**
  * On your friends list. People you only know from a group aren't.
  */

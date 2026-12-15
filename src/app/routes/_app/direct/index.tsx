@@ -268,7 +268,7 @@ function FriendRow({ contact: c }: { contact: Contact }) {
       <button type="button" onClick={message} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <span className="min-w-0">
           <span className="block truncate font-medium text-fg">{c.name}</span>
-          <PresenceLabel presence={c.presence} status={c.status} className="block truncate text-[12.5px] text-faint" />
+          <PresenceLabel presence={c.presence} status={c.status} game={c.game} className="block truncate text-[12.5px] text-faint" />
         </span>
       </button>
       <Button

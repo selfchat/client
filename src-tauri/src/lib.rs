@@ -113,6 +113,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             forget_mailbox_device,
             set_status,
             set_idle,
+            set_game,
             connection_check,
             export_backup,
             start_device_code,

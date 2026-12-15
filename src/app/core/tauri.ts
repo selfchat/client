@@ -377,6 +377,9 @@ export const tauriApi: CoreApi = {
   setIdle: async (idle) => {
     await un(commands.setIdle(idle));
   },
+  setGame: async (game, hideFromFriends, hiddenIn) => {
+    await un(commands.setGame(game, hideFromFriends, hiddenIn));
+  },
   connectionCheck: () => un(commands.connectionCheck()),
   startDeviceCode: (code) => un(commands.startDeviceCode(code ?? null)),
   deviceCodeStatus: () => un(commands.deviceCodeStatus()),

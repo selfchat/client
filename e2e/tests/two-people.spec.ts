@@ -51,3 +51,34 @@ test("blocking stops messages", async ({}, info) => {
   await bob.page.waitForTimeout(15_000);
   await expect(message(bob, "After the block")).toHaveCount(0);
 });
+
+test("friends see the game you're playing, until you hide it", async ({}, info) => {
+  const [alice, bob] = await devices(info, "Alice", "Bob");
+  await createAccount(alice);
+  await createAccount(bob);
+  await befriend(alice, bob);
+  await send(alice, "Hello Bob");
+  await expect(message(bob, "Hello Bob")).toBeVisible();
+
+  // As if a game was found running on Alice's computer.
+  const play = (title: string | null, hideFromFriends = false) =>
+    alice.page.evaluate(
+      ([title, hideFromFriends]) =>
+        (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke("set_game", {
+          game: title && { title, details: "", join: "", started: Math.floor(Date.now() / 1000) - 600 },
+          hideFromFriends,
+          hiddenIn: [],
+        }),
+      [title, hideFromFriends] as const,
+    );
+  const seen = bob.page.getByText("Playing Chess");
+  await play("Chess");
+  // In Bob's chat list and at the top of the chat.
+  await expect(seen).toHaveCount(2);
+  await play("Chess", true);
+  await expect(seen).toHaveCount(0);
+  await play("Chess");
+  await expect(seen).toHaveCount(2);
+  await play(null);
+  await expect(seen).toHaveCount(0);
+});

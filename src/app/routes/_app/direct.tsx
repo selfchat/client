@@ -11,6 +11,7 @@ import { BellOff, ChevronDown, ChevronLeft, MessageCircle, Phone, Plus, Users } 
 import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
 import { useChats, useProfile, useTyping } from "../../core/queries";
+import { PlayingLine } from "../../components/member-doing";
 import { MeCard } from "../../components/status-menu";
 import { FilesArriving } from "../../components/files-arriving";
 import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
@@ -127,6 +128,8 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
         <span className="font-medium text-danger">Draft:</span>{" "}
         {draft.text.trim() || (files === 1 ? "1 file" : `${files} files`)}
       </span>
+    ) : person?.friend && !person.blocked && person.game && !chat.unread && last?.status !== "failed" ? (
+      <PlayingLine game={person.game} />
     ) : last?.mine && !chat.left ? (
       <span className="flex items-center gap-1">
         <StatusIcon status={last.status} className="size-3 shrink-0" />

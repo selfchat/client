@@ -43,6 +43,14 @@ pub(super) fn decode<T: for<'de> serde::Deserialize<'de>>(body: &[u8]) -> Result
     serde_json::from_slice(body).map_err(|_| unexpected())
 }
 
+/// Games told to communities, by (server, community).
+#[derive(Default)]
+pub(super) struct Told {
+    games: std::collections::HashMap<(String, String), crate::GameActivity>,
+    /// Being told now: one at a time each, so they arrive in order.
+    telling: std::collections::HashSet<(String, String)>,
+}
+
 impl Net {
     /// A signed-in connection to a community server, reusing an open one.
     pub(super) async fn community_conn(&self, server: &str) -> Result<Connection> {
@@ -73,6 +81,8 @@ impl Net {
         // A new sign-in: tell it your name again (it may have been
         // updated meanwhile to know names). The community loop does.
         self.community_profiles.lock().expect("community profiles lock").remove(server);
+        // It forgot your game when the last connection closed.
+        self.community_games.lock().expect("community games lock").games.retain(|(s, _), _| s != server);
         self.community_wake.notify_one();
         Ok(conn)
     }
@@ -692,6 +702,7 @@ impl Net {
                 let Some(n) = weak.upgrade() else { return };
                 n.sync_communities();
                 n.share_profile();
+                n.share_games();
                 // Woken early when something changes, such as your name.
                 let wake = n.community_wake.clone();
                 drop(n);
@@ -736,6 +747,59 @@ impl Net {
                 self.community_profiles.lock().expect("community profiles lock").insert(server.into(), (name, name_color));
             }
             Err(e) => tracing::debug!(%server, error = %e, "couldn't share your name with a community server"),
+        }
+    }
+
+    /// Tells each community the game you're playing, or that you stopped,
+    /// where it doesn't know yet. Servers without the `games` feature, and
+    /// ones you aren't signed in to, aren't asked: signing in comes back
+    /// here.
+    pub(super) fn share_games(&self) {
+        let Ok(known) = self.core.known_communities() else { return };
+        for c in known {
+            if !self.features_of(&c.server).iter().any(|f| f == "games") {
+                continue;
+            }
+            let game = self.core.game_for_community(&c.id);
+            let key = (c.server, c.id);
+            {
+                let mut told = self.community_games.lock().expect("community games lock");
+                if told.games.get(&key) == game.as_ref() || !told.telling.insert(key.clone()) {
+                    continue;
+                }
+            }
+            let weak = self.weak();
+            tokio::spawn(async move {
+                let Some(n) = weak.upgrade() else { return };
+                let req = CommunityRequest::SetGame { community: key.1.clone(), game: game.clone() };
+                let res = n.community_call(&key.0, &req).await;
+                let done = match res {
+                    Ok(_) => true,
+                    // Refused (or too often): tried again when it changes.
+                    Err(Error::Protocol(ref e)) => {
+                        tracing::debug!(error = %e, "a community refused your game");
+                        true
+                    }
+                    Err(ref e) => {
+                        tracing::debug!(error = %e, "couldn't tell a community your game");
+                        false
+                    }
+                };
+                {
+                    let mut told = n.community_games.lock().expect("community games lock");
+                    told.telling.remove(&key);
+                    if done {
+                        match game {
+                            Some(g) => told.games.insert(key, g),
+                            None => told.games.remove(&key),
+                        };
+                    }
+                }
+                // It may have changed meanwhile.
+                if done {
+                    n.community_wake.notify_one();
+                }
+            });
         }
     }
 
