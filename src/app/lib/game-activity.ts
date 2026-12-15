@@ -16,8 +16,19 @@ export function playingTime(started: number, now: number): string {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-/** Keep the current game while it runs. Never move an invite to another game. */
-export function detectedGame(names: string[], previous: string | null): string | null {
-  if (previous && names.includes(previous)) return previous;
-  return names.length === 1 ? names[0]! : null;
+/** A game running on this computer. */
+export interface DetectedGame {
+  name: string;
+  /** Its window, to share it; null while it's minimised. */
+  window: string | null;
+  icon: string | null;
+}
+
+/**
+ * The game you're playing, of those running (the one used last comes
+ * first). A minimised game isn't the one you're playing if another is open;
+ * with all of them minimised, the one from before stays.
+ */
+export function runningGame(games: DetectedGame[], before: DetectedGame | null): DetectedGame | null {
+  return games.find((g) => g.window) ?? games.find((g) => g.name === before?.name) ?? games[0] ?? null;
 }

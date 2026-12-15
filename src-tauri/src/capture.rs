@@ -20,8 +20,18 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 /// The commands here, for the handler in `lib.rs`.
 pub const COMMANDS: [&str; 6] = ["detect_games", "share_game_audio", "capture_sources", "start_capture", "stop_capture", "set_capture_limits"];
 
+/// A game running on this computer (`DetectedGame` in the app).
+#[derive(Debug, Clone, Serialize)]
+pub struct Game {
+    pub name: String,
+    /// Its window, to share it; None while it's minimised.
+    pub window: Option<String>,
+    pub icon: Option<String>,
+}
+
+/// The games running now, the one used last first (see `games.rs`).
 #[tauri::command]
-pub async fn detect_games() -> Vec<String> {
+pub async fn detect_games() -> Vec<Game> {
     #[cfg(windows)]
     return tauri::async_runtime::spawn_blocking(imp::games).await.unwrap_or_default();
     #[cfg(not(windows))]
@@ -160,11 +170,11 @@ mod imp {
     use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
     use windows::Win32::UI::WindowsAndMessaging::{
         DrawIconEx, EnumWindows, GetClassLongPtrW, GetClassNameW, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SendMessageW, DI_NORMAL, GCLP_HICON, GCLP_HICONSM, GWL_EXSTYLE, GW_OWNER, HICON,
-        ICON_BIG, ICON_SMALL2, WM_GETICON, WS_EX_TOOLWINDOW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SendMessageTimeoutW, DI_NORMAL, GCLP_HICON, GCLP_HICONSM, GWL_EXSTYLE, GW_OWNER, HICON,
+        ICON_BIG, ICON_SMALL2, SMTO_ABORTIFHUNG, WM_GETICON, WS_EX_TOOLWINDOW,
     };
 
-    use super::{scaled, Source};
+    use super::{scaled, Game, Source};
 
     /// How wide the picker's pictures are.
     const THUMB_WIDTH: u32 = 400;
@@ -412,37 +422,17 @@ mod imp {
         Some(chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or(stem))
     }
 
-    fn game_path(path: &str) -> bool {
-        let Some(dir) = std::path::Path::new(path).parent() else { return false };
-        let lower = path.to_ascii_lowercase().replace(char::from(92), "/");
-        // Avoid probing network paths or treating launcher helpers as games.
-        if lower.starts_with("//") || !lower.ends_with(".exe") { return false; }
-        let file = lower.rsplit('/').next().unwrap_or_default();
-        if ["launcher", "crashreport", "crashpad", "unins", "updater", "anticheat"].iter().any(|word| file.contains(word)) {
-            return false;
-        }
-        lower.ends_with("-win64-shipping.exe") || lower.contains("/steamapps/common/")
-            || lower.contains("/xboxgames/") || dir.join("UnityPlayer.dll").is_file()
-            || dir.join("gameinfo.txt").is_file()
-    }
+    /// Icons of games already seen, by program: they're asked for once.
+    static GAME_ICONS: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 
-    #[test]
-    fn detects_game_installations_without_using_window_titles() {
-        assert!(game_path("C:/Library/SteamApps/Common/Chess/Chess.exe"));
-        assert!(game_path("C:/XboxGames/Chess/Content/Chess.exe"));
-        assert!(game_path("C:/Games/Chess-Win64-Shipping.exe"));
-        assert!(!game_path("C:/Library/steamapps/common/Chess/CrashReporter.exe"));
-        assert!(!game_path("C:/Tools/Notes.exe"));
-        assert!(!game_path("//remote/steamapps/common/Chess/Chess.exe"));
-    }
-
-    pub fn games() -> Vec<String> {
-        // Include minimised games. Never read titles or capture thumbnails.
+    pub fn games() -> Vec<Game> {
+        // Front to back, minimised ones included. Never reads titles or takes pictures.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- synchronous window enumeration
         unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
             // SAFETY: EnumWindows calls synchronously with the Vec below.
             // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- synchronous window enumeration
             unsafe {
-                if IsWindowVisible(hwnd).as_bool() && GetWindow(hwnd, GW_OWNER).is_err() {
+                if IsWindowVisible(hwnd).as_bool() && !GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
                     (*(data.0 as *mut Vec<HWND>)).push(hwnd);
                 }
             }
@@ -452,16 +442,31 @@ mod imp {
         // SAFETY: the callback borrows windows only for this call.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- synchronous window enumeration
         unsafe { let _ = EnumWindows(Some(collect), LPARAM(&mut windows as *mut _ as isize)); }
-        let mut games = Vec::new();
+        let marked = crate::games::marked_by_windows();
+        let mut games: Vec<Game> = Vec::new();
         for hwnd in windows {
             let Some(path) = executable(hwnd) else { continue };
-            if !game_path(&path) { continue; }
-            if let Some(name) = program_name(&path) {
-                if !name.trim().is_empty() && name.len() <= 96 && !games.contains(&name) { games.push(name); }
+            if !crate::games::is_game(&path, &marked) { continue; }
+            let Some(name) = crate::games::name(&path, description(&path)) else { continue };
+            let window = shareable(hwnd).then(|| format!("window:{}", hwnd.0 as isize));
+            // One game can have several windows: keep one that can be shared.
+            if let Some(seen) = games.iter_mut().find(|g| g.name == name) {
+                seen.window = seen.window.take().or(window);
+                continue;
             }
+            games.push(Game { name, window, icon: game_icon(&path, hwnd) });
         }
-        games.sort();
+        games.sort_by_key(|g| g.window.is_none());
         games
+    }
+
+    fn game_icon(path: &str, hwnd: HWND) -> Option<String> {
+        if let Some(icon) = GAME_ICONS.lock().ok()?.get_or_insert_default().get(path) {
+            return icon.clone();
+        }
+        let icon = wic().ok().and_then(|f| icon(&f, hwnd)).map(|b| data_url("image/png", &b));
+        GAME_ICONS.lock().ok()?.get_or_insert_default().insert(path.to_string(), icon.clone());
+        icon
     }
 
     /// The name a program gives itself ("Microsoft Edge"), from its file's
@@ -599,13 +604,21 @@ mod imp {
         }
     }
 
+    /// The icon a window answers with. An app that stopped answering doesn't hold this up.
+    fn asked_icon(hwnd: HWND, size: u32) -> isize {
+        let mut handle = 0usize;
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
+        unsafe { SendMessageTimeoutW(hwnd, WM_GETICON, WPARAM(size as usize), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut handle)) };
+        handle as isize
+    }
+
     /// The window's app icon, as PNG.
     fn icon(f: &IWICImagingFactory, hwnd: HWND) -> Option<Vec<u8>> {
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         unsafe {
-            let mut handle = SendMessageW(hwnd, WM_GETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(0))).0;
+            let mut handle = asked_icon(hwnd, ICON_BIG);
             if handle == 0 {
-                handle = SendMessageW(hwnd, WM_GETICON, Some(WPARAM(ICON_SMALL2 as usize)), Some(LPARAM(0))).0;
+                handle = asked_icon(hwnd, ICON_SMALL2);
             }
             if handle == 0 {
                 handle = GetClassLongPtrW(hwnd, GCLP_HICON) as isize;

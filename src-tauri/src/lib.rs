@@ -5,6 +5,8 @@ mod audio;
 mod capture;
 #[cfg(windows)]
 mod game_audio;
+#[cfg(windows)]
+mod games;
 mod commands;
 mod files;
 mod hello;

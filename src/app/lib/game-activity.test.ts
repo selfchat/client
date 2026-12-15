@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detectedGame, gameLink, playingTime } from "./game-activity.ts";
+import { gameLink, playingTime, runningGame } from "./game-activity.ts";
 
 test("game invites only open secure web links without credentials", () => {
   assert.equal(gameLink("https://example.org/join?id=2"), "https://example.org/join?id=2");
@@ -16,10 +16,12 @@ test("elapsed game time is bounded and tolerates clock differences", () => {
   assert.equal(playingTime(0, Date.now()), "");
 });
 
-test("detection keeps a running game, clears on exit and avoids ambiguous choices", () => {
-  assert.equal(detectedGame(["Chess"], null), "Chess");
-  assert.equal(detectedGame(["Chess", "Cards"], "Cards"), "Cards");
-  assert.equal(detectedGame(["Chess", "Cards"], null), null);
-  assert.equal(detectedGame(["Chess"], "Cards"), "Chess");
-  assert.equal(detectedGame([], "Chess"), null);
+test("the game being played is the open one used last", () => {
+  const open = (name: string) => ({ name, window: `window:${name}`, icon: null });
+  const minimised = (name: string) => ({ name, window: null, icon: null });
+  assert.equal(runningGame([open("Chess")], null)?.name, "Chess");
+  assert.equal(runningGame([open("Cards"), open("Chess")], open("Chess"))?.name, "Cards");
+  assert.equal(runningGame([minimised("Cards"), open("Chess")], open("Cards"))?.name, "Chess");
+  assert.equal(runningGame([minimised("Cards"), minimised("Chess")], open("Chess"))?.name, "Chess");
+  assert.equal(runningGame([], open("Chess")), null);
 });
