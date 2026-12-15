@@ -492,7 +492,7 @@ export function useCallPeople(chatId: string | undefined) {
 
 /** The way out of the call: solid red, wherever it is. */
 export function LeaveButton({ call, big = false }: { call: CallInfo; big?: boolean }) {
-  const label = inVoiceChannel(call) ? "Leave voice channel" : call.state === "ringing" ? "Cancel call" : "Hang up";
+  const label = inVoiceChannel(call) ? "Leave voice channel" : call.state === "ringing" ? "Cancel call" : "End call";
   return (
     <Button
       size={big ? "icon" : "icon-sm"}
