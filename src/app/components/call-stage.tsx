@@ -2,19 +2,21 @@
  * A call on screen, the same for voice channels, groups and friends: a tile
  * for each person in it and for each shared screen, as big as the space
  * allows. Click a screen or a camera to watch it large with everyone under
- * it, and again to go back. The call's buttons are along the bottom.
+ * it, and again to go back. Watch several screens at once, side by side or
+ * one large with the others under it; × stops watching one. The call's
+ * buttons are along the bottom.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { create } from "zustand";
-import { ChevronDown, ChevronUp, Maximize, MicOff, MonitorUp, MonitorX, UserPlus, Users, Video, Volume2, VolumeOff } from "@selfchat/ui/icons";
-import { Avatar, Button, Shimmer, Spinner, cn, collapse, fade, pop, spring } from "@selfchat/ui";
+import { ChevronDown, ChevronUp, LayoutGrid, Maximize, Maximize2, MicOff, MonitorUp, MonitorX, UserPlus, Users, Video, Volume2, VolumeOff, X } from "@selfchat/ui/icons";
+import { Avatar, Button, Shimmer, cn, collapse, fade, pop, spring } from "@selfchat/ui";
 import type { CallInfo, CallQuality, ChatSummary } from "../core/api";
 import { may, type Channel, type Community } from "../core/communities";
 import { useCall, useProfile } from "../core/queries";
-import { stopScreenShare, useMyVideo, useScreenShare, useShowingTracks, useVideoShowing } from "../core/video";
+import { stopScreenShare, useMyVideo, useScreenShare, useShowingTracks } from "../core/video";
+import { focusOn, stopWatching, stopWatchingAll, useWatching, watchCamera, watchedOf, watchOnly, watchToo } from "../core/watching";
 import { QUALITY_TEXT } from "../lib/call-details";
 import { menuAtButton, type MenuPoint } from "../lib/menu-point";
 import { tileGrid } from "../lib/tile-grid";
@@ -50,15 +52,11 @@ interface StageMenu {
   volume?: (person: StagePerson, x: number, y: number) => void;
 }
 
-/** Whose shared screen or camera you're watching large, if anyone's. */
-const useWatching = create<{ person: string | null; track: VideoTrackName }>(() => ({ person: null, track: "screen" }));
-const watch = (person: string | null, track: VideoTrackName = "screen") => useWatching.setState({ person, track });
-
-/** Goes to the voice channel and shows this person's shared screen large. */
+/** Goes to the voice channel and shows this person's shared screen large, with any others you're watching. */
 export function useWatchStream(community: Community, channel: Channel) {
   const navigate = useNavigate();
   return (person: string) => {
-    watch(person);
+    watchToo(person);
     void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: channel.id } });
   };
 }
@@ -66,18 +64,8 @@ export function useWatchStream(community: Community, channel: Channel) {
 /** Someone's shared screen, as it arrives; yours as others see it. */
 function Screen({ person }: { person: VoicePerson }) {
   const mine = useScreenShare((s) => s.stream);
-  const showing = useVideoShowing(person.id, "screen");
   if (person.you) return mine ? <MyScreenPreview stream={mine} /> : null;
-  return (
-    <>
-      <PersonVideo identity={person.id} name={person.name} track="screen" />
-      {!showing && (
-        <span className="absolute inset-0 flex items-center justify-center text-white/70">
-          <Spinner />
-        </span>
-      )}
-    </>
-  );
+  return <PersonVideo identity={person.id} name={person.name} track="screen" />;
 }
 
 /** Someone's camera, as it arrives; yours as a mirror shows it. */
@@ -96,7 +84,6 @@ export function VoiceStage({ community, channel, people, menu, call }: { communi
       people={people}
       menu={menu}
       call={call}
-      room={channel.id}
       invite={may(community, "invite") ? () => show("invite", community.id) : undefined}
     />
   );
@@ -194,7 +181,7 @@ function ChatCallStage({ chat, call }: { chat: ChatSummary; call: CallInfo }) {
   // Someone starting to share is what you want to see: show it large.
   const sharing = people.find((p) => p.live && !p.you)?.id ?? null;
   useEffect(() => {
-    if (sharing) watch(sharing);
+    if (sharing && useWatching.getState().streams.length === 0) watchOnly(sharing);
   }, [sharing]);
   const video = people.some((p) => p.live || p.camera);
   return (
@@ -208,7 +195,6 @@ function ChatCallStage({ chat, call }: { chat: ChatSummary; call: CallInfo }) {
         people={people}
         menu={menu}
         call={call}
-        room={call.id}
         waiting={call.group && call.people.length === 0 ? (call.state === "ringing" ? "Ringing everyone…" : "Waiting for the others to join.") : undefined}
         extra={
           <Button
@@ -233,7 +219,6 @@ function CallStage({
   people,
   menu,
   call,
-  room,
   invite,
   waiting,
   extra,
@@ -242,8 +227,6 @@ function CallStage({
   people: StagePerson[];
   menu: StageMenu;
   call: CallInfo | null;
-  /** The channel or call: what you watch large is forgotten when it changes. */
-  room: string;
   invite?: () => void;
   /** Said in a tile of its own while you're the only one. */
   waiting?: string;
@@ -253,27 +236,34 @@ function CallStage({
   const watching = useWatching();
   const cameras = useShowingTracks(people.filter((p) => p.camera && !p.you).map((p) => p.id), "camera");
   const hasCamera = (p: StagePerson) => !!p.camera && (p.you || cameras.includes(p.id));
-  const track = watching.track;
-  const stage = people.find((p) => p.id === watching.person && (track === "screen" ? p.live : hasCamera(p)));
+  const live = people.filter((p) => p.live);
+  const { streams, focus } = watchedOf(watching, live.map((p) => p.id));
+  const watched = streams.map((id) => live.find((p) => p.id === id)!);
+  const camera = people.find((p) => p.id === watching.camera && hasCamera(p));
+  // One stream large (or someone's camera), several side by side, or everyone.
+  const stage = camera ?? live.find((p) => p.id === focus);
+  const track: VideoTrackName = camera ? "camera" : "screen";
+  const sideBySide = !stage && watched.length > 1;
   const corner = useCallShownAt("corner");
   const { show: showPeople, set: setShowPeople } = useShowPeople();
   // Only a voice channel passes on the sound of what's shared.
   const mySound = useScreenShare((s) => !!s.withAudio);
-  const hasSound = (p: StagePerson) => !!call?.games && p.live && track === "screen" && (!p.you || mySound);
+  const hasSound = (p: StagePerson) => !!call?.games && p.live && (!p.you || mySound);
   const [full, setFull] = useState(false);
   // They stopped sharing: back to everyone.
   useEffect(() => {
     if (!stage) setFull(false);
   }, [!!stage]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => watch(null), [room]);
   const closeFull = useCallback(() => setFull(false), []);
 
   const person = (p: StagePerson) => (
-    <PersonTile key={p.id} person={p} menu={menu} onWatch={hasCamera(p) ? () => watch(p.id, "camera") : undefined} />
+    <PersonTile key={p.id} person={p} menu={menu} onWatch={hasCamera(p) ? () => watchCamera(p.id) : undefined} />
   );
-  const screen = (p: StagePerson, small = false) => <ScreenTile key={`${p.id}:screen`} person={p} small={small} onPick={() => watch(p.id)} />;
+  // Picking a screen: the only one, from everyone; another one, while watching.
+  const screen = (p: StagePerson, small = false) => (
+    <ScreenTile key={`${p.id}:screen`} person={p} small={small} watched={streams.includes(p.id)} onPick={() => (streams.length ? (streams.includes(p.id) ? focusOn(p.id) : watchToo(p.id)) : watchOnly(p.id))} />
+  );
   const alone = !!call && people.length === 1 && !people[0]!.live && !people[0]!.camera;
-  const live = people.filter((p) => p.live);
   const tiles = [
     ...live.map((p) => screen(p)),
     ...people.map((p) => person(p)),
@@ -290,59 +280,79 @@ function CallStage({
         ]
       : []),
   ];
-  const title = stage ? (track === "screen" ? (stage.you ? "Your screen" : `${stage.name}'s screen`) : stage.you ? "Your camera" : stage.name) : "";
+  const titleOf = (p: StagePerson, t: VideoTrackName) => (t === "screen" ? (p.you ? "Your screen" : `${p.name}'s screen`) : p.you ? "Your camera" : p.name);
+  const title = stage ? titleOf(stage, track) : "";
   const big = stage && (track === "screen" ? <Screen person={stage} /> : <Camera person={stage} />);
-  const strip = stage && (
-    <ul aria-label={label} className="flex max-w-full shrink-0 gap-2 overflow-x-auto [&>li]:aspect-video [&>li]:w-40 [&>li]:shrink-0">
-      {live.filter((p) => !(p === stage && track === "screen")).map((p) => screen(p, true))}
+  // Under what you watch: the other screens (the ones you watch first), then everyone.
+  const notWatched = live.filter((p) => !streams.includes(p.id));
+  const others = sideBySide ? notWatched : [...watched, ...notWatched].filter((p) => !(p === stage && track === "screen"));
+  const strip = (stage || sideBySide) && (
+    <ul aria-label={label} className="flex max-w-full shrink-0 gap-2 overflow-x-auto p-0.5 [&>li]:aspect-video [&>li]:w-40 [&>li]:shrink-0">
+      {others.map((p) => screen(p, true))}
       {people.filter((p) => !(p === stage && track === "camera")).map((p) => person(p))}
     </ul>
   );
   useCallPlace("view", !!call);
   // The way out is in the corner; here only where there's no corner, or it's covered.
   const controls = (leave: boolean) => call && <CallControls call={call} big up leave={leave} />;
+  const peopleButton = strip && (
+    <OverButton
+      label={showPeople ? "Hide people" : "Show people"}
+      pressed={!showPeople}
+      onClick={() => setShowPeople(!showPeople)}
+      className={showPeople ? undefined : "text-volt"}
+    >
+      <Users className="size-4" />
+    </OverButton>
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
       {/* With no corner on screen (a phone), what's wrong is said here. */}
       {call && !corner && <CallNotices call={call} />}
-      {stage ? (
+      {stage || sideBySide ? (
         <div className="flex min-h-0 flex-1 flex-col items-center gap-3">
-          <div className="relative min-h-0 w-full flex-1 overflow-hidden rounded-2xl bg-black">
-            {!full && (
-              <button type="button" aria-label="Show everyone" data-tooltip="Show everyone" className="absolute inset-0 cursor-zoom-out" onClick={() => watch(null)}>
-                {big}
-              </button>
-            )}
-            <TileName icon={track === "screen" ? <MonitorUp aria-hidden className="size-3.5" /> : <Video aria-hidden className="size-3.5" />}>{title}</TileName>
-            <span className="absolute top-2.5 right-2.5 flex items-center gap-2">
-              {hasSound(stage) && <StreamVolume person={stage} />}
-              {track === "screen" && <StreamQuality person={stage} />}
-              {strip && (
+          {stage ? (
+            <div className="relative min-h-0 w-full flex-1 overflow-hidden rounded-2xl bg-black">
+              {!full && (
                 <button
                   type="button"
-                  aria-pressed={!showPeople}
-                  aria-label={showPeople ? "Hide people" : "Show people"}
-                  data-tooltip={showPeople ? "Hide people" : "Show people"}
-                  data-tooltip-side="left"
-                  onClick={() => setShowPeople(!showPeople)}
-                  className={cn("flex size-8 items-center justify-center rounded-lg bg-black/55 hover:bg-black/75", showPeople ? "text-white/90" : "text-volt")}
+                  aria-label={watched.length > 1 && track === "screen" ? "Show side by side" : "Show everyone"}
+                  data-tooltip={watched.length > 1 && track === "screen" ? "Show side by side" : "Show everyone"}
+                  className="absolute inset-0 cursor-zoom-out"
+                  onClick={() => (track === "camera" ? watchCamera(null) : watched.length > 1 ? focusOn(null) : stopWatchingAll())}
                 >
-                  <Users className="size-4" />
+                  {big}
                 </button>
               )}
-              <button
-                type="button"
-                aria-label="Full screen"
-                data-tooltip="Full screen"
-                data-tooltip-side="left"
-                onClick={() => setFull(true)}
-                className="flex size-8 items-center justify-center rounded-lg bg-black/55 text-white/90 hover:bg-black/75"
-              >
-                <Maximize className="size-4" />
-              </button>
-            </span>
-          </div>
+              <TileName icon={track === "screen" ? <MonitorUp aria-hidden className="size-3.5" /> : <Video aria-hidden className="size-3.5" />}>{title}</TileName>
+              <span className="absolute top-2.5 right-2.5 flex items-center gap-2">
+                {track === "screen" && hasSound(stage) && <StreamVolume person={stage} />}
+                {track === "screen" && <StreamQuality person={stage} />}
+                {track === "screen" && watched.length > 1 && (
+                  <OverButton label="Show side by side" onClick={() => focusOn(null)}>
+                    <LayoutGrid className="size-4" />
+                  </OverButton>
+                )}
+                {peopleButton}
+                <OverButton label="Full screen" onClick={() => setFull(true)}>
+                  <Maximize className="size-4" />
+                </OverButton>
+                <OverButton label={track === "screen" ? "Stop watching" : "Show everyone"} onClick={() => (track === "screen" ? stopWatching(stage.id) : watchCamera(null))}>
+                  <X className="size-4" />
+                </OverButton>
+              </span>
+            </div>
+          ) : (
+            <div className="relative flex min-h-0 w-full flex-1 flex-col">
+              <Grid label="Streams you're watching" count={watched.length}>
+                {watched.map((p) => (
+                  <WatchedTile key={p.id} person={p} sound={hasSound(p)} />
+                ))}
+              </Grid>
+              {peopleButton && <span className="absolute top-2.5 right-2.5 z-10">{peopleButton}</span>}
+            </div>
+          )}
           <AnimatePresence initial={false}>
             {showPeople && (
               <motion.div key="people" {...collapse} className="flex max-w-full shrink-0 justify-center overflow-hidden">
@@ -365,15 +375,54 @@ function CallStage({
           <TalkHint />
         </div>
       )}
-      <FullScreen open={full && !!stage} title={title} onClose={closeFull} strip={strip ?? null} controls={
+      <FullScreen open={full && !!stage} title={title} onClose={closeFull} strip={strip || null} controls={
           <div className="flex items-center gap-2">
             {controls(true)}
-            {stage && hasSound(stage) && <StreamVolume person={stage} />}
+            {stage && track === "screen" && hasSound(stage) && <StreamVolume person={stage} />}
           </div>
         }>
         <div className="relative h-full w-full">{full && big}</div>
       </FullScreen>
     </div>
+  );
+}
+
+/** A small round button over a stream. */
+function OverButton({ label, pressed, onClick, className, children }: { label: string; pressed?: boolean; onClick: () => void; className?: string; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={pressed}
+      data-tooltip={label}
+      data-tooltip-side="left"
+      onClick={onClick}
+      className={cn("flex size-8 items-center justify-center rounded-lg bg-black/55 text-white/90 hover:bg-black/75 hover:text-white", className)}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** One of several streams side by side: click to show it large, × to stop watching it. */
+function WatchedTile({ person, sound }: { person: StagePerson; sound: boolean }) {
+  return (
+    <motion.li layout="position" transition={spring.smooth} {...TILE} className="group relative overflow-hidden rounded-2xl bg-black">
+      <button type="button" aria-label={`Show ${person.you ? "your" : `${person.name}'s`} screen large`} onClick={() => focusOn(person.id)} className="absolute inset-0 cursor-zoom-in">
+        <Screen person={person} />
+      </button>
+      <TileName icon={<MonitorUp aria-hidden className="size-3.5 shrink-0" />}>{person.you ? "Your screen" : `${person.name}'s screen`}</TileName>
+      <span className="absolute top-2.5 right-2.5 flex items-center gap-2">
+        {sound && <StreamVolume person={person} />}
+        <StreamQuality person={person} />
+        <OverButton label="Show large" onClick={() => focusOn(person.id)}>
+          <Maximize2 className="size-4" />
+        </OverButton>
+        <OverButton label="Stop watching" onClick={() => stopWatching(person.id)}>
+          <X className="size-4" />
+        </OverButton>
+      </span>
+    </motion.li>
   );
 }
 
@@ -464,11 +513,18 @@ const TILE = {
   exit: { opacity: 0, scale: 0.96 },
 };
 
-function ScreenTile({ person, small, onPick }: { person: VoicePerson; small: boolean; onPick: () => void }) {
+/** A shared screen among the tiles; `watched` when it's one you watch, not shown large now. */
+function ScreenTile({ person, small, watched = false, onPick }: { person: VoicePerson; small: boolean; watched?: boolean; onPick: () => void }) {
   const name = person.you ? "Your screen" : `${person.name}'s screen`;
   return (
-    <motion.li layout="position" transition={spring.smooth} {...TILE} className="relative overflow-hidden rounded-2xl bg-black">
-      <button type="button" aria-label={`Watch ${person.you ? "your" : `${person.name}'s`} screen`} onClick={onPick} className="absolute inset-0 cursor-zoom-in">
+    <motion.li layout="position" transition={spring.smooth} {...TILE} className={cn("relative overflow-hidden rounded-2xl bg-black", watched && "ring-2 ring-volt")}>
+      <button
+        type="button"
+        aria-label={watched ? `Show ${person.you ? "your" : `${person.name}'s`} screen large` : `Watch ${person.you ? "your" : `${person.name}'s`} screen`}
+        data-tooltip={small ? (watched ? "Show large" : "Watch too") : undefined}
+        onClick={onPick}
+        className="absolute inset-0 cursor-zoom-in"
+      >
         <Screen person={person} />
       </button>
       <TileName icon={<MonitorUp aria-hidden className="size-3.5 shrink-0" />}>{name}</TileName>
@@ -674,7 +730,7 @@ export function ProfileStream({ identity, name, you, onWatch }: { identity: stri
       <StreamPreview
         person={{ id, name, you, live: true, color: "", avatar: null, talking: false, muted: false, deafened: false, silenced: false }}
         onWatch={() => {
-          watch(id);
+          watchToo(id);
           onWatch();
           // In voice channels `friendId` is the community.
           void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: call.friendId, channelId: call.chatId } });

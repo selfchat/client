@@ -1560,9 +1560,8 @@ export const mockApi: CoreApi = {
       mockCall = call;
       mockCallSent = 0;
       emitMock({ kind: "call" });
-      // A moment in, the first person there shares their screen.
-      const first = call.people[0];
-      if (first) setTimeout(() => startMockScreen(call.id, first.identity, 0, 10 * 60_000), 1500);
+      // A moment in, the first two people there share their screens.
+      call.people.slice(0, 2).forEach((p, i) => setTimeout(() => startMockScreen(call.id, p.identity, i, 10 * 60_000), 1500 + i * 1000));
       return call;
     }
     const chat = db.chats.find((c) => c.id === chatId);
