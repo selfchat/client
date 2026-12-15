@@ -219,6 +219,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             hang_up,
             set_microphone,
             set_deafened,
+            set_game_activity,
             set_call_video,
             set_video_decodes,
             ask_for_keyframe,

@@ -249,6 +249,30 @@ async fn create_invite_join_and_talk() {
     until("Bob sees Alice talking", Box::new(move || nb2.call_levels().is_some_and(|l| l.talking.contains(&alice2)))).await;
     assert!(nb.community(&made.id).await.unwrap().voice.iter().any(|v| v.channel == lounge && v.identity == alice_id));
 
+    // Both apps get an acknowledgement before offering screen sharing.
+    let (a, b) = (na.clone(), nb.clone());
+    until("screen support", Box::new(move || [a.clone(), b.clone()].iter().all(|n| n.current_call().is_some_and(|c| c.games.is_some())))).await;
+    use selfchat_proto::call::{VideoFrame, VideoTrack};
+    nb.set_game_activity(&lounge, Some(selfchat_core::GameActivity {
+        title: "Chess".into(), details: "Round 1".into(), join: "https://example.org/game".into(), started: 100,
+    })).unwrap();
+    nb.set_video_track(VideoTrack::Screen, true);
+    let (a, id) = (na.clone(), bob_id.clone());
+    until("Alice sees Bob playing and live", Box::new(move || a.current_call().is_some_and(|c|
+        c.people.iter().any(|p| p.identity == id && p.screen)
+            && c.games.as_ref().and_then(|games| games.get(&id)).is_some_and(|game| game.title == "Chess")
+    ))).await;
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let sink = got.clone();
+    na.set_video_sink(Some(Arc::new(move |bytes| *sink.lock().unwrap() = bytes)));
+    let frame = VideoFrame {
+        track: VideoTrack::Screen, keyframe: true, seq: 1, timestamp_us: 1, width: 640, height: 360, codec: "vp8".into(),
+    }.encode(&[1, 2, 3]).unwrap();
+    nb.send_video(frame.clone()).unwrap();
+    let received = got.clone();
+    until("Alice receives a screen frame", Box::new(move || !received.lock().unwrap().is_empty())).await;
+    assert_eq!(*got.lock().unwrap(), [&[bob_id.len() as u8][..], bob_id.as_bytes(), &frame].concat());
+
     // Call details: Bob sees the numbers for his link to the community
     // server, what he hears and how it's going, not "Gathering call details…".
     let nb5 = nb.clone();
@@ -282,6 +306,9 @@ async fn create_invite_join_and_talk() {
     na.move_in_voice(&made.id, &bob_id, &den).await.unwrap();
     let (nb7, den7) = (nb.clone(), den.clone());
     until("Bob's call moves to the den", Box::new(move || nb7.current_call().is_some_and(|c| c.chat_id == den7))).await;
+    let moved = nb.current_call().unwrap();
+    assert!(!moved.screen && moved.games.is_none_or(|games| games.is_empty()));
+    assert!(nb.set_game_activity(&lounge, None).is_err());
     let na7 = na.clone();
     until("Alice sees Bob go", Box::new(move || na7.current_call().is_some_and(|c| c.people.is_empty()))).await;
     tokio::time::sleep(Duration::from_secs(2)).await;

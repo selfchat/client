@@ -7,6 +7,7 @@ import type {
   CallLevels,
   CallDeviceKind,
   CallInfo,
+  GameActivity,
   CallSwitches,
   VoiceSettings,
   VideoSettings,
@@ -584,6 +585,7 @@ export interface CoreApi {
   /** Stops you hearing the call, and turns your microphone off; or undoes it. */
   setDeafened(on: boolean): Promise<void>;
   /** Turns your camera, or sharing your screen, on or off in the call. */
+  setGameActivity(channel: string, game: GameActivity | null): Promise<void>;
   setCallVideo(video: CallVideo, on: boolean): Promise<void>;
   /** One encoded frame of yours for the call (see lib/video-frame.ts): whether to make a keyframe next, and whether it was skipped. */
   sendVideoFrame(bytes: Uint8Array): Promise<{ keyframe: boolean; skipped: boolean }>;

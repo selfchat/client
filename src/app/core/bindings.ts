@@ -1753,6 +1753,17 @@ async setDeafened(on: boolean) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Show or clear your game only in the voice channel you chose.
+ */
+async setGameActivity(channel: string, game: GameActivity | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_game_activity", { channel, game }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Turns your camera, or sharing your screen, on or off in the call.
  */
 async setCallVideo(video: CallVideo, on: boolean) : Promise<Result<null, CommandError>> {
@@ -2672,7 +2683,11 @@ screen?: boolean;
  * In a voice channel: a moderator turned your microphone off, and only
  * a moderator can turn it on again.
  */
-mutedByModerator?: boolean }
+mutedByModerator?: boolean;
+/**
+ * Present only after the community server acknowledges screen sharing.
+ */
+games?: Partial<{ [key in string]: GameActivity }> | null }
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */
@@ -3534,6 +3549,11 @@ friends: RecoveryFriend[];
  * When you last chose them (ms).
  */
 chosenAt: number | null }
+export type GameActivity = { title: string; details: string; join: string;
+/**
+ * Unix seconds when you started playing.
+ */
+started: number }
 /**
  * A GIF found by GIF search. Sizes in pixels.
  */

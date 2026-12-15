@@ -1532,6 +1532,7 @@ export const mockApi: CoreApi = {
     const channel = voiceChannelLabel(chatId);
     if (channel) {
       const call: CallInfo = {
+        games: {},
         group: false,
         people: [],
         id: rid(),
@@ -1650,6 +1651,11 @@ export const mockApi: CoreApi = {
     // In a call or not: the next call starts the same way.
     Object.assign(mockSwitches, { microphone: on, deafened: on ? false : mockSwitches.deafened });
     if (mockCall) mockCall = { ...mockCall, ...mockSwitches };
+    emitMock({ kind: "call" });
+  },
+  async setGameActivity(channel, game) {
+    if (!mockCall || mockCall.chatId !== channel) return;
+    mockCall = { ...mockCall, games: game ? { [me()]: game } : {} };
     emitMock({ kind: "call" });
   },
   async setCallVideo(video, on) {

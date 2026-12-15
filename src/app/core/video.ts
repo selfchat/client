@@ -235,8 +235,8 @@ export function useCallVideo(call: CallInfo | null) {
   const screenOn = live && !!call?.screen && !!share.stream && CAN_DO_VIDEO;
   useSender("screen", share.stream?.getVideoTracks()[0], screenOn, share.options, call);
   useEffect(() => {
-    if (!call && useScreenShare.getState().stream) void stopScreenShare();
-  }, [call]);
+    if ((!call || !call.screen) && useScreenShare.getState().stream) void stopScreenShare();
+  }, [call?.id, call?.chatId, call?.screen]);
 }
 
 /** Turns your camera on or off in the call, saying what went wrong if it can't. */

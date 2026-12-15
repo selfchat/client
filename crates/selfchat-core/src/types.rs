@@ -670,6 +670,8 @@ pub struct CallSwitches {
     pub deafened: bool,
 }
 
+pub use selfchat_proto::community_screen::GameActivity;
+
 /// The call on this device right now.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -717,6 +719,9 @@ pub struct CallInfo {
     /// a moderator can turn it on again.
     #[serde(default)]
     pub muted_by_moderator: bool,
+    /// Present only after the community server acknowledges screen sharing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub games: Option<std::collections::HashMap<String, GameActivity>>,
 }
 
 /// What a moderator did to you in a voice channel, for a notice. `by` is

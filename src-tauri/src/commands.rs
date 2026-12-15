@@ -1830,6 +1830,13 @@ pub async fn ask_for_keyframe(app: AppHandle, identity: String, video: selfchat_
     Ok(())
 }
 
+/// Show or clear your game only in the voice channel you chose.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_game_activity(app: AppHandle, channel: String, game: Option<selfchat_core::GameActivity>) -> R<()> {
+    call_net(&app).await?.set_game_activity(&channel, game).map_err(Into::into)
+}
+
 /// Turns your camera, or sharing your screen, on or off in the call.
 #[tauri::command]
 #[specta::specta]

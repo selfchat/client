@@ -424,6 +424,9 @@ export const tauriApi: CoreApi = {
   setDeafened: async (on) => {
     await un(commands.setDeafened(on));
   },
+  setGameActivity: async (channel, game) => {
+    await un(commands.setGameActivity(channel, game));
+  },
   setCallVideo: async (video, on) => {
     await un(commands.setCallVideo(video, on));
   },
