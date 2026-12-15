@@ -15,9 +15,9 @@ export function CommunityEmojiProvider({ community, children }: { community: Com
   const set = useMemo<CustomEmojiSet | null>(
     () =>
       community.emoji.length
-        ? { label: community.name, items: community.emoji.map((e) => ({ name: e.name, picture: api.attachmentUrl("emoji", e.file) })) }
+        ? { label: community.name, color: community.color, items: community.emoji.map((e) => ({ name: e.name, picture: api.attachmentUrl("emoji", e.file) })) }
         : null,
-    [community.name, community.emoji],
+    [community.name, community.color, community.emoji],
   );
   return <CommunityEmoji.Provider value={set}>{children}</CommunityEmoji.Provider>;
 }
