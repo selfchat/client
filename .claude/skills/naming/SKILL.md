@@ -149,7 +149,7 @@ communities have voice channels instead.
 | **Stream volume** | How loud one person's shared sound is for you, apart from their voice; **Mute their stream** silences it. Remembered for that person. **Your stream volume** is how loud everyone hears yours. | `stream_key`, `streamKey` | game volume, broadcast volume |
 | **Full screen** | What you're watching in a call, over the whole display; **Exit full screen** or Esc leaves it. | `FullScreen` | focus view, theatre mode |
 | **Hide people**, **Show people** | Leaving only the shared screen on a call's screen, or bringing everyone's tiles back. | `useShowPeople` | hide participants, theatre mode |
-| **Share game audio** | Include sound from the app window you share in a voice channel. | `GameAudio` | loopback (on screen) |
+| **Share sound** | Include the sound of what you share in a voice channel: a window's app, or a whole screen's (every app but selfchat). | `GameAudio` | Share game audio, loopback (on screen) |
 | **Your games**, **Add a game** | The games seen on this computer, with when each was last played and a switch each, and adding one selfchat didn't find. Kept on this computer. | `KnownGame`, `open_programs` | registered games, game library, whitelist |
 | **Game activity** | What a voice channel sees of the game you're playing: its name, and the details and **Join game** link you can add in Settings › Games. | `GameActivity` | rich presence (on screen) |
 | **channel** | A place to talk inside a community, the word most people already know. **Voice channel** for voice. | `Channel` | room, chat (for a channel) |

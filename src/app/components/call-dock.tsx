@@ -242,8 +242,9 @@ function Playing({ call }: { call: CallInfo }) {
             }
           />
           {share.withAudio && (
-            <div className="border-b border-line px-2.5 py-1.5">
-              <StreamVolume person={{ id: "me", name: "", you: true }} className="bg-transparent pr-1 text-muted" />
+            <div className="flex items-center gap-2 border-b border-line py-1.5 pr-1 pl-3">
+              <span className="shrink-0 text-[12px] text-muted">Stream volume</span>
+              <StreamVolume person={{ id: "me", name: "", you: true }} className="min-w-0 flex-1 bg-transparent pr-1 text-muted" />
             </div>
           )}
         </motion.div>
