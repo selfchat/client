@@ -125,7 +125,7 @@ communities have voice channels instead.
 | **call** | A voice call with a friend. The chat's button says **Voice call**; everywhere else it's "call". | `call`, `Call*` | phone call, voice chat, ring (for the call) |
 | **ring** | What your devices do while a friend calls you. Every device of yours that's online rings. | `Ring` | buzz, alert |
 | **answer**, **decline** | Taking a call, or saying no to it. | `answer_call`, `decline_call` | accept, pick up, reject |
-| **hang up** | Ending a call, or giving up while it rings. | `hang_up` | end call, leave, disconnect |
+| **End call** | Ending a call (the button and its words). While it rings, **Cancel call**. In a voice channel, **Leave voice channel**. | `hang_up` | hang up, leave, disconnect |
 | **missed call** | A call nobody answered. It shows in the chat for both people. | `CallOutcome::Missed` | unanswered call |
 | **Mute microphone**, **Unmute microphone** | Stopping your voice reaching the call, and letting it through again. Only ever with "microphone": **mute** on its own is for chats. | `microphone` | turn off microphone, mic off, silence |
 | **Turn off sound**, **Turn on sound** | Hearing nothing from a call; your microphone turns off too, and comes back as it was when you turn sound on. Unmuting the microphone turns sound back on. | `deafened`, `set_deafened` | deafen, undeafen, mute speaker |

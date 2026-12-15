@@ -501,17 +501,18 @@ export function useCallPeople(chatId: string | undefined) {
 
 /** The way out of the call: solid red, wherever it is. */
 export function LeaveButton({ call, big = false }: { call: CallInfo; big?: boolean }) {
-  const label = inVoiceChannel(call) ? "Leave voice channel" : call.state === "ringing" ? "Cancel call" : "Hang up";
+  const label = inVoiceChannel(call) ? "Leave voice channel" : call.state === "ringing" ? "Cancel call" : "End call";
   return (
     <Button
       size={big ? "icon" : "icon-sm"}
       variant="danger"
-      className={cn("rounded-full bg-danger text-white hover:bg-danger/85", big ? "ml-2 w-14 max-sm:ml-0 max-sm:w-9" : "w-11")}
+      className={cn("rounded-full bg-danger-fill text-on-danger hover:bg-danger-fill/85", big ? "ml-2 w-14 max-sm:ml-0 max-sm:w-9" : "w-11")}
       aria-label={label}
       data-tooltip={label}
       onClick={() => void attempt(() => api.hangUp())}
     >
-      <PhoneOff className="size-4" />
+      {/* Bigger than the other call icons: the way out should be the easiest thing to find. */}
+      <PhoneOff className="!size-6" />
     </Button>
   );
 }

@@ -146,7 +146,7 @@ what people write).
 
 **Using one**
 - Pick by what it means, not how it looks: the same idea gets the same
-  icon everywhere (Hang up is always `PhoneOff`, Settings is always
+  icon everywhere (End call is always `PhoneOff`, Settings is always
   `Settings`).
 - Size with a class: `size-4` in buttons and rows, `size-3.5` in dense
   text, `size-[18px]` in a toolbar over video, `size-8` in empty states.
@@ -170,7 +170,7 @@ what people write).
    (the phone, file, screen, shield, server, head) and add a small mark:
    a plus or minus at the top right, a tick or "!" inside.
 6. **Off and not allowed:** the slash `m3 3 18 18` over the icon, drawn
-   last. Where a slash reads badly, draw the "off" state instead (Hang up
+   last. Where a slash reads badly, draw the "off" state instead (End call
    is the handset lying flat).
 7. **Arrows and chevrons:** arrows are a 14 long shaft with a head 6 each
    way (`M5 12h14M13 6l6 6-6 6`); chevrons have 6-unit legs.
