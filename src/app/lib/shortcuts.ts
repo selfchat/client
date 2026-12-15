@@ -94,19 +94,18 @@ export function typesText(s: Shortcut): boolean {
 }
 
 /**
- * Why a key can't be used, or null when it can. A key you hold to talk may
- * be almost any; a key that switches something needs a modifier (or to be a
- * function key), so typing doesn't set it off.
+ * Why a key can't be used, or null when it can: any key or keys will do,
+ * except the ones for getting around. A key that types still types in a
+ * text box (see [`typesText`]).
  */
-export function refusal(s: Shortcut, use: "hold" | "press", platform: Platform): string | null {
+export function refusal(s: Shortcut): string | null {
   if (s.code === "Escape" || s.code === "Tab" || s.code === "") return "That key is used for getting around. Pick another.";
-  if (use === "press") {
-    if (modifierOf(s.code)) return "Press another key together with it.";
-    if (!s.ctrl && !s.alt && !s.meta && !/^F\d{1,2}$/.test(s.code)) {
-      return `Use it with ${platform === "mac" ? "⌘, Control or Option" : "Ctrl or Alt"}, or pick a function key.`;
-    }
-  }
   return null;
+}
+
+/** Whether it's a modifier on its own (Right Ctrl, say), which counts once it's let go with nothing pressed alongside. */
+export function aloneModifier(s: Shortcut): boolean {
+  return !!modifierOf(s.code);
 }
 
 const NAMES: Record<string, string> = {

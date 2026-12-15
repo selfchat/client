@@ -32,7 +32,7 @@ export function ShortcutRecorder({ name, label, hold = false }: { name: Shortcut
     setCapturing(true);
     alone.current = null;
     const choose = (s: Shortcut) => {
-      const why = refusal(s, hold ? "hold" : "press", PLATFORM);
+      const why = refusal(s);
       setProblem(why);
       if (why) return;
       set(name, s);
