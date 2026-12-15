@@ -258,7 +258,8 @@ function CallStage({
   const corner = useCallShownAt("corner");
   const { show: showPeople, set: setShowPeople } = useShowPeople();
   // Only a voice channel passes on the sound of what's shared.
-  const hasSound = (p: StagePerson) => !!call?.games && !p.you && p.live && track === "screen";
+  const mySound = useScreenShare((s) => !!s.withAudio);
+  const hasSound = (p: StagePerson) => !!call?.games && p.live && track === "screen" && (!p.you || mySound);
   const [full, setFull] = useState(false);
   // They stopped sharing: back to everyone.
   useEffect(() => {
@@ -415,15 +416,19 @@ function TileName({ icon, children }: { icon?: ReactNode; children: ReactNode })
   );
 }
 
-/** How loud someone's stream plays for you, apart from their voice; kept for next time. */
-function StreamVolume({ person }: { person: VoicePerson }) {
+/**
+ * How loud someone's stream plays for you, apart from their voice; for your
+ * own, how loud everyone hears it. Kept for next time.
+ */
+export function StreamVolume({ person, className }: { person: Pick<VoicePerson, "id" | "name" | "you">; className?: string }) {
   const volumes = usePersonVolumes();
-  const key = streamKey(person.id);
+  const me = useProfile()?.identityId;
+  const key = streamKey(person.you ? (me ?? person.id) : person.id);
   const value = volumes.of(key);
-  const mute = value === 0 ? "Unmute their stream" : "Mute their stream";
+  const mute = `${value === 0 ? "Unmute" : "Mute"} ${person.you ? "your" : "their"} stream`;
   return (
-    <span className="flex h-8 items-center gap-1.5 rounded-lg bg-black/55 pr-2.5 text-white">
-      <button type="button" aria-pressed={value === 0} aria-label={mute} data-tooltip={mute} onClick={() => volumes.toggle(key)} className="flex size-8 items-center justify-center rounded-lg hover:bg-white/15">
+    <span className={cn("flex h-8 items-center gap-1.5 rounded-lg bg-black/55 pr-2.5 text-white", className)}>
+      <button type="button" aria-pressed={value === 0} aria-label={mute} data-tooltip={mute} onClick={() => volumes.toggle(key)} className="flex size-8 items-center shrink-0 justify-center rounded-lg hover:bg-white/15">
         {value === 0 ? <VolumeOff className="size-4" /> : <Volume2 className="size-4" />}
       </button>
       <input
@@ -432,11 +437,11 @@ function StreamVolume({ person }: { person: VoicePerson }) {
         max={200}
         step={5}
         value={value}
-        aria-label={`${person.name}'s stream volume`}
+        aria-label={person.you ? "Your stream volume" : `${person.name}'s stream volume`}
         aria-valuetext={`${value}%`}
-        data-tooltip={`Stream volume: ${value}%`}
+        data-tooltip={person.you ? `Everyone hears your stream at ${value}%` : `Stream volume: ${value}%`}
         onChange={(e) => volumes.set(key, Number(e.target.value))}
-        className="w-20 accent-[var(--color-volt)]"
+        className="w-20 min-w-0 flex-1 accent-[var(--color-volt)]"
       />
     </span>
   );

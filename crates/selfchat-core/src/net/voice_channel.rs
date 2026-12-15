@@ -251,12 +251,16 @@ impl Net {
         let mut encoder = opus::Encoder::new(call::SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Audio)
             .map_err(|e| Error::Protocol(e.to_string()))?;
         let _ = encoder.set_bitrate(opus::Bitrate::Bits(96000));
+        // How loud everyone hears it: the volume of your own stream.
+        let device = self.audio.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
         Ok(move |pcm: &[f32]| {
             if room.has_left() || room.channel() != channel || seat != room.seat.load(Ordering::SeqCst)
                 || !lock(&room.activity).screen { return false; }
             if room.silenced.load(Ordering::Relaxed) || pcm.len() != FRAME_SAMPLES * 2 { return true; }
             let mut bytes = [0; 880];
-            let Ok(n) = encoder.encode_float(pcm, &mut bytes) else { return false };
+            let volume = device.stream_volume_of(&room.me);
+            let louder: Vec<f32> = pcm.iter().map(|s| (s * volume).clamp(-1.0, 1.0)).collect();
+            let Ok(n) = encoder.encode_float(&louder, &mut bytes) else { return false };
             let seq = room.game_seq.fetch_add(1, Ordering::Relaxed);
             let Some(packet) = (GameAudio { seat, channel: &channel, seq, opus: &bytes[..n] }).encode() else { return false };
             let _ = room.conn().send_datagram(packet.into());
