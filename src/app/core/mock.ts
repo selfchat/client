@@ -498,6 +498,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     status: null,
     safetyCode: safetyCode(me(), identityId),
     presence: "online",
+    game: null,
     addedAt: Date.now(),
     friend: true,
     blocked: false,
@@ -636,6 +637,8 @@ function demo(scenario: string | null = null): Db {
   // Dave: a friend who offered to hold your messages.
   const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
   const dave = db.contacts[2]!.identityId;
+  // Bob is playing something.
+  db.contacts[0]!.game = { title: "Space Trader", details: "", join: "", started: Math.floor((now - 72 * minute) / 1000) };
   // Bob and Dave picked name colours; Carol didn't.
   for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "gradient:#c9a2ff,#f57cd8,90"]] as const) {
     const c = db.contacts.find((x) => x.name === name);
@@ -661,6 +664,7 @@ function demo(scenario: string | null = null): Db {
       status: null,
       safetyCode: safetyCode(me(), identityId),
       presence: "offline",
+      game: null,
       addedAt: now - 864e5,
       friend: false,
       blocked: false,
@@ -1988,6 +1992,7 @@ export const mockApi: CoreApi = {
     return delay(db.settings);
   },
   setIdle: async () => {},
+  setGame: async () => {},
   systemIdleSeconds: async () => null,
   screenLocked: async () => false,
 

@@ -128,6 +128,7 @@ function build(spec: Spec): Community {
     categories,
     offline: spec.serverOffline,
     can: [],
+    playing: spec.people.includes("Erin") ? { [personId("Erin")]: { title: "Chess", details: "", join: "", started: Math.floor(Date.now() / 1000) - 25 * 60 } } : {},
     // Every sample community has a few emoji of its own (pictures drawn by mock.ts).
     emoji: spec.serverOffline ? [] : SAMPLE_EMOJI.map((name) => ({ id: `${spec.id}-emoji-${name}`, name, file: `demo-emoji-${name}` })),
     canSearch: !spec.serverOffline,

@@ -413,6 +413,20 @@ pub async fn set_idle(core: CoreState<'_>, idle: bool) -> R<()> {
     Ok(())
 }
 
+/// The game running on this computer, for your friends and communities to
+/// see, and who it's hidden from. Nothing when you stopped playing.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_game(
+    core: CoreState<'_>,
+    game: Option<selfchat_core::GameActivity>,
+    hide_from_friends: bool,
+    hidden_in: Vec<String>,
+) -> R<()> {
+    core.set_game(game, hide_from_friends, hidden_in);
+    Ok(())
+}
+
 // Your devices ------------------------------------------------------------------
 
 fn not_started() -> CommandError {

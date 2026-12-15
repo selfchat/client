@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { isTauri } from "@tauri-apps/api/core";
 import { moveCategory, moveChannel, placeOf, type Place } from "../lib/channel-order";
 import { AVATAR_COLORS, api, type Contact } from "./api";
-import type { CommunityView, OutgoingFile } from "./bindings";
+import type { CommunityView, GameActivity, OutgoingFile } from "./bindings";
 import {
   ALL_PERMISSIONS,
   EVERYONE,
@@ -149,6 +149,8 @@ export interface Community {
   offline?: boolean;
   /** What you may do in the community as a whole. */
   can: Permission[];
+  /** The games members are playing, by identity: yours under your own. */
+  playing: Partial<Record<string, GameActivity>>;
   /** The community's own emoji, written `:name:`. */
   emoji: CommunityEmoji[];
   /** Its server can search its messages, and keep emoji of its own. */
@@ -850,6 +852,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     })),
     offline: v.offline,
     can: v.can,
+    playing: v.playing,
     emoji: v.emoji,
     canSearch: v.canSearch,
     canHaveEmoji: v.canHaveEmoji,
@@ -960,6 +963,7 @@ export function memberContact(m: Member, meIdentity?: string): Contact {
     nameColor: m.nameColor ?? null,
     safetyCode: "",
     presence: m.status,
+    game: null,
     addedAt: 0,
     // People you only know from a community aren't friends.
     friend: false,

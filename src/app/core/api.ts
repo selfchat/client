@@ -528,6 +528,8 @@ export interface CoreApi {
   /** Sets your status; `until` is milliseconds since the epoch, or null for until you change it. */
   setStatus(status: UserStatus, until: number | null): Promise<Settings>;
   setIdle(idle: boolean): Promise<void>;
+  /** The game running on this computer, for friends and communities, and who doesn't see it. */
+  setGame(game: GameActivity | null, hideFromFriends: boolean, hiddenIn: string[]): Promise<void>;
   /** Seconds since any keyboard or mouse input on the computer, or null if unknown. */
   systemIdleSeconds(): Promise<number | null>;
   /** Whether the computer is locked (Windows; false elsewhere). */

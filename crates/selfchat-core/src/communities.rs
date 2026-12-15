@@ -43,6 +43,8 @@ pub struct CommunityView {
     pub categories: Vec<CommunityCategoryView>,
     /// Who's in its voice channels right now.
     pub voice: Vec<CommunityVoiceView>,
+    /// The games its members are playing, by identity.
+    pub playing: std::collections::HashMap<String, crate::GameActivity>,
     /// The community's own emoji, written `:name:`.
     pub emoji: Vec<CommunityEmojiView>,
     /// Its server can search its messages.
@@ -297,6 +299,8 @@ pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str, feature
                 muted_by_moderator: m.muted_by_moderator,
             })
             .collect(),
+        // Checked again here: the server only passes them on.
+        playing: state.playing.into_iter().filter(|p| p.game.valid()).map(|p| (p.identity, p.game)).collect(),
         emoji: state.emoji.into_iter().map(|e| CommunityEmojiView { id: e.id, name: e.name, file: e.file }).collect(),
         can_search: features.iter().any(|f| f == "search"),
         can_have_emoji: features.iter().any(|f| f == "emoji"),
@@ -320,6 +324,7 @@ pub(crate) fn offline_view(c: &StoredCommunity) -> CommunityView {
         loose: vec![],
         categories: vec![],
         voice: vec![],
+        playing: Default::default(),
         emoji: vec![],
         can_search: false,
         can_have_emoji: false,

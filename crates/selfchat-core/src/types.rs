@@ -104,6 +104,8 @@ pub struct Contact {
     pub safety_code: String,
     /// Their status, as far as this device has heard.
     pub presence: Presence,
+    /// The game they're playing, if they show it.
+    pub game: Option<GameActivity>,
     pub added_at: i64,
     /// On your friends list. People you only know from a group aren't.
     pub friend: bool,
