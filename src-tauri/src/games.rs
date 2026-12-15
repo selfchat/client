@@ -217,13 +217,12 @@ mod tests {
 
     #[test]
     fn names_a_game_the_way_people_know_it() {
-        let dir = std::env::temp_dir().join(format!("selfchat-games-{}", std::process::id()));
-        let apps = dir.join("steamapps");
+        let dir = tempfile::tempdir().unwrap();
+        let apps = dir.path().join("steamapps");
         std::fs::create_dir_all(apps.join("common/ChessFolder")).unwrap();
         std::fs::write(apps.join("appmanifest_1.acf"), "\"AppState\"\n{\n\t\"name\"\t\t\"Chess™ Masters\"\n\t\"installdir\"\t\t\"ChessFolder\"\n}\n").unwrap();
         let exe = apps.join("common/ChessFolder/Chess-Win64-Shipping.exe");
         assert_eq!(name(&exe.to_string_lossy(), Some("BootstrapPackagedGame".into())).as_deref(), Some("Chess Masters"));
-        std::fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(name("D:/Games/Chess/bin/x64/c.exe", Some("Grand Chess".into())).as_deref(), Some("Grand Chess"));
         assert_eq!(name("D:/Games/Chess/bin/x64/c.exe", None).as_deref(), Some("Chess"));
