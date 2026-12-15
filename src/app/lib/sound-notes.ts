@@ -53,8 +53,8 @@ export const SOUNDS: Record<SoundName, Sound> = {
       keys(A4, start, 0.65, 0.5),
     ]),
   },
-  // While your call rings them: a soft chord breathing in and out.
-  ringback: { level: 0.16, room: 0.25, layers: [pad(A3, 0, 1.3, 1, -0.15), pad(E4, 0.05, 1.25, 0.6, 0.15)] },
+  // While your call rings them: two soft, quick breaths of a chord.
+  ringback: { level: 0.16, room: 0.25, layers: [0, 0.4].flatMap((start) => [pad(A3, start, 0.42, 1, -0.15), pad(E4, start, 0.42, 0.75, 0.15)]) },
   // A chord opening up.
   callConnected: { level: 0.25, room: 0.22, layers: [keys(A4, 0, 0.5, 0.8, -0.2), keys(E5, 0.05, 0.5, 0.8), keys(Cs6, 0.1, 0.6, 0.7, 0.2)] },
   // Two chords settling low.

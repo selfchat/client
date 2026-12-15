@@ -661,7 +661,7 @@ function useCallSounds(call: CallInfo | null) {
   useEffect(() => {
     if (!ringingOut) return;
     let stopped = false;
-    void playLoop("ringback").then((h) => (stopped ? h.stop() : (ringback.current = h)));
+    void playLoop("ringback", { every: 1800 }).then((h) => (stopped ? h.stop() : (ringback.current = h)));
     return () => {
       stopped = true;
       ringback.current?.stop();
