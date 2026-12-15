@@ -199,7 +199,7 @@ export function RolesSection({ community, onOpenRole }: { community: Community; 
       </p>
       <div className="mt-4 flex items-center pb-2.5 text-[13px] font-medium max-sm:hidden">
         <span className="flex-1">Roles ({fixed.length + order.length})</span>
-        <span className="w-24">Members</span>
+        <span className="w-24 @max-[480px]:sr-only">Members</span>
         <span className="w-[88px]" />
       </div>
       <ul className={cn(settingsList, "-mt-3 max-sm:mt-0")}>
@@ -263,7 +263,7 @@ function RoleRow({ role, count, onOpen, onMenu, editable, grip }: RowProps & { g
         <span className="truncate text-[14px] font-medium">{role.name}</span>
         {!editable && <Lock role="img" aria-label="You can't change this role" className="size-3.5 shrink-0 text-faint" />}
       </button>
-      <span className="flex w-24 items-center gap-1.5 text-[13.5px] text-muted max-sm:w-12">
+      <span className="flex w-24 items-center gap-1.5 text-[13.5px] text-muted max-sm:w-12 @max-[480px]:w-12">
         {count} <UserRound role="img" aria-label={count === 1 ? "member" : "members"} className="size-4 text-faint" />
       </span>
       <button type="button" onClick={onOpen} aria-label={`${editable ? "Edit" : "View"} ${role.name}`} data-tooltip={editable ? "Edit" : "View"} className={square}>

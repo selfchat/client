@@ -88,7 +88,7 @@ export function RoomRow({
         "group flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors",
         active ? "bg-surface-2" : "hover:bg-hover",
         action && "pr-[4.5rem]",
-        hoverAction && "group-hover/room:pr-16 group-focus-within/room:pr-16 group-hover/room:bg-hover",
+        hoverAction && "group-hover/room:pr-16 group-has-[:focus-visible]/room:pr-16 group-hover/room:bg-hover",
       )}
     >
       {leading ? (
@@ -110,10 +110,20 @@ export function RoomRow({
         </span>
         {subtitle && <span className="block truncate text-[12.5px] text-faint">{subtitle}</span>}
       </span>
-      {trailing}
-      {unread > 0 && (
-        <span className="min-w-5 rounded-full bg-volt px-1.5 text-center text-[11px] font-semibold text-on-volt">
-          {unread > 99 ? "99+" : unread}
+      {/* The hover buttons take this place, so nothing slides aside for them. */}
+      {(trailing || unread > 0) && (
+        <span
+          className={cn(
+            "flex shrink-0 items-center gap-2.5",
+            hoverAction && "pointer-fine:group-hover/room:hidden pointer-fine:group-has-[:focus-visible]/room:hidden",
+          )}
+        >
+          {trailing}
+          {unread > 0 && (
+            <span className="min-w-5 rounded-full bg-volt px-1.5 text-center text-[11px] font-semibold text-on-volt">
+              {unread > 99 ? "99+" : unread}
+            </span>
+          )}
         </span>
       )}
     </button>
@@ -122,7 +132,7 @@ export function RoomRow({
     return (
       <div className="group/room relative">
         {row}
-        <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 opacity-0 group-focus-within/room:opacity-100 group-hover/room:opacity-100 pointer-coarse:hidden">
+        <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 opacity-0 group-has-[:focus-visible]/room:opacity-100 group-hover/room:opacity-100 pointer-coarse:hidden">
           {hoverAction}
         </div>
       </div>

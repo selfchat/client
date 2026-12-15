@@ -536,7 +536,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
               </span>
               <h3 className="font-display text-xl font-semibold tracking-tight">Welcome to #{channel.name}</h3>
               <p className="text-[13px] text-muted">
-                This is the start of <span className="font-medium text-fg">#{channel.name}</span> in {community.name}.{channel.topic ? ` ${channel.topic}.` : ""}
+                This is the start of <span className="font-medium text-fg">#{channel.name}</span> in {community.name}.{channel.topic ? ` ${/[\p{P}\p{Extended_Pictographic}]$/u.test(channel.topic) ? channel.topic : `${channel.topic}.`}` : ""}
               </p>
             </div>
           )}
