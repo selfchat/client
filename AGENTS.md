@@ -148,7 +148,8 @@ yourself for new messages (Settings › Sounds › Your own sound,
   and in A major.
 - **Tell sounds apart by instrument and rhythm**, not only by their notes:
   messages are struck wood, calls are soft chords, coming and going has a
-  breath of air, your own controls click, and trouble breaks up. A test
+  breath of air, your own controls are quick steps up (on) or down
+  (off), and trouble breaks up. A test
   checks that no two sounds of different things are alike.
 - **After changing the ringtone,** run `node scripts/android-ringtone.mts`
   and commit the file. An Android channel's sound can't change, so give

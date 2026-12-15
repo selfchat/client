@@ -6,7 +6,7 @@
  *
  * What tells them apart is the instrument and the rhythm, not only the
  * notes: messages are struck wood, calls are soft chords, coming and going
- * has a breath of air, your own controls click, and trouble breaks up.
+ * has a breath of air, your own controls are quick steps up or down, and trouble breaks up.
  */
 
 import type { SoundName } from "./sound-rules";
@@ -74,19 +74,19 @@ export const SOUNDS: Record<SoundName, Sound> = {
   youJoin: { level: 0.22, room: 0.18, layers: [air([300, 1500], 0, 0.22, 0.28), keys(A4, 0.05, 0.28, 0.75, -0.1), keys(E5, 0.14, 0.45, 1, 0.1)] },
   youLeave: { level: 0.2, room: 0.18, layers: [keys(E5, 0, 0.24, 0.85, 0.1), keys(A4, 0.1, 0.4, 1, -0.1), air([1500, 280], 0.06, 0.24, 0.28)] },
   // Someone else: two light taps on wood, up or down.
-  join: { level: 0.12, room: 0.12, layers: [wood(B4, 0, 0.14, 0.8), wood(Fs5, 0.065, 0.26)] },
-  leave: { level: 0.11, room: 0.12, layers: [wood(Fs5, 0, 0.14, 0.8), wood(B4, 0.075, 0.26)] },
+  join: { level: 0.12, room: 0.12, layers: [wood(Fs5, 0, 0.14, 0.8), wood(B5, 0.065, 0.26)] },
+  leave: { level: 0.11, room: 0.12, layers: [wood(B5, 0, 0.14, 0.8), wood(Fs5, 0.075, 0.26)] },
   // Someone shares their screen: a curtain of glass opening; stopping, it
   // closes on two.
   shareStarted: { level: 0.13, room: 0.25, layers: [air([400, 3600], 0, 0.3, 0.3), glass(A5, 0.12, 0.3, 0.6, -0.3), glass(Cs6, 0.17, 0.3, 0.6), glass(E6, 0.22, 0.45, 0.6, 0.3)] },
   shareStopped: { level: 0.12, room: 0.18, layers: [glass(E6, 0, 0.16, 0.55, 0.2), glass(A5, 0.09, 0.3, 0.8, -0.1), air([2400, 300], 0, 0.2, 0.2)] },
 
-  // Your own controls: switches, not tunes.
-  mute: { level: 0.1, layers: [tick(1200, 0, 0.03, 0.4), thud([230, 130], 0.004, 0.08)] },
-  unmute: { level: 0.095, layers: [tick(2000, 0, 0.025, 0.3), bubble([280, 560], 0.004, 0.09)] },
-  // Sound off and on: the room closing; then two bubbles as it opens.
-  deafen: { level: 0.11, room: 0.05, layers: [air([2200, 220], 0, 0.2, 0.5), thud([180, 90], 0.1, 0.16)] },
-  undeafen: { level: 0.1, room: 0.05, layers: [tick(1800, 0, 0.025, 0.4), bubble([200, 330], 0.004, 0.08, 0.8), bubble([420, 830], 0.1, 0.11)] },
+  // Your own controls: quick round notes, down for off and up for on. Your
+  // microphone is two; sound off and on is three, reaching lower.
+  mute: { level: 0.12, room: 0.04, layers: [keys(E5, 0, 0.1, 0.8), keys(A4, 0.06, 0.16)] },
+  unmute: { level: 0.12, room: 0.04, layers: [keys(A4, 0, 0.1, 0.8), keys(E5, 0.06, 0.16)] },
+  deafen: { level: 0.13, room: 0.06, layers: [keys(E5, 0, 0.1, 0.8), keys(A4, 0.06, 0.1, 0.9), keys(E4, 0.12, 0.22)] },
+  undeafen: { level: 0.13, room: 0.06, layers: [keys(E4, 0, 0.1, 0.9), keys(A4, 0.06, 0.1, 0.8), keys(E5, 0.12, 0.2)] },
   pttOn: { level: 0.03, layers: [tick(2200, 0, 0.035)] },
   pttOff: { level: 0.028, layers: [tick(1000, 0, 0.04)] },
 };
