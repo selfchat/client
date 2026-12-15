@@ -57,7 +57,7 @@ type Kind =
   | "reports";
 
 /** The sections of the community settings pages (community-settings.tsx). */
-export type SettingsSection = "overview" | "emoji" | "members" | "roles" | "invites" | "reports";
+export type SettingsSection = "overview" | "channels" | "emoji" | "members" | "roles" | "invites" | "reports";
 
 interface DialogState {
   kind: Kind | null;
