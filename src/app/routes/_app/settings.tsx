@@ -3487,8 +3487,8 @@ function MediaSection() {
 
 /** Each theme's own colours, so its preview shows it whatever theme is on. */
 const themePreview = {
-  graphite: { ground: "#0a0c0b", pane: "#121615", surface: "#2a3330", line: "#262e2b", fg: "#eef2f0" },
-  paper: { ground: "#e2e7e4", pane: "#f6f8f7", surface: "#eef2f0", line: "#dce3df", fg: "#0f1211" },
+  graphite: { ground: "#050606", pane: "#0c0e0e", canvas: "#181d1c", surface: "#2b3230", line: "#2a312f", fg: "#eef2f0" },
+  paper: { ground: "#e2e7e4", pane: "#f6f8f7", canvas: "#ffffff", surface: "#eef2f0", line: "#dce3df", fg: "#0f1211" },
 };
 function ThemeMini({ t }: { t: (typeof themePreview)["paper"] }) {
   return (
@@ -3498,7 +3498,7 @@ function ThemeMini({ t }: { t: (typeof themePreview)["paper"] }) {
           <div key={w} className="h-1.5 rounded-full" style={{ width: `${w}%`, background: t.line }} />
         ))}
       </div>
-      <div className="flex flex-1 flex-col justify-end gap-1 rounded-[5px] p-1.5" style={{ background: t.pane }}>
+      <div className="flex flex-1 flex-col justify-end gap-1 rounded-[5px] p-1.5" style={{ background: t.canvas }}>
         <div className="h-2 w-3/5 rounded-full" style={{ background: t.surface }} />
         <div className="h-2 w-2/5 self-end rounded-full bg-[#c8f542]" />
         <div className="mt-0.5 h-2.5 rounded-[4px] border" style={{ borderColor: t.line, background: t.surface }} />

@@ -615,7 +615,7 @@ export function useStreamCard(community: Community, channel: Channel, people: Vo
           onPointerEnter={() => clearTimeout(timer.current)}
           onPointerLeave={close}
           style={{ left: at.left, top: at.top, width: CARD, transformOrigin: "left top" }}
-          className="fixed z-50 rounded-2xl border border-line bg-pane p-3 shadow-pane"
+          className="fixed z-50 rounded-2xl border border-line bg-canvas p-3 shadow-pane"
         >
           <div className="mb-2.5 flex items-center gap-2">
             <Avatar name={person.name} color={person.color} src={person.avatar} size="sm" />

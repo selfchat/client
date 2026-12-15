@@ -37,7 +37,7 @@ function TryAgain({ communityId, size }: { communityId: string; size?: "sm" }) {
 /** The whole page, for a community with no channel to show. */
 export function CommunityOfflinePage({ community }: { community: Community }) {
   return (
-    <Pane className="flex-1 items-center justify-center">
+    <Pane main className="flex-1 items-center justify-center">
       <div role="status" className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
         <span className="flex size-12 items-center justify-center rounded-2xl bg-danger/10 text-danger">
           <CloudOff className="size-5" />

@@ -48,12 +48,12 @@ export function LivePill({ label, onClick }: { label: string; onClick?: () => vo
   );
 }
 
-/** A floating pane on the dark ground. */
-export function Pane({ children, className, style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
+/** A floating pane on the window ground. `main` is the one you read in, a shade lighter than the ones beside it. */
+export function Pane({ children, className, style, main = false }: { children: ReactNode; className?: string; style?: CSSProperties; main?: boolean }) {
   return (
     <section
       style={style}
-      className={cn("flex min-h-0 flex-col overflow-hidden rounded-pane border border-line bg-pane shadow-pane", className)}
+      className={cn("flex min-h-0 flex-col overflow-hidden rounded-pane border border-line shadow-pane", main ? "bg-canvas" : "bg-pane", className)}
     >
       {children}
     </section>

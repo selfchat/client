@@ -837,7 +837,7 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
               role="menu"
               aria-label={text.menu}
               style={{ position: "fixed", width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
-              className="z-50 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-line bg-pane p-1.5 shadow-pane"
+              className="z-50 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-line bg-canvas p-1.5 shadow-pane"
             >
               <button
                 type="button"

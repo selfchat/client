@@ -15,19 +15,19 @@
 .dark {
   color-scheme: dark;
   --sc-ground: #050606; /* chrome: the window ground and gutters */
-  --sc-pane: #0b0d0d; /* panel: side panes */
-  --sc-canvas: #0f1211; /* canvas: the chat pane, lifted a little */
-  --sc-surface: #171b1a; /* raised: popovers, menus, dialogs */
-  --sc-surface-2: #212726; /* selected */
+  --sc-pane: #0c0e0e; /* panel: side panes, the darker of the two shades */
+  --sc-canvas: #181d1c; /* canvas: the main pane, the one you read in, clearly lighter */
+  --sc-surface: #212726; /* raised: popovers, menus, dialogs */
+  --sc-surface-2: #2b3230; /* selected */
   --sc-field: #080a0a; /* field: sunken inputs */
-  --sc-composer: #141817; /* the message box: a step up from the canvas, no tint */
-  --sc-composer-edge: #242a29;
-  --sc-hover: #181d1c;
-  --sc-border: #1e2423; /* line */
-  --sc-border-strong: #535d59; /* line-control: outlines of controls */
+  --sc-composer: #212726; /* the message box: a step up from the canvas, no tint */
+  --sc-composer-edge: #303836;
+  --sc-hover: #272e2c;
+  --sc-border: #2a312f; /* line */
+  --sc-border-strong: #65706b; /* line-control: outlines of controls */
   --sc-fg: #eef2f0; /* ink */
   --sc-muted: #a6afab; /* ink-2 */
-  --sc-faint: #828b87; /* ink-3: the floor for readable text */
+  --sc-faint: #929b97; /* ink-3: the floor for readable text */
   --sc-fg-inverse: #0f1211; /* ink-inverse: tooltips */
   --sc-volt: #c8f542;
   --sc-volt-hover: #d6ff5e;

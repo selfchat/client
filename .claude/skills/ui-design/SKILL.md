@@ -45,7 +45,7 @@ the naming skill ("space" for a community), the naming skill wins.
   follow the system. Every change must look right in both.
 - The values come from the brand kit; the token names are the app's.
   Beyond the ones below, the kit's other tokens are there for screens
-  that need them: `canvas` (the chat pane), `field` (sunken inputs),
+  that need them: `field` (sunken inputs),
   `composer` with `composer-edge` (the message box: a neutral step up from
   the canvas with a thin edge, so it blends with the theme; the edge turns
   volt only once you type),
@@ -55,9 +55,11 @@ the naming skill ("space" for a community), the naming skill wins.
   `role-rose`, `role-amber`; dots only, never text). `shadow-pop` is for
   things that float.
 - Only use the tokens (Tailwind names in brackets), never raw colours:
-  - surfaces, back to front: `ground` (window) → `pane` (panels) →
-    `surface` (cards, inputs, menus) → `surface-2` (chips, icon wells) →
-    `hover`
+  - surfaces, back to front: `ground` (window) → `pane` (the panels at the
+    sides: lists, members, details) → `canvas` (the main pane you read in,
+    `<Pane main>`, and dialogs and menus) → `surface` (cards, inputs) →
+    `surface-2` (chips, icon wells) and `hover`. The step from `pane` to
+    `canvas` is what tells the sides from the middle: keep it easy to see
   - lines: `line`, and `line-strong` for hover and focus
   - text: `fg` (titles, messages), `muted` (secondary), `faint` (times,
     hints). All three meet 4.5:1 contrast on panes; don't go lighter.

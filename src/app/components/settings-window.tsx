@@ -34,11 +34,11 @@ export function SettingsWindow({
   hidePage?: boolean;
 }) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[14px] border border-line bg-pane max-md:flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[14px] border border-line bg-canvas max-md:flex-col">
       {!hideNav && (
         <div
           className={cn(
-            "flex min-h-0 shrink-0 justify-end bg-ground md:flex-[1_0_264px] md:border-r md:border-line",
+            "flex min-h-0 shrink-0 justify-end bg-pane md:flex-[1_0_264px] md:border-r md:border-line",
             hidePage && "max-md:flex-1",
           )}
         >
@@ -64,7 +64,7 @@ export function SettingsWindow({
 function CloseSettings({ onClose }: { onClose: () => void }) {
   return (
     <button type="button" onClick={onClose} aria-label="Close settings" className="group sticky top-10 z-10 flex shrink-0 flex-col items-center gap-1.5 max-md:absolute max-md:top-3 max-md:right-3">
-      <span className="flex size-9 items-center justify-center rounded-full border-[1.5px] border-line-strong bg-pane text-muted group-hover:bg-hover group-hover:text-fg">
+      <span className="flex size-9 items-center justify-center rounded-full border-[1.5px] border-line-strong bg-canvas text-muted group-hover:bg-hover group-hover:text-fg">
         <X className="size-4" />
       </span>
       <span aria-hidden className="text-[11.5px] font-medium text-faint max-md:hidden">

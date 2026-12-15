@@ -46,13 +46,13 @@ export const PALETTE_NAMES: Record<(typeof PALETTE)[number], string> = {
  * ground. Keep in step with the theme tokens.
  */
 export const BACKGROUNDS: Record<ThemeName, string[]> = {
-  graphite: ["#0a0c0b", "#121615", "#171c1a", "#1f2523", "#212826", "#2a3330"],
+  graphite: ["#050606", "#0c0e0e", "#181d1c", "#212726", "#272e2c", "#2b3230"],
   paper: ["#e2e7e4", "#f6f8f7", "#ffffff", "#eef2f0", "#e9eeeb"],
 };
 
 /** Each theme's text colours, which must stay readable on a tinted message. */
 export const TEXT: Record<ThemeName, string[]> = {
-  graphite: ["#eef2f0", "#a9b2ae", "#87908c"],
+  graphite: ["#eef2f0", "#a6afab", "#929b97"],
   paper: ["#0f1211", "#4a534f", "#5f6964"],
 };
 
@@ -67,7 +67,7 @@ export const MIN_CONTRAST = 4.5;
 export const TINT: Record<ThemeName, number> = { graphite: 0.5, paper: 0.1 };
 
 /** The chat's own background, per theme. */
-const CHAT: Record<ThemeName, string> = { graphite: "#171c1a", paper: "#ffffff" };
+const CHAT: Record<ThemeName, string> = { graphite: "#181d1c", paper: "#ffffff" };
 
 export function isHex(c: string | null | undefined): c is string {
   return !!c && /^#[0-9a-f]{6}$/i.test(c);
