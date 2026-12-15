@@ -84,16 +84,30 @@ function refusedText(): string {
  * share, or the system's where it must. While you're sharing, what you
  * choose takes the place of what you were sharing.
  */
+// A picker can outlive the call or a moderator can move you while it is open.
+async function audience() {
+  const call = await api.currentCall();
+  return call ? JSON.stringify([call.id, call.chatId, call.answeredAt]) : null;
+}
+
+async function sameAudience(stream: MediaStream, expected: string | null) {
+  if (expected && (await audience().catch(() => null)) === expected) return true;
+  stream.getTracks().forEach((t) => t.stop());
+  return false;
+}
+
 export async function shareScreen() {
+  const expected = await audience().catch(() => null);
+  if (!expected) return;
   const sources = await api.captureSources().catch(() => null);
   if (sources) {
-    usePicker.setState({ open: true });
+    usePicker.setState({ open: true, expected });
     return;
   }
   const options = useShareOptions.getState().options;
   try {
     const stream = await chooseScreen(options);
-    await startScreenShare(stream, options);
+    if (await sameAudience(stream, expected)) await startScreenShare(stream, options);
   } catch (e) {
     shareFailed(e);
   }
@@ -101,9 +115,11 @@ export async function shareScreen() {
 
 /** Shares the screen or window you chose in selfchat's picker. */
 async function shareSource(source: CaptureSource) {
+  const expected = usePicker.getState().expected;
   const options = useShareOptions.getState().options;
   try {
     const stream = await api.captureSource(source.id, options.maxHeight, options.maxFps);
+    if (!(await sameAudience(stream, expected))) return;
     const track = stream.getVideoTracks()[0];
     // Sharp text to start; the sender switches to motion when a game or a video plays.
     if (track) track.contentHint = "detail";
@@ -123,7 +139,7 @@ function shareFailed(e: unknown) {
 }
 
 /** Whether selfchat's own picker is open. */
-const usePicker = create<{ open: boolean }>(() => ({ open: false }));
+const usePicker = create<{ open: boolean; expected: string | null }>(() => ({ open: false, expected: null }));
 
 /** How often the thumbnails catch up while the picker is open. */
 const REFRESH_MS = 2000;
