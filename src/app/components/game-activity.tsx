@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { Button, Dialog, Field, Input } from "@selfchat/ui";
+import { Button, Dialog, Field, Input, cn } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import type { GameActivity } from "../core/bindings";
 import { shownGame, useGame, useGames } from "../core/game-detection";
@@ -12,8 +12,13 @@ import { useCall, useProfile } from "../core/queries";
 import { gameLink, playingTime } from "../lib/game-activity";
 import { openLink } from "./link-check";
 
-export function LiveBadge() {
-  return <span className="shrink-0 rounded-full bg-danger-fill px-2 py-0.5 text-[11.5px] font-medium text-on-danger">Live</span>;
+/** `small` for lists, where rows sit close together. */
+export function LiveBadge({ small = false }: { small?: boolean }) {
+  return (
+    <span className={cn("shrink-0 rounded-full bg-danger-fill font-medium text-on-danger", small ? "px-1.5 text-[10.5px] leading-4" : "px-2 py-0.5 text-[11.5px]")}>
+      Live
+    </span>
+  );
 }
 
 export function GameDetails({ game, you }: { game: GameActivity; you: boolean }) {

@@ -430,7 +430,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
   const menu = useVoicePersonMenu(community, channel);
   const stream = useStreamCard(community, channel, people);
   return (
-    <ul aria-label={`In ${channel.name}`} className="mt-0.5 mb-1 flex flex-col gap-0.5 pl-7">
+    <ul aria-label={`In ${channel.name}`} className="mt-0.5 mb-1 flex flex-col gap-1 pl-7">
       <AnimatePresence initial={false}>
         {people.map((p) => (
           <motion.li
@@ -459,7 +459,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
             </span>
             {p.live && (
               <button type="button" aria-label={p.you ? "Show your stream" : `Watch ${p.name}'s stream`} onClick={() => stream.watch(p.id)} className="flex rounded-full">
-                <LiveBadge />
+                <LiveBadge small />
               </button>
             )}
             {p.deafened && <VolumeOff aria-label="Sound off" className="size-3.5 shrink-0 text-faint" />}
