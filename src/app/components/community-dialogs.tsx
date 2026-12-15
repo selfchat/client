@@ -428,7 +428,7 @@ function SendToFriends({ link }: { link: string }) {
 }
 
 /** Who made it, its code, uses, expiry and Turn off. */
-const INVITE_COLUMNS = "grid grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_72px_minmax(0,1fr)_84px] items-center gap-3 max-sm:grid-cols-[minmax(0,1fr)_auto]";
+const INVITE_COLUMNS = "grid grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_72px_minmax(0,1fr)_84px] items-center gap-3 @max-[480px]:grid-cols-[minmax(0,1fr)_auto]";
 
 /** Every invite that still works, who made it, its uses and expiry, and Turn off. */
 export function InvitesList({ community }: { community: Community }) {
@@ -487,8 +487,8 @@ export function InvitesList({ community }: { community: Community }) {
       ) : invites.length === 0 ? (
         <p className="text-[13px] text-faint">No invite links work right now.</p>
       ) : (
-        <div role="table" aria-label="Invite links">
-          <div role="row" className={cn(INVITE_COLUMNS, "pb-2.5 text-[13px] font-medium max-sm:hidden")}>
+        <div role="table" aria-label="Invite links" className="@container">
+          <div role="row" className={cn(INVITE_COLUMNS, "pb-2.5 text-[13px] font-medium @max-[480px]:hidden")}>
             <span role="columnheader">Made by</span>
             <span role="columnheader">Code</span>
             <span role="columnheader">Uses</span>
@@ -505,18 +505,18 @@ export function InvitesList({ community }: { community: Community }) {
                       <Avatar name={by?.name ?? "?"} color={by?.color ?? "#888888"} size="sm" />
                       <span className="min-w-0">
                         <span className="block truncate font-medium">{name(i.by)}</span>
-                        <span className="block truncate text-[12px] text-faint sm:hidden">
+                        <span className="block truncate text-[12px] text-faint @min-[480px]:hidden">
                           {usesText(i)} · {i.expiresAt === null ? "Never expires" : `Expires ${whenText(i.expiresAt, Date.now())}`}
                         </span>
                       </span>
                     </span>
-                    <span role="cell" className="truncate font-mono text-[12.5px] text-muted max-sm:hidden" data-tooltip={i.code}>
+                    <span role="cell" className="truncate font-mono text-[12.5px] text-muted @max-[480px]:hidden" data-tooltip={i.code}>
                       {i.code}
                     </span>
-                    <span role="cell" className="text-muted max-sm:hidden">
+                    <span role="cell" className="text-muted @max-[480px]:hidden">
                       {i.maxUses === null ? i.uses : `${i.uses} of ${i.maxUses}`}
                     </span>
-                    <span role="cell" className="truncate text-muted max-sm:hidden">
+                    <span role="cell" className="truncate text-muted @max-[480px]:hidden">
                       {i.expiresAt === null ? "Never" : whenText(i.expiresAt, Date.now())}
                     </span>
                     <span role="cell" className="flex justify-end">

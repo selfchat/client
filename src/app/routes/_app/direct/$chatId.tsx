@@ -310,7 +310,8 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         ) : (
           <ChatAvatar chat={chat} size="sm" />
         )}
-        <div className="min-w-0 flex-1">
+        {/* With little room, how it's encrypted is the lock alone, so your friend's status still reads. */}
+        <div className="@container min-w-0 flex-1">
           <h2 className="truncate font-medium">{name}</h2>
           <p className="flex min-w-0 items-center gap-1 overflow-hidden text-[11.5px] whitespace-nowrap text-faint">
             {!group && chat.members[0] && (
@@ -318,7 +319,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                 {chat.members[0].blocked ? (
                   <span>Blocked</span>
                 ) : chat.members[0].friend ? (
-                  <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} className="max-w-[260px] truncate" />
+                  <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} className="max-w-[260px] min-w-8 truncate" />
                 ) : (
                   <span>Not your friend yet</span>
                 )}
@@ -330,15 +331,20 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             ) : (
               <>
                 <Lock className="size-3 shrink-0" />
-                <span className="truncate">
-                  {chat.ready ? "End-to-end encrypted" : "Setting up encryption"}
-                  {group && ` · ${chat.members.length + 1} people`}
-                </span>
+                <span className="truncate @max-[330px]:sr-only">{chat.ready ? "End-to-end encrypted" : "Setting up encryption"}</span>
+                {group && (
+                  <span className="shrink-0">
+                    <span aria-hidden className="@max-[330px]:hidden">
+                      ·{" "}
+                    </span>
+                    {chat.members.length + 1} people
+                  </span>
+                )}
               </>
             )}
             <AnimatePresence mode="wait" initial={false}>
               {route && !narrow && (
-                <motion.span key={route} {...fade} className="flex shrink-0 items-center gap-1">
+                <motion.span key={route} {...fade} className="flex shrink-0 items-center gap-1 @max-[200px]:hidden">
                   <span aria-hidden>·</span>
                   <span
                     data-tooltip={routeText(route, path, group, name)}
@@ -1193,9 +1199,9 @@ function RequestBanner({
   onBlock: () => void;
 }) {
   return (
-    <motion.div {...collapse} className="mx-4 mb-2 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-[13px]">
+    <motion.div {...collapse} className="mx-4 mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-surface px-4 py-2.5 text-[13px]">
       <UserPlus className="size-4 shrink-0 text-faint" />
-      <span className="flex-1 text-muted">
+      <span className="min-w-0 flex-1 basis-60 text-muted">
         {request ? (
           <>
             <span className="font-medium text-fg">{name}</span> wants to be friends. They won't see your status or that you've read this until you approve.
@@ -1206,17 +1212,19 @@ function RequestBanner({
           </>
         )}
       </span>
-      <Button size="sm" variant="primary" onClick={onAdd}>
-        {request ? "Approve" : "Add friend"}
-      </Button>
-      {request && (
-        <Button size="sm" variant="ghost" onClick={onDecline}>
-          Decline
+      <div className="ml-auto flex items-center gap-3">
+        <Button size="sm" variant="primary" onClick={onAdd}>
+          {request ? "Approve" : "Add friend"}
         </Button>
-      )}
-      <Button size="sm" variant="ghost" className="text-danger" onClick={onBlock}>
-        Block
-      </Button>
+        {request && (
+          <Button size="sm" variant="ghost" onClick={onDecline}>
+            Decline
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" className="text-danger" onClick={onBlock}>
+          Block
+        </Button>
+      </div>
     </motion.div>
   );
 }

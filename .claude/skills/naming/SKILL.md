@@ -146,7 +146,8 @@ communities have voice channels instead.
 | **Live** | Someone is sharing a screen or game window in a voice channel. | `screen` | broadcasting |
 | **Show the game I'm playing** | A setting (Settings › **Games**): selfchat finds the game running on this computer and shows its name in your current voice channel. On until you turn it off; **Where it shows** turns it off for one community. | `detect_games`, `useGames` | process scanning, detect games (on screen) |
 | **In voice** | You're in a voice channel, as the bottom left corner says it. Leaving is **Leave voice channel**. | `CallDock` | voice connected, hang up (for a voice channel) |
-| **Stream volume** | How loud one person's shared sound is for you, apart from their voice; **Mute their stream** silences it. Remembered for that person. | `stream_key`, `streamKey` | game volume, broadcast volume |
+| **Stream volume** | How loud one person's shared sound is for you, apart from their voice; **Mute their stream** silences it. Remembered for that person. **Your stream volume** is how loud everyone hears yours. | `stream_key`, `streamKey` | game volume, broadcast volume |
+| **Full screen** | What you're watching in a call, over the whole display; **Exit full screen** or Esc leaves it. | `FullScreen` | focus view, theatre mode |
 | **Hide people**, **Show people** | Leaving only the shared screen on a call's screen, or bringing everyone's tiles back. | `useShowPeople` | hide participants, theatre mode |
 | **Share game audio** | Include sound from the app window you share in a voice channel. | `GameAudio` | loopback (on screen) |
 | **Your games**, **Add a game** | The games seen on this computer, with when each was last played and a switch each, and adding one selfchat didn't find. Kept on this computer. | `KnownGame`, `open_programs` | registered games, game library, whitelist |

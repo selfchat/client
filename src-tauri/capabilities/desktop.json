@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop",
-  "description": "What the main window may do on computers only: updates",
+  "description": "What the main window may do on computers only: updates, and scaling the page for Text size",
   "platforms": ["macOS", "windows", "linux"],
   "windows": ["main"],
-  "permissions": ["updater:default"]
+  "permissions": ["updater:default", "core:webview:allow-set-webview-zoom"]
 }

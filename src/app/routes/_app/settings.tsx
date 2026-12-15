@@ -540,7 +540,7 @@ function Section({
               }}
               className="mb-1 inline-flex items-center gap-1 text-[12.5px] text-muted hover:text-fg"
             >
-              {crumb.label} <ChevronRight className="size-3" />
+              {crumb.label} <ChevronRight className="size-3" /> <span className="text-faint">{title}</span>
             </a>
           )}
           <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">{title}</h3>
@@ -858,7 +858,7 @@ function RecoverySection() {
     >
       <div
         className={cn(
-          "flex items-center gap-4 rounded-2xl border px-5 py-4",
+          "flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border px-5 py-4",
           saved ? "border-line bg-surface" : "border-warning/40 bg-warning/10",
         )}
       >
@@ -870,7 +870,7 @@ function RecoverySection() {
         >
           {saved ? <Check className="size-5" /> : <KeyRound className="size-5" />}
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-44">
           <p className="font-medium">{saved ? "You've saved your recovery words" : "You haven't saved your recovery words yet"}</p>
           <p className="text-[13px] text-muted">
             {saved
@@ -1151,10 +1151,10 @@ function MailboxSection() {
   return (
     <Section id="node" title="Mailbox" description="Holds your messages while your devices are off, so nothing gets missed.">
       <div>
-        <div className="mb-3 flex min-h-7 items-center gap-3">
-          <h4 className={labelClass}>Your mailboxes</h4>
+        <div className="mb-3 flex min-h-7 flex-wrap items-center gap-x-3 gap-y-2">
+          <h4 className={cn(labelClass, "whitespace-nowrap")}>Your mailboxes</h4>
           {nodes.length > 0 && (
-            <span className="text-[12.5px] text-faint">
+            <span className="text-[12.5px] whitespace-nowrap text-faint">
               {online} of {nodes.length} online
             </span>
           )}
@@ -1340,7 +1340,7 @@ function MailboxListRow({
         </div>
       </div>
       {how && (
-        <span className="shrink-0 text-[13px] text-muted">
+        <span className="shrink-0 text-[13px] text-muted @max-[440px]:hidden">
           <Shimmer active={how === "Checking…"}>{how}</Shimmer>
         </span>
       )}
@@ -2713,22 +2713,25 @@ function SoundRow({ title, detail, names, s, set }: { title: string; detail?: st
   const volume = (n: SoundName) => (n === "ringback" ? s.ringVolume : s.soundVolume);
   return (
     <Row title={title} detail={detail}>
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() => names.forEach((n, i) => setTimeout(() => playRaw(n, volume(n)), i * 450))}
-        aria-label={`Preview ${title.toLowerCase()}`}
-      >
-        <Volume2 /> Play
-      </Button>
-      <Switch
-        label={title}
-        checked={on}
-        onCheckedChange={(v) => {
-          const rest = s.soundsOff.filter((n) => !names.includes(n as SoundName));
-          set({ soundsOff: v ? rest : [...rest, ...names] });
-        }}
-      />
+      {/* Together, so a narrow window moves both under the words. */}
+      <div className="flex items-center gap-4">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => names.forEach((n, i) => setTimeout(() => playRaw(n, volume(n)), i * 450))}
+          aria-label={`Preview ${title.toLowerCase()}`}
+        >
+          <Volume2 /> Play
+        </Button>
+        <Switch
+          label={title}
+          checked={on}
+          onCheckedChange={(v) => {
+            const rest = s.soundsOff.filter((n) => !names.includes(n as SoundName));
+            set({ soundsOff: v ? rest : [...rest, ...names] });
+          }}
+        />
+      </div>
     </Row>
   );
 }
@@ -2791,20 +2794,24 @@ function SoundsSection() {
       <h4 className={groupLabel}>Messages</h4>
       <div className={card}>
         <Row title="New message" detail="A soft chime, or your own sound below.">
-          <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)} aria-label="Preview new message">
-            <Volume2 /> Play
-          </Button>
-          <Switch label="New message" checked={s.soundMessages} onCheckedChange={(v) => set({ soundMessages: v })} />
+          <div className="flex items-center gap-4">
+            <Button size="sm" variant="ghost" onClick={() => playRaw("message", s.soundVolume)} aria-label="Preview new message">
+              <Volume2 /> Play
+            </Button>
+            <Switch label="New message" checked={s.soundMessages} onCheckedChange={(v) => set({ soundMessages: v })} />
+          </div>
         </Row>
         <OwnSoundRow volume={s.soundVolume} />
         <SoundRow s={s} set={set} names={["mention"]} title="Mentions" detail="When someone @-mentions you, also in muted chats." />
         <SoundRow s={s} set={set} names={["reading"]} title="Chat you're reading" detail="One quiet note for a message in the chat you have open." />
         <SoundRow s={s} set={set} names={["notSent"]} title="Not sent" detail="When one of your messages couldn't be sent." />
         <Row title="Message sent" detail="A quiet sound when you send a message.">
-          <Button size="sm" variant="ghost" onClick={() => playRaw("sent", s.soundVolume)} aria-label="Preview message sent">
-            <Volume2 /> Play
-          </Button>
-          <Switch label="Message sent" checked={s.soundSent} onCheckedChange={(v) => set({ soundSent: v })} />
+          <div className="flex items-center gap-4">
+            <Button size="sm" variant="ghost" onClick={() => playRaw("sent", s.soundVolume)} aria-label="Preview message sent">
+              <Volume2 /> Play
+            </Button>
+            <Switch label="Message sent" checked={s.soundSent} onCheckedChange={(v) => set({ soundSent: v })} />
+          </div>
         </Row>
         <Row title="Volume">
           <VolumeSlider label="Volume" value={s.soundVolume} onChange={(v) => set({ soundVolume: v })} preview={(v) => playRaw("message", v)} />
@@ -2834,7 +2841,7 @@ function SoundsSection() {
         <SoundRow s={s} set={set} names={["mute", "unmute"]} title="Mute and unmute" />
         <SoundRow s={s} set={set} names={["deafen", "undeafen"]} title="Sound off and on" />
         <SoundRow s={s} set={set} names={["pttOn", "pttOff"]} title="Push to talk" detail="A tiny tick when you start and stop talking." />
-        <SoundRow s={s} set={set} names={["shareStarted", "shareStopped"]} title="Screen sharing" detail="When someone starts or stops sharing their screen." />
+        <SoundRow s={s} set={set} names={["shareStarted", "shareStopped"]} title="Screen sharing" detail="When you or someone else starts or stops sharing a screen." />
       </div>
 
       <h4 className={groupLabel}>Microphone and speaker</h4>
@@ -3316,7 +3323,7 @@ function VolumeSlider({
           className="w-full accent-[var(--color-volt)]"
         />
       </div>
-      <span className="w-9 text-right text-[13px] text-muted tabular-nums">{shown}%</span>
+      <span className="w-10 text-right text-[13px] text-muted tabular-nums">{shown}%</span>
     </div>
   );
 }
@@ -3551,7 +3558,7 @@ function AppearanceSection() {
   ];
   return (
     <Section id="appearance" title="Appearance" description="Choose how selfchat looks.">
-      <div className="grid grid-cols-3 gap-3">
+      <div className="@container grid grid-cols-3 gap-3">
         {options.map((o) => {
           const on = s.theme === o.id;
           return (
@@ -3567,9 +3574,9 @@ function AppearanceSection() {
             >
               <div className="h-24 border-b border-line">{o.preview}</div>
               <div className="flex items-center gap-2 px-3.5 py-2.5 [&_svg]:size-4">
-                <span className={on ? "text-volt-text" : "text-muted"}>{o.icon}</span>
-                <span className="flex-1 font-medium">{o.label}</span>
-                {on && <Check className="text-volt-text" />}
+                <span className={cn("@max-[400px]:hidden", on ? "text-volt-text" : "text-muted")}>{o.icon}</span>
+                <span className="min-w-0 flex-1 font-medium">{o.label}</span>
+                {on && <Check className="shrink-0 text-volt-text @max-[400px]:hidden" />}
               </div>
             </button>
           );

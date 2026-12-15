@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { create } from "zustand";
-import { ChevronDown, ChevronUp, Maximize2, MicOff, MonitorUp, MonitorX, UserPlus, Users, Video, Volume2, VolumeOff } from "@selfchat/ui/icons";
+import { ChevronDown, ChevronUp, Maximize, MicOff, MonitorUp, MonitorX, UserPlus, Users, Video, Volume2, VolumeOff } from "@selfchat/ui/icons";
 import { Avatar, Button, Shimmer, Spinner, cn, collapse, fade, pop, spring } from "@selfchat/ui";
 import type { CallInfo, CallQuality, ChatSummary } from "../core/api";
 import { may, type Channel, type Community } from "../core/communities";
@@ -22,7 +22,7 @@ import type { VideoTrackName } from "../lib/video-frame";
 import { streamKey, usePersonVolumes } from "../core/voice";
 import { useCallPlace, useCallShownAt } from "../core/call-places";
 import { SignalBars } from "./audio-controls";
-import { CallControls, FocusView, MyScreenPreview, PersonVideo, TalkHint, useCallLevels, useCallPeople, useShowPeople } from "./call";
+import { CallControls, FullScreen, MyScreenPreview, PersonVideo, TalkHint, useCallLevels, useCallPeople, useShowPeople } from "./call";
 import { SelfView } from "./camera";
 import { useCommunityAction } from "./community-dialogs";
 import { useVoicePersonMenu, type VoicePerson } from "./community-voice";
@@ -258,7 +258,8 @@ function CallStage({
   const corner = useCallShownAt("corner");
   const { show: showPeople, set: setShowPeople } = useShowPeople();
   // Only a voice channel passes on the sound of what's shared.
-  const hasSound = (p: StagePerson) => !!call?.games && !p.you && p.live && track === "screen";
+  const mySound = useScreenShare((s) => !!s.withAudio);
+  const hasSound = (p: StagePerson) => !!call?.games && p.live && track === "screen" && (!p.you || mySound);
   const [full, setFull] = useState(false);
   // They stopped sharing: back to everyone.
   useEffect(() => {
@@ -332,13 +333,13 @@ function CallStage({
               )}
               <button
                 type="button"
-                aria-label="Open focus view"
-                data-tooltip="Focus view"
+                aria-label="Full screen"
+                data-tooltip="Full screen"
                 data-tooltip-side="left"
                 onClick={() => setFull(true)}
                 className="flex size-8 items-center justify-center rounded-lg bg-black/55 text-white/90 hover:bg-black/75"
               >
-                <Maximize2 className="size-4" />
+                <Maximize className="size-4" />
               </button>
             </span>
           </div>
@@ -364,14 +365,14 @@ function CallStage({
           <TalkHint />
         </div>
       )}
-      <FocusView open={full && !!stage} title={title} onClose={closeFull} strip={strip ?? null} controls={
+      <FullScreen open={full && !!stage} title={title} onClose={closeFull} strip={strip ?? null} controls={
           <div className="flex items-center gap-2">
             {controls(true)}
             {stage && hasSound(stage) && <StreamVolume person={stage} />}
           </div>
         }>
         <div className="relative h-full w-full">{full && big}</div>
-      </FocusView>
+      </FullScreen>
     </div>
   );
 }
@@ -415,15 +416,19 @@ function TileName({ icon, children }: { icon?: ReactNode; children: ReactNode })
   );
 }
 
-/** How loud someone's stream plays for you, apart from their voice; kept for next time. */
-function StreamVolume({ person }: { person: VoicePerson }) {
+/**
+ * How loud someone's stream plays for you, apart from their voice; for your
+ * own, how loud everyone hears it. Kept for next time.
+ */
+export function StreamVolume({ person, className }: { person: Pick<VoicePerson, "id" | "name" | "you">; className?: string }) {
   const volumes = usePersonVolumes();
-  const key = streamKey(person.id);
+  const me = useProfile()?.identityId;
+  const key = streamKey(person.you ? (me ?? person.id) : person.id);
   const value = volumes.of(key);
-  const mute = value === 0 ? "Unmute their stream" : "Mute their stream";
+  const mute = `${value === 0 ? "Unmute" : "Mute"} ${person.you ? "your" : "their"} stream`;
   return (
-    <span className="flex h-8 items-center gap-1.5 rounded-lg bg-black/55 pr-2.5 text-white">
-      <button type="button" aria-pressed={value === 0} aria-label={mute} data-tooltip={mute} onClick={() => volumes.toggle(key)} className="flex size-8 items-center justify-center rounded-lg hover:bg-white/15">
+    <span className={cn("flex h-8 items-center gap-1.5 rounded-lg bg-black/55 pr-2.5 text-white", className)}>
+      <button type="button" aria-pressed={value === 0} aria-label={mute} data-tooltip={mute} onClick={() => volumes.toggle(key)} className="flex size-8 items-center shrink-0 justify-center rounded-lg hover:bg-white/15">
         {value === 0 ? <VolumeOff className="size-4" /> : <Volume2 className="size-4" />}
       </button>
       <input
@@ -432,11 +437,11 @@ function StreamVolume({ person }: { person: VoicePerson }) {
         max={200}
         step={5}
         value={value}
-        aria-label={`${person.name}'s stream volume`}
+        aria-label={person.you ? "Your stream volume" : `${person.name}'s stream volume`}
         aria-valuetext={`${value}%`}
-        data-tooltip={`Stream volume: ${value}%`}
+        data-tooltip={person.you ? `Everyone hears your stream at ${value}%` : `Stream volume: ${value}%`}
         onChange={(e) => volumes.set(key, Number(e.target.value))}
-        className="w-20 accent-[var(--color-volt)]"
+        className="w-20 min-w-0 flex-1 accent-[var(--color-volt)]"
       />
     </span>
   );

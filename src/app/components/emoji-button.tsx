@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Smile } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { cn, popDown, popUp } from "@selfchat/ui";
+import { cn, popDown, popUp, useFocusBefore } from "@selfchat/ui";
 import { EMOJI_PANEL_H, EMOJI_PANEL_W, EmojiPanel } from "./emoji-panel";
 import { useCommunityEmoji } from "./community-emoji-context";
 
@@ -15,7 +15,8 @@ const EDGE = 8;
 /**
  * Where a picker floats next to its button, always inside the window:
  * above it (below with `below`), the other way when there's no room. Also
- * closes it on a click outside or Escape. Used by the emoji and GIF pickers.
+ * closes it on a click outside or Escape, and puts focus back where it was
+ * (the message box). Used by the emoji and GIF pickers.
  */
 export function usePickerPanel(open: boolean, close: () => void, width: number, height: number, below?: boolean) {
   const box = useRef<HTMLDivElement>(null);
@@ -39,6 +40,17 @@ export function usePickerPanel(open: boolean, close: () => void, width: number, 
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [open, below, width, height]);
+
+  const before = useFocusBefore(open);
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      // On a touch screen this would open the keyboard.
+      if (matchMedia("(pointer: coarse)").matches) return;
+      const now = document.activeElement;
+      if (!now || now === document.body || panel.current?.contains(now)) before.current?.focus();
+    };
+  }, [open, before]);
 
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -105,6 +117,7 @@ export function EmojiButton({
         aria-label={label}
         data-tooltip={label}
         aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((o) => !o)}
         className={cn(
           "flex size-9 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-fg",

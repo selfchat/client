@@ -12,10 +12,11 @@ const GROUP_MS = 5 * 60 * 1000;
 /**
  * A row the browser skips drawing while it's off screen, sized from its
  * last drawn height (or a guess until then). The row under the pointer or
- * holding focus is drawn in full, so its toolbar and menus aren't cut off.
+ * holding focus is drawn in full, so its toolbar and menus aren't cut off;
+ * `flow-root` keeps its margins inside it then too, or it would jump.
  */
 const ROW =
-  "[content-visibility:auto] [contain-intrinsic-block-size:auto_60px] hover:[content-visibility:visible] focus-within:[content-visibility:visible]";
+  "flow-root [content-visibility:auto] [contain-intrinsic-block-size:auto_60px] hover:[content-visibility:visible] focus-within:[content-visibility:visible]";
 
 /**
  * The same for a group of rows, so the browser doesn't go through thousands

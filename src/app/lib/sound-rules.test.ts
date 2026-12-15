@@ -96,6 +96,20 @@ test("someone starting and stopping a screen share has a sound each", () => {
   assert.deepEqual(callSounds(sharing, call({ people: [] }), group).includes("shareStopped"), false, "leaving isn't stopping");
 });
 
+test("you hear your own screen share start and stop", () => {
+  const mine = call({ screen: true });
+  assert.deepEqual(callSounds(call(), mine, group), ["shareStarted"]);
+  assert.deepEqual(callSounds(mine, call(), group), ["shareStopped"]);
+  assert.deepEqual(callSounds(call(), mine, { ...group, settled: false }), ["shareStarted"], "right after joining too");
+  assert.deepEqual(callSounds(mine, null, group), ["youLeave"], "leaving ends it with one sound");
+});
+
+test("someone already sharing when you join or reconnect isn't news", () => {
+  const sharing = call({ people: [{ identity: "bob", screen: true }] });
+  assert.deepEqual(callSounds(call(), sharing, { ...group, settled: false }), []);
+  assert.deepEqual(callSounds({ ...sharing, reconnecting: true }, call(), group), ["reconnected"]);
+});
+
 test("a direct call connects and ends; a group call you join and leave", () => {
   const ringing = call({ state: "ringing", people: [] });
   assert.deepEqual(callSounds(ringing, call(), direct), ["callConnected"]);

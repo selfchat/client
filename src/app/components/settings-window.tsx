@@ -48,7 +48,7 @@ export function SettingsWindow({
       {!hidePage && (
         <div className="@container relative flex min-h-0 min-w-0 flex-1 md:flex-[1_1_960px]">
           <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto">
-            <div className="flex max-w-[1140px] items-start gap-10 py-10 pr-8 pl-10 max-md:px-4 max-md:py-4">
+            <div className="flex max-w-[1140px] items-start gap-10 py-10 pr-8 pl-10 md:@max-[560px]:gap-5 md:@max-[560px]:pr-5 md:@max-[560px]:pl-7 max-md:px-4 max-md:py-4">
               <div className="max-w-[680px] min-w-0 flex-1">{children}</div>
               {aside && <aside className="sticky top-10 hidden w-[272px] shrink-0 @[860px]:block">{aside}</aside>}
               {/* With the sections out of sight, the page has its own way back to them. */}
@@ -87,7 +87,7 @@ export function SettingsNavGroup({ label, children }: { label: string; children:
 /** What a section in the list looks like; `SettingsNavMark` goes inside the chosen one. */
 export const settingsNavItem = (current: boolean) =>
   cn(
-    "relative isolate flex w-full items-center gap-3 rounded-[10px] px-3 py-2 text-left text-[14px] whitespace-nowrap",
+    "relative isolate flex w-full scroll-my-12 items-center gap-3 rounded-[10px] px-3 py-2 text-left text-[14px] whitespace-nowrap",
     current ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
   );
 

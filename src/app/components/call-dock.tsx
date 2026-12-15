@@ -18,6 +18,7 @@ import { callVideoText } from "../lib/call-video-text";
 import { CAN_DO_VIDEO } from "../lib/video-codec";
 import { SignalBars } from "./audio-controls";
 import { CallControls, TalkHint, callClock, signalText, useCallNotice, LeaveButton, useCallPeople, useNow, useQualityNotice } from "./call";
+import { StreamVolume } from "./call-stage";
 import { CallDetailsDialog } from "./call-details-dialog";
 import { CAN_SHARE_SCREEN, shareGame, useShareLine } from "./share-screen";
 
@@ -203,6 +204,11 @@ function Playing({ call }: { call: CallInfo }) {
               </span>
             }
           />
+          {share.withAudio && (
+            <div className="border-b border-line px-2.5 py-1.5">
+              <StreamVolume person={{ id: "me", name: "", you: true }} className="bg-transparent pr-1 text-muted" />
+            </div>
+          )}
         </motion.div>
       ) : game ? (
         <motion.div key="game" {...collapse} className="overflow-hidden">

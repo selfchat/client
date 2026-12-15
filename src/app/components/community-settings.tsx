@@ -1,5 +1,5 @@
 import { communitySettingsHash, isCommunityEditor, readCommunitySettings } from "../lib/community-settings";
-import { useMemo, useRef, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, Info, Folder, Hash, Volume2, Ban, Flag, Link, LogOut, MoreHorizontal, Pencil, Search, Settings, ShieldCheck, Smile, Trash2, Upload, UserMinus, UserPlus, UserRound, Users } from "@selfchat/ui/icons";
@@ -93,6 +93,9 @@ function SettingsPage({ community: c, page, target, onClose }: { community: Comm
   const back = () => channelEditor ? onClose() : page === "role" ? open("roles") : page === "memberRoles" ? open("members") : onClose();
   const shown = SECTIONS.filter((s) => s.shown(c));
   const current = shown.find((s) => s.id === section) ?? shown[0]!;
+  useEffect(() => {
+    document.querySelector('nav[aria-label="Community settings"] [aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [section]);
   const groups = [...new Set(shown.map((s) => s.group))];
   useEscapeToClose(back, () => !!useCommunityDialog.getState().kind);
   const leaveIt = () => {
