@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { api, errorMessage, type AppState, type Message, type OutgoingFile } from "./api";
 import { findChannel } from "./communities";
 import { qk } from "./queries";
+import { sameMessages } from "../lib/same-messages";
 import { playSound } from "./sounds";
 
 export const communityMessagesKey = (channelId: string) => ["community-messages", channelId] as const;
@@ -41,6 +42,7 @@ export function useCommunityMessages(communityId: string, channelId: string, ena
       return [...kept, ...page.messages, ...sending];
     },
     enabled,
+    structuralSharing: (old, now) => sameMessages(old as Message[] | undefined, now as Message[]),
   });
 }
 

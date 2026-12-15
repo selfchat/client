@@ -978,7 +978,8 @@ export const mockApi: CoreApi = {
     const p = db.settings.privacy;
     const media = (m: Message) =>
       m.mine ? "show" : db.contacts.find((c) => c.identityId === m.authorId)?.friend ? p.mediaFromFriends : p.mediaFromOthers;
-    return delay(all.slice(-limit).map((m) => ({ ...m, media: media(m) })));
+    // At most 500 at once, as the core gives.
+    return delay(all.slice(-Math.min(limit, 500)).map((m) => ({ ...m, media: media(m) })));
   },
 
   async sendMessage(chatId, body, options) {
