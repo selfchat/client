@@ -73,9 +73,9 @@ export const SOUNDS: Record<SoundName, Sound> = {
   // A door opening and closing.
   youJoin: { level: 0.22, room: 0.18, layers: [air([300, 1500], 0, 0.22, 0.28), keys(A4, 0.05, 0.28, 0.75, -0.1), keys(E5, 0.14, 0.45, 1, 0.1)] },
   youLeave: { level: 0.2, room: 0.18, layers: [keys(E5, 0, 0.24, 0.85, 0.1), keys(A4, 0.1, 0.4, 1, -0.1), air([1500, 280], 0.06, 0.24, 0.28)] },
-  // Someone else: two light taps on wood, up or down.
-  join: { level: 0.12, room: 0.12, layers: [wood(Fs5, 0, 0.14, 0.8), wood(B5, 0.065, 0.26)] },
-  leave: { level: 0.11, room: 0.12, layers: [wood(B5, 0, 0.14, 0.8), wood(Fs5, 0.075, 0.26)] },
+  // Someone else: two light, low taps on wood, up or down.
+  join: { level: 0.12, room: 0.12, layers: [wood(Fs4, 0, 0.14, 0.8), wood(B4, 0.065, 0.26)] },
+  leave: { level: 0.11, room: 0.12, layers: [wood(B4, 0, 0.14, 0.8), wood(Fs4, 0.075, 0.26)] },
   // Someone shares their screen: a curtain of glass opening; stopping, it
   // closes on two.
   shareStarted: { level: 0.13, room: 0.25, layers: [air([400, 3600], 0, 0.3, 0.3), glass(A5, 0.12, 0.3, 0.6, -0.3), glass(Cs6, 0.17, 0.3, 0.6), glass(E6, 0.22, 0.45, 0.6, 0.3)] },
