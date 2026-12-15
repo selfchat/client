@@ -98,6 +98,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             network_status,
             list_mailboxes,
             pair_mailbox_server,
+            selfchat_mailbox_available,
+            join_selfchat_mailbox,
             remove_mailbox,
             start_mailbox_setup,
             cancel_mailbox_setup,

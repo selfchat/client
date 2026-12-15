@@ -500,6 +500,22 @@ export function usePairMailboxServer() {
   });
 }
 
+/** Whether selfchat's own mailbox server can be offered. */
+export function useSelfchatMailboxAvailable() {
+  return useQuery({ queryKey: ["selfchat-mailbox"], queryFn: () => api.selfchatMailboxAvailable(), staleTime: Infinity });
+}
+
+export function useJoinSelfchatMailbox() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.joinSelfchatMailbox(),
+    onSuccess: (nodes) => {
+      qc.setQueryData(["mailbox-servers"], nodes);
+      void qc.invalidateQueries({ queryKey: qk.check });
+    },
+  });
+}
+
 export function useRemoveMailbox() {
   const qc = useQueryClient();
   return useMutation({

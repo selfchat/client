@@ -47,6 +47,7 @@ mod mailboxes;
 mod mailbox_sync;
 mod siblings;
 pub use mailboxes::{HeldFor, MailboxOfferInfo};
+mod open_sign_up;
 mod own;
 mod wallpaper;
 pub use people::SEND_TIMEOUT_MS;

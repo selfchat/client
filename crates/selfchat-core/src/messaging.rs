@@ -454,6 +454,7 @@ impl Core {
 
     pub fn mailboxes(&self) -> Result<Vec<crate::Mailbox>> {
         let now = now_ms();
+        let selfchats = crate::selfchat_mailbox_id();
         self.with(|s| {
             let me = s.my_device();
             let devices = s.store.my_devices()?;
@@ -470,6 +471,7 @@ impl Core {
                         online: n.last_seen.is_some_and(|t| now - t < 2 * 60 * 1000),
                         builtin: n.builtin_device.as_deref() == Some(me.as_str()),
                         builtin_on,
+                        selfchat: selfchats.as_deref() == Some(n.id.as_str()),
                         id: n.id,
                         name: n.name,
                         features: n.features,

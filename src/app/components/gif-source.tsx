@@ -151,7 +151,7 @@ export function GifSourceChoice({ className }: { className?: string }) {
 }
 
 /** Your own GIF relay's address, checked before it's saved. */
-function OwnRelay({ saved, onSaved, onCancel }: { saved: string | null; onSaved: () => void; onCancel: () => void }) {
+export function OwnRelay({ saved, onSaved, onCancel }: { saved: string | null; onSaved: () => void; onCancel: () => void }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(!saved);
   const [address, setAddress] = useState(saved ?? "");

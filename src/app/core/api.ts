@@ -505,6 +505,9 @@ export interface CoreApi {
   disconnectFromVoice(communityId: string, identity: string): Promise<void>;
   /** Pairs with a node using the link `selfchat-server pair` shows. */
   pairMailboxServer(link: string): Promise<Mailbox[]>;
+  /** Whether selfchat's own mailbox server can be offered: this version knows it. */
+  selfchatMailboxAvailable(): Promise<boolean>;
+  joinSelfchatMailbox(): Promise<Mailbox[]>;
   removeMailbox(id: string): Promise<Mailbox[]>;
   /** Starts setting up a server with a command to paste: the token for it (the same one until it's used or cancelled). */
   startMailboxSetup(): Promise<MailboxSetup>;

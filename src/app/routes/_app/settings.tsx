@@ -73,7 +73,9 @@ import {
   useMailboxesConnections,
   useRemoveDevice,
   useRenameDevice,
+  useJoinSelfchatMailbox,
   useRemoveMailbox,
+  useSelfchatMailboxAvailable,
   useSetAvatar,
   useSetNameColor,
   useSetMailbox,
@@ -1089,6 +1091,7 @@ function MailboxSection() {
   const mailbox = useSetMailbox();
   const backups = useBackupStorages().data;
   const [adding, setAdding] = useState(false);
+  const selfchats = useSelfchatMailboxAvailable().data ?? false;
   // A pairing link opened from outside the app (see opened-links.tsx): add that server.
   const linkOpened = useUi((u) => u.linkOpened);
   const [pairLink, setPairLink] = useState<string | undefined>(undefined);
@@ -1108,6 +1111,7 @@ function MailboxSection() {
   // This computer's built-in mailbox has its own row with its switch, on or off.
   const here = nodes.find((n) => n.builtin);
   const others = nodes.filter((n) => !n.builtin);
+  const offerSelfchats = selfchats && !nodes.some((n) => n.selfchat);
   const lastBackup = Math.max(0, ...(backups ?? []).map((b) => b.lastBackupAt ?? 0));
   const schedules = [...new Set((backups ?? []).map((b) => scheduleSummary(b.schedule)))];
 
@@ -1122,7 +1126,7 @@ function MailboxSection() {
             </span>
           )}
           <AnimatePresence initial={false}>
-            {(nodes.length > 0 || canHaveBuiltIn) && !adding && (
+            {(nodes.length > 0 || canHaveBuiltIn || offerSelfchats) && !adding && (
               <motion.div key="add" {...fade} className="ml-auto">
                 <Button size="sm" onClick={() => setAdding(true)}>
                   <Server /> Add a mailbox server
@@ -1149,12 +1153,13 @@ function MailboxSection() {
           )}
         </AnimatePresence>
 
-        {others.length > 0 || canHaveBuiltIn ? (
+        {others.length > 0 || canHaveBuiltIn || offerSelfchats ? (
           <div className="overflow-hidden rounded-2xl border border-line bg-surface">
             {others.map((n) => {
               const i = nodes.indexOf(n);
               return <MailboxListRow key={n.id} n={n} connection={connections[i]?.data} checking={!!connections[i]?.isLoading} onOpen={() => open(n.id)} />;
             })}
+            {offerSelfchats && <SelfchatMailboxRow />}
             {canHaveBuiltIn &&
               (here ? (
                 <MailboxListRow
@@ -1277,7 +1282,7 @@ function MailboxListRow({
 }) {
   const how = !n.online ? null : connection?.connection ? (connection.connection.direct ? "Direct" : "Through a relay") : checking ? "Checking…" : null;
   const kind = isBuiltIn(n) ? "Built-in mailbox" : "Mailbox server";
-  const canName = !isBuiltIn(n) && n.features.includes("name");
+  const canName = !isBuiltIn(n) && !n.selfchat && n.features.includes("name");
   return (
     // The whole row opens the page with the mouse; the name is the button for the keyboard.
     <div onClick={onOpen} className="flex cursor-pointer items-center gap-3 border-b border-line px-4 py-3.5 last:border-b-0 hover:bg-hover">
@@ -1292,7 +1297,7 @@ function MailboxListRow({
               <MailboxNameEditor id={n.id} name={n.name} canName compact placeholder={mailboxName(n)} />
             </span>
           ) : (
-            <button type="button" onClick={(e) => (e.stopPropagation(), onOpen())} className={cn("truncate text-left", !n.builtin && !n.name && !n.builtinOn && "font-mono text-[13px]")}>
+            <button type="button" onClick={(e) => (e.stopPropagation(), onOpen())} className={cn("truncate text-left", !n.builtin && !n.name && !n.builtinOn && !n.selfchat && "font-mono text-[13px]")}>
               {mailboxName(n)}
             </button>
           )}
@@ -1312,6 +1317,28 @@ function MailboxListRow({
         </span>
       )}
       <ChevronRight className="size-4 shrink-0 text-faint" />
+    </div>
+  );
+}
+
+/** selfchat's own mailbox server, while you don't use it: what it is, and a button to. */
+function SelfchatMailboxRow() {
+  const join = useJoinSelfchatMailbox();
+  return (
+    <div className="flex items-center gap-3 border-b border-line px-4 py-3.5 last:border-b-0">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
+        <Server className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">selfchat's mailbox server</div>
+        <div className="mt-0.5 text-[13px] leading-relaxed text-faint">
+          Always on and free, with 500 MB of room. It keeps messages for up to 30 days, and can't read them.
+        </div>
+        {join.error && <p className="mt-1 text-[13px] text-danger">{errorMessage(join.error)}</p>}
+      </div>
+      <Button size="sm" disabled={join.isPending} onClick={() => join.mutate()}>
+        {join.isPending ? "Joining…" : "Use it"}
+      </Button>
     </div>
   );
 }
@@ -1509,6 +1536,10 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
   );
 }
 
+/** What leaving selfchat's mailbox server does. Its times are the server's (`OpenSignUp` in selfchat/mailbox-server). */
+const LEAVE_SELFCHATS =
+  "All your devices stop using it. This device collects the messages waiting there, then they're deleted. Files go within 30 days and backups within 90.";
+
 /** Settings › Mailbox › one mailbox: its status, settings, what it holds and which of your devices use it. */
 function MailboxDetailsSection({ id }: { id: string }) {
   const navigate = useNavigate();
@@ -1537,7 +1568,9 @@ function MailboxDetailsSection({ id }: { id: string }) {
     ? "The built-in mailbox, running inside selfchat on this computer."
     : node.builtinOn
       ? `The built-in mailbox on ${node.builtinOn}. It works while that computer is on.`
-      : "A mailbox server, on all the time.";
+      : node.selfchat
+        ? "Run by selfchat, on all the time. It can't read what it holds."
+        : "A mailbox server, on all the time.";
   return (
     <section id={`node/${id}`}>
       <MailboxPageHeader
@@ -1545,7 +1578,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
         title={
           node.builtin ? (
             <h3 className={pageTitle}>This device</h3>
-          ) : isBuiltIn(node) ? (
+          ) : isBuiltIn(node) || node.selfchat ? (
             <h3 className={pageTitle}>{mailboxName(node)}</h3>
           ) : (
             <MailboxNameEditor id={id} name={node.name} canName={canName} />
@@ -1577,7 +1610,9 @@ function MailboxDetailsSection({ id }: { id: string }) {
           <div className="rounded-2xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13px]">
             {node.builtinOn
               ? `It's offline because ${node.builtinOn} is off or can't be reached. It works again when that computer is on.`
-              : "It's offline. Check that the server is on and connected to the internet. Your devices keep trying."}
+              : node.selfchat
+                ? "It can't be reached right now. Check this device is connected to the internet. Your devices keep trying."
+                : "It's offline. Check that the server is on and connected to the internet. Your devices keep trying."}
           </div>
         )}
         {d?.error && node.online && (
@@ -1611,7 +1646,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
 
         {ownServer && <WhatItDoes node={node} holds={h} />}
 
-        {ownServer && <MailboxGifs id={id} features={node.features} />}
+        {ownServer && !node.selfchat && <MailboxGifs id={id} features={node.features} />}
 
         {h && (
           <div>
@@ -1626,7 +1661,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
               <Row title="Backups" detail={`${h.backups} kept`}>
                 <span className="text-[13px] text-muted">{formatSize(h.backupBytes)}</span>
               </Row>
-              <Row title="Disk" detail={h.diskFree != null ? `${formatSize(h.diskFree)} free` : "Free space unknown"}>
+              <Row title={node.selfchat ? "Your room" : "Disk"} detail={h.diskFree != null ? `${formatSize(h.diskFree)} free` : "Free space unknown"}>
                 <span className="text-[13px] text-muted">{formatSize(h.diskUsed)} used</span>
               </Row>
             </div>
@@ -1677,7 +1712,10 @@ function MailboxDetailsSection({ id }: { id: string }) {
 
         {ownServer && (
           <div className={card}>
-            <Row title="Remove this mailbox" detail="All your devices stop using it. What it holds stays on the server.">
+            <Row
+              title={node.selfchat ? "Stop using it" : "Remove this mailbox"}
+              detail={node.selfchat ? LEAVE_SELFCHATS : "All your devices stop using it. What it holds stays on the server."}
+            >
               <Button
                 size="sm"
                 variant="ghost"
@@ -1685,7 +1723,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
                 disabled={remove.isPending}
                 onClick={() => setRemoving(true)}
               >
-                Remove
+                {node.selfchat ? "Stop using it" : "Remove"}
               </Button>
             </Row>
           </div>
@@ -1709,9 +1747,9 @@ function MailboxDetailsSection({ id }: { id: string }) {
       <ConfirmDialog
         open={removing}
         onClose={() => setRemoving(false)}
-        title={`Remove ${mailboxName(node)}?`}
-        description="All your devices stop collecting messages from it. What it holds stays on the server."
-        action="Remove"
+        title={node.selfchat ? "Stop using selfchat's mailbox server?" : `Remove ${mailboxName(node)}?`}
+        description={node.selfchat ? LEAVE_SELFCHATS : "All your devices stop collecting messages from it. What it holds stays on the server."}
+        action={node.selfchat ? "Stop using it" : "Remove"}
         danger
         onConfirm={async () => {
           await remove.mutateAsync(id);
@@ -1731,7 +1769,7 @@ function WhatItDoes({ node, holds }: { node: Mailbox; holds: MailboxHolds | null
   const qc = useQueryClient();
   const nodes = useMailboxes().data ?? [];
   const has = (f: string) => node.features.includes(f);
-  const otherServers = nodes.filter((n) => n.id !== node.id && !isBuiltIn(n));
+  const otherServers = nodes.filter((n) => n.id !== node.id && !isBuiltIn(n) && !n.selfchat);
   const copies = useQuery({ queryKey: ["mailbox-copies", node.id], queryFn: () => api.mailboxCopies(node.id), enabled: has("sync") });
   const [error, setError] = useState<string | null>(null);
   const relay = node.features.some((f) => f.startsWith("relay="));
@@ -1780,43 +1818,47 @@ function WhatItDoes({ node, holds }: { node: Mailbox; holds: MailboxHolds | null
         >
           {has("backups") && <span className="text-[13px] text-muted">{holds ? `${holds.backups} kept` : "On"}</span>}
         </Row>
-        <Row
-          title="Copies your other mailbox servers"
-          detail={
-            !has("sync")
-              ? "Update selfchat-server so it can copy your other servers."
-              : otherServers.length === 0
-                ? "Add another mailbox server and they copy each other, so losing one loses nothing."
-                : "Your messages, files and backups are on each of your servers, so losing one loses nothing."
-          }
-        >
-          {has("sync") && otherServers.length > 0 && (
-            <Switch
-              label="Copies your other mailbox servers"
-              checked={copies.data ?? true}
-              disabled={copies.isLoading}
-              onCheckedChange={async (v) => {
-                setError(null);
-                try {
-                  await api.setMailboxCopies(node.id, v);
-                  void qc.invalidateQueries({ queryKey: ["mailbox-copies", node.id] });
-                } catch (e) {
-                  setError(errorMessage(e));
-                }
-              }}
-            />
-          )}
-        </Row>
-        <Row
-          title="Your relay"
-          detail={
-            relay
-              ? "When your devices can't connect directly, their traffic goes through this server. It can't read anything."
-              : "Give the server a web address and it can pass traffic between your devices when they can't connect directly."
-          }
-        >
-          {relay ? on : <span className="text-[13px] text-faint">Not set up</span>}
-        </Row>
+        {!node.selfchat && (
+          <>
+            <Row
+              title="Copies your other mailbox servers"
+              detail={
+                !has("sync")
+                  ? "Update selfchat-server so it can copy your other servers."
+                  : otherServers.length === 0
+                    ? "Add another mailbox server and they copy each other, so losing one loses nothing."
+                    : "Your messages, files and backups are on each of your servers, so losing one loses nothing."
+              }
+            >
+              {has("sync") && otherServers.length > 0 && (
+                <Switch
+                  label="Copies your other mailbox servers"
+                  checked={copies.data ?? true}
+                  disabled={copies.isLoading}
+                  onCheckedChange={async (v) => {
+                    setError(null);
+                    try {
+                      await api.setMailboxCopies(node.id, v);
+                      void qc.invalidateQueries({ queryKey: ["mailbox-copies", node.id] });
+                    } catch (e) {
+                      setError(errorMessage(e));
+                    }
+                  }}
+                />
+              )}
+            </Row>
+            <Row
+              title="Your relay"
+              detail={
+                relay
+                  ? "When your devices can't connect directly, their traffic goes through this server. It can't read anything."
+                  : "Give the server a web address and it can pass traffic between your devices when they can't connect directly."
+              }
+            >
+              {relay ? on : <span className="text-[13px] text-faint">Not set up</span>}
+            </Row>
+          </>
+        )}
       </div>
       {error && <p className="mt-2 px-1 text-[12.5px] text-danger">{error}</p>}
     </div>

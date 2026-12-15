@@ -370,6 +370,16 @@ impl Core {
         })
     }
 
+    /// A signed command telling a mailbox to stop holding your messages and
+    /// delete those waiting.
+    pub(crate) fn release_my_inbox(&self, mailbox: &str) -> Result<selfchat_proto::mailbox::SignedCommand> {
+        self.with(|s| {
+            let inbox = Self::inbox_key(s, mailbox).id();
+            let cmd = OwnerCommand::Release { inbox };
+            Ok(selfchat_proto::mailbox::SignedCommand::sign(&s.device, &s.cert, mailbox, &cmd, now_ms()))
+        })
+    }
+
     pub fn command_done(&self, seq: i64) -> Result<()> {
         self.with(|s| s.store.drop_command(seq))
     }

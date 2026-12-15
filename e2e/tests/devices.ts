@@ -121,6 +121,11 @@ export async function createAccount(d: Device) {
   await page.getByRole("button", { name: "Continue" }).click();
   // Protect your account: skipped in tests.
   await page.getByRole("button", { name: "Do this later" }).click();
+  // Messages while you're offline: just this computer. The GIF step shows
+  // only in a version that knows selfchat's GIF relay.
+  await expect(page.getByRole("heading", { name: "Get messages while you're offline" })).toBeVisible();
+  await page.getByText("Just this computer").click();
+  await page.getByRole("button", { name: "Continue" }).click();
   // The Friends page opens first.
   await expect(page.getByRole("heading", { name: "Friends", exact: true })).toBeVisible();
   // A new account opens "Add a friend" by itself; tests open it when they need it.
