@@ -14,7 +14,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import { Avatar, Button, GroupAvatar, Kbd, Spinner, arrive, cn, collapse, fade, popDown, popUp } from "@selfchat/ui";
+import { Avatar, Button, GroupAvatar, Kbd, Spinner, arrive, cn, collapse, fade, popDown, popUp, useFocusTrap } from "@selfchat/ui";
 import {
   api,
   errorMessage,
@@ -283,7 +283,8 @@ function useFullScreen() {
   return { on, set };
 }
 
-const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+/** A slider isn't typing: keys still work after moving one. */
+const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && !(t instanceof HTMLInputElement && t.type === "range") && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 /**
  * Full screen: one video (a shared screen or a camera) over the whole
@@ -318,19 +319,30 @@ export function FullScreen({
   }, []);
   useEffect(() => {
     if (!open) return;
+    over.current = false;
     wake();
     return () => clearTimeout(timer.current);
   }, [open, wake]);
+  // Tab stays in here, and focus goes back to the button that opened it.
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box, open);
+  useEffect(() => {
+    if (open) box.current?.focus();
+  }, [open]);
   // The window covers the display while this is open. Leaving full screen
   // some other way (the system's own key or button) closes this too.
   const setFull = full.set;
   const was = useRef(false);
+  const on = useRef(full.on);
+  on.current = full.on;
   useEffect(() => {
     if (!open || isMobileDevice) return;
-    void setFull(true);
+    // Already full screen before this opened: it stays that way after.
+    const before = on.current;
+    if (!before) void setFull(true);
     return () => {
       was.current = false;
-      void setFull(false);
+      if (!before) void setFull(false);
     };
   }, [open, setFull]);
   useEffect(() => {
@@ -357,13 +369,15 @@ export function FullScreen({
       {open && (
         <motion.div
           key="full"
+          ref={box}
+          tabIndex={-1}
           {...fade}
           role="dialog"
           aria-modal="true"
           aria-label={`${title}, full screen`}
           onPointerMove={wake}
           onPointerDown={wake}
-          className={cn("fixed inset-0 z-40 bg-black text-white", idle && "cursor-none")}
+          className={cn("fixed inset-0 z-40 bg-black text-white outline-none", idle && "cursor-none")}
         >
           <div className="absolute inset-0" onDoubleClick={isMobileDevice ? undefined : onClose}>
             {children}
