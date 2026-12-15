@@ -2728,7 +2728,7 @@ screen?: boolean;
  * In a voice channel: a moderator turned your microphone off, and only
  * a moderator can turn it on again.
  */
-mutedByModerator?: boolean;
+mutedByModerator?: boolean; 
 /**
  * Present only after the community server acknowledges screen sharing.
  */
@@ -3594,7 +3594,7 @@ friends: RecoveryFriend[];
  * When you last chose them (ms).
  */
 chosenAt: number | null }
-export type GameActivity = { title: string; details: string; join: string;
+export type GameActivity = { title: string; details: string; join: string; 
 /**
  * Unix seconds when you started playing.
  */
@@ -4686,10 +4686,6 @@ soundVolume: number;
  * `"mention"`, `"callEnded"`). On this device.
  */
 soundsOff: string[]; 
-/**
- * Which ringing pattern plays for a call.
- */
-ringtone: string; 
 /**
  * Volume for ringing, 0 to 100, apart from the other sounds.
  */

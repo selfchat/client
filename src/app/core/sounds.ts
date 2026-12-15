@@ -1,10 +1,11 @@
 /**
  * The app's sounds, made in code with the Web Audio API: no sound files.
  *
- * Each sound is a few short notes with a soft attack and a quick fade, in
- * A major so they sound like one family (AGENTS.md › Sounds): rising for
- * something arriving or succeeding, falling for something ending or
- * failing, repeating for something waiting on you.
+ * Each sound is layers of notes (`lib/sound-notes.ts`) on selfchat's own
+ * instruments (`lib/sound-synth.ts`), worked out once and kept. They're one
+ * family (AGENTS.md › Sounds): rising for something arriving or succeeding,
+ * falling for something ending or failing, repeating for something waiting
+ * on you.
  *
  * The app plays them itself, also while minimised; system notifications
  * stay silent so you never hear two sounds. `playSound` respects your
@@ -13,15 +14,16 @@
  * pattern (ringing) through a handle that stops it at once.
  */
 import { api } from "./api";
-import { RINGING, RINGTONES, shouldPlay, type Ringtone, type SoundName } from "../lib/sound-rules";
+import { RINGING, shouldPlay, type SoundName } from "../lib/sound-rules";
 import { useCustomSound } from "../lib/custom-sound";
 import { SOUNDS } from "../lib/sound-notes";
+import { renderSound, soundLength } from "../lib/sound-synth";
 
 export type { SoundName } from "../lib/sound-rules";
 
 /** How long one round of a sound lasts, in seconds. */
 function duration(name: SoundName): number {
-  return Math.max(...SOUNDS[name].map((n) => n.at + n.length));
+  return soundLength(SOUNDS[name]);
 }
 
 let ctx: AudioContext | null = null;
@@ -52,39 +54,34 @@ if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => stopAllLoops());
 }
 
-/** A gain node for one sound at `volume` (0 to 100), softened at the top. */
+/** A gain node for one sound at `volume` (0 to 100). */
 function output(ac: AudioContext, volume: number): GainNode {
   const master = ac.createGain();
-  master.gain.value = Math.min(1, volume / 100) * 0.5;
-  const soften = ac.createBiquadFilter();
-  soften.type = "lowpass";
-  soften.frequency.value = 6000;
-  master.connect(soften).connect(ac.destination);
+  master.gain.value = Math.min(1, volume / 100);
+  master.connect(ac.destination);
   return master;
 }
 
-function schedule(ac: AudioContext, name: SoundName, master: GainNode, offset = 0) {
-  const start = ac.currentTime + 0.01 + offset;
-  for (const n of SOUNDS[name]) {
-    const osc = ac.createOscillator();
-    osc.type = n.wave ?? "sine";
-    const t0 = start + n.at;
-    const t1 = t0 + n.length;
-    if (Array.isArray(n.freq)) {
-      osc.frequency.setValueAtTime(n.freq[0], t0);
-      osc.frequency.exponentialRampToValueAtTime(n.freq[1], t1);
-    } else {
-      osc.frequency.value = n.freq;
-    }
-    const env = ac.createGain();
-    const peak = n.gain ?? 0.5;
-    env.gain.setValueAtTime(0.0001, t0);
-    env.gain.exponentialRampToValueAtTime(peak, t0 + 0.006);
-    env.gain.exponentialRampToValueAtTime(0.0001, t1);
-    osc.connect(env).connect(master);
-    osc.start(t0);
-    osc.stop(t1 + 0.02);
+const made = new Map<SoundName, AudioBuffer>();
+
+/** A sound's samples, worked out the first time it's needed. */
+function samples(ac: AudioContext, name: SoundName): AudioBuffer {
+  let buffer = made.get(name);
+  if (!buffer) {
+    const [left, right] = renderSound(SOUNDS[name], ac.sampleRate);
+    buffer = ac.createBuffer(2, left.length, ac.sampleRate);
+    buffer.getChannelData(0).set(left);
+    buffer.getChannelData(1).set(right);
+    made.set(name, buffer);
   }
+  return buffer;
+}
+
+function schedule(ac: AudioContext, name: SoundName, master: GainNode) {
+  const src = ac.createBufferSource();
+  src.buffer = samples(ac, name);
+  src.connect(master);
+  src.start();
 }
 
 /** Runs `go` once audio is unlocked. */
@@ -143,11 +140,6 @@ export function playRaw(name: SoundName, volume: number, { builtIn = false }: { 
   whenRunning((ac) => (own ? playFile(ac, own.data, volume) : schedule(ac, name, output(ac, volume))));
 }
 
-/** The ringing pattern for a ringtone setting. */
-export function ringtoneSound(ringtone: string): SoundName {
-  return RINGTONES[ringtone as Ringtone] ?? RINGTONES.chime;
-}
-
 async function settings() {
   try {
     return (await api.getState()).settings;
@@ -191,7 +183,7 @@ export function stopAllLoops() {
  */
 export async function playLoop(
   name: SoundName,
-  { every = 3000, maxMs, onTimeout, volume }: { every?: number; maxMs?: number; onTimeout?: () => void; volume?: number } = {},
+  { every = 3600, maxMs, onTimeout, volume }: { every?: number; maxMs?: number; onTimeout?: () => void; volume?: number } = {},
 ): Promise<LoopHandle> {
   loops.get(name)?.stop();
   let stopped = false;
@@ -247,7 +239,7 @@ export async function playLoop(
 }
 
 /**
- * Rings this device until the returned function is called: your ringtone,
+ * Rings this device until the returned function is called: the ringtone,
  * at the ringing volume, unless Do not disturb says not to.
  */
 export function startRinging(): () => void {
@@ -256,7 +248,7 @@ export function startRinging(): () => void {
   void (async () => {
     const s = await settings();
     if (!s || stopped) return;
-    const loop = await playLoop(ringtoneSound(s.ringtone));
+    const loop = await playLoop("ring");
     if (stopped) loop.stop();
     else handle = loop;
   })();

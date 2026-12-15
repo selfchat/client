@@ -17,8 +17,12 @@ import java.util.concurrent.atomic.AtomicInteger
 object Notifications {
   const val MESSAGES_CHANNEL = "messages"
   const val CONNECTION_CHANNEL = "connection"
-  /** One channel per ringtone (a channel's sound can't change), and a quiet one. */
-  private val RINGTONES = listOf("chime", "bells", "pulse")
+  /**
+   * Calls have a channel that rings and a quiet one. A channel's sound can't
+   * change, so a new ringtone needs a new channel and the old ones deleted.
+   */
+  private const val RING = "ring"
+  private val OLD_RINGTONES = listOf("chime", "bells", "pulse")
   private const val RING_ID = 3
 
   /** The chat to open: put on the intent that tapping a notification sends to MainActivity. */
@@ -32,18 +36,16 @@ object Notifications {
     manager.createNotificationChannel(
       NotificationChannel(CONNECTION_CHANNEL, "Background connection", NotificationManager.IMPORTANCE_MIN)
     )
-    // selfchat's own ringtones (made from the app's notes by scripts/android-ringtones.mts).
+    // selfchat's own ringtone (made from the app's notes by scripts/android-ringtone.mts).
     val ringing = android.media.AudioAttributes.Builder()
       .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
       .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
       .build()
-    for (tone in RINGTONES) {
-      val calls = NotificationChannel(callChannel(tone), "Calls", NotificationManager.IMPORTANCE_HIGH)
-      val id = context.resources.getIdentifier("ring_$tone", "raw", context.packageName)
-      calls.setSound(android.net.Uri.parse("android.resource://${context.packageName}/$id"), ringing)
-      calls.enableVibration(true)
-      manager.createNotificationChannel(calls)
-    }
+    for (tone in OLD_RINGTONES) manager.deleteNotificationChannel(callChannel(tone))
+    val calls = NotificationChannel(callChannel(RING), "Calls", NotificationManager.IMPORTANCE_HIGH)
+    calls.setSound(android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.ring}"), ringing)
+    calls.enableVibration(true)
+    manager.createNotificationChannel(calls)
     val quiet = NotificationChannel(callChannel("quiet"), "Calls on Do not disturb", NotificationManager.IMPORTANCE_HIGH)
     quiet.setSound(null, null)
     manager.createNotificationChannel(quiet)
@@ -75,7 +77,7 @@ object Notifications {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
     val name = call.optString("name")
-    val tone = call.optString("ringtone").takeIf { it in RINGTONES || it == "quiet" } ?: "chime"
+    val tone = if (call.optString("ringtone") == "quiet") "quiet" else RING
     val notification = NotificationCompat.Builder(context, callChannel(tone))
       .setSmallIcon(R.drawable.ic_stat_selfchat)
       .setContentTitle(name)

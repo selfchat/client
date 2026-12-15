@@ -14,9 +14,7 @@ export const SOUND_KINDS = {
   reading: "messages",
   notSent: "messages",
   // Calls
-  ringChime: "calls",
-  ringBells: "calls",
-  ringPulse: "calls",
+  ring: "calls",
   ringback: "calls",
   callConnected: "calls",
   callEnded: "calls",
@@ -43,12 +41,8 @@ export const SOUND_KINDS = {
 
 export type SoundName = keyof typeof SOUND_KINDS;
 
-/** Ringing patterns you can pick (Settings › Sounds › Ringtone), by setting value. */
-export const RINGTONES = { chime: "ringChime", bells: "ringBells", pulse: "ringPulse" } as const satisfies Record<string, SoundName>;
-export type Ringtone = keyof typeof RINGTONES;
-
 /** Ringing and ringback play at the ringing volume; everything else at the main one. */
-export const RINGING: readonly SoundName[] = ["ringChime", "ringBells", "ringPulse", "ringback"];
+export const RINGING: readonly SoundName[] = ["ring", "ringback"];
 
 /** The same sound won't play again within this long. */
 export const MIN_GAP_MS = 1200;

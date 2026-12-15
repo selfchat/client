@@ -1089,8 +1089,6 @@ pub struct Settings {
     /// Sounds turned off by name, beyond the two switches above (e.g.
     /// `"mention"`, `"callEnded"`). On this device.
     pub sounds_off: Vec<String>,
-    /// Which ringing pattern plays for a call.
-    pub ringtone: String,
     /// Volume for ringing, 0 to 100, apart from the other sounds.
     pub ring_volume: u8,
     /// A call still rings on Do not disturb.
@@ -1618,7 +1616,6 @@ impl Default for Settings {
             sound_volume: 100,
             // The quiet note in the chat you're reading is off until you want it.
             sounds_off: vec!["reading".into()],
-            ringtone: "chime".into(),
             ring_volume: 100,
             ring_on_dnd: false,
             gifs_search: GifSearch::default(),

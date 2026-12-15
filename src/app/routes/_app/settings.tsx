@@ -88,7 +88,7 @@ import {
 import { useUi } from "../../core/ui-store";
 import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
-import { decodeSound, playRaw, ringtoneSound, type SoundName } from "../../core/sounds";
+import { decodeSound, playRaw, type SoundName } from "../../core/sounds";
 import { MAX_SECONDS, readSoundFile, useCustomSound } from "../../lib/custom-sound";
 import { ReplaceWordsDialog, SaveWordsActions, WordsGrid } from "../../components/recovery";
 import { usePeopleActions } from "../../components/people";
@@ -2781,25 +2781,12 @@ function SoundsSection() {
       <h4 className={groupLabel}>Calls</h4>
       <div className={card}>
         <Row title="Ringtone" detail="What plays when someone calls you.">
-          <Button size="sm" variant="ghost" onClick={() => playRaw(ringtoneSound(s.ringtone), s.ringVolume)} aria-label="Preview ringtone">
+          <Button size="sm" variant="ghost" onClick={() => playRaw("ring", s.ringVolume)} aria-label="Preview ringtone">
             <Volume2 /> Play
           </Button>
-          <Select
-            label="Ringtone"
-            value={s.ringtone}
-            onChange={(v) => {
-              set({ ringtone: v });
-              playRaw(ringtoneSound(v), s.ringVolume);
-            }}
-            options={[
-              { value: "chime", label: "Chime" },
-              { value: "bells", label: "Bells" },
-              { value: "pulse", label: "Pulse" },
-            ]}
-          />
         </Row>
         <Row title="Ringing volume" detail="Apart from the volume for everything else.">
-          <VolumeSlider label="Ringing volume" value={s.ringVolume} onChange={(v) => set({ ringVolume: v })} preview={(v) => playRaw(ringtoneSound(s.ringtone), v)} />
+          <VolumeSlider label="Ringing volume" value={s.ringVolume} onChange={(v) => set({ ringVolume: v })} preview={(v) => playRaw("ring", v)} />
         </Row>
         <Row title="Ring on Do not disturb" detail="Calls still ring when you're on Do not disturb.">
           <Switch label="Ring on Do not disturb" checked={s.ringOnDnd} onCheckedChange={(v) => set({ ringOnDnd: v })} />
