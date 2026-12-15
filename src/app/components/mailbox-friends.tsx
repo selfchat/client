@@ -12,6 +12,7 @@ import { api, errorMessage, type Contact, type HoldSettings, type Settings } fro
 import { qk, useAppState, useContacts, useMailboxes } from "../core/queries";
 import { formatSize } from "../lib/images";
 import { isBuiltIn, mailboxName } from "../lib/mailboxes";
+import { settingsHeading, settingsList } from "./settings-window";
 
 export const offersKey = ["mailbox-offers"] as const;
 
@@ -51,7 +52,7 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="rounded-2xl border border-line bg-surface px-4">
+      <div className={settingsList}>
         <div className="flex items-center gap-4 py-3.5">
           <div className="min-w-0 flex-1">
             <div className="font-medium">Hold messages for my friends</div>
@@ -195,8 +196,8 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
       {setHold.error && <p className="-mt-3 text-[13px] text-danger">{errorMessage(setHold.error)}</p>}
       {hold.on && (held.data?.length ?? 0) > 0 && (
         <div>
-          <h4 className="mb-2 px-1 text-[12px] font-medium tracking-wide text-muted uppercase">Held right now</h4>
-          <div className="rounded-2xl border border-line bg-surface px-4">
+          <h4 className={cn(settingsHeading, "mb-3")}>Held right now</h4>
+          <div className={settingsList}>
             {held.data!.map((h) => (
               <div key={h.identity ?? "me"} className="flex items-center gap-3 border-b border-line py-2.5 text-[13px] last:border-b-0">
                 <Inbox className="size-4 text-faint" />

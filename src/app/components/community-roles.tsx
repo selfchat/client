@@ -40,6 +40,7 @@ import {
   type Permission,
   type PermissionOverride,
 } from "../lib/permissions";
+import { settingsHeading, settingsList } from "./settings-window";
 
 /** Role colours as dots. Spelled out so the styles are generated. */
 export const ROLE_DOT: Record<RoleColor, string> = {
@@ -160,7 +161,7 @@ export function RolesSection({ community, onOpenRole }: { community: Community; 
     <div className="flex flex-col gap-3">
       {menu.menu}
       <div className="flex items-center gap-2">
-        <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] border border-line bg-surface px-3 focus-within:border-line-strong">
+        <label className="flex h-9 min-w-0 flex-1 items-center gap-2 max-sm:flex-none rounded-[10px] border border-line bg-surface px-3 focus-within:border-line-strong">
           <Search className="size-3.5 shrink-0 text-faint" />
           <input
             value={query}
@@ -178,11 +179,11 @@ export function RolesSection({ community, onOpenRole }: { community: Community; 
         )}
       </div>
       {everyone && !searching && (
-        <ul className="rounded-2xl border border-line bg-surface px-2 py-1">
+        <ul className={cn(settingsList, "py-1")}>
           <RoleRow {...row(everyone, { detail: "What every member may do" })} title="Default permissions" />
         </ul>
       )}
-      <ul className="rounded-2xl border border-line bg-surface px-2 py-1">
+      <ul className={cn(settingsList, "py-1")}>
         {fixed.filter(matches).map((r) => (
           <RoleRow key={r.id} {...row(r)} />
         ))}
@@ -279,7 +280,7 @@ function DraggableRole({
 }) {
   const controls = useDragControls();
   return (
-    <Reorder.Item as="div" value={row.role.id} dragListener={false} dragControls={controls} onDragStart={onDragStart} onDragEnd={onDragEnd} className="relative rounded-lg bg-surface">
+    <Reorder.Item as="div" value={row.role.id} dragListener={false} dragControls={controls} onDragStart={onDragStart} onDragEnd={onDragEnd} className="relative rounded-lg bg-pane">
       <RoleRow
         {...row}
         grip={
@@ -387,7 +388,7 @@ export function RoleEditor({ open, onClose, community, roleId, onBack }: { open:
                   </button>
                 ))}
               </div>
-              <div className="rounded-2xl border border-line bg-surface px-4">
+              <div className={settingsList}>
                 <label className="flex items-center gap-3 py-3">
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium">Show separately in the members list</span>
@@ -398,11 +399,11 @@ export function RoleEditor({ open, onClose, community, roleId, onBack }: { open:
               </div>
             </>
           )}
-          <h2 className="font-semibold">Permissions</h2>
+          <h2 className="mt-3 font-display text-[17px] font-semibold tracking-tight">Permissions</h2>
           {PERMISSION_GROUPS.map((g) => (
             <section key={g.title} aria-label={g.title} className="flex flex-col gap-1.5">
-              <h3 className="text-[12px] tracking-wide text-muted uppercase">{g.title}</h3>
-              <div className="rounded-2xl border border-line bg-surface px-4">
+              <h3 className={settingsHeading}>{g.title}</h3>
+              <div className={settingsList}>
                 {g.permissions.map((p) => {
                   const text = PERMISSION_TEXT[p as Exclude<Permission, "unknown">];
                   const on = permissions.includes(p);
@@ -540,7 +541,7 @@ export function MemberRolesEditor({ open, onClose, community, memberId }: { open
         {roles.length === 0 ? (
           <p className="text-[13px] text-faint">This community has no roles yet. Make them in Community settings › Roles.</p>
         ) : (
-          <ul className="rounded-2xl border border-line bg-surface px-2 py-1">
+          <ul className={cn(settingsList, "py-1")}>
             {roles.map((r) => (
               <li key={r.id}>
                 <label className={cn("flex items-center gap-3 rounded-lg px-2 py-2", below.has(r.id) ? "cursor-pointer hover:bg-hover" : "opacity-60")}>
@@ -630,7 +631,7 @@ export function PermissionsEditor({ community, placeId }: { community: Community
           </p>
         </div>
         {channel && parent && (
-          <div className="rounded-2xl border border-line bg-surface px-4">
+          <div className={settingsList}>
             <label className="flex items-center gap-3 py-3">
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">Same as {parent.name}</span>
@@ -665,7 +666,7 @@ export function PermissionsEditor({ community, placeId }: { community: Community
             </Field>
           )}
         </div>
-        <div className="rounded-2xl border border-line bg-surface px-4">
+        <div className={settingsList}>
           {PERMISSION_GROUPS.flatMap((g) => g.permissions)
             .filter((p) => PER_CHANNEL.has(p))
             .map((p) => {

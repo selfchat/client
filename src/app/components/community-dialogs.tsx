@@ -36,6 +36,7 @@ import {
   type ExpiresChoice,
   type MaxUsesChoice,
 } from "../lib/invite-limits";
+import { settingsList } from "./settings-window";
 
 type Kind =
   | "invite"
@@ -475,7 +476,7 @@ export function InvitesList({ community }: { community: Community }) {
       ) : invites.length === 0 ? (
         <p className="text-[13px] text-faint">No invite links work right now.</p>
       ) : (
-        <ul className="rounded-2xl border border-line bg-surface px-4">
+        <ul className={settingsList}>
           <AnimatePresence initial={false}>
             {invites.map((i) => (
               <motion.li key={i.code} {...collapse} className="overflow-hidden border-b border-line last:border-b-0">
@@ -526,7 +527,7 @@ export function OverviewSection({ community }: { community: Community }) {
   };
   return (
     <form
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -553,8 +554,19 @@ export function OverviewSection({ community }: { community: Community }) {
           </Button>
         </div>
       )}
-      <AddressRow community={community} />
-      <p className="text-[12.5px] text-faint">Your roles: {myRolesText(community)}</p>
+      <dl className={cn(settingsList, "mt-5")}>
+        <div className="border-b border-line py-3.5">
+          <dt className="font-medium">Community server</dt>
+          {/* The address is often the server's key: long, one word, so it's cut to fit with the whole of it in the tooltip. */}
+          <dd className="mt-0.5 truncate font-mono text-[12px] text-faint" data-tooltip={community.address}>
+            {community.address}
+          </dd>
+        </div>
+        <div className="py-3.5">
+          <dt className="font-medium">Your roles</dt>
+          <dd className="mt-0.5 text-[13px] text-faint">{myRolesText(community)}</dd>
+        </div>
+      </dl>
       <PrivacyNote />
     </form>
   );
@@ -745,7 +757,7 @@ function NotificationsEditor({ open, onClose, community }: { open: boolean; onCl
   const setPrefs = useCommunityPrefs((s) => s.set);
   return (
     <CommunityEditor open={open} onClose={onClose} title="Notification settings" description={`What ${community.name} may bring to your attention.`}>
-      <div className="rounded-2xl border border-line bg-surface px-4">
+      <div className={settingsList}>
         <Field label="Notify me about" className="border-b border-line py-3">
           <Select label="Notify me about" value={mode} onChange={(notifications) => setPrefs(community.id, { notifications })}
             options={[{ value: "all", label: "All messages" }, { value: "mentions", label: "Only mentions" }, { value: "nothing", label: "Nothing" }]} />

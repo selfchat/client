@@ -14,6 +14,7 @@ import { LIVE, canRemove, type Community } from "../core/communities";
 import { api, errorMessage } from "../core/api";
 import type { Report } from "../core/bindings";
 import { whenText } from "../lib/invite-limits";
+import { settingsList } from "./settings-window";
 
 /** What's being reported: `message:<id>:<author>` or `member:<identity>`. */
 export function reportTarget(target: string | null): { message: string | null; identity: string } | null {
@@ -167,7 +168,7 @@ export function ReportsSection({ community, onClose, onRemove }: { community: Co
             <p className="text-[13px] text-faint">When someone reports a message or a person, it shows here.</p>
           </div>
         ) : (
-          <ul className="rounded-2xl border border-line bg-surface px-4">
+          <ul className={settingsList}>
             <AnimatePresence initial={false}>
               {list.map((r) => {
                 const member = community.members.find((m) => m.id === r.identity);

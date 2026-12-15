@@ -98,10 +98,16 @@ the naming skill ("space" for a community), the naming skill wins.
 
 ## Patterns
 
-- **Settings page:** `Section` (icon, title, one-sentence description),
-  then cards (`rounded-2xl border border-line bg-surface px-4`) of `Row`s:
-  title, one-line detail, control on the right (`Switch`, `Select`,
-  `Button size="sm"`).
+- **Settings windows** (your own Settings and a community's):
+  `SettingsWindow` in `src/app/components/settings-window.tsx`, for any new
+  one too. Sections down a darker side in groups with a line between
+  (`SettingsNavGroup`), the chosen one beside them, close button and Escape
+  (`useEscapeToClose`) at the right, and a preview in `aside` where there's
+  something to see.
+- **Settings page:** `Section` (title, one-sentence description), then flat
+  lists, not cards: `settingsHeading`, then `settingsList` of `Row`s with a
+  line between: title, one-line detail, control on the right (`Switch`,
+  `Select`, `Button size="sm"`).
 - **Dialog:** `Dialog` with a title and one-sentence description; content;
   one primary action at the bottom. Steps inside a dialog slide (`slide`).
 - **Menu:** opens next to its button with `popDown`/`popUp` and

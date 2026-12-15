@@ -46,7 +46,7 @@ import {
 } from "@selfchat/ui/icons";
 import { useCommunities } from "../../core/communities";
 import { canDetectGames, useShowGame } from "../../core/game-detection";
-import { Avatar, Button, Dialog, Field, Input, Pane, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Field, Input, Select, Textarea, StatusDot, Switch, cn, collapse, fade, popUp, spring, type DotState, Shimmer } from "@selfchat/ui";
 import {
   api,
   errorMessage,
@@ -105,6 +105,7 @@ import { TEXT_SIZES, applyTextSize, textSize } from "../../lib/text-size";
 import { useGifButton } from "../../components/gif-button";
 import { GifSourceChoice, useServerSearches } from "../../components/gif-source";
 import { RemoveDeviceDialog } from "../../components/remove-device";
+import { SettingsNavGroup, SettingsNavIcon, SettingsNavMark, SettingsWindow, settingsHeading, settingsList, settingsNavItem, useEscapeToClose } from "../../components/settings-window";
 import { CallDock } from "../../components/call-dock";
 import { AddDevicePanel } from "../../components/add-device";
 import { lockNow, systemUnlockDetail } from "../../components/app-lock";
@@ -261,6 +262,13 @@ function PersonalSettings() {
   const narrow = useNarrow();
   const showList = !narrow || !hash;
   const showPage = !narrow || !!hash;
+  const page = useRef<HTMLDivElement>(null);
+  const close = () => router.history.push(useUi.getState().beforeSettings ?? "/direct");
+  useEscapeToClose(close);
+  // A link to a page further down the list shows where you are in it.
+  useEffect(() => {
+    document.querySelector('nav[aria-label="Settings"] [aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [hash]);
 
   const found = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -283,84 +291,73 @@ function PersonalSettings() {
   };
 
   return (
-    <>
-      {showList && (
-      <Pane className="w-[260px] shrink-0 max-md:w-full">
-        <div className="flex flex-col gap-3 px-3 pt-4 pb-2">
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Back"
-              data-tooltip="Back"
-              data-tooltip-side="bottom"
-              onClick={() => router.history.push(useUi.getState().beforeSettings ?? "/direct")}
-            >
-              <ArrowLeft />
-            </Button>
-            <h2 className="font-display text-[17px] font-semibold tracking-tight">Settings</h2>
+    <SettingsWindow
+      onClose={close}
+      hideNav={!showList}
+      hidePage={!showPage}
+      scrollRef={page}
+      nav={
+        <>
+          <div className="flex flex-col gap-3 px-3 pt-8 pb-3 max-md:pt-4">
+            <div className="flex items-center gap-1 px-3 max-md:px-0">
+              {/* A phone has no close button next to the list, so going back is here. */}
+              {narrow && (
+                <Button variant="ghost" size="icon-sm" aria-label="Back" onClick={close}>
+                  <ArrowLeft />
+                </Button>
+              )}
+              <h2 className="font-display text-[17px] font-semibold tracking-tight">Settings</h2>
+            </div>
+            <label className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-3 size-4 text-faint" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && found?.[0]) pick(found[0].id);
+                  if (e.key === "Escape") setQuery("");
+                }}
+                placeholder="Search settings"
+                aria-label="Search settings"
+                className="h-9 w-full rounded-[10px] border border-line bg-field pr-8 pl-9 text-[13.5px] text-fg outline-none placeholder:text-faint focus:border-volt/70"
+              />
+              {query && (
+                <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="absolute right-2.5 text-faint hover:text-fg">
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </label>
           </div>
-          <label className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-2.5 size-3.5 text-faint" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && found?.[0]) pick(found[0].id);
-                if (e.key === "Escape") setQuery("");
-              }}
-              placeholder="Search settings"
-              aria-label="Search settings"
-              className="h-8 w-full rounded-[10px] border border-line bg-surface pr-7 pl-8 text-[13px] text-fg outline-none placeholder:text-faint focus:border-volt/70"
-            />
-            {query && (
-              <button type="button" aria-label="Clear search" onClick={() => setQuery("")} className="absolute right-2 text-faint hover:text-fg">
-                <X className="size-3.5" />
-              </button>
-            )}
-          </label>
-        </div>
-        <nav className="flex-1 overflow-y-auto px-2 pb-3">
-          {found ? (
-            found.length ? (
-              <NavList pages={found} current={current.id} sub={sub} onPick={pick} />
+          <nav aria-label="Settings" className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
+            {found ? (
+              found.length ? (
+                <NavList pages={found} current={current.id} sub={sub} onPick={pick} />
+              ) : (
+                <p className="px-3 py-2 text-[13px] text-faint">Nothing matches “{query.trim()}”.</p>
+              )
             ) : (
-              <p className="px-3 py-2 text-[13px] text-faint">Nothing matches “{query.trim()}”.</p>
-            )
-          ) : (
-            <>
-              <ProfileCard active={current.id === "profile"} onClick={() => go("profile")} />
-              {groups.map((g) => (
-                <div key={g.label} className="mt-4">
-                  <div className="px-3 pb-1 text-[11.5px] font-medium tracking-wide text-faint uppercase">{g.label}</div>
+              groups.map((g) => (
+                <SettingsNavGroup key={g.label} label={g.label}>
                   <NavList pages={g.pages} current={current.id} sub={sub} onPick={go} />
-                </div>
-              ))}
-            </>
-          )}
-        </nav>
-        <CallDock />
-      </Pane>
+                </SettingsNavGroup>
+              ))
+            )}
+          </nav>
+          <CallDock />
+        </>
+      }
+    >
+      {narrow && (
+        <Button variant="ghost" size="sm" className="mb-3 -ml-2" onClick={() => void navigate({ to: "/settings", hash: "", replace: true })}>
+          <ChevronLeft /> Settings
+        </Button>
       )}
-      {showPage && (
-      <Pane className="min-w-0 flex-1">
-        {narrow && (
-          <div className="flex items-center gap-1 px-2 pt-2">
-            <Button variant="ghost" size="sm" onClick={() => void navigate({ to: "/settings", hash: "", replace: true })}>
-              <ChevronLeft /> Settings
-            </Button>
-          </div>
-        )}
-        <div className="flex-1 overflow-y-auto">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={hash || current.id} {...fade} className="mx-auto flex max-w-[680px] flex-col px-10 py-9 max-md:px-4 max-md:py-4">
-              {current.body(sub || undefined)}
-            </motion.div>
-          </AnimatePresence>
-        </div>
-      </Pane>
-      )}
-    </>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={hash || current.id} {...fade} onAnimationStart={() => page.current?.scrollTo(0, 0)} className="flex flex-col">
+          {current.body(sub || undefined)}
+        </motion.div>
+      </AnimatePresence>
+    </SettingsWindow>
   );
 }
 
@@ -376,15 +373,10 @@ function NavList({ pages, current, sub, onPick }: { pages: Page[]; current: stri
               e.preventDefault();
               onPick(p.id);
             }}
-            className={cn(
-              "relative isolate flex items-center gap-2.5 rounded-[10px] px-3 py-[7px] text-[13.5px]",
-              current === p.id ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
-            )}
+            className={settingsNavItem(current === p.id)}
           >
-            {current === p.id && !sub && (
-              <motion.span layoutId="settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[10px] bg-surface-2" />
-            )}
-            <p.icon className={cn("size-4 shrink-0", current === p.id ? "text-volt-text" : "text-faint")} />
+            {current === p.id && !sub && <SettingsNavMark id="settings-nav" />}
+            <SettingsNavIcon icon={p.icon} current={current === p.id} />
             <span className="min-w-0 flex-1 truncate">{p.label}</span>
             <NavHint id={p.id} />
             {p.useSubpages && <SubChevron open={current === p.id} />}
@@ -454,28 +446,6 @@ function NavHint({ id }: { id: string }) {
   return null;
 }
 
-function ProfileCard({ active, onClick }: { active: boolean; onClick: () => void }) {
-  const profile = useAppState().data?.profile;
-  if (!profile) return null;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "flex w-full items-center gap-3 rounded-xl border p-2.5 text-left",
-        active ? "border-line-strong bg-surface-2" : "border-line bg-surface hover:bg-hover",
-      )}
-    >
-      <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="md" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{profile.name}</span>
-        <span className="block text-[12px] text-faint">Edit your profile</span>
-      </span>
-      <ChevronRight className="size-4 text-faint" />
-    </button>
-  );
-}
-
 function Section({
   id,
   title,
@@ -490,16 +460,10 @@ function Section({
   crumb?: { label: string; to: string };
   children: ReactNode;
 }) {
-  const Icon = pages.find((p) => p.id === id)?.icon;
   const navigate = useNavigate();
   return (
-    <section id={id}>
-      <header className="mb-7 flex items-start gap-4">
-        {Icon && (
-          <span className="flex size-11 shrink-0 max-sm:hidden items-center justify-center rounded-[14px] border border-line bg-surface text-volt-text">
-            <Icon className="size-5" />
-          </span>
-        )}
+    <section id={id} className="scroll-mt-10 max-md:scroll-mt-20">
+      <header className="mb-8">
         <div className="min-w-0">
           {crumb && (
             <a
@@ -514,20 +478,20 @@ function Section({
             </a>
           )}
           <h3 className="font-display text-[22px] leading-tight font-semibold tracking-tight">{title}</h3>
-          {description && <p className="mt-1.5 max-w-[56ch] leading-relaxed text-muted">{description}</p>}
+          {description && <p className="mt-1.5 max-w-[60ch] text-[13.5px] leading-relaxed text-muted">{description}</p>}
           {SETTINGS_DOCS[id] && <DocsLink path={SETTINGS_DOCS[id]} className="mt-2" />}
         </div>
       </header>
       {/* Direct children are spaced by the gap; buttons keep their own width. */}
-      <div className="flex flex-col gap-6 [&>*]:mt-0 [&>button]:self-start">{children}</div>
+      <div className="flex flex-col gap-9 [&>*]:mt-0 [&>button]:self-start">{children}</div>
     </section>
   );
 }
 
-/** A raised card holding a group of rows. */
-const card = "rounded-2xl border border-line bg-surface px-4";
+/** A group of rows. */
+const card = settingsList;
 /** A label over a group of cards in one section. */
-const groupLabel = "mt-6 mb-2 px-1 text-[12px] font-medium uppercase tracking-wide text-muted first:mt-0";
+const groupLabel = cn(settingsHeading, "-mb-6");
 
 function Row({ title, detail, children, className }: { title: ReactNode; detail?: ReactNode; children?: ReactNode; className?: string }) {
   return (
@@ -718,7 +682,7 @@ function AboutMe({ about }: { about: string | null }) {
   });
   return (
     <div>
-      <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">About me</h4>
+      <h4 className={cn(labelClass, "mb-3")}>About me</h4>
       <div className="rounded-2xl border border-line bg-surface px-4 py-3.5">
         {editing ? (
           <form
@@ -773,7 +737,7 @@ function AboutMe({ about }: { about: string | null }) {
 function ShareProfile() {
   return (
     <div>
-      <h4 className="mb-2 px-1 text-[12.5px] font-medium text-muted">Share your profile</h4>
+      <h4 className={cn(labelClass, "mb-3")}>Share your profile</h4>
       <MyCode />
     </div>
   );
@@ -1121,7 +1085,7 @@ function MailboxSection() {
   return (
     <Section id="node" title="Mailbox" description="Holds your messages while your devices are off, so nothing gets missed.">
       <div>
-        <div className="mb-2 flex min-h-7 items-center gap-3 px-1">
+        <div className="mb-3 flex min-h-7 items-center gap-3">
           <h4 className={labelClass}>Your mailboxes</h4>
           {nodes.length > 0 && (
             <span className="text-[12.5px] text-faint">
@@ -1157,7 +1121,7 @@ function MailboxSection() {
         </AnimatePresence>
 
         {others.length > 0 || canHaveBuiltIn || offerSelfchats ? (
-          <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <div className={card}>
             {others.map((n) => {
               const i = nodes.indexOf(n);
               return <MailboxListRow key={n.id} n={n} connection={connections[i]?.data} checking={!!connections[i]?.isLoading} onOpen={() => open(n.id)} />;
@@ -1197,8 +1161,8 @@ function MailboxSection() {
       <HeldByFriends />
 
       <div>
-        <h4 className={cn(labelClass, "mb-2 px-1")}>Common tasks</h4>
-        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <h4 className={cn(labelClass, "mb-3")}>Common tasks</h4>
+        <div className={card}>
           <LinkRow
             icon={<Users className="size-4" />}
             title="Hold messages for my friends"
@@ -1255,7 +1219,7 @@ function TaskTitle({ icon, children }: { icon: ReactNode; children: ReactNode })
 /** A row that opens another page: its title, one line, how it's set now, and a chevron. */
 function LinkRow({ icon, title, detail, value, onClick }: { icon: ReactNode; title: string; detail: ReactNode; value?: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="flex w-full items-center gap-4 border-b border-line px-4 py-3.5 text-left last:border-b-0 hover:bg-hover">
+    <button type="button" onClick={onClick} className="flex w-full items-center gap-4 border-b border-line px-2 py-3.5 text-left last:border-b-0 hover:bg-hover">
       <div className="min-w-0 flex-1">
         <div className="font-medium">
           <TaskTitle icon={icon}>{title}</TaskTitle>
@@ -1288,7 +1252,7 @@ function MailboxListRow({
   const canName = !isBuiltIn(n) && !n.selfchat && n.features.includes("name");
   return (
     // The whole row opens the page with the mouse; the name is the button for the keyboard.
-    <div onClick={onOpen} className="flex cursor-pointer items-center gap-3 border-b border-line px-4 py-3.5 last:border-b-0 hover:bg-hover">
+    <div onClick={onOpen} className="flex cursor-pointer items-center gap-3 border-b border-line px-2 py-3.5 last:border-b-0 hover:bg-hover">
       <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
         {isBuiltIn(n) ? <Monitor className="size-4" /> : <Server className="size-4" />}
       </span>
@@ -1328,7 +1292,7 @@ function MailboxListRow({
 function SelfchatMailboxRow() {
   const join = useJoinSelfchatMailbox();
   return (
-    <div className="flex items-center gap-3 border-b border-line px-4 py-3.5 last:border-b-0">
+    <div className="flex items-center gap-3 border-b border-line px-2 py-3.5 last:border-b-0">
       <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
         <Server className="size-4" />
       </span>
@@ -1354,7 +1318,7 @@ function BuiltInSwitch({ on, disabled, onChange }: { on: boolean; disabled: bool
 /** This computer's built-in mailbox while it's off (or starting): what it does, and its switch. */
 function BuiltInOffRow({ on, disabled, onChange }: { on: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
   return (
-    <div className="flex items-center gap-3 border-b border-line px-4 py-3.5 last:border-b-0">
+    <div className="flex items-center gap-3 border-b border-line px-2 py-3.5 last:border-b-0">
       <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line text-muted">
         <Monitor className="size-4" />
       </span>
@@ -1379,10 +1343,10 @@ function HeldByFriends() {
   if (friends.length === 0) return null;
   return (
     <div>
-      <h4 className={cn(labelClass, "mb-2 px-1")}>Held by friends</h4>
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+      <h4 className={cn(labelClass, "mb-3")}>Held by friends</h4>
+      <div className={card}>
         {friends.map(([identity, name]) => (
-          <Row key={identity} className="px-4" title={`${name}'s mailbox`} detail="Holds your messages while your devices are off. It can't read them.">
+          <Row key={identity} className="px-2" title={`${name}'s mailbox`} detail="Holds your messages while your devices are off. It can't read them.">
             <Button size="sm" variant="ghost" onClick={() => setStopping({ identity, name })}>
               Stop
             </Button>
@@ -1440,7 +1404,7 @@ function MailboxPageHeader({
 }
 
 const pageTitle = "font-display text-[22px] leading-tight font-semibold tracking-tight";
-const labelClass = "text-[12px] font-medium uppercase tracking-wide text-muted";
+const labelClass = settingsHeading;
 
 /** Settings › Mailbox › Hold messages for my friends. */
 function MailboxFriendsSection() {
@@ -1475,7 +1439,7 @@ function MailboxGifs({ id, features }: { id: string; features: string[] }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <div>
-      <h4 className={cn(labelClass, "mb-2 px-1")}>GIF search</h4>
+      <h4 className={cn(labelClass, "mb-3")}>GIF search</h4>
       <div className={card}>
         <Row
           title="GIF search"
@@ -1623,7 +1587,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
         )}
 
         <div>
-          <h4 className={cn(labelClass, "mb-2 px-1")}>Status</h4>
+          <h4 className={cn(labelClass, "mb-3")}>Status</h4>
           <div className={card}>
             <Row
               title={d?.connection ? (d.connection.direct ? "Direct" : "Through a relay") : "Not connected right now"}
@@ -1653,7 +1617,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
 
         {h && (
           <div>
-            <h4 className={cn(labelClass, "mb-2 px-1")}>What it holds</h4>
+            <h4 className={cn(labelClass, "mb-3")}>What it holds</h4>
             <div className={card}>
               <Row title="Messages waiting" detail={`${h.mailWaiting} ${h.mailWaiting === 1 ? "message" : "messages"}`}>
                 <span className="text-[13px] text-muted">{formatSize(h.mailBytes)}</span>
@@ -1673,7 +1637,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
 
         {h && h.devices.length > 0 && (
           <div>
-            <h4 className={cn(labelClass, "mb-2 px-1")}>Your devices on it</h4>
+            <h4 className={cn(labelClass, "mb-3")}>Your devices on it</h4>
             <div className={card}>
               {h.devices.map((dev) => (
                 <Row
@@ -1779,7 +1743,7 @@ function WhatItDoes({ node, holds }: { node: Mailbox; holds: MailboxHolds | null
   const on = <span className="text-[13px] text-muted">On</span>;
   return (
     <div>
-      <h4 className={cn(labelClass, "mb-2 px-1")}>What it does</h4>
+      <h4 className={cn(labelClass, "mb-3")}>What it does</h4>
       <div className={card}>
         <Row
           title="Holds your messages"
@@ -1945,7 +1909,7 @@ function ConnectionSection() {
         if (rows.length === 0) return null;
         return (
           <div key={g.id}>
-            <h4 className={cn(labelClass, "mb-2 px-1")}>{g.label}</h4>
+            <h4 className={cn(labelClass, "mb-3")}>{g.label}</h4>
             <div className={card}>
               {rows.map((item) => (
                 <Row
@@ -2464,7 +2428,7 @@ function BlockedSection() {
   const actions = usePeopleActions();
   return (
     <Section id="blocked" title="Blocked and ignored" description="Blocked people can't reach you; ignored people's messages fold away. Nobody is told.">
-      <h4 className="-mb-3 text-[13px] font-medium text-muted">Blocked</h4>
+      <h4 className={groupLabel}>Blocked</h4>
       {blocked.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line px-6 py-10 text-center">
           <Ban className="size-6 text-faint" />
@@ -2485,7 +2449,7 @@ function BlockedSection() {
         </div>
       )}
       <div>
-        <h4 className="mb-2 text-[13px] font-medium text-muted">Ignored</h4>
+        <h4 className={cn(labelClass, "mb-3")}>Ignored</h4>
         {ignored.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-line px-6 py-6 text-center text-[13px] text-faint">
             Nobody. To ignore someone, open their profile card or right-click their name.
@@ -2518,7 +2482,7 @@ function BackupsSection() {
     >
       <BackupStorageList />
       <div>
-        <h4 className={cn(labelClass, "mb-2 px-1")}>Backup file</h4>
+        <h4 className={cn(labelClass, "mb-3")}>Backup file</h4>
         <div className={card}>
           <Row title="A copy you keep yourself" detail={note ?? "Save it wherever you like. Only your recovery words open it."}>
             <Button
@@ -3082,7 +3046,7 @@ function GroupHeading({ title, note }: { title: string; note: string }) {
   return (
     <div>
       <h4 className={groupLabel}>{title}</h4>
-      <p className="px-1 text-[13px] text-faint">{note}</p>
+      <p className="text-[13px] text-faint">{note}</p>
     </div>
   );
 }
@@ -3432,7 +3396,7 @@ function MediaSection() {
       </div>
 
       <div>
-        <h4 className={cn(labelClass, "mb-2 px-1")}>GIFs</h4>
+        <h4 className={cn(labelClass, "mb-3")}>GIFs</h4>
         <div className={card}>
           <Row title="GIF button" detail="Search and send GIFs from the chat bar. A GIF goes as a file, so it shows for everyone.">
             <Switch checked={gifs.on} onCheckedChange={gifs.set} label="GIF button" />
@@ -3443,7 +3407,7 @@ function MediaSection() {
       <AnimatePresence initial={false}>
         {gifs.on && (
           <motion.div key="gif-source" {...collapse} className="overflow-hidden">
-            <h4 className={cn(labelClass, "mb-2 px-1")}>{server.searches ? "When your server can't" : "How GIFs are searched"}</h4>
+            <h4 className={cn(labelClass, "mb-3")}>{server.searches ? "When your server can't" : "How GIFs are searched"}</h4>
             <div className={card}>
               <GifSourceChoice />
             </div>

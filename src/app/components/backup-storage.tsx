@@ -43,6 +43,7 @@ import {
 } from "../lib/backup-storage";
 import { SignInFields, SignInSteps, SignInWaiting, useBackupSignIn } from "./backup-sign-in";
 import { DocsLink } from "./docs-link";
+import { settingsHeading, settingsList } from "./settings-window";
 
 export const storagesKey = ["backup-storages"] as const;
 
@@ -461,7 +462,7 @@ function StorageCard({ storage: s, name }: { storage: BackupStorage; name: strin
   const setUp = setUpLabel(s);
   const note = setUpNote(s);
   return (
-    <div role="group" aria-label={name} className="rounded-2xl border border-line bg-surface px-4">
+    <div role="group" aria-label={name} className={settingsList}>
       <div className="flex items-center gap-3 py-3.5">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted">
           <Icon className="size-4" />
@@ -591,8 +592,8 @@ export function BackupStorageList() {
   if (!storages) return null;
   return (
     <div>
-      <div className="mb-2 flex min-h-7 items-center gap-3 px-1">
-        <h4 className="text-[12px] font-medium tracking-wide text-muted uppercase">Backup storage</h4>
+      <div className="mb-3 flex min-h-7 items-center gap-3">
+        <h4 className={settingsHeading}>Backup storage</h4>
         {storages.length > 0 && (
           <Button size="sm" className="ml-auto" onClick={() => setAdding(true)}>
             <Plus /> Add storage
@@ -613,7 +614,7 @@ export function BackupStorageList() {
           </Button>
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-5">
           {storages.map((s) => (
             <StorageCard key={s.id} storage={s} name={name(s)} />
           ))}
