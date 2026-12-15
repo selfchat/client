@@ -2,7 +2,7 @@ import { communitySettingsHash, isCommunityEditor, readCommunitySettings } from 
 import { useMemo, useRef, useState, type ComponentType } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Folder, Hash, Volume2, Ban, Flag, Link, LogOut, MoreHorizontal, Pencil, Search, Settings, ShieldCheck, Smile, Trash2, Upload, UserMinus, UserPlus, UserRound, Users } from "@selfchat/ui/icons";
+import { ArrowLeft, Info, Folder, Hash, Volume2, Ban, Flag, Link, LogOut, MoreHorizontal, Pencil, Search, Settings, ShieldCheck, Smile, Trash2, Upload, UserMinus, UserPlus, UserRound, Users } from "@selfchat/ui/icons";
 import { Avatar, Button, Input, Select, cn, fade } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { EMOJI_FILE_MAX, EMOJI_TYPES, emojiNameFrom, validEmojiName } from "../lib/community-emoji";
@@ -88,7 +88,9 @@ function SettingsPage({ community: c, page, target, onClose }: { community: Comm
   const editor = isCommunityEditor(page);
   const channelEditor = ["channelSettings", "renameCategory", "permissions"].includes(page);
   const section = channelEditor ? "channels" : page === "role" ? "roles" : page === "memberRoles" ? "members" : page;
-  const back = () => channelEditor ? open("channels") : page === "role" ? open("roles") : page === "memberRoles" ? open("members") : onClose();
+  // A channel or category has its own sections beside it, in place of the community's.
+  const place = channelEditor && target ? placeOf(c, target) : null;
+  const back = () => channelEditor ? onClose() : page === "role" ? open("roles") : page === "memberRoles" ? open("members") : onClose();
   const shown = SECTIONS.filter((s) => s.shown(c));
   const current = shown.find((s) => s.id === section) ?? shown[0]!;
   const groups = [...new Set(shown.map((s) => s.group))];
@@ -106,7 +108,7 @@ function SettingsPage({ community: c, page, target, onClose }: { community: Comm
       onClose={onClose}
       scrollRef={box}
       aside={current.id === "overview" && !editor && <CommunityCard community={c} />}
-      nav={
+      nav={place ? <PlaceNav community={c} place={place} page={page} onAll={() => open("channels")} /> : (
         <nav aria-label="Community settings" className="min-h-0 flex-1 overflow-y-auto px-3 py-8 max-md:flex max-md:gap-1 max-md:overflow-x-auto max-md:py-2">
           {groups.map((g, i) => (
             // The first group is the community itself, under its name.
@@ -131,19 +133,13 @@ function SettingsPage({ community: c, page, target, onClose }: { community: Comm
             </button>
           </div>
         </nav>
-      }
+      )}
     >
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={page + "/" + target}
           {...fade}
-          onAnimationStart={() => {
-            const heading = page === "permissions" && box.current?.querySelector<HTMLElement>("[data-permissions]");
-            if (heading) {
-              heading.focus({ preventScroll: true });
-              heading.scrollIntoView({ block: "start" });
-            } else box.current?.scrollTo(0, 0);
-          }}
+          onAnimationStart={() => box.current?.scrollTo(0, 0)}
           className="flex flex-col gap-6"
         >
           {editor ? (
@@ -160,6 +156,56 @@ function SettingsPage({ community: c, page, target, onClose }: { community: Comm
         </motion.div>
       </AnimatePresence>
     </SettingsWindow>
+  );
+}
+
+type Place = { id: string; name: string; kind: "category" | "text" | "voice"; category?: string };
+
+function placeOf(c: Community, id: string): Place | null {
+  const channel = c.channels[id];
+  if (channel) return { id, name: channel.name, kind: channel.kind, category: c.categories.find((k) => k.channels.includes(id))?.name };
+  const category = c.categories.find((k) => k.id === id);
+  return category ? { id, name: category.name, kind: "category" } : null;
+}
+
+/** The sections of one channel or category. */
+function PlaceNav({ community: c, place, page, onAll }: { community: Community; place: Place; page: string; onAll: () => void }) {
+  const show = useCommunityAction();
+  const category = place.kind === "category";
+  const Icon = category ? Folder : place.kind === "voice" ? Volume2 : Hash;
+  const items = [
+    { id: category ? "renameCategory" : "channelSettings", label: "Overview", icon: Info },
+    { id: "permissions", label: "Permissions", icon: ShieldCheck },
+  ] as const;
+  return (
+    <nav aria-label={category ? "Category settings" : "Channel settings"} className="min-h-0 flex-1 overflow-y-auto px-3 py-8 max-md:flex max-md:gap-1 max-md:overflow-x-auto max-md:py-2">
+      <button type="button" onClick={onAll} className={cn(settingsNavItem(false), "mb-4 max-md:mb-0 max-md:w-auto")}>
+        <ArrowLeft className="size-4 shrink-0 text-faint" /> All channels
+      </button>
+      <div className="flex items-center gap-1.5 px-3 pb-1.5 text-[12.5px] text-faint max-md:hidden">
+        <Icon className="size-3.5 shrink-0" />
+        <span className="truncate">{place.name}</span>
+        {place.category && <span className="max-w-24 shrink-0 truncate">in {place.category}</span>}
+      </div>
+      <div className="flex flex-col gap-0.5 max-md:flex-row">
+        {items.map((i) => (
+          <button key={i.id} type="button" aria-current={i.id === page ? "page" : undefined} onClick={() => show(i.id, c.id, place.id)} className={settingsNavItem(i.id === page)}>
+            {i.id === page && <SettingsNavMark id="community-settings-nav" />}
+            <SettingsNavIcon icon={i.icon} current={i.id === page} />
+            {i.label}
+          </button>
+        ))}
+      </div>
+      <div className="mt-3 border-t border-line pt-3 max-md:mt-0 max-md:border-0 max-md:pt-0">
+        <button
+          type="button"
+          onClick={() => show(category ? "deleteCategory" : "deleteChannel", c.id, place.id)}
+          className="flex w-full items-center gap-3 rounded-[10px] px-3 py-2 text-left text-[14px] whitespace-nowrap text-danger hover:bg-danger/10"
+        >
+          <Trash2 className="size-4 shrink-0" /> {category ? "Delete category" : "Delete channel"}
+        </button>
+      </div>
+    </nav>
   );
 }
 
@@ -232,7 +278,7 @@ function SectionBody({ community: c, section, onClose }: { community: Community;
       return <RolesSection community={c} onOpenRole={(id) => show("role", c.id, id)} />;
     case "invites":
       return (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-5">
           <div className="flex justify-end">
             <Button variant="primary" onClick={() => show("invite", c.id)}>
               <UserPlus /> Invite people

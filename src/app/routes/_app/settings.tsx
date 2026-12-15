@@ -296,18 +296,22 @@ function PersonalSettings() {
       hideNav={!showList}
       hidePage={!showPage}
       scrollRef={page}
+      aside={current.id === "profile" && <ProfilePreview />}
       nav={
         <>
           <div className="flex flex-col gap-3 px-3 pt-8 pb-3 max-md:pt-4">
-            <div className="flex items-center gap-1 px-3 max-md:px-0">
-              {/* A phone has no close button next to the list, so going back is here. */}
-              {narrow && (
+            {/* A phone has no close button next to the list, so going back is here. */}
+            {narrow ? (
+              <div className="flex items-center gap-1">
                 <Button variant="ghost" size="icon-sm" aria-label="Back" onClick={close}>
                   <ArrowLeft />
                 </Button>
-              )}
-              <h2 className="font-display text-[17px] font-semibold tracking-tight">Settings</h2>
-            </div>
+                <h2 className="font-display text-[17px] font-semibold tracking-tight">Settings</h2>
+              </div>
+            ) : (
+              <h2 className="sr-only">Settings</h2>
+            )}
+            <YouCard onClick={() => pick("profile")} />
             <label className="relative flex items-center">
               <Search className="pointer-events-none absolute left-3 size-4 text-faint" />
               <input
@@ -444,6 +448,56 @@ function NavHint({ id }: { id: string }) {
   if (id === "recovery" && profile && !profile.recoverySaved) return <StatusDot state="warning" />;
   if (id === "about" && phase === "ready") return <StatusDot state="ok" />;
   return null;
+}
+
+/** You, at the top of the list: a short way to your profile. */
+function YouCard({ onClick }: { onClick: () => void }) {
+  const profile = useAppState().data?.profile;
+  if (!profile) return null;
+  return (
+    <button type="button" onClick={onClick} className="group flex items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-hover">
+      <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="md" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-display text-[15px] font-semibold">{profile.name}</span>
+        <span className="flex items-center gap-1.5 text-[12.5px] text-faint group-hover:text-muted">
+          Edit your profile <Pencil className="size-3" />
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/** Your profile as friends see it, next to where you change it. */
+function ProfilePreview() {
+  const profile = useAppState().data?.profile;
+  if (!profile) return null;
+  const status = statusText(profile.status);
+  const name = nameStyle(profile.nameColor ?? null);
+  return (
+    <div>
+      <p className="mb-3 text-[13px] text-faint">How friends see you</p>
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <div className="h-24" style={bannerStyle(profile.banner, profile.color)} />
+        <div className="px-4 pb-5">
+          <span className="-mt-10 mb-2 flex w-fit rounded-[30px] bg-surface p-1">
+            <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="xl" />
+          </span>
+          <p className="truncate font-display text-[17px] font-semibold">
+            <span style={name.style} className={name.className}>
+              {profile.name}
+            </span>
+          </p>
+          {status && <p className="mt-2 rounded-xl bg-surface-2 px-3 py-2 text-[13px] break-words">{status}</p>}
+          {profile.about && (
+            <>
+              <p className="mt-3 text-[12.5px] font-medium">About me</p>
+              <p className="mt-0.5 text-[13px] leading-relaxed break-words whitespace-pre-wrap text-muted">{profile.about}</p>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function Section({

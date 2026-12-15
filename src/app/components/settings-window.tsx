@@ -48,13 +48,13 @@ export function SettingsWindow({
       {!hidePage && (
         <div className="@container relative flex min-h-0 min-w-0 flex-1 md:flex-[1_1_960px]">
           <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto">
-            <div className="flex max-w-[1080px] items-start gap-10 py-10 pr-24 pl-10 max-md:px-4 max-md:py-4">
+            <div className="flex max-w-[1140px] items-start gap-10 py-10 pr-8 pl-10 max-md:px-4 max-md:py-4">
               <div className="max-w-[680px] min-w-0 flex-1">{children}</div>
               {aside && <aside className="sticky top-10 hidden w-[272px] shrink-0 @[860px]:block">{aside}</aside>}
+              {/* With the sections out of sight, the page has its own way back to them. */}
+              {!hideNav && <CloseSettings onClose={onClose} />}
             </div>
           </div>
-          {/* With the sections out of sight, the page has its own way back to them. */}
-          {!hideNav && <CloseSettings onClose={onClose} />}
         </div>
       )}
     </div>
@@ -63,7 +63,7 @@ export function SettingsWindow({
 
 function CloseSettings({ onClose }: { onClose: () => void }) {
   return (
-    <button type="button" onClick={onClose} aria-label="Close settings" className="group absolute top-9 right-7 z-10 flex flex-col items-center gap-1.5 max-md:top-3 max-md:right-3">
+    <button type="button" onClick={onClose} aria-label="Close settings" className="group sticky top-10 z-10 flex shrink-0 flex-col items-center gap-1.5 max-md:absolute max-md:top-3 max-md:right-3">
       <span className="flex size-9 items-center justify-center rounded-full border-[1.5px] border-line-strong bg-pane text-muted group-hover:bg-hover group-hover:text-fg">
         <X className="size-4" />
       </span>
