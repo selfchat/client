@@ -661,6 +661,11 @@ pub struct JitterBuffer {
     /// and how many packets of it there were.
     pauses: bool,
     quiet: u64,
+    /// The newest stretch counted as silence, from its first packet to the
+    /// one after it: some of it may still arrive, out of order.
+    pause: std::ops::Range<u32>,
+    /// The last packet played, if it was silence (see [`Self::played`]).
+    silent_at: Option<u32>,
 }
 
 /// What a [`JitterBuffer`] has seen, for Call details.
@@ -701,14 +706,28 @@ impl JitterBuffer {
             highest: None,
             pauses: false,
             quiet: 0,
+            pause: 0..0,
+            silent_at: None,
         }
     }
 
     /// For voice channels: the community server passes on only people who
-    /// are talking, so a long gap in the numbers is silence, not loss. A
-    /// short one still counts as lost.
+    /// are talking (and for half a second after), so a gap in the numbers
+    /// after silence, or a long one, is a pause, not loss. A short one in
+    /// the middle of talking still counts as lost.
     pub fn with_pauses() -> Self {
         Self { pauses: true, ..Self::default() }
+    }
+
+    /// What the packet [`Self::pop`] just gave sounded like, once decoded.
+    /// A gap after silence is the server waiting for someone to talk again.
+    pub fn played(&mut self, silent: bool) {
+        self.silent_at = self.next.filter(|_| silent).map(|n| n - 1);
+    }
+
+    /// Whether decoded audio is silence, for [`Self::played`].
+    pub fn is_silence(pcm: &[f32]) -> bool {
+        level_db(rms(pcm)) < -60.0
     }
 
     /// Packets held right now.
@@ -726,6 +745,10 @@ impl JitterBuffer {
     }
 
     pub fn push(&mut self, seq: u32, packet: Vec<u8>) {
+        if self.pause.contains(&seq) {
+            // It was sent on after all, and only came late.
+            self.quiet = self.quiet.saturating_sub(1);
+        }
         if self.next.is_some_and(|n| seq < n) {
             self.counts.late += 1;
             return; // Too late: already played past it.
@@ -733,8 +756,9 @@ impl JitterBuffer {
         if self.packets.insert(seq, packet).is_none() {
             self.counts.received += 1;
             let missing = self.highest.map_or(0, |h| seq.saturating_sub(h).saturating_sub(1));
-            if self.pauses && missing > Self::PAUSE {
+            if self.pauses && missing > 0 && (self.silent_at == self.highest || missing > Self::PAUSE) {
                 self.quiet += u64::from(missing);
+                self.pause = seq - missing..seq;
             }
             self.first = Some(self.first.map_or(seq, |f| f.min(seq)));
             self.highest = Some(self.highest.map_or(seq, |h| h.max(seq)));
@@ -972,7 +996,7 @@ mod tests {
     fn silence_a_server_doesnt_pass_on_isnt_loss() {
         let talk = |jb: &mut JitterBuffer| {
             for seq in (1..=50).chain(400..=450).filter(|s| *s != 20) {
-                jb.push(seq, vec![0]);
+                jb.push(seq, vec![seq as u8; 40]);
                 jb.pop();
             }
             jb.counts()
@@ -982,6 +1006,54 @@ mod tests {
         assert_eq!((heard.received, heard.lost), (100, 1));
         // In a call silence is sent, so a gap that long is all loss.
         assert_eq!(talk(&mut JitterBuffer::default()).lost, 350);
+    }
+
+    /// A voice as the community server passes it on: each packet while
+    /// they talk and for half a second after, and none of the rest.
+    #[test]
+    fn a_short_pause_in_a_voice_channel_isnt_loss() {
+        for (ms, kbps) in [(20, 24_000), (20, 64_000), (10, 96_000)] {
+            let samples = SAMPLE_RATE as usize * ms / 1000;
+            let mut enc = VoiceEncoder::new().unwrap();
+            enc.tune(Tuning { bitrate: kbps, loss_percent: 10, fullband: true });
+            let mut dec = VoiceDecoder::new().unwrap();
+            let mut jb = JitterBuffer::with_pauses();
+            let (second, hold) = (1000 / ms, 500 / ms);
+            let pause = 600 / ms;
+            let mut sent = 0;
+            let mut quiet_for = 0;
+            for i in 0..(second + pause) * 10 {
+                let talking = i % (second + pause) < second;
+                quiet_for = if talking { 0 } else { quiet_for + 1 };
+                let frame = if talking { tone(samples, i * samples) } else { vec![0.0; samples] };
+                let mut out = vec![0u8; MAX_PAYLOAD];
+                let n = enc.enc.encode_float(&frame, &mut out).unwrap();
+                out.truncate(n);
+                // One packet lost while they talk is still loss.
+                if quiet_for <= hold && i != second / 2 {
+                    jb.push(i as u32, out);
+                    sent += 1;
+                }
+                // Playing goes on every frame, decoding what comes.
+                if let Next::Packet(p) = jb.pop() {
+                    let silent = JitterBuffer::is_silence(&dec.decode(Some(&p)));
+                    jb.played(silent);
+                }
+            }
+            let heard = jb.counts();
+            assert_eq!((heard.received, heard.late, heard.lost), (sent, 0, 1), "{ms} ms at {kbps}");
+        }
+    }
+
+    #[test]
+    fn packets_late_after_a_pause_dont_hide_loss() {
+        let mut jb = JitterBuffer::with_pauses();
+        // 30 comes just before 29, after a long pause; then 32 and 33 are lost.
+        for seq in [1, 2, 3, 30, 29, 31, 34] {
+            jb.push(seq, vec![seq as u8; 60]);
+        }
+        let heard = jb.counts();
+        assert_eq!((heard.received, heard.lost), (7, 2));
     }
 
     #[test]

@@ -1020,7 +1020,12 @@ fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec:
             let next = jitter.pop();
             drop(jitter);
             match next {
-                Next::Packet(packet) => decoder.decode(&packet),
+                Next::Packet(packet) => {
+                    let pcm = decoder.decode(&packet);
+                    let whole: Vec<f32> = pcm.iter().chain(decoder.remaining.iter().flatten()).copied().collect();
+                    lock(&h.jitter).played(JitterBuffer::is_silence(&whole));
+                    pcm
+                }
                 Next::Lost => decoder.decode(&[]),
                 Next::Wait => {
                     Levels::hold(&h.level, -90.0);
