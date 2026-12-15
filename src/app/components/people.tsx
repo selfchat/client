@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, ChevronRight, EyeOff, Eye, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "@selfchat/ui/icons";
+import { Ban, Check, ChevronRight, EyeOff, Eye, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown } from "@selfchat/ui";
 import { api, errorMessage, type Contact } from "../core/api";
@@ -20,8 +20,13 @@ export interface MenuItem {
   icon: ReactNode;
   run: () => void;
   danger?: boolean;
+  /** Has a tick box at its end, ticked or not. */
   checked?: boolean;
+  /** One of several (with `checked`): a tick where it's the one chosen. */
+  radio?: boolean;
   divider?: boolean;
+  /** What it's set to now, in small words under it. */
+  detail?: string;
   /** Shown but can't be chosen (Move up on the first channel). */
   disabled?: boolean;
   /** Opens a second list beside this one (Move to category), and `run` is not used. */
@@ -202,7 +207,7 @@ function FloatingMenu({ x, y, items, quick, trigger, onClose }: OpenMenu & { onC
       ref={box}
       role="menu"
       style={{ ...pos, transformOrigin: "top left" }}
-      className="fixed z-50 w-48 max-w-[calc(100vw-16px)] max-h-[calc(100dvh-16px)] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
+      className="fixed z-50 w-max max-w-[min(18rem,calc(100vw-16px))] min-w-48 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pane"
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.key === "Tab") return dismiss();
@@ -257,7 +262,7 @@ function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void 
           <div key={`${i} ${it.label}`} className={cn("relative", it.divider && "mt-1 border-t border-line pt-1")} onMouseEnter={() => setOpenAt(sub ? i : null)}>
             <button
               type="button"
-              role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+              role={it.checked === undefined ? "menuitem" : it.radio ? "menuitemradio" : "menuitemcheckbox"}
               aria-checked={it.checked}
               disabled={it.disabled}
               aria-haspopup={sub ? "menu" : undefined}
@@ -284,7 +289,24 @@ function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void 
               )}
             >
               {it.emoji ? <span className="emoji-glyph w-5 shrink-0 text-center text-[19px] leading-none">{it.emoji}</span> : it.icon}{" "}
-              <span className="min-w-0 flex-1 truncate">{it.label}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{it.label}</span>
+                {it.detail && <span className="block truncate text-[12px] leading-tight text-faint">{it.detail}</span>}
+              </span>
+              {it.checked !== undefined &&
+                (it.radio ? (
+                  it.checked && <Check className="text-volt-text!" />
+                ) : (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "flex size-4 shrink-0 items-center justify-center rounded-[5px] border [&_svg]:size-3!",
+                      it.checked ? "border-volt bg-volt [&_svg]:text-on-volt!" : "border-line-strong",
+                    )}
+                  >
+                    {it.checked && <Check strokeWidth={3} />}
+                  </span>
+                ))}
               {sub && <ChevronRight />}
             </button>
             <AnimatePresence>

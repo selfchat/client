@@ -15,7 +15,7 @@ import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
-import { Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
+import { Button, Pane, PaneHeader, RoomRow, cn, collapse, spring } from "@selfchat/ui";
 import { api } from "../core/api";
 import { useCall } from "../core/queries";
 import { isPrivate } from "../lib/permissions";
@@ -62,7 +62,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
   const shown = dnd.layout;
   const narrow = useNarrow();
   const width = usePaneWidth("channels", 248, 200, 420);
-  const communityItems = useCommunityItems();
+  const communityItems = useCommunityItems("name");
   const order = `${dnd.drag?.id ?? ""}|${shown.loose.join()}|${shown.categories.map((k) => `${k.id}:${k.channels.join()}`).join("|")}`;
 
   // Moving from a menu keeps the keyboard where it was: on what moved.
@@ -178,8 +178,15 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
             </span>
           )}
           {community.muted && <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-faint" />}
-          <ChevronDown className="size-4 shrink-0 text-faint" />
+          <motion.span animate={{ rotate: menu.expanded ? 180 : 0 }} transition={spring.snappy} className="flex shrink-0 text-faint">
+            <ChevronDown className="size-4" />
+          </motion.span>
         </button>
+        {may(community, "invite") && (
+          <Button variant="ghost" size="icon-sm" aria-label="Invite people" data-tooltip="Invite people" data-tooltip-side="bottom" onClick={() => show("invite", community.id)}>
+            <UserPlus />
+          </Button>
+        )}
       </PaneHeader>
 
       {/* `relative` and `layoutScroll`: dragging measures rows against this list, and they glide right when it's scrolled. */}
