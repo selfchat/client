@@ -469,6 +469,29 @@ async pairMailboxServer(link: string) : Promise<Result<Mailbox[], CommandError>>
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Whether this version knows selfchat's own mailbox server, so the app can
+ * offer it.
+ */
+async selfchatMailboxAvailable() : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("selfchat_mailbox_available") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Joins selfchat's own mailbox server.
+ */
+async joinSelfchatMailbox() : Promise<Result<Mailbox[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("join_selfchat_mailbox") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async removeMailbox(id: string) : Promise<Result<Mailbox[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("remove_mailbox", { id }) };
@@ -3783,6 +3806,10 @@ builtin: boolean;
  * The built-in mailbox on another device of yours: that device's name.
  */
 builtinOn: string | null; 
+/**
+ * selfchat's own mailbox server ([`SELFCHAT_MAILBOX`]).
+ */
+selfchat: boolean; 
 /**
  * What it can do (`"name"`, `"setup"`, …), once known.
  */
