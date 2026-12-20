@@ -2025,6 +2025,7 @@ export const mockApi: CoreApi = {
     return delay(db.settings);
   },
   setIdle: async () => {},
+  setOverlay: async () => {},
   setGame: async () => {},
   systemIdleSeconds: async () => null,
   screenLocked: async () => false,

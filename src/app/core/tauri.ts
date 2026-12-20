@@ -398,6 +398,9 @@ export const tauriApi: CoreApi = {
   setIdle: async (idle) => {
     await un(commands.setIdle(idle));
   },
+  setOverlay: async (view) => {
+    await commands.setOverlay(view);
+  },
   setGame: async (game, hideFromFriends, hiddenIn) => {
     await un(commands.setGame(game, hideFromFriends, hiddenIn));
   },

@@ -6,12 +6,16 @@
  * you're playing and since when.
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { Avatar, Button, Dialog, IconTile, Input, Switch, cn } from "@selfchat/ui";
+import { Avatar, Button, Dialog, IconTile, Input, Select, Switch, cn, collapse } from "@selfchat/ui";
 import { Gamepad2, Plus, Search, Users, X } from "@selfchat/ui/icons";
+import { AnimatePresence, motion } from "motion/react";
+import type { OverlayCorner, OverlayPerson } from "../core/bindings";
+import { useOverlayChoices } from "../core/overlay";
+import { OverlayPeople } from "./overlay-people";
 import { useCommunities } from "../core/communities";
 import { canDetectGames, useGame, useGames, useLookForGames } from "../core/game-detection";
 import { openPrograms } from "../core/native-capture";
-import { useCall } from "../core/queries";
+import { useCall, useProfile } from "../core/queries";
 import type { DetectedGame } from "../lib/game-activity";
 import { playingTime } from "../lib/game-activity";
 import { gameColor } from "../lib/game-look";
@@ -94,6 +98,8 @@ export function GamesSettings() {
         </div>
       </div>
 
+      {canDetectGames && <OverlaySettings game={running?.name ?? null} />}
+
       {canDetectGames && (
         <section>
           <h3 className={settingsHeading}>Your games</h3>
@@ -147,6 +153,64 @@ function SwitchRow({ title, detail, checked, onChange }: { title: string; detail
         <div className="mt-0.5 text-[13px] leading-relaxed text-faint">{detail}</div>
       </div>
       <Switch label={title} checked={checked} onCheckedChange={onChange} />
+    </div>
+  );
+}
+
+const CORNERS: { value: OverlayCorner; label: string }[] = [
+  { value: "topLeft", label: "Top left" },
+  { value: "topRight", label: "Top right" },
+  { value: "bottomLeft", label: "Bottom left" },
+  { value: "bottomRight", label: "Bottom right" },
+];
+
+/** Who's talking, over the game: on or off, where and who, with a preview. */
+function OverlaySettings({ game }: { game: string | null }) {
+  const { on, corner, onlyTalking, set } = useOverlayChoices();
+  return (
+    <section>
+      <h3 className={settingsHeading}>In-game overlay</h3>
+      <p className="mt-1 text-[13px] text-muted">For games in a window or borderless full screen. Clicks go straight through to the game.</p>
+      <div className={`mt-3 ${settingsList}`}>
+        <SwitchRow title="Show who's talking over my game" detail="While you're in a call or a voice channel." checked={on} onChange={(on) => set({ on })} />
+        <AnimatePresence initial={false}>
+          {on && (
+            <motion.div key="choices" {...collapse} className="overflow-hidden">
+              <div className="flex items-center gap-4 border-b border-line py-3.5">
+                <div className="min-w-0 flex-1 font-medium">Corner</div>
+                <Select label="Corner" value={corner} options={CORNERS} onChange={(corner) => set({ corner })} />
+              </div>
+              <SwitchRow title="Only people talking" detail="Nothing covers your game while it's quiet." checked={onlyTalking} onChange={(onlyTalking) => set({ onlyTalking })} />
+              <OverlayPreview game={game ?? "Space Trader"} corner={corner} onlyTalking={onlyTalking} />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </section>
+  );
+}
+
+/** A made-up game with the overlay on it, its people taking turns to talk. */
+function OverlayPreview({ game, corner, onlyTalking }: { game: string; corner: OverlayCorner; onlyTalking: boolean }) {
+  const me = useProfile();
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setTurn((t) => t + 1), 1600);
+    return () => clearInterval(timer);
+  }, []);
+  const person = (id: string, name: string, color: string, muted = false): OverlayPerson => ({ id, name, color, avatar: null, you: false, muted, deafened: false });
+  const people = [{ ...person("you", me?.name ?? "You", me?.color ?? "#c8f542"), avatar: me?.avatar ?? null, you: true }, person("bob", "Bob", "#42d6f5"), person("carol", "Carol", "#f5a742", true)];
+  const talker = ["bob", "you", ""][turn % 3];
+  const color = gameColor(game);
+  return (
+    <div
+      aria-hidden
+      className="relative mt-4 aspect-video overflow-hidden rounded-xl border border-line"
+      style={{
+        background: `radial-gradient(60% 45% at 62% 30%, color-mix(in oklab, ${color} 55%, transparent), transparent), linear-gradient(color-mix(in oklab, ${color} 30%, #101413), #101413 62%, color-mix(in oklab, ${color} 22%, #0a0c0b) 62%, #0a0c0b)`,
+      }}
+    >
+      <OverlayPeople view={{ game: "", corner, onlyTalking, direct: false, people }} talking={{ me: talker === "you", them: false, talking: talker ? [talker] : [] }} className="absolute inset-0 p-4" />
     </div>
   );
 }
