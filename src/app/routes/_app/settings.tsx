@@ -395,7 +395,7 @@ function NavList({ pages, current, sub, onPick }: { pages: Page[]; current: stri
           >
             {current === p.id && !sub && <SettingsNavMark id="settings-nav" />}
             <SettingsNavIcon icon={p.icon} current={current === p.id} />
-            <span className="min-w-0 flex-1 truncate">{p.label}</span>
+            <span className="min-w-0 flex-1 leading-snug">{p.label}</span>
             <NavHint id={p.id} />
             {p.useSubpages && <SubChevron open={current === p.id} />}
           </a>
@@ -447,7 +447,7 @@ function SubNav({ page, sub, onPick }: { page: Page; sub?: string; onPick: (id: 
             ) : (
               <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", sub === i.id ? "bg-volt" : "bg-transparent")} />
             )}
-            <span className="min-w-0 flex-1 truncate">{i.label}</span>
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{i.label}</span>
           </a>
         ))}
       </div>
@@ -578,8 +578,8 @@ function ProfileSection() {
           </Button>
         </div>
         <BannerPicker open={banner} onClose={() => setBanner(false)} current={profile.banner} color={profile.color} />
-        <div className="flex items-end gap-4 px-5 pb-5">
-          <label className="group relative -mt-10 cursor-pointer rounded-[31px] bg-surface p-1" data-tooltip="Change your picture">
+        <div className="flex flex-wrap items-end gap-4 px-5 pb-5">
+          <label className="group relative -mt-10 cursor-pointer rounded-[31px] focus-within:outline-2 focus-within:outline-focus bg-surface p-1" data-tooltip="Change your picture">
             <Avatar name={profile.name} color={profile.color} src={profile.avatar} size="xl" />
             <span className="absolute inset-1 flex items-center justify-center rounded-[27px] bg-canvas/80 text-fg opacity-0 group-hover:opacity-100">
               <Camera className="size-5" />
@@ -602,12 +602,12 @@ function ProfileSection() {
               }}
             />
           </label>
-          <div className="min-w-0 flex-1 pb-1">
+          <div className="min-w-0 flex-1 basis-36 pb-1">
             <UsernameEditor name={profile.name} color={profile.color} />
             <ProfileStatus status={profile.status ?? null} />
           </div>
           {profile.avatar && (
-            <Button size="sm" variant="ghost" className="mb-1" onClick={() => setAvatar.mutate(null)}>
+            <Button size="sm" variant="ghost" className="mb-1 ml-auto" onClick={() => setAvatar.mutate(null)}>
               Remove picture
             </Button>
           )}
@@ -832,7 +832,7 @@ function RecoverySection() {
     <Section
       id="recovery"
       title="Recovery words"
-      description="24 words that get your account back if you lose every device. Keep them somewhere private."
+      description="Keep these 24 words private so only you can get your account back if you lose every device."
     >
       <div
         className={cn(
@@ -1892,7 +1892,7 @@ function ConnectionSection() {
         ? "Working, with a few things worth knowing."
         : "Everything's working.";
   return (
-    <Section id="connection" title="Connection check" description="What's working right now, and why when it isn't.">
+    <Section id="connection" title="Connection check" description="See what's working and how to fix connection problems.">
       {check.data && (
         <Row title={summary} picture={<StatusDot state={dot[worst]} />}>
           <Button size="sm" variant="ghost" onClick={() => check.refetch()} disabled={check.isFetching}>
@@ -2260,7 +2260,7 @@ function PrivacySection({ sub }: { sub?: string }) {
 
   if (page?.id === "profile") {
     return (
-      <Section id="privacy" crumb={crumb} title={page.label} description="Who sees your picture, About me and status. Everyone else sees your name and colour.">
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose who sees your picture, About me and status along with your username and colour.">
         <div className={settingsList}>
           <Row title="Your profile" detail="Small groups and communities have up to 200 people.">
             <Select
@@ -2281,7 +2281,7 @@ function PrivacySection({ sub }: { sub?: string }) {
 
   if (page?.id === "pictures") {
     return (
-      <Section id="privacy" crumb={crumb} title={page.label} description="Choose how pictures and files show, by who sent them.">
+      <Section id="privacy" crumb={crumb} title={page.label} description="Choose how to show pictures and files depending on who sent them.">
         <div className={settingsList}>
           <Row title="From friends">
             <Select label="Pictures and files from friends" value={p.mediaFromFriends} onChange={(v) => privacy({ mediaFromFriends: v })} options={media} />
@@ -2386,8 +2386,8 @@ function TrustedSitesRow() {
         title="Trusted websites"
         detail={
           sites.length
-            ? `Links to ${sites.length === 1 ? sites[0] : `${sites.slice(0, 2).join(", ")}${sites.length > 2 ? ` and ${sites.length - 2} more` : ""}`} open without asking. On this device.`
-            : "Links to websites ask before they open. On this device."
+            ? `Links to ${sites.length === 1 ? sites[0] : `${sites.slice(0, 2).join(", ")}${sites.length > 2 ? ` and ${sites.length - 2} more` : ""}`} open without asking on this device.`
+            : "This device asks you before opening links."
         }
       >
         {sites.length > 0 && (
@@ -2551,7 +2551,7 @@ function BackgroundSection() {
     <Section
       id="background"
       title="Running in the background"
-      description="Keep getting messages with the window closed. To quit, use Quit in the tray icon's menu."
+      description="Keep getting messages with the window closed until you choose Quit in the tray icon's menu."
     >
       <div className={settingsList}>
         <Row
@@ -3252,6 +3252,7 @@ function StorageSection() {
           <span className="text-[13px] text-muted">{d ? formatSize(d.receivedBytes) : "…"}</span>
           <Button
             size="sm"
+            variant="danger"
             disabled={!d || d.receivedBytes === 0}
             onClick={async () => {
               if (!confirm("Remove files friends sent you from this device? You can download them again from the chat.")) return;
@@ -3473,14 +3474,14 @@ function AppearanceSection() {
               aria-pressed={on}
               onClick={() => set({ theme: o.id })}
               className={cn(
-                "overflow-hidden rounded-2xl border bg-surface text-left",
+                "flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-surface text-left",
                 on ? "border-volt ring-1 ring-volt" : "border-line hover:border-line-strong",
               )}
             >
-              <div className="h-24 border-b border-line">{o.preview}</div>
-              <div className="flex items-center gap-2 px-3.5 py-2.5 [&_svg]:size-4">
-                <span className={cn("@max-[400px]:hidden", on ? "text-volt-text" : "text-muted")}>{o.icon}</span>
-                <span className="min-w-0 flex-1 font-medium">{o.label}</span>
+              <div className="h-24 w-full border-b border-line">{o.preview}</div>
+              <div className="flex w-full flex-1 items-center gap-2 px-3 py-2.5 @max-[480px]:px-2 [&_svg]:size-4">
+                <span className={cn("@max-[480px]:hidden", on ? "text-volt-text" : "text-muted")}>{o.icon}</span>
+                <span className="min-w-0 flex-1 text-[13.5px] font-medium [overflow-wrap:anywhere]">{o.label}</span>
                 {on && <Check className="shrink-0 text-volt-text @max-[400px]:hidden" />}
               </div>
             </button>
