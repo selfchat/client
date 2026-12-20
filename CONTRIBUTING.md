@@ -61,8 +61,8 @@ Phase 4: Calls, and so on), with the same names in every repository. Each issue 
 - Description: what changed and why, how it was tested, and what's left
   out. Close issues with `Closes #12`, one per line.
 - In selfchat/client, run focused checks while developing. A merge into
-  main runs the full test and security checks once before publishing,
-  unless labelled `no-release`. If a check fails, publishing stops.
+  main runs the full test and security checks once before tagging a
+  version, unless labelled `no-release`. If a check fails, nothing is tagged.
   Fix the failure in a follow-up pull request, or rerun failed jobs for
   a temporary runner problem. CI and Security can also run by hand.
 - In other repositories, merge only when CI passes.
@@ -92,12 +92,16 @@ While both sides change together, use a path dependency locally, such as
 
 ## Releases
 
-- Desktop app: **merging a pull request into `main` in selfchat/client
-  releases it.** The version goes up one patch (label the pull request
-  `release:minor` or `release:major` for more, or `no-release` to skip),
-  `main` is tagged, and the build (`.github/workflows/build.yml`) publishes
-  the installers, the signed update feed and the release notes on
-  selfchat/client's releases page.
+- Desktop app: merging a pull request into `main` in selfchat/client
+  **only tags a version.** It goes up one patch (label the pull request
+  `release:minor` or `release:major` for more, or `no-release` for no
+  version), with the release notes in the tag.
+- **`pnpm release` publishes.** Run it when it's time for people to get an
+  update, not after each merge. It takes the newest tag and the notes of
+  every tag since the last published release, so one release can bring
+  many. The build (`.github/workflows/build.yml`) then publishes the
+  installers, the signed update feed and the notes on selfchat/client's
+  releases page. `pnpm release --dry-run` only shows what it would bring.
 - Servers: a `vX.Y.Z` tag in selfchat/mailbox-server or
   selfchat/community-server publishes that version on the repository's
   own releases page (Linux binaries and deploy files) and as a Docker
@@ -105,8 +109,8 @@ While both sides change together, use a path dependency locally, such as
 - Release notes come from the pull request's `## Release notes` section:
   short bullets, in plain words, for people who use the app. Without the
   section, the pull request's title is used.
-- By hand, without a pull request: `pnpm release X.Y.Z` from an
-  up-to-date `main`.
+- A version without a pull request: `pnpm release X.Y.Z` from an
+  up-to-date `main` tags and publishes it.
 - Test the build pipeline without publishing:
   `gh workflow run build.yml -R selfchat/client -f tag=<branch> -f publish=false`.
 - Never install or uninstall selfchat builds on a machine where someone

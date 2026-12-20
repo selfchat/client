@@ -1,7 +1,8 @@
 name: Release steps
 
-# The release itself, called by release-on-merge.yml: on GitHub's runners,
-# and again on our own runner only if GitHub couldn't run it at all.
+# Bumps the version and tags it; publishes nothing. Called by
+# release-on-merge.yml: on GitHub's runners, and again on our own runner only
+# if GitHub couldn't run it at all.
 
 on:
   workflow_call:
@@ -18,9 +19,6 @@ on:
 permissions:
   contents: write
   pull-requests: read
-  packages: write
-  # Starting build.yml.
-  actions: write
 
 jobs:
   release:
@@ -50,8 +48,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          registry-url: https://npm.pkg.github.com
-          scope: "@selfchat"
 
       - name: Find the pull request
         id: pr
@@ -138,28 +134,6 @@ jobs:
           git commit -am "Release v$v" -m "From #${{ steps.pr.outputs.number }}."
           git tag -a "v$v" --cleanup=verbatim -F notes.md
           git push --atomic origin HEAD:main "v$v"
-
-      # build.yml builds the installers here, publishes them with the
-      # update feed.
-      # Started with workflow_dispatch: a tag pushed with GITHUB_TOKEN
-      # doesn't start workflows, but this does.
-      - name: Start the build
-        if: steps.pr.outputs.skip != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          v=${{ steps.version.outputs.next }}
-          gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref main -f tag="v$v"
-          echo "Building v$v: https://github.com/$GITHUB_REPOSITORY/actions/workflows/build.yml"
-
-      - name: Publish @selfchat/ui
-        if: steps.pr.outputs.skip != 'true'
-        working-directory: packages/ui
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # set-version.mjs already gave it the release's version.
-        run: npm publish
 
       - name: Clean up
         if: always()

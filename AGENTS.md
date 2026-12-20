@@ -39,8 +39,8 @@ the two differ, this file wins for agents.
   done (an app issue that needs server work, or the other way round), mark
   it "blocked by" that issue with GitHub's issue dependencies.
 - **Don't merge pull requests.** A person merges them by hand (in selfchat/client,
-  merging also publishes a release). Push your commits and report what you tested.
-  In selfchat/client, full checks run before publishing. In the other
+  merging also tags a version). Push your commits and report what you tested.
+  In selfchat/client, full checks run after merging, before the version is tagged. In the other
   repositories, make sure CI passes and fix failures on the branch.
 - Exception: a `selfchat-proto` change needs its own selfchat/proto pull
   request first, then a tag. The pull requests in the repositories that use
@@ -49,14 +49,17 @@ the two differ, this file wins for agents.
 
 ## Releases (selfchat/client)
 
-- Merging a pull request into `main` publishes a release. Don't run
-  `pnpm release` after merging, and don't open several pull requests for
-  one request: each merge is its own release.
+- Merging a pull request into `main` only tags a version. Nobody gets it
+  until a release is published.
+- **Publish a release only when someone asks for one:** `pnpm release`
+  publishes the newest tag, with the notes of every tag since the last
+  published release. Never run it after a merge on your own.
+  `pnpm release --dry-run` shows what it would bring.
 - Every pull request description needs a `## Release notes` section:
   short bullets for people who use the app, in plain words, no internal
   names. For example: "- You can set a profile picture in Settings".
 - Label the pull request `release:minor` for a big step, or `no-release`
-  for changes users won't notice (docs, CI).
+  for changes users won't notice (docs, CI): those get no version.
 
 ## UI design (selfchat/client)
 
@@ -320,9 +323,9 @@ column").
 ## Checks before you push
 
 **Work in batches.** In selfchat/client run focused checks while working
-and before pushing. The release workflow runs the full suite once on the
-merged commit before publishing. Changes labelled `no-release` skip it.
-If release checks fail, send fixes through a follow-up pull request.
+and before pushing. The tag workflow runs the full suite once on the
+merged commit before tagging it. Changes labelled `no-release` skip it.
+If those checks fail, send fixes through a follow-up pull request.
 In the other repositories run the full checks once before pushing.
 
 - selfchat/client full suite: `cargo test --workspace`, `cargo clippy --workspace

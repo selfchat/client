@@ -136,8 +136,9 @@ are hidden. `pnpm dev:browser` links to the website's own dev server at
 
 ## Release
 
-Merging a pull request into `main` releases it: the version goes up, `main`
-is tagged, and [the build](.github/workflows/build.yml) makes Windows,
+Merging a pull request into `main` raises the version and tags it, without
+publishing anything. `pnpm release` publishes the newest tag, with the notes
+of every tag since the last release: [the build](.github/workflows/build.yml) makes Windows,
 macOS (Apple silicon and Intel, side by side) and Linux, signs the updates
 with the updater key, and publishes them here with `latest.json`.
 Installed apps offer the update within a few hours, or straight away from

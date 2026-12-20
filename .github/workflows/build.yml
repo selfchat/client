@@ -4,9 +4,10 @@ name: Build and publish
 # updates, and publishes them on this repository's releases page with the
 # update feed (latest.json).
 #
-# Normally automatic: merging a pull request bumps the version and tags it
-# with the release notes as the tag's message (release-on-merge.yml), which
-# then starts this workflow.
+# Started when someone asks for a release: `pnpm release` picks the newest
+# tag. Merging only tags versions (release-on-merge.yml), so the notes are
+# those of every tag since the last published release
+# (scripts/release-notes.mjs).
 #
 # By hand:
 #   gh workflow run build.yml -R selfchat/client -f tag=v0.1.0
@@ -27,6 +28,8 @@ on:
 
 permissions:
   contents: write
+  # Publishing @selfchat/ui to GitHub Packages.
+  packages: write
 
 env:
   # The tag to build.
@@ -149,18 +152,41 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - name: Release notes from the tag's message
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          # Every tag, for the notes.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          registry-url: https://npm.pkg.github.com
+          scope: "@selfchat"
+      - name: Release notes from every tag since the last release
         run: |
           set -euo pipefail
-          ref=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha' 2>/dev/null || true)
-          if [ "${ref%% *}" = "tag" ]; then
-            gh api "repos/$REPO/git/tags/${ref#* }" --jq .message > notes.md
-            {
-              echo
-              echo "---"
-              echo "Already have selfchat? It updates itself. New here? See the [README](https://github.com/selfchat/client#first-launch) for first-launch notes on Windows and Mac."
-            } >> notes.md
-            gh release edit "$TAG" -R "$REPO" --notes-file notes.md
-          fi
+          # The notes are the tags' messages: make sure they came whole.
+          git fetch --quiet --force --tags origin
+          node scripts/release-notes.mjs "$TAG" > notes.md
+          {
+            echo
+            echo "---"
+            echo "Already have selfchat? It updates itself. New here? See the [README](https://github.com/selfchat/client#first-launch) for first-launch notes on Windows and Mac."
+          } >> notes.md
+          cat notes.md
+          gh release edit "$TAG" -R "$REPO" --notes-file notes.md
       - name: Make the release public, so apps see the update
         run: gh release edit "$TAG" -R "$REPO" --draft=false --latest
+      # At the release's version, for the website (selfchat/website). By
+      # hand when this can't run: see packages/ui/README.md.
+      - name: Publish @selfchat/ui
+        working-directory: packages/ui
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if npm view "@selfchat/ui@${TAG#v}" version >/dev/null 2>&1; then
+            echo "Published already."
+          else
+            npm publish
+          fi
