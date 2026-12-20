@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronRight, Copy, Server, ShieldCheck } from "@selfchat/ui/icons";
 import { Button, Dialog, Shimmer, cn, collapse, fade } from "@selfchat/ui";
-import type { CallInfo, ConnectionStats, Contact } from "../core/api";
+import type { CallInfo, CallStats, ConnectionStats, Contact } from "../core/api";
 import { useCallHistory, useLatestCallStats } from "../lib/call-history";
 import { useNavigate } from "@tanstack/react-router";
 import { QUALITY_TEXT, connectionLine, connectionRows, detailGroups, reasonIsYours, relayReasonText, routeText, statsText, videoBoxes, videoText } from "../lib/call-details";
@@ -16,7 +16,9 @@ import { useMyVideo, videoHub } from "../core/video";
 import { statsShown } from "../lib/addresses";
 import { useAppState } from "../core/queries";
 import { SignalBars } from "./audio-controls";
-import { LineChart } from "./line-chart";
+import { LineChart, SERIES, type Series } from "./line-chart";
+import { TabMark } from "./settings-ui";
+import type { CallSample } from "../lib/call-history";
 
 /** Someone else in the call, as much as is known about them. */
 export type CallContact = Pick<Contact, "name" | "safetyCode"> | undefined;
@@ -36,7 +38,6 @@ export function CallDetailsDialog({
   const latest = useLatestCallStats();
   const hideIps = useAppState().data?.settings.privacy.hideAddresses ?? true;
   const s = latest && statsShown(latest, hideIps);
-  const times = samples.map((x) => x.at);
   // A voice channel: everything goes through its community server.
   const channel = findChannel(call.chatId)?.channel;
   const server = !!channel;
@@ -57,82 +58,21 @@ export function CallDetailsDialog({
           <Shimmer>Gathering call details…</Shimmer>
         </p>
       ) : (
-        <div className="flex flex-col gap-5 text-left">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3">
-            <span className="flex items-center gap-2">
-              <SignalBars quality={call.reconnecting ? null : s.quality} />
-              <Shimmer active={call.reconnecting || !s.quality} className="font-medium">
-                {call.reconnecting ? "Reconnecting…" : s.quality ? QUALITY_TEXT[s.quality] : "Checking"}
-              </Shimmer>
-            </span>
-            <span className="text-[13px] text-muted">
-              {routeText(s.direct, { server })}
-              {s.rttMs != null && ` · ${s.rttMs} ms`}
-              {` · ${s.bitrateKbps} kbps voice`}
-            </span>
-            <span className="ml-auto text-[12px] text-faint">{channel?.voiceKbps ? (
-                <>Channel setting · {channel.voiceKbps} kbps
-                  {s.direct !== true || s.quality !== "excellent" ? " · Using automatic quality" : s.bitrateKbps < channel.voiceKbps ? " · Limited by packet size" : ""}
-                </>
-              ) : "Automatic sound quality"}</span>
-          </div>
+        <div className="flex flex-col gap-6 text-left">
+          <Verdict call={call} s={s} server={server} voiceKbps={channel?.voiceKbps ?? null} />
           {s.direct === false && s.relayReason && !call.group && !server && (
             <RelayReasonNote text={relayReasonText(s.relayReason, call.friendName)} yours={reasonIsYours(s.relayReason)} onClose={onClose} />
           )}
-          <div className="grid gap-5 sm:grid-cols-2">
-            <LineChart title="Latency" unit="ms" times={times} series={[{ label: "Round trip", values: samples.map((x) => x.stats.rttMs) }]} />
-            <LineChart
-              title="Data"
-              unit="kbps"
-              times={times}
-              digits={1}
-              series={[
-                { label: "Sending", values: samples.map((x) => x.stats.sendKbps) },
-                { label: "Receiving", values: samples.map((x) => x.stats.receiveKbps) },
-              ]}
-            />
-          </div>
-          {hadVideo && (
-            <div className="grid gap-5 sm:grid-cols-2">
-              <LineChart
-                title="Video"
-                unit="kbps"
-                times={times}
-                series={[
-                  { label: "Sending", values: samples.map((x) => x.video.sendKbps) },
-                  { label: "Receiving", values: samples.map((x) => x.video.receiveKbps) },
-                ]}
-              />
-              <LineChart
-                title="Frame rate"
-                unit="fps"
-                times={times}
-                series={[
-                  { label: "Sending", values: samples.map((x) => x.video.sendFps) },
-                  { label: "Receiving", values: samples.map((x) => x.video.receiveFps) },
-                ]}
-              />
-            </div>
-          )}
+          <Timeline samples={samples} video={hadVideo} />
           {call.group && s.connections.length > 0 && <ConnectionList rows={s.connections} name={name} server={server} />}
-          <div className="grid gap-3 sm:grid-cols-3">
-            {detailGroups(s, { server }).map((g) => (
-              <section key={g.title} className="rounded-xl border border-line bg-surface px-3.5 py-3">
-                <h4 className="mb-2 text-[12px] font-medium tracking-wide text-muted uppercase">{g.title}</h4>
-                <Numbers rows={g.rows} />
+          <div className="gap-x-10 sm:columns-2">
+            {[...detailGroups(s, { server }), ...video].map((g) => (
+              <section key={g.title} className="mb-6 break-inside-avoid">
+                <h3 className="truncate text-[13.5px] font-medium text-fg">{g.title}</h3>
+                <Numbers rows={g.rows} className="mt-1.5" />
               </section>
             ))}
           </div>
-          {video.length > 0 && (
-            <div className="grid gap-3 sm:grid-cols-3">
-              {video.map((g) => (
-                <section key={g.title} className="rounded-xl border border-line bg-surface px-3.5 py-3">
-                  <h4 className="mb-2 truncate text-[12px] font-medium tracking-wide text-muted uppercase">{g.title}</h4>
-                  <Numbers rows={g.rows} />
-                </section>
-              ))}
-            </div>
-          )}
           {server ? <ThroughServer /> : <Encryption others={others} find={find} />}
           <CopyText text={() => [statsText(s, { group: call.group, server }), ...videoText(video)].join("\n")} />
         </div>
@@ -141,13 +81,127 @@ export function CallDetailsDialog({
   );
 }
 
+/** The answer first: how the call is, and why, in a sentence. */
+function Verdict({ call, s, server, voiceKbps }: { call: CallInfo; s: CallStats; server: boolean; voiceKbps: number | null }) {
+  const checking = call.reconnecting || !s.quality;
+  const word = call.reconnecting ? "Reconnecting…" : s.quality ? QUALITY_TEXT[s.quality] : "Checking";
+  const route = routeText(s.direct, { server });
+  const sentence = [
+    s.rttMs != null ? `${route}, ${s.rttMs} ms there and back.` : `${route}.`,
+    s.lossPercent > 0 ? `${s.lossPercent.toFixed(1)}% of voice lost.` : "No voice lost.",
+  ].join(" ");
+  const setting = voiceKbps
+    ? s.direct !== true || s.quality !== "excellent"
+      ? `The channel asks for ${voiceKbps} kbps; this connection uses automatic quality.`
+      : s.bitrateKbps < voiceKbps
+        ? `The channel asks for ${voiceKbps} kbps; the packet size limits it.`
+        : `The channel asks for ${voiceKbps} kbps.`
+    : "Sound quality is automatic.";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+      <div className="flex min-w-0 items-center gap-3.5">
+        <SignalBars quality={call.reconnecting ? null : s.quality} className="h-7 gap-[3px] [&>span]:w-[5px]" />
+        <div className="min-w-0">
+          <Shimmer active={checking} className="block font-display text-[22px] leading-tight font-semibold text-fg">
+            {word}
+          </Shimmer>
+          <p className="mt-0.5 text-[13px] text-muted">{sentence}</p>
+        </div>
+      </div>
+      <p className="max-w-64 text-[12px] leading-relaxed text-faint sm:text-right">
+        Voice at <span className="text-muted tabular-nums">{s.bitrateKbps} kbps</span>. {setting}
+      </p>
+    </div>
+  );
+}
+
+type Metric = { id: string; label: string; unit: string; digits: number; series: Series[] };
+
+/** One chart, and above it a tab for each measure showing its value now. */
+function Timeline({ samples, video }: { samples: CallSample[]; video: boolean }) {
+  const metrics: Metric[] = [
+    { id: "latency", label: "Latency", unit: "ms", digits: 0, series: [{ label: "Round trip", values: samples.map((x) => x.stats.rttMs) }] },
+    {
+      id: "data",
+      label: "Data",
+      unit: "kbps",
+      digits: 1,
+      series: [
+        { label: "Sending", values: samples.map((x) => x.stats.sendKbps) },
+        { label: "Receiving", values: samples.map((x) => x.stats.receiveKbps) },
+      ],
+    },
+    ...(video
+      ? [
+          {
+            id: "video",
+            label: "Video",
+            unit: "kbps",
+            digits: 0,
+            series: [
+              { label: "Sending", values: samples.map((x) => x.video.sendKbps) },
+              { label: "Receiving", values: samples.map((x) => x.video.receiveKbps) },
+            ],
+          },
+          {
+            id: "fps",
+            label: "Frame rate",
+            unit: "fps",
+            digits: 0,
+            series: [
+              { label: "Sending", values: samples.map((x) => x.video.sendFps) },
+              { label: "Receiving", values: samples.map((x) => x.video.receiveFps) },
+            ],
+          },
+        ]
+      : []),
+  ];
+  const [picked, setPicked] = useState("latency");
+  const current = metrics.find((m) => m.id === picked) ?? metrics[0]!;
+  const now = (v: number | null | undefined) => (v == null ? "–" : v >= 10 ? Math.round(v).toString() : v.toFixed(v ? 1 : 0));
+  return (
+    <section aria-label="The last minute">
+      <div role="tablist" aria-label="Show" className="flex flex-wrap gap-x-7 border-b border-line">
+        {metrics.map((m) => {
+          const on = m.id === current.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => setPicked(m.id)}
+              className={cn("group relative -mb-px flex flex-col items-start pt-0.5 pb-2.5 text-left transition-colors", on ? "text-fg" : "text-muted hover:text-fg")}
+            >
+              <span className="text-[12px] font-medium">{m.label}</span>
+              <span className="mt-0.5 flex items-baseline gap-2 text-[17px] leading-tight font-semibold tabular-nums">
+                {m.series.map((sr, i) => (
+                  <span key={sr.label} className="flex items-center gap-1.5" aria-label={`${sr.label} ${now(sr.values.at(-1))} ${m.unit}`}>
+                    {m.series.length > 1 && <span aria-hidden className={cn("size-1.5 rounded-full", SERIES[i]!.fill, !on && "opacity-60")} />}
+                    <span aria-hidden>{now(sr.values.at(-1))}</span>
+                  </span>
+                ))}
+                <span aria-hidden className="text-[12px] font-normal text-faint">{m.unit}</span>
+              </span>
+              {on && <TabMark id="call-details-metric" />}
+            </button>
+          );
+        })}
+      </div>
+      <div role="tabpanel" aria-label={current.label} className="pt-4">
+        <LineChart title={current.label} unit={current.unit} digits={current.digits} times={samples.map((x) => x.at)} series={current.series} />
+      </div>
+    </section>
+  );
+}
+
 function Numbers({ rows, className }: { rows: [string, string][]; className?: string }) {
   return (
-    <dl className={cn("flex flex-col gap-1.5 text-[12.5px]", className)}>
+    <dl className={cn("text-[12.5px]", className)}>
       {rows.map(([label, value]) => (
-        <div key={label} className="flex min-w-0 items-baseline justify-between gap-3">
+        <div key={label} className="flex min-w-0 items-baseline justify-between gap-3 border-b border-line py-1.5 last:border-b-0">
           <dt className="shrink-0 text-muted">{label}</dt>
-          <dd className="truncate font-mono text-fg tabular-nums" data-tooltip={value.length > 18 ? value : undefined}>
+          <dd className="truncate text-right text-fg tabular-nums" data-tooltip={value.length > 24 ? value : undefined}>
             {value}
           </dd>
         </div>
@@ -182,9 +236,9 @@ function RelayReasonNote({ text, yours, onClose }: { text: string; yours: boolea
 function ConnectionList({ rows, name, server }: { rows: ConnectionStats[]; name: (identity: string) => string; server: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   return (
-    <section className="rounded-xl border border-line bg-surface px-1.5 py-3">
-      <h4 className="mb-1.5 px-2 text-[12px] font-medium tracking-wide text-muted uppercase">People</h4>
-      <ul className="flex flex-col gap-0.5">
+    <section>
+      <h3 className="text-[13.5px] font-medium text-fg">People</h3>
+      <ul className="-mx-2 mt-1.5 flex flex-col gap-0.5">
         {rows.map((c) => {
           const line = connectionLine(c, { server });
           const shown = open === c.identity;
@@ -199,7 +253,7 @@ function ConnectionList({ rows, name, server }: { rows: ConnectionStats[]; name:
                 <SignalBars quality={c.quality} />
                 <span className="min-w-0 flex-1 basis-32 truncate font-medium">{name(c.identity)}</span>
                 <span className="text-muted tabular-nums">{line.route}</span>
-                <span className="font-mono text-faint tabular-nums">{line.numbers}</span>
+                <span className="text-faint tabular-nums">{line.numbers}</span>
                 <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 text-muted transition-transform", shown && "rotate-90")} />
                 <span className="sr-only">{c.quality ? QUALITY_TEXT[c.quality] : server ? "No voice yet" : "Checking the connection"}</span>
               </button>
