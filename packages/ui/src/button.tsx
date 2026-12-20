@@ -5,7 +5,7 @@ type Variant = "primary" | "secondary" | "ghost" | "danger" | "link";
 type Size = "sm" | "md" | "lg" | "icon" | "icon-sm" | "bar";
 
 const variants: Record<Variant, string> = {
-  primary: "bg-volt text-on-volt hover:bg-volt-hover font-medium",
+  primary: "bg-volt text-on-volt hover:bg-volt-hover font-medium volt-button",
   secondary: "bg-surface-2 text-fg hover:bg-line border border-line",
   ghost: "text-muted hover:text-fg hover:bg-hover",
   danger: "bg-danger/15 text-danger hover:bg-danger/25",
@@ -18,8 +18,8 @@ const sizes: Record<Size, string> = {
   lg: "h-11 px-5 text-[15px] rounded-xl gap-2",
   icon: "size-9 rounded-[10px]",
   "icon-sm": "size-7 rounded-lg",
-  /** A header toolbar's icon buttons: clicked often, so a 20 px icon. */
-  bar: "size-8 rounded-lg [&_svg]:size-5",
+  /** A header toolbar's icon buttons: clicked often, so a 20 px icon. Lit while what they show is open (`aria-pressed`). */
+  bar: "size-8 rounded-lg [&_svg]:size-5 aria-pressed:selected aria-pressed:text-volt-text",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -30,7 +30,9 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 /** A button's classes, for a link or anything else that should look like one. */
 export function buttonClass({ variant = "secondary", size = "md", className }: { variant?: Variant; size?: Size; className?: string } = {}) {
   return cn(
-    "inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap transition-colors",
+    "inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap transition-[color,background-color,box-shadow] duration-[120ms]",
+    // Pressed, it gives a little.
+    variant !== "link" && "active:not-disabled:translate-y-px",
     "disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
     variants[variant],
     variant !== "link" && sizes[size],

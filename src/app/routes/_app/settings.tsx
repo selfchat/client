@@ -439,7 +439,7 @@ function SubNav({ page, sub, onPick }: { page: Page; sub?: string; onPick: (id: 
             )}
           >
             {sub === i.id && (
-              <motion.span layoutId="settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[9px] bg-surface-2" />
+              <motion.span layoutId="settings-nav" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[9px] selected" />
             )}
             {i.dot ? (
               <StatusDot state={i.dot} />

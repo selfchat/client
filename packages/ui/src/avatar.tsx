@@ -8,6 +8,10 @@ function initials(name: string) {
   return (parts[0]![0]! + parts[parts.length - 1]![0]!).toUpperCase();
 }
 
+/** A colour lit from the top left, so a row of initials doesn't look like flat stickers. */
+const lit = (color: string) =>
+  `linear-gradient(145deg, color-mix(in oklab, ${color} 76%, white), ${color} 52%, color-mix(in oklab, ${color} 88%, black))`;
+
 const sizes = {
   "2xs": "size-4 text-[7px] rounded-full",
   xs: "size-5 text-[9px] rounded-[7px]",
@@ -58,7 +62,7 @@ export function Avatar({
   return (
     <AvatarRoot className={cn(sizes[size], className)}>
       {src && <AvatarImage src={src} alt="" aria-hidden draggable={false} />}
-      <AvatarFallback aria-hidden className="font-display font-semibold" style={{ background: color, color: "#0f1211" }}>
+      <AvatarFallback aria-hidden className="font-display font-semibold" style={{ background: lit(color), color: "#0f1211" }}>
         {initials(name)}
       </AvatarFallback>
       {status && (
@@ -107,7 +111,7 @@ export function GroupAvatar({
         color={b.color}
         src={b.avatar}
         size={inner}
-        className="absolute right-0 bottom-0 rounded-[10px] ring-2 ring-pane"
+        className={cn("absolute right-0 bottom-0 ring-2 ring-pane", (size === "sm" || size === "md") && "rounded-[10px]")}
       />
     </span>
   );

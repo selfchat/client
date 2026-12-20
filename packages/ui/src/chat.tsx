@@ -3,6 +3,7 @@ import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type Keyboard
 import { Check, CheckCheck, Clock, AlertCircle, SendHorizontal, Bold, Italic, Strikethrough, Code, EyeOff } from "./icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar } from "./avatar";
+import { CountBadge } from "./bits";
 import { collapse, popUp } from "./motion";
 import { EmojiText, isEmojiOnly } from "./emoji-text";
 import { cn } from "./cn";
@@ -86,7 +87,7 @@ export function RoomRow({
       aria-current={active ? "page" : undefined}
       className={cn(
         "group flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors",
-        active ? "bg-surface-2" : "hover:bg-hover",
+        active ? "selected" : "hover:bg-hover",
         action && "pr-[5.5rem]",
         hoverAction && "group-hover/room:pr-16 group-has-[:focus-visible]/room:pr-16 group-hover/room:bg-hover",
       )}
@@ -96,7 +97,7 @@ export function RoomRow({
       ) : avatar ? (
         <Avatar name={avatar.name} color={avatar.color} size={subtitle ? "md" : "sm"} />
       ) : (
-        <span className="flex size-5 items-center justify-center text-faint [&_svg]:size-4">{icon}</span>
+        <span className={cn("flex size-5 items-center justify-center [&_svg]:size-4", active ? "text-volt-text" : bold || unread > 0 ? "text-muted" : "text-faint")}>{icon}</span>
       )}
       <span className="min-w-0 flex-1">
         <span
@@ -111,21 +112,15 @@ export function RoomRow({
         {subtitle && <span className="block truncate text-[12.5px] text-faint">{subtitle}</span>}
       </span>
       {/* The hover buttons take this place, so nothing slides aside for them. */}
-      {(trailing || unread > 0) && (
-        <span
-          className={cn(
-            "flex shrink-0 items-center gap-2.5",
-            hoverAction && "pointer-fine:group-hover/room:hidden pointer-fine:group-has-[:focus-visible]/room:hidden",
-          )}
-        >
-          {trailing}
-          {unread > 0 && (
-            <span className="min-w-5 rounded-full bg-volt px-1.5 text-center text-[11px] font-semibold text-on-volt">
-              {unread > 99 ? "99+" : unread}
-            </span>
-          )}
-        </span>
-      )}
+      <span
+        className={cn(
+          "relative flex shrink-0 items-center gap-2.5 empty:hidden",
+          hoverAction && "pointer-fine:group-hover/room:hidden pointer-fine:group-has-[:focus-visible]/room:hidden",
+        )}
+      >
+        {trailing}
+        <CountBadge count={unread} />
+      </span>
     </button>
   );
   if (hoverAction) {
@@ -760,7 +755,7 @@ export const Composer = forwardRef<
               data-tooltip="Send (Enter)"
               onClick={send}
               disabled={(!text.trim() && !canSendEmpty) || disabled}
-              className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-volt text-on-volt transition-opacity hover:bg-volt-hover disabled:opacity-30"
+              className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-volt text-on-volt volt-button transition-[opacity,box-shadow] hover:bg-volt-hover active:not-disabled:translate-y-px disabled:opacity-30"
             >
               <SendHorizontal className="size-[18px]" />
             </button>

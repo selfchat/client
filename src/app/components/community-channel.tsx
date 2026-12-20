@@ -7,11 +7,11 @@
  */
 import { VoiceStage } from "./call-stage";
 import { useNarrow } from "../lib/narrow";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { BellOff, CheckCheck, Hash, LogIn, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
-import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
+import { Button, Composer, IconTile, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
 import { hasOlder, useCall, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
 import {
@@ -318,7 +318,7 @@ function ChannelHeader({
           <PanelLeft />
         </Button>
       )}
-      <span className="flex shrink-0 text-faint [&_svg]:size-[18px]">{channel.kind === "voice" ? <Volume2 /> : <Hash />}</span>
+      <span className="tint-ink flex shrink-0 [&_svg]:size-[18px]" style={{ "--tint": community.color } as CSSProperties}>{channel.kind === "voice" ? <Volume2 /> : <Hash />}</span>
       <h2 className="truncate font-medium">{channel.name}</h2>
       {channel.muted && <BellOff aria-label="Muted" className="size-3.5 shrink-0 text-faint" />}
       {channel.topic && (
@@ -351,7 +351,6 @@ function ChannelHeader({
         aria-pressed={membersShown}
         data-tooltip={membersShown ? "Hide members" : "Show members"}
         data-tooltip-side="bottom"
-        className={cn(membersShown && "bg-hover text-fg")}
         onClick={onToggleMembers}
       >
         <Users />
@@ -490,7 +489,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
   };
 
   return (
-    <Pane main className="relative min-w-0 flex-1">
+    <Pane main glow={community.color} className="relative min-w-0 flex-1">
       <DropOverlay shown={outgoing.dragging} to={`#${channel.name}`} note="Up to 10 files, 100 MB each. Everyone in the channel can see them." />
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <ChannelHeader
@@ -527,9 +526,9 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
           )}
           {list && !hasOlder() && (
             <div className="mx-4 mb-4 flex flex-col items-start gap-2 pt-2">
-              <span className="flex size-14 items-center justify-center rounded-[19px] bg-surface-2 text-muted">
-                <Hash className="size-7" />
-              </span>
+              <IconTile size="lg" color={community.color}>
+                <Hash />
+              </IconTile>
               <h3 className="font-display text-xl font-semibold tracking-tight">Welcome to #{channel.name}</h3>
               <p className="text-[13px] text-muted">
                 This is the start of <span className="font-medium text-fg">#{channel.name}</span> in {community.name}.{channel.topic ? ` ${/[\p{P}\p{Extended_Pictographic}]$/u.test(channel.topic) ? channel.topic : `${channel.topic}.`}` : ""}
@@ -603,7 +602,7 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
   const call = useCall().data ?? null;
   const menu = useVoicePersonMenu(community, channel);
   return (
-    <Pane main className="min-w-0 flex-1">
+    <Pane main glow={community.color} className="min-w-0 flex-1">
       {menu.element}
       <ChannelHeader community={community} channel={channel} membersShown={membersShown} onToggleMembers={onToggleMembers} />
       <AnimatePresence initial={false}>
@@ -615,9 +614,9 @@ function VoiceChannel({ community, channel, membersShown, onToggleMembers }: Cha
       </AnimatePresence>
       {people.length === 0 ? (
         <div className="m-auto flex max-w-xs flex-col items-center gap-2 p-5 text-center">
-          <span className="flex size-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">
-            <Volume2 className="size-5" />
-          </span>
+          <IconTile color={community.color}>
+            <Volume2 />
+          </IconTile>
           <h3 className="font-display text-xl font-semibold tracking-tight">Nobody's here yet</h3>
           <p className="text-muted">Join, and anyone who comes in later will find you here.</p>
         </div>

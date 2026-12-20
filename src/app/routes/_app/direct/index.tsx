@@ -2,12 +2,12 @@ import { useRouter } from "@tanstack/react-router";
 import { Plus as NewTabIcon } from "@selfchat/ui/icons";
 import { chatPath } from "../../../core/chat-tabs";
 import { useMenuPosition } from "@selfchat/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { plainText } from "../../../lib/markdown";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, GroupAvatar, LogoMark, Pane, PaneHeader, cn, collapse, popDown, spring } from "@selfchat/ui";
+import { Avatar, Button, GroupAvatar, IconTile, LogoMark, Pane, PaneHeader, cn, collapse, popDown, spring } from "@selfchat/ui";
 import { BackToChats } from "../direct";
 import type { ChatSummary, Contact } from "../../../core/api";
 import { useAppState, useChats, useContacts } from "../../../core/queries";
@@ -41,10 +41,10 @@ function Friends() {
     .filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
-    <Pane main className="min-w-0 flex-1">
+    <Pane main glow="color-mix(in oklab, var(--sc-volt) 60%, transparent)" className="min-w-0 flex-1">
       <PaneHeader className="gap-1.5">
         <BackToChats />
-        <Users className="size-4 text-muted" />
+        <Users className="size-4 text-volt-text" />
         <h2 className="mr-2 font-medium">Friends</h2>
         <span className="mr-1 h-4 w-px bg-line" aria-hidden />
         <TabButton active={tab === "online"} onClick={() => setTab("online")}>
@@ -80,15 +80,16 @@ function Friends() {
             <h3 className="mt-5 mb-1 px-1 text-[12px] font-medium tracking-wide text-muted uppercase">
               {tab === "online" ? "Online" : "All friends"} — {shown.length}
             </h3>
-            <ul>
+            <ul className="-mx-1.5 flex flex-col gap-0.5">
               {shown.map((c) => (
                 <FriendRow key={c.identityId} contact={c} />
               ))}
             </ul>
             {shown.length === 0 && (
-              <p className="px-1 py-8 text-center text-muted">
-                {query ? "No friends match that." : tab === "online" ? "No one's online right now." : "No friends yet."}
-              </p>
+              <div className="flex flex-col items-center gap-3 px-1 py-10 text-center text-muted">
+                <IconTile>{query ? <Search /> : <Users />}</IconTile>
+                <p>{query ? "No friends match that." : tab === "online" ? "No one's online right now." : "No friends yet."}</p>
+              </div>
             )}
           </>
         )}
@@ -243,7 +244,7 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
       )}
     >
       {/* The highlight slides between tabs. */}
-      {active && <motion.span layoutId="friends-tab" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg bg-surface-2" />}
+      {active && <motion.span layoutId="friends-tab" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg selected" />}
       {children}
     </button>
   );
@@ -261,7 +262,9 @@ function FriendRow({ contact: c }: { contact: Contact }) {
   return (
     <li
       onContextMenu={(e) => menu.open(e, [...(chat && !c.blocked ? [{ label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(chatPath(chat.id), { newChatTab: true }) }] : []), ...personItems(c, actions, { chatId: chat?.id })])}
-      className="group flex items-center gap-3 border-t border-line px-1 py-2.5 hover:rounded-xl hover:border-transparent hover:bg-hover [&+li]:hover:border-transparent">
+      style={{ "--tint": c.color } as CSSProperties}
+      // Under the pointer, the row takes a little of their colour.
+      className="group flex items-center gap-3 rounded-xl px-2.5 py-2.5 transition-colors duration-[120ms] hover:bg-[color-mix(in_oklab,var(--tint)_13%,transparent)]">
       <span {...profile} aria-label={`${c.name}'s profile`} className="cursor-pointer rounded-[12px]">
         <Avatar name={c.name} color={c.color} src={c.avatar} status={c.presence} />
       </span>
@@ -277,7 +280,7 @@ function FriendRow({ contact: c }: { contact: Contact }) {
         aria-label={`Message ${c.name}`}
         data-tooltip="Message"
         onClick={message}
-        className="rounded-full bg-surface-2"
+        className="rounded-full bg-surface-2 hover:bg-volt hover:text-on-volt"
       >
         <MessageCircle />
       </Button>

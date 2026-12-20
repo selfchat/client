@@ -1,5 +1,5 @@
 import { useMenuPosition } from "@selfchat/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
@@ -120,7 +120,12 @@ export function MeCard() {
       : [label, untilText(until)].filter(Boolean).join(" ");
 
   return (
-    <div ref={ref} className="group/me relative border-t border-line">
+    // Lit in your own colour; its small print a shade stronger to read on it.
+    <div
+      ref={ref}
+      className="group/me glow relative border-t border-line"
+      style={{ "--glow": state.profile.color, "--sc-faint": "var(--sc-muted)" } as CSSProperties}
+    >
       {createPortal(
         <AnimatePresence>
         {open && (

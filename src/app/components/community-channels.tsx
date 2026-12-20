@@ -15,7 +15,7 @@ import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { ArrowDown, ArrowUp, BellOff, CheckCheck, ChevronDown, Copy, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
-import { Button, Pane, PaneHeader, RoomRow, cn, collapse, spring, toast } from "@selfchat/ui";
+import { Button, CountBadge, Pane, PaneHeader, RoomRow, cn, collapse, spring, toast } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useCall } from "../core/queries";
 import { isPrivate } from "../lib/permissions";
@@ -166,7 +166,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
 
   return (
     <>
-    <Pane className={cn("w-[248px] shrink-0", className)} style={narrow ? undefined : { width: width.width }}>
+    <Pane glow={community.color} className={cn("w-[248px] shrink-0", className)} style={narrow ? undefined : { width: width.width }}>
       {menu.menu}
       {community.banner && <div aria-hidden className="aspect-[3/1] w-full shrink-0" style={communityBannerStyle(community)} />}
       <PaneHeader className="px-2">
@@ -292,9 +292,7 @@ function CategoryBlock({ category: k, ...list }: List & { category: Category }) 
           </motion.span>
           <span className="truncate">{k.name}</span>
           {k.folded && unread && mentions === 0 && <span aria-label="Unread" className="ml-auto size-1.5 rounded-full bg-fg" />}
-          {k.folded && mentions > 0 && (
-            <span className="ml-auto min-w-5 rounded-full bg-volt px-1.5 text-center text-[11px] font-semibold text-on-volt normal-case">{mentions}</span>
-          )}
+          <CountBadge count={k.folded ? mentions : 0} className="ml-auto" />
         </button>
         {manage && (
           <button

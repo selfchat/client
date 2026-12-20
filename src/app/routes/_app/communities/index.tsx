@@ -1,6 +1,6 @@
 import { Navigate, createFileRoute, redirect } from "@tanstack/react-router";
 import { LayoutGrid, LogIn, Plus } from "@selfchat/ui/icons";
-import { Button, Pane, Spinner } from "@selfchat/ui";
+import { Button, IconTile, Pane, Spinner } from "@selfchat/ui";
 import { firstTextChannel, useCommunities } from "../../../core/communities";
 import { useUi } from "../../../core/ui-store";
 
@@ -28,11 +28,11 @@ function NoCommunities() {
       </Pane>
     );
   return (
-    <Pane main className="flex-1 items-center justify-center">
+    <Pane main glow="color-mix(in oklab, var(--sc-volt) 60%, transparent)" className="flex-1 items-center justify-center">
       <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
-        <span className="flex size-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">
-          <LayoutGrid className="size-5" />
-        </span>
+        <IconTile>
+          <LayoutGrid />
+        </IconTile>
         <h2 className="font-display text-xl font-semibold tracking-tight">No communities yet</h2>
         <p className="text-muted">A community is a place for a group of people, with channels to talk in. Join one with an invite, or create your own.</p>
         <div className="mt-1 flex flex-wrap justify-center gap-2">

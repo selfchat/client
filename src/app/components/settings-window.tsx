@@ -92,11 +92,11 @@ export const settingsNavItem = (current: boolean) =>
   );
 
 export function SettingsNavMark({ id }: { id: string }) {
-  return <motion.span layoutId={id} transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[10px] bg-surface-2" />;
+  return <motion.span layoutId={id} transition={spring.snappy} className="absolute inset-0 -z-10 rounded-[10px] selected" />;
 }
 
 export function SettingsNavIcon({ icon: Icon, current }: { icon: ComponentType<{ className?: string }>; current: boolean }) {
-  return <Icon className={cn("size-4 shrink-0", current ? "text-fg" : "text-faint")} />;
+  return <Icon className={cn("size-4 shrink-0", current ? "text-volt-text" : "text-faint")} />;
 }
 
 /** Escape leaves settings, once nothing open in them (a menu, a dialog, a box you're typing in) wants it. */

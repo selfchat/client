@@ -36,6 +36,10 @@
   --sc-on-volt: #0f1211;
   --sc-volt-text: #c8f542;
   --sc-volt-soft: #c8f5421a;
+  /* Colour from people and places (`glow`, `tint`), as strong as text on it allows. */
+  --sc-glow: 15%;
+  --sc-tint: 20%;
+  --sc-tint-ink: 78%;
   --sc-focus: #c8f542;
   /* The logo's mark: volt on Graphite. */
   --sc-logo: #c8f542;
@@ -86,6 +90,9 @@
   --sc-on-volt: #0f1211;
   --sc-volt-text: #466000;
   --sc-volt-soft: #86b0001f;
+  --sc-glow: 20%;
+  --sc-tint: 26%;
+  --sc-tint-ink: 42%;
   --sc-focus: #466000;
   /* Volt fades into paper, so the mark is ink. */
   --sc-logo: #0f1211;
@@ -164,6 +171,52 @@
   --shadow-pane: var(--sc-shadow);
   --shadow-pop: var(--sc-shadow-pop);
   --radius-pane: 14px;
+}
+
+/* The chosen one of a list: a chat, a channel, a settings section. Volt,
+   faint enough to read on, strongest where the eye starts. Hints on it
+   take the stronger secondary colour, to stay readable. */
+@utility selected {
+  --sc-faint: var(--sc-muted);
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--sc-volt-edge) 17%, transparent),
+    color-mix(in oklab, var(--sc-volt-edge) 8%, transparent)
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--sc-volt-edge) 20%, transparent);
+}
+
+/* Light falling from the top of a pane, in the colour of who or what it's
+   about (`--glow`). Hints in its header take the stronger secondary colour. */
+@utility glow {
+  background-image: radial-gradient(
+    110% 160px at 28% 0,
+    color-mix(in oklab, var(--glow) var(--sc-glow), transparent),
+    transparent
+  );
+  background-repeat: no-repeat;
+  & > header {
+    --sc-faint: var(--sc-muted);
+  }
+}
+
+/* A soft wash and an icon colour from `--tint`, for an icon's tile. */
+@utility tint {
+  background-color: color-mix(in oklab, var(--tint, var(--sc-volt)) var(--sc-tint), var(--sc-surface));
+  color: color-mix(in oklab, var(--tint, var(--sc-volt)) var(--sc-tint-ink), var(--sc-fg));
+}
+@utility tint-ink {
+  color: color-mix(in oklab, var(--tint, var(--sc-volt)) var(--sc-tint-ink), var(--sc-fg));
+}
+
+/* Something volt you press: a lit top edge, and a glow under the pointer. */
+@utility volt-button {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
+  &:hover:not(:disabled) {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.5),
+      0 2px 14px color-mix(in oklab, var(--sc-volt) 38%, transparent);
+  }
 }
 
 /* Noto Color Emoji, COLRv1 (SIL Open Font License, fonts/NOTO-EMOJI-LICENSE.txt).
