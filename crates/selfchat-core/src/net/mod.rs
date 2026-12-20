@@ -43,6 +43,7 @@ mod backups;
 mod restore;
 mod setup;
 mod gifs;
+mod versions;
 pub mod listen;
 pub mod help;
 pub use help::{HelpSession, HelpStatus};
@@ -202,10 +203,8 @@ pub struct Net {
     /// What each community server said it can do when we signed in
     /// ([`selfchat_proto::community::ServerInfo::features`]).
     community_features: Mutex<HashMap<String, Vec<String>>>,
-    /// The program version each community server said it runs when we signed in.
-    community_versions: Mutex<HashMap<String, String>>,
-    /// The newest community server release, and when we looked.
-    community_latest: Mutex<Option<(std::time::Instant, Option<String>)>>,
+    /// The newest release of each server program, and when we looked.
+    latest_releases: versions::Latest,
     /// A number per read of each community, so a read that answers after a
     /// newer one doesn't put back an older name or member list.
     community_reads: Mutex<HashMap<String, u64>>,
@@ -381,8 +380,7 @@ impl Net {
             community_subs: Mutex::new(HashSet::new()),
             community_profiles: Mutex::new(HashMap::new()),
             community_features: Mutex::new(HashMap::new()),
-            community_versions: Mutex::new(HashMap::new()),
-            community_latest: Mutex::new(None),
+            latest_releases: Default::default(),
             community_reads: Mutex::new(HashMap::new()),
             community_wake: Arc::new(Notify::new()),
             community_games: Mutex::default(),
@@ -653,6 +651,7 @@ impl Net {
         tokio::spawn(async move {
             let mut answers = false;
             if !own.is_empty() {
+                let _ = rustls::crypto::ring::default_provider().install_default();
                 if let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
                     for url in &own {
                         let ping = format!("{}/ping", url.trim_end_matches('/'));

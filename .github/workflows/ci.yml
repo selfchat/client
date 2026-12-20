@@ -189,4 +189,4 @@ jobs:
             e2e/test-results
 
   # Release builds for Windows, macOS and Linux are in build.yml, started
-  # by each release (release-on-merge.yml).
+  # by `pnpm release`.

@@ -1,18 +1,15 @@
-name: Release on merge
+name: Tag on merge
 
-# Check a release once, on the merged commit. A failed check stops both
-# publishing paths before any version, tag or package is created.
+# Tags a version for each merge, once the merged commit passes the checks.
+# It publishes nothing: people get it with the next release, which someone
+# starts with `pnpm release` (scripts/release.mjs) and which brings every
+# tag since the last one.
 #
 # 1. Bumps the version: patch by default; label the pull request
 #    `release:minor` or `release:major` for bigger steps, or `no-release`
-#    to merge without releasing (e.g. docs only).
-# 2. Commits "Release vX.Y.Z" to main and tags it.
-# 3. Starts build.yml, which builds the installers for that tag and
-#    publishes them here with the update feed and the notes (the tag's
-#    message).
-# 4. Publishes packages/ui as @selfchat/ui, at the same version, to GitHub
-#    Packages, for the website (selfchat/website). By hand when this can't
-#    run: see packages/ui/README.md.
+#    to merge without a version (e.g. docs only).
+# 2. Commits "Release vX.Y.Z" to main and tags it, with the release notes
+#    as the tag's message.
 #
 # Release notes come from the pull request's "## Release notes" section,
 # or its title if there isn't one. See AGENTS.md.
@@ -24,10 +21,6 @@ on:
 permissions:
   contents: write
   pull-requests: read
-  # Publishing @selfchat/ui to GitHub Packages (step 4).
-  packages: write
-  # Starting build.yml (step 3).
-  actions: write
 
 concurrency:
   group: release
@@ -35,7 +28,7 @@ concurrency:
 
 jobs:
   candidate:
-    name: Check whether this merge needs a release
+    name: Check whether this merge needs a version
     if: ${{ !startsWith(github.event.head_commit.message, 'Release v') }}
     runs-on: ubuntu-latest
     permissions:
@@ -51,7 +44,7 @@ jobs:
           set -euo pipefail
           number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].number // empty')
           if [ -z "$number" ]; then
-            echo "No merged pull request. Skipping the release."
+            echo "No merged pull request. Not tagging a version."
             exit 0
           fi
           publish=$(gh pr view "$number" -R "$GITHUB_REPOSITORY" --json labels --jq 'all(.labels[]; .name != "no-release")')
@@ -79,15 +72,15 @@ jobs:
     permissions: {}
     steps:
       - run: |
-          echo "::error::Release stopped. Fix the failed checks before publishing."
-          echo "Release stopped for $GITHUB_SHA. See the failed jobs above." >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Not tagged. Fix the failed checks first."
+          echo "No version tagged for $GITHUB_SHA. See the failed jobs above." >> "$GITHUB_STEP_SUMMARY"
 
   # The release runs on GitHub's runners (RELEASE_RUNNER, ubuntu-latest by
   # default). If GitHub can't run it at all (an outage, a billing hold),
   # it runs again on our own runner (RELEASE_FALLBACK_RUNNER). A release
   # that started and then failed isn't run twice. See .github/RUNNER.md.
   # Never the machine pull request checks run on, since this holds
-  # a token that writes tags and packages.
+  # a token that writes tags.
   github:
     needs: [tests, security]
     uses: ./.github/workflows/release-steps.yml

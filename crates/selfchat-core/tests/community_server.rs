@@ -361,9 +361,77 @@ async fn create_invite_join_and_talk() {
     let na5 = na.clone();
     until("Alice's call ends", Box::new(move || na5.current_call().is_none())).await;
 
-    // Bob leaves; the owner can't.
+    // Alice gives the community a picture and a banner; Bob fetches them.
+    assert!(made.server_can.pictures && made.server_can.bans && made.server_can.moderator_log && made.server_can.delete_community);
+    let png: Vec<u8> = [&b"\x89PNG\r\n\x1a\n"[..], &[7; 4000]].concat();
+    let png_file = selfchat_core::OutgoingFile {
+        path: None,
+        data: Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &png)),
+        name: Some("picture.png".into()),
+        mime: Some("image/png".into()),
+        width: None,
+        height: None,
+        thumb: None,
+    };
+    use selfchat_proto::community::{ModeratorAction, Permission, PictureKind};
+    na.set_community_picture(&made.id, PictureKind::Picture, &png_file).await.unwrap();
+    na.set_community_picture(&made.id, PictureKind::Banner, &png_file).await.unwrap();
+    assert!(nb.set_community_picture(&made.id, PictureKind::Picture, &png_file).await.is_err(), "members can't");
+    let seen = nb.community(&made.id).await.unwrap();
+    let (picture, banner) = (seen.picture.unwrap(), seen.banner.unwrap());
+    assert_ne!(picture, banner);
+    let (_, mime, size, bytes) = nb.community_file_range(&picture, 0, u64::MAX).await.unwrap();
+    assert_eq!((mime.as_str(), size), ("image/png", png.len() as u64));
+    assert!(bytes == png, "the picture arrives whole");
+    na.remove_community_picture(&made.id, PictureKind::Banner).await.unwrap();
+    let seen = nb.community(&made.id).await.unwrap();
+    assert_eq!((seen.picture, seen.banner), (Some(picture), None));
+
+    // The server's version: Alice sees it, Bob once a role lets him, with
+    // the same sign-in.
+    assert!(na.community_server_status(&made.id).await.unwrap().version.is_some());
+    assert_eq!(nb.community_server_status(&made.id).await.unwrap().version, None);
+    let hosts = na.create_community_role(&made.id, "Hosts", Some("#8a5cff".into()), vec![Permission::SeeServerVersion]).await.unwrap();
+    na.set_community_member_roles(&made.id, &bob_id, vec![hosts]).await.unwrap();
+    assert!(nb.community_server_status(&made.id).await.unwrap().version.is_some());
+    let seen = na.community(&made.id).await.unwrap();
+    assert_eq!(seen.members.iter().find(|m| m.identity == bob_id).unwrap().role_color.as_deref(), Some("#8a5cff"));
+
+    // Banned, Bob can't come back until Alice lifts it; the log has it all.
+    na.remove_community_member(&made.id, &bob_id, true).await.unwrap();
+    let nb10 = nb.clone();
+    eventually_empty(&nb10).await;
+    assert!(nb.join_community(&invite.link).await.is_err(), "banned");
+    let bans = na.community_bans(&made.id).await.unwrap();
+    assert_eq!((bans.len(), bans[0].identity.as_str(), bans[0].by.as_deref()), (1, bob_id.as_str(), Some(alice_id.as_str())));
+    na.lift_community_ban(&made.id, &bob_id).await.unwrap();
+    assert!(na.community_bans(&made.id).await.unwrap().is_empty());
+    let log = na.community_moderator_log(&made.id, None).await.unwrap();
+    assert!(matches!(&log.entries[0].action, ModeratorAction::MemberUnbanned { identity, .. } if *identity == bob_id), "{log:?}");
+    assert!(matches!(&log.entries[1].action, ModeratorAction::MemberBanned { .. }), "{log:?}");
+    let older = na.community_moderator_log(&made.id, Some(log.entries[1].id)).await.unwrap();
+    assert!(older.entries.iter().all(|e| e.id < log.entries[1].id));
+
+    // Bob joins again and leaves; the owner can't leave.
+    nb.join_community(&invite.link).await.unwrap();
     nb.leave_community(&made.id).await.unwrap();
     assert!(nb.communities().await.unwrap().is_empty());
     assert!(na.leave_community(&made.id).await.is_err());
     assert_eq!(na.community(&made.id).await.unwrap().members.len(), 1);
+
+    // Alice deletes it: it's gone for Bob too.
+    nb.join_community(&invite.link).await.unwrap();
+    assert!(nb.delete_community(&made.id).await.is_err(), "the owner only");
+    na.delete_community(&made.id).await.unwrap();
+    assert!(na.communities().await.unwrap().is_empty());
+    eventually_empty(&nb).await;
+}
+
+/// Until this device is in no community.
+async fn eventually_empty(net: &Net) {
+    let started = Instant::now();
+    while !net.communities().await.unwrap().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(20), "still in a community after 20 s");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }

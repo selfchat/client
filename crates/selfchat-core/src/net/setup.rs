@@ -15,7 +15,8 @@ use selfchat_proto::node::{NodeRequest, NodeResponse};
 use selfchat_proto::setup::{self, SetupHello, SetupReply, SetupToken};
 
 use super::{device_of, net_err, read_frame, Net, REQUEST_TIMEOUT};
-use crate::{now_ms, Error, MailboxConnection, MailboxDetails, MailboxDevice, MailboxHolds, MailboxSetup, MailboxSetupState, Result};
+use super::versions::Program;
+use crate::{now_ms, Error, MailboxConnection, MailboxDetails, MailboxDevice, MailboxHolds, MailboxSetup, MailboxSetupState, Result, VersionStatus};
 
 /// How a setup is going, for the app to show.
 #[derive(Debug, Default)]
@@ -118,11 +119,17 @@ impl Net {
     pub async fn mailbox_details(&self, id: &str) -> Result<MailboxDetails> {
         self.send_commands(Some(id)).await;
         let cert = self.core.net_identity()?.cert;
-        let mut details = MailboxDetails { node: self.find_mailbox(id)?, version: None, started_at: None, connection: None, holds: None, error: None };
+        let mut details = MailboxDetails { node: self.find_mailbox(id)?, version: Default::default(), started_at: None, connection: None, holds: None, error: None };
         match self.node_call(id, &NodeRequest::Info).await {
             Ok(NodeResponse::Info { version, features, .. }) => {
                 self.core.mailbox_seen(id);
-                details.version = Some(version);
+                // The built-in one comes with the app, and selfchat updates its
+                // own: there's nothing for you to update.
+                details.version = if details.node.builtin || details.node.selfchat {
+                    VersionStatus { version: Some(version), ..VersionStatus::default() }
+                } else {
+                    self.version_status(Program::MailboxServer, Some(version)).await
+                };
                 let _ = self.core.set_mailbox_info(id, details.node.name.as_deref(), Some(&features));
             }
             Ok(other) => details.error = Some(format!("It gave an unexpected answer: {other:?}")),

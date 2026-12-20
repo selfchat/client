@@ -1895,14 +1895,27 @@ pub struct MailboxSetupState {
     pub error: Option<String>,
 }
 
+/// Which version one of your servers runs, and whether a newer one is out.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct VersionStatus {
+    /// What the server said it runs; None if it didn't say.
+    pub version: Option<String>,
+    /// Its newest release; None if it couldn't be found out.
+    pub latest: Option<String>,
+    /// A newer release is out than the server runs.
+    pub outdated: bool,
+}
+
 /// Everything the details page shows about one of your mailboxes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MailboxDetails {
     pub node: Mailbox,
-    /// The selfchat-server version it runs.
-    pub version: Option<String>,
+    /// The selfchat-server version it runs, and whether a newer one is out.
+    pub version: VersionStatus,
     /// When it started (ms since the epoch); from 0.12.
     pub started_at: Option<i64>,
     pub connection: Option<MailboxConnection>,

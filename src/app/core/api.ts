@@ -69,7 +69,10 @@ import type {
   CommunityView,
   CommunityInvitePreview,
   CommunityInviteView,
-  CommunityServerStatus,
+  Ban,
+  ModeratorLogPage,
+  PictureKind,
+  VersionStatus,
   CommunityMessagePage,
   CommunitySearchPage,
   OverrideTarget,
@@ -304,6 +307,8 @@ export interface CoreApi {
   gifStatus(): Promise<GifStatus>;
   /** Checks your own GIF relay answers, then searches GIFs through it. */
   setOwnGifRelay(address: string): Promise<void>;
+  /** Which version your own GIF relay runs; null when you haven't set one. */
+  gifRelayVersion(): Promise<VersionStatus | null>;
   /** Which services this device has your own GIF key for. */
   gifKeyServices(): Promise<GifKeyService[]>;
   /** Checks a GIF key with its service and keeps it on this device. */
@@ -473,7 +478,18 @@ export interface CoreApi {
   /** The community's invites that still work: all of them for owners and moderators, your own for others. */
   communityInvites(communityId: string): Promise<CommunityInviteView[]>;
   /** Which version the community's server runs, and whether a newer one is out. */
-  communityServerStatus(communityId: string): Promise<CommunityServerStatus>;
+  communityServerStatus(communityId: string): Promise<VersionStatus>;
+  /** Gives a community a picture or banner; members see it at once. */
+  setCommunityPicture(communityId: string, kind: PictureKind, picture: OutgoingFile): Promise<void>;
+  removeCommunityPicture(communityId: string, kind: PictureKind): Promise<void>;
+  /** Deletes a community for everyone in it, for good; the owner only. */
+  deleteCommunity(communityId: string): Promise<void>;
+  /** Who's banned, the newest ban first, for people who may ban. */
+  communityBans(communityId: string): Promise<Ban[]>;
+  /** Lifts a ban: they can join again with an invite. */
+  liftCommunityBan(communityId: string, identity: string): Promise<void>;
+  /** What moderators did, newest first; `before` is the last entry's id for the next page. */
+  communityModeratorLog(communityId: string, before: number | null): Promise<ModeratorLogPage>;
   /** Turns an invite off: its link stops working at once. */
   revokeCommunityInvite(communityId: string, code: string): Promise<void>;
   /** Makes a role just above everyone, returning its id. */

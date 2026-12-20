@@ -17,9 +17,11 @@ import { AnimatePresence, motion } from "motion/react";
 import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, Textarea, cn, collapse, toast } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import { PrivacyNote } from "./community-setup";
-import { LIVE, canManageChannels, isBelowMe, may, useCommunities, type Community } from "../core/communities";
+import { LIVE, canManageChannels, isBelowMe, may, meIn, useCommunities, type Community } from "../core/communities";
 import { MemberRolesEditor, PermissionsEditor, RoleEditor, myRolesText } from "./community-roles";
 import { ReportDialog } from "./community-reports";
+import { CommunityPictures } from "./community-pictures";
+import { ServerVersion } from "./server-version";
 import { api, errorMessage } from "../core/api";
 import type { CommunityInviteView } from "../core/bindings";
 import { qk, useChats, useProfile } from "../core/queries";
@@ -36,7 +38,7 @@ import {
   type ExpiresChoice,
   type MaxUsesChoice,
 } from "../lib/invite-limits";
-import { settingsList } from "./settings-window";
+import { settingsHeading, settingsList } from "./settings-window";
 
 type Kind =
   | "invite"
@@ -48,6 +50,7 @@ type Kind =
   | "deleteChannel"
   | "renameCategory"
   | "deleteCategory"
+  | "deleteCommunity"
   | "removeMember"
   | "banMember"
   | "roles"
@@ -58,7 +61,7 @@ type Kind =
   | "reports";
 
 /** The sections of the community settings pages (community-settings.tsx). */
-export type SettingsSection = "overview" | "channels" | "emoji" | "members" | "roles" | "invites" | "reports";
+export type SettingsSection = "overview" | "channels" | "emoji" | "members" | "roles" | "invites" | "bans" | "reports" | "log";
 
 interface DialogState {
   kind: Kind | null;
@@ -177,6 +180,7 @@ export function CommunityDialogs() {
       {kind === "deleteCategory" && target && (
         <DeleteCategory key={target} community={c} id={target} onClose={hide} />
       )}
+      <DeleteCommunity open={kind === "deleteCommunity"} community={c} onClose={hide} />
     </>
   );
 }
@@ -196,6 +200,70 @@ function CopyButton({ text, label }: { text: string; label: string }) {
       {done ? <Check /> : <Copy />}
       {done ? "Copied" : "Copy"}
     </Button>
+  );
+}
+
+/** Deleting a community: gone for everyone, so its name has to be typed first. */
+function DeleteCommunity({ open, community: c, onClose }: { open: boolean; community: Community; onClose: () => void }) {
+  const navigate = useNavigate();
+  const deleteCommunity = useCommunities((s) => s.deleteCommunity);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    setTyped("");
+    setError(null);
+  }, [open]);
+  const matches = typed.trim() === c.name.trim();
+  const remove = async () => {
+    if (!matches || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteCommunity(c.id);
+      onClose();
+      void navigate({ to: "/communities" });
+      toast({ id: `deleted-${c.id}`, text: `${c.name} is deleted.` });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open={open}
+      onClose={() => !busy && onClose()}
+      title="Delete community"
+      description={`${c.name}, its channels, messages and files are deleted for everyone in it. This can't be undone.`}
+    >
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void remove();
+        }}
+      >
+        <Field label={`Type ${c.name} to delete it`}>
+          <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} aria-label="The community's name" data-autofocus />
+        </Field>
+        {error && (
+          <p role="alert" className="text-[13px] text-danger">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="danger" disabled={!matches || busy}>
+            {busy && <Spinner />}
+            Delete community
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
@@ -540,6 +608,7 @@ export function InvitesList({ community }: { community: Community }) {
 export function OverviewSection({ community }: { community: Community }) {
   const owner = may(community, "manageCommunity");
   const updateCommunity = useCommunities((s) => s.updateCommunity);
+  const show = useCommunityAction();
   const [name, setName] = useState(community.name);
   const [description, setDescription] = useState(community.description ?? "");
   const [busy, setBusy] = useState(false);
@@ -589,7 +658,9 @@ export function OverviewSection({ community }: { community: Community }) {
           </Button>
         </div>
       )}
-      <dl className={cn(settingsList, "mt-5")}>
+      {owner && community.serverCan.pictures && <CommunityPictures community={community} />}
+      <h3 className={cn(settingsHeading, "mt-5")}>About this server</h3>
+      <dl className={cn(settingsList, "-mt-2")}>
         <div className="border-b border-line py-3.5">
           <dt className="font-medium">Community server</dt>
           {/* The address is often the server's key: long, one word, so it's cut to fit with the whole of it in the tooltip. */}
@@ -597,47 +668,46 @@ export function OverviewSection({ community }: { community: Community }) {
             {community.address}
           </dd>
         </div>
-        <ServerVersion community={community} />
+        {may(community, "seeServerVersion") && <CommunityServerVersion community={community} />}
         <div className="py-3.5">
           <dt className="font-medium">Your roles</dt>
           <dd className="mt-0.5 text-[13px] text-faint">{myRolesText(community)}</dd>
         </div>
       </dl>
       <PrivacyNote />
+      {meIn(community)?.owner && community.serverCan.deleteCommunity && (
+        <div className="mt-5 flex items-center gap-4 border-t border-line pt-5">
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">Delete community</span>
+            <span className="block text-[12.5px] text-faint">Deletes it for everyone, with its channels, messages and files.</span>
+          </span>
+          <Button variant="danger" onClick={() => show("deleteCommunity", community.id)}>
+            Delete community
+          </Button>
+        </div>
+      )}
     </form>
   );
 }
 
-/** The version the community's server runs, and whether it's behind the newest release. */
-function ServerVersion({ community }: { community: Community }) {
+/** The version the community's server runs, for people who may see it. */
+function CommunityServerVersion({ community }: { community: Community }) {
   const status = useQuery({
     queryKey: ["community-server-status", community.id],
     queryFn: () => api.communityServerStatus(community.id),
     staleTime: 10 * 60_000,
     retry: false,
   });
-  const s = status.data;
   return (
     <div className="border-b border-line py-3.5">
       <dt className="font-medium">Server version</dt>
       <dd className="mt-0.5 text-[13px] text-faint">
         {status.isPending ? (
           "Checking…"
-        ) : !s?.version ? (
+        ) : !status.data ? (
           "Couldn't reach the server to ask."
-        ) : s.outdated ? (
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-mono text-fg">{s.version}</span>
-            <span className="rounded-full bg-warning/15 px-2 py-px text-[11.5px] font-medium text-warning">Update available</span>
-            <span className="basis-full">
-              Version {s.latest} is out, with the newest fixes. Whoever runs this server can update it.
-            </span>
-          </span>
         ) : (
-          <span className="flex flex-wrap items-center gap-x-2">
-            <span className="font-mono text-fg">{s.version}</span>
-            {s.latest ? "Up to date" : "Couldn't check for a newer version."}
-          </span>
+          <ServerVersion status={status.data} update="Whoever runs this server can update it." guide="communities/create-a-community#update-the-server" />
         )}
       </dd>
     </div>

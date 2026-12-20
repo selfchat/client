@@ -8,7 +8,7 @@ workspace; the website (selfchat/website) installs it from GitHub Packages.
 ## Releases
 
 Every app release publishes it at the same version (the last step of
-`.github/workflows/release-on-merge.yml`). The package ships its TypeScript
+`.github/workflows/build.yml`). The package ships its TypeScript
 source; the website compiles it (`transpilePackages` in Next.js).
 
 By hand, when that workflow can't run, from a checkout of the release tag:

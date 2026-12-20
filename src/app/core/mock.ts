@@ -749,10 +749,11 @@ let mockPaired: string | null = null;
 
 function mockNodeDetails(n: Mailbox): MailboxDetails {
   const now = Date.now();
-  if (!n.online) return { node: n, version: null, startedAt: null, connection: null, holds: null, error: "It didn't answer in time." };
+  if (!n.online) return { node: n, version: { version: null, latest: null, outdated: false }, startedAt: null, connection: null, holds: null, error: "It didn't answer in time." };
   return {
     node: n,
-    version: "0.13.0",
+    // The server in the attic is a release behind, to show how that looks.
+    version: n.id === ATTIC_ID ? { version: "0.12.0", latest: "0.13.0", outdated: true } : { version: "0.13.0", latest: "0.13.0", outdated: false },
     startedAt: now - (n.builtin ? 2 : 9 * 24) * 3600 * 1000,
     connection: n.builtin
       ? { direct: true, rttMs: 1, via: "127.0.0.1:52140" }
@@ -1363,6 +1364,7 @@ export const mockApi: CoreApi = {
     if (address.trim().length < 40) throw new Error("That isn't a GIF relay address. Copy it from `selfchat-gif-relay address`.");
     db.settings = { ...db.settings, gifRelay: "own", gifRelayAddress: address.trim() };
   },
+  gifRelayVersion: async () => delay({ version: "0.2.0", latest: "0.2.0", outdated: false }),
   shareMailboxGifs: async () => {},
   mailboxCopies: async (id) => delay(!copiesOff.has(id)),
   setMailboxCopies: async (id, on) => {
@@ -1902,6 +1904,16 @@ export const mockApi: CoreApi = {
   // One sample server is a release behind, to show how that looks.
   async communityServerStatus(communityId) {
     return delay(communityId === "book-club" ? { version: "0.5.0", latest: "0.5.1", outdated: true } : { version: "0.5.1", latest: "0.5.1", outdated: false });
+  },
+  async setCommunityPicture() {},
+  async removeCommunityPicture() {},
+  async deleteCommunity() {},
+  async communityBans() {
+    return [];
+  },
+  async liftCommunityBan() {},
+  async communityModeratorLog() {
+    return { entries: [], more: false };
   },
   // The preview changes its sample communities itself (core/communities.ts).
   async updateCommunityChannel() {},

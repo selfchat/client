@@ -13,7 +13,8 @@ use selfchat_proto::dm;
 use selfchat_proto::node::{NodeRequest, NodeResponse, PART_BYTES};
 
 use super::Net;
-use crate::{Error, GifInfo, GifPage, Result};
+use super::versions::Program;
+use crate::{Error, GifInfo, GifPage, Result, VersionStatus};
 
 /// How often to ask servers again whether one now offers GIFs.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
@@ -148,6 +149,15 @@ impl Net {
                 Ok(())
             }
             Ok(_) => Err(Error::Protocol("That server doesn't search GIFs.".into())),
+            Err(_) => Err(Error::Network("That GIF relay didn't answer. Check the address, and that it's running.".into())),
+        }
+    }
+
+    /// Which version your own GIF relay runs, and whether a newer one is out.
+    pub async fn gif_relay_version(&self, address: &str) -> Result<VersionStatus> {
+        match self.node_call(address.trim(), &NodeRequest::Info).await {
+            Ok(NodeResponse::Info { version, .. }) => Ok(self.version_status(Program::GifRelay, Some(version).filter(|v| !v.is_empty())).await),
+            Ok(other) => Err(answer_error(other)),
             Err(_) => Err(Error::Network("That GIF relay didn't answer. Check the address, and that it's running.".into())),
         }
     }

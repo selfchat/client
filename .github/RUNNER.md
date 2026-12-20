@@ -61,15 +61,15 @@ next job, and the next repository's.
 
 ## Releases
 
-Releases run on GitHub's runners first, and on our own machine only if
+Tagging a version after a merge runs on GitHub's runners first, and on our own machine only if
 GitHub can't run them at all (an outage, or a billing hold that stops the
 job before it starts). The same steps (`release-steps.yml`) are called
 twice by `release-on-merge.yml`: once on `RELEASE_RUNNER`, then, only if
 that job failed without a runner ever taking it, on
-`RELEASE_FALLBACK_RUNNER`. A release that started and then failed isn't
-run again elsewhere, so nothing is released twice. selfchat/proto,
-selfchat/community-server and selfchat/mailbox-server do the same in their
-`release.yml`.
+`RELEASE_FALLBACK_RUNNER`. A job that started and then failed isn't
+run again elsewhere, so nothing is tagged twice. selfchat/proto,
+selfchat/community-server and selfchat/mailbox-server release the same way
+in their `release.yml`.
 
 Both variables are JSON labels or lists, and both have
 defaults, so neither needs setting:

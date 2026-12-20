@@ -133,6 +133,14 @@ function build(spec: Spec): Community {
     emoji: spec.serverOffline ? [] : SAMPLE_EMOJI.map((name) => ({ id: `${spec.id}-emoji-${name}`, name, file: `demo-emoji-${name}` })),
     canSearch: !spec.serverOffline,
     canHaveEmoji: !spec.serverOffline,
+    serverCan: {
+      roleColors: !spec.serverOffline,
+      serverVersion: !spec.serverOffline,
+      pictures: !spec.serverOffline,
+      bans: !spec.serverOffline,
+      moderatorLog: !spec.serverOffline,
+      deleteCommunity: !spec.serverOffline,
+    },
   });
 }
 
@@ -197,7 +205,7 @@ export function sampleCommunities(): Community[] {
       name: "Photography",
       color: "#42d6f5",
       address: "photos.example.net",
-      roles: [moderator, plain("pros", "Regulars", "sky")],
+      roles: [moderator, plain("pros", "Regulars", "#ff9f5a")],
       holders: { owner: ["Carol"], moderator: ["Bob", "Erin"], pros: ["Frank", "Mallory"] },
       people: ["Alice", "Bob", "Carol", "Erin", "Frank", "Grace", "Heidi", "Ivan", "Judy", "Mallory", "Niaj", "Olivia", "Peggy", "Amir", "Bea", "Cyrus", "Dina", "Zane"],
       offline: ["Ivan", "Judy", "Niaj", "Peggy", "Zane"],

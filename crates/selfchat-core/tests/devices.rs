@@ -115,6 +115,14 @@ async fn link_a_device_and_stay_in_sync() {
     let from_laptop = on_phone.iter().find(|m| m.body == "from my laptop").unwrap();
     assert!(from_laptop.mine);
 
+    // The laptop knows it arrived before Bob reads it: a read receipt that
+    // overtakes the delivery counts as both, with one time.
+    eventually("the laptop shows it delivered", || {
+        laptop.core.message_info(&from_laptop.id).unwrap().people.iter().any(|p| p.delivered_at.is_some())
+    })
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
     // Bob reads it: Message info on the phone says so, not only the laptop's.
     bob.core.mark_read(&id).unwrap();
     for (device, name) in [(&phone, "phone"), (&laptop, "laptop")] {
