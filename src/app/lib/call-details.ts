@@ -5,6 +5,8 @@
 import type { CallQuality, CallStats, ConnectionStats, IpVersion, NetworkKind, RelayReason } from "../core/bindings";
 import type { CodecFamily, ReceiverInfo, SenderInfo } from "./video-codec";
 
+/** "1 frame", "2 frames". */
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const db = (v: number | null) => (v == null ? "Off" : `${v.toFixed(1)} dB`);
 
 /** What each kind of network is called on screen. */
@@ -92,7 +94,7 @@ export function connectionRows(c: ConnectionStats, { server = false }: { server?
   // what arrived of theirs, not a connection of their own.
   if (server) {
     return [
-      ["Heard", `${c.audioReceived} packets`],
+      ["Heard", count(c.audioReceived, "packet")],
       ["Lost · late", `${c.audioLost} · ${c.audioLate}`],
       ["Packet loss", `${c.lossPercent.toFixed(1)}%`],
       ["Jitter", `${c.jitterMs.toFixed(1)} ms`],
@@ -109,7 +111,7 @@ export function connectionRows(c: ConnectionStats, { server = false }: { server?
     ["Lost · late", `${c.audioLost} · ${c.audioLate}`],
     ["Sending", `${c.sendKbps.toFixed(1)} kbps`],
     ["Receiving", `${c.receiveKbps.toFixed(1)} kbps`],
-    ["Network loss", `${c.networkLost} packets`],
+    ["Network loss", count(c.networkLost, "packet")],
     ["Buffer", `${c.bufferMs} ms`],
     ["Level", c.speakerDb == null ? "–" : `${c.speakerDb.toFixed(1)} dB`],
   ];
@@ -154,13 +156,13 @@ export function detailRows(s: CallStats, { server = false }: { server?: boolean 
     ["Packet loss", `${s.lossPercent.toFixed(1)}%`],
     ["Audio packets", `${s.audioSent} sent · ${s.audioReceived} received`],
     ["Lost · late", `${s.audioLost} · ${s.audioLate}`],
-    ["Filled in", `${s.concealed} frames`],
+    ["Filled in", count(s.concealed, "frame")],
     ["Buffer", `${s.bufferMs} ms + ${s.speakerBufferMs} ms`],
     ["Microphone", db(s.microphoneDb)],
     ["Speaker", db(s.speakerDb)],
     ["Packet size", s.mtu == null ? "–" : `${s.mtu} bytes`],
     ["Window", s.congestionWindowKb == null ? "–" : `${s.congestionWindowKb} KB`],
-    ["Network loss", `${s.networkLost} packets`],
+    ["Network loss", count(s.networkLost, "packet")],
     ["Codec", s.codec],
   ];
 }
@@ -207,12 +209,20 @@ export function detailGroups(s: CallStats, { server = false }: { server?: boolea
         ["Quality", s.quality ? QUALITY_TEXT[s.quality] : "Checking"],
         ["Bitrate", `${s.bitrateKbps} kbps`],
         ["Codec", "Opus, 48 kHz"],
-        ...pick("Packet loss", "Lost · late", "Filled in"),
+        ...pick("Packet loss"),
+        ["Lost or late", `${s.audioLost} lost, ${s.audioLate} late`],
+        ...pick("Filled in"),
       ],
     },
     {
       title: "Sound",
-      rows: [...pick("Microphone", "Speaker", "Sending", "Receiving"), ["Packets", `${s.audioSent} · ${s.audioReceived}`], ...pick("Buffer")],
+      rows: [
+        ["Microphone level", s.microphoneDb == null ? "Silent" : `${s.microphoneDb.toFixed(1)} dB`],
+        ["Speaker level", s.speakerDb == null ? "Silent" : `${s.speakerDb.toFixed(1)} dB`],
+        ...pick("Sending", "Receiving"),
+        ["Packets", `${s.audioSent} sent, ${s.audioReceived} received`],
+        ...pick("Buffer"),
+      ],
     },
   ];
 }
@@ -230,7 +240,7 @@ export function sendingRows(v: SenderInfo): [string, string][] {
     ["Resolution", `${v.width}×${v.height}`],
     ["Frame rate", `${v.sentFps} of ${v.fps} fps`],
     ["Bitrate", `${v.sentKbps} kbps`],
-    ["Dropped", `${v.dropped} frames`],
+    ["Dropped", count(v.dropped, "frame")],
     ...(v.motion === undefined ? [] : [["Tuned for", v.motion ? "Motion (a game or a video)" : "Sharp text"] as [string, string]]),
   ];
 }
@@ -242,7 +252,7 @@ export function receivingRows(v: ReceiverInfo): [string, string][] {
     ["Resolution", `${v.width}×${v.height}`],
     ["Frame rate", `${v.fps} fps`],
     ["Bitrate", `${v.kbps} kbps`],
-    ["Dropped", `${v.dropped} frames`],
+    ["Dropped", count(v.dropped, "frame")],
   ];
 }
 
