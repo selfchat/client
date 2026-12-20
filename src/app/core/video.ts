@@ -16,6 +16,9 @@ import { decodeVideoMessage, type VideoTrackName } from "../lib/video-frame";
 
 /** The sharpest camera picture sent in a group call of three or more. */
 const GROUP_MAX_HEIGHT = 720;
+/** With this many others' cameras on, yours is at most this tall. */
+const MANY_CAMERAS = 4;
+const MANY_MAX_HEIGHT = 360;
 
 /** Everyone's video coming in. A track that can't be decoded any more asks its sender for a keyframe. */
 export const videoHub = new VideoHub((identity, track) => void api.askForKeyframe(identity, track).catch(() => {}));
@@ -244,11 +247,12 @@ export function useCallVideo(call: CallInfo | null) {
   useEffect(() => {
     if (!live) setMine({ error: null });
   }, [live, setMine]);
-  // In a group call your camera goes to everyone separately: at most 720p,
-  // so several at once fit most connections.
+  // With several people, at most 720p, so several cameras at once fit most
+  // connections; smaller once there are many, as each shows smaller too.
   const crowded = !!call?.group && call.people.length >= 2;
+  const most = (call?.people.filter((p) => p.camera).length ?? 0) >= MANY_CAMERAS ? MANY_MAX_HEIGHT : GROUP_MAX_HEIGHT;
   const cameraLimits = settings
-    ? { maxHeight: crowded ? Math.min(settings.maxHeight || GROUP_MAX_HEIGHT, GROUP_MAX_HEIGHT) : settings.maxHeight, maxFps: settings.maxFps }
+    ? { maxHeight: crowded ? Math.min(settings.maxHeight || most, most) : settings.maxHeight, maxFps: settings.maxFps }
     : null;
   useSender("camera", cam.stream?.getVideoTracks()[0], cameraOn, cameraLimits, call);
 

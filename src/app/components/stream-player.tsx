@@ -70,7 +70,7 @@ function Player({ call, streams, focus }: { call: CallInfo; streams: string[]; f
   }); // eslint-disable-line react-hooks/exhaustive-deps
   const index = Math.max(0, streams.indexOf(focus));
   const who = name(focus);
-  const sound = !!call.games;
+  const sound = !!call.sounds;
   const muted = volumes.of(streamKey(focus)) === 0;
   const back = () => {
     if (dragged.current) return;

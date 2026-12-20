@@ -28,20 +28,42 @@ use std::sync::atomic::AtomicU64;
 use selfchat_proto::community::{CommunityRequest, CommunityResponse, VoiceAudio, VoiceMember, VoiceSend, SILENT};
 
 use super::*;
-use selfchat_proto::community_screen::{ChannelCodecs, GameAudio, Presence, Screen, MAX_SCREEN};
+use selfchat_proto::community_screen::{ChannelKeyframe, ChannelVideo, GameAudio, Presence, Screen, MAX_SCREEN};
 use crate::GameActivity;
 
-#[derive(Default)]
+/// Takes the sound of what you share, 20 ms at a time. False once it's over.
+pub type SoundSink = Box<dyn FnMut(&[f32]) -> bool + Send>;
+
+/// What people do in the channel besides talking.
 struct Activity {
     mine: Option<GameActivity>,
     screen: bool,
+    camera: bool,
     seen: HashMap<u32, (Instant, Presence)>,
-    /// The video codecs each seat can play, once it says: kept as long as
-    /// its presence. Older apps never say.
-    codecs: HashMap<u32, Vec<VideoCodec>>,
-    out: TrackOut,
+    /// Each seat's camera, and the video codecs it can play, once it says:
+    /// kept as long as its presence. Older apps never say; your own comes
+    /// back only from a server that passes on cameras.
+    video: HashMap<u32, SeatVideo>,
+    /// Your camera and screen on their way to the server.
+    out: [TrackOut; 2],
 }
 
+#[derive(Clone, PartialEq)]
+struct SeatVideo {
+    codecs: Vec<VideoCodec>,
+    camera: bool,
+}
+
+/// How often viewers asking for a full picture get one, at most: it goes to
+/// everyone in the channel, so it's less often than in a call.
+const ANSWER_CHANNEL_EVERY: Duration = Duration::from_secs(2);
+
+impl Default for Activity {
+    fn default() -> Self {
+        let out = || TrackOut { answer_every: ANSWER_CHANNEL_EVERY, ..TrackOut::default() };
+        Self { mine: None, screen: false, camera: false, seen: HashMap::new(), video: HashMap::new(), out: [out(), out()] }
+    }
+}
 
 /// A voice channel this device is in.
 pub(crate) struct VoiceRoom {
@@ -78,15 +100,73 @@ pub(crate) struct VoiceRoom {
     /// You left, or were moved out.
     left: AtomicBool,
     left_notify: Notify,
+    /// Your camera, screen or game changed: tell the others now.
+    changed: Notify,
 }
 
-/// Someone's voice, as it arrives.
-struct Heard {
+/// Someone's voice or the sound of what they share, as it arrives.
+pub(super) struct Heard {
     identity: Mutex<String>,
     jitter: Mutex<JitterBuffer>,
     arrivals: Mutex<JitterMeter>,
     decoder: Mutex<ChannelDecoder>,
     level: AtomicU32,
+}
+
+impl Heard {
+    /// `None` if this device can't decode audio.
+    pub(super) fn new(identity: String) -> Option<Self> {
+        Some(Self {
+            identity: Mutex::new(identity),
+            jitter: Mutex::new(JitterBuffer::with_pauses()),
+            arrivals: Mutex::new(JitterMeter::default()),
+            decoder: Mutex::new(ChannelDecoder::new().ok()?),
+            level: AtomicU32::new(quiet()),
+        })
+    }
+
+    /// One packet of 10 or 20 ms; anything else is dropped.
+    pub(super) fn push(&self, seq: u32, opus: &[u8]) {
+        let ms = match opus::packet::get_nb_samples(opus, call::SAMPLE_RATE) {
+            Ok(FRAME_10MS) => 10,
+            Ok(FRAME_SAMPLES) => 20,
+            _ => return,
+        };
+        lock(&self.arrivals).observe_duration(seq, std::time::Instant::now(), ms);
+        lock(&self.jitter).push(seq, opus.to_vec());
+    }
+
+    /// The next 10 ms, in stereo. `None` while there's nothing to play;
+    /// `starving` fills in for a packet that hasn't come.
+    pub(super) fn next(&self, starving: bool) -> Option<Vec<f32>> {
+        let mut decoder = lock(&self.decoder);
+        let pcm = if let Some(tail) = decoder.remaining.take() {
+            tail
+        } else {
+            let mut jitter = lock(&self.jitter);
+            if !starving && jitter.depth() == 0 {
+                return None;
+            }
+            let next = jitter.pop();
+            drop(jitter);
+            match next {
+                Next::Packet(packet) => {
+                    let pcm = decoder.decode(&packet);
+                    let whole: Vec<f32> = pcm.iter().chain(decoder.remaining.iter().flatten()).copied().collect();
+                    lock(&self.jitter).played(JitterBuffer::is_silence(&whole));
+                    pcm
+                }
+                Next::Lost => decoder.decode(&[]),
+                Next::Wait => {
+                    Levels::hold(&self.level, -90.0);
+                    return None;
+                }
+            }
+        };
+        drop(decoder);
+        Levels::hold(&self.level, level_db(rms(&pcm)));
+        Some(pcm)
+    }
 }
 
 // Mix in 10 ms steps. Keep the second half of a 20 ms packet for the next step.
@@ -166,57 +246,71 @@ impl VoiceRoom {
                 deafened: m.sound_off,
                 quality: None,
                 reconnecting: false,
-                camera: false,
+                camera: activity.video.get(&m.id).is_some_and(|v| v.camera),
                 screen: activity.seen.get(&m.id).is_some_and(|(_, p)| p.screen),
-                video_codecs: activity.codecs.get(&m.id).into_iter().flatten().map(|c| crate::codec_name(*c).to_owned()).collect(),
+                video_codecs: activity.video.get(&m.id).into_iter().flat_map(|v| &v.codecs).map(|c| crate::codec_name(*c).to_owned()).collect(),
             })
             .collect()
     }
 
-    fn announce(&self) {
+    fn announce(&self, decodes: Vec<VideoCodec>) {
         let channel = self.channel();
         let seat = self.seat.load(Ordering::SeqCst);
         let state = lock(&self.activity);
-        let p = Presence { seat, channel, screen: state.screen, game: state.mine.clone() };
-        if let Some(bytes) = p.encode() {
+        let video = ChannelVideo { seat, channel: &channel, codecs: decodes, camera: state.camera }.encode();
+        let p = Presence { seat, channel: channel.clone(), screen: state.screen, game: state.mine.clone() };
+        // The presence first: the server takes the rest only from someone who sent one.
+        for bytes in [p.encode(), video].into_iter().flatten() {
             let _ = self.conn().send_datagram(bytes.into());
         }
     }
 
-    /// Tells the others which video codecs this device can play, as a call
-    /// does, so a screen shared here goes out in the best one for everyone.
-    fn announce_codecs(&self, codecs: Vec<VideoCodec>) {
-        // Not found yet: say nothing rather than "none".
-        if codecs.is_empty() {
-            return;
-        }
-        let said = ChannelCodecs { seat: self.seat.load(Ordering::SeqCst), channel: &self.channel(), codecs }.encode();
-        if let Some(bytes) = said {
+    /// Asks whoever `identity` is here for a full picture of their track.
+    pub(super) fn ask_for_keyframe(&self, identity: &str, track: VideoTrack) {
+        let Some(of) = lock(&self.members).iter().find(|m| m.identity == identity).map(|m| m.id) else { return };
+        let request = ChannelKeyframe { seat: self.seat.load(Ordering::SeqCst), channel: &self.channel(), of, track };
+        if let Some(bytes) = request.encode() {
             let _ = self.conn().send_datagram(bytes.into());
         }
     }
 
-    pub(super) fn set_screen(&self, on: bool) {
-        lock(&self.activity).screen = on;
-        self.announce();
+    pub(super) fn set_video(&self, track: VideoTrack, on: bool) {
+        let mut state = lock(&self.activity);
+        let shown = match track {
+            VideoTrack::Camera => &mut state.camera,
+            VideoTrack::Screen => &mut state.screen,
+        };
+        let was = std::mem::replace(shown, on);
+        if on && !was {
+            // A track starting again starts with a keyframe.
+            state.out[track_index(track)].need_key = true;
+        }
+        drop(state);
+        self.changed.notify_one();
     }
 
-    pub(super) fn send_screen(&self, frame: VideoFrame, stream: Vec<u8>) -> crate::VideoSent {
+    pub(super) fn send_video(&self, frame: &VideoFrame, stream: &[u8]) -> crate::VideoSent {
         let channel = self.channel();
         let mut state = lock(&self.activity);
-        if !state.screen || frame.track != VideoTrack::Screen || self.has_left() {
+        let on = match frame.track {
+            VideoTrack::Camera => state.camera,
+            VideoTrack::Screen => state.screen,
+        };
+        if !on || self.has_left() {
             return crate::VideoSent::default();
         }
-        let out = &mut state.out;
-        // New viewers and viewers who lost a frame can start on the next full picture.
-        if out.last_key.is_some_and(|at| at.elapsed() >= Duration::from_secs(2)) {
+        // Newer apps ask for a full picture when they need one. Someone on an
+        // older one, or a server that won't pass that on, gets them regularly.
+        let can_ask = state.seen.keys().all(|seat| state.video.contains_key(seat)) && state.video.contains_key(&self.seat.load(Ordering::SeqCst));
+        let out = &mut state.out[track_index(frame.track)];
+        if !can_ask && out.last_key.is_some_and(|at| at.elapsed() >= ANSWER_CHANNEL_EVERY) {
             out.asked = true;
         }
         let next = out.next(frame.keyframe, Instant::now());
         if next != NextFrame::Send {
             return crate::VideoSent { keyframe: true, skipped: next == NextFrame::Skip };
         }
-        let packet = Screen { seat: self.seat.load(Ordering::SeqCst), channel: &channel, frame: &stream };
+        let packet = Screen { seat: self.seat.load(Ordering::SeqCst), channel: &channel, frame: stream };
         let Some(bytes) = packet.encode() else { return crate::VideoSent::default() };
         let in_flight = out.in_flight.clone();
         in_flight.fetch_add(1, Ordering::Relaxed);
@@ -261,31 +355,53 @@ fn call_id(channel: &str) -> String {
 }
 
 impl Net {
-    /// A sink for 20 ms of 48 kHz stereo from the shared process. A move,
-    /// stop or reconnect invalidates it, even if another call starts.
-    pub fn game_audio(&self, channel: &str) -> Result<impl FnMut(&[f32]) -> bool + Send + 'static> {
-        let room = self.slot(|s| s.as_ref().filter(|s| s.info.chat_id == channel && s.info.screen).and_then(|s| s.voice.clone()))
-            .ok_or_else(|| Error::Protocol("Share a game window in this voice channel first.".into()))?;
-        let seat = room.seat.load(Ordering::SeqCst);
-        let channel = channel.to_owned();
+    /// A sink for 20 ms of 48 kHz stereo from what you share in this chat's
+    /// call or voice channel. A move, stop or reconnect invalidates it, even
+    /// if another call starts.
+    pub fn game_audio(&self, chat: &str) -> Result<SoundSink> {
+        let (room, session) = self
+            .slot(|s| s.as_ref().filter(|s| s.info.chat_id == chat && s.info.screen).map(|s| (s.voice.clone(), s.session.clone())))
+            .ok_or_else(|| Error::Protocol("Share a window or a screen here first.".into()))?;
         let mut encoder = opus::Encoder::new(call::SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Audio)
             .map_err(|e| Error::Protocol(e.to_string()))?;
         let _ = encoder.set_bitrate(opus::Bitrate::Bits(96000));
         // How loud everyone hears it: the volume of your own stream.
         let device = self.audio.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        Ok(move |pcm: &[f32]| {
-            if room.has_left() || room.channel() != channel || seat != room.seat.load(Ordering::SeqCst)
-                || !lock(&room.activity).screen { return false; }
-            if room.silenced.load(Ordering::Relaxed) || pcm.len() != FRAME_SAMPLES * 2 { return true; }
+        let mut packet = move |pcm: &[f32], me: &str| {
             let mut bytes = [0; 880];
-            let volume = device.stream_volume_of(&room.me);
+            let volume = device.stream_volume_of(me);
             let louder: Vec<f32> = pcm.iter().map(|s| (s * volume).clamp(-1.0, 1.0)).collect();
-            let Ok(n) = encoder.encode_float(&louder, &mut bytes) else { return false };
-            let seq = room.game_seq.fetch_add(1, Ordering::Relaxed);
-            let Some(packet) = (GameAudio { seat, channel: &channel, seq, opus: &bytes[..n] }).encode() else { return false };
-            let _ = room.conn().send_datagram(packet.into());
+            encoder.encode_float(&louder, &mut bytes).ok().map(|n| bytes[..n].to_vec())
+        };
+        if let Some(room) = room {
+            let seat = room.seat.load(Ordering::SeqCst);
+            let channel = chat.to_owned();
+            return Ok(Box::new(move |pcm| {
+                if room.has_left() || room.channel() != channel || seat != room.seat.load(Ordering::SeqCst)
+                    || !lock(&room.activity).screen { return false; }
+                if room.silenced.load(Ordering::Relaxed) || pcm.len() != FRAME_SAMPLES * 2 { return true; }
+                let Some(opus) = packet(pcm, &room.me) else { return false };
+                let seq = room.game_seq.fetch_add(1, Ordering::Relaxed);
+                let Some(bytes) = (GameAudio { seat, channel: &channel, seq, opus: &opus }).encode() else { return false };
+                let _ = room.conn().send_datagram(bytes.into());
+                true
+            }));
+        }
+        let session = session.ok_or_else(|| Error::Protocol("The call hasn't started yet.".into()))?;
+        let me = self.core.state()?.profile.map(|p| p.identity_id).unwrap_or_default();
+        let mut seq = 0u32;
+        Ok(Box::new(move |pcm| {
+            if session.left.load(Ordering::SeqCst) || !session.video.on(VideoTrack::Screen) { return false; }
+            if pcm.len() != FRAME_SAMPLES * 2 { return true; }
+            let Some(opus) = packet(pcm, &me) else { return false };
+            seq = seq.wrapping_add(1);
+            let Some(bytes) = (SharedSound { seq, opus: &opus }).encode() else { return false };
+            // Straight to everyone in the call, encrypted like the voice.
+            for p in session.peers() {
+                let _ = p.conn.send_datagram(bytes.clone().into());
+            }
             true
-        })
+        }))
     }
 
     pub fn set_game_activity(&self, channel: &str, game: Option<GameActivity>) -> Result<()> {
@@ -300,7 +416,7 @@ impl Net {
             if *current != channel { return Err(Error::Protocol("You changed voice channels.".into())); }
             lock(&room.activity).mine = p.game;
         }
-        room.announce();
+        room.changed.notify_one();
         self.voice_people_changed(&room);
         Ok(())
     }
@@ -369,6 +485,8 @@ impl Net {
             screen: false,
             muted_by_moderator: you.muted_by_moderator,
             games: None,
+            cameras: false,
+            sounds: false,
         };
         let mut slot = CallSlot::new(info, switches);
         let room = Arc::new(VoiceRoom {
@@ -394,6 +512,7 @@ impl Net {
             talk: slot.talk.clone(),
             left: AtomicBool::new(false),
             left_notify: Notify::new(),
+            changed: Notify::new(),
         });
         slot.info.people = room.people();
         slot.voice = Some(room.clone());
@@ -557,7 +676,7 @@ impl Net {
     /// The call's people, channel and microphone lock, as the room has them now.
     fn voice_people_changed(&self, room: &Arc<VoiceRoom>) {
         let people = room.people();
-        let (games, screen) = {
+        let (games, screen, camera, cameras) = {
             let live: Vec<_> = lock(&room.activity).seen.iter().filter_map(|(&id, (_, p))| p.screen.then_some(id)).collect();
             lock(&room.games).retain(|id, _| live.contains(id));
             let members = lock(&room.members);
@@ -569,16 +688,21 @@ impl Net {
                 }
             }
             if let Some(game) = state.mine.clone() { games.insert(room.me.clone(), game); }
-            (state.seen.contains_key(&room.seat.load(Ordering::SeqCst)).then_some(games), state.screen)
+            let seat = room.seat.load(Ordering::SeqCst);
+            (state.seen.contains_key(&seat).then_some(games), state.screen, state.camera, state.video.contains_key(&seat))
         };
         let channel = room.channel();
         let silenced = room.silenced.load(Ordering::SeqCst);
         self.slot(|s| {
             if let Some(s) = s.as_mut().filter(|s| s.voice.as_ref().is_some_and(|r| Arc::ptr_eq(r, room))) {
                 s.info.people = people;
+                s.info.sounds = games.is_some();
                 s.info.games = games;
                 s.info.screen = screen;
+                s.info.camera = camera;
+                s.info.cameras = cameras;
                 s.video.screen.store(screen, Ordering::Relaxed);
+                s.video.camera.store(camera, Ordering::Relaxed);
                 s.info.chat_id = channel;
                 s.info.muted_by_moderator = silenced;
             }
@@ -707,11 +831,12 @@ async fn announce(net: &Weak<Net>, room: &Arc<VoiceRoom>) {
         let changed = {
             let mut state = lock(&room.activity);
             let n = state.seen.len();
-            let Activity { seen, codecs, .. } = &mut *state;
+            let Activity { seen, video, .. } = &mut *state;
             seen.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(6));
-            codecs.retain(|seat, _| seen.contains_key(seat));
+            video.retain(|seat, _| seen.contains_key(seat));
             if !state.seen.contains_key(&room.seat.load(Ordering::SeqCst)) {
                 state.screen = false;
+                state.camera = false;
                 state.mine = None;
             }
             state.seen.len() != n
@@ -719,10 +844,10 @@ async fn announce(net: &Weak<Net>, room: &Arc<VoiceRoom>) {
         if changed {
             if let Some(n) = net.upgrade() { n.voice_people_changed(room); }
         }
-        room.announce();
-        let decodes = net.upgrade().map(|n| lock(&n.video_decodes).clone());
-        room.announce_codecs(decodes.unwrap_or_default());
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        room.announce(net.upgrade().map(|n| lock(&n.video_decodes).clone()).unwrap_or_default());
+        // The server takes one at most every 100 ms.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), room.changed.notified()).await;
     }
 }
 
@@ -731,7 +856,14 @@ async fn screens(net: &Weak<Net>, room: &VoiceRoom, conn: &Connection) {
         let Ok(Ok(bytes)) = tokio::time::timeout(Duration::from_millis(750), recv.read_to_end(MAX_SCREEN)).await else { continue };
         let Some(screen) = Screen::decode(&bytes) else { continue };
         if screen.channel != room.channel() || room.has_left() { continue; }
-        if !lock(&room.activity).seen.get(&screen.seat).is_some_and(|(_, p)| p.screen) { continue; }
+        let on = {
+            let state = lock(&room.activity);
+            match screen.track() {
+                VideoTrack::Camera => state.video.get(&screen.seat).is_some_and(|v| v.camera),
+                VideoTrack::Screen => state.seen.get(&screen.seat).is_some_and(|(_, p)| p.screen),
+            }
+        };
+        if !on { continue; }
         if let (Some(n), Some(id)) = (net.upgrade(), room.identity_of(screen.seat)) {
             n.video_arrived(&id, screen.frame.to_vec());
         }
@@ -754,15 +886,29 @@ async fn hear(net: &Weak<Net>, room: &Arc<VoiceRoom>, conn: &Connection) {
             }
             continue;
         }
-        if let Some(p) = ChannelCodecs::decode(&datagram) {
-            if p.channel != room.channel() || room.identity_of(p.seat).is_none() { continue; }
+        if let Some(p) = ChannelVideo::decode(&datagram) {
+            let mine = p.seat == room.seat.load(Ordering::SeqCst);
+            if p.channel != room.channel() || (!mine && room.identity_of(p.seat).is_none()) { continue; }
+            let said = SeatVideo { codecs: p.codecs, camera: p.camera };
             let changed = {
                 let mut state = lock(&room.activity);
                 // Kept only with the seat's presence, which comes first.
-                state.seen.contains_key(&p.seat) && state.codecs.insert(p.seat, p.codecs.clone()).as_ref() != Some(&p.codecs)
+                if !state.seen.contains_key(&p.seat) { continue; }
+                let before = state.video.insert(p.seat, said.clone());
+                if before.is_none() && !mine {
+                    // Someone new needs a full picture to start with.
+                    state.out.iter_mut().for_each(|t| t.asked = true);
+                }
+                before != Some(said)
             };
             if changed {
                 if let Some(n) = net.upgrade() { n.voice_people_changed(room); }
+            }
+            continue;
+        }
+        if let Some(p) = ChannelKeyframe::decode(&datagram) {
+            if p.channel == room.channel() && p.of == room.seat.load(Ordering::SeqCst) {
+                lock(&room.activity).out[track_index(p.track)].asked = true;
             }
             continue;
         }
@@ -780,25 +926,13 @@ async fn hear(net: &Weak<Net>, room: &Arc<VoiceRoom>, conn: &Connection) {
             if let Some(h) = voices.get(&voice.from) {
                 h.clone()
             } else {
-                let Ok(decoder) = ChannelDecoder::new() else { continue };
-                let h = Arc::new(Heard {
-                    identity: Mutex::new(identity.unwrap_or_default()),
-                    jitter: Mutex::new(JitterBuffer::with_pauses()),
-                    arrivals: Mutex::new(JitterMeter::default()),
-                    decoder: Mutex::new(decoder),
-                    level: AtomicU32::new(quiet()),
-                });
+                let Some(h) = Heard::new(identity.unwrap_or_default()) else { continue };
+                let h = Arc::new(h);
                 voices.insert(voice.from, h.clone());
                 h
             }
         };
-        let ms = match opus::packet::get_nb_samples(voice.opus, call::SAMPLE_RATE) {
-            Ok(FRAME_10MS) => 10,
-            Ok(FRAME_SAMPLES) => 20,
-            _ => continue,
-        };
-        lock(&heard.arrivals).observe_duration(voice.seq, std::time::Instant::now(), ms);
-        lock(&heard.jitter).push(voice.seq, voice.opus.to_vec());
+        heard.push(voice.seq, voice.opus);
     }
 }
 
@@ -1048,32 +1182,7 @@ fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker) -> b
     voices.extend(lock(&room.games).values().map(|h| (h.clone(), true)));
     let mut mix: Option<Vec<f32>> = None;
     for (h, shared) in voices {
-        let mut decoder = lock(&h.decoder);
-        let pcm = if let Some(tail) = decoder.remaining.take() {
-            tail
-        } else {
-            let mut jitter = lock(&h.jitter);
-            if !starving && jitter.depth() == 0 {
-                continue;
-            }
-            let next = jitter.pop();
-            drop(jitter);
-            match next {
-                Next::Packet(packet) => {
-                    let pcm = decoder.decode(&packet);
-                    let whole: Vec<f32> = pcm.iter().chain(decoder.remaining.iter().flatten()).copied().collect();
-                    lock(&h.jitter).played(JitterBuffer::is_silence(&whole));
-                    pcm
-                }
-                Next::Lost => decoder.decode(&[]),
-                Next::Wait => {
-                    Levels::hold(&h.level, -90.0);
-                    continue;
-                }
-            }
-        };
-        drop(decoder);
-        Levels::hold(&h.level, level_db(rms(&pcm)));
+        let Some(pcm) = h.next(starving) else { continue };
         let mut pcm = pcm;
         let volume = {
             let identity = lock(&h.identity);

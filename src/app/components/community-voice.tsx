@@ -15,6 +15,7 @@ import { Avatar, SpeakingRing, cn, fade, toast } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useCall, useContactPictures, useProfile } from "../core/queries";
 import { MonitorUp } from "@selfchat/ui/icons";
+import { useMyVideo } from "../core/video";
 import { streamKey, usePersonVolumes } from "../core/voice";
 import { useCallLevels } from "./call";
 import { PersonVolume, type VolumeTarget } from "./person-volume";
@@ -28,6 +29,8 @@ export interface VoicePerson {
   color: string;
   avatar: string | null;
   you: boolean;
+  /** Their camera is on; known only where you are too. */
+  camera?: boolean;
   live: boolean;
   game?: import("../core/bindings").GameActivity;
   talking: boolean;
@@ -58,6 +61,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
   const profile = useProfile();
   const pictures = useContactPictures();
   const inChannel = call?.chatId === channel.id;
+  const myCamera = useMyVideo((s) => !!s.camera);
   const levels = useCallLevels(inChannel && call?.state === "active");
   const told = useCommunities((s) => s.talking[channel.id]);
   const [talking, setTalking] = useState<string | null>(null);
@@ -85,6 +89,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
     color: m.color,
     avatar: pictures.get(m.id) ?? null,
     you: false,
+    camera: !!(inChannel && call.people.some((person) => person.identity === m.id && person.camera)),
     live: !!(inChannel && call.people.some((person) => person.identity === m.id && person.screen)),
     game: inChannel ? call.games?.[m.id] : undefined,
     // On a server, from what you hear, or from what it says while you hear nothing.
@@ -100,6 +105,7 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
       color: profile.color,
       avatar: profile.avatar ?? null,
       you: true,
+      camera: myCamera,
       live: !!call.screen,
       game: call.games?.[profile.identityId],
       talking: !!levels?.me,

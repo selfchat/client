@@ -28,6 +28,8 @@ struct FakeAudio {
     voice: Arc<Mutex<VoiceSettings>>,
     /// How loud it plays everyone; as they come while unset.
     volume: Arc<Mutex<Option<f32>>>,
+    /// Whether it leaves out the sound of what people share.
+    no_streams: Arc<AtomicBool>,
 }
 
 struct Stop(Arc<AtomicBool>);
@@ -79,6 +81,10 @@ impl AudioDevice for FakeAudio {
 
     fn volume_of(&self, _identity: &str) -> f32 {
         self.volume.lock().unwrap().unwrap_or(1.0)
+    }
+
+    fn stream_volume_of(&self, _identity: &str) -> f32 {
+        if self.no_streams.load(Ordering::Relaxed) { 0.0 } else { 1.0 }
     }
 }
 
@@ -743,6 +749,56 @@ async fn hanging_up_while_reconnecting_ends_the_call_at_once() {
     alice.net().hang_up();
     eventually("it ends", || alice.state().is_none()).await;
     assert!(troubles.lock().unwrap().is_empty(), "hanging up isn't a dropped call");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sound_of_what_you_share_comes_through() {
+    use selfchat_proto::call::VideoTrack;
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+    talking(&alice, &bob, &chat).await;
+    assert!(alice.net().current_call().is_some_and(|c| c.cameras && c.sounds));
+    assert!(alice.net().game_audio(&chat).is_err(), "nothing shared yet");
+
+    // Alice's microphone is off, and Bob still hears what she shares.
+    alice.net().set_microphone(false);
+    alice.net().set_video_track(VideoTrack::Screen, true);
+    let me = alice.core.state().unwrap().profile.unwrap().identity_id;
+    eventually("Bob sees Alice's screen", || {
+        bob.net().current_call().is_some_and(|c| c.people.iter().any(|p| p.identity == me && p.screen && p.muted))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(bob.audio.loudness(400) < 0.001, "nothing yet");
+    let mut sound = alice.net().game_audio(&chat).unwrap();
+    let tone: Vec<f32> = (0..960).flat_map(|i| [0.25 * (i as f32 * std::f32::consts::TAU / 48.0).sin(); 2]).collect();
+    let mut play = async |times: usize| {
+        let mut tick = tokio::time::interval(Duration::from_millis(20));
+        for _ in 0..times {
+            tick.tick().await;
+            assert!(sound(&tone));
+        }
+    };
+    play(50).await;
+    assert!(bob.audio.loudness(400) > 0.05, "the sound of her screen: {}", bob.audio.loudness(400));
+    assert!(!bob.net().call_levels().is_some_and(|l| l.talking.contains(&me)), "it isn't her voice");
+
+    // Bob mutes her stream, then turns off all sound.
+    bob.audio.no_streams.store(true, Ordering::Relaxed);
+    play(40).await;
+    assert!(bob.audio.loudness(300) < 0.001, "a muted stream");
+    bob.audio.no_streams.store(false, Ordering::Relaxed);
+    bob.net().set_deafened(true);
+    play(40).await;
+    assert!(bob.audio.loudness(300) < 0.001, "deafened");
+    bob.net().set_deafened(false);
+
+    // It ends with the screen.
+    alice.net().set_video_track(VideoTrack::Screen, false);
+    assert!(!sound(&tone));
+    alice.net().hang_up();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

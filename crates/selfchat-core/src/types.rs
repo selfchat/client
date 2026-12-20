@@ -728,6 +728,14 @@ pub struct CallInfo {
     /// Present only after the community server acknowledges screen sharing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub games: Option<std::collections::HashMap<String, GameActivity>>,
+    /// Cameras work here: in every call, and in a voice channel once its
+    /// community server (0.7 or later) says it passes them on.
+    #[serde(default)]
+    pub cameras: bool,
+    /// The sound of what people share comes through here: in every call,
+    /// and in a voice channel whose server passes on screens.
+    #[serde(default)]
+    pub sounds: bool,
 }
 
 /// What a moderator did to you in a voice channel, for a notice. `by` is

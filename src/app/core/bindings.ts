@@ -2895,7 +2895,17 @@ mutedByModerator?: boolean;
 /**
  * Present only after the community server acknowledges screen sharing.
  */
-games?: Partial<{ [key in string]: GameActivity }> | null }
+games?: Partial<{ [key in string]: GameActivity }> | null; 
+/**
+ * Cameras work here: in every call, and in a voice channel once its
+ * community server (0.7 or later) says it passes them on.
+ */
+cameras?: boolean; 
+/**
+ * The sound of what people share comes through here: in every call,
+ * and in a voice channel whose server passes on screens.
+ */
+sounds?: boolean }
 /**
  * Who's talking in a call right now, for the green ring around a picture.
  */

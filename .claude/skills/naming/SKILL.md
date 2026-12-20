@@ -150,7 +150,7 @@ communities have voice channels instead.
 | **Stream volume** | How loud one person's shared sound is for you, apart from their voice; **Mute their stream** silences it. Remembered for that person. **Your stream volume** is how loud everyone hears yours. | `stream_key`, `streamKey` | game volume, broadcast volume |
 | **Full screen** | What you're watching in a call, over the whole display; **Exit full screen** or Esc leaves it. | `FullScreen` | focus view, theatre mode |
 | **Hide people**, **Show people** | Leaving only the shared screen on a call's screen, or bringing everyone's tiles back. | `useShowPeople` | hide participants, theatre mode |
-| **Share sound** | Include the sound of what you share in a voice channel: a window's app, or a whole screen's (every app but selfchat). | `GameAudio` | Share game audio, loopback (on screen) |
+| **Share sound** | Include the sound of what you share, in a call or a voice channel: a window's app, or a whole screen's (every app but selfchat). | `GameAudio`, `SharedSound` | Share game audio, loopback (on screen) |
 | **Your games**, **Add a game** | The games seen on this computer, with when each was last played and a switch each, and adding one selfchat didn't find. Kept on this computer. | `KnownGame`, `open_programs` | registered games, game library, whitelist |
 | **Playing now** | The games friends or a community's members are in at the moment, one card for each game: on the Friends page and at the top of the member list. | `playedGames`, `FriendsPlaying`, `MembersPlaying` | now playing, live activity |
 | **Ask to play** | Opens your chat with a friend with "Want to play …?" ready to send; nothing is sent for you. | `useAskToPlay` | invite to game, party up |

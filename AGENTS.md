@@ -132,6 +132,16 @@ has one.
 - Our own components (`Avatar`, `Button`, `Pane`, chat pieces) stay in
   `packages/ui/src/`. If shadcn later has an equal, move to it.
 
+## Voice and video (selfchat/client)
+
+Calls, group calls and voice channels do the same things. A new voice or
+video feature (a camera option, a stream control, a line in Call details)
+is built for all three in the same change, and tested in both
+`crates/selfchat-core/tests/calls.rs` and `community_server.rs`. Choices
+like the codec follow one shared rule, never one per kind. Where a
+community server is too old for something, show the button disabled with
+the version it needs.
+
 ## Sounds (selfchat/client)
 
 Every sound of selfchat's is made in code with the Web Audio API in
