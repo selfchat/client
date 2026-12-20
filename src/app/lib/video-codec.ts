@@ -642,12 +642,25 @@ export function pumpTrack(track: MediaStreamTrack, sender: VideoSender): () => v
     .MediaStreamTrackProcessor;
   if (Processor) {
     const reader = new Processor({ track }).readable.getReader();
+    // Some tracks hand every frame over with the same timestamp (frames
+    // from decoded JPEGs come out at 0), which leaves the encoder and the
+    // viewer no times to pace by. Those get the time they arrived instead.
+    let previous = -1;
     void (async () => {
       while (!stopped) {
         const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
         if (done || !value) break;
-        if (stopped) value.close();
-        else sender.encode(value);
+        if (stopped) {
+          value.close();
+          continue;
+        }
+        let frame = value;
+        if (frame.timestamp <= previous) {
+          frame = new VideoFrame(value, { timestamp: Math.max(previous + 1, Math.round(performance.now() * 1000)) });
+          value.close();
+        }
+        previous = frame.timestamp;
+        sender.encode(frame);
       }
     })();
     return () => {
