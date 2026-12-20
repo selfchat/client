@@ -382,15 +382,15 @@ export function FullScreen({
           </div>
           <motion.div
             {...bars}
-            className="pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 to-transparent px-4 pt-[calc(12px+env(safe-area-inset-top))] pb-8"
+            className="pointer-events-none absolute top-0 left-0 max-w-[60%] px-4 pt-[calc(16px+env(safe-area-inset-top))]"
             style={{ pointerEvents: "none" }}
           >
-            <p className="truncate text-[14px] font-medium">{title}</p>
+            <p className="truncate rounded-xl border border-white/15 bg-black/80 px-3 py-1.5 text-[13.5px] font-medium shadow-pop backdrop-blur-md">{title}</p>
           </motion.div>
           <motion.div
             {...bars}
             {...hold}
-            className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-3 bg-gradient-to-t from-black/80 to-transparent px-4 pt-10 pb-[calc(16px+env(safe-area-inset-bottom))]"
+            className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-3 px-4 pb-[calc(16px+env(safe-area-inset-bottom))]"
           >
             <AnimatePresence initial={false}>
               {strip && people && (
@@ -402,8 +402,8 @@ export function FullScreen({
             {/* The call's buttons in the middle; the view's own at the right. */}
             <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-3">
               <span />
-              <div className="rounded-2xl bg-black/55 px-3 py-2 backdrop-blur">{controls}</div>
-              <div className="flex items-center justify-end gap-1">
+              <div className="rounded-2xl border border-white/15 bg-black/80 px-3 py-2 shadow-pop backdrop-blur-md">{controls}</div>
+              <div role="toolbar" aria-label="Full screen controls" className="flex items-center gap-0.5 justify-self-end rounded-xl border border-white/15 bg-black/80 p-1 shadow-pop backdrop-blur-md">
                 {strip && (
                   <button
                     type="button"
@@ -411,7 +411,7 @@ export function FullScreen({
                     aria-label={people ? "Hide people" : "Show people"}
                     data-tooltip={people ? "Hide people" : "Show people"}
                     onClick={() => setPeople(!people)}
-                    className="flex size-9 items-center justify-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
+                    className="flex size-9 items-center justify-center rounded-lg text-white hover:bg-white/15"
                   >
                     <Users className="size-[18px]" />
                   </button>
@@ -421,7 +421,7 @@ export function FullScreen({
                   aria-label="Exit full screen"
                   data-tooltip="Exit full screen (Esc)"
                   onClick={onClose}
-                  className="flex size-9 items-center justify-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
+                  className="flex size-9 items-center justify-center rounded-lg text-white hover:bg-white/15"
                 >
                   <Minimize className="size-[18px]" />
                 </button>

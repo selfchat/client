@@ -500,8 +500,10 @@ function TileName({ icon, top = false, children }: { icon?: ReactNode; top?: boo
   return (
     <span
       className={cn(
-        "pointer-events-none absolute flex items-center gap-1.5 rounded-lg bg-black/55 px-2 py-0.5 text-[12px] font-medium text-white",
-        top ? "top-2.5 left-2.5 max-w-[60%]" : "bottom-2 left-2 max-w-[calc(100%-16px)]",
+        "pointer-events-none absolute flex items-center gap-1.5 font-medium text-white",
+        top
+          ? "top-2.5 left-2.5 max-w-[60%] rounded-lg border border-white/15 bg-black/80 px-2.5 py-1 text-[12.5px] shadow-pop backdrop-blur-md"
+          : "bottom-2 left-2 max-w-[calc(100%-16px)] rounded-lg bg-black/55 px-2 py-0.5 text-[12px]",
       )}
     >
       {icon}
