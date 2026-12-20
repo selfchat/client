@@ -1681,7 +1681,7 @@ function MailboxDetailsSection({ id }: { id: string }) {
                       // Not yours to update.
                       `selfchat-server ${d.version.version}`
                     ) : (
-                      <ServerVersion status={d.version} name="selfchat-server" update="Update it where it runs." />
+                      <ServerVersion status={d.version} name="selfchat-server" update="Update it where it runs." guide="mailboxes/mailbox-server#update-the-server" />
                     )
                   }
                 />

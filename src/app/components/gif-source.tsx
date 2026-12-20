@@ -236,7 +236,7 @@ function RelayVersion({ address }: { address: string }) {
   if (version.isSuccess && !version.data) return null;
   return (
     <div className="text-[12.5px] text-faint">
-      {version.isPending ? "Checking its version…" : version.data ? <ServerVersion status={version.data} name="selfchat-gif-relay" update="Update it where it runs." /> : errorMessage(version.error)}
+      {version.isPending ? "Checking its version…" : version.data ? <ServerVersion status={version.data} name="selfchat-gif-relay" update="Update it where it runs." guide="run-a-gif-relay#update-it" /> : errorMessage(version.error)}
     </div>
   );
 }

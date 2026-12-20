@@ -38,7 +38,7 @@ import {
   type ExpiresChoice,
   type MaxUsesChoice,
 } from "../lib/invite-limits";
-import { settingsList } from "./settings-window";
+import { settingsHeading, settingsList } from "./settings-window";
 
 type Kind =
   | "invite"
@@ -659,7 +659,8 @@ export function OverviewSection({ community }: { community: Community }) {
         </div>
       )}
       {owner && community.serverCan.pictures && <CommunityPictures community={community} />}
-      <dl className={cn(settingsList, "mt-5")}>
+      <h3 className={cn(settingsHeading, "mt-5")}>About this server</h3>
+      <dl className={cn(settingsList, "-mt-2")}>
         <div className="border-b border-line py-3.5">
           <dt className="font-medium">Community server</dt>
           {/* The address is often the server's key: long, one word, so it's cut to fit with the whole of it in the tooltip. */}
@@ -706,7 +707,7 @@ function CommunityServerVersion({ community }: { community: Community }) {
         ) : !status.data ? (
           "Couldn't reach the server to ask."
         ) : (
-          <ServerVersion status={status.data} update="Whoever runs this server can update it." />
+          <ServerVersion status={status.data} update="Whoever runs this server can update it." guide="communities/create-a-community#update-the-server" />
         )}
       </dd>
     </div>
