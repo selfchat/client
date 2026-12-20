@@ -134,6 +134,7 @@ communities have voice channels instead.
 | **push to talk** | Your voice is sent only while you hold a key you choose. | `PushToTalk`, `talk`, `ptt` (sound names) | hold to talk, PTT (on screen) |
 | **voice activity** | Your voice is sent while you're talking: louder than the **sensitivity**, which is automatic unless you set it. | `VoiceActivity`, `sensitivity_db` | voice detection, VAD, input sensitivity, input mode (on screen: **Send your voice**) |
 | **noise suppression**, **echo cancellation**, **automatic gain control** | What selfchat does to your microphone's sound, each its own switch; together, **sound processing**. | `Processing` | noise cancelling, noise reduction, AEC, AGC (on screen) |
+| **Voice only** | The strongest **noise suppression strength**: also takes out typing, clicks and anything else that isn't a voice. | `NoiseStrength::Voice`, `voice_only` | Krisp, AI noise cancelling, RNNoise (on screen) |
 | **microphone test**, **Hear yourself** | Trying your microphone outside a call: a level meter, and your own voice played back. | `MicTest` | mic check, loopback, monitoring |
 | **Reconnecting…** | A call whose connection dropped, while selfchat gets it back. If it can't, the call ends as dropped. | `reconnecting`, `reconnected` | rejoining, retrying |
 

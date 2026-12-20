@@ -4437,7 +4437,13 @@ export type NewAccount = { profile: Profile; words: string[] }
 /**
  * How strongly background noise is taken out of your microphone.
  */
-export type NoiseStrength = "low" | "moderate" | "high" | "veryHigh"
+export type NoiseStrength = "low" | "moderate" | "high" | "veryHigh" | 
+/**
+ * **Voice only**: the strongest suppression, then a small network
+ * trained on speech that keeps voices and takes out the rest, like
+ * typing and clicks.
+ */
+"voice"
 /**
  * Who sees when you're online.
  */

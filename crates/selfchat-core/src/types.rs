@@ -520,6 +520,10 @@ pub enum NoiseStrength {
     Moderate,
     High,
     VeryHigh,
+    /// **Voice only**: the strongest suppression, then a small network
+    /// trained on speech that keeps voices and takes out the rest, like
+    /// typing and clicks.
+    Voice,
 }
 
 /// What selfchat does to your microphone's sound before sending it. With

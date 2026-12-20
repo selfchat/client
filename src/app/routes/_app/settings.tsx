@@ -196,7 +196,7 @@ const groups: { label: string; pages: Page[] }[] = [
         label: "Voice and video",
         icon: Mic,
         keywords:
-          "microphone speaker headphones volume calls test hear yourself push to talk voice activity sensitivity noise suppression echo cancellation gain shortcuts keys mute turn off sound camera webcam video preview resolution frame rate",
+          "microphone speaker headphones volume calls test hear yourself push to talk voice activity sensitivity noise suppression voice only typing keyboard echo cancellation gain shortcuts keys mute turn off sound camera webcam video preview resolution frame rate",
         body: () => <VoiceSection />,
       },
       {
@@ -3147,6 +3147,7 @@ const NOISE_STRENGTHS: { value: NoiseStrength; label: string }[] = [
   { value: "moderate", label: "Medium" },
   { value: "high", label: "High" },
   { value: "veryHigh", label: "Highest" },
+  { value: "voice", label: "Voice only" },
 ];
 
 /** What selfchat does to your microphone's sound, each its own switch. */
@@ -3163,7 +3164,7 @@ function ProcessingRows({ voice, change }: { voice: VoiceSettings; change: Chang
         <AnimatePresence initial={false}>
           {p.noiseSuppression && (
             <motion.div key="strength" {...collapse} className="overflow-hidden border-b border-line">
-              <Row title="Noise suppression strength" detail="Higher takes out more, and can make your voice sound thinner.">
+              <Row title="Noise suppression strength" detail="Higher takes out more, and can make your voice sound thinner. Voice only also takes out typing and clicks.">
                 <Select label="Noise suppression strength" value={p.noiseStrength} onChange={(noiseStrength) => set({ noiseStrength })} options={NOISE_STRENGTHS} />
               </Row>
             </motion.div>

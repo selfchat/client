@@ -2206,7 +2206,7 @@ async fn send_audio(
 
 /// The jitter buffers to the speakers: every 10 ms, the speakers are topped up
 /// to [`SPEAKER_TARGET`], each voice decoded on its own, then mixed. The echo
-/// canceller hears the mix.
+/// canceller hears what the speakers played since.
 async fn play_audio(
     session: &Session,
     device: &dyn AudioDevice,
@@ -2218,8 +2218,9 @@ async fn play_audio(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
+        lock(&aec).hear_played(speaker);
         for _ in 0..PLAY_PER_TICK {
-            if speaker.buffered() >= SPEAKER_TARGET || !play_one(session, device, speaker, &aec, &meter) {
+            if speaker.buffered() >= SPEAKER_TARGET || !play_one(session, device, speaker, &meter) {
                 break;
             }
         }
@@ -2228,7 +2229,7 @@ async fn play_audio(
 
 /// Mixes the next 20 ms from everyone and plays it. False when nobody had
 /// anything yet.
-fn play_one(session: &Session, device: &dyn AudioDevice, speaker: &Speaker, aec: &Mutex<VoiceProcessor>, meter: &Mutex<Meter>) -> bool {
+fn play_one(session: &Session, device: &dyn AudioDevice, speaker: &Speaker, meter: &Mutex<Meter>) -> bool {
     // Less than one packet left to play: fill in for anyone whose next
     // packet hasn't come. Otherwise wait for it, so topping up never runs
     // ahead of the network and turns packets on their way into late ones.
@@ -2271,12 +2272,6 @@ fn play_one(session: &Session, device: &dyn AudioDevice, speaker: &Speaker, aec:
     // Deafened: keep decoding so the voices pick up cleanly, play silence.
     if session.deaf.load(Ordering::Relaxed) {
         pcm.fill(0.0);
-    }
-    {
-        let mut aec = lock(aec);
-        for half in pcm.chunks(FRAME_10MS) {
-            aec.render(half);
-        }
     }
     lock(meter).speaker.add(&pcm);
     speaker.push(&pcm);

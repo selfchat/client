@@ -995,15 +995,16 @@ async fn play(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
+        lock(&aec).hear_played(speaker);
         for _ in 0..PLAY_PER_TICK {
-            if speaker.buffered() >= SPEAKER_TARGET || !play_next(room, device, speaker, &aec) {
+            if speaker.buffered() >= SPEAKER_TARGET || !play_next(room, device, speaker) {
                 break;
             }
         }
     }
 }
 
-fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec: &Mutex<VoiceProcessor>) -> bool {
+fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker) -> bool {
     let starving = speaker.buffered() < FRAME_SAMPLES;
     let mut voices: Vec<(Arc<Heard>, bool)> = lock(&room.voices).values().map(|h| (h.clone(), false)).collect();
     voices.extend(lock(&room.games).values().map(|h| (h.clone(), true)));
@@ -1053,11 +1054,6 @@ fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker, aec:
     Levels::hold(&room.levels.speaker, level_db(rms(&pcm)));
     if room.deaf.load(Ordering::Relaxed) {
         pcm.fill(0.0);
-    }
-    {
-        let mut aec = lock(aec);
-        let mono: Vec<_> = pcm.chunks_exact(2).map(|p| (p[0] + p[1]) * 0.5).collect();
-        aec.render(&mono);
     }
     speaker.push_stereo(&pcm);
     true
