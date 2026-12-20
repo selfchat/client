@@ -89,8 +89,8 @@ the naming skill ("space" for a community), the naming skill wins.
   for marketing only (the logo is already drawn as outlines).
 - Sizes in use, keep to them: page title `text-[22px]`, dialog title
   `text-xl`, body `text-[13.5px]`/`text-sm`, secondary `text-[12.5px]`,
-  small `text-[11.5px]`, section labels `text-[12px] uppercase
-  tracking-wide text-muted`.
+  small `text-[11.5px]`. In settings, use a 24px page title and a 15px
+  group heading, both in sentence case with `font-display font-semibold`.
 - Weights: regular and `font-medium`; `font-semibold` only with
   `font-display`.
 - Sentence case everywhere. Copy follows AGENTS.md › Titles and
@@ -111,16 +111,39 @@ the naming skill ("space" for a community), the naming skill wins.
 
 ## Patterns
 
-- **Settings windows** (your own Settings and a community's):
-  `SettingsWindow` in `src/app/components/settings-window.tsx`, for any new
-  one too. Sections down a darker side in groups with a line between
-  (`SettingsNavGroup`), the chosen one beside them, close button and Escape
-  (`useEscapeToClose`) at the right, and a preview in `aside` where there's
-  something to see.
-- **Settings page:** `Section` (title, one-sentence description), then flat
-  lists, not cards: `settingsHeading`, then `settingsList` of `Row`s with a
-  line between: title, one-line detail, control on the right (`Switch`,
-  `Select`, `Button size="sm"`).
+- **Settings windows** use `SettingsWindow` and `SettingsNavGroup` from
+  `src/app/components/settings-window.tsx`. Keep the selected section
+  visible, use `useEscapeToClose`, and put a wide window's preview in
+  `aside`. A phone needs a way back to the list.
+- **Settings pages and options** use `src/app/components/settings-ui.tsx`,
+  including in dialogs and call controls. Start a page with `SettingsHeader`
+  and one sentence about what you can do. Personal pages use `Section`,
+  which adds the guide link and breadcrumb. Use `settingsStack` for 24px
+  between groups and 12px after a `GroupHeading`. A heading's optional
+  `note` sits just below it. Use sentence case, without an eyebrow.
+- **Rows** go in a flat `settingsList`. Pick `SwitchRow`, `SelectRow`,
+  `ActionRow` (also `variant="danger"`), `LinkRow` for navigation or
+  `ChoiceRow` inside a labelled radio group. Use `Row` with children for
+  several controls or a slider. Titles are 13.5px medium. Add a 12.5px
+  muted `detail` only if it helps, one sentence with a full stop. Rows
+  start at 56px with 12px above and below the content. Let them grow
+  and controls wrap together on the right.
+
+  ```tsx
+  <div className={settingsStack}>
+    <GroupHeading title="Calls" />
+    <div className={settingsList}>
+      <SwitchRow title="Ring on Do not disturb" checked={ring} onCheckedChange={setRing} />
+    </div>
+  </div>
+  ```
+
+- **Editing** uses `SettingsField` around `Input` or `Textarea`. Keep Save
+  with the draft it saves. Instant changes need no Save. Put destructive
+  actions last and keep a way out. Use `SettingsNote` for help,
+  `SettingsEmpty` for an empty list and `SettingsPreview` for an actual
+  preview. Keep menus compact with `settingsMenuItem` and preserve their
+  roles and keyboard handling.
 - **Dialog:** `Dialog` with a title and one-sentence description; content;
   one primary action at the bottom. Steps inside a dialog slide (`slide`).
 - **Menu:** opens next to its button with `popDown`/`popUp` and
