@@ -5,6 +5,7 @@ import { Outlet, createFileRoute, useNavigate, useParams } from "@tanstack/react
 import { plainText } from "../../lib/markdown";
 import { useState } from "react";
 import { JoinCall } from "../../components/call";
+import { TabMark } from "../../components/settings-ui";
 import { CallDock } from "../../components/call-dock";
 import { AnimatePresence, motion } from "motion/react";
 import { BellOff, ChevronDown, ChevronLeft, MessageCircle, Phone, Plus, Users } from "@selfchat/ui/icons";
@@ -269,7 +270,7 @@ function ChatList() {
         />
 
         {all.length > 0 && (
-          <div role="tablist" aria-label="Show" className="mx-1 mt-2 mb-1 flex gap-1 rounded-xl bg-surface p-1">
+          <div role="tablist" aria-label="Show" className="mx-2 mt-2 mb-1 flex gap-4 border-b border-line">
             {(
               [
                 ["all", "All", all],
@@ -284,15 +285,13 @@ function ChatList() {
                 aria-selected={filter === id}
                 onClick={() => setFilter(id)}
                 className={cn(
-                  "relative isolate flex flex-auto items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] whitespace-nowrap transition-colors",
-                  filter === id ? "font-medium text-fg" : "text-muted hover:text-fg",
+                  "relative -mb-px flex items-center gap-1.5 pt-1 pb-2 text-[12.5px] font-medium whitespace-nowrap transition-colors",
+                  filter === id ? "text-fg" : "text-muted hover:text-fg",
                 )}
               >
-                {filter === id && (
-                  <motion.span layoutId="chat-filter" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg selected" />
-                )}
                 {label}
                 <span className="text-[11px] text-faint">{list.length}</span>
+                {filter === id && <TabMark id="chat-filter" />}
               </button>
             ))}
           </div>

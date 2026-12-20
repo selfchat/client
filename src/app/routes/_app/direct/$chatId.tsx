@@ -1,4 +1,4 @@
-import { GroupHeading, LinkRow, Row, settingsList } from "../../../components/settings-ui";
+import { GroupHeading, LinkRow, Row, settingsList, TabMark } from "../../../components/settings-ui";
 import { useMenuPosition } from "@selfchat/ui";
 import { sharedCommunities, useCommunities } from "../../../core/communities";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -1092,7 +1092,7 @@ function FilesSection({ chatId }: { chatId: string }) {
       ) : (
         <>
           {files.length > 1 && (
-            <div role="tablist" aria-label="Order" className="mt-2 flex gap-1 text-[12px]">
+            <div role="tablist" aria-label="Order" className="mt-2 flex gap-4 border-b border-line text-[12px]">
               {(["newest", "biggest"] as const).map((o) => (
                 <button
                   key={o}
@@ -1100,9 +1100,10 @@ function FilesSection({ chatId }: { chatId: string }) {
                   role="tab"
                   aria-selected={order === o}
                   onClick={() => setOrder(o)}
-                  className={cn("rounded-md px-2 py-0.5", order === o ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg")}
+                  className={cn("relative -mb-px pb-1.5 font-medium transition-colors", order === o ? "text-fg" : "text-muted hover:text-fg")}
                 >
                   {o === "newest" ? "Newest" : "Biggest"}
+                  {order === o && <TabMark id="files-order" />}
                 </button>
               ))}
             </div>

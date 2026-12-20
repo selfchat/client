@@ -1,15 +1,24 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Button, Field, Select, Switch, cn } from "@selfchat/ui";
+import { Button, Field, Select, Switch, cn, spring } from "@selfchat/ui";
+import { motion } from "motion/react";
 import { Check, ChevronRight } from "@selfchat/ui/icons";
 
 export const settingsStack = "flex flex-col [&>*+*]:mt-6 [&>[data-settings-heading]+*]:mt-3 [&>button]:self-start";
 export const settingsHeading = "font-display text-[15px] font-semibold leading-snug text-fg";
-export const settingsTabs = "flex flex-wrap gap-1 rounded-xl bg-surface-2 p-1";
+export const settingsTabs = "flex flex-wrap gap-x-5 border-b border-line";
 export const settingsTab =
-  "relative isolate flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-[13.5px] text-muted hover:text-fg aria-selected:font-medium aria-selected:text-fg";
+  "relative -mb-px flex items-center gap-2 pt-1 pb-2.5 text-[13.5px] font-medium text-muted transition-colors hover:text-fg aria-selected:text-fg [&_svg]:size-4";
 export const settingsList = "border-t border-line";
 export const settingsLine = "min-h-14 border-b border-line py-3 last:border-b-0";
 export const settingsDetail = "mt-0.5 text-[12.5px] leading-relaxed text-muted";
+/**
+ * The line under the chosen tab: volt, on the tab bar's bottom border, as
+ * wide as the label, sliding between tabs. Tabs are never pills.
+ */
+export function TabMark({ id }: { id: string }) {
+  return <motion.span aria-hidden layoutId={id} transition={spring.snappy} className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-volt-text" />;
+}
+
 /** Menu choices keep the menu's hit area, focus handling and keyboard navigation. */
 export const settingsMenuItem =
   "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover focus-visible:bg-hover disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4";

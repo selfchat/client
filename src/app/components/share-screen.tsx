@@ -1,5 +1,4 @@
-import { LinkRow, Row, SelectRow, SwitchRow, settingsDetail, settingsList, settingsMenuItem, settingsTab, settingsTabs } from "./settings-ui";
-import { SettingsNavMark } from "./settings-window";
+import { LinkRow, Row, SelectRow, SwitchRow, settingsDetail, settingsList, settingsMenuItem, settingsTab, settingsTabs, TabMark } from "./settings-ui";
 import { useMenuPosition } from "@selfchat/ui";
 /**
  * Share screen in a call, like the microphone and sound buttons: the button
@@ -275,7 +274,7 @@ export function ScreenPicker() {
             onClick={() => setTab(id)}
             className={settingsTab}
           >
-            {tab === id && <SettingsNavMark id="share-picker-tab" />}
+            {tab === id && <TabMark id="share-picker-tab" />}
             <Icon className="size-4" />
             {label}
           </button>

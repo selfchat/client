@@ -77,14 +77,16 @@ the naming skill ("space" for a community), the naming skill wins.
   readable in both themes, and small grey text (`faint`) on a glow or a
   selection takes `muted` (`--sc-faint: var(--sc-muted)`).
 - **Selected is one look:** the `selected` class (a faint volt wash and
-  edge) with the icon in `volt-text`, for rows, tabs, filters and settings
+  edge) with the icon in `volt-text`, for rows, filters and settings
   sections. A header's switch (`Button size="bar"` with `aria-pressed`)
   gets it by itself. Never grey on grey.
-- **Tabs are pills, never underlines:** the chosen tab gets a `selected`
-  span behind its label (`absolute inset-0 -z-10 rounded-lg`) that slides
-  between tabs with a `layoutId` and `spring.snappy`. Labels keep one
-  weight whichever is chosen, so nothing shifts. Settings use
-  `settingsTabs`/`settingsTab` with `SettingsNavMark`.
+- **Tabs are a flush underline, never pills or boxes:** the tab bar has
+  a `border-b border-line`; each tab is plain text (`font-medium`, `muted`,
+  `fg` when chosen) with `-mb-px`, and the chosen one gets `TabMark`: a 2px
+  `volt-text` line sitting on that border, as wide as the label, sliding
+  between tabs (`layoutId`). Use `settingsTabs`/`settingsTab` with
+  `TabMark` from `settings-ui.tsx`. Labels keep one weight whichever is
+  chosen, so nothing shifts.
 
 ## Type
 

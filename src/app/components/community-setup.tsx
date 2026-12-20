@@ -10,8 +10,7 @@
  * The app reads the links to show what they are as they're pasted, and
  * shows where an invite leads before you join.
  */
-import { LinkRow, SettingsField as Field, settingsList, settingsTab, settingsTabs } from "./settings-ui";
-import { SettingsNavMark } from "./settings-window";
+import { LinkRow, SettingsField as Field, settingsList, settingsTab, settingsTabs, TabMark } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
@@ -157,7 +156,7 @@ function ServerSetup({ onBack, onNext }: { onBack: () => void; onNext: () => voi
             onClick={() => setWay(w)}
             className={settingsTab}
           >
-            {way === w && <SettingsNavMark id="community-setup-way" />}
+            {way === w && <TabMark id="community-setup-way" />}
             {WAY_LABELS[w]}
           </button>
         ))}

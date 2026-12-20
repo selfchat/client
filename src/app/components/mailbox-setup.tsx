@@ -6,8 +6,7 @@
  * prints (`selfchat-server pair`, or its logs) or pasting that link. Either
  * way, the last step names it, with a name already suggested.
  */
-import { GroupHeading, LinkRow, SettingsField as Field, settingsList, settingsTab, settingsTabs } from "./settings-ui";
-import { SettingsNavMark } from "./settings-window";
+import { GroupHeading, LinkRow, SettingsField as Field, settingsList, settingsTab, settingsTabs, TabMark } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
@@ -104,7 +103,7 @@ export function AddServer({ onClose, link }: { onClose: () => void; link?: strin
                   onClick={() => setWay(w.id)}
                   className={settingsTab}
                 >
-                  {way === w.id && <SettingsNavMark id="setup-way" />}
+                  {way === w.id && <TabMark id="setup-way" />}
                   {w.label}
                 </button>
               ))}
