@@ -44,10 +44,10 @@ test("a direct call shows its address, rates and levels", () => {
   assert.equal(r["Codec"], "Opus 32 kbps, 48 kHz mono, 20 ms");
 });
 
-test("a relayed call says so, and a microphone that's off says Off", () => {
+test("a relayed call says so, and a microphone that's off says Silent", () => {
   const r = rows({ ...STATS, direct: false, remote: "euc1-1.relay.example", microphoneDb: null, rttMs: null });
   assert.equal(r["Connection"], "Through a relay · euc1-1.relay.example");
-  assert.equal(r["Microphone"], "Off");
+  assert.equal(r["Microphone"], "Silent");
   assert.equal(r["Round trip"], "–");
 });
 

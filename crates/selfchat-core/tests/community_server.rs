@@ -257,6 +257,12 @@ async fn create_invite_join_and_talk() {
     until("Bob sees Alice talking", Box::new(move || nb2.call_levels().is_some_and(|l| l.talking.contains(&alice2)))).await;
     assert!(nb.community(&made.id).await.unwrap().voice.iter().any(|v| v.channel == lounge && v.identity == alice_id));
 
+    // Call details measure both ends of the voice: Alice's microphone, Bob's speaker.
+    let (na2, nb2) = (na.clone(), nb.clone());
+    until("the levels in call details", Box::new(move || {
+        na2.call_stats().and_then(|s| s.microphone_db).is_some_and(|db| db > -60.0) && nb2.call_stats().and_then(|s| s.speaker_db).is_some_and(|db| db > -60.0)
+    })).await;
+
     // Both apps get an acknowledgement before offering screen sharing.
     let (a, b) = (na.clone(), nb.clone());
     until("screen support", Box::new(move || [a.clone(), b.clone()].iter().all(|n| n.current_call().is_some_and(|c| c.games.is_some())))).await;

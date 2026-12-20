@@ -7,7 +7,7 @@ import type { CodecFamily, ReceiverInfo, SenderInfo } from "./video-codec";
 
 /** "1 frame", "2 frames". */
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const db = (v: number | null) => (v == null ? "Off" : `${v.toFixed(1)} dB`);
+const db = (v: number | null) => (v == null ? "Silent" : `${v.toFixed(1)} dB`);
 
 /** What each kind of network is called on screen. */
 export const NETWORK_TEXT: Record<NetworkKind, string> = {

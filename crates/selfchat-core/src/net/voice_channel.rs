@@ -67,6 +67,8 @@ pub(crate) struct VoiceRoom {
     levels: Levels,
     /// Voice packets sent, for Call details.
     sent: AtomicU64,
+    /// How loud your microphone and what you hear are, for Call details.
+    meter: Mutex<Meter>,
     mic: Arc<AtomicBool>,
     deaf: Arc<AtomicBool>,
     talk: Arc<AtomicBool>,
@@ -368,6 +370,7 @@ impl Net {
             game_seq: AtomicU32::new(0),
             levels: Levels::default(),
             sent: AtomicU64::new(0),
+            meter: Mutex::default(),
             mic: slot.mic.clone(),
             deaf: slot.deaf.clone(),
             talk: slot.talk.clone(),
@@ -834,6 +837,7 @@ async fn speak(
             if !sending {
                 frame.fill(0.0);
             }
+            lock(&room.meter).microphone.add(&frame);
             let active = if stereo { music.as_mut().unwrap() } else { &mut *encoder };
             if let Some(opus) = active.encode(&frame) {
                 let loudness = if sending { VoiceSend::level_of(level) } else { SILENT };
@@ -934,7 +938,7 @@ async fn watch(net: &Weak<Net>, room: &VoiceRoom, id: &str, speaker: &Speaker) {
         stats.loss_percent = (window.loss_percent() * 10.0).round() / 10.0;
         let quality = control.observe(quality_for(stats.rtt_ms, stats.jitter_ms, stats.loss_percent));
         stats.quality = Some(quality);
-        let mut meter = Meter { sent: room.sent.load(Ordering::Relaxed), ..Meter::default() };
+        let mut meter = Meter { sent: room.sent.load(Ordering::Relaxed), ..std::mem::take(&mut *lock(&room.meter)) };
         let loss = stats.loss_percent;
         let mut all = fold_stats(vec![stats], &mut meter, speaker);
         all.loss_percent = loss;
@@ -1055,6 +1059,7 @@ fn play_next(room: &VoiceRoom, device: &dyn AudioDevice, speaker: &Speaker) -> b
     if room.deaf.load(Ordering::Relaxed) {
         pcm.fill(0.0);
     }
+    lock(&room.meter).speaker.add(&pcm);
     speaker.push_stereo(&pcm);
     true
 }
