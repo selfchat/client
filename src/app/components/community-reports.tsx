@@ -9,12 +9,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Flag } from "@selfchat/ui/icons";
-import { Button, Checkbox, Dialog, Field, Spinner, Textarea, collapse, toast } from "@selfchat/ui";
+import { Button, Checkbox, Dialog, Spinner, Textarea, collapse, toast } from "@selfchat/ui";
 import { LIVE, canRemove, type Community } from "../core/communities";
 import { api, errorMessage } from "../core/api";
 import type { Report } from "../core/bindings";
 import { whenText } from "../lib/invite-limits";
-import { settingsList } from "./settings-ui";
+import { Row, SettingsEmpty, SettingsField as Field, settingsList } from "./settings-ui";
 
 /** What's being reported: `message:<id>:<author>` or `member:<identity>`. */
 export function reportTarget(target: string | null): { message: string | null; identity: string } | null {
@@ -76,13 +76,9 @@ export function ReportDialog({ open, onClose, community, target }: { open: boole
         <Field label="What's wrong" hint="Optional. A few words help the moderators.">
           <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1024} rows={3} placeholder="Spam, unkind words, …" data-autofocus />
         </Field>
-        <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">Block {name} too</span>
-            <span className="block text-[12.5px] text-faint">Nothing from them reaches you, here or anywhere else.</span>
-          </span>
+        <Row as="label" title={`Block ${name} too`} detail="Nothing from them reaches you, here or anywhere else.">
           <Checkbox checked={block} onCheckedChange={(on) => setBlock(!!on)} aria-label={`Block ${name} too`} />
-        </label>
+        </Row>
         {error && (
           <p role="alert" className="text-[13px] text-danger">
             {error}
@@ -162,11 +158,7 @@ export function ReportsSection({ community, onClose, onRemove }: { community: Co
             {errorMessage(reports.error)}
           </p>
         ) : list.length === 0 ? (
-          <div className="flex flex-col items-center gap-1 py-4 text-center">
-            <Flag className="size-8 text-faint" />
-            <p className="font-medium">No reports</p>
-            <p className="text-[13px] text-faint">When someone reports a message or a person, it shows here.</p>
-          </div>
+          <SettingsEmpty icon={<Flag />} title="No reports" detail="When someone reports a message or a person, it shows here." />
         ) : (
           <ul className={settingsList}>
             <AnimatePresence initial={false}>
@@ -180,7 +172,7 @@ export function ReportsSection({ community, onClose, onRemove }: { community: Co
                         <span className="font-medium">{name(r.by)}</span> reported {r.message ? "a message from " : ""}
                         <span className="font-medium">{name(r.identity)}</span>
                         {channel && <span className="text-muted"> in #{channel.name}</span>}
-                        <span className="text-faint"> · {whenText(r.at, Date.now())}</span>
+                        <span className="ml-2 text-[12.5px] text-muted">{whenText(r.at, Date.now())}</span>
                       </p>
                       {r.message && <blockquote className="rounded-xl bg-surface-2 px-3 py-2 text-[13px] break-words whitespace-pre-wrap">{r.text || "A message with only files"}</blockquote>}
                       {r.reason && <p className="text-[13px] text-muted">“{r.reason}”</p>}

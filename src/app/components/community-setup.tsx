@@ -10,11 +10,12 @@
  * The app reads the links to show what they are as they're pasted, and
  * shows where an invite leads before you join.
  */
+import { SettingsField as Field } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, ArrowRight, ChevronRight, Eye, Laptop, LogIn, Plus, Server, Users } from "@selfchat/ui/icons";
-import { Button, Dialog, Field, Input, Spinner, cn, collapse, slide, spring } from "@selfchat/ui";
+import { Button, Dialog, Input, Spinner, cn, collapse, slide, spring } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import type { CommunityInvitePreview, CommunityView } from "../core/bindings";
 import { useCommunities } from "../core/communities";

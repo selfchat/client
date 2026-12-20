@@ -14,7 +14,7 @@ import { Check, Copy, Hash, Search, Server, Volume2 } from "@selfchat/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Checkbox, Dialog, Field, Input, Select, Spinner, Switch, Textarea, cn, collapse, toast } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Dialog, Input, Spinner, Textarea, cn, collapse, toast } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import { PrivacyNote } from "./community-setup";
 import { LIVE, canManageChannels, isBelowMe, may, meIn, useCommunities, type Community } from "../core/communities";
@@ -38,7 +38,7 @@ import {
   type ExpiresChoice,
   type MaxUsesChoice,
 } from "../lib/invite-limits";
-import { settingsHeading, settingsList } from "./settings-ui";
+import { ActionRow, ChoiceRow, Row, SelectRow, SettingsEmpty, SettingsField as Field, SwitchRow, settingsDetail, settingsHeading, settingsLine, settingsList } from "./settings-ui";
 
 type Kind =
   | "invite"
@@ -285,21 +285,17 @@ function DeleteCategory({ community, id, onClose }: { community: Community; id: 
             ? `Channels in ${category.name} move above the categories with their messages.`
             : `Delete ${category.name}?`}
           {category.channels.length > 0 && category.channels.every((channel) => may(community, "manageChannels", channel)) && (
-            <label className="mt-3 flex items-start gap-2 text-danger">
+            <Row as="label" title={<span className="text-danger">Delete channels and messages</span>}>
               <Checkbox checked={!!remove} onCheckedChange={(on) => setRemove(on === true ? [...category.channels] : null)} aria-label="Delete channels and messages" />
-              Delete channels and messages
-            </label>
+            </Row>
           )}
           {remove && <span className="mt-2 block text-danger">This permanently deletes {remove.length} channels and all their messages.</span>}
           {hasRules && !remove && (
-            <label className="mt-3 flex items-start gap-2">
+            <Row as="label" title="Keep category permissions"
+              detail={keep ? "Channels that follow this category will keep a copy of its permissions." :
+                "Role permissions will apply instead, so more people may see the messages."}>
               <Checkbox checked={keep} onCheckedChange={(checked) => setKeep(checked === true)} aria-label="Keep category permissions" />
-              <span>
-                <span className="block font-medium text-fg">Keep category permissions</span>
-                {keep ? "Channels that follow this category will keep a copy of its permissions." :
-                  "Channels that follow this category will use role permissions. More people may see their messages."}
-              </span>
-            </label>
+            </Row>
           )}
         </>
       }
@@ -400,13 +396,9 @@ function InviteDialog({ open, onClose, community }: { open: boolean; onClose: ()
             <Spinner />
           </div>
         )}
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="Expires">
-            <Select label="Expires" value={expires} onChange={setExpires} options={EXPIRES_CHOICES} />
-          </Field>
-          <Field label="Max uses">
-            <Select label="Max uses" value={uses} onChange={setUses} options={MAX_USES_CHOICES} />
-          </Field>
+        <div className={settingsList}>
+          <SelectRow title="Expires" value={expires} onChange={setExpires} options={EXPIRES_CHOICES} />
+          <SelectRow title="Max uses" value={uses} onChange={setUses} options={MAX_USES_CHOICES} />
         </div>
         {invite && <SendToFriends link={invite.link} />}
         <AddressRow community={community} />
@@ -452,7 +444,7 @@ function SendToFriends({ link }: { link: string }) {
   if (chats.every((c) => c.kind !== "direct")) return null;
   return (
     <div className="flex flex-col gap-1.5">
-      <h3 className="text-[12px] tracking-wide text-muted uppercase">Send to friends</h3>
+      <h3 className={settingsHeading}>Send to friends</h3>
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your friends" aria-label="Search your friends" className="pl-9" />
@@ -553,7 +545,7 @@ export function InvitesList({ community }: { community: Community }) {
           </div>
         )
       ) : invites.length === 0 ? (
-        <p className="text-[13px] text-faint">No invite links work right now.</p>
+        <SettingsEmpty title="No invite links work right now" />
       ) : (
         <div role="table" aria-label="Invite links" className="@container">
           <div role="row" className={cn(INVITE_COLUMNS, "pb-2.5 text-[13px] font-medium @max-[480px]:hidden")}>
@@ -641,7 +633,7 @@ export function OverviewSection({ community }: { community: Community }) {
         <Input value={name} onChange={(e) => setName(e.target.value)} readOnly={!owner} maxLength={100} aria-label="Community name" />
       </Field>
       {(owner || community.description) && (
-        <Field label="Description" hint={owner ? "What the community is for. People see it before they join." : undefined}>
+        <Field label="Description" hint={owner ? "Tell people what the community is for before they join." : undefined}>
           <Textarea value={description} onChange={(e) => setDescription(e.target.value)} readOnly={!owner} maxLength={1024} rows={3} aria-label="Description" />
         </Field>
       )}
@@ -659,31 +651,30 @@ export function OverviewSection({ community }: { community: Community }) {
         </div>
       )}
       {owner && community.serverCan.pictures && <CommunityPictures community={community} />}
-      <h3 className={cn(settingsHeading, "mt-5")}>About this server</h3>
-      <dl className={cn(settingsList, "-mt-2")}>
-        <div className="border-b border-line py-3.5">
-          <dt className="font-medium">Community server</dt>
-          {/* The address is often the server's key: long, one word, so it's cut to fit with the whole of it in the tooltip. */}
-          <dd className="mt-0.5 truncate font-mono text-[12px] text-faint" data-tooltip={community.address}>
-            {community.address}
-          </dd>
-        </div>
-        {may(community, "seeServerVersion") && <CommunityServerVersion community={community} />}
-        <div className="py-3.5">
-          <dt className="font-medium">Your roles</dt>
-          <dd className="mt-0.5 text-[13px] text-faint">{myRolesText(community)}</dd>
-        </div>
-      </dl>
+      <div className="mt-2">
+        <h3 className={settingsHeading}>About this server</h3>
+        <dl className={cn(settingsList, "mt-3")}>
+          <div className={settingsLine}>
+            <dt className="font-medium">Community server</dt>
+            {/* The address is often the server's key: long, one word, so it's cut to fit with the whole of it in the tooltip. */}
+            <dd className="mt-0.5 truncate font-mono text-[12px] text-faint" data-tooltip={community.address}>
+              {community.address}
+            </dd>
+          </div>
+          {may(community, "seeServerVersion") && <CommunityServerVersion community={community} />}
+          <div className="py-3.5">
+            <dt className="font-medium">Your roles</dt>
+            <dd className={settingsDetail}>{myRolesText(community)}</dd>
+          </div>
+        </dl>
+      </div>
       <PrivacyNote />
       {meIn(community)?.owner && community.serverCan.deleteCommunity && (
-        <div className="mt-5 flex items-center gap-4 border-t border-line pt-5">
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">Delete community</span>
-            <span className="block text-[12.5px] text-faint">Deletes it for everyone, with its channels, messages and files.</span>
-          </span>
-          <Button variant="danger" onClick={() => show("deleteCommunity", community.id)}>
+        <div className={settingsList}>
+          <ActionRow title="Delete community" detail="Deletes it for everyone, with its channels, messages and files."
+            variant="danger" onClick={() => show("deleteCommunity", community.id)}>
             Delete community
-          </Button>
+          </ActionRow>
         </div>
       )}
     </form>
@@ -699,9 +690,9 @@ function CommunityServerVersion({ community }: { community: Community }) {
     retry: false,
   });
   return (
-    <div className="border-b border-line py-3.5">
+    <div className={settingsLine}>
       <dt className="font-medium">Server version</dt>
-      <dd className="mt-0.5 text-[13px] text-faint">
+      <dd className={settingsDetail}>
         {status.isPending ? (
           "Checking…"
         ) : !status.data ? (
@@ -789,20 +780,18 @@ function ChannelSettingsEditor({
           <Textarea value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={1024} rows={2} placeholder="What people talk about here" />
         </Field>
         {text && (
-          <Field label="Slow mode" hint="Time between messages from the same person. People who can manage messages are exempt.">
-            <Select label="Slow mode" value={String(slow)} onChange={(value) => setSlow(Number(value))}
+          <SelectRow title="Slow mode" detail="Sets the time between messages from one person, except for people who can manage messages."
+            value={String(slow)} onChange={(value) => setSlow(Number(value))}
               options={[0, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 21600].map((seconds) => ({
                 value: String(seconds), label: seconds === 0 ? "Off" : seconds < 60 ? `${seconds} seconds` :
                   seconds < 3600 ? (seconds === 60 ? "1 minute" : `${seconds / 60} minutes`) : seconds === 3600 ? "1 hour" : "6 hours",
               }))} />
-          </Field>
         )}
         {!text && (
-          <Field label="Sound quality" hint="Fixed rates need an excellent direct connection.">
-            <Select label="Sound quality" value={String(quality)} onChange={(value) => setQuality(Number(value))}
+          <SelectRow title="Sound quality" detail="Fixed rates need an excellent direct connection."
+            value={String(quality)} onChange={(value) => setQuality(Number(value))}
               options={[...new Set([0, 32, 64, 96, 128, 192, 256, 320, 400, 510, channel.voiceKbps ?? 0])].sort((a, b) => a - b)
                 .map((kbps) => ({ value: String(kbps), label: kbps ? `${kbps} kbps` : "Automatic" }))} />
-          </Field>
         )}
         {!text && (
           <Field label="Most people at once" hint={`Up to ${VOICE_LIMIT}, or leave it empty for any number. People who may move others can still join when it's full.`}>
@@ -889,19 +878,12 @@ function NotificationsEditor({ open, onClose, community }: { open: boolean; onCl
   const mode = useCommunityPrefs((s) => s.prefs[community.id]?.notifications ?? "all");
   const setPrefs = useCommunityPrefs((s) => s.set);
   return (
-    <CommunityEditor open={open} onClose={onClose} title="Notification settings" description={`What ${community.name} may bring to your attention.`}>
+    <CommunityEditor open={open} onClose={onClose} title="Notification settings" description={`Choose which messages from ${community.name} notify you.`}>
       <div className={settingsList}>
-        <Field label="Notify me about" className="border-b border-line py-3">
-          <Select label="Notify me about" value={mode} onChange={(notifications) => setPrefs(community.id, { notifications })}
+        <SelectRow title="Notify me about" value={mode} onChange={(notifications) => setPrefs(community.id, { notifications })}
             options={(Object.keys(NOTIFY) as NotifyMode[]).map((value) => ({ value, label: NOTIFY[value] }))} />
-        </Field>
-        <div className="flex items-center gap-3 py-3">
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">Mute this community</span>
-            <span className="block text-[12.5px] text-faint">No notifications and no unread dot. Mentions still show a number.</span>
-          </span>
-          <Switch checked={community.muted} onCheckedChange={(on) => setMuted(community.id, on)} label="Mute this community" />
-        </div>
+        <SwitchRow title="Mute this community" detail="Hides notifications and the unread dot, but mentions still show a number."
+          checked={community.muted} onCheckedChange={(on) => setMuted(community.id, on)} />
       </div>
     </CommunityEditor>
   );
@@ -963,60 +945,43 @@ function AddChannelDialog({ open, onClose, community, categoryId }: { open: bool
         <Field label="Name">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "text" ? "new-channel" : "Quiet corner"} maxLength={40} data-autofocus />
         </Field>
-        <div role="radiogroup" aria-label="Type" className="grid grid-cols-2 gap-2">
+        <div role="radiogroup" aria-label="Type" className={settingsList}>
           {(
             [
-              ["text", "Channel", "Messages and files", <Hash key="t" />],
-              ["voice", "Voice channel", "Talk out loud", <Volume2 key="v" />],
+              ["text", "Channel", "Send messages and files.", <Hash key="t" />],
+              ["voice", "Voice channel", "Talk out loud.", <Volume2 key="v" />],
             ] as const
           ).map(([value, title, detail, icon]) => (
-            <button
-              key={value}
-              type="button"
-              role="radio"
-              aria-checked={kind === value}
-              onClick={() => setKind(value)}
-              className={cn(
-                "flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors [&_svg]:size-4",
-                kind === value ? "border-volt/60 bg-volt-soft" : "border-line bg-surface hover:border-line-strong",
-              )}
-            >
-              <span className="text-muted">{icon}</span>
-              <span>
-                <span className="block text-[13.5px] font-medium">{title}</span>
-                <span className="block text-[12px] text-faint">{detail}</span>
-              </span>
-            </button>
+            <ChoiceRow key={value} title={title} detail={detail} picture={icon}
+              checked={kind === value} onClick={() => setKind(value)} />
           ))}
         </div>
-        <Field label="Category">
-          <Select
-            label="Category"
+        <div className={settingsList}>
+          <SelectRow
+            title="Category"
             value={category}
             onChange={setCategory}
             options={[{ value: "", label: "No category" }, ...community.categories.filter((k) => may(community, "manageChannels", k.id)).map((k) => ({ value: k.id, label: k.name }))]}
           />
-        </Field>
-        {roles.length > 0 && (
-          <div className="rounded-xl border border-line bg-surface p-3">
-            <label className="flex items-center justify-between gap-2 font-medium">
-              Private channel
-              <Switch checked={restricted} onCheckedChange={setRestricted} label="Private channel" />
-            </label>
-            {restricted && (
-              <fieldset className="mt-2 max-h-40 overflow-y-auto">
-                <legend className="text-[13px] text-muted">Choose who can see this channel. Owners and people who manage the community always have access.</legend>
-                {roles.map((r) => (
-                  <label key={r.id} className="flex items-center gap-2 py-1.5">
-                    <Checkbox checked={chosen.includes(r.id)} aria-label={r.name} onCheckedChange={(on) =>
-                      setSelected((ids) => on === true ? [...ids, r.id] : ids.filter((id) => id !== r.id))} />
-                    {r.name}
-                  </label>
-                ))}
-              </fieldset>
+          {roles.length > 0 && (
+            <SwitchRow title="Private channel" checked={restricted} onCheckedChange={setRestricted} />
+          )}
+          <AnimatePresence initial={false}>
+            {roles.length > 0 && restricted && (
+              <motion.div key="roles" {...collapse} className="overflow-hidden">
+                <fieldset className="max-h-40 overflow-y-auto">
+                  <legend className={settingsDetail}>Choose who can see this channel. Owners and people who manage the community always have access.</legend>
+                  {roles.map((r) => (
+                    <Row as="label" key={r.id} title={r.name}>
+                      <Checkbox checked={chosen.includes(r.id)} aria-label={r.name} onCheckedChange={(on) =>
+                        setSelected((ids) => on === true ? [...ids, r.id] : ids.filter((id) => id !== r.id))} />
+                    </Row>
+                  ))}
+                </fieldset>
+              </motion.div>
             )}
-          </div>
-        )}
+          </AnimatePresence>
+        </div>
         <p className="text-[13px] text-muted" role="status">
           {allowed ? (
             <>

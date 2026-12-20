@@ -4,7 +4,7 @@
  * server of yours (or a friend's that shares GIF search) always searches
  * first; this says what happens without one.
  */
-import { settingsDetail, settingsLine } from "./settings-ui";
+import { ChoiceRow } from "./settings-ui";
 import { ServerVersion } from "./server-version";
 import { Fragment, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -104,27 +104,7 @@ export function GifSourceChoice({ className }: { className?: string }) {
         const on = shown === o.value;
         return (
           <Fragment key={o.value}>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => void choose(o.value)}
-              className={cn(settingsLine, "flex items-center gap-3 text-left")}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
-                  on ? "border-volt bg-volt" : "border-line-strong",
-                )}
-              >
-                {on && <span className="size-1.5 rounded-full bg-on-volt" />}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">{o.title}</span>
-                <span className={cn(settingsDetail, "block")}>{o.detail}</span>
-              </span>
-            </button>
+            <ChoiceRow title={o.title} detail={o.detail} checked={on} onClick={() => void choose(o.value)} />
             <AnimatePresence initial={false}>
               {on && o.value === "ownRelay" && (
                 <motion.div key="own-relay" {...collapse} className="overflow-hidden">
@@ -176,7 +156,7 @@ export function OwnRelay({ saved, onSaved, onCancel }: { saved: string | null; o
   };
   if (!editing && saved) {
     return (
-      <div className="border-b border-line pb-3 pl-7">
+      <div className="border-b border-line pb-3">
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-muted">{saved}</span>
           <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
@@ -189,7 +169,7 @@ export function OwnRelay({ saved, onSaved, onCancel }: { saved: string | null; o
   }
   return (
     <form
-      className="flex flex-col gap-2 border-b border-line pb-3 pl-7"
+      className="flex flex-col gap-2 border-b border-line pb-3"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -269,7 +249,7 @@ function OwnKeys() {
     }
   };
   return (
-    <div className="flex flex-col gap-2 border-b border-line pb-3 pl-7">
+    <div className="flex flex-col gap-2 border-b border-line pb-3">
       {/* What a key on one device means, before anyone adds one. */}
       <p className="rounded-lg bg-surface-2 px-3 py-2 text-[12.5px] leading-relaxed text-muted">
         Only on this device: your other phones and computers search another way until you add a key there too. GIFs you send still

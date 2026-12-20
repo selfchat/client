@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Button, Field, Select, Switch, cn } from "@selfchat/ui";
-import { ChevronRight } from "@selfchat/ui/icons";
+import { Check, ChevronRight } from "@selfchat/ui/icons";
 
 export const settingsStack = "flex flex-col [&>*+*]:mt-6 [&>[data-settings-heading]+*]:mt-3 [&>button]:self-start";
 export const settingsHeading = "font-display text-[15px] font-semibold leading-snug text-fg";
@@ -44,13 +44,13 @@ type Words = { title: ReactNode; detail?: ReactNode; picture?: ReactNode };
 
 function RowWords({ title, detail, picture }: Words) {
   return (
-    <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
+    <span className="flex min-w-0 flex-1 basis-40 items-center gap-3">
       {picture}
-      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <div className="text-[13.5px] font-medium text-fg">{title}</div>
-        {detail != null && <div className={settingsDetail}>{detail}</div>}
-      </div>
-    </div>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <span className="block text-[13.5px] font-medium text-fg">{title}</span>
+        {detail != null && <span className={cn(settingsDetail, "block")}>{detail}</span>}
+      </span>
+    </span>
   );
 }
 
@@ -64,9 +64,9 @@ export function Row({ as: Tag = "div", children, className, ...words }: Words & 
     <Tag className={cn(settingsLine, "flex flex-wrap items-center gap-x-4 gap-y-2", className)}>
       <RowWords {...words} />
       {children != null && (
-        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 [&>[role=combobox]]:w-48 [&>[role=combobox]]:max-w-full">
+        <span className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 [&>[role=combobox]]:w-48 [&>[role=combobox]]:max-w-full">
           {children}
-        </div>
+        </span>
       )}
     </Tag>
   );
@@ -110,6 +110,22 @@ export function LinkRow({ icon, title, detail, value, onClick, ...props }: Pick<
       <RowWords title={title} detail={detail} picture={icon && <span className="shrink-0 text-muted">{icon}</span>} />
       {value && <span className="text-[12.5px] text-muted">{value}</span>}
       {!props.disabled && <ChevronRight className="size-4 shrink-0 text-faint group-aria-expanded:rotate-90 group-hover:text-fg" />}
+    </button>
+  );
+}
+
+/** A choice in a labelled radio group. Keep the selection mark in the control column. */
+export function ChoiceRow({ checked, onClick, value, ...words }: Words & {
+  checked: boolean;
+  onClick: () => void;
+  value?: ReactNode;
+}) {
+  return (
+    <button type="button" role="radio" aria-checked={checked} onClick={onClick}
+      className={cn(settingsLine, "flex w-full items-center gap-3 text-left hover:bg-hover [&_svg]:size-4")}>
+      <RowWords {...words} />
+      {value}
+      <span className="size-4 shrink-0 text-volt-text">{checked && <Check />}</span>
     </button>
   );
 }

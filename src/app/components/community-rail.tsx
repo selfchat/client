@@ -1,3 +1,4 @@
+import { SettingsField as Field } from "./settings-ui";
 import { useCommunitySection, SECTIONS } from "./community-settings";
 import { createInvite } from "./community-dialogs";
 import { may, meIn } from "../core/communities";
@@ -42,7 +43,7 @@ import {
   X,
 } from "@selfchat/ui/icons";
 import { useAppState, useChats, useUpdateSettings } from "../core/queries";
-import { Avatar, Button, Dialog, Field, Input, Pane, cn, collapse, spring } from "@selfchat/ui";
+import { Avatar, Button, Dialog, Input, Pane, cn, collapse, spring } from "@selfchat/ui";
 import { canManageChannels, firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
 import { MUTE_FOR, NOTIFY, useCommunityPrefs } from "../lib/community-prefs";
 import { errorMessage } from "../core/errors";
