@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { LogOut, Mic, MicOff, Volume2, VolumeOff } from "@selfchat/ui/icons";
-import { Avatar, cn, fade, toast } from "@selfchat/ui";
+import { Avatar, SpeakingRing, cn, fade, toast } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useCall, useContactPictures, useProfile } from "../core/queries";
 import { MonitorUp } from "@selfchat/ui/icons";
@@ -111,23 +111,12 @@ export function useVoiceChannel(community: Community, channel: Channel): VoicePe
   return people;
 }
 
-const RING = { xs: "rounded-[10px] ring-2", md: "rounded-[15px] ring-2", xl: "rounded-[30px] ring-[3px]" } as const;
-
 /** A picture with a ring around it while its person talks. */
 export function TalkingAvatar({ person, size }: { person: VoicePerson; size: "xs" | "md" | "xl" }) {
   return (
     <span className="relative inline-flex shrink-0">
       <Avatar name={person.name} color={person.color} src={person.avatar} size={size} />
-      <AnimatePresence>
-        {person.talking && (
-          <motion.span
-            key="talking"
-            {...fade}
-            aria-hidden
-            className={`pointer-events-none absolute -inset-[3px] ring-success ${RING[size]}`}
-          />
-        )}
-      </AnimatePresence>
+      <SpeakingRing on={person.talking} size={size} />
       {person.talking && <span className="sr-only">{person.name} is talking</span>}
     </span>
   );

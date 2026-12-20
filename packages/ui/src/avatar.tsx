@@ -1,4 +1,6 @@
+import { AnimatePresence, motion } from "motion/react";
 import { cn } from "./cn";
+import { speaking } from "./motion";
 import { Avatar as AvatarRoot, AvatarBadge, AvatarFallback, AvatarImage } from "./shadcn/avatar";
 
 function initials(name: string) {
@@ -87,6 +89,48 @@ export function Avatar({
         </AvatarBadge>
       )}
     </AvatarRoot>
+  );
+}
+
+/** The ring's corners run alongside the picture's, a gap away. */
+const rings = {
+  "2xs": ["-inset-[2px] rounded-full", "border-[1.5px]"],
+  xs: ["-inset-[4px] rounded-[11px]", "border-2"],
+  sm: ["-inset-[4px] rounded-[13px]", "border-2"],
+  md: ["-inset-[4px] rounded-[16px]", "border-2"],
+  lg: ["-inset-[6px] rounded-[25px]", "border-[2.5px]"],
+  xl: ["-inset-[7px] rounded-[34px]", "border-[3px]"],
+} as const;
+
+/**
+ * Around an `Avatar` of the same size, in a `relative` box, while its person
+ * talks: a ring with a soft glow, and ripples going out from big pictures.
+ */
+export function SpeakingRing({ on, size = "md" }: { on: boolean; size?: keyof typeof sizes }) {
+  const big = size === "lg" || size === "xl";
+  const [place, line] = rings[size];
+  return (
+    <AnimatePresence initial={false}>
+      {on && (
+        <motion.span key="speaking" {...speaking} aria-hidden className={cn("pointer-events-none absolute", place)}>
+          {big && (
+            <>
+              <span className="sc-ripple absolute inset-0 rounded-[inherit] border-2 border-speaking" />
+              <span className="sc-ripple absolute inset-0 rounded-[inherit] border-2 border-speaking [animation-delay:0.9s]" />
+            </>
+          )}
+          <span
+            className={cn(
+              "absolute inset-0 rounded-[inherit] border-speaking",
+              line,
+              big
+                ? "shadow-[0_0_22px_color-mix(in_oklab,var(--sc-speaking)_45%,transparent)]"
+                : "shadow-[0_0_8px_color-mix(in_oklab,var(--sc-speaking)_50%,transparent)]",
+            )}
+          />
+        </motion.span>
+      )}
+    </AnimatePresence>
   );
 }
 

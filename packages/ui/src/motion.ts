@@ -67,6 +67,13 @@ export const reactionPop = {
   exit: { opacity: 0, scale: 0.6, transition: leave },
 };
 
+/** The ring around someone as they start talking: lands at once, and lets go slowly, so short pauses don't flicker. */
+export const speaking = {
+  initial: { opacity: 0, scale: 0.9 },
+  animate: { opacity: 1, scale: 1, transition: { ...spring.bouncy, damping: 18, opacity: { duration: 0.08 } } },
+  exit: { opacity: 0, scale: 0.97, transition: { duration: 0.25, ease: [0.4, 0, 1, 1] as [number, number, number, number] } },
+};
+
 /** Something new arriving in a list (a message, a reaction). */
 export const arrive = {
   initial: { opacity: 0, y: 8 },

@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, ChevronUp, LayoutGrid, Maximize, Maximize2, MicOff, MonitorUp, MonitorX, UserPlus, Users, Video, Volume2, VolumeOff, X } from "@selfchat/ui/icons";
-import { Avatar, Button, Shimmer, cn, collapse, fade, pop, spring } from "@selfchat/ui";
+import { Avatar, Button, Shimmer, SpeakingRing, cn, collapse, fade, pop, spring } from "@selfchat/ui";
 import type { CallInfo, CallQuality, ChatSummary } from "../core/api";
 import { may, type Channel, type Community } from "../core/communities";
 import { useCall, useProfile } from "../core/queries";
@@ -568,10 +568,12 @@ function PersonTile({ person: p, menu, onWatch }: { person: StagePerson; menu: S
         </button>
       )}
       {!onWatch && <span {...trigger} aria-label={`${p.name}'s profile`} className="relative flex cursor-pointer rounded-[27px]">
-        <span className="@max-[200px]:hidden">
+        <span className="relative @max-[200px]:hidden">
+          <SpeakingRing on={p.talking} size="xl" />
           <Avatar name={p.name} color={p.color} src={p.avatar} size="xl" />
         </span>
-        <span className="@min-[200px]:hidden">
+        <span className="relative @min-[200px]:hidden">
+          <SpeakingRing on={p.talking} size="lg" />
           <Avatar name={p.name} color={p.color} src={p.avatar} size="lg" />
         </span>
       </span>}
@@ -621,7 +623,20 @@ function PersonTile({ person: p, menu, onWatch }: { person: StagePerson; menu: S
         )
       )}
       <AnimatePresence>
-        {p.talking && <motion.span key="talking" {...fade} aria-hidden className="pointer-events-none absolute inset-0 rounded-2xl ring-2 ring-success ring-inset" />}
+        {/* With their camera on there's no picture to ring, so the whole tile is; otherwise its edge only warms up. */}
+        {p.talking && (
+          <motion.span
+            key="talking"
+            {...fade}
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute inset-0 rounded-2xl ring-inset",
+              onWatch
+                ? "shadow-[inset_0_0_26px_color-mix(in_oklab,var(--sc-speaking)_38%,transparent)] ring-[2.5px] ring-speaking"
+                : "ring-1 ring-speaking/45",
+            )}
+          />
+        )}
       </AnimatePresence>
       {p.talking && <span className="sr-only">{p.name} is talking</span>}
     </motion.li>

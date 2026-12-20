@@ -336,6 +336,23 @@
   }
 }
 
+/* Someone talking: rings drifting out from their picture. A looping
+   indicator, like typing dots, so plain CSS. */
+.sc-ripple {
+  animation: sc-ripple 1.8s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+@keyframes sc-ripple {
+  from {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  70%,
+  to {
+    opacity: 0;
+    transform: scale(1.28);
+  }
+}
+
 /* Shimmer: a light band sweeping across text that's still checking. A
    looping indicator, like a spinner, so plain CSS rather than Motion. The
    text keeps its own colour; the band is the same colour, faded. */
@@ -362,6 +379,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sc-ripple {
+    display: none;
+  }
   .sc-shimmer {
     animation: none;
     -webkit-text-fill-color: currentColor;

@@ -80,7 +80,8 @@ picture's place in the chat is its own.
 - **Use the presets** in `@selfchat/ui` (`packages/ui/src/motion.ts`):
   `fade` (overlays), `popUp` / `popDown` (menus and popovers opening above
   or below their button), `pop` (dialogs, centred panels), `arrive` (a new
-  item in a list), `reactionPop` (a reaction landing on a message), `collapse` (bars that open in place), `slide` (the next step of a
+  item in a list), `reactionPop` (a reaction landing on a message), `speaking` (the ring around
+  someone talking), `collapse` (bars that open in place), `slide` (the next step of a
   flow replacing the last), `spring.snappy`,
   `spring.smooth` and `spring.bouncy` (small things landing), `ease`. Add a preset there rather than one-off
   values.
