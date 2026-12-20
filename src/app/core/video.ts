@@ -6,12 +6,12 @@
  * The core only carries the encoded frames (see lib/video-codec.ts and
  * src-tauri/src/video.rs).
  */
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { api, errorMessage, type CallInfo } from "./api";
 import { useVideoSettings } from "./voice";
 import { useCamera } from "../components/camera";
-import { CAN_DO_VIDEO, SAFE_CODECS, VideoHub, VideoSender, capabilities, pumpTrack, setChosenCodec, setHardwareAcceleration, type CodecFamily, type SenderInfo } from "../lib/video-codec";
+import { CAN_DO_VIDEO, SAY_WITHIN_MS, VideoHub, VideoSender, capabilities, commonCodecs, pumpTrack, setChosenCodec, setHardwareAcceleration, type CodecFamily, type SenderInfo } from "../lib/video-codec";
 import { decodeVideoMessage, type VideoTrackName } from "../lib/video-frame";
 
 /** The sharpest camera picture sent in a group call of three or more. */
@@ -115,14 +115,29 @@ function tellDecodes() {
     .catch(() => (toldDecodes = false));
 }
 
-/** The codec families everyone you send to can decode. */
-function receiverCodecs(call: CallInfo): CodecFamily[] {
-  let common: CodecFamily[] | null = null;
-  for (const p of call.people) {
-    const theirs = (p.videoCodecs?.length ? p.videoCodecs : SAFE_CODECS) as CodecFamily[];
-    common = common ? common.filter((c) => theirs.includes(c)) : theirs;
-  }
-  return common ?? [];
+/**
+ * The codec families everyone in your call or voice channel can decode,
+ * the same way in both. Looks again once someone new has had time to say.
+ */
+function useReceivers(call: CallInfo | null): string {
+  const came = useRef<{ call: string | null; at: Map<string, number> }>({ call: null, at: new Map() });
+  const [, again] = useState(0);
+  const id = call?.id ?? null;
+  if (came.current.call !== id) came.current = { call: id, at: new Map() };
+  const at = came.current.at;
+  const people = call?.people ?? [];
+  const now = performance.now();
+  for (const key of [...at.keys()]) if (people.every((p) => p.identity !== key)) at.delete(key);
+  for (const p of people) if (!at.has(p.identity)) at.set(p.identity, now);
+  const told = people.map((p) => ({ codecs: (p.videoCodecs ?? []) as CodecFamily[], hereMs: now - at.get(p.identity)! }));
+  const waits = told.filter((p) => p.codecs.length === 0 && p.hereMs < SAY_WITHIN_MS).map((p) => SAY_WITHIN_MS - p.hereMs);
+  const wait = waits.length > 0 ? Math.min(...waits) : null;
+  useEffect(() => {
+    if (wait == null) return;
+    const t = setTimeout(() => again((n) => n + 1), wait + 10);
+    return () => clearTimeout(t);
+  }, [wait]);
+  return commonCodecs(told).join(",");
 }
 
 /** One of your tracks going out while it's on: encoded, adapted, sent. */
@@ -163,7 +178,7 @@ function useSender(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, track, !!limits, name, setMine]);
   // What the others can decode, and how the connection is doing.
-  const codecs = call ? receiverCodecs(call).join(",") : "";
+  const codecs = useReceivers(call);
   useEffect(() => sender.current?.setReceivers(codecs ? (codecs.split(",") as CodecFamily[]) : []), [codecs, sender.current]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => sender.current?.setQuality(call?.quality ?? null), [call?.quality, sender.current]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {

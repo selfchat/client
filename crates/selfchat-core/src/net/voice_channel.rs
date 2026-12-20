@@ -28,7 +28,7 @@ use std::sync::atomic::AtomicU64;
 use selfchat_proto::community::{CommunityRequest, CommunityResponse, VoiceAudio, VoiceMember, VoiceSend, SILENT};
 
 use super::*;
-use selfchat_proto::community_screen::{GameAudio, Presence, Screen, MAX_SCREEN};
+use selfchat_proto::community_screen::{ChannelCodecs, GameAudio, Presence, Screen, MAX_SCREEN};
 use crate::GameActivity;
 
 #[derive(Default)]
@@ -36,6 +36,9 @@ struct Activity {
     mine: Option<GameActivity>,
     screen: bool,
     seen: HashMap<u32, (Instant, Presence)>,
+    /// The video codecs each seat can play, once it says: kept as long as
+    /// its presence. Older apps never say.
+    codecs: HashMap<u32, Vec<VideoCodec>>,
     out: TrackOut,
 }
 
@@ -152,7 +155,9 @@ impl VoiceRoom {
 
     /// Everyone else in the channel, for the call's people.
     fn people(&self) -> Vec<CallPerson> {
-        lock(&self.members)
+        let members = lock(&self.members).clone();
+        let activity = lock(&self.activity);
+        members
             .iter()
             .filter(|m| m.identity != self.me)
             .map(|m| CallPerson {
@@ -162,8 +167,8 @@ impl VoiceRoom {
                 quality: None,
                 reconnecting: false,
                 camera: false,
-                screen: lock(&self.activity).seen.get(&m.id).is_some_and(|(_, p)| p.screen),
-                video_codecs: Vec::new(),
+                screen: activity.seen.get(&m.id).is_some_and(|(_, p)| p.screen),
+                video_codecs: activity.codecs.get(&m.id).into_iter().flatten().map(|c| crate::codec_name(*c).to_owned()).collect(),
             })
             .collect()
     }
@@ -174,6 +179,19 @@ impl VoiceRoom {
         let state = lock(&self.activity);
         let p = Presence { seat, channel, screen: state.screen, game: state.mine.clone() };
         if let Some(bytes) = p.encode() {
+            let _ = self.conn().send_datagram(bytes.into());
+        }
+    }
+
+    /// Tells the others which video codecs this device can play, as a call
+    /// does, so a screen shared here goes out in the best one for everyone.
+    fn announce_codecs(&self, codecs: Vec<VideoCodec>) {
+        // Not found yet: say nothing rather than "none".
+        if codecs.is_empty() {
+            return;
+        }
+        let said = ChannelCodecs { seat: self.seat.load(Ordering::SeqCst), channel: &self.channel(), codecs }.encode();
+        if let Some(bytes) = said {
             let _ = self.conn().send_datagram(bytes.into());
         }
     }
@@ -689,7 +707,9 @@ async fn announce(net: &Weak<Net>, room: &Arc<VoiceRoom>) {
         let changed = {
             let mut state = lock(&room.activity);
             let n = state.seen.len();
-            state.seen.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(6));
+            let Activity { seen, codecs, .. } = &mut *state;
+            seen.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(6));
+            codecs.retain(|seat, _| seen.contains_key(seat));
             if !state.seen.contains_key(&room.seat.load(Ordering::SeqCst)) {
                 state.screen = false;
                 state.mine = None;
@@ -700,6 +720,8 @@ async fn announce(net: &Weak<Net>, room: &Arc<VoiceRoom>) {
             if let Some(n) = net.upgrade() { n.voice_people_changed(room); }
         }
         room.announce();
+        let decodes = net.upgrade().map(|n| lock(&n.video_decodes).clone());
+        room.announce_codecs(decodes.unwrap_or_default());
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
@@ -726,6 +748,18 @@ async fn hear(net: &Weak<Net>, room: &Arc<VoiceRoom>, conn: &Connection) {
                 let changed = state.seen.get(&p.seat).is_none_or(|(_, old)| old != &p);
                 state.seen.insert(p.seat, (Instant::now(), p));
                 changed
+            };
+            if changed {
+                if let Some(n) = net.upgrade() { n.voice_people_changed(room); }
+            }
+            continue;
+        }
+        if let Some(p) = ChannelCodecs::decode(&datagram) {
+            if p.channel != room.channel() || room.identity_of(p.seat).is_none() { continue; }
+            let changed = {
+                let mut state = lock(&room.activity);
+                // Kept only with the seat's presence, which comes first.
+                state.seen.contains_key(&p.seat) && state.codecs.insert(p.seat, p.codecs.clone()).as_ref() != Some(&p.codecs)
             };
             if changed {
                 if let Some(n) = net.upgrade() { n.voice_people_changed(room); }

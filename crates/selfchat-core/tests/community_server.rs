@@ -263,6 +263,16 @@ async fn create_invite_join_and_talk() {
         na2.call_stats().and_then(|s| s.microphone_db).is_some_and(|db| db > -60.0) && nb2.call_stats().and_then(|s| s.speaker_db).is_some_and(|db| db > -60.0)
     })).await;
 
+    // Each learns which video codecs the other can play, as in a call.
+    use selfchat_proto::call::VideoCodec;
+    na.set_video_decodes(vec![VideoCodec::H264, VideoCodec::Av1]);
+    nb.set_video_decodes(vec![VideoCodec::H264]);
+    let (na2, nb2) = (na.clone(), nb.clone());
+    until("each other's codecs", Box::new(move || {
+        let theirs = |n: &Net| n.current_call().and_then(|c| c.people.first().map(|p| p.video_codecs.clone())).unwrap_or_default();
+        theirs(&na2) == ["h264"] && theirs(&nb2) == ["h264", "av1"]
+    })).await;
+
     // Both apps get an acknowledgement before offering screen sharing.
     let (a, b) = (na.clone(), nb.clone());
     until("screen support", Box::new(move || [a.clone(), b.clone()].iter().all(|n| n.current_call().is_some_and(|c| c.games.is_some())))).await;

@@ -178,6 +178,14 @@ test("video in Call details: yours first, then everyone's, named", () => {
   assert.ok(text.includes("Video 2 (their camera):"), text);
 });
 
+test("your video says why it isn't in the codec you'd expect", () => {
+  const base = { codec: "avc1.640028", family: "h264", hardware: true, width: 1920, height: 1080, fps: 30, bitrate: 3_000_000, sentFps: 29, sentKbps: 2800, dropped: 0, struggling: false } as const;
+  const rows = (why?: "others" | "device") => videoBoxes({ screen: { ...base, ...(why ? { instead: { wanted: "av1", why } } : {}) } }, [], () => "")[0]!.rows;
+  assert.deepEqual(rows("others")[1], ["Why not AV1", "Someone here can't play it, or needs an update"]);
+  assert.deepEqual(rows("device")[1], ["Why not AV1", "This device can't send it"]);
+  assert.deepEqual(rows()[1], ["Encoded", "Graphics card"]);
+});
+
 test("your shared screen says what it's tuned for; a camera doesn't", () => {
   const base = { codec: "av01.0.08M.08", family: "av1", hardware: true, width: 1920, height: 1080, fps: 30, bitrate: 3_000_000, sentFps: 29, sentKbps: 2800, dropped: 0, struggling: false } as const;
   const [screen, camera] = videoBoxes({ screen: { ...base, motion: true }, camera: base }, [], () => "Someone").reverse();

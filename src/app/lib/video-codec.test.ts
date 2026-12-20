@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { forEncoder, codecString, encodeSize, familyOf, qualityCap, VideoSender, videoBitrate } from "./video-codec.ts";
+import { BEST_FIRST, commonCodecs, forEncoder, codecString, encodeSize, familyOf, qualityCap, SAFE_CODECS, VideoSender, videoBitrate, whyNot } from "./video-codec.ts";
 
 test("codec strings name their family, at a level that covers the size", () => {
   assert.equal(codecString("h264", 1280, 720, 30), "avc1.640028");
@@ -49,6 +49,25 @@ test("above full HD at 60 fps, the graphics card is asked for 30 at the same bit
   assert.equal(forEncoder({ ...c, framerate: 30 }).bitrate, 12_000_000);
   assert.equal(forEncoder({ ...c, width: 1920, height: 1080 }).framerate, 60);
   assert.equal(forEncoder({ ...c, hardwareAcceleration: "prefer-software" }).framerate, 60);
+});
+
+test("video goes out in codecs everyone there can play, whoever comes and goes", () => {
+  const person = (codecs: (typeof BEST_FIRST)[number][], hereMs = 60_000) => ({ codecs, hereMs });
+  const all = person(BEST_FIRST);
+  const noAv1 = person(["hevc", "h264"]);
+  assert.deepEqual(commonCodecs([]), BEST_FIRST, "nobody yet");
+  assert.deepEqual(commonCodecs([all, all]), BEST_FIRST);
+  assert.deepEqual(commonCodecs([all, noAv1]), ["hevc", "h264"]);
+  assert.deepEqual(commonCodecs([all, person([])]), SAFE_CODECS, "an older app never says");
+  assert.deepEqual(commonCodecs([all, person([], 500)]), BEST_FIRST, "someone who just came gets a moment to say");
+  assert.deepEqual(commonCodecs([person([], 500)]), BEST_FIRST);
+});
+
+test("says why another codec goes out", () => {
+  assert.equal(whyNot("av1", "av1", BEST_FIRST), null);
+  assert.equal(whyNot(null, "h264", BEST_FIRST), null);
+  assert.deepEqual(whyNot("av1", "h264", ["h264", "vp8"]), { wanted: "av1", why: "others" });
+  assert.deepEqual(whyNot("av1", "h264", BEST_FIRST), { wanted: "av1", why: "device" });
 });
 
 /** A sender sharing a 1440p screen, with its encoder already running. */
