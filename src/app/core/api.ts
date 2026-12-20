@@ -8,6 +8,7 @@ import type {
   CallDeviceKind,
   CallInfo,
   GameActivity,
+  OverlayView,
   CallSwitches,
   VoiceSettings,
   VideoSettings,
@@ -551,6 +552,8 @@ export interface CoreApi {
   setStatus(status: UserStatus, until: number | null): Promise<Settings>;
   setIdle(idle: boolean): Promise<void>;
   /** The game running on this computer, for friends and communities, and who doesn't see it. */
+  /** What to show over the game you're playing, or nothing (Windows). */
+  setOverlay(view: OverlayView | null): Promise<void>;
   setGame(game: GameActivity | null, hideFromFriends: boolean, hiddenIn: string[]): Promise<void>;
   /** Seconds since any keyboard or mouse input on the computer, or null if unknown. */
   systemIdleSeconds(): Promise<number | null>;

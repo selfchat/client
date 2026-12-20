@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -78,5 +79,7 @@ export default defineConfig({
     minify: !process.env.TAURI_ENV_DEBUG,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     outDir: "dist",
+    // The app, and the in-game overlay's small page of its own.
+    rollupOptions: { input: ["index.html", "overlay.html"].map((f) => fileURLToPath(new URL(f, import.meta.url))) },
   },
 });

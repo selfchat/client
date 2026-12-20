@@ -601,6 +601,18 @@ async setGame(game: GameActivity | null, hideFromFriends: boolean, hiddenIn: str
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * What to show over your game, or nothing. Does nothing where there's no overlay.
+ */
+async setOverlay(view: OverlayView | null) : Promise<void> {
+    await TAURI_INVOKE("set_overlay", { view });
+},
+/**
+ * What the overlay's own window shows as it opens; changes come as events.
+ */
+async overlayView() : Promise<OverlayView | null> {
+    return await TAURI_INVOKE("overlay_view");
+},
 async connectionCheck() : Promise<Result<CheckItem[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("connection_check") };
@@ -4454,6 +4466,25 @@ data: string | null; name: string | null; mime: string | null; width: number | n
  * A small preview (`data:image/...`, up to 24 KB).
  */
 thumb?: string | null }
+export type OverlayCorner = "topLeft" | "topRight" | "bottomLeft" | "bottomRight"
+export type OverlayPerson = { 
+/**
+ * As the call's levels know them.
+ */
+id: string; name: string; color: string; avatar: string | null; you: boolean; muted: boolean; deafened: boolean }
+export type OverlayView = { 
+/**
+ * The game's program: the overlay shows while a window of it is in front.
+ */
+game: string; corner: OverlayCorner; 
+/**
+ * Leave out whoever isn't talking.
+ */
+onlyTalking: boolean; 
+/**
+ * A call between two: the levels say "them" rather than who.
+ */
+direct: boolean; people: OverlayPerson[] }
 /**
  * Who an override is for.
  */

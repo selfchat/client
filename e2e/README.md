@@ -28,7 +28,9 @@ pnpm --filter @selfchat/e2e test
   corner, with a shared screen. Needs a microphone and speakers, so it runs
   only with `SELFCHAT_E2E_CALLS=1`.
 - `community-voice.spec.ts`: a community voice channel on a real community
-  server, with a running game found and shared. Runs only with
+  server, with a running game found and shared, and the in-game overlay
+  over that game. Leave the computer alone while it runs: the overlay only
+  shows while the game is in front. Runs only with
   `SELFCHAT_COMMUNITY_SERVER=path/to/selfchat-community.exe` (built in
   selfchat/community-server).
 

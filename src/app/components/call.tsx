@@ -45,6 +45,7 @@ import { CallVolume, LevelMeter } from "./audio-controls";
 import { SelfView } from "./camera";
 import { useInFront } from "../lib/in-front";
 import { useGameDetection } from "../core/game-detection";
+import { useOverlay } from "../core/overlay";
 import { setCamera, useCallVideo, videoHub } from "../core/video";
 import { CAN_SHARE_SCREEN, ScreenPicker, ShareControl } from "./share-screen";
 import type { VideoTrackName } from "../lib/video-frame";
@@ -105,6 +106,7 @@ export function CallBar() {
   useCallSampling(call?.state === "active" ? call.id : null);
   useCallVideo(call);
   useGameDetection(call);
+  useOverlay(call);
 
   useEffect(() => {
     if (!notice) return;

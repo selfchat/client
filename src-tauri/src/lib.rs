@@ -13,6 +13,7 @@ mod hello;
 mod links;
 mod mailbox;
 mod memory;
+mod overlay;
 mod power;
 mod talk_key;
 mod video;
@@ -114,6 +115,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_status,
             set_idle,
             set_game,
+            overlay::set_overlay,
+            overlay::overlay_view,
             connection_check,
             export_backup,
             start_device_code,
@@ -429,16 +432,27 @@ fn main_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
             .hidden_title(true)
             .traffic_light_position(tauri::LogicalPosition::new(16.0, 24.0));
     }
-    #[cfg(all(debug_assertions, windows))]
-    if let Some(port) = std::env::var("SELFCHAT_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
-        // Keep the arguments the web view gets by default, and add the port.
-        builder = builder.additional_browser_args(&format!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port} {}",
-            // Engine flags to try out, for measuring memory and speed.
-            std::env::var("SELFCHAT_WEBVIEW_ARGS").unwrap_or_default()
-        ));
+    #[cfg(windows)]
+    if let Some(args) = browser_args() {
+        builder = builder.additional_browser_args(&args);
     }
     builder.build()
+}
+
+/// The web view's arguments, when they aren't the usual ones: debug builds
+/// with `SELFCHAT_DEBUG_PORT`. Every window must be opened with the same.
+#[cfg(windows)]
+pub(crate) fn browser_args() -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let port = std::env::var("SELFCHAT_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok())?;
+    // Keep the arguments the web view gets by default, and add the port.
+    Some(format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port} {}",
+        // Engine flags to try out, for measuring memory and speed.
+        std::env::var("SELFCHAT_WEBVIEW_ARGS").unwrap_or_default()
+    ))
 }
 
 /// Lets two copies run on one computer for testing:
@@ -565,6 +579,7 @@ pub fn run() {
                 window.state::<files::Picked>().add(paths.iter().map(|p| p.to_string_lossy().into_owned()));
             }
             memory::on_window_event(window, event);
+            overlay::on_window_event(window, event);
             tray::on_window_event(window, event)
         })
         .setup(move |app| {

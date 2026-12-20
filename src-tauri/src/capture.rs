@@ -76,6 +76,12 @@ pub async fn share_game_audio(app: tauri::AppHandle, session: u32, channel: Stri
     }
 }
 
+/// Whether a window belongs to the program at `path` (see overlay.rs).
+#[cfg(windows)]
+pub(crate) fn is_program(window: isize, path: &str) -> bool {
+    imp::is_program(window, path)
+}
+
 /// A screen or an app's window you can share (`CaptureSource` in the app).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -428,6 +434,10 @@ mod imp {
             return None;
         }
         Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+
+    pub fn is_program(window: isize, path: &str) -> bool {
+        executable(HWND(window as *mut c_void)).is_some_and(|p| crate::games::normal(&p) == crate::games::normal(path))
     }
 
     fn app_name(hwnd: HWND) -> Option<String> {

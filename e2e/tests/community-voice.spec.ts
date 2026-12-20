@@ -34,8 +34,8 @@ test.afterAll(async () => {
 });
 
 /** Starts a community server and gives its owner link. */
-async function communityServer(): Promise<string> {
-  const child = run(SERVER!, ["--data-dir", path.join(dir, "server"), "run", "--port", String(20000 + Math.floor(Math.random() * 20000)), "--no-dht"]);
+async function communityServer(data = "server"): Promise<string> {
+  const child = run(SERVER!, ["--data-dir", path.join(dir, data), "run", "--port", String(20000 + Math.floor(Math.random() * 20000)), "--no-dht"]);
   return new Promise((resolve, reject) => {
     let out = "";
     const read = (b: Buffer) => {
@@ -57,7 +57,7 @@ function makeGame(): string {
   writeFileSync(path.join(apps, "appmanifest_1.acf"), '"AppState"\n{\n\t"name"\t\t"Chess Masters"\n\t"installdir"\t\t"ChessFolder"\n}\n');
   const exe = path.join(folder, "Chess-Win64-Shipping.exe");
   const code = `
-using System; using System.Drawing; using System.Windows.Forms;
+using System; using System.Drawing; using System.Runtime.InteropServices; using System.Windows.Forms;
 public class Game : Form {
   int t;
   public Game() {
@@ -65,12 +65,30 @@ public class Game : Form {
     StartPosition = FormStartPosition.Manual; Location = new Point(40, 40);
     var timer = new Timer { Interval = 33 }; timer.Tick += (s, e) => { t++; Invalidate(); }; timer.Start();
   }
-  protected override bool ShowWithoutActivation { get { return true; } }
+  // "front": comes to the front, as a game you start does. Windows doesn't always let it, so a
+  // key press first, and a few tries, until it's been there once.
+  static bool front;
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  protected override bool ShowWithoutActivation { get { return !front; } }
+  protected override void OnShown(EventArgs e) {
+    base.OnShown(e);
+    if (!front) return;
+    int tries = 0;
+    var ask = new Timer { Interval = 400 };
+    ask.Tick += (s, a) => {
+      if (GetForegroundWindow() == Handle || ++tries > 20) { ask.Stop(); return; }
+      keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
+      SetForegroundWindow(Handle);
+    };
+    ask.Start();
+  }
   protected override void OnPaint(PaintEventArgs e) {
     e.Graphics.Clear(Color.FromArgb(20, 90, 60));
     e.Graphics.FillEllipse(Brushes.Gold, 300 + (int)(200 * Math.Sin(t / 12.0)), 150 + (int)(90 * Math.Cos(t / 9.0)), 60, 60);
   }
-  [STAThread] public static void Main() { Application.Run(new Game()); }
+  [STAThread] public static void Main(string[] args) { front = args.Length > 0; Application.Run(new Game()); }
 }`;
   const source = path.join(dir, "game.cs");
   writeFileSync(source, code);
@@ -239,7 +257,7 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   await expect(alice.page.getByRole("button", { name: "Game activity" })).toHaveCount(0);
   await alice.page.getByRole("button", { name: "Settings", exact: true }).first().click();
   await alice.page.getByRole("link", { name: "Games", exact: true }).click();
-  await expect(alice.page.getByText("Playing now", { exact: true })).toBeVisible();
+  await expect(alice.page.getByRole("region", { name: "Playing now" })).toBeVisible();
   await shot(alice, "7-games");
   // All of them, this community, or only this game: each switch hides it and shows it again.
   for (const name of ["Show the game I'm playing", /^Show your game in /, "Chess Masters"]) {
@@ -279,4 +297,68 @@ test("a voice channel: join, share a running game, watch it, and leave", async (
   await bob.page.keyboard.press("Escape");
   again.kill();
   await expect(playing).toHaveCount(0, { timeout: 40_000 });
+});
+
+/**
+ * What's on the screen over the stand-in game: the program in front, the
+ * one a click at the overlay would reach, and a picture of the game's top
+ * left corner.
+ */
+function overGame(file: string): { front: string; clicked: string } {
+  const script = `
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class W {
+  [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref P p);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static uint Pid(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); return pid; }
+}'
+[void][W]::SetProcessDPIAware()
+$h = [W]::GetForegroundWindow(); $p = New-Object W+P; [void][W]::ClientToScreen($h, [ref]$p)
+$b = New-Object System.Drawing.Bitmap 420, 300; $g = [System.Drawing.Graphics]::FromImage($b)
+$front = (Get-Process -Id ([W]::Pid($h))).ProcessName
+if ($front -like 'Chess*') { $g.CopyFromScreen($p.X, $p.Y, 0, 0, $b.Size); $b.Save('${file}') }
+$p.X += 60; $p.Y += 40
+@{ front = $front; clicked = (Get-Process -Id ([W]::Pid([W]::WindowFromPoint($p)))).ProcessName } | ConvertTo-Json -Compress`;
+  return JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-Command", script]).toString()) as { front: string; clicked: string };
+}
+
+test("the in-game overlay shows who's in the voice channel, over the game only", async ({}, info) => {
+  const ownerLink = await communityServer("overlay");
+  const game = makeGame();
+  const [alice] = (await devices(info, "Alice")) as [Device];
+  await createAccount(alice);
+  const { id } = await invoke<{ id: string }>(alice, "create_community", { ownerLink, name: "Game night" });
+  const voice = await invoke<string>(alice, "create_community_channel", { communityId: id, name: "Table 1", voice: true, categoryId: null, roles: null });
+  await alice.page.evaluate(() => localStorage.setItem("selfchat-overlay", JSON.stringify({ on: true })));
+  await alice.page.reload();
+  await alice.page.getByRole("button", { name: "Game night" }).first().click();
+  await alice.page.locator(`[data-voice-room="${voice}"]`).getByText("Table 1").click();
+  await expect(alice.page.getByRole("button", { name: "Leave voice channel" }).first()).toBeVisible();
+  await quiet(alice);
+
+  const overlay = () => alice.page.context().pages().find((p) => p.url().endsWith("/overlay.html"));
+  expect(overlay()).toBeUndefined();
+  run(game, ["front"]);
+  await expect.poll(() => !!overlay(), { timeout: 20_000 }).toBe(true);
+  const page = overlay()!;
+  await expect(page.getByText("Alice")).toBeVisible();
+  await expect(page.getByLabel("Sound off")).toBeVisible();
+
+  // Someone starts talking: a ring lands around their picture.
+  const ring = page.locator(".border-speaking");
+  await expect(ring).toHaveCount(0);
+  await invoke(alice, "plugin:event|emit_to", { target: { kind: "AnyLabel", label: "overlay" }, event: "overlay-talking", payload: { me: true, them: false, talking: [] } });
+  await expect(ring).toBeVisible();
+
+  // The game stays in front, and a click on the overlay is the game's.
+  await page.waitForTimeout(700);
+  expect(overGame(info.outputPath("overlay.png"))).toEqual({ front: "Chess-Win64-Shipping", clicked: "Chess-Win64-Shipping" });
+
+  // Leaving takes it away.
+  await alice.page.getByRole("button", { name: "Leave voice channel" }).first().click();
+  await expect.poll(() => !!overlay(), { timeout: 10_000 }).toBe(false);
 });
