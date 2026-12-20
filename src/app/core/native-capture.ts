@@ -31,7 +31,7 @@ export function detectGames(added: { name: string; path: string }[]): Promise<De
 /** Programs with a window open that aren't known as games, to add one of them. */
 export function openPrograms(): Promise<DetectedGame[]> {
   if (!isTauri()) {
-    return Promise.resolve(["Card Night", "Space Trader", "Text editor"].map((name) => ({ name, path: `C:/${name}.exe`, window: null, icon: null })));
+    return Promise.resolve(["Card Night", "VoxeLibre", "Text editor"].map((name) => ({ name, path: `C:/${name}.exe`, window: null, icon: null })));
   }
   return invoke<DetectedGame[]>("open_programs");
 }

@@ -27,7 +27,8 @@ import { CAN_DO_VIDEO, VideoSender } from "../lib/video-codec";
 import { withSender } from "../lib/video-frame";
 import { backupMocks, demoBackups } from "./mock-backups";
 import { mockCaptureSources, mockCaptureStream } from "./mock-capture";
-import { CROWD, personId, sampleChannelMessages, voiceChannelLabel, voiceChannelPeople } from "./mock-communities";
+import { CROWD, personId, sampleChannelMessages, samplePhoto, voiceChannelGames, voiceChannelLabel, voiceChannelPeople } from "./mock-communities";
+import { GAME_SCENES, GAME_SIZE } from "./mock-games";
 
 const KEY = "selfchat-preview-v1";
 
@@ -187,6 +188,11 @@ function startMockScreen(id: string, who: string, page = 0, forMs = 20_000) {
     },
     forMs,
   );
+}
+
+/** Someone streams the sample game they're playing. */
+function startMockGame(id: string, who: string, title: string, forMs: number) {
+  runMockTrack(id, who, "screen", GAME_SIZE, 30, GAME_SCENES[title]!, forMs);
 }
 
 /** What the chosen scenario does to a call once it's talking. */
@@ -639,9 +645,9 @@ function demo(scenario: string | null = null): Db {
   const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
   const dave = db.contacts[2]!.identityId;
   // Bob is playing something.
-  db.contacts[0]!.game = { title: "Space Trader", details: "", join: "", started: Math.floor((now - 72 * minute) / 1000) };
-  db.contacts[1]!.game = { title: "Kart Cup 4", details: "", join: "", started: Math.floor((now - 9 * minute) / 1000) };
-  db.contacts[2]!.game = { title: "Space Trader", details: "", join: "", started: Math.floor((now - 25 * minute) / 1000) };
+  db.contacts[0]!.game = { title: "VoxeLibre", details: "", join: "", started: Math.floor((now - 72 * minute) / 1000) };
+  db.contacts[1]!.game = { title: "SuperTuxKart", details: "", join: "", started: Math.floor((now - 9 * minute) / 1000) };
+  db.contacts[2]!.game = { title: "VoxeLibre", details: "", join: "", started: Math.floor((now - 25 * minute) / 1000) };
   // Bob and Dave picked name colours; Carol didn't.
   for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "gradient:#c9a2ff,#f57cd8,90"]] as const) {
     const c = db.contacts.find((x) => x.name === name);
@@ -689,7 +695,11 @@ function demo(scenario: string | null = null): Db {
   db.chats.push({ id: groupId, members: [bob, carol], readUpTo: now, createdAt: now - 5 * 864e5, title: "Weekend trip", group: true });
   db.messages.push(demoMessage(groupId, me(), "Made a group for the trip", now - 5 * 864e5));
   db.messages.push(demoMessage(groupId, bob, "Who's driving?", now - 4 * 864e5));
-  db.messages.push(demoMessage(groupId, carol, "I can drive", now - 4 * 864e5 + 5 * minute, { mentions: [] }));
+  db.messages.push(demoMessage(groupId, carol, "I can drive", now - 4 * 864e5 + 5 * minute, { mentions: [], reactions: [{ emoji: "🎉", count: 2, mine: true, people: [me(), bob] }] }));
+  db.messages.push(demoMessage(groupId, carol, "Four seats, and room for the tent if nobody brings a chair.", now - 4 * 864e5 + 6 * minute));
+  db.messages.push(demoMessage(groupId, me(), "I'm bringing a chair.", now - 4 * 864e5 + 9 * minute, { reactions: [{ emoji: "😂", count: 2, mine: false, people: [bob, carol] }] }));
+  db.messages.push(demoMessage(groupId, bob, "This is the view from the site I picked:", now - 3 * 864e5, { attachments: [samplePhoto("demo-photo-3", "campsite.jpg", 1600, 1067)] }));
+  db.messages.push(demoMessage(groupId, carol, "Sold. Leaving Saturday at 8, then?", now - 3 * 864e5 + 4 * minute));
   mockGroupCalls.clear();
   // `?demo=group-call`: a call is going in that group, ready to join.
   if (scenario === "group-call") mockGroupCalls.set(groupId, { call: "demo-call", startedAt: now - 7 * minute, people: [bob, carol] });
@@ -1562,8 +1572,9 @@ export const mockApi: CoreApi = {
     // Joining a sample voice channel: you're in at once, there's no one to ring.
     const channel = voiceChannelLabel(chatId);
     if (channel) {
+      const games = voiceChannelGames(chatId);
       const call: CallInfo = {
-        games: {},
+        games,
         group: true,
         people: voiceChannelPeople(chatId).map((p) => mockPerson(p)),
         id: rid(),
@@ -1585,7 +1596,10 @@ export const mockApi: CoreApi = {
       mockCallSent = 0;
       emitMock({ kind: "call" });
       // A moment in, the first two people there share their screens (four in a crowd).
-      call.people.slice(0, CROWD ? 4 : 2).forEach((p, i) => setTimeout(() => startMockScreen(call.id, p.identity, i, 10 * 60_000), 1500 + i * 1000));
+      // Where people are playing, they stream their games instead.
+      const streaming = call.people.filter((p) => GAME_SCENES[games[p.identity]?.title ?? ""]);
+      if (streaming.length) streaming.slice(0, 2).forEach((p, i) => setTimeout(() => startMockGame(call.id, p.identity, games[p.identity]!.title, 60 * 60_000), 1500 + i * 1000));
+      else call.people.slice(0, CROWD ? 4 : 2).forEach((p, i) => setTimeout(() => startMockScreen(call.id, p.identity, i, 10 * 60_000), 1500 + i * 1000));
       return call;
     }
     const chat = db.chats.find((c) => c.id === chatId);

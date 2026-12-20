@@ -56,7 +56,7 @@ function sample(): KnownGame[] {
   const game = (name: string, hoursAgo: number, hours: number, ...minutes: number[]): KnownGame => ({
     name, path: `C:/${name}.exe`, icon: null, last: Date.now() - hoursAgo * 3_600_000, played: hours * 3600, days: days(...minutes),
   });
-  return [game("Kart Cup 4", 20, 41, 0, 55, 0, 80, 130, 95), game("Space Trader", 70, 112, 40, 0, 75, 30), game("Sky Builders", 24 * 12, 8)];
+  return [game("SuperTuxKart", 20, 41, 0, 55, 0, 80, 130, 95), game("VoxeLibre", 70, 112, 40, 0, 75, 30), game("0 A.D.", 24 * 12, 8)];
 }
 
 function load(): Saved {
