@@ -127,7 +127,7 @@ export async function shareGame(game: DetectedGame) {
   if (!call || !expected) return;
   // Minimised, there's nothing to show yet: choose from what's open instead.
   if (!game.window) return shareScreen("window");
-  const sound = useShareOptions.getState().options.sound && call.games ? call.chatId : undefined;
+  const sound = useShareOptions.getState().options.sound && call.sounds ? call.chatId : undefined;
   await shareSource({ id: game.window, kind: "window", name: game.name, app: game.name, icon: game.icon }, expected, sound);
 }
 
@@ -248,17 +248,16 @@ export function ScreenPicker() {
   // Cameras and capture cards are the window's to list, not the app's.
   const devices = cameras.map((c): CaptureSource => ({ id: CAMERA + c.id, kind: "device", name: c.name, app: null, width: 0, height: 0, primary: false, thumbnail: null, icon: null }));
   const list = [...(sources ?? []), ...devices].filter((s) => s.kind === tab);
-  const voice = !!call && inVoiceChannel(call);
   const share = (source: CaptureSource) => {
     close();
-    // With friends a camera is your camera, beside any screen you share. A
-    // voice channel has no cameras, and a capture card shows a screen.
-    if (source.kind === "device" && !voice && !isCaptureCard(source.name)) {
+    // A camera is your camera, beside any screen you share. A capture card
+    // shows a screen, and so does a camera where the server is too old for them.
+    if (source.kind === "device" && call?.cameras && !isCaptureCard(source.name)) {
       if (video) changeVideo({ camera: source.id.replace(CAMERA, ""), cameraName: source.name });
       void setCamera(true);
       return;
     }
-    void shareSource(source, usePicker.getState().expected, options.sound && canDetectGames && (source.kind === "window" || source.kind === "screen") && call?.games ? call.chatId : undefined);
+    void shareSource(source, usePicker.getState().expected, options.sound && canDetectGames && (source.kind === "window" || source.kind === "screen") && call?.sounds ? call.chatId : undefined);
   };
   const current = TABS.find((t) => t.id === tab)!;
 
@@ -281,7 +280,7 @@ export function ScreenPicker() {
         ))}
       </div>
 
-      {canDetectGames && call?.games && (tab === "window" || tab === "screen") && (
+      {canDetectGames && call?.sounds && (tab === "window" || tab === "screen") && (
         <SwitchRow
           title="Share sound"
           detail={tab === "window"
@@ -393,6 +392,7 @@ export function useShareLine(): string {
 
 /** A voice channel on a community server from before it could pass on screens. */
 const TOO_OLD = "This community server needs version 0.5 or later to share screens";
+export const CAMERAS_TOO_OLD = "This community server needs version 0.7 or later for cameras";
 
 /**
  * Share screen (or Stop sharing), with what to share and its options behind
@@ -461,7 +461,6 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
   const sharing = !!call.screen;
   const what = useScreenShare((s) => s.what);
   const running = useGame((s) => s.running);
-  const voice = inVoiceChannel(call);
   // The running game, unless it's what you're sharing already.
   const game = running?.window && !(sharing && what === running.name) ? running : null;
 
@@ -538,8 +537,8 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
               ) : (
                 <ShareItem icon={sharing ? <RefreshCw /> : <MonitorUp />} label={sharing ? "Share something else…" : "Share screen…"} run={() => void shareScreen()} close={() => setOpen(false)} />
               )}
-              {!voice && call.camera && <ShareItem icon={<VideoOff />} label="Turn off camera" run={() => void setCamera(false)} close={() => setOpen(false)} />}
-              {!voice && !call.camera && !CAN_PICK && <ShareItem icon={<Video />} label="Turn on camera" run={() => void setCamera(true)} close={() => setOpen(false)} />}
+              {call.camera && <ShareItem icon={<VideoOff />} label="Turn off camera" run={() => void setCamera(false)} close={() => setOpen(false)} />}
+              {call.cameras && !call.camera && !CAN_PICK && <ShareItem icon={<Video />} label="Turn on camera" run={() => void setCamera(true)} close={() => setOpen(false)} />}
               <div className="my-1.5 h-px bg-line" />
               {rows.map((row) => (
                 <div key={row.id}>
@@ -575,7 +574,7 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
                   </AnimatePresence>
                 </div>
               ))}
-              {voice && canDetectGames && (
+              {call.sounds && canDetectGames && (
                 <button
                   type="button"
                   role="menuitemcheckbox"

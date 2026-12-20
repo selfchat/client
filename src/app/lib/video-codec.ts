@@ -171,7 +171,15 @@ export async function pickEncoder(
   width: number,
   height: number,
   fps: number,
-  opts: { screen: boolean; receivers: CodecFamily[]; motion?: boolean; hardware?: boolean; codec?: CodecFamily | null },
+  opts: {
+    screen: boolean;
+    receivers: CodecFamily[];
+    motion?: boolean;
+    hardware?: boolean;
+    codec?: CodecFamily | null;
+    /** Encoders that said they'd work here and then didn't (see `encoderKey`). */
+    broken?: ReadonlySet<string>;
+  },
 ): Promise<VideoEncoderConfig | null> {
   if (!CAN_DO_VIDEO) return null;
   const caps = await capabilities();
@@ -193,6 +201,7 @@ export async function pickEncoder(
     tries.push(config(family, width, height, fps, opts.screen, hardware ? "no-preference" : "prefer-software", opts.motion));
   }
   for (const c of tries) {
+    if (opts.broken?.has(encoderKey(c))) continue;
     try {
       if ((await VideoEncoder.isConfigSupported(forEncoder(c))).supported) return c;
     } catch {
@@ -200,6 +209,43 @@ export async function pickEncoder(
     }
   }
   return null;
+}
+
+/** One of this device's encoders: a codec, on the graphics card or not. */
+export function encoderKey(c: VideoEncoderConfig): string {
+  return `${familyOf(c.codec)}:${c.hardwareAcceleration}`;
+}
+
+/** Failures in a row before an encoder is left alone: one can be a driver starting again. */
+const FAILS_BEFORE_NEXT = 2;
+
+/** How long someone who just came may take to say what they can play, before they count as an older app. */
+export const SAY_WITHIN_MS = 3000;
+
+/**
+ * The codecs everyone in a call or voice channel can play. Someone who
+ * hasn't said is an older app, which plays `SAFE_CODECS`; someone who only
+ * just came is left out until they've had time to say, so a person joining
+ * doesn't drop everyone's picture to those for a moment. With nobody there
+ * yet, anything goes.
+ */
+export function commonCodecs(people: { codecs: CodecFamily[]; hereMs: number }[]): CodecFamily[] {
+  let common = BEST_FIRST;
+  for (const p of people) {
+    if (p.codecs.length === 0 && p.hereMs < SAY_WITHIN_MS) continue;
+    const theirs = p.codecs.length > 0 ? p.codecs : SAFE_CODECS;
+    common = common.filter((c) => theirs.includes(c));
+  }
+  return common;
+}
+
+/**
+ * Why the codec you chose (or with none chosen, this device's best) isn't
+ * the one going out. Null when it is, or when what goes out is better.
+ */
+export function whyNot(wanted: CodecFamily | null, sending: CodecFamily, receivers: CodecFamily[]): SenderInfo["instead"] | null {
+  if (!wanted || wanted === sending) return null;
+  return { wanted, why: (receivers.length > 0 ? receivers : SAFE_CODECS).includes(wanted) ? "device" : "others" };
 }
 
 function config(family: CodecFamily, width: number, height: number, fps: number, screen: boolean, hw: HardwareAcceleration, motion = false): VideoEncoderConfig {
@@ -248,6 +294,8 @@ export type SenderInfo = {
   struggling: boolean;
   /** A shared screen: tuned for motion (a game, a video) rather than sharp text, as worked out from the picture. */
   motion?: boolean;
+  /** The codec you chose, or this device's best, when another goes out, and why: someone can't play it, or this device can't send it now. */
+  instead?: { wanted: CodecFamily; why: "others" | "device" };
 };
 
 /** One person's track coming in, over the last second, for Call details. */
@@ -321,6 +369,9 @@ export class VideoSender {
   private adaptTimer: ReturnType<typeof setInterval>;
   private quality: Quality = null;
   private receivers: CodecFamily[] = [];
+  /** Encoders that failed, and how many times in a row. */
+  private fails = new Map<string, number>();
+  private broken = new Set<string>();
   info: SenderInfo | null = null;
 
   private readonly track: VideoTrackName;
@@ -512,9 +563,15 @@ export class VideoSender {
   }
 
   private async setUp(width: number, height: number) {
-    const config = await pickEncoder(width, height, this.fps(), { screen: this.track === "screen", receivers: this.receivers, motion: this.motion });
+    const config = await pickEncoder(width, height, this.fps(), { screen: this.track === "screen", receivers: this.receivers, motion: this.motion, broken: this.broken });
     if (this.closed) return;
     if (!config) {
+      // Nothing left to try: give the ones that failed another go.
+      if (this.broken.size > 0) {
+        this.broken.clear();
+        this.fails.clear();
+        return;
+      }
       this.onError?.("This device can't encode video for this call.");
       return;
     }
@@ -523,9 +580,14 @@ export class VideoSender {
     this.bitrate = config.bitrate ?? 1_000_000;
     this.encoder?.close();
     const encoder = new VideoEncoder({
-      output: (chunk) => void this.output(chunk, config),
+      output: (chunk) => {
+        this.fails.delete(encoderKey(config));
+        void this.output(chunk, config);
+      },
       error: () => {
-        // Start again with the next frame.
+        // Start again with the next frame, in the next best codec if this one keeps failing.
+        this.failed(config);
+        if (this.encoder !== encoder) return;
         this.encoder = null;
         this.wantKey = true;
       },
@@ -533,15 +595,18 @@ export class VideoSender {
     try {
       encoder.configure(forEncoder(config));
     } catch {
-      this.onError?.("This device can't encode video for this call.");
+      this.failed(config);
       return;
     }
     this.encoder = encoder;
     this.config = config;
     this.wantKey = true;
+    const family = familyOf(config.codec) ?? "h264";
+    const best = hardwareOn ? (await capabilities()).hardware[0] : undefined;
+    const instead = whyNot(chosenCodec ?? best ?? null, family, this.receivers);
     this.info = {
       codec: config.codec,
-      family: familyOf(config.codec) ?? "h264",
+      family,
       hardware: config.hardwareAcceleration === "prefer-hardware",
       width,
       height,
@@ -552,7 +617,16 @@ export class VideoSender {
       dropped: this.dropped,
       struggling: this.info?.struggling ?? false,
       ...(this.track === "screen" ? { motion: this.motion } : {}),
+      ...(instead ? { instead } : {}),
     };
+  }
+
+  /** An encoder said it would work and didn't: after a few times, the next best is used instead. */
+  private failed(config: VideoEncoderConfig) {
+    const key = encoderKey(config);
+    const n = (this.fails.get(key) ?? 0) + 1;
+    this.fails.set(key, n);
+    if (n >= FAILS_BEFORE_NEXT) this.broken.add(key);
   }
 
   private async output(chunk: EncodedVideoChunk, config: VideoEncoderConfig) {

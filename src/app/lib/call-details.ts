@@ -7,7 +7,7 @@ import type { CodecFamily, ReceiverInfo, SenderInfo } from "./video-codec";
 
 /** "1 frame", "2 frames". */
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const db = (v: number | null) => (v == null ? "Off" : `${v.toFixed(1)} dB`);
+const db = (v: number | null) => (v == null ? "Silent" : `${v.toFixed(1)} dB`);
 
 /** What each kind of network is called on screen. */
 export const NETWORK_TEXT: Record<NetworkKind, string> = {
@@ -236,6 +236,9 @@ export type VideoBox = { title: string; rows: [string, string][] };
 export function sendingRows(v: SenderInfo): [string, string][] {
   return [
     ["Codec", CODEC_TEXT[v.family]],
+    ...(v.instead
+      ? [[`Why not ${CODEC_TEXT[v.instead.wanted]}`, v.instead.why === "others" ? "Someone here can't play it, or needs an update" : "This device can't send it"] as [string, string]]
+      : []),
     ["Encoded", v.hardware ? "Graphics card" : "Software"],
     ["Resolution", `${v.width}×${v.height}`],
     ["Frame rate", `${v.sentFps} of ${v.fps} fps`],

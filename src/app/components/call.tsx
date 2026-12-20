@@ -49,7 +49,7 @@ import { useInFront } from "../lib/in-front";
 import { useGameDetection } from "../core/game-detection";
 import { useOverlay } from "../core/overlay";
 import { setCamera, useCallVideo, videoHub } from "../core/video";
-import { CAN_SHARE_SCREEN, ScreenPicker, ShareControl } from "./share-screen";
+import { CAMERAS_TOO_OLD, CAN_SHARE_SCREEN, ScreenPicker, ShareControl } from "./share-screen";
 import type { VideoTrackName } from "../lib/video-frame";
 import { CAN_DO_VIDEO, VideoHub } from "../lib/video-codec";
 import { processingOff, processingOn } from "./voice-settings";
@@ -555,7 +555,8 @@ export function CallControls({ call, big = false, bar = false, up = false, fill 
   const microphoneKey = useShortcutLabel("microphone");
   const soundKey = useShortcutLabel("sound");
   const tip = (text: string, key: string | null) => (key ? `${text} (${key})` : text);
-  const voiceOnly = inVoiceChannel(call);
+  // An older community server doesn't pass cameras on.
+  const noCamera = !call.cameras && !call.camera;
   const group = cn("flex", fill && "flex-1 rounded-[10px] bg-surface-2");
   const main = fill && "w-auto min-w-0 flex-1 px-0";
   return (
@@ -596,14 +597,14 @@ export function CallControls({ call, big = false, bar = false, up = false, fill 
         </Button>
         <AudioMenu call={call} kind="speaker" above={above} big={big} />
       </span>
-      {CAN_DO_VIDEO && !voiceOnly && (call.camera || !CAN_SHARE_SCREEN) && (
+      {CAN_DO_VIDEO && (call.camera || !CAN_SHARE_SCREEN) && (
         <Button
           variant={big ? "secondary" : "ghost"}
           size={size}
           aria-pressed={!!call.camera}
-          aria-label={call.camera ? "Turn off camera" : "Turn on camera"}
-          data-tooltip={call.camera ? "Turn off camera" : "Turn on camera"}
-          disabled={call.state !== "active"}
+          aria-label={call.camera ? "Turn off camera" : noCamera ? CAMERAS_TOO_OLD : "Turn on camera"}
+          data-tooltip={call.camera ? "Turn off camera" : noCamera ? CAMERAS_TOO_OLD : "Turn on camera"}
+          disabled={call.state !== "active" || noCamera}
           className={cn(fill && "w-auto min-w-0 flex-1 bg-surface-2 px-0", call.camera && "bg-volt-soft text-volt-text")}
           onClick={() => void setCamera(!call.camera)}
         >

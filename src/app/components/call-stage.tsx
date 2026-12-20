@@ -36,8 +36,6 @@ import { PersonVolume, type VolumeTarget } from "./person-volume";
 
 /** Someone in a call, as their tile shows them. */
 export interface StagePerson extends VoicePerson {
-  /** Their camera is on (their video may not have arrived yet). */
-  camera?: boolean;
   reconnecting?: boolean;
   /** How their connection is, with their volume behind it, in a group call. */
   quality?: CallQuality | null;
@@ -246,9 +244,8 @@ function CallStage({
   const sideBySide = !stage && watched.length > 1;
   const corner = useCallShownAt("corner");
   const { show: showPeople, set: setShowPeople } = useShowPeople();
-  // Only a voice channel passes on the sound of what's shared.
   const mySound = useScreenShare((s) => !!s.withAudio);
-  const hasSound = (p: StagePerson) => !!call?.games && p.live && (!p.you || mySound);
+  const hasSound = (p: StagePerson) => !!call?.sounds && p.live && (!p.you || mySound);
   const [full, setFull] = useState(false);
   // They stopped sharing: back to everyone.
   useEffect(() => {

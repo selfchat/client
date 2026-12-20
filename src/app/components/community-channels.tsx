@@ -10,7 +10,7 @@ import { channelPath } from "../core/chat-tabs";
  */
 import { LiveBadge } from "./game-activity";
 import { VoiceActivity } from "./community-voice";
-import { VolumeOff } from "@selfchat/ui/icons";
+import { Video, VolumeOff } from "@selfchat/ui/icons";
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
@@ -476,6 +476,7 @@ function VoiceList({ community, channel }: { community: Community; channel: Chan
                 <LiveBadge small />
               </button>
             )}
+            {p.camera && <Video aria-label="Camera on" className="size-3.5 shrink-0 text-faint" />}
             {p.deafened && <VolumeOff aria-label="Sound off" className="size-3.5 shrink-0 text-faint" />}
             {(p.muted || p.silenced) && (
               <MicOff aria-label={p.silenced ? "Microphone turned off by a moderator" : "Microphone off"} className={cn("size-3.5 shrink-0", p.silenced ? "text-danger" : "text-faint")} />

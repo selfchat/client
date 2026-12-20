@@ -866,6 +866,8 @@ function startMockGroupCall(chatId: string) {
     problem: null,
     quality: null,
     reconnecting: false,
+    cameras: true,
+    sounds: true,
     group: true,
     people: [],
   };
@@ -1591,6 +1593,8 @@ export const mockApi: CoreApi = {
         problem: null,
         quality: "good",
         reconnecting: false,
+        cameras: true,
+        sounds: true,
       };
       mockCall = call;
       mockCallSent = 0;
@@ -1600,6 +1604,9 @@ export const mockApi: CoreApi = {
       const streaming = call.people.filter((p) => GAME_SCENES[games[p.identity]?.title ?? ""]);
       if (streaming.length) streaming.slice(0, 2).forEach((p, i) => setTimeout(() => startMockGame(call.id, p.identity, games[p.identity]!.title, 60 * 60_000), 1500 + i * 1000));
       else call.people.slice(0, CROWD ? 4 : 2).forEach((p, i) => setTimeout(() => startMockScreen(call.id, p.identity, i, 10 * 60_000), 1500 + i * 1000));
+      // The next person along has their camera on.
+      const camera = call.people[CROWD ? 4 : 2];
+      if (camera && !streaming.length) setTimeout(() => startMockCamera(call.id, camera.identity), 1200);
       return call;
     }
     const chat = db.chats.find((c) => c.id === chatId);
@@ -1623,6 +1630,8 @@ export const mockApi: CoreApi = {
       problem: null,
       quality: null,
       reconnecting: false,
+      cameras: true,
+      sounds: true,
     };
     mockCallSent = 0;
     mockTalking = false;
@@ -1666,6 +1675,8 @@ export const mockApi: CoreApi = {
       problem: null,
       quality: "good",
       reconnecting: false,
+      cameras: true,
+      sounds: true,
       group: true,
       people: going.people.filter((p) => p !== me && chat.members.includes(p)).map((identity) => mockPerson(identity)),
     };

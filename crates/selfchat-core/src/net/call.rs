@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use iroh::endpoint::{Connection, ConnectionError, LocalTransportAddr};
 use iroh::{EndpointAddr, TransportAddr};
 use selfchat_proto::call::{
-    self, Answer, Answered, AudioPacket, CallDevice, KeyframeRequest, NetworkPacket, StatusPacket, VideoCodec, VideoCodecsPacket, VideoFrame, VideoTrack,
+    self, Answer, Answered, AudioPacket, CallDevice, KeyframeRequest, NetworkPacket, SharedSound, StatusPacket, VideoCodec, VideoCodecsPacket, VideoFrame, VideoTrack,
     FRAME_SAMPLES, HANG_UP, LOST, MAX_GROUP_CALL,
 };
 use selfchat_proto::dm::{self, CallEndReason, Request, Response};
@@ -203,6 +203,8 @@ struct Peer {
     video_out: Mutex<[TrackOut; 2]>,
     /// The video codecs this device can decode, once it says.
     codecs: Mutex<Vec<VideoCodec>>,
+    /// The sound of what they share, while it comes, apart from their voice.
+    shared: Mutex<Option<Arc<voice_channel::Heard>>>,
 }
 
 /// Frames of one of your tracks on their way to one device.
@@ -216,6 +218,8 @@ struct TrackOut {
     asked: bool,
     /// When the last keyframe went.
     last_key: Option<Instant>,
+    /// How often asking gets one, at most.
+    answer_every: Duration,
 }
 
 /// What to do with the next frame of a track for one device.
@@ -230,10 +234,9 @@ enum NextFrame {
 
 impl TrackOut {
     /// Decides about a frame, at `now`. A device that asked for a keyframe
-    /// gets one at most every [`ANSWER_KEYFRAME_EVERY`]; until then frames
-    /// go as usual.
+    /// gets one at most every `answer_every`; until then frames go as usual.
     fn next(&mut self, keyframe: bool, now: Instant) -> NextFrame {
-        if self.asked && self.last_key.is_none_or(|t| now.duration_since(t) >= ANSWER_KEYFRAME_EVERY) {
+        if self.asked && self.last_key.is_none_or(|t| now.duration_since(t) >= self.answer_every) {
             self.need_key = true;
         }
         if self.need_key && !keyframe {
@@ -254,7 +257,7 @@ impl TrackOut {
 
 impl Default for TrackOut {
     fn default() -> Self {
-        Self { in_flight: Arc::new(AtomicUsize::new(0)), need_key: true, asked: false, last_key: None }
+        Self { in_flight: Arc::new(AtomicUsize::new(0)), need_key: true, asked: false, last_key: None, answer_every: ANSWER_KEYFRAME_EVERY }
     }
 }
 
@@ -342,6 +345,7 @@ impl Peer {
             addrs: Mutex::new(Vec::new()),
             video_out: Mutex::new([TrackOut::default(), TrackOut::default()]),
             codecs: Mutex::new(Vec::new()),
+            shared: Mutex::new(None),
             watch: Mutex::new(PeerWatch {
                 last: (Instant::now(), 0, 0),
                 control: QualityControl::default(),
@@ -584,7 +588,8 @@ impl Net {
     /// when it's off. Off again at the start of every call.
     pub fn set_video_track(&self, track: VideoTrack, on: bool) {
         let changed = self.slot(|s| match s.as_mut() {
-            Some(s) if s.voice.is_some() && (track == VideoTrack::Camera || (on && s.info.games.is_none())) => false,
+            // The community server doesn't pass it on.
+            Some(s) if on && s.voice.is_some() && !(if track == VideoTrack::Camera { s.info.cameras } else { s.info.games.is_some() }) => false,
             Some(s) => {
                 let (flag, shown) = match track {
                     VideoTrack::Camera => (&s.video.camera, &mut s.info.camera),
@@ -593,7 +598,7 @@ impl Net {
                 let was = flag.swap(on, Ordering::Relaxed);
                 *shown = on;
                 if let Some(room) = &s.voice {
-                    room.set_screen(on);
+                    room.set_video(track, on);
                 }
                 if on && !was {
                     // A track starting again starts with a keyframe.
@@ -621,7 +626,7 @@ impl Net {
     pub fn send_video(&self, stream: Vec<u8>) -> Result<crate::VideoSent> {
         let (frame, _) = VideoFrame::decode(&stream).ok_or_else(|| Error::Protocol("That isn't a video frame.".into()))?;
         if let Some(room) = self.slot(|s| s.as_ref().and_then(|s| s.voice.clone())) {
-            return Ok(room.send_screen(frame, stream));
+            return Ok(room.send_video(&frame, &stream));
         }
         let Some(session) = self.slot(|s| s.as_ref().and_then(|s| s.session.clone())) else { return Ok(crate::VideoSent::default()) };
         if !session.video.on(frame.track) {
@@ -673,6 +678,9 @@ impl Net {
     /// can't decode theirs any more without one. The request can get lost,
     /// so the window asks again while it still can't.
     pub fn ask_for_keyframe(&self, identity: &str, track: VideoTrack) {
+        if let Some(room) = self.slot(|s| s.as_ref().and_then(|s| s.voice.clone())) {
+            return room.ask_for_keyframe(identity, track);
+        }
         let Some(session) = self.slot(|s| s.as_ref().and_then(|s| s.session.clone())) else { return };
         let request = KeyframeRequest { track }.encode();
         for p in session.peers().iter().filter(|p| p.cert.identity == identity) {
@@ -853,6 +861,8 @@ impl Net {
             screen: false,
             muted_by_moderator: false,
             games: None,
+            cameras: true,
+            sounds: true,
         };
         self.slot(|s| {
             if s.is_some() {
@@ -1081,6 +1091,8 @@ impl Net {
                     screen: false,
                     muted_by_moderator: false,
                     games: None,
+                    cameras: true,
+                    sounds: true,
                 }, self.switches());
                 slot.device = Some(remote.to_owned());
                 slot.caller = Some(from.clone());
@@ -1226,6 +1238,8 @@ impl Net {
             screen: false,
             muted_by_moderator: false,
             games: None,
+            cameras: true,
+            sounds: true,
         }, self.switches());
         slot.started_at = Some(going.started_at);
         self.slot(|s| {
@@ -2001,6 +2015,20 @@ async fn run_peer(net: Weak<Net>, session: Arc<Session>, peer: Arc<Peer>) {
             if std::mem::replace(&mut *lock(&peer.status), status) != status {
                 session.changed.notify_one();
             }
+            if !status.screen {
+                *lock(&peer.shared) = None;
+            }
+        } else if let Some(sound) = SharedSound::decode(&datagram) {
+            // The sound of their screen, only while they share it.
+            if lock(&peer.status).screen {
+                let mut shared = lock(&peer.shared);
+                if shared.is_none() {
+                    *shared = voice_channel::Heard::new(peer.cert.identity.clone()).map(Arc::new);
+                }
+                if let Some(heard) = &*shared {
+                    heard.push(sound.seq, sound.opus);
+                }
+            }
         } else if let Some(list) = VideoCodecsPacket::decode(&datagram) {
             // What they can decode, for choosing what to send them.
             if std::mem::replace(&mut *lock(&peer.codecs), list.codecs.clone()) != list.codecs {
@@ -2264,7 +2292,20 @@ fn play_one(session: &Session, device: &dyn AudioDevice, speaker: &Speaker, mete
             Some(m) => m.iter_mut().zip(&pcm).for_each(|(a, b)| *a += *b),
         }
     }
-    let Some(mut pcm) = mix else { return false };
+    // What people share, in stereo, in two halves of 10 ms as it's decoded.
+    let mut shared: Option<Vec<f32>> = None;
+    for p in session.peers() {
+        let Some(heard) = lock(&p.shared).clone() else { continue };
+        let volume = device.stream_volume_of(&p.cert.identity);
+        let Some(first) = heard.next(starving) else { continue };
+        let second = heard.next(starving).unwrap_or_default();
+        let sound = shared.get_or_insert_with(|| vec![0.0; FRAME_SAMPLES * 2]);
+        sound.iter_mut().zip(first.iter().chain(&second)).for_each(|(a, b)| *a += b * volume);
+    }
+    if mix.is_none() && shared.is_none() {
+        return false;
+    }
+    let mut pcm = mix.unwrap_or_else(|| vec![0.0; FRAME_SAMPLES]);
     // Several people talking at once can add up past full scale.
     pcm.iter_mut().for_each(|x| *x = x.clamp(-1.0, 1.0));
     // Who's talking still shows while you're deafened.
@@ -2272,9 +2313,19 @@ fn play_one(session: &Session, device: &dyn AudioDevice, speaker: &Speaker, mete
     // Deafened: keep decoding so the voices pick up cleanly, play silence.
     if session.deaf.load(Ordering::Relaxed) {
         pcm.fill(0.0);
+        shared = None;
     }
-    lock(meter).speaker.add(&pcm);
-    speaker.push(&pcm);
+    match shared {
+        Some(mut sound) => {
+            sound.as_chunks_mut::<2>().0.iter_mut().zip(&pcm).for_each(|(both, voice)| both.iter_mut().for_each(|x| *x = (*x + voice).clamp(-1.0, 1.0)));
+            lock(meter).speaker.add(&sound);
+            speaker.push_stereo(&sound);
+        }
+        None => {
+            lock(meter).speaker.add(&pcm);
+            speaker.push(&pcm);
+        }
+    }
     true
 }
 

@@ -257,6 +257,22 @@ async fn create_invite_join_and_talk() {
     until("Bob sees Alice talking", Box::new(move || nb2.call_levels().is_some_and(|l| l.talking.contains(&alice2)))).await;
     assert!(nb.community(&made.id).await.unwrap().voice.iter().any(|v| v.channel == lounge && v.identity == alice_id));
 
+    // Call details measure both ends of the voice: Alice's microphone, Bob's speaker.
+    let (na2, nb2) = (na.clone(), nb.clone());
+    until("the levels in call details", Box::new(move || {
+        na2.call_stats().and_then(|s| s.microphone_db).is_some_and(|db| db > -60.0) && nb2.call_stats().and_then(|s| s.speaker_db).is_some_and(|db| db > -60.0)
+    })).await;
+
+    // Each learns which video codecs the other can play, as in a call.
+    use selfchat_proto::call::VideoCodec;
+    na.set_video_decodes(vec![VideoCodec::H264, VideoCodec::Av1]);
+    nb.set_video_decodes(vec![VideoCodec::H264]);
+    let (na2, nb2) = (na.clone(), nb.clone());
+    until("each other's codecs", Box::new(move || {
+        let theirs = |n: &Net| n.current_call().and_then(|c| c.people.first().map(|p| p.video_codecs.clone())).unwrap_or_default();
+        theirs(&na2) == ["h264"] && theirs(&nb2) == ["h264", "av1"]
+    })).await;
+
     // Both apps get an acknowledgement before offering screen sharing.
     let (a, b) = (na.clone(), nb.clone());
     until("screen support", Box::new(move || [a.clone(), b.clone()].iter().all(|n| n.current_call().is_some_and(|c| c.games.is_some())))).await;
@@ -280,6 +296,56 @@ async fn create_invite_join_and_talk() {
     let received = got.clone();
     until("Alice receives a screen frame", Box::new(move || !received.lock().unwrap().is_empty())).await;
     assert_eq!(*got.lock().unwrap(), [&[bob_id.len() as u8][..], bob_id.as_bytes(), &frame].concat());
+
+    // Cameras, as in a call: Alice's reaches Bob, beside his own screen.
+    let (a, b) = (na.clone(), nb.clone());
+    until("the server passes on cameras", Box::new(move || [a.clone(), b.clone()].iter().all(|n| n.current_call().is_some_and(|c| c.cameras && c.sounds)))).await;
+    let camera = |keyframe: bool, seq: u32| {
+        VideoFrame { track: VideoTrack::Camera, keyframe, seq, timestamp_us: u64::from(seq) * 33_000, width: 640, height: 360, codec: "vp8".into() }
+            .encode(&[seq as u8; 2000])
+            .unwrap()
+    };
+    let seen: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+    let sink = seen.clone();
+    nb.set_video_sink(Some(Arc::new(move |m| sink.lock().unwrap().push(m))));
+    na.set_video_track(VideoTrack::Camera, true);
+    assert!(na.current_call().unwrap().camera);
+    let (b, id) = (nb.clone(), alice_id.clone());
+    until("Bob sees Alice's camera is on", Box::new(move || b.current_call().is_some_and(|c| c.people.iter().any(|p| p.identity == id && p.camera && !p.screen)))).await;
+    let (mut seq, mut key) = (1, true);
+    let keyframes = || seen.lock().unwrap().iter().filter(|m| VideoFrame::decode(&m[1 + m[0] as usize..]).unwrap().0.keyframe).count();
+    let start = std::time::Instant::now();
+    while seen.lock().unwrap().len() < 3 {
+        assert!(start.elapsed() < Duration::from_secs(10), "Bob gets Alice's camera");
+        key = na.send_video(camera(key, seq)).unwrap().keyframe;
+        seq += 1;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    {
+        let first = seen.lock().unwrap()[0].clone();
+        let (f, data) = VideoFrame::decode(&first[1 + alice_id.len()..]).unwrap();
+        assert!(first[1..].starts_with(alice_id.as_bytes()) && f.keyframe && f.track == VideoTrack::Camera && data.len() == 2000);
+    }
+    // Everyone here can ask for a full picture, so none is made unasked…
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    for _ in 0..5 {
+        assert!(!na.send_video(camera(false, seq)).unwrap().keyframe, "nobody asked for one");
+        seq += 1;
+    }
+    // …and one comes soon once Bob asks.
+    let before = keyframes();
+    let asked = std::time::Instant::now();
+    nb.ask_for_keyframe(&alice_id, VideoTrack::Camera);
+    key = false;
+    while keyframes() == before {
+        assert!(asked.elapsed() < Duration::from_secs(4), "Bob gets a full picture");
+        key = na.send_video(camera(key, seq)).unwrap().keyframe;
+        seq += 1;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    na.set_video_track(VideoTrack::Camera, false);
+    let (b, id) = (nb.clone(), alice_id.clone());
+    until("Bob sees Alice's camera is off", Box::new(move || b.current_call().is_some_and(|c| c.people.iter().any(|p| p.identity == id && !p.camera)))).await;
 
     // A game has a separate sound stream. It must stop on a moderator move.
     let mut game = nb.game_audio(&lounge).unwrap();

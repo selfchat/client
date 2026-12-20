@@ -44,10 +44,10 @@ test("a direct call shows its address, rates and levels", () => {
   assert.equal(r["Codec"], "Opus 32 kbps, 48 kHz mono, 20 ms");
 });
 
-test("a relayed call says so, and a microphone that's off says Off", () => {
+test("a relayed call says so, and a microphone that's off says Silent", () => {
   const r = rows({ ...STATS, direct: false, remote: "euc1-1.relay.example", microphoneDb: null, rttMs: null });
   assert.equal(r["Connection"], "Through a relay · euc1-1.relay.example");
-  assert.equal(r["Microphone"], "Off");
+  assert.equal(r["Microphone"], "Silent");
   assert.equal(r["Round trip"], "–");
 });
 
@@ -176,6 +176,14 @@ test("video in Call details: yours first, then everyone's, named", () => {
   const text = videoText(boxes).join("\n");
   assert.ok(!text.includes("Bob"), text);
   assert.ok(text.includes("Video 2 (their camera):"), text);
+});
+
+test("your video says why it isn't in the codec you'd expect", () => {
+  const base = { codec: "avc1.640028", family: "h264", hardware: true, width: 1920, height: 1080, fps: 30, bitrate: 3_000_000, sentFps: 29, sentKbps: 2800, dropped: 0, struggling: false } as const;
+  const rows = (why?: "others" | "device") => videoBoxes({ screen: { ...base, ...(why ? { instead: { wanted: "av1", why } } : {}) } }, [], () => "")[0]!.rows;
+  assert.deepEqual(rows("others")[1], ["Why not AV1", "Someone here can't play it, or needs an update"]);
+  assert.deepEqual(rows("device")[1], ["Why not AV1", "This device can't send it"]);
+  assert.deepEqual(rows()[1], ["Encoded", "Graphics card"]);
 });
 
 test("your shared screen says what it's tuned for; a camera doesn't", () => {
