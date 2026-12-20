@@ -201,6 +201,28 @@ jobs:
           } >> notes.md
           cat notes.md
           gh api -X PATCH "repos/$REPO/releases/$RELEASE" -F body=@notes.md > /dev/null
+      # The builds write the feed with GitHub API links, which allow 60
+      # requests an hour per internet connection: past that, updates fail
+      # with "403 Forbidden". The public download links have no such limit.
+      - name: Point the update feed at the public downloads
+        run: |
+          set -euo pipefail
+          mkdir feed
+          gh api --paginate "repos/$REPO/releases/$RELEASE/assets?per_page=100" --jq '.[] | {id, name}' | jq -s . > feed/assets.json
+          id=$(jq -er '.[] | select(.name == "latest.json") | .id' feed/assets.json)
+          gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$id" > feed/before.json
+          # Fails if a link matches no file of this release.
+          jq --slurpfile assets feed/assets.json --arg base "https://github.com/$REPO/releases/download/$TAG" '
+            ($assets[0] | map({key: (.id | tostring), value: .name}) | from_entries) as $names
+            | .platforms |= map_values(
+                .url |= (
+                  if startswith($base + "/") then .
+                  else (split("/") | last) as $id
+                    | $base + "/" + ($names[$id] // error("no file in the release for " + $id))
+                  end))
+          ' feed/before.json > feed/latest.json
+          jq -r '.platforms | to_entries[] | "\(.key) \(.value.url)"' feed/latest.json
+          gh release upload "$TAG" feed/latest.json --clobber -R "$REPO"
       - name: Make the release public, so apps see the update
         run: gh api -X PATCH "repos/$REPO/releases/$RELEASE" -F draft=false -f make_latest=true > /dev/null
       # At the release's version, for the website (selfchat/website). By
