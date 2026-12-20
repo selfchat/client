@@ -179,12 +179,14 @@ impl Core {
     }
 
     /// "Direct messages from people who aren't your friends: off": their
-    /// messages in a direct chat don't reach you.
+    /// messages in a direct chat don't reach you, unless you wrote to them
+    /// first: then you get their answers.
     pub(crate) fn messages_off_from(&self, s: &Session, chat_id: &str, author: &str) -> Result<bool> {
         Ok(author != s.me()
             && s.store.chat_kind(chat_id)?.as_deref() == Some("direct")
             && s.store.is_contact_hidden(author)?
-            && Self::messages_from(s, author)? == MessagesFrom::Off)
+            && Self::messages_from(s, author)? == MessagesFrom::Off
+            && !s.store.wrote_as_not_friends(chat_id, &s.me(), author)?)
     }
 }
 

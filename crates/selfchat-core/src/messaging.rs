@@ -660,6 +660,9 @@ impl Core {
                     continue;
                 }
                 let group = s.store.active_group(&chat.id)?;
+                if group.is_none() && chat.kind == "direct" && Self::not_written_yet(s, &chat.id)? {
+                    continue;
+                }
                 // A newly linked device waits for your other devices to add
                 // it, rather than starting a second group.
                 if group.is_none()

@@ -1641,6 +1641,14 @@ pub async fn befriend(core: CoreState<'_>, identity: String) -> R<ChatSummary> {
     Ok(core.befriend(&identity)?)
 }
 
+/// Opens a direct chat with someone from a community you share, as a friend
+/// or only to write to them.
+#[tauri::command]
+#[specta::specta]
+pub async fn meet_member(core: CoreState<'_>, identity: String, name: String, friend: bool) -> R<ChatSummary> {
+    Ok(core.meet_member(&identity, &name, friend)?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn block(core: CoreState<'_>, identity: String) -> R<()> {
@@ -2319,6 +2327,20 @@ pub async fn send_community_message(
         .await?
         .send_community_message(&community_id, &channel_id, &text, &nonce, reply_to, files, mentions)
         .await?)
+}
+
+/// Sends a channel message its server refused again.
+#[tauri::command]
+#[specta::specta]
+pub async fn resend_community_message(app: AppHandle, channel_id: String, nonce: String) -> R<Message> {
+    Ok(running_net(&app).await?.resend_community_message(&channel_id, &nonce).await?)
+}
+
+/// Deletes a channel message that hasn't reached its server.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_waiting_message(app: AppHandle, community_id: String, channel_id: String, nonce: String) -> R<()> {
+    Ok(running_net(&app).await?.delete_waiting_message(&community_id, &channel_id, &nonce)?)
 }
 
 /// Pins or unpins a message in a community (owners and moderators).

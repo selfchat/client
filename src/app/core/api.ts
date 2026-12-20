@@ -341,6 +341,8 @@ export interface CoreApi {
   removeFriend(identity: string): Promise<Contact[]>;
   /** Adds someone you know from a group as a friend; opens a chat with them. */
   befriend(identity: string): Promise<ChatSummary>;
+  /** Opens a direct chat with someone from a community you share: as a friend, or only to write to them. */
+  meetMember(identity: string, name: string, friend: boolean): Promise<ChatSummary>;
   /** Blocks someone: nothing more from them, nothing to them. */
   block(identity: string): Promise<void>;
   unblock(identity: string): Promise<void>;
@@ -450,6 +452,10 @@ export interface CoreApi {
   /** A channel's pinned messages, newest pin first. */
   communityPins(communityId: string, channelId: string): Promise<PinnedMessage[]>;
   editCommunityMessage(communityId: string, messageId: string, text: string): Promise<void>;
+  /** Sends a channel message its server refused again. */
+  resendCommunityMessage(channelId: string, nonce: string): Promise<Message>;
+  /** Deletes a channel message that hasn't reached its server. */
+  deleteWaitingMessage(communityId: string, channelId: string, nonce: string): Promise<void>;
   deleteCommunityMessage(communityId: string, messageId: string): Promise<void>;
   reactCommunityMessage(communityId: string, messageId: string, emoji: string, on: boolean): Promise<void>;
   /** "I'm typing in this channel"; send again every few seconds. */

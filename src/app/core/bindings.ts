@@ -938,6 +938,18 @@ async befriend(identity: string) : Promise<Result<ChatSummary, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Opens a direct chat with someone from a community you share, as a friend
+ * or only to write to them.
+ */
+async meetMember(identity: string, name: string, friend: boolean) : Promise<Result<ChatSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("meet_member", { identity, name, friend }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async block(identity: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("block", { identity }) };
@@ -2189,6 +2201,28 @@ async sendCommunityMessage(communityId: string, channelId: string, text: string,
 }
 },
 /**
+ * Sends a channel message its server refused again.
+ */
+async resendCommunityMessage(channelId: string, nonce: string) : Promise<Result<Message, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resend_community_message", { channelId, nonce }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a channel message that hasn't reached its server.
+ */
+async deleteWaitingMessage(communityId: string, channelId: string, nonce: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_waiting_message", { communityId, channelId, nonce }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Pins or unpins a message in a community (owners and moderators).
  */
 async pinCommunityMessage(communityId: string, messageId: string, on: boolean) : Promise<Result<null, CommandError>> {
@@ -3278,7 +3312,12 @@ export type CommunityMessagePage = { messages: Message[];
 /**
  * There are older messages.
  */
-more: boolean }
+more: boolean; 
+/**
+ * Yours that haven't reached the server: waiting for it, or refused
+ * (with the newest page only). Their ids start with `local-`.
+ */
+waiting: Message[] }
 /**
  * A role in a community.
  */

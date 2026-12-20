@@ -12,7 +12,26 @@ export interface CommunityPrefs {
   mutedUntil?: number | true;
   /** Hide channels you've muted, unless you're in one. */
   hideMuted?: boolean;
-  notifications?: "all" | "mentions" | "nothing";
+  notifications?: NotifyMode;
+  /** What's different for a channel, by its id. */
+  channels?: Record<string, ChannelPrefs>;
+}
+
+/** What a community or channel can notify you about. */
+export type NotifyMode = "all" | "mentions" | "nothing";
+
+export interface ChannelPrefs {
+  muted?: boolean;
+  /** None: the same as its community. */
+  notifications?: NotifyMode;
+}
+
+/** The choices, in the words menus and settings use. */
+export const NOTIFY: Record<NotifyMode, string> = { all: "All messages", mentions: "Only mentions", nothing: "Nothing" };
+
+/** What a channel notifies you about: its own choice, or its community's. */
+export function channelNotify(p: CommunityPrefs | undefined, channelId: string): NotifyMode {
+  return p?.channels?.[channelId]?.notifications ?? p?.notifications ?? "all";
 }
 
 export function shouldNotify(mode: CommunityPrefs["notifications"], mentioned: boolean) {
@@ -55,12 +74,17 @@ export function isMuted(p: CommunityPrefs | undefined, now = Date.now()): boolea
 export const useCommunityPrefs = create<{
   prefs: All;
   set: (id: string, change: Partial<CommunityPrefs>) => void;
+  setChannel: (id: string, channelId: string, change: ChannelPrefs) => void;
 }>((set, get) => ({
   prefs: load(),
   set: (id, change) => {
     const next = { ...get().prefs, [id]: { ...get().prefs[id], ...change } };
     save(next);
     set({ prefs: next });
+  },
+  setChannel: (id, channelId, change) => {
+    const channels = get().prefs[id]?.channels;
+    get().set(id, { channels: { ...channels, [channelId]: { ...channels?.[channelId], ...change } } });
   },
 }));
 

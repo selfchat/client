@@ -11,8 +11,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Ban, Check, ChevronRight, EyeOff, Eye, MessageCircle, ShieldCheck, UserMinus, UserPlus } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { cn, popDown } from "@selfchat/ui";
+import { cn, popDown, toast } from "@selfchat/ui";
 import { api, errorMessage, type Contact } from "../core/api";
+import { findMember } from "../core/communities";
 import { qk } from "../core/queries";
 
 export interface MenuItem {
@@ -63,9 +64,21 @@ export function usePeopleActions() {
   };
   return {
     message: (chatId: string) => void navigate({ to: "/direct/$chatId", params: { chatId } }),
+    /** Opens a direct chat with someone from a community you share. They hear nothing until you write. */
+    messageMember: (c: Contact) =>
+      run(async () => {
+        const chat = await api.meetMember(c.identityId, c.name, false);
+        void navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
+      }),
+    /** Sends someone from a community you share a friend request, and stays where you are. */
+    requestMember: (c: Contact) =>
+      run(async () => {
+        await api.meetMember(c.identityId, c.name, true);
+        toast({ id: "friend-request", text: `Friend request sent to ${c.name}` });
+      }),
     befriend: (c: Contact) =>
       run(async () => {
-        const chat = await api.befriend(c.identityId);
+        const chat = findMember(c.identityId) ? await api.meetMember(c.identityId, c.name, true) : await api.befriend(c.identityId);
         void navigate({ to: "/direct/$chatId", params: { chatId: chat.id } });
       }),
     removeFriend: (c: Contact) =>

@@ -17,6 +17,7 @@ use super::versions::Program;
 use super::{endpoint_id, net_err, Net, CONNECT_TIMEOUT, REQUEST_TIMEOUT};
 use crate::communities::{self, CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityView, ModeratorLogPage};
 use crate::store::StoredCommunity;
+use crate::store::WaitingMessage;
 use crate::{Error, Message, OutgoingFile, Result, VersionStatus};
 
 /// How often to look for servers whose subscription isn't running.
@@ -50,6 +51,18 @@ pub(super) struct Told {
     games: std::collections::HashMap<(String, String), crate::GameActivity>,
     /// Being told now: one at a time each, so they arrive in order.
     telling: std::collections::HashSet<(String, String)>,
+}
+
+/// A channel message on its way to its server, until this is dropped.
+struct Sending<'a> {
+    net: &'a Net,
+    nonce: &'a str,
+}
+
+impl Drop for Sending<'_> {
+    fn drop(&mut self) {
+        self.net.community_sending.lock().expect("community sending lock").remove(self.nonce);
+    }
 }
 
 impl Net {
@@ -325,6 +338,7 @@ impl Net {
     /// A page of a channel's messages, oldest first, older than `before`.
     pub async fn community_messages(&self, community: &str, channel: &str, before: Option<String>) -> Result<CommunityMessagePage> {
         let c = self.stored(community)?;
+        let newest = before.is_none();
         let req = CommunityRequest::Messages { channel: channel.into(), before, limit: proto::limits::PAGE };
         let CommunityResponse::Messages { mut messages, more } = self.community_call(&c.server, &req).await? else {
             return Err(unexpected());
@@ -333,7 +347,9 @@ impl Net {
         self.remember_community_files(community, &messages);
         let me = self.core.my_identity()?;
         let page = messages.iter().map(|m| self.core.community_media(communities::message(m.clone(), &me, &messages))).collect();
-        Ok(CommunityMessagePage { messages: page, more })
+        let waiting = if newest { self.core.waiting_messages(Some(channel))? } else { Vec::new() };
+        let waiting = waiting.into_iter().map(|m| communities::waiting(m, &me, &messages)).collect();
+        Ok(CommunityMessagePage { messages: page, more, waiting })
     }
 
     /// Searches a community's messages for `words` with the same filters
@@ -414,6 +430,11 @@ impl Net {
     /// Sends a message to a channel, with its files uploaded first.
     /// `nonce` is the app's own id for it, so sending again after a lost
     /// answer doesn't post it twice. `mentions` are identities.
+    ///
+    /// It's kept on this device until the server has it. When the server
+    /// can't be reached, this returns the message as waiting, and it goes
+    /// once the server is back; when the server refuses it, this fails and
+    /// the message stays as not sent (see [`Net::resend_community_message`]).
     #[allow(clippy::too_many_arguments)]
     pub async fn send_community_message(
         &self,
@@ -432,24 +453,157 @@ impl Net {
         if files.len() > proto::limits::FILES {
             return Err(Error::Protocol("You can send up to 10 files at once.".into()));
         }
-        let c = self.stored(community)?;
-        let mut uploaded = Vec::with_capacity(files.len());
-        for f in &files {
-            uploaded.push(self.upload_community_file(&c.server, channel, f).await?);
+        self.stored(community)?;
+        let m = WaitingMessage {
+            nonce: nonce.into(),
+            community: community.into(),
+            channel: channel.into(),
+            body: text.into(),
+            reply_to,
+            files,
+            mentions,
+            sent_at: crate::now_ms(),
+            error: None,
+        };
+        self.core.put_waiting(&m)?;
+        self.send_waiting(m).await
+    }
+
+    /// Sends a message the server refused again.
+    pub async fn resend_community_message(&self, channel: &str, nonce: &str) -> Result<Message> {
+        self.core.set_waiting_error(nonce, None)?;
+        let found = self.core.waiting_messages(Some(channel))?.into_iter().find(|m| m.nonce == nonce);
+        self.send_waiting(found.ok_or_else(|| Error::Protocol("That message was sent or deleted already.".into()))?).await
+    }
+
+    /// Deletes a message that hasn't reached the server.
+    pub fn delete_waiting_message(&self, community: &str, channel: &str, nonce: &str) -> Result<()> {
+        if self.community_sending.lock().expect("community sending lock").contains(nonce) {
+            return Err(Error::Protocol("It's being sent right now.".into()));
+        }
+        self.core.delete_waiting(nonce)?;
+        self.core.community_changed(community, Some(channel));
+        Ok(())
+    }
+
+    /// Sends one message now, after any that were already waiting in its
+    /// channel, so they arrive in the order you wrote them.
+    async fn send_waiting(&self, m: WaitingMessage) -> Result<Message> {
+        let server = self.stored(&m.community)?.server;
+        if !self.community_connected(&server) {
+            // Don't hold you up while it's looked for: the message waits,
+            // and the channel says how it went.
+            if let Some(n) = self.weak().upgrade() {
+                let channel = m.channel.clone();
+                tokio::spawn(async move { n.flush_channel(&channel, None).await });
+            }
+            return Ok(communities::waiting(m, &self.core.my_identity()?, &[]));
+        }
+        let before = self.core.waiting_messages(Some(&m.channel))?.into_iter().take_while(|w| w.nonce != m.nonce).any(|w| {
+            w.error.is_none() && !self.community_sending.lock().expect("community sending lock").contains(&w.nonce)
+        });
+        if before {
+            self.flush_channel(&m.channel, Some(&m.nonce)).await?;
+        }
+        match self.post_waiting(&m).await {
+            Ok(Some(sent)) => Ok(sent),
+            // On its way already, or its server can't be reached.
+            Ok(None) | Err(Error::Network(_)) => Ok(communities::waiting(m, &self.core.my_identity()?, &[])),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Sends what waits in a channel, oldest first, up to `until`. Stops
+    /// when the server can't be reached.
+    async fn flush_channel(&self, channel: &str, until: Option<&str>) -> Result<()> {
+        // One at a time for each channel, to keep the order.
+        let turn = self.community_flushes.lock().expect("community flushes lock").entry(channel.into()).or_default().clone();
+        let _turn = turn.lock().await;
+        for m in self.core.waiting_messages(Some(channel))? {
+            if until == Some(m.nonce.as_str()) {
+                break;
+            }
+            if m.error.is_some() {
+                continue;
+            }
+            let community = m.community.clone();
+            match self.post_waiting(&m).await {
+                Ok(None) => {}
+                Err(Error::Network(_)) => break,
+                // Sent, or refused: the channel shows which.
+                Ok(Some(_)) | Err(_) => self.core.community_changed(&community, Some(channel)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Hands one waiting message to its server. `None` when it's being sent
+    /// already, or was sent or deleted meanwhile.
+    async fn post_waiting(&self, m: &WaitingMessage) -> Result<Option<Message>> {
+        if !self.community_sending.lock().expect("community sending lock").insert(m.nonce.clone()) {
+            return Ok(None);
+        }
+        // Given back however this ends, even when the app stops waiting.
+        let _sending = Sending { net: self, nonce: &m.nonce };
+        if !self.core.waiting_messages(Some(&m.channel))?.iter().any(|w| w.nonce == m.nonce) {
+            return Ok(None);
+        }
+        match self.post(m).await {
+            Ok(message) => {
+                self.core.delete_waiting(&m.nonce)?;
+                Ok(Some(message))
+            }
+            Err(e @ Error::Network(_)) => Err(e),
+            Err(e) => {
+                self.core.set_waiting_error(&m.nonce, Some(&e.to_string()))?;
+                Err(e)
+            }
+        }
+    }
+
+    async fn post(&self, m: &WaitingMessage) -> Result<Message> {
+        let c = self.stored(&m.community)?;
+        let mut uploaded = Vec::with_capacity(m.files.len());
+        for f in &m.files {
+            uploaded.push(self.upload_community_file(&c.server, &m.channel, f).await?);
         }
         let req = CommunityRequest::Send {
-            channel: channel.into(),
-            text: text.into(),
-            nonce: nonce.into(),
-            reply_to,
+            channel: m.channel.clone(),
+            text: m.body.clone(),
+            nonce: m.nonce.clone(),
+            reply_to: m.reply_to.clone(),
             files: uploaded,
-            mentions,
+            mentions: m.mentions.clone(),
         };
         let CommunityResponse::Message { message } = self.community_call(&c.server, &req).await? else {
             return Err(unexpected());
         };
-        self.remember_community_files(community, std::slice::from_ref(&message));
+        self.remember_community_files(&m.community, std::slice::from_ref(&message));
         Ok(self.core.community_media(communities::message(message, &self.core.my_identity()?, &[])))
+    }
+
+    /// Sends what waits for servers that answer now.
+    fn send_waiting_messages(&self) {
+        let Ok(waiting) = self.core.waiting_messages(None) else { return };
+        let mut channels = std::collections::HashSet::new();
+        for m in waiting.into_iter().filter(|m| m.error.is_none()) {
+            let reachable = self.stored(&m.community).is_ok_and(|c| self.community_connected(&c.server));
+            if reachable && channels.insert(m.channel.clone()) {
+                let Some(n) = self.weak().upgrade() else { return };
+                tokio::spawn(async move {
+                    if let Err(e) = n.flush_channel(&m.channel, None).await {
+                        tracing::debug!(error = %e, "couldn't send waiting channel messages");
+                    }
+                });
+            }
+        }
+    }
+
+    /// Whether there's an open connection to a community server right now.
+    fn community_connected(&self, server: &str) -> bool {
+        let Ok(id) = endpoint_id(server) else { return false };
+        let slot = self.community_conns.lock().expect("community conns lock").get(&id).cloned();
+        slot.is_some_and(|s| s.try_lock().is_ok_and(|c| c.as_ref().is_some_and(|c| c.close_reason().is_none())))
     }
 
     /// Pins or unpins a message (owners and moderators).
@@ -768,6 +922,7 @@ impl Net {
                 n.sync_communities();
                 n.share_profile();
                 n.share_games();
+                n.send_waiting_messages();
                 // Woken early when something changes, such as your name.
                 let wake = n.community_wake.clone();
                 drop(n);
@@ -925,7 +1080,11 @@ impl Net {
                 .await
                 .map_err(|_| Error::Network("The community server took too long to answer.".into()))??;
             match decode::<CommunityResponse>(&first)? {
-                CommunityResponse::Subscribed { .. } => *subscribed = true,
+                CommunityResponse::Subscribed { .. } => {
+                    *subscribed = true;
+                    // Whatever waited for it can go now.
+                    n.community_wake.notify_one();
+                }
                 CommunityResponse::Error { message, .. } => return Err(Error::Protocol(message)),
                 _ => return Err(unexpected()),
             }

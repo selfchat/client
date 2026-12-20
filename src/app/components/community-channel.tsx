@@ -10,7 +10,7 @@ import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, BellOff, CheckCheck, Hash, LogIn, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
+import { BellOff, CheckCheck, Hash, LogIn, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
 import { hasOlder, useCall, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
@@ -37,6 +37,7 @@ import { livePieces } from "../lib/live-format";
 import { composerEmoji } from "../lib/emoji";
 import { CommunityEmojiProvider, useCommunityEmoji, withCustomEmoji } from "./community-emoji-context";
 import { PinnedList, PinsButton } from "./pinned";
+import { useChannelNotifications } from "./channel-notifications";
 import { CommunityOfflineBar } from "./community-offline";
 import { useCommunityAction } from "./community-dialogs";
 import { useContextMenu, type MenuItem } from "./people";
@@ -293,16 +294,14 @@ function ChannelHeader({
   const setChannelsOpen = useUi((s) => s.setChannelsOpen);
   const menu = useContextMenu();
   const show = useCommunityAction();
-  const { readChannel, setChannelMuted } = useCommunities.getState();
+  const { readChannel } = useCommunities.getState();
+  const notifications = useChannelNotifications();
   // The same as the channel's right-click menu, plus what a phone's bar has no room for.
   const items = (): MenuItem[] => [
     ...(narrow && onSearch ? [{ label: "Search messages", icon: <Search />, run: onSearch }] : []),
     ...(narrow && pins ? [{ label: "Pinned messages", icon: <Pin />, run: pins.toggle }] : []),
     { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channel.id) },
-    channel.muted
-      ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channel.id, false) }
-      : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channel.id, true) },
-    { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
+    ...notifications(community, channel),
     ...(may(community, "invite") ? [{ label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) }] : []),
     ...(canManageChannels(community)
       ? [
@@ -387,9 +386,6 @@ interface TextChannelProps extends ChannelProps {
   onTogglePins: () => void;
 }
 
-/** Shown in place of the message box while the community's server isn't answering. */
-const OFFLINE_PLACEHOLDER = "You can send again once the server is back";
-
 function TextChannel({ community, channel, membersShown, onToggleMembers, pinsShown, onTogglePins }: TextChannelProps) {
   const narrow = useNarrow();
   const custom = useCommunityEmoji();
@@ -406,7 +402,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
   const setReplyTo = (m: Message | null) => updateDraft(channel.id, { replyTo: m });
   const [forwarding, setForwarding] = useState<Message | null>(null);
   const offline = !!community.offline;
-  const outgoing = useOutgoingFiles(channel.id, composer, !offline);
+  const outgoing = useOutgoingFiles(channel.id, composer);
   const gifs = useGifsAvailable();
   const { pins, pin } = useChannelPins(community, channel);
 
@@ -495,7 +491,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
 
   return (
     <Pane main className="relative min-w-0 flex-1">
-      <DropOverlay shown={outgoing.dragging && !offline} to={`#${channel.name}`} note="Up to 10 files, 100 MB each. Everyone in the channel can see them." />
+      <DropOverlay shown={outgoing.dragging} to={`#${channel.name}`} note="Up to 10 files, 100 MB each. Everyone in the channel can see them." />
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <ChannelHeader
         community={community}
@@ -576,23 +572,23 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
         initialText={draft.text}
         onTextChange={(text) => text !== draft.text && updateDraft(channel.id, { text })}
         onTyping={LIVE ? (on) => on && void api.communityTyping(community.id, channel.id).catch(() => {}) : undefined}
-        disabled={offline || !canSend}
+        disabled={!canSend}
         ref={composer}
         placeholder={
-          offline ? OFFLINE_PLACEHOLDER : !canSend ? "You can't send messages in this channel" : narrow ? `#${channel.name}` : `Message #${channel.name}`
+          !canSend ? "You can't send messages in this channel" : narrow ? `#${channel.name}` : `Message #${channel.name}`
         }
         onSend={(t) => void submit(t)}
         canSendEmpty={outgoing.files.length > 0}
         people={mentionable}
         format={livePieces}
         emoji={channelEmoji}
-        onPasteFiles={offline || !canAttach ? undefined : outgoing.pasted}
+        onPasteFiles={!canAttach ? undefined : outgoing.pasted}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}
         tools={(insert) => (
           <ExpressionButtons onEmoji={insert} onGif={sendGif} gifs={gifs.shown && !offline ? gifs : undefined} />
         )}
-        leading={offline || !canAttach ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
+        leading={!canAttach ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
         footer={outgoing.preparing ? "Preparing files…" : undefined}
         above={<ComposerAbove replyTo={replyTo} people={people} onStopReplying={() => setReplyTo(null)} outgoing={outgoing} />}
       />

@@ -14,7 +14,7 @@ import { VolumeOff } from "@selfchat/ui/icons";
 import { useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Bell, BellOff, CheckCheck, ChevronDown, Copy, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, BellOff, CheckCheck, ChevronDown, Copy, Folder, FolderInput, FolderPlus, Hash, Lock, MicOff, Plus, Settings, ShieldCheck, Trash2, UserPlus, Volume2, X } from "@selfchat/ui/icons";
 import { Button, Pane, PaneHeader, RoomRow, cn, collapse, spring, toast } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useCall } from "../core/queries";
@@ -32,6 +32,7 @@ import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, v
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
 import { PaneResizeHandle, usePaneWidth } from "./pane-resize";
 import { useNarrow } from "../lib/narrow";
+import { useChannelNotifications } from "./channel-notifications";
 import { useCommunityPrefs } from "../lib/community-prefs";
 import { useCommunityItems } from "./community-rail";
 import { menuAtButton } from "../lib/menu-point";
@@ -56,7 +57,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
   const router = useRouter();
   const menu = useContextMenu();
   const show = useCommunityAction();
-  const { readCommunity, readChannel, setChannelMuted, moveChannel, moveCategory } = useCommunities.getState();
+  const { readCommunity, readChannel, moveChannel, moveCategory } = useCommunities.getState();
   const manage = canManageChannels(community);
   const scroller = useRef<HTMLDivElement>(null);
   const dnd = useChannelDrag(community, manage, scroller);
@@ -82,14 +83,13 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
     refocus(`[data-dnd-row="${channelId}"] button`, k ? `[data-dnd-head="${k.id}"] button` : undefined);
   };
 
+  const notifications = useChannelNotifications();
   const channelMenu: List["channelMenu"] = (at, channelId) => {
     const channel = community.channels[channelId]!;
     const items: MenuItem[] = [
       { label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(channelPath(community.id, channelId), { newChatTab: true }) },
       { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channelId) },
-      channel.muted
-        ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channelId, false) }
-        : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channelId, true) },
+      ...notifications(community, channel),
     ];
     const here = placeOf(community, channelId);
     if (manage && here) {

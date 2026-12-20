@@ -1,4 +1,5 @@
 import { useMenuPosition } from "@selfchat/ui";
+import { sharedCommunities, useCommunities } from "../../../core/communities";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -240,6 +241,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const actions = usePeopleActions();
   // The other person in a direct chat.
   const other = chat.kind === "direct" ? chat.members[0] : undefined;
+  const communities = useCommunities((s) => s.communities);
   const pin = usePinMessage(chat.id);
 
   // Reading a chat clears its unread count and tells the others.
@@ -522,6 +524,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
             key="request"
             name={other.name}
             request={chat.request}
+            communities={sharedCommunities(communities, other.identityId)}
             onAdd={() => void (chat.request ? actions.approve(other) : actions.befriend(other))}
             onDecline={() => void actions.decline(other)}
             onBlock={() => void actions.block(other)}
@@ -1195,12 +1198,15 @@ function FilesSection({ chatId }: { chatId: string }) {
 function RequestBanner({
   name,
   request,
+  communities,
   onAdd,
   onDecline,
   onBlock,
 }: {
   name: string;
   request: boolean;
+  /** The communities you share, by name. */
+  communities: string[];
   onAdd: () => void;
   onDecline: () => void;
   onBlock: () => void;
@@ -1216,6 +1222,14 @@ function RequestBanner({
         ) : (
           <>
             <span className="font-medium text-fg">{name}</span> isn't in your friends. Add them to see their status and let them see yours.
+          </>
+        )}
+        {communities.length > 0 && (
+          <>
+            {" "}
+            You're both in <span className="font-medium text-fg">{communities[0]}</span>
+            {communities.length === 2 && <> and <span className="font-medium text-fg">{communities[1]}</span></>}
+            {communities.length > 2 && ` and ${communities.length - 1} other communities`}.
           </>
         )}
       </span>
