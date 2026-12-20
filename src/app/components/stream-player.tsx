@@ -107,16 +107,10 @@ function Player({ call, streams, focus }: { call: CallInfo; streams: string[]; f
         <div className="flex items-center gap-2 p-2">
           <LiveBadge small />
           <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-white">{who}</span>
-          <PlayerButton label="Back to the stream" onClick={back}>
-            <Maximize2 className="size-3.5" />
-          </PlayerButton>
-          <PlayerButton label="Stop watching" onClick={() => stopWatching(focus)}>
-            <X className="size-3.5" />
-          </PlayerButton>
         </div>
         <div className="flex items-center gap-1 p-2">
           {streams.length > 1 && (
-            <>
+            <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/15 bg-black/80 p-0.5 shadow-pop backdrop-blur-md">
               <PlayerButton label="Previous stream" onClick={() => step(-1)}>
                 <ChevronLeft className="size-3.5" />
               </PlayerButton>
@@ -126,14 +120,23 @@ function Player({ call, streams, focus }: { call: CallInfo; streams: string[]; f
               <PlayerButton label="Next stream" onClick={() => step(1)}>
                 <ChevronRight className="size-3.5" />
               </PlayerButton>
-            </>
+            </div>
           )}
           <span className="flex-1" />
-          {sound && (
-            <PlayerButton label={muted ? "Unmute their stream" : "Mute their stream"} onClick={() => volumes.toggle(streamKey(focus))} className={cn(muted && "text-danger")}>
-              {muted ? <VolumeOff className="size-3.5" /> : <Volume2 className="size-3.5" />}
+          {/* Its controls together in the bottom right corner, as on the big stream. */}
+          <div role="toolbar" aria-label="Stream controls" className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/15 bg-black/80 p-0.5 shadow-pop backdrop-blur-md">
+            {sound && (
+              <PlayerButton label={muted ? "Unmute their stream" : "Mute their stream"} onClick={() => volumes.toggle(streamKey(focus))} className={cn(muted && "text-danger")}>
+                {muted ? <VolumeOff className="size-3.5" /> : <Volume2 className="size-3.5" />}
+              </PlayerButton>
+            )}
+            <PlayerButton label="Back to the stream" onClick={back}>
+              <Maximize2 className="size-3.5" />
             </PlayerButton>
-          )}
+            <PlayerButton label="Stop watching" onClick={() => stopWatching(focus)} className="hover:bg-danger-fill hover:text-on-danger">
+              <X className="size-3.5" />
+            </PlayerButton>
+          </div>
         </div>
       </div>
     </motion.div>
@@ -148,7 +151,7 @@ function PlayerButton({ label, onClick, className, children }: { label: string; 
       data-tooltip={label}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={onClick}
-      className={cn("pointer-events-auto flex size-7 items-center justify-center rounded-lg bg-black/55 text-white/90 hover:bg-black/80 hover:text-white", className)}
+      className={cn("pointer-events-auto flex size-7 items-center justify-center rounded-md text-white hover:bg-white/15", className)}
     >
       {children}
     </button>

@@ -325,10 +325,16 @@ function CallStage({
                   {big}
                 </button>
               )}
-              <TileName icon={track === "screen" ? <MonitorUp aria-hidden className="size-3.5" /> : <Video aria-hidden className="size-3.5" />}>{title}</TileName>
-              <span className="absolute top-2.5 right-2.5 flex items-center gap-2">
-                {track === "screen" && hasSound(stage) && <StreamVolume person={stage} />}
-                {track === "screen" && <StreamQuality person={stage} />}
+              <TileName top icon={track === "screen" ? <MonitorUp aria-hidden className="size-3.5" /> : <Video aria-hidden className="size-3.5" />}>
+                {title}
+              </TileName>
+              {track === "screen" && (
+                <span className="pointer-events-none absolute top-2.5 right-2.5">
+                  <StreamQuality person={stage} />
+                </span>
+              )}
+              <StreamBar>
+                {track === "screen" && hasSound(stage) && <StreamVolume person={stage} className="bg-transparent" />}
                 {track === "screen" && watched.length > 1 && (
                   <OverButton label="Show side by side" onClick={() => focusOn(null)}>
                     <LayoutGrid className="size-4" />
@@ -338,10 +344,15 @@ function CallStage({
                 <OverButton label="Full screen" onClick={() => setFull(true)}>
                   <Maximize className="size-4" />
                 </OverButton>
-                <OverButton label={track === "screen" ? "Stop watching" : "Show everyone"} onClick={() => (track === "screen" ? stopWatching(stage.id) : watchCamera(null))}>
+                <BarDivider />
+                <OverButton
+                  label={track === "screen" ? "Stop watching" : "Show everyone"}
+                  onClick={() => (track === "screen" ? stopWatching(stage.id) : watchCamera(null))}
+                  className={track === "screen" ? "hover:bg-danger-fill hover:text-on-danger" : undefined}
+                >
                   <X className="size-4" />
                 </OverButton>
-              </span>
+              </StreamBar>
             </div>
           ) : (
             <div className="relative flex min-h-0 w-full flex-1 flex-col">
@@ -350,7 +361,7 @@ function CallStage({
                   <WatchedTile key={p.id} person={p} sound={hasSound(p)} />
                 ))}
               </Grid>
-              {peopleButton && <span className="absolute top-2.5 right-2.5 z-10">{peopleButton}</span>}
+              {peopleButton && <StreamBar className="top-2.5 bottom-auto z-10">{peopleButton}</StreamBar>}
             </div>
           )}
           <AnimatePresence initial={false}>
@@ -387,7 +398,30 @@ function CallStage({
   );
 }
 
-/** A small round button over a stream. */
+/**
+ * The controls of a stream, together in one solid bar in its bottom right
+ * corner, where they're easy to find over any picture.
+ */
+function StreamBar({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div
+      role="toolbar"
+      aria-label="Stream controls"
+      className={cn(
+        "absolute right-2.5 bottom-2.5 flex max-w-[calc(100%-20px)] items-center gap-0.5 rounded-xl border border-white/15 bg-black/80 p-1 text-white shadow-pop backdrop-blur-md",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+function BarDivider() {
+  return <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-white/20" />;
+}
+
+/** A button in a stream's control bar. */
 function OverButton({ label, pressed, onClick, className, children }: { label: string; pressed?: boolean; onClick: () => void; className?: string; children: ReactNode }) {
   return (
     <button
@@ -395,9 +429,9 @@ function OverButton({ label, pressed, onClick, className, children }: { label: s
       aria-label={label}
       aria-pressed={pressed}
       data-tooltip={label}
-      data-tooltip-side="left"
+      data-tooltip-side="top"
       onClick={onClick}
-      className={cn("flex size-8 items-center justify-center rounded-lg bg-black/55 text-white/90 hover:bg-black/75 hover:text-white", className)}
+      className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg text-white hover:bg-white/15", className)}
     >
       {children}
     </button>
@@ -411,17 +445,22 @@ function WatchedTile({ person, sound }: { person: StagePerson; sound: boolean })
       <button type="button" aria-label={`Show ${person.you ? "your" : `${person.name}'s`} screen large`} onClick={() => focusOn(person.id)} className="absolute inset-0 cursor-zoom-in">
         <Screen person={person} />
       </button>
-      <TileName icon={<MonitorUp aria-hidden className="size-3.5 shrink-0" />}>{person.you ? "Your screen" : `${person.name}'s screen`}</TileName>
-      <span className="absolute top-2.5 right-2.5 flex items-center gap-2">
-        {sound && <StreamVolume person={person} />}
+      <TileName top icon={<MonitorUp aria-hidden className="size-3.5 shrink-0" />}>
+        {person.you ? "Your screen" : `${person.name}'s screen`}
+      </TileName>
+      <span className="pointer-events-none absolute top-2.5 right-2.5">
         <StreamQuality person={person} />
+      </span>
+      <StreamBar>
+        {sound && <StreamVolume person={person} className="bg-transparent" />}
         <OverButton label="Show large" onClick={() => focusOn(person.id)}>
           <Maximize2 className="size-4" />
         </OverButton>
-        <OverButton label="Stop watching" onClick={() => stopWatching(person.id)}>
+        <BarDivider />
+        <OverButton label="Stop watching" onClick={() => stopWatching(person.id)} className="hover:bg-danger-fill hover:text-on-danger">
           <X className="size-4" />
         </OverButton>
-      </span>
+      </StreamBar>
     </motion.li>
   );
 }
@@ -456,9 +495,15 @@ function Grid({ label, count, children }: { label: string; count: number; childr
   );
 }
 
-function TileName({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
+/** The name on a tile: bottom left, or top left where the controls take the bottom. */
+function TileName({ icon, top = false, children }: { icon?: ReactNode; top?: boolean; children: ReactNode }) {
   return (
-    <span className="pointer-events-none absolute bottom-2 left-2 flex max-w-[calc(100%-16px)] items-center gap-1.5 rounded-lg bg-black/55 px-2 py-0.5 text-[12px] font-medium text-white">
+    <span
+      className={cn(
+        "pointer-events-none absolute flex items-center gap-1.5 rounded-lg bg-black/55 px-2 py-0.5 text-[12px] font-medium text-white",
+        top ? "top-2.5 left-2.5 max-w-[60%]" : "bottom-2 left-2 max-w-[calc(100%-16px)]",
+      )}
+    >
       {icon}
       <span className="truncate">{children}</span>
     </span>
