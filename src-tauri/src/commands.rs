@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use selfchat_proto::community::{OverrideTarget, Permission, Report};
+use selfchat_proto::community::{Ban, OverrideTarget, Permission, PictureKind, Report};
 use selfchat_core::net::{DeviceCodeListener, DeviceCodeState, NetConfig};
 use selfchat_core::preview::LinkPreview;
 use selfchat_core::{
@@ -1253,6 +1253,15 @@ pub async fn set_own_gif_relay(app: AppHandle, address: String) -> R<()> {
     Ok(())
 }
 
+/// Which version your own GIF relay runs; None when you haven't set one.
+#[tauri::command]
+#[specta::specta]
+pub async fn gif_relay_version(app: AppHandle) -> R<Option<selfchat_core::VersionStatus>> {
+    let settings = app.state::<Arc<Core>>().state()?.settings;
+    let Some(address) = settings.gif_relay_address.filter(|_| settings.gif_relay == selfchat_core::GifRelayChoice::Own) else { return Ok(None) };
+    Ok(Some(running_net(&app).await?.gif_relay_version(&address).await?))
+}
+
 /// Which services you have your own GIF key for on this device.
 #[tauri::command]
 #[specta::specta]
@@ -2203,7 +2212,7 @@ pub async fn call_levels(app: AppHandle) -> Option<selfchat_core::CallLevels> {
 
 // Communities -----------------------------------------------------------------
 
-use selfchat_core::communities::{CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityServerStatus, CommunityView};
+use selfchat_core::communities::{CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityView, ModeratorLogPage};
 
 /// The communities you're in, each read from its community server. One
 /// that can't be reached comes back offline, with only its name.
@@ -2455,9 +2464,51 @@ pub async fn remove_community_member(app: AppHandle, community_id: String, ident
     Ok(running_net(&app).await?.remove_community_member(&community_id, &identity, ban).await?)
 }
 
+/// Gives a community a picture or a banner you chose.
 #[tauri::command]
 #[specta::specta]
-pub async fn community_server_status(app: AppHandle, community_id: String) -> R<CommunityServerStatus> {
+pub async fn set_community_picture(app: AppHandle, community_id: String, kind: PictureKind, picture: OutgoingFile) -> R<()> {
+    Ok(running_net(&app).await?.set_community_picture(&community_id, kind, &picture).await?)
+}
+
+/// Takes a community's picture or banner away.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_community_picture(app: AppHandle, community_id: String, kind: PictureKind) -> R<()> {
+    Ok(running_net(&app).await?.remove_community_picture(&community_id, kind).await?)
+}
+
+/// Deletes a community for everyone in it, for good. The owner only.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_community(app: AppHandle, community_id: String) -> R<()> {
+    Ok(running_net(&app).await?.delete_community(&community_id).await?)
+}
+
+/// Who's banned from a community, the newest ban first.
+#[tauri::command]
+#[specta::specta]
+pub async fn community_bans(app: AppHandle, community_id: String) -> R<Vec<Ban>> {
+    Ok(running_net(&app).await?.community_bans(&community_id).await?)
+}
+
+/// Lifts a ban: they can join again with an invite.
+#[tauri::command]
+#[specta::specta]
+pub async fn lift_community_ban(app: AppHandle, community_id: String, identity: String) -> R<()> {
+    Ok(running_net(&app).await?.lift_community_ban(&community_id, &identity).await?)
+}
+
+/// A page of what moderators did, the newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn community_moderator_log(app: AppHandle, community_id: String, before: Option<u64>) -> R<ModeratorLogPage> {
+    Ok(running_net(&app).await?.community_moderator_log(&community_id, before).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn community_server_status(app: AppHandle, community_id: String) -> R<selfchat_core::VersionStatus> {
     Ok(running_net(&app).await?.community_server_status(&community_id).await?)
 }
 

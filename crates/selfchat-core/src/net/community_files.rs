@@ -105,6 +105,39 @@ impl Net {
         }
     }
 
+    /// Remembers a community's picture and banner, so they can be fetched
+    /// the same way.
+    pub(crate) fn remember_community_pictures(&self, community: &str, summary: &proto::CommunitySummary) {
+        let mut known = self.community_files.known.lock().expect("community files lock");
+        for (id, name) in [(&summary.picture, "picture"), (&summary.banner, "banner")] {
+            let Some(id) = id else { continue };
+            known.entry(id.clone()).or_insert_with(|| {
+                let file = CommunityFile { id: id.clone(), name: name.into(), mime: "image/webp".into(), size: 0, width: None, height: None };
+                (community.to_string(), file)
+            });
+        }
+    }
+
+    /// Uploads a community's picture or banner.
+    pub(crate) async fn upload_community_picture(&self, server: &str, community: &str, kind: proto::PictureKind, f: &OutgoingFile) -> Result<()> {
+        let (mut reader, size, default_name) = crate::files::outgoing_reader(f)?;
+        let (most, too_big) = match kind {
+            proto::PictureKind::Picture => (proto::limits::PICTURE_FILE, "That picture is too big: 1 MB at most."),
+            proto::PictureKind::Banner => (proto::limits::BANNER_FILE, "That banner is too big: 4 MB at most."),
+        };
+        if size > most {
+            return Err(Error::Protocol(too_big.into()));
+        }
+        let mime = crate::rich::clean_mime(f.mime.as_deref().filter(|m| !m.is_empty()).unwrap_or_else(|| crate::rich::mime_for(&default_name)));
+        let mut bytes = Vec::with_capacity(size as usize);
+        reader.read_to_end(&mut bytes)?;
+        let req = CommunityRequest::SetCommunityPicture { community: community.into(), kind, mime, size: bytes.len() as u64 };
+        match self.send_with_bytes(server, &req, &bytes).await? {
+            CommunityResponse::Ok => Ok(()),
+            _ => Err(Error::Protocol("The community server gave an unexpected answer.".into())),
+        }
+    }
+
     /// Uploads a picture as one of a community's own emoji.
     pub(crate) async fn upload_community_emoji(&self, server: &str, community: &str, name: &str, f: &OutgoingFile) -> Result<()> {
         let (mut reader, size, default_name) = crate::files::outgoing_reader(f)?;
@@ -179,8 +212,10 @@ impl Net {
         let mut last = Error::Network("Couldn't reach the community server.".into());
         for _ in 0..2 {
             match self.download_community_file(&server, &file, &path).await {
-                Ok(size) => {
-                    let file = CommunityFile { size, ..file };
+                Ok((size, mime)) => {
+                    // A community's picture or banner only tells its kind now.
+                    let mime = if mime.starts_with("image/") && file.size == 0 { crate::rich::clean_mime(&mime) } else { file.mime.clone() };
+                    let file = CommunityFile { size, mime, ..file };
                     self.community_files.known.lock().expect("community files lock").insert(id.to_string(), (community, file.clone()));
                     return Ok(file);
                 }
@@ -194,8 +229,8 @@ impl Net {
         Err(last)
     }
 
-    /// Fetches a file into `path`; returns its size.
-    async fn download_community_file(&self, server: &str, file: &CommunityFile, path: &Path) -> Result<u64> {
+    /// Fetches a file into `path`; returns its size and its kind.
+    async fn download_community_file(&self, server: &str, file: &CommunityFile, path: &Path) -> Result<(u64, String)> {
         let conn = self.community_conn(server).await?;
         let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
         send.write_all(&dm::encode_frame(&CommunityRequest::Download { file: file.id.clone() })?).await.map_err(net_err)?;
@@ -203,8 +238,8 @@ impl Net {
         let body = tokio::time::timeout(REQUEST_TIMEOUT, super::community::read_frame(&mut recv))
             .await
             .map_err(|_| Error::Network("The community server took too long to answer.".into()))??;
-        let size = match super::community::decode::<CommunityResponse>(&body)? {
-            CommunityResponse::File { file } => file.size,
+        let (size, mime) = match super::community::decode::<CommunityResponse>(&body)? {
+            CommunityResponse::File { file } => (file.size, file.mime),
             CommunityResponse::Error { message, .. } => return Err(Error::Protocol(message)),
             _ => return Err(Error::Protocol("The community server gave an unexpected answer.".into())),
         };
@@ -232,7 +267,7 @@ impl Net {
         match result {
             Ok(()) => {
                 std::fs::rename(&tmp, path)?;
-                Ok(size)
+                Ok((size, mime))
             }
             Err(e) => {
                 let _ = std::fs::remove_file(&tmp);

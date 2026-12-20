@@ -51,8 +51,58 @@ pub struct CommunityView {
     pub can_search: bool,
     /// Its server keeps emoji of its own.
     pub can_have_emoji: bool,
+    /// Its picture and banner: community file ids, shown like a file in a
+    /// message.
+    pub picture: Option<String>,
+    pub banner: Option<String>,
+    /// What else its server can do.
+    pub server_can: CommunityServerCan,
     /// Its server couldn't be reached: only the name is known.
     pub offline: bool,
+}
+
+/// What a community's server can do besides the basics: an older server
+/// can't, so the app doesn't offer it there.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityServerCan {
+    /// Role colours besides the ready-made ones.
+    pub role_colors: bool,
+    /// Keep its version from people without the permission to see it.
+    pub server_version: bool,
+    /// Keep a picture and a banner.
+    pub pictures: bool,
+    /// List who's banned, and lift bans.
+    pub bans: bool,
+    /// Keep a moderator log.
+    pub moderator_log: bool,
+    /// Delete the community.
+    pub delete_community: bool,
+}
+
+impl CommunityServerCan {
+    fn from_features(features: &[String]) -> Self {
+        let has = |name: &str| features.iter().any(|f| f == name);
+        Self {
+            role_colors: has("roleColors"),
+            server_version: has("serverVersion"),
+            pictures: has("pictures"),
+            bans: has("bans"),
+            moderator_log: has("moderatorLog"),
+            delete_community: has("deleteCommunity"),
+        }
+    }
+}
+
+/// A page of a community's moderator log, newest first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ModeratorLogPage {
+    pub entries: Vec<proto::LogEntry>,
+    /// There are older entries.
+    pub more: bool,
 }
 
 /// One of a community's own emoji.
@@ -170,19 +220,6 @@ pub struct CommunityMessagePage {
     pub messages: Vec<Message>,
     /// There are older messages.
     pub more: bool,
-}
-
-/// Which version a community's server runs, and whether a newer one is out.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct CommunityServerStatus {
-    /// What the server said it runs; None if it couldn't be reached.
-    pub version: Option<String>,
-    /// The newest community server release; None if it couldn't be found out.
-    pub latest: Option<String>,
-    /// A newer release is out than the server runs.
-    pub outdated: bool,
 }
 
 /// An invite you made, to share.
@@ -304,6 +341,9 @@ pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str, feature
         emoji: state.emoji.into_iter().map(|e| CommunityEmojiView { id: e.id, name: e.name, file: e.file }).collect(),
         can_search: features.iter().any(|f| f == "search"),
         can_have_emoji: features.iter().any(|f| f == "emoji"),
+        picture: state.summary.picture,
+        banner: state.summary.banner,
+        server_can: CommunityServerCan::from_features(features),
         offline: false,
     }
 }
@@ -328,6 +368,9 @@ pub(crate) fn offline_view(c: &StoredCommunity) -> CommunityView {
         emoji: vec![],
         can_search: false,
         can_have_emoji: false,
+        picture: None,
+        banner: None,
+        server_can: CommunityServerCan::default(),
         offline: true,
     }
 }

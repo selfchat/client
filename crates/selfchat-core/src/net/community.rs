@@ -13,10 +13,11 @@ use selfchat_proto::community::{
     self as proto, CommunityErrorCode, CommunityRequest, CommunityResponse, EventKind, InviteLink, LiveEvent, OwnerLink,
 };
 
+use super::versions::Program;
 use super::{endpoint_id, net_err, Net, CONNECT_TIMEOUT, REQUEST_TIMEOUT};
-use crate::communities::{self, CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityServerStatus, CommunityView};
+use crate::communities::{self, CommunityInvitePreview, CommunityInviteView, CommunityMessagePage, CommunitySearchPage, CommunityView, ModeratorLogPage};
 use crate::store::StoredCommunity;
-use crate::{Error, Message, OutgoingFile, Result};
+use crate::{Error, Message, OutgoingFile, Result, VersionStatus};
 
 /// How often to look for servers whose subscription isn't running.
 const SYNC_EVERY: Duration = Duration::from_secs(15);
@@ -24,45 +25,6 @@ const SYNC_EVERY: Duration = Duration::from_secs(15);
 /// A slower one shows offline, and its subscription reads it again once it
 /// answers.
 const LIST_WAIT: Duration = Duration::from_secs(8);
-
-/// How long the newest community server release is remembered.
-const LATEST_FOR: Duration = Duration::from_secs(60 * 60);
-/// Where community server releases are published; the newest one's page
-/// redirects to its tag, `v1.2.3`.
-const RELEASES: &str = "https://github.com/selfchat/community-server/releases/latest";
-
-/// The newest community server release's version, from where its page
-/// redirects (no account or API key needed).
-async fn latest_release() -> Option<String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .user_agent("selfchat")
-        .build()
-        .ok()?;
-    let res = client.head(RELEASES).send().await.ok()?;
-    let to = res.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
-    release_version(to)
-}
-
-/// `…/releases/tag/v1.2.3` → `1.2.3`.
-fn release_version(location: &str) -> Option<String> {
-    let tag = location.rsplit('/').next()?;
-    let v = tag.strip_prefix('v')?;
-    parse_version(v).map(|_| v.to_string())
-}
-
-fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
-    // A pre-release or build suffix doesn't count.
-    let core = v.trim().split(['-', '+']).next()?;
-    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
-    Some((parts.next()??, parts.next().flatten().unwrap_or(0), parts.next().flatten().unwrap_or(0)))
-}
-
-/// Whether version `a` is older than `b`; false when either can't be read.
-fn is_older(a: &str, b: &str) -> bool {
-    matches!((parse_version(a), parse_version(b)), (Some(a), Some(b)) if a < b)
-}
 
 fn unexpected() -> Error {
     Error::Protocol("The community server gave an unexpected answer.".into())
@@ -110,7 +72,6 @@ impl Net {
             .map_err(|_| unexpected())?;
         match Self::ask(&conn, &CommunityRequest::Hello { cert }).await? {
             CommunityResponse::Welcome { server: info, .. } => {
-                self.community_versions.lock().expect("community versions lock").insert(server.to_string(), info.version);
                 self.community_features.lock().expect("community features lock").insert(server.to_string(), info.features);
             }
             CommunityResponse::Error { message, .. } => return Err(Error::Protocol(message)),
@@ -274,6 +235,18 @@ impl Net {
         self.core.forget_community(&c.id)
     }
 
+    /// Deletes a community for everyone in it, for good. The owner only.
+    pub async fn delete_community(&self, community: &str) -> Result<()> {
+        let c = self.stored(community)?;
+        match self.community_call(&c.server, &CommunityRequest::DeleteCommunity { community: c.id.clone() }).await {
+            Ok(_) => {}
+            // Gone already: a first try got through, but its answer didn't.
+            Err(Error::Protocol(_)) if self.community_gone(&c).await => {}
+            Err(e) => return Err(e),
+        }
+        self.core.forget_community(&c.id)
+    }
+
     async fn community_gone(&self, c: &StoredCommunity) -> bool {
         matches!(
             self.community_call(&c.server, &CommunityRequest::MyCommunities).await,
@@ -309,6 +282,7 @@ impl Net {
                     let _ = self.core.community_members_now(&c.id, &members);
                 }
                 self.remember_emoji_files(&c.id, &community.emoji);
+                self.remember_community_pictures(&c.id, &community.summary);
                 Ok(communities::view(community, &c.server, &self.core.my_identity()?, &self.features_of(&c.server)))
             }
             Ok(_) => Err(unexpected()),
@@ -420,6 +394,19 @@ impl Net {
         let c = self.stored(community)?;
         self.community_call(&c.server, &CommunityRequest::RemoveEmoji { emoji: emoji.into() }).await?;
         Ok(())
+    }
+
+    // Its picture and banner ------------------------------------------------
+
+    /// Gives a community a picture or a banner you chose.
+    pub async fn set_community_picture(&self, community: &str, kind: proto::PictureKind, picture: &OutgoingFile) -> Result<()> {
+        let c = self.stored(community)?;
+        self.upload_community_picture(&c.server, &c.id, kind, picture).await
+    }
+
+    /// Takes a community's picture or banner away.
+    pub async fn remove_community_picture(&self, community: &str, kind: proto::PictureKind) -> Result<()> {
+        self.community_do(community, CommunityRequest::RemoveCommunityPicture { community: community.into(), kind }).await
     }
 
     // Writing ---------------------------------------------------------------
@@ -592,6 +579,31 @@ impl Net {
         self.community_do(&community, req).await
     }
 
+    /// Who's banned from a community, the newest ban first.
+    pub async fn community_bans(&self, community: &str) -> Result<Vec<proto::Ban>> {
+        let c = self.stored(community)?;
+        let CommunityResponse::Bans { bans } = self.community_call(&c.server, &CommunityRequest::Bans { community: c.id.clone() }).await? else {
+            return Err(unexpected());
+        };
+        Ok(bans)
+    }
+
+    /// Lifts a ban: they can join again with an invite.
+    pub async fn lift_community_ban(&self, community: &str, identity: &str) -> Result<()> {
+        self.community_do(community, CommunityRequest::Unban { community: community.into(), identity: identity.into() }).await
+    }
+
+    /// What moderators did, the newest first; older than `before` for the
+    /// next page.
+    pub async fn community_moderator_log(&self, community: &str, before: Option<u64>) -> Result<ModeratorLogPage> {
+        let c = self.stored(community)?;
+        let req = CommunityRequest::ModeratorLog { community: c.id.clone(), before, limit: 50 };
+        let CommunityResponse::ModeratorLog { entries, more } = self.community_call(&c.server, &req).await? else {
+            return Err(unexpected());
+        };
+        Ok(ModeratorLogPage { entries, more })
+    }
+
     /// Puts the community's channels and categories in this order.
     pub async fn set_community_layout(&self, community: &str, loose: Vec<String>, categories: Vec<(String, Vec<String>)>) -> Result<()> {
         let layout = proto::Layout {
@@ -612,30 +624,16 @@ impl Net {
     }
 
     /// Which version the community's server runs, and whether a newer one
-    /// is out. Signs in to the server if it hasn't yet.
-    pub async fn community_server_status(&self, community: &str) -> Result<CommunityServerStatus> {
+    /// is out. Asked again each time: the server tells only people who may
+    /// see it, and your roles may have changed since you signed in.
+    pub async fn community_server_status(&self, community: &str) -> Result<VersionStatus> {
         let c = self.stored(community)?;
-        let known = || self.community_versions.lock().expect("community versions lock").get(&c.server).cloned();
-        if known().is_none() {
-            self.community_conn(&c.server).await?;
-        }
-        let version = known();
-        let latest = self.latest_community_server().await;
-        let outdated = matches!((&version, &latest), (Some(v), Some(l)) if is_older(v, l));
-        Ok(CommunityServerStatus { version, latest, outdated })
-    }
-
-    /// The newest community server release, looked up at most once an hour.
-    /// None when it can't be found out (offline, or GitHub not answering).
-    async fn latest_community_server(&self) -> Option<String> {
-        if let Some((at, latest)) = self.community_latest.lock().expect("community latest lock").as_ref() {
-            if at.elapsed() < LATEST_FOR {
-                return latest.clone();
-            }
-        }
-        let latest = latest_release().await;
-        *self.community_latest.lock().expect("community latest lock") = Some((std::time::Instant::now(), latest.clone()));
-        latest
+        let CommunityResponse::Info { server: info } = self.community_call(&c.server, &CommunityRequest::Info).await? else {
+            return Err(unexpected());
+        };
+        // Servers leave it empty for people who may not see it.
+        let version = Some(info.version).filter(|v| !v.is_empty());
+        Ok(self.version_status(Program::CommunityServer, version).await)
     }
 
     /// The community's invites that still work: all of them for owners and
@@ -986,6 +984,11 @@ impl Net {
                 let _ = self.core.forget_community(community);
                 self.core.community_changed(community, None);
             }
+            EventKind::CommunityDeleted => {
+                // Gone for everyone in it.
+                let _ = self.core.forget_community(community);
+                self.core.community_changed(community, None);
+            }
             EventKind::CommunityUpdated { summary } => {
                 let _ = self.core.community_renamed(community, &summary.name);
                 self.core.community_changed(community, None);
@@ -1001,28 +1004,5 @@ impl Net {
             EventKind::Unknown => {}
             _ => self.core.community_changed(community, None),
         }
-    }
-}
-
-#[cfg(test)]
-mod version_tests {
-    use super::{is_older, release_version};
-
-    #[test]
-    fn reads_the_newest_release_from_where_its_page_redirects() {
-        let at = "https://github.com/selfchat/community-server/releases/tag/v0.5.1";
-        assert_eq!(release_version(at).as_deref(), Some("0.5.1"));
-        assert_eq!(release_version("https://example.net/releases/tag/v1.2.3").as_deref(), Some("1.2.3"));
-        assert_eq!(release_version("https://example.net/releases"), None, "not a tag");
-    }
-
-    #[test]
-    fn a_server_is_out_of_date_only_when_a_newer_version_is_out() {
-        assert!(is_older("0.5.0", "0.5.1"));
-        assert!(is_older("0.9.9", "0.10.0"), "numbers, not text");
-        assert!(!is_older("0.5.1", "0.5.1"));
-        assert!(!is_older("0.6.0", "0.5.1"), "newer than the newest release (a build of main)");
-        assert!(!is_older("0.6.0-dev", "0.6.0"), "a pre-release counts as its version");
-        assert!(!is_older("unknown", "0.5.1"), "can't tell");
     }
 }

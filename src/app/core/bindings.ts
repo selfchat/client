@@ -1341,6 +1341,17 @@ async setOwnGifRelay(address: string) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Which version your own GIF relay runs; None when you haven't set one.
+ */
+async gifRelayVersion() : Promise<Result<VersionStatus | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gif_relay_version") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Lets the friends one of your mailboxes holds mail for search GIFs
  * through it, or stops it.
  */
@@ -2295,9 +2306,75 @@ async communityInvites(communityId: string) : Promise<Result<CommunityInviteView
     else return { status: "error", error: e  as any };
 }
 },
-async communityServerStatus(communityId: string) : Promise<Result<CommunityServerStatus, CommandError>> {
+async communityServerStatus(communityId: string) : Promise<Result<VersionStatus, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("community_server_status", { communityId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Gives a community a picture or a banner you chose.
+ */
+async setCommunityPicture(communityId: string, kind: PictureKind, picture: OutgoingFile) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_community_picture", { communityId, kind, picture }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Takes a community's picture or banner away.
+ */
+async removeCommunityPicture(communityId: string, kind: PictureKind) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_community_picture", { communityId, kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a community for everyone in it, for good. The owner only.
+ */
+async deleteCommunity(communityId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_community", { communityId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Who's banned from a community, the newest ban first.
+ */
+async communityBans(communityId: string) : Promise<Result<Ban[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("community_bans", { communityId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lifts a ban: they can join again with an invite.
+ */
+async liftCommunityBan(communityId: string, identity: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("lift_community_ban", { communityId, identity }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A page of what moderators did, the newest first.
+ */
+async communityModeratorLog(communityId: string, before: number | null) : Promise<Result<ModeratorLogPage, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("community_moderator_log", { communityId, before }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2642,6 +2719,26 @@ export type BackupStorageKind =
  * One of your mailbox servers (or a built-in mailbox).
  */
 "mailbox" | "s3" | "googleDrive" | "oneDrive"
+/**
+ * Someone banned from a community.
+ */
+export type Ban = { identity: string; 
+/**
+ * The name they show with on this server; empty if they never set one.
+ */
+name?: string; 
+/**
+ * Who banned them; left out for a ban from before servers kept it.
+ */
+by?: string | null; 
+/**
+ * The name `by` shows with; empty if it isn't known.
+ */
+byName?: string; 
+/**
+ * Seconds since the epoch.
+ */
+at: number }
 /**
  * A microphone or speaker the call can use.
  */
@@ -3191,7 +3288,8 @@ export type CommunityRole = {
  */
 id: string; name: string; 
 /**
- * One of [`ROLE_COLORS`]: names of people with this role show in it
+ * One of [`ROLE_COLORS`], or a colour of its own as `#rrggbb`
+ * ([`valid_role_color`]): names of people with this role show in it
  * (the highest role with a colour wins). Each app draws it readable on
  * its own theme.
  */
@@ -3213,21 +3311,34 @@ export type CommunitySearchPage = { messages: Message[];
  */
 more: boolean }
 /**
- * Which version a community's server runs, and whether a newer one is out.
+ * What a community's server can do besides the basics: an older server
+ * can't, so the app doesn't offer it there.
  */
-export type CommunityServerStatus = { 
+export type CommunityServerCan = { 
 /**
- * What the server said it runs; None if it couldn't be reached.
+ * Role colours besides the ready-made ones.
  */
-version: string | null; 
+roleColors: boolean; 
 /**
- * The newest community server release; None if it couldn't be found out.
+ * Keep its version from people without the permission to see it.
  */
-latest: string | null; 
+serverVersion: boolean; 
 /**
- * A newer release is out than the server runs.
+ * Keep a picture and a banner.
  */
-outdated: boolean }
+pictures: boolean; 
+/**
+ * List who's banned, and lift bans.
+ */
+bans: boolean; 
+/**
+ * Keep a moderator log.
+ */
+moderatorLog: boolean; 
+/**
+ * Delete the community.
+ */
+deleteCommunity: boolean }
 /**
  * A community you're in, with its channels and members.
  */
@@ -3280,6 +3391,15 @@ canSearch: boolean;
  * Its server keeps emoji of its own.
  */
 canHaveEmoji: boolean; 
+/**
+ * Its picture and banner: community file ids, shown like a file in a
+ * message.
+ */
+picture: string | null; banner: string | null; 
+/**
+ * What else its server can do.
+ */
+serverCan: CommunityServerCan; 
 /**
  * Its server couldn't be reached: only the name is known.
  */
@@ -3873,6 +3993,22 @@ isVideoFile?: boolean;
  */
 isGif?: boolean }
 /**
+ * One thing a moderator did.
+ */
+export type LogEntry = { 
+/**
+ * Counts up: newer entries have higher numbers.
+ */
+id: number; 
+/**
+ * Who did it, by identity, and the name they show with.
+ */
+by: string; byName?: string; 
+/**
+ * Milliseconds since the epoch.
+ */
+at: number; action: ModeratorAction }
+/**
  * One of your mailbox servers.
  */
 export type Mailbox = { 
@@ -3929,9 +4065,9 @@ via: string | null }
  */
 export type MailboxDetails = { node: Mailbox; 
 /**
- * The selfchat-server version it runs.
+ * The selfchat-server version it runs, and whether a newer one is out.
  */
-version: string | null; 
+version: VersionStatus; 
 /**
  * When it started (ms since the epoch); from 0.12.
  */
@@ -4142,6 +4278,36 @@ thresholdDb: number;
  */
 sending: boolean }
 /**
+ * What a moderator did. `identity` is who it was done to, and `name` the
+ * name they show with now (empty if they never set one).
+ */
+export type ModeratorAction = { type: "memberRemoved"; identity: string; name?: string } | { type: "memberBanned"; identity: string; name?: string } | { type: "memberUnbanned"; identity: string; name?: string } | 
+/**
+ * Someone else's message was deleted. `channel` is left out when it's
+ * gone or you can't see it.
+ */
+{ type: "messageDeleted"; identity: string; name?: string; channel?: string | null } | 
+/**
+ * Someone was given or lost roles, by the roles' names then.
+ */
+{ type: "rolesGiven"; identity: string; name?: string; added?: string[]; removed?: string[] } | 
+/**
+ * `role` is the role's name, for these three.
+ */
+{ type: "roleCreated"; role: string } | { type: "roleChanged"; role: string } | { type: "roleDeleted"; role: string } | 
+/**
+ * Anything a newer server writes down.
+ */
+{ type: "unknown" }
+/**
+ * A page of a community's moderator log, newest first.
+ */
+export type ModeratorLogPage = { entries: LogEntry[]; 
+/**
+ * There are older entries.
+ */
+more: boolean }
+/**
  * What kind of network an address belongs to.
  */
 export type NetworkKind = 
@@ -4295,6 +4461,11 @@ export type Permission =
  */
 "manageEmoji" | 
 /**
+ * See which version the community server runs. It tells people what
+ * the server is running, so nobody has it unless they're given it.
+ */
+"seeServerVersion" | 
+/**
  * Everything, everywhere, like the owner (except removing the owner).
  */
 "manageCommunity" | 
@@ -4306,6 +4477,18 @@ export type Permission =
  * What one role or member may do differently in a category or channel.
  */
 export type PermissionOverride = { who: OverrideTarget; allow?: Permission[]; deny?: Permission[] }
+/**
+ * Which of a community's two pictures.
+ */
+export type PictureKind = 
+/**
+ * The square one, beside its name.
+ */
+"picture" | 
+/**
+ * The wide one, above its channels.
+ */
+"banner"
 /**
  * A pinned message, with who pinned it and when.
  */
@@ -4860,6 +5043,22 @@ export type UserStatus = "online" | "away" |
  * You look offline but still get messages.
  */
 "invisible"
+/**
+ * Which version one of your servers runs, and whether a newer one is out.
+ */
+export type VersionStatus = { 
+/**
+ * What the server said it runs; None if it didn't say.
+ */
+version: string | null; 
+/**
+ * Its newest release; None if it couldn't be found out.
+ */
+latest: string | null; 
+/**
+ * A newer release is out than the server runs.
+ */
+outdated: boolean }
 /**
  * Your camera for video calls, on this device. By default: the system's
  * camera, at the best it and the connection allow, encoded on the graphics

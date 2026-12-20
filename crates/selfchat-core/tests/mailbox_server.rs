@@ -223,7 +223,7 @@ async fn a_server_started_with_a_setup_token_pairs_and_shows_its_details() {
     assert_eq!(details.error, None);
     assert_eq!(details.node.name.as_deref(), Some("Home server"));
     assert!(details.node.features.iter().any(|f| f == "name"));
-    assert!(details.version.is_some());
+    assert!(details.version.version.is_some());
     assert!(details.started_at.is_some());
     let holds = details.holds.unwrap();
     assert!(holds.devices.iter().any(|d| d.this_device), "{holds:?}");
