@@ -41,6 +41,14 @@ const SHOTS = {
     await wait(p, 4000);
   },
   "gaming-chat": (p) => community(p, "Last Light Squad", "general"),
+  "gaming-full-screen": async (p) => {
+    await community(p, "Last Light Squad", "Squad one");
+    await wait(p, 5500);
+    await p.getByRole("button", { name: "Watch Frank's screen" }).click();
+    await wait(p, 2500);
+    await p.getByRole("button", { name: "Full screen", exact: true }).first().click();
+    await wait(p, 2500);
+  },
   "gaming-side-by-side": async (p) => {
     await community(p, "Last Light Squad", "Squad one");
     await wait(p, 4500);
