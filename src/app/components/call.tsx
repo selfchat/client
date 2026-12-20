@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Minimize, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff } from "@selfchat/ui/icons";
+import { Check, ChevronDown, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Minimize, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff } from "@selfchat/ui/icons";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { sendNotification } from "@tauri-apps/plugin-notification";
@@ -308,6 +308,8 @@ export function FullScreen({
   const full = useFullScreen();
   const [idle, setIdle] = useState(false);
   const { show: people, set: setPeople } = useShowPeople();
+  // The people and the call's buttons, tucked away by hand to see the whole picture.
+  const [tucked, setTucked] = useState(false);
   const over = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const wake = useCallback(() => {
@@ -393,7 +395,7 @@ export function FullScreen({
             className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-3 px-4 pb-[calc(16px+env(safe-area-inset-bottom))]"
           >
             <AnimatePresence initial={false}>
-              {strip && people && (
+              {strip && people && !tucked && (
                 <motion.div key="people" {...collapse} className="flex max-w-full justify-center overflow-hidden">
                   {strip}
                 </motion.div>
@@ -402,9 +404,25 @@ export function FullScreen({
             {/* The call's buttons in the middle; the view's own at the right. */}
             <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-3">
               <span />
-              <div className="rounded-2xl border border-white/15 bg-black/80 px-3 py-2 shadow-pop backdrop-blur-md">{controls}</div>
-              <div role="toolbar" aria-label="Full screen controls" className="flex items-center gap-0.5 justify-self-end rounded-xl border border-white/15 bg-black/80 p-1 shadow-pop backdrop-blur-md">
-                {strip && (
+              <AnimatePresence initial={false}>
+                {!tucked && (
+                  <motion.div key="controls" {...fade} className="rounded-2xl border border-white/15 bg-black/80 px-3 py-2 shadow-pop backdrop-blur-md">
+                    {controls}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              <div role="toolbar" aria-label="Full screen controls" className="col-start-3 flex items-center gap-0.5 justify-self-end rounded-xl border border-white/15 bg-black/80 p-1 shadow-pop backdrop-blur-md">
+                <button
+                  type="button"
+                  aria-pressed={tucked}
+                  aria-label={tucked ? "Show call controls" : "Hide call controls"}
+                  data-tooltip={tucked ? "Show call controls" : "Hide call controls"}
+                  onClick={() => setTucked(!tucked)}
+                  className="flex size-9 items-center justify-center rounded-lg text-white hover:bg-white/15"
+                >
+                  {tucked ? <ChevronUp className="size-[18px]" /> : <ChevronDown className="size-[18px]" />}
+                </button>
+                {strip && !tucked && (
                   <button
                     type="button"
                     aria-pressed={people}
