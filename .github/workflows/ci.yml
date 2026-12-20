@@ -102,7 +102,7 @@ jobs:
       - run: pnpm --filter @selfchat/app exec vite build
       - run: pnpm typecheck
       # The mailbox server setup commands point only at
-      # selfchat/mailbox-server-releases and the public image.
+      # selfchat/mailbox-server's releases and the public image.
       - run: pnpm test:ui
 
   # Two and three copies of the debug app, each its own device, driven by

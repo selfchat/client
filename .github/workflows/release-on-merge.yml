@@ -9,8 +9,7 @@ name: Release on merge
 # 2. Commits "Release vX.Y.Z" to main and tags it.
 # 3. Starts build.yml, which builds the installers for that tag and
 #    publishes them here with the update feed and the notes (the tag's
-#    message), then copies the release to selfchat/client-releases for apps
-#    that still check the old feed.
+#    message).
 # 4. Publishes packages/ui as @selfchat/ui, at the same version, to GitHub
 #    Packages, for the website (selfchat/website). By hand when this can't
 #    run: see packages/ui/README.md.

@@ -18,10 +18,7 @@ gh variable delete CI_RUNNER -R selfchat/client
 ```
 
 The installer builds (`build.yml`) run on GitHub's runners too: Windows
-and Mac need GitHub's machines. Everything in selfchat/client-releases,
-which only copies releases now, runs on GitHub's runners as well. It's
-public, so a self-hosted runner there would run strangers' pull request
-code.
+and Mac need GitHub's machines.
 
 ## The machine
 
@@ -55,11 +52,7 @@ The Tauri desktop shell isn't built on Linux in CI, so WebKitGTK and
 
 Every repository the app depends on (selfchat/proto,
 selfchat/mailbox-server, selfchat/gif-relay) is public, so CI fetches them
-over https with no key. No CI job holds a deploy key; only the installer
-build (`build.yml`, always on GitHub's runners) does, to push the tag to
-selfchat/client-releases. It keeps the key in the job's temp folder,
-checks GitHub's published host key, and deletes it even when the job
-fails.
+over https with no key. No job holds a deploy key.
 
 Workflows that run pull request code get `permissions: contents: read`.
 No job writes `~/.ssh`, `~/.gitconfig`, `~/.npmrc` or

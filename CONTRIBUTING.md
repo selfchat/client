@@ -97,8 +97,11 @@ While both sides change together, use a path dependency locally, such as
   `release:minor` or `release:major` for more, or `no-release` to skip),
   `main` is tagged, and the build (`.github/workflows/build.yml`) publishes
   the installers, the signed update feed and the release notes on
-  selfchat/client's releases page, then copies them to
-  selfchat/client-releases for older apps.
+  selfchat/client's releases page.
+- Servers: a `vX.Y.Z` tag in selfchat/mailbox-server or
+  selfchat/community-server publishes that version on the repository's
+  own releases page (Linux binaries and deploy files) and as a Docker
+  image (`ghcr.io/selfchat/server`, `ghcr.io/selfchat/community`).
 - Release notes come from the pull request's `## Release notes` section:
   short bullets, in plain words, for people who use the app. Without the
   section, the pull request's title is used.

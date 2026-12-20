@@ -1,6 +1,6 @@
 /**
  * The mailbox server setup commands and links only ever point at
- * selfchat/mailbox-server-releases (its latest release) and the public Docker
+ * selfchat/mailbox-server (its latest release) and the public Docker
  * image, never the app's releases or a fixed server version, so they can't
  * go stale. Run with `pnpm test:ui` (node --test).
  */
@@ -10,14 +10,14 @@ import { SETUP_LINKS, SETUP_WAYS, setupCommand } from "./mailbox-setup-commands.
 
 const TOKEN = "eyJ2IjoxfQ";
 const IMAGE = "ghcr.io/selfchat/server:";
-const RELEASES = "https://github.com/selfchat/mailbox-server-releases/";
+const RELEASES = "https://github.com/selfchat/mailbox-server/";
 
 const everything = [...SETUP_WAYS.map((w) => setupCommand(w, TOKEN)), ...SETUP_LINKS];
 
-test("every link is in selfchat/mailbox-server-releases", () => {
+test("every link is in selfchat/mailbox-server", () => {
   for (const text of everything) {
     for (const url of text.match(/https?:\/\/\S+/g) ?? []) {
-      assert.ok(url.startsWith(RELEASES), `${url} isn't in selfchat/mailbox-server-releases`);
+      assert.ok(url.startsWith(RELEASES), `${url} isn't in selfchat/mailbox-server`);
     }
   }
 });
