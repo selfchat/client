@@ -132,6 +132,7 @@ function build(spec: Spec): Community {
     categories,
     offline: spec.serverOffline,
     can: [],
+    picture: new URL(`./mock-pictures/${spec.id}.webp`, import.meta.url).href,
     playing: Object.fromEntries(
       Object.entries(spec.playing ?? (spec.people.includes("Erin") ? { Erin: ["Chess", 25] as [string, number] } : {})).map(([name, [title, minutes]]) => [
         personId(name),
@@ -218,21 +219,21 @@ export function sampleCommunities(): Community[] {
       holders: { owner: ["Dave"], moderator: ["Alice", "Judy"], captains: ["Bob", "Heidi"], streamers: ["Erin", "Frank"] },
       // In this order, so that everyone in voice or in a game is around (see `statusFor`).
       people: ["Alice", "Bob", "Carol", "Erin", "Mallory", "Niaj", "Frank", "Peggy", "Rupert", "Heidi", "Bea", "Sybil", "Dave", "Grace", "Judy", "Olivia", "Cyrus", "Trent", "Amir", "Victor", "Walter", "Dina", "Xena", "Zane", "Yara"],
-      playing: { Bob: ["Space Trader", 72], Heidi: ["Space Trader", 64], Erin: ["Space Trader", 58], Grace: ["Kart Cup 4", 18], Frank: ["Kart Cup 4", 21], Olivia: ["Kart Cup 4", 12], Amir: ["Tower Keepers", 40] },
-      emoji: ["gg", "clutch", "raid_time", "one_more"],
+      playing: { Bob: ["VoxeLibre", 72], Heidi: ["VoxeLibre", 64], Erin: ["VoxeLibre", 58], Grace: ["SuperTuxKart", 18], Frank: ["SuperTuxKart", 21], Olivia: ["SuperTuxKart", 12], Amir: ["0 A.D.", 40] },
+      emoji: ["gg", "clutch", "build_time", "one_more"],
       channels: {
         loose: [
-          { id: "announcements", name: "announcements", topic: "Raid nights, cups and server news" },
+          { id: "announcements", name: "announcements", topic: "Build nights, kart cups and server news" },
           { id: "rules", name: "rules", topic: "Play hard, be kind" },
         ],
         categories: [
           {
             name: "Squad chat",
             channels: [
-              { id: "general", name: "general", topic: "Everything that isn't a raid", unread: 6 },
+              { id: "general", name: "general", topic: "Whatever's on your mind", unread: 6 },
               { id: "looking-for-squad", name: "looking-for-squad", topic: "Say what you play and when", unread: 3, mentions: 1 },
               { id: "clips", name: "clips", topic: "Your best moments, and your worst" },
-              { id: "builds", name: "builds", topic: "Ships, karts and loadouts" },
+              { id: "builds", name: "builds", topic: "Castles, farms and bad ideas" },
             ],
           },
           {
@@ -243,7 +244,7 @@ export function sampleCommunities(): Community[] {
               { id: "chill", name: "Chill", kind: "voice" },
             ],
           },
-          { name: "Events", channels: [{ id: "raid-night", name: "raid-night", topic: "Friday at 20:00: the Halden run" }, { id: "kart-cup", name: "kart-cup", topic: "Sign up by Saturday" }] },
+          { name: "Events", channels: [{ id: "build-night", name: "build-night", topic: "Friday at 20:00: the castle" }, { id: "kart-cup", name: "kart-cup", topic: "Sign up by Saturday" }] },
         ],
       },
     }),
@@ -423,17 +424,17 @@ export function sampleChannelMessages(make: Make, me: string, now: number): Mess
   say(current, "Bob", "Same, mine has coffee stains on every page.", 45 * min);
 
   const squad = "last-light-general";
-  say(squad, "Dave", "Raid night is Friday at 20:00. We're taking the Halden run again, and this time we're finishing it.", 7 * hour);
-  say(squad, "Bob", "I rebuilt my ship for it: more shields, less speed, zero dignity.", 6 * hour, { reactions: [{ emoji: "😂", count: 4, mine: true, people: [me, personId("Erin"), personId("Heidi"), personId("Frank")] }] });
-  say(squad, "Heidi", "I'll fly lead. Erin, can you stream it for the people who can't make it?", 5 * hour);
-  say(squad, "Erin", "Yes! Going live in Squad one ten minutes before.", 5 * hour - 3 * min, { reactions: [{ emoji: "🔥", count: 3, mine: false, people: [personId("Bob"), personId("Dave"), personId("Judy")] }] });
-  say(squad, "Frank", "Kart Cup warm-up first? I need to win at something this week.", 2 * hour);
-  say(squad, "Grace", "Already on Pinewood Pass in Squad two. Come and lose.", 2 * hour - 4 * min, { reactions: [{ emoji: "🏁", count: 2, mine: false, people: [personId("Olivia"), personId("Frank")] }] });
-  say(squad, "Alice", "Joining in five. Save me a seat.", 35 * min);
+  say(squad, "Dave", "New world's up! Friday at 20:00 we finish the castle. We are not living in a dirt hut again.", 7 * hour);
+  say(squad, "Bob", "The dirt hut was cosy.", 6 * hour, { reactions: [{ emoji: "😂", count: 4, mine: true, people: [me, personId("Erin"), personId("Heidi"), personId("Frank")] }] });
+  say(squad, "Heidi", "Found a valley with a river running right through it. Come and see before Frank floods it.", 5 * hour);
+  say(squad, "Erin", "On my way. I'll stream it in Squad one if anyone wants to watch.", 5 * hour - 3 * min, { reactions: [{ emoji: "🔥", count: 3, mine: false, people: [personId("Bob"), personId("Dave"), personId("Judy")] }] });
+  say(squad, "Frank", "Quick kart race first? I need to win something this week.", 2 * hour);
+  say(squad, "Grace", "We're already racing in Squad two. Come and lose.", 2 * hour - 4 * min, { reactions: [{ emoji: "🏁", count: 2, mine: false, people: [personId("Olivia"), personId("Frank")] }] });
+  say(squad, "Alice", "Give me five minutes, the kettle's on.", 35 * min);
 
   const lfs = "last-light-looking-for-squad";
-  say(lfs, "Amir", "Anyone for Tower Keepers tonight? Two spots left, beginners welcome.", 3 * hour);
-  say(lfs, "Olivia", "@Alice we need a fourth for the Kart Cup, are you in?", 40 * min, { mentions: [me] });
+  say(lfs, "Amir", "Anyone up for 0 A.D. tonight? Two spots left, beginners welcome.", 3 * hour);
+  say(lfs, "Olivia", "@Alice we need a fourth for the kart cup, are you in?", 40 * min, { mentions: [me] });
 
   const shots = "photography-your-shots";
   say(shots, "Frank", "Morning at the lake. Shot on a cheap prime, f/2.", 20 * hour, { attachments: [samplePhoto("demo-photo-1", "lake.jpg", 1600, 1200)], reactions: [{ emoji: "😍", count: 5, mine: true, people: [me, personId("Grace"), personId("Bob"), personId("Erin"), personId("Carol")] }] });

@@ -4,7 +4,8 @@
  *
  *   node e2e/screenshots.mjs <folder> [name ...]
  *
- * Writes <name>-dark.webp and <name>-light.webp. Give names to retake only
+ * Writes <name>-dark.webp and <name>-light.webp, or one <name>.webp for
+ * those in ONE_LOOK. Give names to retake only
  * those. Needs Chrome, which can encode the sample streams.
  */
 import { writeFile, mkdir } from "node:fs/promises";
@@ -34,6 +35,32 @@ const settings = async (p, page) => {
 
 /** Each picture, and how to get there. */
 const SHOTS = {
+  // The overlay's own page over a game, with the app's side of it made up here.
+  "gaming-overlay": async (p) => {
+    const person = (name, color, rest) => ({ id: name.toLowerCase(), name, color, avatar: null, you: false, muted: false, deafened: false, ...rest });
+    const view = {
+      game: "voxelibre", corner: "topLeft", onlyTalking: false, direct: false,
+      people: [person("Alice", "#c8f542", { you: true }), person("Bob", "#42d6f5"), person("Heidi", "#ff8fa3"), person("Erin", "#f54291"), person("Frank", "#42f5b0", { muted: true }), person("Dave", "#b07cf5")],
+    };
+    await p.addInitScript((view) => {
+      const calls = [];
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: (f) => calls.push(f) - 1,
+        invoke: async (cmd, args) => {
+          if (cmd === "overlay_view") return view;
+          if (cmd === "plugin:event|listen" && args.event === "overlay-talking") setTimeout(() => calls[args.handler]({ event: args.event, id: 1, payload: { me: false, them: false, talking: ["bob", "heidi"] } }), 500);
+          return 1;
+        },
+      };
+    }, view);
+    await p.setViewportSize({ width: 1280, height: 720 });
+    await p.goto(`${ORIGIN}/overlay.html`);
+    await p.evaluate(() => {
+      document.body.style.background = "center / cover url(/app/core/mock-pictures/voxelibre-valley.webp)";
+      document.documentElement.style.background = "none";
+    });
+    await wait(p, 2500);
+  },
   "gaming-voice": async (p) => {
     await community(p, "Last Light Squad", "Squad one");
     await wait(p, 4500);
@@ -41,14 +68,6 @@ const SHOTS = {
     await wait(p, 4000);
   },
   "gaming-chat": (p) => community(p, "Last Light Squad", "general"),
-  "gaming-full-screen": async (p) => {
-    await community(p, "Last Light Squad", "Squad one");
-    await wait(p, 5500);
-    await p.getByRole("button", { name: "Watch Frank's screen" }).click();
-    await wait(p, 2500);
-    await p.getByRole("button", { name: "Full screen", exact: true }).first().click();
-    await wait(p, 2500);
-  },
   "gaming-side-by-side": async (p) => {
     await community(p, "Last Light Squad", "Squad one");
     await wait(p, 4500);
@@ -100,11 +119,15 @@ const SHOTS = {
   },
 };
 
+/** The same in both themes: the overlay sits on a game. */
+const ONE_LOOK = ["gaming-overlay"];
+
 const browser = await chromium.launch({ channel: "chrome", args: ["--use-angle=default"] });
 await mkdir(out, { recursive: true });
 for (const theme of ["dark", "light"]) {
   for (const [name, go] of Object.entries(SHOTS)) {
     if (only.length && !only.includes(name)) continue;
+    if (theme === "light" && ONE_LOOK.includes(name)) continue;
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, colorScheme: theme });
     const p = await context.newPage();
     await p.goto(`${ORIGIN}/?demo`);
@@ -127,7 +150,7 @@ for (const theme of ["dark", "light"]) {
         for (const b of bytes) s += String.fromCharCode(b);
         return btoa(s);
       }, png);
-      const file = `${out}/${name}-${theme}.webp`;
+      const file = `${out}/${name}${ONE_LOOK.includes(name) ? "" : `-${theme}`}.webp`;
       await writeFile(file, Buffer.from(webp, "base64"));
       console.log("ok  ", name, theme, Math.round((webp.length * 3) / 4 / 1024), "KB");
     } catch (e) {
