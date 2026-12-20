@@ -4,6 +4,7 @@
  * server of yours (or a friend's that shares GIF search) always searches
  * first; this says what happens without one.
  */
+import { settingsDetail, settingsLine } from "./settings-ui";
 import { ServerVersion } from "./server-version";
 import { Fragment, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -108,7 +109,7 @@ export function GifSourceChoice({ className }: { className?: string }) {
               role="radio"
               aria-checked={on}
               onClick={() => void choose(o.value)}
-              className="flex items-start gap-3 border-b border-line py-3 text-left last:border-b-0"
+              className={cn(settingsLine, "flex items-center gap-3 text-left")}
             >
               <span
                 aria-hidden
@@ -121,7 +122,7 @@ export function GifSourceChoice({ className }: { className?: string }) {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{o.title}</span>
-                <span className="mt-0.5 block text-[13px] leading-relaxed text-muted">{o.detail}</span>
+                <span className={cn(settingsDetail, "block")}>{o.detail}</span>
               </span>
             </button>
             <AnimatePresence initial={false}>
@@ -281,7 +282,7 @@ function OwnKeys() {
             <div className="flex items-center gap-2">
               <span className="min-w-0 flex-1 text-[13.5px]">
                 {x.label} key
-                <span className="text-muted">{on ? " · added" : ""}</span>
+                <span className="text-muted">{on ? " (added)" : ""}</span>
               </span>
               {on ? (
                 <Button size="sm" variant="ghost" onClick={() => void api.removeGifKey(x.value).then(done, (e) => setError(errorMessage(e)))}>

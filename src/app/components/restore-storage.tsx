@@ -4,10 +4,11 @@
  * (S3 details to type, or signing in to Google Drive or OneDrive) and the
  * same list after it.
  */
+import { SelectRow } from "./settings-ui";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Button, Select, Spinner, StatusDot, cn, collapse } from "@selfchat/ui";
+import { Button, Spinner, StatusDot, cn, collapse } from "@selfchat/ui";
 import { api, errorMessage, type FoundBackup, type S3Keys, type S3Location } from "../core/api";
 import {
   ADD_CHOICES,
@@ -47,20 +48,16 @@ export function RestoreFromStorage(props: Props) {
   // Closing this part (another source picked) forgets what was chosen.
   useEffect(() => () => onPick(null), [onPick]);
   return (
-    <div className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4">
-      <div className="flex items-center justify-between gap-4">
-        <span className="text-[13px] font-medium text-muted">Storage</span>
-        <Select
-          label="Storage"
-          value={kind}
-          onChange={(k) => {
-            setKind(k);
-            onPick(null);
-          }}
-          options={ADD_CHOICES.map(({ value, label }) => ({ value, label }))}
-          className="min-w-[14rem]"
-        />
-      </div>
+    <div className="flex flex-col gap-4">
+      <SelectRow
+        title="Storage"
+        value={kind}
+        onChange={(k) => {
+          setKind(k);
+          onPick(null);
+        }}
+        options={ADD_CHOICES.map(({ value, label }) => ({ value, label }))}
+      />
       {isSignInKind(kind) ? <FromSignIn key={kind} kind={kind} {...props} /> : <FromS3 {...props} />}
     </div>
   );

@@ -6,11 +6,12 @@
  * prints (`selfchat-server pair`, or its logs) or pasting that link. Either
  * way, the last step names it, with a name already suggested.
  */
+import { SettingsField as Field } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { Camera, Check, ChevronRight, Copy, Server } from "@selfchat/ui/icons";
-import { Button, Field, Input, Spinner, StatusDot, cn, collapse, fade, spring, Shimmer } from "@selfchat/ui";
+import { Button, Input, Spinner, StatusDot, cn, collapse, fade, spring, Shimmer } from "@selfchat/ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorMessage } from "../core/api";
 import { SETUP_GUIDE_URL, setupCommand, type SetupWay } from "../lib/mailbox-setup-commands";

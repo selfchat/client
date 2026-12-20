@@ -3,9 +3,10 @@
  * client ID (and secret) fields, and waiting for the browser. Used when
  * adding storage, on a storage's row and when restoring.
  */
+import { SettingsField as Field } from "./settings-ui";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Button, Field, Input, Spinner } from "@selfchat/ui";
+import { Button, Input, Spinner } from "@selfchat/ui";
 import { api, type SignInClient } from "../core/api";
 import { SIGN_IN_STORAGE, type SignInKind } from "../lib/backup-storage";
 import { DocsLink } from "./docs-link";
