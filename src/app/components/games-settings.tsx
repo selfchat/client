@@ -23,7 +23,7 @@ import { lastPlayed, playTime, weekOf, type KnownGame } from "../lib/game-list";
 import { openGameActivity } from "./game-activity";
 import { GameTile } from "./game-tile";
 import { useMinute } from "./playing-now";
-import { settingsHeading, settingsList } from "./settings-window";
+import { settingsHeading, settingsList } from "./settings-ui";
 
 /** A search box appears once a list is longer than this. */
 const LONG = 8;

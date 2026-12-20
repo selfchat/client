@@ -38,7 +38,7 @@ import {
   type ExpiresChoice,
   type MaxUsesChoice,
 } from "../lib/invite-limits";
-import { settingsHeading, settingsList } from "./settings-window";
+import { settingsHeading, settingsList } from "./settings-ui";
 
 type Kind =
   | "invite"

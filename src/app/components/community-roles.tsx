@@ -41,7 +41,8 @@ import {
 import { ROLE_COLORS, ROLE_COLOR_NAME, isReadyColor, roleColorFrom, roleHex, type RoleColor } from "../lib/role-colors";
 import { CustomColor } from "./color-picker";
 import { roleDot, roleText } from "./role-color";
-import { SettingsNavMark, settingsHeading, settingsList, settingsNavItem } from "./settings-window";
+import { SettingsNavMark, settingsNavItem } from "./settings-window";
+import { settingsHeading, settingsList } from "./settings-ui";
 
 function Dot({ color, small = false }: { color: RoleColor | null; small?: boolean }) {
   const look = roleDot(color, "border border-line-strong");

@@ -12,7 +12,7 @@ import { api, errorMessage, type Contact, type HoldSettings, type Settings } fro
 import { qk, useAppState, useContacts, useMailboxes } from "../core/queries";
 import { formatSize } from "../lib/images";
 import { isBuiltIn, mailboxName } from "../lib/mailboxes";
-import { settingsHeading, settingsList } from "./settings-window";
+import { settingsHeading, settingsList } from "./settings-ui";
 
 export const offersKey = ["mailbox-offers"] as const;
 

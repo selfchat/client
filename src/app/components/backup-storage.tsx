@@ -43,7 +43,7 @@ import {
 } from "../lib/backup-storage";
 import { SignInFields, SignInSteps, SignInWaiting, useBackupSignIn } from "./backup-sign-in";
 import { DocsLink } from "./docs-link";
-import { settingsHeading, settingsList } from "./settings-window";
+import { settingsHeading, settingsList } from "./settings-ui";
 
 export const storagesKey = ["backup-storages"] as const;
 

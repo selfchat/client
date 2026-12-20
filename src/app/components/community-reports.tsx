@@ -14,7 +14,7 @@ import { LIVE, canRemove, type Community } from "../core/communities";
 import { api, errorMessage } from "../core/api";
 import type { Report } from "../core/bindings";
 import { whenText } from "../lib/invite-limits";
-import { settingsList } from "./settings-window";
+import { settingsList } from "./settings-ui";
 
 /** What's being reported: `message:<id>:<author>` or `member:<identity>`. */
 export function reportTarget(target: string | null): { message: string | null; identity: string } | null {

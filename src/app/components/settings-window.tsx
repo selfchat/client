@@ -9,11 +9,6 @@ import { motion } from "motion/react";
 import { X } from "@selfchat/ui/icons";
 import { cn, spring } from "@selfchat/ui";
 
-/** Rows that belong together: a line above, and between each (the rows draw those). */
-export const settingsList = "border-t border-line";
-/** The heading over rows that belong together. */
-export const settingsHeading = "text-[14.5px] font-medium text-fg";
-
 export function SettingsWindow({
   nav,
   aside,
@@ -38,19 +33,19 @@ export function SettingsWindow({
       {!hideNav && (
         <div
           className={cn(
-            "flex min-h-0 shrink-0 justify-end bg-pane md:flex-[1_0_264px] md:border-r md:border-line",
+            "flex min-h-0 shrink-0 justify-end bg-pane md:flex-[1_0_248px] md:max-lg:basis-[224px] md:border-r md:border-line",
             hidePage && "max-md:flex-1",
           )}
         >
-          <div className="flex min-h-0 w-full flex-col md:w-[264px]">{nav}</div>
+          <div className="flex min-h-0 w-full flex-col md:w-[248px] md:max-lg:w-[224px]">{nav}</div>
         </div>
       )}
       {!hidePage && (
         <div className="@container relative flex min-h-0 min-w-0 flex-1 md:flex-[1_1_960px]">
           <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto">
-            <div className="flex max-w-[1140px] items-start gap-10 py-10 pr-8 pl-10 md:@max-[560px]:gap-5 md:@max-[560px]:pr-5 md:@max-[560px]:pl-7 max-md:px-4 max-md:py-4">
+            <div className="flex max-w-[1140px] items-start gap-8 px-8 py-8 md:@max-[640px]:gap-4 md:@max-[640px]:px-5 max-md:px-4 max-md:py-4">
               <div className="max-w-[680px] min-w-0 flex-1">{children}</div>
-              {aside && <aside className="sticky top-10 hidden w-[272px] shrink-0 @[860px]:block">{aside}</aside>}
+              {aside && <aside className="sticky top-8 hidden w-[272px] shrink-0 @[860px]:block">{aside}</aside>}
               {/* With the sections out of sight, the page has its own way back to them. */}
               {!hideNav && <CloseSettings onClose={onClose} />}
             </div>
@@ -63,7 +58,7 @@ export function SettingsWindow({
 
 function CloseSettings({ onClose }: { onClose: () => void }) {
   return (
-    <button type="button" onClick={onClose} aria-label="Close settings" className="group sticky top-10 z-10 flex shrink-0 flex-col items-center gap-1.5 max-md:absolute max-md:top-3 max-md:right-3">
+    <button type="button" onClick={onClose} aria-label="Close settings" className="group sticky top-8 z-10 flex shrink-0 flex-col items-center gap-1.5 max-md:absolute max-md:top-3 max-md:right-3">
       <span className="flex size-9 items-center justify-center rounded-full border-[1.5px] border-line-strong bg-canvas text-muted group-hover:bg-hover group-hover:text-fg">
         <X className="size-4" />
       </span>
@@ -78,7 +73,7 @@ function CloseSettings({ onClose }: { onClose: () => void }) {
 export function SettingsNavGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div role="group" aria-label={label} className="mt-3 border-t border-line pt-3 first:mt-0 first:border-t-0 first:pt-0 max-md:mt-0 max-md:border-0 max-md:pt-0">
-      <div className="truncate px-3 pb-1.5 text-[12.5px] text-faint max-md:hidden">{label}</div>
+      <div className="truncate px-3 pb-1.5 text-[12.5px] font-medium text-muted max-md:hidden">{label}</div>
       {children}
     </div>
   );
@@ -87,7 +82,7 @@ export function SettingsNavGroup({ label, children }: { label: string; children:
 /** What a section in the list looks like; `SettingsNavMark` goes inside the chosen one. */
 export const settingsNavItem = (current: boolean) =>
   cn(
-    "relative isolate flex w-full scroll-my-12 items-center gap-3 rounded-[10px] px-3 py-2 text-left text-[14px] whitespace-nowrap",
+    "relative isolate flex w-full scroll-my-12 items-center gap-3 rounded-[10px] px-3 py-2 text-left text-[13.5px] max-md:whitespace-nowrap",
     current ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
   );
 

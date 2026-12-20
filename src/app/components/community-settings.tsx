@@ -17,7 +17,8 @@ import { communityBannerStyle } from "./community-pictures";
 import { roleText } from "./role-color";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import { CommunityOwnerBadge } from "./community-owner";
-import { SettingsNavGroup, SettingsNavIcon, SettingsNavMark, SettingsWindow, settingsList, settingsNavItem, useEscapeToClose } from "./settings-window";
+import { SettingsNavGroup, SettingsNavIcon, SettingsNavMark, SettingsWindow, settingsNavItem, useEscapeToClose } from "./settings-window";
+import { settingsList } from "./settings-ui";
 import { menuAtButton } from "../lib/menu-point";
 
 export function useCommunitySection() {

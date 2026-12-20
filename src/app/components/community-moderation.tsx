@@ -15,7 +15,7 @@ import { useContacts, useProfile } from "../core/queries";
 import { whenText } from "../lib/invite-limits";
 import { logParts } from "../lib/moderator-log";
 import { ConfirmDialog } from "./confirm-dialog";
-import { settingsList } from "./settings-window";
+import { settingsList } from "./settings-ui";
 
 const bansKey = (c: Community) => ["community-bans", c.id];
 const logKey = (c: Community) => ["community-moderator-log", c.id];
