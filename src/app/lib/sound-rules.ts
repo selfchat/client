@@ -66,6 +66,8 @@ export interface PlayContext {
   muted?: boolean;
   /** You're @-mentioned. */
   mention?: boolean;
+  /** You're in a game and chose quiet while playing. */
+  quiet?: boolean;
   /** When each sound last played. */
   lastPlayed?: Partial<Record<SoundName, number>>;
 }
@@ -88,6 +90,8 @@ export function shouldPlay(name: SoundName, ctx: PlayContext): boolean {
     if (name === "missedCall") return false;
     if (RINGING.includes(name) && name !== "ringback" && !s.ringOnDnd) return false;
   }
+  // In a game: messages wait, and calls still ring.
+  if (ctx.quiet && (SOUND_KINDS[name] === "messages" || name === "missedCall")) return false;
   // A muted chat is quiet, except when you're mentioned.
   if (ctx.muted && SOUND_KINDS[name] === "messages" && !ctx.mention) return false;
   // A burst makes one sound.

@@ -5,7 +5,7 @@
  * and communities, wherever the player hasn't hidden it; a shared screen
  * only while you're in the voice channel with them.
  */
-import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Gamepad2, MonitorUp, Volume2 } from "@selfchat/ui/icons";
 import { Button, cn } from "@selfchat/ui";
@@ -14,7 +14,10 @@ import { ME, useCommunities, type Community } from "../core/communities";
 import { gameShownIn, useGame, useGames } from "../core/game-detection";
 import { useAppState, useCall, useContacts, useProfile } from "../core/queries";
 import { gameLink, playingTime } from "../lib/game-activity";
+import { gameColor } from "../lib/game-look";
+import { GameTile } from "./game-tile";
 import { openLink } from "./link-check";
+import { useAskToPlay, useMinute } from "./playing-now";
 import { useMyStatus } from "./status-menu";
 
 export interface Doing {
@@ -92,37 +95,47 @@ export function DoingPanel({ identity, communityId, onLeave }: { identity: strin
   // Friends tell you what they're playing themselves, in a community or not.
   const game = doing?.game ?? (you ? myGame : friend && !friend.blocked ? friend.game : null);
   const channel = doing?.channel;
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!game) return;
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, [game]);
+  const now = useMinute(!!game);
+  const askToPlay = useAskToPlay();
   if (!game && !channel) return null;
   const url = game && gameLink(game.join);
+  const ask = !you && game && !url ? askToPlay(identity, game.title) : null;
   const go = () => {
     onLeave?.();
     void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community!.id, channelId: channel!.id } });
   };
   const well = "flex shrink-0 items-center justify-center rounded-xl bg-surface-2 text-volt-text";
   return (
-    <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-line bg-surface p-3">
+    <div
+      className={cn("mt-3 flex flex-col gap-2.5 rounded-xl border border-line bg-surface p-3", game && "glow")}
+      style={game ? ({ "--glow": gameColor(game.title) } as CSSProperties) : undefined}
+    >
       {game && (
         <>
           <p className="text-[12px] font-medium text-muted">Playing</p>
           <div className="flex items-center gap-3">
-            <span className={cn(well, "size-12")}>
-              <Gamepad2 className="size-6" />
-            </span>
+            <GameTile title={game.title} size="lg" />
             <div className="min-w-0 flex-1 text-[12.5px]">
               <p className="truncate text-[13.5px] font-medium">{game.title}</p>
               {game.details && <p className="truncate text-muted">{game.details}</p>}
-              <p className="text-faint">{playingTime(game.started, now)}</p>
+              <p className="text-muted">{playingTime(game.started, now)}</p>
             </div>
           </div>
           {!you && url && (
             <Button size="sm" className="w-full" onClick={() => openLink(url)}>
               Join game
+            </Button>
+          )}
+          {ask && (
+            <Button
+              size="sm"
+              className="w-full"
+              onClick={() => {
+                onLeave?.();
+                ask();
+              }}
+            >
+              Ask to play
             </Button>
           )}
         </>

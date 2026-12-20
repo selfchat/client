@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { lastPlayed, withRunning, type KnownGame } from "./game-list.ts";
+import { dayKey, lastPlayed, playTime, weekOf, withRunning, type KnownGame } from "./game-list.ts";
 
 const running = (name: string, icon: string | null = null) => ({ name, path: `C:/${name}.exe`, window: null, icon });
 const known = (name: string, last: number | null, more: Partial<KnownGame> = {}): KnownGame => ({ name, path: `C:/${name}.exe`, icon: null, last, ...more });
@@ -40,4 +40,41 @@ test("says when a game was last played", () => {
   assert.equal(lastPlayed(now - 100 * DAY, now), "3 months ago");
   assert.equal(lastPlayed(now - 400 * DAY, now), "a year ago");
   assert.equal(lastPlayed(now - 1200 * DAY, now), "3 years ago");
+});
+
+test("play time adds up while a game runs, and not while it's closed", () => {
+  const start = new Date(2026, 5, 15, 12).getTime();
+  let list = withRunning([], [running("Chess")], start);
+  assert.equal(list[0]!.played, undefined);
+  list = withRunning(list, [running("Chess")], start + 60_000);
+  list = withRunning(list, [running("Chess")], start + 130_000);
+  assert.equal(list[0]!.played, 130);
+  // Closed for an hour: that hour doesn't count.
+  list = withRunning(list, [running("Chess")], start + 3_600_000);
+  assert.equal(list[0]!.played, 130);
+  assert.deepEqual(list[0]!.days, { [dayKey(start)]: 130 });
+});
+
+test("a game you turned off isn't timed", () => {
+  const list = withRunning([known("Chess", 1000, { off: true })], [running("Chess")], 70_000);
+  assert.equal(list[0]!.played, undefined);
+});
+
+test("the week adds your games up a day at a time, today last, and older days go", () => {
+  const now = new Date(2026, 5, 15, 12).getTime();
+  const today = dayKey(now);
+  const games = [known("Chess", now - 60_000, { played: 900, days: { [today]: 60, "2026-06-09": 120, "2026-06-01": 600 } }), known("Cards", 1, { days: { [today]: 30 } })];
+  const week = weekOf(games, now);
+  assert.equal(week.length, 7);
+  assert.deepEqual([week[0], week[6]], [{ day: "2026-06-09", seconds: 120 }, { day: today, seconds: 90 }]);
+  const next = withRunning(games, [running("Chess")], now)[0]!;
+  assert.deepEqual(next.days, { [today]: 120, "2026-06-09": 120 });
+  assert.equal(next.played, 960);
+});
+
+test("says how long you played", () => {
+  assert.equal(playTime(59), "0 min");
+  assert.equal(playTime(45 * 60), "45 min");
+  assert.equal(playTime(3 * 3600 + 5 * 60), "3 h 5 min");
+  assert.equal(playTime(120 * 3600 + 60), "120 h");
 });

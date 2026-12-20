@@ -1,3 +1,4 @@
+import { quietNow } from "./game-detection";
 import { channelNotify, prefsOf, shouldNotify } from "../lib/community-prefs";
 /**
  * Away when idle, notifications for new messages, and the unread count on
@@ -160,7 +161,7 @@ export function useMessageNotifications(currentChatId: string | null) {
       // Android shows these itself, also when the app is closed (see wake.rs).
       if (/Android/.test(navigator.userAgent)) return;
       void (async () => {
-        if (await isDnd()) return;
+        if (quietNow() || (await isDnd())) return;
         // The taskbar button flashes too (the Dock icon bounces on a Mac).
         void api.requestAttention().catch(() => {});
         if (!(await canNotify())) return;
@@ -194,7 +195,7 @@ export function useMessageNotifications(currentChatId: string | null) {
     if ((muted && !mention) || document.hasFocus() || /Android/.test(navigator.userAgent)) return;
     const author = community.members.find((m) => m.id === e.author)?.name ?? "Someone";
     void (async () => {
-      if (await isDnd()) return;
+      if (quietNow() || (await isDnd())) return;
       void api.requestAttention().catch(() => {});
       if (!(await canNotify())) return;
       sendNotification({

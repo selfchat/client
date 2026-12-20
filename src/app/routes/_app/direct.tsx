@@ -8,7 +8,7 @@ import { JoinCall } from "../../components/call";
 import { CallDock } from "../../components/call-dock";
 import { AnimatePresence, motion } from "motion/react";
 import { BellOff, ChevronDown, ChevronLeft, MessageCircle, Phone, Plus, Users } from "@selfchat/ui/icons";
-import { Avatar, Button, GroupAvatar, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, spring } from "@selfchat/ui";
+import { Avatar, Button, CountBadge, GroupAvatar, IconTile, Pane, PaneHeader, RoomRow, StatusIcon, cn, collapse, spring } from "@selfchat/ui";
 import type { ChatSummary } from "../../core/api";
 import { useChats, useProfile, useTyping } from "../../core/queries";
 import { PlayingLine } from "../../components/member-doing";
@@ -181,7 +181,7 @@ function NewGroupButton({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       className="flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2 text-[13.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
     >
-      <span className="flex size-6 items-center justify-center rounded-lg bg-surface-2">
+      <span className="tint flex size-6 items-center justify-center rounded-lg">
         <Plus className="size-3.5" />
       </span>
       New group
@@ -260,7 +260,7 @@ function ChatList() {
           title="Friends"
           subtitle={waiting > 0 ? requestsLabel(requests.length, invites.length) : undefined}
           unread={waiting}
-          leading={<span className="flex size-9 items-center justify-center rounded-[12px] bg-surface-2 text-muted"><Users className="size-4" /></span>}
+          leading={<IconTile size="sm"><Users /></IconTile>}
           active={!active}
           onClick={() => {
             setFriendsOpen(true);
@@ -289,7 +289,7 @@ function ChatList() {
                 )}
               >
                 {filter === id && (
-                  <motion.span layoutId="chat-filter" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg bg-surface-2 shadow-sm" />
+                  <motion.span layoutId="chat-filter" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg selected" />
                 )}
                 {label}
                 <span className="text-[11px] text-faint">{list.length}</span>
@@ -411,11 +411,7 @@ function Section({
           {icon}
           {title}
           <span className="font-normal">{chats.length}</span>
-          {collapsed && unread > 0 && (
-            <span className="ml-auto min-w-5 rounded-full bg-volt px-1.5 text-center text-[11px] font-semibold text-on-volt normal-case">
-              {unread > 99 ? "99+" : unread}
-            </span>
-          )}
+          <CountBadge count={collapsed ? unread : 0} className="ml-auto" />
         </button>
         {action}
       </div>

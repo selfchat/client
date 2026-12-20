@@ -1,6 +1,6 @@
 import { Navigate, createFileRoute, redirect } from "@tanstack/react-router";
 import { Hash } from "@selfchat/ui/icons";
-import { Pane } from "@selfchat/ui";
+import { IconTile, Pane } from "@selfchat/ui";
 import { firstTextChannel, useCommunities } from "../../../../core/communities";
 import { CommunityOfflinePage } from "../../../../components/community-offline";
 
@@ -26,11 +26,11 @@ function NoChannel() {
   if (channel) return <Navigate to="/communities/$communityId/$channelId" params={{ communityId, channelId: channel }} />;
   if (community.offline) return <CommunityOfflinePage community={community} />;
   return (
-    <Pane main className="flex-1 items-center justify-center">
+    <Pane main glow={community.color} className="flex-1 items-center justify-center">
       <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
-        <span className="flex size-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">
-          <Hash className="size-5" />
-        </span>
+        <IconTile color={community.color}>
+          <Hash />
+        </IconTile>
         <h2 className="font-display text-xl font-semibold tracking-tight">No channels yet</h2>
         <p className="text-muted">Channels added to this community show here.</p>
       </div>

@@ -300,7 +300,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
       : null;
 
   return (
-    <Pane main className="relative min-w-0 flex-1">
+    <Pane main glow={group ? undefined : chat.members[0]?.color} className="relative min-w-0 flex-1">
       <DropOverlay shown={outgoing.dragging && !chat.left} to={name} note="Up to 10 files, 100 MB each, end-to-end encrypted." />
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <MessageInfoDialog message={infoFor} chat={chat} people={people} onClose={() => setInfoFor(null)} />
@@ -430,6 +430,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
               data-tooltip={inspectorOpen ? "Hide details" : "Show details"}
               data-tooltip-side="bottom"
               onClick={toggleInspector}
+              className={cn(inspectorOpen && "selected text-volt-text")}
             >
               {inspectorOpen ? <PanelRightClose /> : <PanelRight />}
             </Button>
@@ -573,7 +574,8 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 function ChatStart({ chat, name }: { chat: ChatSummary; name: string }) {
   return (
     <div className="mx-4 mb-4 flex flex-col items-start gap-2 pt-2">
-      <ChatAvatar chat={chat} size="lg" />
+      <ChatAvatar chat={chat} size="xl" />
+      <h3 className="mt-1 font-display text-xl font-semibold tracking-tight">{name}</h3>
       <p className="text-[13px] text-muted">
         {chat.kind === "group" ? (
           <>

@@ -30,9 +30,9 @@ function restore(key: string): TabState {
   }
 }
 
-function TabIcon({ item, small }: { item: Destination; small?: boolean }) {
+function TabIcon({ item, small, current }: { item: Destination; small?: boolean; current?: boolean }) {
   const Icon = item.kind === "voice" ? Volume2 : Hash;
-  return item.kind !== "chat" && small ? <Icon className="size-4 shrink-0 text-muted" /> : (
+  return item.kind !== "chat" && small ? <Icon className={cn("size-4 shrink-0", current ? "text-volt-text" : "text-muted")} /> : (
     <Avatar name={item.kind === "chat" ? item.name : item.detail} color={item.color} src={item.picture} size={small ? "xs" : "sm"} className={small ? "size-5 text-[10px]" : undefined} />
   );
 }
@@ -120,12 +120,12 @@ export function ChatTabs({ account }: { account: string }) {
                 { label: "Close all other tabs", icon: <X />, disabled: tabs.length < 2, run: () => close(tab.path, true) },
               ])}
               className={cn("group/tab flex h-8 w-44 shrink-0 items-center rounded-[10px] pr-1 max-lg:w-32",
-                selected ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg")}>
+                selected ? "bg-surface-2 text-fg shadow-[inset_0_-2px_0_var(--sc-volt-edge)]" : "text-muted hover:bg-hover hover:text-fg")}>
               <button type="button" ref={selected ? current : undefined} aria-current={selected ? "page" : undefined}
                 aria-label={item.name + " · " + item.detail} data-tooltip={item.name + " · " + item.detail} data-tooltip-side="bottom"
                 className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-[13px] font-medium"
                 onClick={() => go(item.path)}>
-                <TabIcon item={item} small />
+                <TabIcon item={item} small current={selected} />
                 <span className="truncate">{item.name}</span>
                 {item.unread && <span className="size-1.5 shrink-0 rounded-full bg-volt" aria-label="Unread" />}
               </button>

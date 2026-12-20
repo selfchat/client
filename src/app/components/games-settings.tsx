@@ -2,31 +2,27 @@
  * Settings › Games: the game running now, the games found on this computer
  * (or added by hand) with a switch each, and whether friends and which
  * communities may see what you're playing. Everything here stays on this
- * computer; others only ever get the name of the game you're playing and
- * since when.
+ * computer, your play time too; others only ever get the name of the game
+ * you're playing and since when.
  */
-import { useEffect, useState, type ReactNode } from "react";
-import { Avatar, Button, Dialog, Input, Switch } from "@selfchat/ui";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { Avatar, Button, Dialog, IconTile, Input, Switch, cn } from "@selfchat/ui";
 import { Gamepad2, Plus, Search, Users, X } from "@selfchat/ui/icons";
 import { useCommunities } from "../core/communities";
 import { canDetectGames, useGame, useGames, useLookForGames } from "../core/game-detection";
 import { openPrograms } from "../core/native-capture";
 import { useCall } from "../core/queries";
 import type { DetectedGame } from "../lib/game-activity";
-import { lastPlayed } from "../lib/game-list";
+import { playingTime } from "../lib/game-activity";
+import { gameColor } from "../lib/game-look";
+import { lastPlayed, playTime, weekOf, type KnownGame } from "../lib/game-list";
 import { openGameActivity } from "./game-activity";
+import { GameTile } from "./game-tile";
+import { useMinute } from "./playing-now";
 import { settingsHeading, settingsList } from "./settings-window";
 
 /** A search box appears once a list is longer than this. */
 const LONG = 8;
-
-function GameIcon({ icon }: { icon: string | null }) {
-  return (
-    <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-2 text-muted">
-      {icon ? <img src={icon} alt="" className="size-7" /> : <Gamepad2 className="size-5" />}
-    </span>
-  );
-}
 
 function Line({ picture, title, detail, children }: { picture: ReactNode; title: ReactNode; detail: ReactNode; children?: ReactNode }) {
   return (
@@ -46,18 +42,29 @@ export function GamesSettings() {
   const call = useCall().data;
   const running = useGame((s) => s.running);
   const own = useGame((s) => s.own);
-  const { games, show, setShow, setOff, remove } = useGames();
+  const since = useGame((s) => s.game?.started);
+  const now = useMinute();
+  const { games, show, setShow, quiet, setQuiet, setOff, remove } = useGames();
   const [adding, setAdding] = useState(false);
   const inVoice = !!call?.games;
 
   return (
     <>
       {canDetectGames && (
-        <section aria-label="Playing now" className="flex items-center gap-3.5 rounded-2xl bg-surface px-4 py-3.5">
-          <GameIcon icon={running?.icon ?? null} />
-          <div className="min-w-0 flex-1" role="status">
-            <p className="truncate font-medium">{running ? running.name : "No game running"}</p>
-            <p className="mt-0.5 text-[13px] text-muted">{running ? "Running now" : "Not seeing your game? Open it, then add it."}</p>
+        <section aria-label="Playing now" className="glow flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-line bg-surface p-4"
+          style={{ "--glow": running ? gameColor(running.name) : "transparent" } as CSSProperties}
+        >
+          {running ? (
+            <GameTile title={running.name} icon={running.icon} size="xl" />
+          ) : (
+            <IconTile>
+              <Gamepad2 />
+            </IconTile>
+          )}
+          <div className="min-w-0 flex-1 basis-40" role="status">
+            {running && <p className="text-[12px] font-medium text-volt-text">Playing now</p>}
+            <p className="truncate font-display text-[18px] font-semibold tracking-tight">{running ? running.name : "No game running"}</p>
+            <p className="mt-0.5 text-[13px] text-muted">{running ? (since ? playingTime(since, now) : "Running now") : "Not seeing your game? Open it, then add it."}</p>
           </div>
           <Button onClick={() => setAdding(true)}>
             <Plus /> Add a game
@@ -65,9 +72,14 @@ export function GamesSettings() {
         </section>
       )}
 
+      {canDetectGames && <Week games={games} now={now} />}
+
       <div className={settingsList}>
         {canDetectGames && (
           <SwitchRow title="Show the game I'm playing" detail="Friends and your communities see its name and for how long." checked={show} onChange={setShow} />
+        )}
+        {canDetectGames && (
+          <SwitchRow title="Quiet while playing" detail="Messages make no sound and show no notification while you're in a game. Calls still ring." checked={quiet} onChange={setQuiet} />
         )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line py-3.5 last:border-b-0">
           <div className="min-w-0 flex-1 basis-52">
@@ -91,9 +103,19 @@ export function GamesSettings() {
               {games.map((g) => (
                 <Line
                   key={g.name}
-                  picture={<GameIcon icon={g.icon} />}
+                  picture={<GameTile title={g.name} icon={g.icon} />}
                   title={g.name}
-                  detail={running?.name === g.name ? "Playing now" : g.last === null ? "Added by you" : `Last played ${lastPlayed(g.last, Date.now())}`}
+                  detail={[
+                    g.played ? playTime(g.played) : null,
+                    running?.name === g.name ? <span key="now" className="text-volt-text">Playing now</span> : g.last === null ? "Added by you" : `Last played ${lastPlayed(g.last, now)}`,
+                  ]
+                    .filter(Boolean)
+                    .map((part, i) => (
+                      <span key={i}>
+                        {i > 0 && " · "}
+                        {part}
+                      </span>
+                    ))}
                 >
                   {g.added && (
                     <Button variant="ghost" size="icon-sm" aria-label={`Remove ${g.name}`} data-tooltip={`Remove ${g.name}`} onClick={() => remove(g.name)}>
@@ -126,6 +148,51 @@ function SwitchRow({ title, detail, checked, onChange }: { title: string; detail
       </div>
       <Switch label={title} checked={checked} onCheckedChange={onChange} />
     </div>
+  );
+}
+
+/** Your play time over the last seven days. Only you see it, and only once there's some. */
+function Week({ games, now }: { games: KnownGame[]; now: number }) {
+  const week = weekOf(games, now);
+  const total = week.reduce((n, d) => n + d.seconds, 0);
+  if (total < 60) return null;
+  const most = Math.max(...week.map((d) => d.seconds));
+  const of = (g: KnownGame) => week.reduce((n, d) => n + (g.days?.[d.day] ?? 0), 0);
+  const top = games.reduce((a, b) => (of(b) > of(a) ? b : a));
+  return (
+    <section aria-label="Your week" className="flex flex-wrap items-end gap-x-8 gap-y-5">
+      <div className="min-w-0 flex-1 basis-56">
+        <h3 className={settingsHeading}>Your week</h3>
+        <p className="mt-1 text-[13px] text-muted">Counted while selfchat is open, and only you can see it.</p>
+        <p className="mt-3 font-display text-[26px] leading-none font-semibold tracking-tight tabular-nums">{playTime(total)}</p>
+        <p className="mt-3 flex min-w-0 items-center gap-2 text-[13px] text-muted">
+          <GameTile title={top.name} icon={top.icon} size="sm" />
+          <span className="truncate">
+            Mostly <span className="font-medium text-fg">{top.name}</span>, {playTime(of(top))}
+          </span>
+        </p>
+      </div>
+      <ol className="flex h-32 w-full max-w-[280px] items-stretch gap-2">
+        {week.map((d, i) => {
+          const date = new Date(`${d.day}T12:00`);
+          const today = i === week.length - 1;
+          const label = `${date.toLocaleDateString(undefined, { weekday: "long" })}: ${playTime(d.seconds)}`;
+          return (
+            <li key={d.day} aria-label={label} data-tooltip={label} className="flex flex-1 flex-col items-center gap-1.5">
+              <span className="flex w-full flex-1 items-end">
+                <span
+                  className={cn("w-full rounded-md", d.seconds ? (today ? "bg-volt" : "bg-volt-edge/45") : "bg-surface-2")}
+                  style={{ height: d.seconds ? `max(6px, ${(d.seconds / most) * 100}%)` : "4px" }}
+                />
+              </span>
+              <span aria-hidden className={cn("text-[11.5px]", today ? "font-medium text-fg" : "text-faint")}>
+                {date.toLocaleDateString(undefined, { weekday: "short" }).slice(0, 2)}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }
 
@@ -221,7 +288,7 @@ function AddGameDialog({ open, onClose }: { open: boolean; onClose: () => void }
                 }}
                 className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover"
               >
-                <GameIcon icon={p.icon} />
+                <GameTile title={p.name} icon={p.icon} />
                 <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
               </button>
             </li>

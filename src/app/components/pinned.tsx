@@ -111,7 +111,7 @@ export function PinsButton({ count, pressed, onClick }: { count: number; pressed
       data-tooltip="Pinned messages"
       data-tooltip-side="bottom"
       onClick={onClick}
-      className={pressed ? "relative bg-hover text-fg" : "relative"}
+      className="relative"
     >
       <Pin />
       <AnimatePresence>

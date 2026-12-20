@@ -1,4 +1,6 @@
+import { AnimatePresence, motion } from "motion/react";
 import { cn } from "./cn";
+import { speaking } from "./motion";
 import { Avatar as AvatarRoot, AvatarBadge, AvatarFallback, AvatarImage } from "./shadcn/avatar";
 
 function initials(name: string) {
@@ -7,6 +9,10 @@ function initials(name: string) {
   if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
   return (parts[0]![0]! + parts[parts.length - 1]![0]!).toUpperCase();
 }
+
+/** A colour lit from the top left, so a row of initials doesn't look like flat stickers. */
+const lit = (color: string) =>
+  `linear-gradient(145deg, color-mix(in oklab, ${color} 76%, white), ${color} 52%, color-mix(in oklab, ${color} 88%, black))`;
 
 const sizes = {
   "2xs": "size-4 text-[7px] rounded-full",
@@ -58,7 +64,7 @@ export function Avatar({
   return (
     <AvatarRoot className={cn(sizes[size], className)}>
       {src && <AvatarImage src={src} alt="" aria-hidden draggable={false} />}
-      <AvatarFallback aria-hidden className="font-display font-semibold" style={{ background: color, color: "#0f1211" }}>
+      <AvatarFallback aria-hidden className="font-display font-semibold" style={{ background: lit(color), color: "#0f1211" }}>
         {initials(name)}
       </AvatarFallback>
       {status && (
@@ -86,6 +92,48 @@ export function Avatar({
   );
 }
 
+/** The ring's corners run alongside the picture's, a gap away. */
+const rings = {
+  "2xs": ["-inset-[2px] rounded-full", "border-[1.5px]"],
+  xs: ["-inset-[4px] rounded-[11px]", "border-2"],
+  sm: ["-inset-[4px] rounded-[13px]", "border-2"],
+  md: ["-inset-[4px] rounded-[16px]", "border-2"],
+  lg: ["-inset-[6px] rounded-[25px]", "border-[2.5px]"],
+  xl: ["-inset-[7px] rounded-[34px]", "border-[3px]"],
+} as const;
+
+/**
+ * Around an `Avatar` of the same size, in a `relative` box, while its person
+ * talks: a ring with a soft glow, and ripples going out from big pictures.
+ */
+export function SpeakingRing({ on, size = "md" }: { on: boolean; size?: keyof typeof sizes }) {
+  const big = size === "lg" || size === "xl";
+  const [place, line] = rings[size];
+  return (
+    <AnimatePresence initial={false}>
+      {on && (
+        <motion.span key="speaking" {...speaking} aria-hidden className={cn("pointer-events-none absolute", place)}>
+          {big && (
+            <>
+              <span className="sc-ripple absolute inset-0 rounded-[inherit] border-2 border-speaking" />
+              <span className="sc-ripple absolute inset-0 rounded-[inherit] border-2 border-speaking [animation-delay:0.9s]" />
+            </>
+          )}
+          <span
+            className={cn(
+              "absolute inset-0 rounded-[inherit] border-speaking",
+              line,
+              big
+                ? "shadow-[0_0_22px_color-mix(in_oklab,var(--sc-speaking)_45%,transparent)]"
+                : "shadow-[0_0_8px_color-mix(in_oklab,var(--sc-speaking)_50%,transparent)]",
+            )}
+          />
+        </motion.span>
+      )}
+    </AnimatePresence>
+  );
+}
+
 /** Two overlapping squircles for a group chat. */
 export function GroupAvatar({
   people,
@@ -107,7 +155,7 @@ export function GroupAvatar({
         color={b.color}
         src={b.avatar}
         size={inner}
-        className="absolute right-0 bottom-0 rounded-[10px] ring-2 ring-pane"
+        className={cn("absolute right-0 bottom-0 ring-2 ring-pane", (size === "sm" || size === "md") && "rounded-[10px]")}
       />
     </span>
   );
