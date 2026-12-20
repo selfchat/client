@@ -47,6 +47,10 @@ interface Spec {
   offline?: string[];
   /** Its community server isn't answering. */
   serverOffline?: boolean;
+  /** What people in it are playing: name → game and for how many minutes. */
+  playing?: Record<string, [string, number]>;
+  /** Its own emoji, instead of the book club's. */
+  emoji?: string[];
   channels: {
     /** Channels outside categories. */
     loose: ChannelSpec[];
@@ -128,9 +132,14 @@ function build(spec: Spec): Community {
     categories,
     offline: spec.serverOffline,
     can: [],
-    playing: spec.people.includes("Erin") ? { [personId("Erin")]: { title: "Chess", details: "", join: "", started: Math.floor(Date.now() / 1000) - 25 * 60 } } : {},
+    playing: Object.fromEntries(
+      Object.entries(spec.playing ?? (spec.people.includes("Erin") ? { Erin: ["Chess", 25] as [string, number] } : {})).map(([name, [title, minutes]]) => [
+        personId(name),
+        { title, details: "", join: "", started: Math.floor(Date.now() / 1000) - minutes * 60 },
+      ]),
+    ),
     // Every sample community has a few emoji of its own (pictures drawn by mock.ts).
-    emoji: spec.serverOffline ? [] : SAMPLE_EMOJI.map((name) => ({ id: `${spec.id}-emoji-${name}`, name, file: `demo-emoji-${name}` })),
+    emoji: spec.serverOffline ? [] : (spec.emoji ?? SAMPLE_EMOJI).map((name) => ({ id: `${spec.id}-emoji-${name}`, name, file: `demo-emoji-${name}` })),
     canSearch: !spec.serverOffline,
     canHaveEmoji: !spec.serverOffline,
     serverCan: {
@@ -159,7 +168,7 @@ const moderator: Role = {
 };
 const plain = (id: string, name: string, color: Role["color"]): Role => ({ id, name, color, position: 0, permissions: [], listed: true });
 
-/** Five communities, with Alice as the owner of one, a moderator in another, and a member of the rest; one's server isn't answering. */
+/** Six communities, with Alice as the owner of one, a moderator in another, and a member of the rest; one's server isn't answering. */
 export function sampleCommunities(): Community[] {
   return [
     build({
@@ -197,6 +206,44 @@ export function sampleCommunities(): Community[] {
             ],
           },
           { name: "Archive", folded: true, channels: [{ id: "past-picks", name: "past-picks", topic: "Every book we've read" }] },
+        ],
+      },
+    }),
+    build({
+      id: "last-light",
+      name: "Last Light Squad",
+      color: "#ff7a59",
+      address: "lastlight.example.net",
+      roles: [moderator, plain("captains", "Squad captains", "amber"), plain("streamers", "Streamers", "lilac")],
+      holders: { owner: ["Dave"], moderator: ["Alice", "Judy"], captains: ["Bob", "Heidi"], streamers: ["Erin", "Frank"] },
+      // In this order, so that everyone in voice or in a game is around (see `statusFor`).
+      people: ["Alice", "Bob", "Carol", "Erin", "Mallory", "Niaj", "Frank", "Peggy", "Rupert", "Heidi", "Bea", "Sybil", "Dave", "Grace", "Judy", "Olivia", "Cyrus", "Trent", "Amir", "Victor", "Walter", "Dina", "Xena", "Zane", "Yara"],
+      playing: { Bob: ["Space Trader", 72], Heidi: ["Space Trader", 64], Erin: ["Space Trader", 58], Grace: ["Kart Cup 4", 18], Frank: ["Kart Cup 4", 21], Olivia: ["Kart Cup 4", 12], Amir: ["Tower Keepers", 40] },
+      emoji: ["gg", "clutch", "raid_time", "one_more"],
+      channels: {
+        loose: [
+          { id: "announcements", name: "announcements", topic: "Raid nights, cups and server news" },
+          { id: "rules", name: "rules", topic: "Play hard, be kind" },
+        ],
+        categories: [
+          {
+            name: "Squad chat",
+            channels: [
+              { id: "general", name: "general", topic: "Everything that isn't a raid", unread: 6 },
+              { id: "looking-for-squad", name: "looking-for-squad", topic: "Say what you play and when", unread: 3, mentions: 1 },
+              { id: "clips", name: "clips", topic: "Your best moments, and your worst" },
+              { id: "builds", name: "builds", topic: "Ships, karts and loadouts" },
+            ],
+          },
+          {
+            name: "Voice",
+            channels: [
+              { id: "squad-one", name: "Squad one", kind: "voice", voice: ["Bob", "Frank", "Heidi", "Erin", "Dave"] },
+              { id: "squad-two", name: "Squad two", kind: "voice", voice: ["Grace", "Olivia"] },
+              { id: "chill", name: "Chill", kind: "voice" },
+            ],
+          },
+          { name: "Events", channels: [{ id: "raid-night", name: "raid-night", topic: "Friday at 20:00: the Halden run" }, { id: "kart-cup", name: "kart-cup", topic: "Sign up by Saturday" }] },
         ],
       },
     }),
@@ -320,6 +367,15 @@ export function voiceChannelLabel(channelId: string): string | null {
   return null;
 }
 
+/** What people in a sample voice channel are playing: identity → game. */
+export function voiceChannelGames(channelId: string): Community["playing"] {
+  for (const c of sampleCommunities()) {
+    const r = c.channels[channelId];
+    if (r?.kind === "voice") return Object.fromEntries(r.voice.flatMap((p) => (c.playing[p] ? [[p, c.playing[p]]] : [])));
+  }
+  return {};
+}
+
 /** Who's in a sample voice channel. */
 export function voiceChannelPeople(channelId: string): string[] {
   for (const c of sampleCommunities()) {
@@ -328,6 +384,11 @@ export function voiceChannelPeople(channelId: string): string[] {
   }
   return [];
 }
+
+/** A sample picture on a message; mock.ts draws it by its id. */
+export const samplePhoto = (id: string, name: string, width: number, height: number): Message["attachments"][number] => ({
+  id, name, mime: "image/jpeg", size: 1_400_000, width, height, ready: true, fetching: false, progress: 1, thumb: null,
+});
 
 type Make = (chatId: string, authorId: string, body: string, sentAt: number, extra?: Partial<Message>) => Message;
 
@@ -361,11 +422,24 @@ export function sampleChannelMessages(make: Make, me: string, now: number): Mess
   say(current, "Carol", "I'll bring my copy to the meeting, it has notes in the margins.", 50 * min);
   say(current, "Bob", "Same, mine has coffee stains on every page.", 45 * min);
 
+  const squad = "last-light-general";
+  say(squad, "Dave", "Raid night is Friday at 20:00. We're taking the Halden run again, and this time we're finishing it.", 7 * hour);
+  say(squad, "Bob", "I rebuilt my ship for it: more shields, less speed, zero dignity.", 6 * hour, { reactions: [{ emoji: "😂", count: 4, mine: true, people: [me, personId("Erin"), personId("Heidi"), personId("Frank")] }] });
+  say(squad, "Heidi", "I'll fly lead. Erin, can you stream it for the people who can't make it?", 5 * hour);
+  say(squad, "Erin", "Yes! Going live in Squad one ten minutes before.", 5 * hour - 3 * min, { reactions: [{ emoji: "🔥", count: 3, mine: false, people: [personId("Bob"), personId("Dave"), personId("Judy")] }] });
+  say(squad, "Frank", "Kart Cup warm-up first? I need to win at something this week.", 2 * hour);
+  say(squad, "Grace", "Already on Pinewood Pass in Squad two. Come and lose.", 2 * hour - 4 * min, { reactions: [{ emoji: "🏁", count: 2, mine: false, people: [personId("Olivia"), personId("Frank")] }] });
+  say(squad, "Alice", "Joining in five. Save me a seat.", 35 * min);
+
+  const lfs = "last-light-looking-for-squad";
+  say(lfs, "Amir", "Anyone for Tower Keepers tonight? Two spots left, beginners welcome.", 3 * hour);
+  say(lfs, "Olivia", "@Alice we need a fourth for the Kart Cup, are you in?", 40 * min, { mentions: [me] });
+
   const shots = "photography-your-shots";
-  say(shots, "Frank", "Morning fog at the lake. Shot on a cheap prime, f/2.", 20 * hour);
+  say(shots, "Frank", "Morning at the lake. Shot on a cheap prime, f/2.", 20 * hour, { attachments: [samplePhoto("demo-photo-1", "lake.jpg", 1600, 1200)], reactions: [{ emoji: "😍", count: 5, mine: true, people: [me, personId("Grace"), personId("Bob"), personId("Erin"), personId("Carol")] }] });
   say(shots, "Grace", "That light is unreal. How long did you wait?", 19 * hour);
   say(shots, "Frank", "About forty minutes. Worth it.", 19 * hour - 2 * min);
-  say(shots, "Erin", "Bridge at blue hour, handheld at 1/15.", 2 * hour);
+  say(shots, "Erin", "Blue hour over the ridge, handheld at 1/15.", 2 * hour);
   say(shots, "Bob", "Sharp! What's your trick for the shutter?", 90 * min);
   say(shots, "Heidi", "New to this: any tips for shooting through a window?", 40 * min);
 
