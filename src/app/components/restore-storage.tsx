@@ -4,10 +4,11 @@
  * (S3 details to type, or signing in to Google Drive or OneDrive) and the
  * same list after it.
  */
+import { ChoiceRow, SelectRow, settingsList } from "./settings-ui";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Button, Select, Spinner, StatusDot, cn, collapse } from "@selfchat/ui";
+import { Button, Spinner, StatusDot, collapse } from "@selfchat/ui";
 import { api, errorMessage, type FoundBackup, type S3Keys, type S3Location } from "../core/api";
 import {
   ADD_CHOICES,
@@ -47,20 +48,16 @@ export function RestoreFromStorage(props: Props) {
   // Closing this part (another source picked) forgets what was chosen.
   useEffect(() => () => onPick(null), [onPick]);
   return (
-    <div className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4">
-      <div className="flex items-center justify-between gap-4">
-        <span className="text-[13px] font-medium text-muted">Storage</span>
-        <Select
-          label="Storage"
-          value={kind}
-          onChange={(k) => {
-            setKind(k);
-            onPick(null);
-          }}
-          options={ADD_CHOICES.map(({ value, label }) => ({ value, label }))}
-          className="min-w-[14rem]"
-        />
-      </div>
+    <div className="flex flex-col gap-4">
+      <SelectRow
+        title="Storage"
+        value={kind}
+        onChange={(k) => {
+          setKind(k);
+          onPick(null);
+        }}
+        options={ADD_CHOICES.map(({ value, label }) => ({ value, label }))}
+      />
       {isSignInKind(kind) ? <FromSignIn key={kind} kind={kind} {...props} /> : <FromS3 {...props} />}
     </div>
   );
@@ -247,25 +244,11 @@ function Found({
     );
   }
   return (
-    <div role="radiogroup" aria-label="Backups, newest first" className="flex max-h-60 flex-col gap-1 overflow-y-auto">
+    <div role="radiogroup" aria-label="Backups, newest first" className={`${settingsList} max-h-60 overflow-y-auto`}>
       {backups.map((b, i) => (
-        <button
-          key={b.name}
-          type="button"
-          role="radio"
-          aria-checked={picked === b.name}
-          onClick={() => onPick(b.name)}
-          className={cn(
-            "flex items-center gap-3 rounded-xl border px-3 py-2 text-left transition-colors",
-            picked === b.name ? "border-volt bg-volt-soft" : "border-line hover:bg-hover",
-          )}
-        >
-          <span className="min-w-0 flex-1">
-            <span className="block text-[13.5px] font-medium">{new Date(b.at).toLocaleString()}</span>
-            {i === 0 && <span className="block text-[11.5px] text-faint">Newest</span>}
-          </span>
-          <span className="text-[12.5px] text-muted">{formatSize(b.size)}</span>
-        </button>
+        <ChoiceRow key={b.name} title={new Date(b.at).toLocaleString()} detail={i === 0 ? "Newest" : undefined}
+          value={<span className="text-[12.5px] text-muted">{formatSize(b.size)}</span>}
+          checked={picked === b.name} onClick={() => onPick(b.name)} />
       ))}
     </div>
   );

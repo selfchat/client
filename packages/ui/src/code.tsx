@@ -103,7 +103,7 @@ export function CodeBlocks({ code, size = "lg", className }: { code: string | nu
       : "h-11 w-[clamp(1.75rem,8.5vw,2.5rem)] text-[clamp(15px,4.5vw,18px)]",
   );
   const half = (from: number) => (
-    <span className="flex" aria-hidden>
+    <span className="flex min-w-0" aria-hidden>
       {chars
         .slice(from, from + HALF)
         .split("")
@@ -116,7 +116,7 @@ export function CodeBlocks({ code, size = "lg", className }: { code: string | nu
   );
   return (
     <span
-      className={cn("inline-flex items-center gap-1.5 sm:gap-2", className)}
+      className={cn("inline-flex max-w-full items-center gap-1.5 sm:gap-2", className)}
       role="img"
       aria-label={code ? `Code ${formatCode(code).split("").join(" ")}` : "Making the code"}
       onCopy={(e) => {

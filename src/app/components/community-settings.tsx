@@ -17,7 +17,8 @@ import { communityBannerStyle } from "./community-pictures";
 import { roleText } from "./role-color";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import { CommunityOwnerBadge } from "./community-owner";
-import { SettingsNavGroup, SettingsNavIcon, SettingsNavMark, SettingsWindow, settingsList, settingsNavItem, useEscapeToClose } from "./settings-window";
+import { SettingsNavGroup, SettingsNavIcon, SettingsNavMark, SettingsWindow, settingsNavItem, useEscapeToClose } from "./settings-window";
+import { LinkRow, SettingsEmpty, SettingsHeader, SettingsPreview, settingsLine, settingsList } from "./settings-ui";
 import { menuAtButton } from "../lib/menu-point";
 
 export function useCommunitySection() {
@@ -52,14 +53,14 @@ export const SECTIONS: Section[] = [
     shown: (c) => c.canHaveEmoji && may(c, "manageEmoji"),
     description: (c) => `Emoji of ${c.name}'s own, for everyone here to use as :name:.`,
   },
-  { id: "members", label: "Members", group: "People", icon: Users, shown: () => true, description: (c) => `Everyone in ${c.name}, and what you can do with them.` },
+  { id: "members", label: "Members", group: "People", icon: Users, shown: () => true, description: (c) => `Find a member of ${c.name} and see their roles.` },
   {
     id: "roles",
     label: "Roles",
     group: "People",
     icon: ShieldCheck,
     shown: () => true,
-    description: () => "What people may do. Higher roles come first; you can change the ones below yours.",
+    description: () => "Higher roles come first, and you can change the roles below yours.",
   },
   { id: "invites", label: "Invites", group: "People", icon: Link, shown: (c) => may(c, "invite"), description: () => "Invite links that still work, and who made them." },
   {
@@ -76,7 +77,7 @@ export const SECTIONS: Section[] = [
     group: "Moderation",
     icon: Flag,
     shown: (c) => may(c, "manageMessages"),
-    description: (c) => `Messages and people reported in ${c.name}, until someone deals with them.`,
+    description: (c) => `Review reports about messages and people in ${c.name}.`,
   },
   {
     id: "log",
@@ -169,10 +170,7 @@ function SettingsPage({ community: c, page, target, onClose }: { community: Comm
             <CommunitySettingsEditor community={c} page={page} target={target} back={back} />
           ) : (
             <>
-              <header>
-                <h2 className="font-display text-[22px] leading-tight font-semibold tracking-tight">{current.label}</h2>
-                <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted">{current.description(c)}</p>
-              </header>
+              <SettingsHeader title={current.label} description={current.description(c)} />
               <SectionBody community={c} section={current.id} onClose={onClose} />
             </>
           )}
@@ -236,7 +234,7 @@ function PlaceNav({ community: c, place, page, onAll }: { community: Community; 
 function CommunityCard({ community: c }: { community: Community }) {
   const online = c.members.filter((m) => m.status && m.status !== "offline").length;
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+    <SettingsPreview>
       <div className="h-24" style={communityBannerStyle(c)} />
       <div className="px-4 pb-4">
         <span className="-mt-8 mb-2.5 flex w-fit rounded-[22px] bg-surface p-1">
@@ -253,7 +251,7 @@ function CommunityCard({ community: c }: { community: Community }) {
         </p>
         {c.description && <p className="mt-2 line-clamp-5 text-[12.5px] leading-relaxed break-words text-muted">{c.description}</p>}
       </div>
-    </div>
+    </SettingsPreview>
   );
 }
 
@@ -267,13 +265,13 @@ function SectionBody({ community: c, section, onClose }: { community: Community;
         const Icon = kind === "category" ? Folder : kind === "voice" ? Volume2 : Hash;
         const label = kind === "category" ? "Category settings" : kind === "voice" ? "Voice channel settings" : "Channel settings";
         return (
-          <button key={id} type="button" aria-label={`${label} for ${name}`}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-sm hover:bg-hover"
-            onClick={() => show(kind === "category" ? "renameCategory" : "channelSettings", c.id, id)}>
-            <Icon className="size-4 shrink-0 text-muted" />
-            <span className="flex-1 truncate text-left">{name}</span>
-            <Pencil className="size-4 shrink-0 text-muted" />
-          </button>
+          <LinkRow
+            key={id}
+            aria-label={`${label} for ${name}`}
+            title={name}
+            icon={<Icon className="size-4" />}
+            onClick={() => show(kind === "category" ? "renameCategory" : "channelSettings", c.id, id)}
+          />
         );
       };
       const channels = (ids: string[]) => ids.map((id) => {
@@ -281,11 +279,11 @@ function SectionBody({ community: c, section, onClose }: { community: Community;
         return channel && row(id, channel.name, channel.kind);
       });
       return (
-        <div className="flex flex-col gap-3">
-          {!c.loose.length && !c.categories.length && <p className="text-sm text-muted">No channels yet.</p>}
-          {c.loose.length > 0 && <div className={cn(settingsList, "py-1")}>{channels(c.loose)}</div>}
+        <div className="flex flex-col gap-6">
+          {!c.loose.length && !c.categories.length && <SettingsEmpty icon={<Hash />} title="No channels yet" />}
+          {c.loose.length > 0 && <div className={settingsList}>{channels(c.loose)}</div>}
           {c.categories.map((category) => (
-            <div key={category.id} className={cn(settingsList, "py-1")}>
+            <div key={category.id} className={settingsList}>
               {row(category.id, category.name, "category")}
               <div className="pl-5">{channels(category.channels)}</div>
             </div>
@@ -354,13 +352,13 @@ function MembersSection({ community: c }: { community: Community }) {
       </div>
       <p className="text-[12.5px] text-faint">{list.length === 1 ? "1 member" : `${list.length} members`}</p>
       {list.length ? (
-        <ul className={cn(settingsList, "-mx-2 px-0 py-1")}>
+        <ul className={settingsList}>
           {list.map((m) => (
             <MemberLine key={m.id} community={c} member={m} />
           ))}
         </ul>
       ) : (
-        <p className="py-6 text-center text-[13px] text-faint">Nobody matches.</p>
+        <SettingsEmpty icon={<Search />} title="Nobody matches" />
       )}
     </div>
   );
@@ -395,7 +393,7 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
   };
   return (
     <li
-      className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover/60"
+      className={cn(settingsLine, "flex items-center gap-3 hover:bg-hover")}
       onContextMenu={(e) => menu.open(e, items(e.currentTarget.getBoundingClientRect()))}
     >
       {menu.menu}
@@ -481,7 +479,7 @@ function EmojiSection({ community: c }: { community: Community }) {
         </p>
       )}
       {c.emoji.length ? (
-        <ul className={cn(settingsList, "-mx-2 px-0 py-1")}>
+        <ul className={settingsList}>
           {c.emoji.map((e) => (
             <EmojiLine
               key={e.id}
@@ -495,7 +493,7 @@ function EmojiSection({ community: c }: { community: Community }) {
           ))}
         </ul>
       ) : (
-        <p className="py-6 text-center text-[13px] text-faint">No emoji yet. Upload a picture to make the first.</p>
+        <SettingsEmpty icon={<Smile />} title="No emoji yet" detail="Upload a picture to make the first." />
       )}
     </div>
   );
@@ -519,7 +517,7 @@ function EmojiLine({ community: c, emoji: e, onRemove }: { community: Community;
     }
   };
   return (
-    <li className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover/60">
+    <li className={cn(settingsLine, "flex items-center gap-3 hover:bg-hover")}>
       <img src={api.attachmentUrl("emoji", e.file)} alt="" className="size-8 shrink-0 object-contain" />
       {editing ? (
         <form

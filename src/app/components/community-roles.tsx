@@ -8,9 +8,9 @@ import { CommunityEditor } from "./community-editor";
  */
 import { useEffect, useState } from "react";
 import { AnimatePresence, Reorder, motion, useDragControls } from "motion/react";
-import { ArrowDown, ArrowUp, Check, ChevronRight, Eye, GripVertical, Lock, Minus, MoreHorizontal, Pencil, Plus, Search, ShieldCheck, Trash2, UserRound, Users, X } from "@selfchat/ui/icons";
+import { ArrowDown, ArrowUp, Check, Eye, GripVertical, Lock, Minus, MoreHorizontal, Pencil, Plus, Search, ShieldCheck, Trash2, UserRound, Users, X } from "@selfchat/ui/icons";
 import { useContextMenu, type MenuItem } from "./people";
-import { Avatar, Button, Checkbox, Field, Input, Select, Spinner, Switch, cn, collapse } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Input, Select, Spinner, Switch, cn, collapse } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import {
   isBelowMe,
@@ -41,7 +41,8 @@ import {
 import { ROLE_COLORS, ROLE_COLOR_NAME, isReadyColor, roleColorFrom, roleHex, type RoleColor } from "../lib/role-colors";
 import { CustomColor } from "./color-picker";
 import { roleDot, roleText } from "./role-color";
-import { SettingsNavMark, settingsHeading, settingsList, settingsNavItem } from "./settings-window";
+import { SettingsNavMark, settingsNavItem } from "./settings-window";
+import { LinkRow, Row, SettingsEmpty, SettingsField as Field, SwitchRow, settingsHeading, settingsLine, settingsList } from "./settings-ui";
 
 function Dot({ color, small = false }: { color: RoleColor | null; small?: boolean }) {
   const look = roleDot(color, "border border-line-strong");
@@ -150,20 +151,10 @@ export function RolesSection({ community, onOpenRole }: { community: Community; 
     <div className="flex flex-col gap-3">
       {menu.menu}
       {everyone && (
-        <button
-          type="button"
-          onClick={() => onOpenRole(everyone.id)}
-          className="mb-3 flex items-center gap-4 rounded-xl border border-line bg-surface px-4 py-4 text-left hover:border-line-strong hover:bg-hover"
-        >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-muted">
-            <Users className="size-4" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">Default permissions</span>
-            <span className="block text-[12.5px] text-faint">What every member may do</span>
-          </span>
-          <ChevronRight className="size-4 shrink-0 text-faint" />
-        </button>
+        <div className={settingsList}>
+          <LinkRow title="Default permissions" detail="What every member may do."
+            icon={<Users className="size-4" />} onClick={() => onOpenRole(everyone.id)} />
+        </div>
       )}
       <div className="flex items-center gap-2">
         <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] border border-line bg-surface px-3 focus-within:border-line-strong">
@@ -246,7 +237,7 @@ function RoleRow({ role, count, onOpen, onMenu, editable, grip }: RowProps & { g
   const square = "flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-surface text-muted hover:bg-hover hover:text-fg";
   const color = roleText(role.color, "text-faint");
   return (
-    <li className="group/role relative flex list-none items-center gap-2 border-b border-line py-2.5" onContextMenu={onMenu}>
+    <li className={cn(settingsLine, "group/role relative flex list-none items-center gap-2")} onContextMenu={onMenu}>
       {grip}
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 text-left">
         <ShieldCheck style={color.style} className={cn("size-5 shrink-0", color.className)} />
@@ -436,20 +427,18 @@ export function RoleEditor({ open, onClose, community, roleId, onBack }: { open:
               </Field>
               <RoleColorPicker value={color} onChange={setColor} editable={editable} own={community.serverCan.roleColors} />
               <div className={settingsList}>
-                <label className="flex items-center gap-3 py-3">
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">Show separately in the members list</span>
-                    <span className="block text-[12.5px] text-faint">People with this role get their own group.</span>
-                  </span>
-                  <Switch checked={listed} onCheckedChange={setListed} disabled={!editable} label="Show separately in the members list" />
-                </label>
+                <SwitchRow title="Show separately in the members list" detail="People with this role get their own group."
+                  checked={listed} onCheckedChange={setListed} disabled={!editable} />
               </div>
             </>
           )}
-          <h2 className="mt-3 font-display text-[17px] font-semibold tracking-tight">Permissions</h2>
+          <div className="mt-2">
+            <h2 className={settingsHeading}>Permissions</h2>
+            <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">What people with this role can do.</p>
+          </div>
           {PERMISSION_GROUPS.map((g) => (
             <section key={g.title} aria-label={g.title} className="flex flex-col gap-1.5">
-              <h3 className={settingsHeading}>{g.title}</h3>
+              <h3 className="text-[12.5px] font-medium text-muted">{g.title}</h3>
               <div className={settingsList}>
                 {g.permissions.filter((p) => p !== "seeServerVersion" || community.serverCan.serverVersion).map((p) => {
                   const text = PERMISSION_TEXT[p as Exclude<Permission, "unknown">];
@@ -457,13 +446,8 @@ export function RoleEditor({ open, onClose, community, roleId, onBack }: { open:
                   // You can take away what you can't do, but never give it.
                   const allowed = editable && (on || mine.has(p));
                   return (
-                    <label key={p} className="flex items-center gap-3 border-b border-line py-2.5 last:border-b-0">
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{text.title}</span>
-                        <span className="block text-[12.5px] text-faint">{text.detail}</span>
-                      </span>
-                      <Switch checked={on} onCheckedChange={(v) => toggle(p, v)} disabled={!allowed} label={text.title} />
-                    </label>
+                    <SwitchRow key={p} title={text.title} detail={text.detail} checked={on}
+                      onCheckedChange={(v) => toggle(p, v)} disabled={!allowed} />
                   );
                 })}
               </div>
@@ -586,12 +570,12 @@ export function MemberRolesEditor({ open, onClose, community, memberId }: { open
     <CommunityEditor open={open} onClose={onClose} title="Roles" description={`Choose ${member.name}'s roles. You can give and take the ones below yours.`}>
       <div className="flex flex-col gap-3">
         {roles.length === 0 ? (
-          <p className="text-[13px] text-faint">This community has no roles yet. Make them in Community settings › Roles.</p>
+          <SettingsEmpty title="No roles yet" detail="Make a role in Community settings › Roles." />
         ) : (
-          <ul className={cn(settingsList, "py-1")}>
+          <ul className={settingsList}>
             {roles.map((r) => (
-              <li key={r.id}>
-                <label className={cn("flex items-center gap-3 rounded-lg px-2 py-2", below.has(r.id) ? "cursor-pointer hover:bg-hover" : "opacity-60")}>
+              <li key={r.id} className="border-b border-line last:border-b-0">
+                <label className={cn(settingsLine, "flex items-center gap-3", below.has(r.id) ? "cursor-pointer hover:bg-hover" : "opacity-60")}>
                   <Dot color={r.color} />
                   <span className="min-w-0 flex-1 truncate">{r.name}</span>
                   <Checkbox
@@ -723,56 +707,43 @@ export function PermissionsEditor({ community, placeId }: { community: Community
     }),
   })).filter((g) => g.permissions.length);
   return (
-      <section className="@container flex flex-col gap-4">
-        {channel && parent && (
-          <label className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3.5">
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium">Same as {parent.name}</span>
-              <span className="block text-[12.5px] text-faint">
-                {following ? "Uses the category's permissions. Changing one here gives the channel its own." : "This channel has its own permissions."}
-              </span>
-            </span>
-            <Switch
+      <section className="@container flex flex-col gap-6">
+        <div className={settingsList}>
+          {channel && parent && (
+            <SwitchRow
+              title={`Same as ${parent.name}`}
+              detail={following ? "Changing a permission here stops this channel following the category." : "This channel has its own permissions."}
               checked={following}
               disabled={!editable || change.busy}
               onCheckedChange={(on) => {
                 if (on) setRestore(parent.id);
                 else void change.run(() => followCategory(community.id, channel.id, false));
               }}
-              label={`Same as ${parent.name}`}
             />
-          </label>
-        )}
-        <div className="overflow-hidden rounded-xl border border-line bg-surface">
-          <label className="flex items-center gap-3 px-4 py-3.5">
-            <Lock className="size-4 shrink-0 text-muted" />
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium">Private {word}</span>
-              <span className="block text-[12.5px] text-faint">Only the roles and people you choose can see it, and whoever manages the community.</span>
-            </span>
+          )}
+          <Row as="label" title={`Private ${word}`} picture={<Lock className="size-4 shrink-0 text-muted" />}
+            detail="Only the roles and people you choose and whoever manages the community can see it.">
             <Switch
               checked={isPrivate}
               disabled={!mayLetSee(all)}
               onCheckedChange={(on) => setFor(all, "viewChannel", on ? "deny" : "follow")}
               label={`Private ${word}`}
             />
-          </label>
+          </Row>
           <AnimatePresence initial={false}>
             {isPrivate && (
               <motion.div key="who" {...collapse} className="overflow-hidden">
-                <div className="border-t border-line px-4 pt-3.5 pb-2">
-                  <div className="flex items-center gap-3 pb-2">
-                    <span className="flex-1 text-[13.5px] font-medium">Who can see it</span>
+                <div>
+                  <Row title="Who can see it">
                     {lettable.length > 0 && (
                       <Select
-                        size="sm"
                         label="Let a role or person see it"
                         value=""
                         onChange={(v) => v && setFor(targetFrom(v), "viewChannel", "allow")}
                         options={[{ value: "", label: "Add a role or person…" }, ...lettable]}
                       />
                     )}
-                  </div>
+                  </Row>
                   {seers.length === 0 && <p className="py-2 text-[13px] text-faint">Nobody else yet.</p>}
                   <ul>
                     {seers.map((t) => (
@@ -799,7 +770,7 @@ export function PermissionsEditor({ community, placeId }: { community: Community
           </AnimatePresence>
         </div>
 
-        <h2 className="mt-5 border-t border-line pt-7 font-display text-[17px] font-semibold tracking-tight">Each permission</h2>
+        <h2 className={settingsHeading}>Each permission</h2>
         <div className="grid gap-6 @[560px]:grid-cols-[190px_minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-2">
             <p className="text-[12.5px] text-faint">Roles and people</p>
@@ -832,19 +803,15 @@ export function PermissionsEditor({ community, placeId }: { community: Community
             </label>
             {groups.map((g) => (
               <section key={g.title} aria-label={g.title} className="mt-6">
-                <h3 className={settingsHeading}>{g.title}</h3>
+                <h3 className={cn(settingsHeading, "border-b border-line pb-3")}>{g.title}</h3>
                 {g.permissions.map((p) => {
                   const text = PERMISSION_TEXT[p as Exclude<Permission, "unknown">];
                   // Only what you may do here yourself can be allowed or taken away.
                   const allowed = mayChange(current) && here.has(p) && !change.busy;
                   return (
-                    <div key={p} className="flex items-start gap-4 border-b border-line py-3.5 last:border-b-0">
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{text.title}</span>
-                        <span className="block text-[12.5px] leading-relaxed text-faint">{text.detail}</span>
-                      </span>
+                    <Row key={p} title={text.title} detail={text.detail}>
                       <ChoiceButtons label={text.title} value={choiceIn(rulesFor(current), p)} onChange={(c) => setFor(current, p, c)} disabled={!allowed} />
-                    </div>
+                    </Row>
                   );
                 })}
               </section>

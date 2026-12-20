@@ -7,12 +7,12 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, ChevronDown, Inbox, Monitor, Server } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Switch, cn, collapse, spring, Select } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, cn, collapse, spring } from "@selfchat/ui";
 import { api, errorMessage, type Contact, type HoldSettings, type Settings } from "../core/api";
 import { qk, useAppState, useContacts, useMailboxes } from "../core/queries";
 import { formatSize } from "../lib/images";
 import { isBuiltIn, mailboxName } from "../lib/mailboxes";
-import { settingsHeading, settingsList } from "./settings-window";
+import { GroupHeading, SelectRow, SettingsNote, SwitchRow, settingsHeading, settingsLine, settingsList } from "./settings-ui";
 
 export const offersKey = ["mailbox-offers"] as const;
 
@@ -53,17 +53,15 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
   return (
     <div className="flex flex-col gap-6">
       <div className={settingsList}>
-        <div className="flex items-center gap-4 py-3.5">
-          <div className="min-w-0 flex-1">
-            <div className="font-medium">Hold messages for my friends</div>
-            <div className="mt-0.5 text-[13px] text-faint">
-              {hasMailbox
-                ? "Friends without a mailbox of their own can leave messages for each other with you while they're offline. They choose whether to use it."
-                : "Turn on the built-in mailbox or add a server first."}
-            </div>
-          </div>
-          <Switch label="Hold messages for my friends" checked={hold.on} disabled={!hasMailbox || setHold.isPending} onCheckedChange={(on) => set({ on })} />
-        </div>
+        <SwitchRow
+          title="Hold messages for my friends"
+          detail={hasMailbox
+            ? "Friends without a mailbox can choose to leave messages for each other with you while they're offline."
+            : "Turn on the built-in mailbox or add a mailbox server first."}
+          checked={hold.on}
+          disabled={!hasMailbox || setHold.isPending}
+          onCheckedChange={(on) => set({ on })}
+        />
         <AnimatePresence initial={false}>
           {hold.on && (
             <motion.div key="where" {...collapse} className="overflow-hidden">
@@ -87,26 +85,22 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
         <AnimatePresence initial={false}>
           {hold.on && details && (
             <motion.div key="details" {...collapse} className="overflow-hidden">
-              <div className="flex flex-col gap-3 border-t border-line py-3 text-[13px]">
+              <div className={settingsList}>
                 {fromConfig.length > 0 && (
                   <p className="text-[12.5px] leading-relaxed text-faint">
                     {fromConfig.map(mailboxName).join(", ")} {fromConfig.length === 1 ? "has" : "have"} space and time limits set in the server's config file.
                     Those win there when the server restarts.
                   </p>
                 )}
-                <div className="flex items-center justify-between gap-3">
-                  Who may leave messages here
-                  <Select
-                    size="sm"
-                    label="Who may leave messages here"
-                    value={hold.everyone ? "all" : "chosen"}
-                    onChange={(v) => set({ everyone: v === "all" })}
-                    options={[
-                      { value: "all", label: "All friends" },
-                      { value: "chosen", label: "Friends I choose" },
-                    ]}
-                  />
-                </div>
+                <SelectRow
+                  title="Who may leave messages here"
+                  value={hold.everyone ? "all" : "chosen"}
+                  onChange={(v) => set({ everyone: v === "all" })}
+                  options={[
+                    { value: "all", label: "All friends" },
+                    { value: "chosen", label: "Friends I choose" },
+                  ]}
+                />
                 {!hold.everyone && (
                   <div className="flex flex-wrap gap-1.5">
                     {friends.map((f) => {
@@ -129,65 +123,49 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
                     })}
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-3">
-                  Space for each person
-                  <Select
-                    size="sm"
-                    label="Space for each person"
-                    value={hold.perPersonMb ?? 0}
-                    onChange={(v) => set({ perPersonMb: v || null })}
-                    options={[
-                      { value: 100, label: "100 MB" },
-                      { value: 1024, label: "1 GB" },
-                      { value: 10240, label: "10 GB" },
-                      { value: 0, label: "Unlimited" },
-                    ]}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  Space for everyone together
-                  <Select
-                    size="sm"
-                    label="Space for everyone together"
-                    value={hold.totalMb ?? 0}
-                    onChange={(v) => set({ totalMb: v || null })}
-                    options={[
-                      { value: 1024, label: "1 GB" },
-                      { value: 10240, label: "10 GB" },
-                      { value: 102400, label: "100 GB" },
-                      { value: 0, label: "Unlimited" },
-                    ]}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  Keep messages nobody collects
-                  <Select
-                    size="sm"
-                    label="Keep messages nobody collects"
-                    value={hold.keepDays ?? 0}
-                    onChange={(v) => set({ keepDays: v || null })}
-                    options={[
-                      { value: 7, label: "7 days" },
-                      { value: 30, label: "30 days" },
-                      { value: 90, label: "90 days" },
-                      { value: 365, label: "A year" },
-                      { value: 0, label: "Forever" },
-                    ]}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  When it's full
-                  <Select
-                    size="sm"
-                    label="When it's full"
-                    value={hold.deleteOldest ? "oldest" : "refuse"}
-                    onChange={(v) => set({ deleteOldest: v === "oldest" })}
-                    options={[
-                      { value: "refuse", label: "Refuse new messages" },
-                      { value: "oldest", label: "Delete the oldest" },
-                    ]}
-                  />
-                </div>
+                <SelectRow
+                  title="Space for each person"
+                  value={hold.perPersonMb ?? 0}
+                  onChange={(v) => set({ perPersonMb: v || null })}
+                  options={[
+                    { value: 100, label: "100 MB" },
+                    { value: 1024, label: "1 GB" },
+                    { value: 10240, label: "10 GB" },
+                    { value: 0, label: "Unlimited" },
+                  ]}
+                />
+                <SelectRow
+                  title="Space for everyone together"
+                  value={hold.totalMb ?? 0}
+                  onChange={(v) => set({ totalMb: v || null })}
+                  options={[
+                    { value: 1024, label: "1 GB" },
+                    { value: 10240, label: "10 GB" },
+                    { value: 102400, label: "100 GB" },
+                    { value: 0, label: "Unlimited" },
+                  ]}
+                />
+                <SelectRow
+                  title="Keep messages nobody collects"
+                  value={hold.keepDays ?? 0}
+                  onChange={(v) => set({ keepDays: v || null })}
+                  options={[
+                    { value: 7, label: "7 days" },
+                    { value: 30, label: "30 days" },
+                    { value: 90, label: "90 days" },
+                    { value: 365, label: "A year" },
+                    { value: 0, label: "Forever" },
+                  ]}
+                />
+                <SelectRow
+                  title="When it's full"
+                  value={hold.deleteOldest ? "oldest" : "refuse"}
+                  onChange={(v) => set({ deleteOldest: v === "oldest" })}
+                  options={[
+                    { value: "refuse", label: "Refuse new messages" },
+                    { value: "oldest", label: "Delete the oldest" },
+                  ]}
+                />
               </div>
             </motion.div>
           )}
@@ -199,7 +177,7 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
           <h4 className={cn(settingsHeading, "mb-3")}>Held right now</h4>
           <div className={settingsList}>
             {held.data!.map((h) => (
-              <div key={h.identity ?? "me"} className="flex items-center gap-3 border-b border-line py-2.5 text-[13px] last:border-b-0">
+              <div key={h.identity ?? "me"} className={cn(settingsLine, "flex items-center gap-3 text-[13.5px]")}>
                 <Inbox className="size-4 text-faint" />
                 <span className="flex-1">
                   {h.name}: {h.messages} {h.messages === 1 ? "message" : "messages"}, {formatSize(h.bytes)}
@@ -221,11 +199,11 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
           </div>
         </div>
       )}
-      <p className="px-1 text-[13px] leading-relaxed text-faint">
-        What a mailbox can see: that something arrived for an inbox, roughly when, and roughly how big (messages are padded
-        to a few fixed sizes). It can't read anything, can't tell who sent it, and doesn't know whose inbox is whose: each
-        person's inbox has a different name on every mailbox. What it stores is encrypted on its disk too.
-      </p>
+      <SettingsNote>
+        A mailbox sees roughly when a message arrives and how big it is. Messages come in a few fixed sizes,
+        stay encrypted on disk and use a different name for each person on each mailbox.
+        The mailbox can’t read them or tell who sent or received them.
+      </SettingsNote>
     </div>
   );
 }
@@ -243,12 +221,11 @@ function WhereToHold({ hold, onChange }: { hold: HoldSettings; onChange: (mailbo
   const ordered = [...ticked, ...all.filter((id) => !ticked.includes(id))].map((id) => nodes.find((n) => n.id === id)!);
   const save = (next: string[]) => onChange(next.length === all.length && next.every((id, i) => id === all[i]) ? null : next);
   return (
-    <div className="border-t border-line py-3">
-      <div className="text-[13px] font-medium">Where to hold them</div>
-      <div className="mb-2 text-[12.5px] text-faint">
-        {ticked.length > 1 ? "Friends try them in this order: if one is full or off, the next." : "Tick each mailbox that should hold friends' messages."}
-      </div>
-      <div className="flex flex-col gap-1">
+    <div className="py-3">
+      <GroupHeading title="Where to hold them" note={ticked.length > 1
+        ? "Friends try them in this order, moving on if one is full or off."
+        : "Tick each mailbox that should hold friends’ messages."} />
+      <div className="mt-3">
         {ordered.map((n) => {
           const i = ticked.indexOf(n.id);
           const on = i >= 0;
@@ -258,18 +235,17 @@ function WhereToHold({ hold, onChange }: { hold: HoldSettings; onChange: (mailbo
               layout="position"
               transition={spring.smooth}
               key={n.id}
-              className={cn("flex items-center gap-3 rounded-lg px-2 py-1.5 text-[13px]", on ? "bg-surface-2" : "text-muted")}
+              className={cn(settingsLine, "flex items-center gap-3 text-[13.5px]", !on && "text-muted")}
             >
-              <input
-                type="checkbox"
-                className="size-4 accent-[var(--color-volt)]"
-                checked={on}
-                disabled={last}
-                title={last ? "At least one mailbox holds friends' messages while this is on." : undefined}
-                onChange={() => save(on ? ticked.filter((id) => id !== n.id) : [...ticked, n.id])}
-              />
               {isBuiltIn(n) ? <Monitor className="size-4 text-faint" /> : <Server className="size-4 text-faint" />}
               <span className="min-w-0 flex-1 truncate">{mailboxName(n)}</span>
+              <Checkbox
+                aria-label={mailboxName(n)}
+                checked={on}
+                disabled={last}
+                data-tooltip={last ? "At least one mailbox holds friends' messages while this is on." : undefined}
+                onCheckedChange={() => save(on ? ticked.filter((id) => id !== n.id) : [...ticked, n.id])}
+              />
               {on && ticked.length > 1 && <span className="text-[12px] text-faint tabular-nums">{i + 1}</span>}
               {on && i > 0 && (
                 <button
@@ -350,14 +326,9 @@ export function FriendHoldsMine({ contact }: { contact: Contact }) {
     void qc.invalidateQueries({ queryKey: offersKey });
   };
   return (
-    <section className="border-b border-line px-5 py-4">
-      <label className="flex items-center gap-3">
-        <span className="flex-1 text-[13px] font-medium">{label}</span>
-        <Switch label={label} checked={accepted} onCheckedChange={(v) => void change(v)} />
-      </label>
-      <p className="mt-1.5 text-[12.5px] leading-relaxed text-faint">
-        {contact.name}'s mailbox keeps messages for you while your devices are off. It can't read them.
-      </p>
+    <section className="border-b border-line px-5">
+      <SwitchRow title={label} checked={accepted} onCheckedChange={(v) => void change(v)}
+        detail={`${contact.name}'s mailbox holds messages it can't read while your devices are off.`} />
     </section>
   );
 }

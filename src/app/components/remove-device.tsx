@@ -6,6 +6,7 @@
  * Offered in your profile menu, Settings › Your devices and on the lock
  * screen, where it's safe: it gives nothing away, it only removes.
  */
+import { Row } from "./settings-ui";
 import { useState } from "react";
 import { AlertTriangle } from "@selfchat/ui/icons";
 import { Button, Checkbox, Dialog } from "@selfchat/ui";
@@ -74,10 +75,9 @@ export function RemoveDeviceForm({ onCancel, onBusy }: { onCancel: () => void; o
           </span>
         </div>
       )}
-      <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-[13.5px]">
-        <Checkbox checked={sure} onCheckedChange={(v) => setSure(v === true)} className="mt-0.5" />
-        <span>I have my recovery words or another device with selfchat.</span>
-      </label>
+      <Row as="label" className="mt-4" title="I have my recovery words or another device with selfchat.">
+        <Checkbox checked={sure} onCheckedChange={(v) => setSure(v === true)} />
+      </Row>
       {error && (
         <p role="alert" className="mt-3 text-[13px] text-danger">
           {error}

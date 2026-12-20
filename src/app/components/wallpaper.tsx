@@ -2,6 +2,7 @@
  * Wallpapers: a colour, a gradient or a picture of your own behind a chat
  * or your home screen, and choosing one. Only you see them.
  */
+import { Row, settingsList } from "./settings-ui";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ImagePlus, Palette, Trash2 } from "@selfchat/ui/icons";
@@ -85,8 +86,7 @@ function Preview({ wallpaper }: { wallpaper: Wallpaper | null }) {
 
 function Slider({ label, value, max, unit, onChange }: { label: string; value: number; max: number; unit: string; onChange: (n: number) => void }) {
   return (
-    <label className="flex items-center gap-3 text-[13px] text-muted">
-      <span className="w-10">{label}</span>
+    <Row as="label" title={label}>
       <input
         type="range"
         min={0}
@@ -94,13 +94,14 @@ function Slider({ label, value, max, unit, onChange }: { label: string; value: n
         value={value}
         aria-valuetext={`${value}${unit}`}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="flex-1 accent-(--color-volt)"
+        aria-label={label}
+        className="w-36 accent-volt"
       />
       <span className="w-10 text-right font-mono text-fg">
         {value}
         {unit}
       </span>
-    </label>
+    </Row>
   );
 }
 
@@ -223,7 +224,7 @@ export function WallpaperDialog({ open, onClose }: { open: boolean; onClose: () 
           )}
         </AnimatePresence>
         {draft && (
-          <div className="flex flex-col gap-2">
+          <div className={settingsList}>
             <Slider label="Dim" unit="%" max={100} value={draft.dim} onChange={(dim) => setDraft({ ...draft, dim })} />
             {isPicture(draft.background) && (
               <Slider label="Blur" unit="px" max={MAX_BLUR} value={draft.blur} onChange={(blur) => setDraft({ ...draft, blur })} />

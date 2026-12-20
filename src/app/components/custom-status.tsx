@@ -3,10 +3,11 @@
  * friends see under your name until it ends. Set from the status menu and
  * from Settings › Profile.
  */
+import { SelectRow } from "./settings-ui";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Smile } from "@selfchat/ui/icons";
-import { Button, Dialog, Input, cn, Select } from "@selfchat/ui";
+import { Button, Dialog, Input, cn } from "@selfchat/ui";
 import { api, errorMessage, type CustomStatus } from "../core/api";
 import { qk } from "../core/queries";
 import { EmojiButton } from "./emoji-button";
@@ -92,10 +93,7 @@ export function CustomStatusEditor({ current, onDone }: { current: CustomStatus 
           onChange={(e) => setText(e.target.value)}
         />
       </div>
-      <div className="flex items-center justify-between gap-3 text-[13px] text-muted">
-        Clear after
-        <Select label="Clear after" value={end} onChange={setEnd} options={ENDS.map((o, i) => ({ value: i, label: o.label }))} />
-      </div>
+      <SelectRow title="Clear after" value={end} onChange={setEnd} options={ENDS.map((o, i) => ({ value: i, label: o.label }))} />
       {set.error && <p className="text-[13px] text-danger">{errorMessage(set.error)}</p>}
       <div className="flex justify-end gap-2">
         {current && (

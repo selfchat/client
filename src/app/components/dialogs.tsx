@@ -1,3 +1,4 @@
+import { LinkRow, settingsList } from "./settings-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
@@ -5,7 +6,6 @@ import {
   ArrowRight,
   LogIn,
   Check,
-  ChevronDown,
   Copy,
   QrCode,
   RefreshCw,
@@ -19,7 +19,7 @@ import {
   Users,
 } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, CodeBlocks, CodeInput, Dialog, Field, Input, Kbd, Spinner, codeChars, cn, collapse, formatCode, spring } from "@selfchat/ui";
+import { Avatar, Button, CodeBlocks, CodeInput, Dialog, Field, Input, Kbd, Spinner, codeChars, cn, collapse, formatCode } from "@selfchat/ui";
 import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";
 import {
   useAddFriend,
@@ -287,7 +287,7 @@ export function MyCode() {
 
   return (
     <div>
-      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface px-4 py-4 sm:px-5">
+      <div className={cn(settingsList, "flex flex-col gap-3 py-3")}>
         <div className="min-w-0">
           <div className="text-[12.5px] font-medium text-muted">Your code</div>
           <CodeBlocks code={code && !error ? code.code : null} className="mt-1.5" />
@@ -310,68 +310,53 @@ export function MyCode() {
         </div>
       </div>
 
-      <div className="mt-2.5 rounded-2xl border border-line bg-surface">
-      <button
-        type="button"
-        onClick={() => setShowLink((s) => !s)}
-        className="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left hover:bg-hover"
-        aria-expanded={showLink}
-      >
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted">
-          <QrCode className="size-4" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[13.5px] font-medium text-fg">Share a link or QR code instead</span>
-          <span className="block text-[12px] text-faint">For friends who'd rather scan or paste</span>
-        </span>
-        <motion.span animate={{ rotate: showLink ? 180 : 0 }} transition={spring.snappy} className="flex text-muted">
-          <ChevronDown className="size-4" />
-        </motion.span>
-      </button>
-      <AnimatePresence initial={false}>
-        {showLink && (
-          <motion.div {...collapse} className="overflow-hidden">
-            <div className="flex gap-4 border-t border-line px-4 py-4">
-              <div className="rounded-xl bg-white p-2">
-                {link.data ? (
-                  <QRCodeSVG value={link.data.full} size={108} level="M" bgColor="#ffffff" fgColor="#0f1211" />
-                ) : (
-                  <div className="size-[108px]" />
-                )}
+      <div className={settingsList}>
+        <LinkRow title="Share a link or QR code instead" detail="For friends who prefer to scan or paste."
+          icon={<QrCode />} aria-expanded={showLink} onClick={() => setShowLink((s) => !s)} />
+        <AnimatePresence initial={false}>
+          {showLink && (
+            <motion.div key="link" {...collapse} className="overflow-hidden">
+              <div className="flex flex-wrap gap-4 py-3">
+                <div className="rounded-xl bg-canvas p-2" data-theme="paper">
+                  {link.data ? (
+                    <QRCodeSVG value={link.data.full} size={108} level="M" bgColor="var(--sc-canvas)" fgColor="var(--sc-fg)" />
+                  ) : (
+                    <div className="size-[108px]" />
+                  )}
+                </div>
+                <div className="flex min-w-0 flex-1 basis-40 flex-col gap-2">
+                  <code
+                    data-selectable
+                    className="rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-[11.5px] break-all text-muted"
+                  >
+                    {link.data?.short ?? "…"}
+                  </code>
+                  <Button
+                    size="sm"
+                    className="w-fit"
+                    disabled={!link.data}
+                    // The copied link adds a connection hint so a first message arrives in about a second.
+                    onClick={() => link.data && void copy("link", link.data.full)}
+                  >
+                    {copied === "link" ? <Check /> : <Copy />} {copied === "link" ? "Copied" : "Copy link"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="w-fit"
+                    disabled={reset.isPending}
+                    data-tooltip="Old links and QR codes stop working for new friend requests. Friends you have stay."
+                    onClick={() => {
+                      if (confirm("Reset your link? Links and QR codes you shared before stop working for new friend requests. Friends you have stay.")) reset.mutate();
+                    }}
+                  >
+                    <RefreshCw /> Reset my link
+                  </Button>
+                </div>
               </div>
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <code
-                  data-selectable
-                  className="rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-[11.5px] break-all text-muted"
-                >
-                  {link.data?.short ?? "…"}
-                </code>
-                <Button
-                  size="sm"
-                  className="w-fit"
-                  disabled={!link.data}
-                  // The copied link adds a connection hint so a first message arrives in about a second.
-                  onClick={() => link.data && void copy("link", link.data.full)}
-                >
-                  {copied === "link" ? <Check /> : <Copy />} {copied === "link" ? "Copied" : "Copy link"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-fit"
-                  disabled={reset.isPending}
-                  data-tooltip="Old links and QR codes stop working for new friend requests. Friends you have stay."
-                  onClick={() => {
-                    if (confirm("Reset your link? Links and QR codes you shared before stop working for new friend requests. Friends you have stay.")) reset.mutate();
-                  }}
-                >
-                  <RefreshCw /> Reset my link
-                </Button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

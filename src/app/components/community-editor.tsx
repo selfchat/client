@@ -1,3 +1,4 @@
+import { SettingsHeader } from "./settings-ui";
 import type { ReactNode } from "react";
 import { Button } from "@selfchat/ui";
 import { ArrowLeft } from "@selfchat/ui/icons";
@@ -20,10 +21,7 @@ export function CommunityEditor({ open, title, description, onClose, children }:
           </Button>
         </div>
       )}
-      <header>
-        <h1 className="font-display text-[22px] leading-tight font-semibold tracking-tight">{title}</h1>
-        <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted">{description}</p>
-      </header>
+      <SettingsHeader title={title} description={description} />
       {children}
     </>
   );

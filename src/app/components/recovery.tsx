@@ -1,3 +1,4 @@
+import { Row, settingsList } from "./settings-ui";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
@@ -269,23 +270,18 @@ export function ReplaceWordsDialog({ open, onClose }: { open: boolean; onClose: 
                 Tick the devices you still trust. Any device you don&apos;t tick is removed from your account and your chats, and
                 never gets the new words. If one may be lost or stolen, leave it unticked.
               </p>
-              <ul className="mt-3 flex flex-col gap-1 rounded-xl border border-line bg-surface p-1.5">
+              <ul className={cn(settingsList, "mt-3")}>
                 {others.map((d) => {
                   const on = keep.includes(d.id);
                   return (
-                    <li key={d.id}>
-                      <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-hover">
+                    <li key={d.id} className="border-b border-line last:border-b-0">
+                      <Row as="label" title={d.name}
+                        detail={d.online ? "Online now" : d.lastSeen ? `Last seen ${new Date(d.lastSeen).toLocaleDateString()}` : "Not seen yet"}>
                         <Checkbox
                           checked={on}
                           onCheckedChange={(v) => setKeep((k) => (v === true ? [...k, d.id] : k.filter((x) => x !== d.id)))}
                         />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium text-fg">{d.name}</span>
-                          <span className="block text-[12.5px] text-faint">
-                            {d.online ? "Online now" : d.lastSeen ? `Last seen ${new Date(d.lastSeen).toLocaleDateString()}` : "Not seen yet"}
-                          </span>
-                        </span>
-                      </label>
+                      </Row>
                     </li>
                   );
                 })}

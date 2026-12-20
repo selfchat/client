@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { Smile } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { cn, popDown, popUp } from "@selfchat/ui";
+import { TabMark } from "./settings-ui";
 import type { GifInfo, GifStatus } from "../core/api";
 import { usePickerPanel } from "./emoji-button";
 import { EMOJI_PANEL_H, EMOJI_PANEL_W, EmojiPanel } from "./emoji-panel";
@@ -98,7 +99,7 @@ export function ExpressionButtons({
               className="fixed z-50 flex flex-col overflow-hidden rounded-[14px] border border-line bg-surface shadow-pane"
             >
               {gifs && (
-                <div role="tablist" aria-label="Panel" className="flex shrink-0 gap-1 border-b border-line px-2" style={{ height: TABS_H }}>
+                <div role="tablist" aria-label="Panel" className="flex shrink-0 gap-5 border-b border-line px-3" style={{ height: TABS_H }}>
                   {TABS.map((t) => (
                     <button
                       key={t.key}
@@ -107,14 +108,12 @@ export function ExpressionButtons({
                       aria-selected={tab === t.key}
                       onClick={() => setTab(t.key)}
                       className={cn(
-                        "relative px-2.5 text-[13px] font-medium",
+                        "relative -mb-px flex items-center text-[13px] font-medium transition-colors",
                         tab === t.key ? "text-fg" : "text-muted hover:text-fg",
                       )}
                     >
                       {t.label}
-                      {tab === t.key && (
-                        <motion.span layoutId="expression-tab" className="absolute inset-x-1.5 bottom-0 h-0.5 rounded-full bg-volt" />
-                      )}
+                      {tab === t.key && <TabMark id="expression-tab" />}
                     </button>
                   ))}
                 </div>

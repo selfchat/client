@@ -3,6 +3,7 @@
  * right-clicking them (or clicking, or the keyboard's menu key). The volume
  * is yours alone, kept on this device.
  */
+import { SettingsNote } from "./settings-ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
@@ -55,11 +56,11 @@ function VolumeCard({ at, onClose }: { at: VolumeTarget; onClose: () => void }) 
       aria-label={`${at.name}'s volume`}
       tabIndex={-1}
       style={{ ...pos, width: WIDTH, transformOrigin: "top left" }}
-      className="fixed z-50 flex max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-auto flex-col gap-2 rounded-xl border border-line bg-surface p-3 shadow-pane"
+      className="fixed z-50 flex max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-auto flex-col gap-2 rounded-xl border border-line bg-canvas p-3 shadow-pane"
       onContextMenu={(e) => e.preventDefault()}
     >
       <CallVolume label={`${at.name}'s volume`} value={value} onChange={(v) => volumes.set(at.identity, v)} />
-      <p className="text-[11.5px] text-faint">Only changes what you hear.</p>
+      <SettingsNote>Only changes what you hear.</SettingsNote>
       <div className="flex gap-2">
         <Button size="sm" className="flex-1" aria-pressed={value === 0} onClick={() => volumes.toggle(at.identity)}>
           {value === 0 ? "Unmute" : "Mute"}

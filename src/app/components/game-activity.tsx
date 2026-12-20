@@ -2,9 +2,10 @@
  * The game you're playing, in a voice channel: the Live badge, what others
  * see of a game, and the dialog to write your own activity.
  */
+import { SettingsField as Field } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { Button, Dialog, Field, Input, cn } from "@selfchat/ui";
+import { Button, Dialog, Input, cn } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import type { GameActivity } from "../core/bindings";
 import { shownGame, useGame, useGames } from "../core/game-detection";

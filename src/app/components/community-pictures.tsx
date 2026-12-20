@@ -1,4 +1,5 @@
 /** A community's picture and banner: how they show, and changing them in Community settings › Overview. */
+import { Row, settingsList } from "./settings-ui";
 import { useRef, useState, type CSSProperties } from "react";
 import { Trash2, Upload } from "@selfchat/ui/icons";
 import { Avatar, Button, Spinner } from "@selfchat/ui";
@@ -15,14 +16,14 @@ export function communityBannerStyle(c: Pick<Community, "banner" | "color">): CS
 }
 
 const WORDS: Record<PictureKind, { title: string; detail: string }> = {
-  picture: { title: "Picture", detail: "Shows beside the community's name. A square picture looks best." },
-  banner: { title: "Banner", detail: "Shows above the channels. A wide picture looks best, three times as wide as it's tall." },
+  picture: { title: "Picture", detail: "A square picture fits best beside the community's name." },
+  banner: { title: "Banner", detail: "A picture three times as wide as it is tall fits best above the channels." },
 };
 
 /** The picture and banner, with Upload and Remove. */
 export function CommunityPictures({ community: c }: { community: Community }) {
   return (
-    <div className="flex flex-col">
+    <div className={settingsList}>
       <PictureRow community={c} kind="picture" />
       <PictureRow community={c} kind="banner" />
     </div>
@@ -50,23 +51,15 @@ function PictureRow({ community: c, kind }: { community: Community; kind: Pictur
     }
   };
   return (
-    <div className="flex items-center gap-4 border-b border-line py-3.5 max-sm:flex-wrap">
-      <span className="flex w-24 shrink-0 justify-center">
-        {kind === "picture" ? (
-          <Avatar name={c.name} color={c.color} size="lg" src={c.picture} />
-        ) : (
-          <span aria-hidden className="h-8 w-24 rounded-lg" style={communityBannerStyle(c)} />
-        )}
-      </span>
-      <span className="min-w-0 flex-1 max-sm:basis-[calc(100%-7rem)]">
-        <span className="block font-medium">{title}</span>
-        <span className="block text-[12.5px] text-faint">{detail}</span>
-        {error && (
-          <span role="alert" className="block text-[12.5px] text-danger">
-            {error}
-          </span>
-        )}
-      </span>
+    <Row title={title} picture={
+        <span className="flex w-24 shrink-0 justify-center">
+          {kind === "picture" ? (
+            <Avatar name={c.name} color={c.color} size="lg" src={c.picture} />
+          ) : (
+            <span aria-hidden className="h-8 w-24 rounded-lg" style={communityBannerStyle(c)} />
+          )}
+        </span>
+    } detail={<>{detail}{error && <span role="alert" className="block text-danger">{error}</span>}</>}>
       <input ref={input} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && void change(e.target.files[0])} />
       <span className="flex shrink-0 gap-2">
         {has && (
@@ -79,6 +72,6 @@ function PictureRow({ community: c, kind }: { community: Community; kind: Pictur
           {has ? "Change" : "Upload"}
         </Button>
       </span>
-    </div>
+    </Row>
   );
 }

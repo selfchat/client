@@ -4,11 +4,11 @@
  * how it's going and Back up now. The fields for S3-compatible storage, like
  * the sign-in ones, are shared with the restore screen.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, ChevronRight, Cloud, Database, HardDrive, Inbox, LogOut, Plus, Trash2 } from "@selfchat/ui/icons";
-import { Button, Dialog, Field, Input, Select, Spinner, StatusDot, collapse, slide } from "@selfchat/ui";
+import { ArrowLeft, Cloud, Database, HardDrive, Inbox, LogOut, Plus, Trash2 } from "@selfchat/ui/icons";
+import { Button, Dialog, Input, Select, Spinner, StatusDot, collapse, slide } from "@selfchat/ui";
 import { api, errorMessage, type BackupSchedule, type BackupStorage, type S3Keys } from "../core/api";
 import { useMailboxes } from "../core/queries";
 import { formatSize } from "../lib/images";
@@ -43,7 +43,7 @@ import {
 } from "../lib/backup-storage";
 import { SignInFields, SignInSteps, SignInWaiting, useBackupSignIn } from "./backup-sign-in";
 import { DocsLink } from "./docs-link";
-import { settingsHeading, settingsList } from "./settings-window";
+import { LinkRow, Row, SelectRow, SettingsEmpty, SettingsField as Field, SettingsNote, settingsHeading, settingsList } from "./settings-ui";
 
 export const storagesKey = ["backup-storages"] as const;
 
@@ -74,17 +74,13 @@ export function S3Fields({ form, onChange }: { form: S3Form; onChange: (f: S3For
   const endpoint = formLocation(form).endpoint;
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-4">
-        <span className="text-[13px] font-medium text-muted">Provider</span>
-        <Select
-          label="Provider"
-          value={form.provider}
-          // The region or account ID of one provider means nothing to another.
-          onChange={(v) => set({ provider: v, place: "", region: "" })}
-          options={PROVIDERS.map(({ value, label }) => ({ value, label }))}
-          className="min-w-[14rem]"
-        />
-      </div>
+      <SelectRow
+        title="Provider"
+        value={form.provider}
+        // The region or account ID of one provider means nothing to another.
+        onChange={(v) => set({ provider: v, place: "", region: "" })}
+        options={PROVIDERS.map(({ value, label }) => ({ value, label }))}
+      />
       <Field
         label={p.asks === "region" ? "Region" : p.asks === "account" ? "Account ID" : "Endpoint"}
         hint={p.asks === "endpoint" ? "The address of the server's S3 API." : endpoint ? `Endpoint: ${endpoint}` : undefined}
@@ -288,30 +284,20 @@ function AddStorage({ storages, onClose }: { storages: BackupStorage[]; onClose:
   return (
     <AnimatePresence mode="wait" initial={false}>
       {kind === null ? (
-        <motion.div key="choose" {...slide} className="flex flex-col gap-2">
+        <motion.div key="choose" {...slide} className={settingsList}>
           {ADD_CHOICES.map((choice) => {
             const Icon = CHOICE_ICONS[choice.value];
             // There's one of each storage you sign in to.
             const added = isSignInKind(choice.value) && storages.some((s) => s.kind === choice.value);
             return (
-              <button
+              <LinkRow
                 key={choice.value}
-                type="button"
+                title={choice.label}
+                detail={added ? "Already added. Sign in on its row." : choice.detail}
+                icon={<Icon className="size-4" />}
                 disabled={added}
                 onClick={() => setKind(choice.value)}
-                className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition-colors enabled:hover:border-line-strong enabled:hover:bg-hover disabled:opacity-50"
-              >
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted">
-                  <Icon className="size-4" aria-hidden />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-medium">{choice.label}</span>
-                  <span className="block text-[12.5px] leading-relaxed text-faint">
-                    {added ? "Already added. Sign in on its row." : choice.detail}
-                  </span>
-                </span>
-                {!added && <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />}
-              </button>
+              />
             );
           })}
         </motion.div>
@@ -395,19 +381,6 @@ function KeysDialog({ storage, open, onClose }: { storage: BackupStorage; open: 
   );
 }
 
-/** One line: a label on the left, its controls on the right. */
-function Line({ title, detail, children }: { title: string; detail?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line py-3">
-      <div className="min-w-[12rem] flex-1">
-        <div className="font-medium">{title}</div>
-        {detail && <div className="mt-0.5 text-[12.5px] leading-relaxed text-faint">{detail}</div>}
-      </div>
-      <div className="flex flex-wrap items-center justify-end gap-2">{children}</div>
-    </div>
-  );
-}
-
 /** A time of day, saved once it's a whole time. */
 function TimeField({ minute, onChange }: { minute: number; onChange: (minute: number) => void }) {
   const [text, setText] = useState(timeText(minute));
@@ -438,9 +411,9 @@ function statusText(s: BackupStorage) {
   if (!s.lastBackupAt) return noBackupText(s);
   const parts = [`Last backup ${new Date(s.lastBackupAt).toLocaleString()}`];
   if (s.backups !== null && s.bytes !== null) {
-    parts.push(`${s.backups} ${s.backups === 1 ? "backup" : "backups"}, ${formatSize(s.bytes)}`);
+    parts.push(`${s.backups} ${s.backups === 1 ? "backup" : "backups"}, ${formatSize(s.bytes).replace(" ", "\u00a0")}`);
   }
-  return `${parts.join(" · ")}`;
+  return parts.join(", ");
 }
 
 function StorageCard({ storage: s, name }: { storage: BackupStorage; name: string }) {
@@ -463,16 +436,8 @@ function StorageCard({ storage: s, name }: { storage: BackupStorage; name: strin
   const note = setUpNote(s);
   return (
     <div role="group" aria-label={name} className={settingsList}>
-      <div className="flex items-center gap-3 py-3.5">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted">
-          <Icon className="size-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-medium">{name}</div>
-          <div className="mt-0.5 text-[12.5px] leading-relaxed text-faint" aria-live="polite">
-            {statusText(s)}
-          </div>
-        </div>
+      <Row title={name} picture={<Icon className="size-4 shrink-0 text-muted" />}
+        detail={<span aria-live="polite">{statusText(s)}</span>}>
         {setUp ? (
           <Button size="sm" variant="primary" onClick={() => setSettingUp(true)}>
             {setUp}
@@ -483,7 +448,7 @@ function StorageCard({ storage: s, name }: { storage: BackupStorage; name: strin
             Back up now
           </Button>
         )}
-      </div>
+      </Row>
       <AnimatePresence initial={false}>
         {(s.error || failed) && (
           <motion.div key="error" {...collapse} className="overflow-hidden">
@@ -496,8 +461,8 @@ function StorageCard({ storage: s, name }: { storage: BackupStorage; name: strin
           </motion.div>
         )}
       </AnimatePresence>
-      {note && <p className="border-t border-line py-3 text-[12.5px] leading-relaxed text-faint">{note}</p>}
-      <Line title="When to back up" detail={scheduleDetail(when)}>
+      {note && <SettingsNote className="pb-3">{note}</SettingsNote>}
+      <Row title="When to back up" detail={scheduleDetail(when)}>
         <Select
           label={`When to back up to ${name}`}
           value={whenOf(when)}
@@ -521,9 +486,9 @@ function StorageCard({ storage: s, name }: { storage: BackupStorage; name: strin
             options={SYNC_OPTIONS.map((o) => ({ value: o.value, label: `At most ${o.label.toLowerCase()}` }))}
           />
         )}
-      </Line>
+      </Row>
       {s.keep !== null && (
-        <Line
+        <Row
           title="Backups to keep"
           detail={
             s.kind === "mailbox"
@@ -539,10 +504,10 @@ function StorageCard({ storage: s, name }: { storage: BackupStorage; name: strin
             onChange={(keep) => schedule.mutate({ next: when, keep })}
             options={keepOptions(s.keep, when, s.kind === "mailbox")}
           />
-        </Line>
+        </Row>
       )}
       {s.kind !== "mailbox" && (
-        <div className="flex items-center justify-end gap-2 border-t border-line py-2.5">
+        <div className="flex flex-wrap items-center justify-end gap-2 py-3">
           {s.s3 && !s.needsKeys && (
             <Button size="sm" variant="ghost" onClick={() => setSettingUp(true)}>
               Change keys
@@ -601,20 +566,14 @@ export function BackupStorageList() {
         )}
       </div>
       {storages.length === 0 ? (
-        <div className="flex flex-col items-center rounded-2xl border border-line bg-surface px-6 py-9 text-center">
-          <span className="flex size-11 items-center justify-center rounded-[14px] border border-line text-muted">
-            <Cloud className="size-5" />
-          </span>
-          <div className="mt-3 font-medium">No backup storage yet</div>
-          <p className="mt-1 max-w-[46ch] text-[13px] leading-relaxed text-muted">
-            Add storage you already have, or a mailbox server, so a new device can get your chats back.
-          </p>
+        <SettingsEmpty icon={<Cloud />} title="No backup storage yet"
+          detail="Add storage you already have, or a mailbox server, so a new device can get your chats back.">
           <Button variant="primary" className="mt-4" onClick={() => setAdding(true)}>
             <Plus /> Add storage
           </Button>
-        </div>
+        </SettingsEmpty>
       ) : (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-6">
           {storages.map((s) => (
             <StorageCard key={s.id} storage={s} name={name(s)} />
           ))}

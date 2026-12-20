@@ -63,6 +63,7 @@ n0-mainline = "0.7"
 # echo cancellation, noise suppression and level control in pure Rust.
 opus = "0.4"
 sonora = "0.3"
+nnnoiseless = { version = "0.5", default-features = false }
 
 # SQLCipher's crypto: Windows has no system OpenSSL, so it's built from
 # source there. macOS uses Apple's CommonCrypto and Linux the system OpenSSL

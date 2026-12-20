@@ -6,9 +6,9 @@
 //!   device hands over 10 ms frames of 48 kHz mono audio ([`FRAME_10MS`]
 //!   samples) and plays whatever is pushed to its [`Speaker`].
 //! - [`VoiceProcessor`] cleans up your microphone, as you chose: it takes
-//!   your friend's voice out of it, so they don't hear themselves when you're
-//!   not wearing headphones, evens out levels and takes the edge off
-//!   background noise.
+//!   what your speakers play out of it, so others don't hear themselves when
+//!   you're not wearing headphones, evens out levels and takes out
+//!   background noise (with **Voice only**, everything that isn't a voice).
 //! - [`VoiceGate`] decides when your voice is sent: while you're talking, or
 //!   while you hold your push to talk key.
 //! - [`MicTest`] runs the microphone on its own, for a level meter and for
@@ -36,6 +36,9 @@ pub const FRAME_10MS: usize = FRAME_SAMPLES / 2;
 /// The most audio a [`Speaker`] holds before dropping the oldest: more than
 /// this is delay nobody wants.
 const SPEAKER_MAX: usize = SAMPLE_RATE as usize * 300 / 1000;
+/// The most of what was played that waits for the echo canceller, if
+/// nothing takes it (no call): half a second.
+const PLAYED_MAX: usize = SAMPLE_RATE as usize / 2;
 
 /// What the volume of someone's shared sound is kept under, apart from
 /// their voice's (the app uses the same: `streamKey` in voice.ts).
@@ -87,6 +90,11 @@ pub struct AudioPorts {
 #[derive(Default)]
 pub struct Speaker {
     buf: Mutex<VecDeque<[f32; 2]>>,
+    /// What the speakers took to play, as mono, until the echo canceller
+    /// hears it ([`VoiceProcessor::hear_played`]). Taken when it's played
+    /// rather than when it was decoded, so the time between it and its echo
+    /// in the microphone stays the same however full the speaker is.
+    played: Mutex<VecDeque<f32>>,
     /// Whether any audio has come yet.
     started: std::sync::atomic::AtomicBool,
     /// Pulls since then that ran short and played silence instead.
@@ -127,6 +135,18 @@ impl Speaker {
         for s in out.iter_mut() {
             *s = buf.pop_front().unwrap_or_default();
         }
+        drop(buf);
+        let mut played = self.played.lock().unwrap_or_else(|p| p.into_inner());
+        played.extend(out.iter().map(|[l, r]| (l + r) * 0.5));
+        let over = played.len().saturating_sub(PLAYED_MAX);
+        played.drain(..over);
+    }
+
+    /// What was played since last asked, in whole 10 ms frames.
+    pub fn take_played(&self) -> Vec<Vec<f32>> {
+        let mut played = self.played.lock().unwrap_or_else(|p| p.into_inner());
+        let frames = played.len() / FRAME_10MS;
+        (0..frames).map(|_| played.drain(..FRAME_10MS).collect()).collect()
     }
 
     /// Times the speakers ran out once audio had started and played a gap of
@@ -159,6 +179,13 @@ pub struct VoiceProcessor {
     processing: Processing,
     /// Nothing while everything is off: the sound goes through untouched.
     apm: Option<sonora::AudioProcessing>,
+    /// **Voice only**: a small network trained on speech, which keeps
+    /// voices and takes out the rest (typing, clicks, fans), after the echo
+    /// canceller.
+    voice_only: Option<Box<nnnoiseless::DenoiseState<'static>>>,
+    /// With **Voice only**, level control comes after it, so it doesn't
+    /// bring the noise up first.
+    gain: Option<sonora::AudioProcessing>,
 }
 
 impl Default for VoiceProcessor {
@@ -167,33 +194,52 @@ impl Default for VoiceProcessor {
     }
 }
 
+/// Whether **Voice only** takes out the noise, rather than the audio library.
+fn voice_only(p: Processing) -> bool {
+    p.noise_suppression && p.noise_strength == NoiseStrength::Voice
+}
+
 /// The processing settings in the audio library's words, or `None` when
-/// everything is off.
+/// it has nothing to do. With **Voice only**, its noise suppression and
+/// level control are left to [`VoiceProcessor`].
 fn apm_config(p: Processing) -> Option<sonora::Config> {
-    use sonora::config::{
-        AdaptiveDigital, EchoCanceller, GainController2, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel,
-    };
-    if !(p.noise_suppression || p.echo_cancellation || p.automatic_gain) {
+    use sonora::config::{EchoCanceller, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel};
+    let voice_only = voice_only(p);
+    // Voice only runs the library's strongest suppression first, then its own.
+    let suppress = p.noise_suppression;
+    let gain = p.automatic_gain && !voice_only;
+    if !(suppress || p.echo_cancellation || gain) {
         return None;
     }
     let level = match p.noise_strength {
         NoiseStrength::Low => NoiseSuppressionLevel::Low,
         NoiseStrength::Moderate => NoiseSuppressionLevel::Moderate,
         NoiseStrength::High => NoiseSuppressionLevel::High,
-        NoiseStrength::VeryHigh => NoiseSuppressionLevel::VeryHigh,
+        NoiseStrength::VeryHigh | NoiseStrength::Voice => NoiseSuppressionLevel::VeryHigh,
     };
     Some(sonora::Config {
         echo_canceller: p.echo_cancellation.then(EchoCanceller::default),
-        noise_suppression: p.noise_suppression.then(|| NoiseSuppression { level, ..Default::default() }),
-        // Adaptive gain brings a quiet voice up to a normal level; its
-        // default is off, which only limits peaks.
-        gain_controller2: p
-            .automatic_gain
-            .then(|| GainController2 { adaptive_digital: Some(AdaptiveDigital::default()), ..Default::default() }),
+        noise_suppression: suppress.then(|| NoiseSuppression { level, ..Default::default() }),
+        gain_controller2: gain.then(gain_config),
         high_pass_filter: Some(HighPassFilter::default()),
         ..Default::default()
     })
 }
+
+/// Adaptive gain brings a quiet voice up to a normal level; the library's
+/// default is off, which only limits peaks.
+fn gain_config() -> sonora::config::GainController2 {
+    use sonora::config::{AdaptiveDigital, GainController2};
+    GainController2 { adaptive_digital: Some(AdaptiveDigital::default()), ..Default::default() }
+}
+
+/// Level control on its own, after **Voice only**.
+fn gain_apm(p: Processing) -> Option<sonora::AudioProcessing> {
+    (voice_only(p) && p.automatic_gain).then(|| new_apm(sonora::Config { gain_controller2: Some(gain_config()), ..Default::default() }))
+}
+
+/// RNNoise works on 16-bit sized samples.
+const RNNOISE_SCALE: f32 = 32_768.0;
 
 fn new_apm(config: sonora::Config) -> sonora::AudioProcessing {
     let stream = sonora::StreamConfig::new(SAMPLE_RATE, 1);
@@ -202,7 +248,12 @@ fn new_apm(config: sonora::Config) -> sonora::AudioProcessing {
 
 impl VoiceProcessor {
     pub fn new(processing: Processing) -> Self {
-        Self { processing, apm: apm_config(processing).map(new_apm) }
+        Self {
+            processing,
+            apm: apm_config(processing).map(new_apm),
+            voice_only: voice_only(processing).then(nnnoiseless::DenoiseState::new),
+            gain: gain_apm(processing),
+        }
     }
 
     /// Changes what's done, keeping what it has learnt about the room.
@@ -215,15 +266,42 @@ impl VoiceProcessor {
             (Some(config), Some(apm)) => apm.apply_config(config),
             (config, _) => self.apm = config.map(new_apm),
         }
+        if voice_only(processing) != self.voice_only.is_some() {
+            self.voice_only = voice_only(processing).then(nnnoiseless::DenoiseState::new);
+        }
+        if (voice_only(processing) && processing.automatic_gain) != self.gain.is_some() {
+            self.gain = gain_apm(processing);
+        }
     }
 
     /// 10 ms from the microphone, cleaned up in place.
     pub fn capture(&mut self, frame: &mut [f32]) {
         debug_assert_eq!(frame.len(), FRAME_10MS);
-        let Some(apm) = self.apm.as_mut() else { return };
-        let src = frame.to_vec();
-        if apm.process_capture_f32(&[&src], &mut [frame]).is_err() {
-            frame.copy_from_slice(&src);
+        if let Some(apm) = self.apm.as_mut() {
+            let src = frame.to_vec();
+            if apm.process_capture_f32(&[&src], &mut [&mut *frame]).is_err() {
+                frame.copy_from_slice(&src);
+            }
+        }
+        if let Some(denoise) = self.voice_only.as_mut() {
+            let input: Vec<f32> = frame.iter().map(|x| x * RNNOISE_SCALE).collect();
+            denoise.process_frame(frame, &input);
+            frame.iter_mut().for_each(|x| *x = (*x / RNNOISE_SCALE).clamp(-1.0, 1.0));
+        }
+        if let Some(gain) = self.gain.as_mut() {
+            let src = frame.to_vec();
+            if gain.process_capture_f32(&[&src], &mut [&mut *frame]).is_err() {
+                frame.copy_from_slice(&src);
+            }
+        }
+    }
+
+    /// Hears what the speakers played since last time
+    /// ([`Speaker::take_played`]), so its echo can be taken out of the
+    /// microphone. Call it often, before the microphone's frames.
+    pub fn hear_played(&mut self, speaker: &Speaker) {
+        for frame in speaker.take_played() {
+            self.render(&frame);
         }
     }
 
@@ -1215,6 +1293,109 @@ mod tests {
         // After a second to settle, it's clearly louder than what went in.
         let n = FRAME_10MS * 100;
         assert!(rms(&out[n..]) > 2.0 * rms(&quiet[n..]), "in {} out {}", rms(&quiet[n..]), rms(&out[n..]));
+    }
+
+    /// A sound like noise, the same every run.
+    fn noise(n: usize, seed: u32) -> Vec<f32> {
+        let mut x = seed.max(1);
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                (x as f32 / u32::MAX as f32 - 0.5) * 0.4
+            })
+            .collect()
+    }
+
+    #[test]
+    fn echo_is_taken_out_however_full_the_speaker_is() {
+        // Someone's voice (here, noise in bursts) reaches the speaker in
+        // uneven lumps, as packets do, so how much waits to be played keeps
+        // changing. The speakers play 10 ms at a time, and the microphone
+        // hears it back 30 ms later, half as loud.
+        let speaker = Speaker::default();
+        let only_echo = Processing { noise_suppression: false, automatic_gain: false, ..Processing::default() };
+        let mut aec = VoiceProcessor::new(only_echo);
+        let far = noise(SAMPLE_RATE as usize * 8, 7);
+        let mut fed = 0;
+        let mut out_of_speaker: Vec<f32> = Vec::new();
+        let (mut before, mut after) = (0.0f32, 0.0f32);
+        for frame in 0..800 {
+            // 20 to 80 ms at a time, now and then.
+            if frame % 6 == 0 && fed < far.len() {
+                let lump = FRAME_10MS * (2 + frame % 7);
+                let end = (fed + lump).min(far.len());
+                speaker.push(&far[fed..end]);
+                fed = end;
+            }
+            let mut played = vec![0.0; FRAME_10MS];
+            speaker.pull(&mut played);
+            out_of_speaker.extend_from_slice(&played);
+            aec.hear_played(&speaker);
+            let start = out_of_speaker.len() - FRAME_10MS;
+            let mut mic: Vec<f32> = (start..start + FRAME_10MS).map(|i| i.checked_sub(FRAME_10MS * 3).map_or(0.0, |j| out_of_speaker[j] * 0.5)).collect();
+            let heard = rms(&mic);
+            aec.capture(&mut mic);
+            // After four seconds to learn the room.
+            if frame >= 400 {
+                before += heard * heard;
+                after += rms(&mic) * rms(&mic);
+            }
+        }
+        let taken_out = 10.0 * (before / after.max(1e-12)).log10();
+        assert!(taken_out > 15.0, "the echo only came down by {taken_out:.1} dB");
+    }
+
+    /// How many dB of `sound` the processing takes out, after a second to settle.
+    fn taken_out(strength: NoiseStrength, sound: &[f32]) -> f32 {
+        let mut p = VoiceProcessor::new(Processing { echo_cancellation: false, automatic_gain: false, noise_strength: strength, noise_suppression: true });
+        let (mut before, mut after) = (0.0f32, 0.0f32);
+        for (i, chunk) in sound.chunks_exact(FRAME_10MS).enumerate() {
+            let mut frame = chunk.to_vec();
+            p.capture(&mut frame);
+            if i >= 100 {
+                before += rms(chunk).powi(2);
+                after += rms(&frame).powi(2);
+            }
+        }
+        10.0 * (before / after.max(1e-12)).log10()
+    }
+
+    #[test]
+    fn voice_only_takes_out_more_noise_and_keeps_a_voice_as_well() {
+        let seconds = SAMPLE_RATE as usize * 3;
+        let hiss: Vec<f32> = noise(seconds, 3).iter().map(|x| x * 0.1).collect();
+        // Sharp clicks, like a keyboard's.
+        let clicks: Vec<f32> =
+            (0..seconds).map(|i| if i % 9000 < 300 { noise(1, i as u32 + 1)[0] * 2.0 * (1.0 - (i % 9000) as f32 / 300.0) } else { 0.0 }).collect();
+        // Something like a voice: a buzz with overtones, gliding, in syllables.
+        let voice: Vec<f32> = (0..seconds)
+            .map(|n| {
+                let t = n as f32 / SAMPLE_RATE as f32;
+                let f0 = 140.0 + 40.0 * (t * 3.0).sin();
+                let on = (n / 7200) % 5 < 3;
+                if on { (1..12).map(|k| (2.0 * std::f32::consts::PI * f0 * k as f32 * t).sin() / k as f32).sum::<f32>() * 0.1 } else { 0.0 }
+            })
+            .collect();
+        let (strongest, voice_only) = (NoiseStrength::VeryHigh, NoiseStrength::Voice);
+        assert!(taken_out(voice_only, &hiss) > taken_out(strongest, &hiss) + 5.0, "more of a steady hiss");
+        assert!(taken_out(voice_only, &clicks) > taken_out(strongest, &clicks) + 1.5, "more of the clicks");
+        assert!(taken_out(voice_only, &voice) < taken_out(strongest, &voice) + 1.0, "no more of the voice");
+    }
+
+    #[test]
+    fn voice_only_is_saved_and_can_be_switched_while_running() {
+        let saved: Processing = serde_json::from_str(r#"{"noiseSuppression":true,"noiseStrength":"voice"}"#).unwrap();
+        assert_eq!(saved.noise_strength, NoiseStrength::Voice);
+        assert_eq!(Processing::default().noise_strength, NoiseStrength::Moderate, "new installs start where they did");
+        // Voice only and back while it runs, in place.
+        let mut p = VoiceProcessor::new(Processing::default());
+        p.set(saved);
+        let mut frame = tone(FRAME_10MS, 0);
+        p.capture(&mut frame);
+        p.set(Processing::default());
+        p.capture(&mut frame);
     }
 
     #[test]

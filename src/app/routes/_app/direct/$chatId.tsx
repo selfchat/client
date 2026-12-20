@@ -1,3 +1,4 @@
+import { GroupHeading, LinkRow, Row, settingsList, TabMark } from "../../../components/settings-ui";
 import { useMenuPosition } from "@selfchat/ui";
 import { sharedCommunities, useCommunities } from "../../../core/communities";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -983,7 +984,7 @@ function PermissionsButton({ chat, identity, name, onTransfer }: { chat: ChatSum
   const toggle = (k: "addPeople" | "removePeople" | "editGroup" | "deleteGroup", v: boolean) =>
     set.mutate({ chatId: chat.id, grant: { ...g, [k]: v } });
   return (
-    <div ref={box} className={cn(!open && "opacity-0 group-hover:opacity-100")}>
+    <div ref={box} className={cn(!open && "opacity-0 group-hover:opacity-100 focus-within:opacity-100")}>
       <button
         type="button"
         aria-label={`What ${name} may do`}
@@ -1003,35 +1004,28 @@ function PermissionsButton({ chat, identity, name, onTransfer }: { chat: ChatSum
             ref={placeMenu}
             role="dialog"
             aria-label={`What ${name} may do`}
-            className="absolute top-full right-2 z-30 mt-1 w-64 rounded-xl border border-line bg-surface p-3 shadow-pane"
+            className="absolute top-full right-2 z-30 mt-1 max-h-[calc(100dvh-2rem)] w-64 overflow-y-auto rounded-xl border border-line bg-canvas p-3 shadow-pane"
           >
-            <p className="text-[13px] font-medium">{name} may</p>
-            <p className="mb-2 text-[12px] text-faint">Everyone can send messages. As the owner, you can always do everything.</p>
-            {(
-              [
-                ["addPeople", "Add people", UserPlus],
-                ["removePeople", "Remove people", UserMinus],
-                ["editGroup", "Rename the group and pin messages", Pencil],
-                ["deleteGroup", "Delete the group for everyone", Trash2],
-              ] as const
-            ).map(([k, label, Icon]) => (
-              <label key={k} className="flex items-center gap-2.5 rounded-lg px-1 py-1.5">
-                <Icon className="size-4 text-faint" />
-                <span className="flex-1 text-[13.5px]">{label}</span>
-                <Switch label={label} checked={!!g[k]} onCheckedChange={(v) => toggle(k, v)} />
-              </label>
-            ))}
+            <GroupHeading title={`${name} may`} note="Everyone can send messages, and as the owner you can always do everything." />
+            <div className={cn(settingsList, "mt-3")}>
+              {(
+                [
+                  ["addPeople", "Add people", UserPlus],
+                  ["removePeople", "Remove people", UserMinus],
+                  ["editGroup", "Rename the group and pin messages", Pencil],
+                  ["deleteGroup", "Delete the group for everyone", Trash2],
+                ] as const
+              ).map(([k, label, Icon]) => (
+                <Row as="label" key={k} title={label} picture={<Icon className="size-4 text-muted" />}>
+                  <Switch label={label} checked={!!g[k]} onCheckedChange={(v) => toggle(k, v)} />
+                </Row>
+              ))}
+            </div>
             {set.error && <p className="mt-1 text-[12px] text-danger">{errorMessage(set.error)}</p>}
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                onTransfer();
-              }}
-              className="mt-2 flex w-full items-center gap-2.5 rounded-lg border-t border-line px-1 pt-2.5 pb-1 text-left text-[13.5px] hover:text-volt-text"
-            >
-              <Crown className="size-4 text-faint" /> Transfer ownership…
-            </button>
+            <LinkRow title="Transfer ownership…" icon={<Crown className="size-4" />} onClick={() => {
+              setOpen(false);
+              onTransfer();
+            }} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -1098,7 +1092,7 @@ function FilesSection({ chatId }: { chatId: string }) {
       ) : (
         <>
           {files.length > 1 && (
-            <div role="tablist" aria-label="Order" className="mt-2 flex gap-1 text-[12px]">
+            <div role="tablist" aria-label="Order" className="mt-2 flex gap-4 border-b border-line text-[12px]">
               {(["newest", "biggest"] as const).map((o) => (
                 <button
                   key={o}
@@ -1106,9 +1100,10 @@ function FilesSection({ chatId }: { chatId: string }) {
                   role="tab"
                   aria-selected={order === o}
                   onClick={() => setOrder(o)}
-                  className={cn("rounded-md px-2 py-0.5", order === o ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg")}
+                  className={cn("relative -mb-px pb-1.5 font-medium transition-colors", order === o ? "text-fg" : "text-muted hover:text-fg")}
                 >
                   {o === "newest" ? "Newest" : "Biggest"}
+                  {order === o && <TabMark id="files-order" />}
                 </button>
               ))}
             </div>

@@ -11,6 +11,7 @@
 import { FrameOrder } from "./frame-order.ts";
 import { encodeVideoFrame, type VideoFrameHeader, type VideoTrackName } from "./video-frame.ts";
 import { STILL_AFTER, busyness, seemsMotion } from "./screen-motion.ts";
+import { Pace, Playout } from "./video-pace.ts";
 
 /** Whether this window can encode and decode video at all. */
 export const CAN_DO_VIDEO = typeof VideoEncoder !== "undefined" && typeof VideoDecoder !== "undefined";
@@ -295,7 +296,10 @@ export class VideoSender {
   private seq = 0;
   private lastKey = 0;
   private wantKey = true;
-  private lastFrameAt = -Infinity;
+  /** Which frames to encode, at an even beat (video-pace.ts). */
+  private pace = new Pace();
+  /** When a skipped frame last lowered the bitrate straight away. */
+  private quickDrop = -Infinity;
   private closed = false;
   /** The source's own size, from its frames. */
   private source = { width: 0, height: 0 };
@@ -325,6 +329,8 @@ export class VideoSender {
   private readonly onError?: (message: string) => void;
   /** A screen showing motion (a game, a video) rather than still things; worked out as it goes. */
   private motion = false;
+  /** A game: tuned for motion from the first frame, and it stays so (no starting again when a menu sits still). */
+  private readonly game: boolean;
   private readonly onMotion?: (motion: boolean) => void;
 
   constructor(
@@ -332,9 +338,11 @@ export class VideoSender {
     limits: { maxHeight: number; maxFps: number },
     send: (bytes: Uint8Array) => Promise<Sent>,
     onError?: (message: string) => void,
-    opts: { onMotion?: (motion: boolean) => void } = {},
+    opts: { onMotion?: (motion: boolean) => void; game?: boolean } = {},
   ) {
     this.onMotion = opts.onMotion;
+    this.game = !!opts.game;
+    this.motion = this.game;
     this.track = track;
     this.limits = limits;
     this.send = send;
@@ -445,7 +453,7 @@ export class VideoSender {
 
   /** A shared screen: smooth frames for a game or a video, sharp text for the rest. Whether that changed. */
   private watchMotion(): boolean {
-    if (this.track !== "screen") return false;
+    if (this.track !== "screen" || this.game) return false;
     this.busy = [...this.busy, busyness(this.second.deltaBytes, this.bitrate)].slice(-STILL_AFTER);
     const motion = seemsMotion(this.motion, this.busy);
     if (motion === this.motion) return false;
@@ -473,7 +481,7 @@ export class VideoSender {
     const now = performance.now();
     const due = 1000 / this.fps();
     this.source = { width: frame.displayWidth, height: frame.displayHeight };
-    if (this.closed || now - this.lastFrameAt < due * 0.9) {
+    if (this.closed || !this.pace.take(now, due)) {
       frame.close();
       return;
     }
@@ -490,7 +498,6 @@ export class VideoSender {
       frame.close();
       return;
     }
-    this.lastFrameAt = now;
     const keyFrame = this.wantKey || now - this.lastKey > KEYFRAME_EVERY_MS;
     if (keyFrame) {
       this.wantKey = false;
@@ -570,6 +577,7 @@ export class VideoSender {
       if (sent.skipped) {
         this.skips++;
         this.dropped++;
+        this.backOff();
       } else {
         this.second.frames++;
         this.second.bytes += bytes.length;
@@ -578,6 +586,19 @@ export class VideoSender {
     } catch {
       // The call is ending.
     }
+  }
+
+  /**
+   * A frame was skipped: the connection is behind now. Asks the encoder for
+   * a little less at once, before the keyframe that's needed next, rather
+   * than at the next look a second later; at most once a second.
+   */
+  private backOff() {
+    const now = performance.now();
+    if (now - this.quickDrop < ADAPT_EVERY_MS) return;
+    this.quickDrop = now;
+    this.bitrate = Math.round(this.bitrate * 0.85);
+    this.retune();
   }
 
   /** Once a second: what went out, for Call details. */
@@ -621,12 +642,25 @@ export function pumpTrack(track: MediaStreamTrack, sender: VideoSender): () => v
     .MediaStreamTrackProcessor;
   if (Processor) {
     const reader = new Processor({ track }).readable.getReader();
+    // Some tracks hand every frame over with the same timestamp (frames
+    // from decoded JPEGs come out at 0), which leaves the encoder and the
+    // viewer no times to pace by. Those get the time they arrived instead.
+    let previous = -1;
     void (async () => {
       while (!stopped) {
         const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
         if (done || !value) break;
-        if (stopped) value.close();
-        else sender.encode(value);
+        if (stopped) {
+          value.close();
+          continue;
+        }
+        let frame = value;
+        if (frame.timestamp <= previous) {
+          frame = new VideoFrame(value, { timestamp: Math.max(previous + 1, Math.round(performance.now() * 1000)) });
+          value.close();
+        }
+        previous = frame.timestamp;
+        sender.encode(frame);
       }
     })();
     return () => {
@@ -665,6 +699,12 @@ type Incoming = { decoder: VideoDecoder; codec: string; hardware: boolean };
 
 /** More frames than this still waiting in a decoder when the next arrives means it's far behind. */
 const MAX_QUEUED = 4;
+/** Decoded frames waiting for their moment, at most; older ones are skipped. */
+const MAX_WAITING = 3;
+/** A frame due within this of the screen's next refresh is shown now. */
+const DUE_SLACK_MS = 4;
+/** The last picture is kept this often while it's on screen somewhere (it's copied from there when needed). */
+const KEEP_LAST_MS = 500;
 
 /** A track that drew nothing for this long has stopped: their picture shows again. */
 export const STALE_AFTER_MS = 3000;
@@ -675,7 +715,8 @@ function paint(canvas: HTMLCanvasElement | OffscreenCanvas, picture: CanvasImage
     canvas.width = w;
     canvas.height = h;
   }
-  (canvas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null)?.drawImage(picture, 0, 0);
+  // Video has no see-through parts, which lets the window draw it more cheaply.
+  (canvas.getContext("2d", { alpha: false }) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null)?.drawImage(picture, 0, 0);
 }
 
 /**
@@ -683,7 +724,9 @@ function paint(canvas: HTMLCanvasElement | OffscreenCanvas, picture: CanvasImage
  * where the device has one), drawing onto whichever canvases show it. A
  * track that missed a frame, or couldn't decode one, asks its sender for a
  * keyframe with `askForKeyframe`; one that stops arriving counts as stopped
- * after a few seconds.
+ * after a few seconds. Frames are shown at an even beat (`Playout` in
+ * video-pace.ts): one that's decoded early waits for its moment, with the
+ * screen's refresh.
  */
 export class VideoHub {
   private incoming = new Map<string, Incoming>();
@@ -712,6 +755,13 @@ export class VideoHub {
   }
   private listeners = new Set<() => void>();
   private staleTimer: ReturnType<typeof setInterval> | null = null;
+  /** Each track's timing, when each frame on its way should show, and decoded frames waiting for that. */
+  private playouts = new Map<string, Playout>();
+  private showAt = new Map<string, Map<number, number>>();
+  private waitingFrames = new Map<string, { frame: VideoFrame; at: number }[]>();
+  private ticking = false;
+  /** When the last picture was kept, for each track. */
+  private keptAt = new Map<string, number>();
 
   private askForKeyframe?: (identity: string, track: VideoTrackName) => void;
   constructor(askForKeyframe?: (identity: string, track: VideoTrackName) => void) {
@@ -731,7 +781,9 @@ export class VideoHub {
     let set = this.canvases.get(key);
     if (!set) this.canvases.set(key, (set = new Set()));
     set.add(canvas);
-    const last = this.last.get(key);
+    // Its newest picture: from where it's on screen already, else the one kept.
+    const showing = [...set].find((c) => c !== canvas && c.width > 2);
+    const last = showing ?? this.last.get(key);
     if (last && this.lastDrawn.has(key)) {
       paint(canvas, last, last.width, last.height);
       drawn?.();
@@ -764,6 +816,13 @@ export class VideoHub {
     counted.bytes += frame.data.length;
     const droppedBefore = order.dropped;
     const now = performance.now();
+    // When this frame should show, from how unevenly frames have been coming.
+    let playout = this.playouts.get(key);
+    if (!playout) this.playouts.set(key, (playout = new Playout()));
+    let due = this.showAt.get(key);
+    if (!due) this.showAt.set(key, (due = new Map()));
+    due.set(frame.timestampUs, playout.arrived(frame.timestampUs / 1000, now));
+    if (due.size > 240) due.delete(due.keys().next().value!);
     const ready = order.push(frame, now);
     // Far behind: drop to the next keyframe rather than show old frames.
     // Looked at before these go in, as several can come at once.
@@ -786,7 +845,7 @@ export class VideoHub {
     if (!inc || inc.codec !== frame.codec || (inc.hardware !== hardwareOn && frame.keyframe) || inc.decoder.state === "closed") {
       if (inc && inc.decoder.state !== "closed") inc.decoder.close();
       const decoder = new VideoDecoder({
-        output: (picture) => this.draw(key, picture),
+        output: (picture) => this.decoded(key, picture),
         error: () => {
           if (this.incoming.get(key)?.decoder === decoder) this.orders.get(key)?.broke();
         },
@@ -810,6 +869,58 @@ export class VideoHub {
     }
   }
 
+  /** A frame decoded: shown now if its moment has come, else when it does. */
+  private decoded(key: string, picture: VideoFrame) {
+    const due = this.showAt.get(key);
+    const at = due?.get(picture.timestamp);
+    due?.delete(picture.timestamp);
+    const now = performance.now();
+    // A hidden window gets no screen refreshes to wait for: shown as it comes.
+    const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+    if (at === undefined || at <= now + DUE_SLACK_MS || hidden || typeof requestAnimationFrame === "undefined") {
+      this.dropWaiting(key);
+      return this.draw(key, picture);
+    }
+    let queue = this.waitingFrames.get(key);
+    if (!queue) this.waitingFrames.set(key, (queue = []));
+    queue.push({ frame: picture, at });
+    while (queue.length > MAX_WAITING) {
+      queue.shift()!.frame.close();
+      this.count(key).dropped++;
+    }
+    if (!this.ticking) {
+      this.ticking = true;
+      requestAnimationFrame(() => this.tick());
+    }
+  }
+
+  /** On each screen refresh while frames wait: shows the newest whose moment has come. */
+  private tick() {
+    const now = performance.now();
+    let more = false;
+    for (const [key, queue] of this.waitingFrames) {
+      let i = -1;
+      for (let j = 0; j < queue.length; j++) if (queue[j]!.at <= now + DUE_SLACK_MS) i = j;
+      if (i >= 0) {
+        const shown = queue.splice(0, i + 1);
+        for (const skipped of shown.slice(0, -1)) skipped.frame.close();
+        this.draw(key, shown.at(-1)!.frame);
+      }
+      if (queue.length > 0) more = true;
+    }
+    this.ticking = more;
+    if (more) requestAnimationFrame(() => this.tick());
+  }
+
+  /** Frames still waiting for a track: a newer one is shown now instead. */
+  private dropWaiting(key: string) {
+    const queue = this.waitingFrames.get(key);
+    if (!queue?.length) return;
+    for (const w of queue) w.frame.close();
+    this.count(key).dropped += queue.length;
+    queue.length = 0;
+  }
+
   private draw(key: string, picture: VideoFrame) {
     const [w, h] = [picture.displayWidth, picture.displayHeight];
     for (const canvas of this.canvases.get(key) ?? []) {
@@ -820,10 +931,15 @@ export class VideoHub {
         drawn();
       }
     }
-    if (typeof OffscreenCanvas !== "undefined") {
+    // Kept for a new place to start with. While it's on screen, that's
+    // where it comes from (see `show`), so it's only kept now and then.
+    const now = performance.now();
+    const onScreen = (this.canvases.get(key)?.size ?? 0) > 0;
+    if (typeof OffscreenCanvas !== "undefined" && (!onScreen || now - (this.keptAt.get(key) ?? -Infinity) >= KEEP_LAST_MS)) {
       let last = this.last.get(key);
       if (!last) this.last.set(key, (last = new OffscreenCanvas(w, h)));
       paint(last, picture, w, h);
+      this.keptAt.set(key, now);
     }
     picture.close();
     this.count(key).frames++;
@@ -869,6 +985,11 @@ export class VideoHub {
     if (inc && inc.decoder.state !== "closed") inc.decoder.close();
     this.incoming.delete(key);
     this.orders.delete(key);
+    this.dropWaiting(key);
+    this.waitingFrames.delete(key);
+    this.playouts.delete(key);
+    this.showAt.delete(key);
+    this.keptAt.delete(key);
     this.sizes.delete(key);
     this.rates.delete(key);
     this.counts.delete(key);

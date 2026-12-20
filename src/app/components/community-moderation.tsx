@@ -15,7 +15,7 @@ import { useContacts, useProfile } from "../core/queries";
 import { whenText } from "../lib/invite-limits";
 import { logParts } from "../lib/moderator-log";
 import { ConfirmDialog } from "./confirm-dialog";
-import { settingsList } from "./settings-window";
+import { SettingsEmpty, settingsLine, settingsList } from "./settings-ui";
 
 const bansKey = (c: Community) => ["community-bans", c.id];
 const logKey = (c: Community) => ["community-moderator-log", c.id];
@@ -32,16 +32,6 @@ function useNames(c: Community) {
 }
 
 /** A list's loading, error and empty states. */
-function Nothing({ icon: Icon, title, detail }: { icon: typeof BanIcon; title: string; detail: string }) {
-  return (
-    <div className="flex flex-col items-center gap-1 py-4 text-center">
-      <Icon className="size-8 text-faint" />
-      <p className="font-medium">{title}</p>
-      <p className="text-[13px] text-faint">{detail}</p>
-    </div>
-  );
-}
-
 function Loading() {
   return (
     <div className="flex justify-center py-2">
@@ -92,7 +82,7 @@ export function BansSection({ community: c }: { community: Community }) {
         <Problem error={bans.error} />
       ) : (
         <>
-          {list.length === 0 && <Nothing icon={BanIcon} title="Nobody is banned" detail="People you ban show here, and you can let them back in." />}
+          {list.length === 0 && <SettingsEmpty icon={<BanIcon />} title="Nobody is banned" detail="People you ban show here, and you can let them back in." />}
           <ul className={list.length ? settingsList : undefined}>
             <AnimatePresence initial={false}>
               {list.map((b) => {
@@ -105,7 +95,7 @@ export function BansSection({ community: c }: { community: Community }) {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[14px] font-medium">{name}</span>
                         <span className="block text-[12.5px] text-faint">
-                          Banned{by && ` by ${by.you ? "you" : by.name}`} · {whenText(b.at, Date.now())}
+                          Banned{by && ` by ${by.you ? "you" : by.name}`} {whenText(b.at, Date.now())}
                         </span>
                       </span>
                       <Button size="sm" aria-label={`Lift the ban on ${name}`} onClick={() => setLifting(b)}>
@@ -166,7 +156,7 @@ export function ModeratorLogSection({ community: c }: { community: Community }) 
   if (log.isPending) return <Loading />;
   if (log.isError && !log.data) return <Problem error={log.error} />;
   const entries = log.data?.pages.flatMap((p) => p.entries) ?? [];
-  if (!entries.length) return <Nothing icon={FileText} title="Nothing yet" detail="When a moderator removes someone, deletes a message or changes a role, it shows here." />;
+  if (!entries.length) return <SettingsEmpty icon={<FileText />} title="Nothing yet" detail="When a moderator removes someone, deletes a message or changes a role, it shows here." />;
   return (
     <div className="flex flex-col gap-3">
       <ul className={settingsList}>
@@ -176,7 +166,7 @@ export function ModeratorLogSection({ community: c }: { community: Community }) 
           const who = "identity" in a ? nameOf(a.identity, a.name) : null;
           const channel = a.type === "messageDeleted" && a.channel ? c.channels[a.channel]?.name : undefined;
           return (
-            <li key={e.id} className="flex items-start gap-3 border-b border-line py-3 last:border-b-0">
+            <li key={e.id} className={`${settingsLine} flex items-start gap-3`}>
               <Avatar name={by.name} color={c.members.find((m) => m.id === (by.you ? ME : e.by))?.color ?? colorFor(e.by)} size="sm" />
               <span className="min-w-0 flex-1">
                 <span className="block text-[13.5px] break-words text-muted">

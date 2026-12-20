@@ -6,11 +6,12 @@
  * prints (`selfchat-server pair`, or its logs) or pasting that link. Either
  * way, the last step names it, with a name already suggested.
  */
+import { GroupHeading, LinkRow, SettingsField as Field, settingsList, settingsTab, settingsTabs, TabMark } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Camera, Check, ChevronRight, Copy, Server } from "@selfchat/ui/icons";
-import { Button, Field, Input, Spinner, StatusDot, cn, collapse, fade, spring, Shimmer } from "@selfchat/ui";
+import { Camera, Check, Copy } from "@selfchat/ui/icons";
+import { Button, Input, Spinner, StatusDot, collapse, fade, Shimmer } from "@selfchat/ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorMessage } from "../core/api";
 import { SETUP_GUIDE_URL, setupCommand, type SetupWay } from "../lib/mailbox-setup-commands";
@@ -73,15 +74,9 @@ export function AddServer({ onClose, link }: { onClose: () => void; link?: strin
   };
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-      <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-        <span className="flex size-9 items-center justify-center rounded-xl bg-volt-soft text-volt-text">
-          <Server className="size-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">Add a mailbox server</div>
-          <div className="text-[13px] text-faint">On a home server, a NAS, a Raspberry Pi or a rented server. It's on all the time, and it can't read your messages.</div>
-        </div>
+    <div className={settingsList}>
+      <div className="pt-3">
+        <GroupHeading title="Add a mailbox server" note="A mailbox server stays on and holds messages it can’t read." />
       </div>
 
       <AnimatePresence mode="wait" initial={false}>
@@ -93,12 +88,12 @@ export function AddServer({ onClose, link }: { onClose: () => void; link?: strin
             }} />
           </motion.div>
         ) : (
-          <motion.div key="setup" {...fade} className="flex flex-col gap-4 px-5 py-4">
+          <motion.div key="setup" {...fade} className="flex flex-col gap-4 py-4">
             {running ? (
               <PairWithLink start={link} onPaired={setLinked} onBack={() => setRunning(false)} />
             ) : (
             <>
-            <div role="tablist" aria-label="Where it runs" className="flex flex-wrap gap-1 rounded-xl bg-surface-2 p-1">
+            <div role="tablist" aria-label="Where it runs" className={settingsTabs}>
               {ways.map((w) => (
                 <button
                   key={w.id}
@@ -106,12 +101,9 @@ export function AddServer({ onClose, link }: { onClose: () => void; link?: strin
                   type="button"
                   aria-selected={way === w.id}
                   onClick={() => setWay(w.id)}
-                  className={cn(
-                    "relative isolate rounded-lg px-3 py-1.5 text-[13px]",
-                    way === w.id ? "text-fg" : "text-muted hover:text-fg",
-                  )}
+                  className={settingsTab}
                 >
-                  {way === w.id && <motion.span layoutId="setup-way" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg bg-surface shadow-sm" />}
+                  {way === w.id && <TabMark id="setup-way" />}
                   {w.label}
                 </button>
               ))}
@@ -146,18 +138,8 @@ export function AddServer({ onClose, link }: { onClose: () => void; link?: strin
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => setRunning(true)}
-              className="flex items-center gap-3 rounded-xl border border-line px-4 py-3 text-left hover:bg-hover"
-            >
-              <Camera className="size-4 shrink-0 text-muted" />
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">It's already running</span>
-                <span className="block text-[13px] text-faint">Scan the QR code it shows, or paste its pairing link.</span>
-              </span>
-              <ChevronRight className="size-4 shrink-0 text-faint" />
-            </button>
+            <LinkRow icon={<Camera />} title="It's already running"
+              detail="Scan the QR code it shows, or paste its pairing link." onClick={() => setRunning(true)} />
             </>
             )}
 

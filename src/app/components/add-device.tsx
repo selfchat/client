@@ -1,9 +1,10 @@
+import { SettingsField as Field } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { QRCodeSVG } from "qrcode.react";
 import { AnimatePresence, motion } from "motion/react";
 import { Camera } from "@selfchat/ui/icons";
-import { Button, CodeBlocks, CodeInput, Field, Shimmer, codeChars, collapse, formatCode } from "@selfchat/ui";
+import { Button, CodeBlocks, CodeInput, Shimmer, codeChars, collapse, formatCode } from "@selfchat/ui";
 import { api, errorMessage, type DeviceOfferStatus } from "../core/api";
 import { qk, useAddDevice } from "../core/queries";
 import { QrScanner, isCodeText } from "./qr-scanner";

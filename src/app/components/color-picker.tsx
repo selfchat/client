@@ -4,8 +4,9 @@
  * strong and light, a bar for the hue, and the hex code; for a gradient,
  * its two colours and its angle. Everything works from the keyboard too.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Input, cn } from "@selfchat/ui";
+import { TabMark } from "./settings-ui";
 import { gradientText, isHex, parseGradient, type Gradient } from "../lib/readable-colors";
 
 type Hsv = { h: number; s: number; v: number };
@@ -142,6 +143,7 @@ function OneColor({ value, onChange, label }: { value: string; onChange: (hex: s
  */
 export function CustomColor({ value, onChange, label, solidOnly, draft }: { solidOnly?: boolean; draft?: boolean; value: string; onChange: (c: string) => void; label: string }) {
   const start = parseGradient(value) ?? { from: isHex(value) ? value : "#7cb8ff", to: "#c9a2ff", angle: 90 };
+  const markId = useId();
   const [mode, setMode] = useState<"one" | "gradient">(parseGradient(value) ? "gradient" : "one");
   const [one, setOne] = useState(isHex(value) ? value : start.from);
   const [grad, setGrad] = useState<Gradient>(start);
@@ -166,14 +168,15 @@ export function CustomColor({ value, onChange, label, solidOnly, draft }: { soli
         setMode(m);
         save(m === "one" ? one : gradientText(grad));
       }}
-      className={cn("rounded-lg px-3 py-1 text-[13px]", mode === m ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg")}
+      className={cn("relative -mb-px pb-2 text-[13px] font-medium transition-colors", mode === m ? "text-fg" : "text-muted hover:text-fg")}
     >
       {text}
+      {mode === m && <TabMark id={markId} />}
     </button>
   );
   return (
     <div className="flex flex-col gap-3 py-3">
-      {!solidOnly && <div role="tablist" aria-label={`${label}: one colour or a gradient`} className="flex gap-1">
+      {!solidOnly && <div role="tablist" aria-label={`${label}: one colour or a gradient`} className="flex gap-5 border-b border-line">
         {tab("one", "One colour")}
         {tab("gradient", "Gradient")}
       </div>}

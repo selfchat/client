@@ -1,3 +1,4 @@
+import { settingsDetail, settingsMenuItem } from "./settings-ui";
 import type { MenuPoint } from "../lib/menu-point";
 import { useMenuPosition } from "@selfchat/ui";
 /**
@@ -296,7 +297,7 @@ function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void 
                 enter(e.currentTarget);
               }}
               className={cn(
-                "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover focus-visible:bg-hover disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4",
+                settingsMenuItem,
                 open && "bg-hover",
                 it.danger ? "text-danger [&_svg]:text-danger" : "[&_svg]:text-faint",
               )}
@@ -304,7 +305,7 @@ function MenuItems({ items, onClose }: { items: MenuItem[]; onClose: () => void 
               {it.emoji ? <span className="emoji-glyph w-5 shrink-0 text-center text-[19px] leading-none">{it.emoji}</span> : it.icon}{" "}
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{it.label}</span>
-                {it.detail && <span className="block truncate text-[12px] leading-tight text-faint">{it.detail}</span>}
+                {it.detail && <span className={cn(settingsDetail, "block truncate")}>{it.detail}</span>}
               </span>
               {it.checked !== undefined &&
                 (it.radio ? (

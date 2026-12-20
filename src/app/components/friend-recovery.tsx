@@ -9,12 +9,13 @@
  * - `AskFriendsDialog`: on a new device, ask friends for help and get your
  *   recovery words back (the restore screen).
  */
+import { Row, SelectRow, SettingsField as Field, settingsHeading, settingsList } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Loader2, ShieldCheck, Users } from "@selfchat/ui/icons";
 import { QRCodeSVG } from "qrcode.react";
-import { Avatar, Button, Checkbox, Dialog, Field, Select, Textarea, cn, slide, Shimmer } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Dialog, Textarea, cn, slide, Shimmer } from "@selfchat/ui";
 import { api, errorMessage, type HelpCheck, type HelpStatus } from "../core/api";
 import { useContacts } from "../core/queries";
 import { DocsLink } from "./docs-link";
@@ -80,37 +81,29 @@ export function ChooseFriendsDialog({ open, onClose }: { open: boolean; onClose:
         {contacts.length < 2 ? (
           <p className="text-[13.5px] text-muted">You need at least two friends on selfchat to use friend recovery.</p>
         ) : (
-          <ul className="-mx-1 flex max-h-64 flex-col overflow-y-auto">
+          <ul className={cn(settingsList, "max-h-64 overflow-y-auto")}>
             {contacts.map((c) => {
               const on = picked.includes(c.identityId);
               return (
-                <li key={c.identityId}>
-                  <label className="flex cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 hover:bg-hover">
-                    <Checkbox
+                <li key={c.identityId} className="border-b border-line last:border-b-0">
+                  <Row as="label" title={c.name} picture={<Avatar name={c.name} color={c.color} src={c.avatar} size="sm" />}>
+                    <Checkbox aria-label={c.name}
                       checked={on}
                       disabled={!on && picked.length >= 10}
                       onCheckedChange={(v) =>
                         setPicked((p) => (v === true ? [...p, c.identityId] : p.filter((x) => x !== c.identityId)))
                       }
                     />
-                    <Avatar name={c.name} color={c.color} src={c.avatar} size="sm" />
-                    <span className="min-w-0 flex-1 truncate text-[13.5px]">{c.name}</span>
-                  </label>
+                  </Row>
                 </li>
               );
             })}
           </ul>
         )}
-        <div className="mt-4 flex items-center justify-between gap-4 border-t border-line pt-4">
-          <div className="min-w-0">
-            <p className="text-[13.5px] font-medium">Friends needed to help</p>
-            <p className="text-[12.5px] text-faint">
-              {picked.length >= 2 ? `Any ${neededNow} of the ${picked.length} you chose.` : "Choose at least two friends."}
-            </p>
-          </div>
-          <Select
-            label="Friends needed to help"
-            size="sm"
+        <div className={settingsList}>
+          <SelectRow
+            title="Friends needed to help"
+            detail={picked.length >= 2 ? `Any ${neededNow} of the ${picked.length} you chose.` : "Choose at least two friends."}
             value={neededNow}
             disabled={picked.length < 2}
             onChange={setNeeded}
@@ -358,7 +351,7 @@ export function AskFriendsDialog({ open, onClose, onWords }: { open: boolean; on
                 <QRCodeSVG value={status.link} size={104} level="M" bgColor="#ffffff" fgColor="#141514" title="Help link" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-[12px] font-medium tracking-wide text-muted uppercase">Help code</p>
+                <p className={settingsHeading}>Help code</p>
                 <p className="font-mono text-xl tracking-widest text-fg">{status.code}</p>
                 <Button
                   size="sm"
