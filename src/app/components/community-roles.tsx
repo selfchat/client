@@ -432,10 +432,13 @@ export function RoleEditor({ open, onClose, community, roleId, onBack }: { open:
               </div>
             </>
           )}
-          <h2 className={cn(settingsHeading, "mt-2")}>Permissions</h2>
+          <div className="mt-2">
+            <h2 className={settingsHeading}>Permissions</h2>
+            <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">What people with this role can do.</p>
+          </div>
           {PERMISSION_GROUPS.map((g) => (
-            <section key={g.title} aria-label={g.title} className="flex flex-col gap-3">
-              <h3 className={settingsHeading}>{g.title}</h3>
+            <section key={g.title} aria-label={g.title} className="flex flex-col gap-1.5">
+              <h3 className="text-[12.5px] font-medium text-muted">{g.title}</h3>
               <div className={settingsList}>
                 {g.permissions.filter((p) => p !== "seeServerVersion" || community.serverCan.serverVersion).map((p) => {
                   const text = PERMISSION_TEXT[p as Exclude<Permission, "unknown">];
