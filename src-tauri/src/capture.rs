@@ -2,14 +2,17 @@
 //!
 //! `capture_sources` lists the screens and app windows, each with a small
 //! picture of it now and the app's icon. `start_capture` captures the chosen
-//! one and streams it to the window as JPEG frames, each a raw message on a
-//! channel (an empty message means it ended: the window closed); the window
-//! draws them into a canvas whose video track the call sends like any
-//! shared screen. `stop_capture` ends it.
+//! one and gets its frames to the window, which makes them the video track
+//! the call sends like any shared screen. `stop_capture` ends it.
+//!
+//! Frames go the fast way where the graphics card and the web view allow
+//! (`capture_gpu.rs`): scaled and made NV12 on the card, then handed over in
+//! shared memory. Otherwise each is a JPEG, a raw message on a channel. An
+//! empty message on the channel means it ended: the window closed.
 //!
 //! Windows only for now, with Windows Graphics Capture (no yellow border
-//! where Windows allows that) and Windows' own JPEG encoder. Elsewhere
-//! `capture_sources` answers None and the app asks the system's picker.
+//! where Windows allows that). Elsewhere `capture_sources` answers None and
+//! the app asks the system's picker.
 //!
 //! Raw channel messages skip JSON, so these commands are dispatched by
 //! hand next to the typed ones, like `video.rs` (see `lib.rs`).
@@ -105,11 +108,20 @@ pub async fn capture_sources() -> Option<Vec<Source>> {
 }
 
 /// Starts sharing `id` at up to `max_height` lines (0: as it is) and
-/// `max_fps`, sending its frames to `channel`. Returns the capture's number
+/// `max_fps`, sending its frames to `channel`, or in shared memory where
+/// the window says it takes them (`shared`). Returns the capture's number
 /// for `stop_capture`.
 #[tauri::command]
-pub async fn start_capture(id: String, max_height: u32, max_fps: u32, channel: Channel<InvokeResponseBody>) -> Result<u32, String> {
-    tauri::async_runtime::spawn_blocking(move || imp::start(&id, max_height, max_fps, channel))
+pub async fn start_capture(
+    window: tauri::WebviewWindow,
+    id: String,
+    max_height: u32,
+    max_fps: u32,
+    shared: Option<bool>,
+    channel: Channel<InvokeResponseBody>,
+) -> Result<u32, String> {
+    let shared = shared.unwrap_or(false).then_some(window);
+    tauri::async_runtime::spawn_blocking(move || imp::start(&id, max_height, max_fps, shared, channel))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -126,6 +138,9 @@ pub fn stop_capture(session: u32) {
 pub fn set_capture_limits(session: u32, max_height: u32, max_fps: u32) {
     imp::set_limits(session, max_height, max_fps);
 }
+
+/// The most frames a second a capture sends.
+pub const MAX_FPS: u32 = 120;
 
 /// The size a frame is sent at: `max_height` lines at most (0: as it is),
 /// the same shape, and even sizes, which video encoders need.
@@ -147,7 +162,7 @@ mod imp {
         None
     }
 
-    pub fn start(_id: &str, _max_height: u32, _max_fps: u32, _channel: Channel<InvokeResponseBody>) -> Result<u32, String> {
+    pub fn start(_id: &str, _max_height: u32, _max_fps: u32, _shared: Option<tauri::WebviewWindow>, _channel: Channel<InvokeResponseBody>) -> Result<u32, String> {
         Err("Sharing a chosen screen isn't available on this system yet.".into())
     }
 
@@ -176,7 +191,7 @@ mod imp {
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
     use windows::Win32::Graphics::Direct3D11::{
         D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+        D3D11_CREATE_DEVICE_FLAG, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     };
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::Graphics::Dxgi::IDXGIDevice;
@@ -203,6 +218,7 @@ mod imp {
     };
 
     use super::{scaled, AddedGame, Game, Source};
+    use crate::capture_gpu::{self, Buffers, Converter, Job, Pace};
 
     /// How wide the picker's pictures are.
     const THUMB_WIDTH: u32 = 400;
@@ -732,7 +748,7 @@ mod imp {
 
     impl Limits {
         fn every(&self) -> Duration {
-            Duration::from_secs_f64(1.0 / f64::from(self.max_fps.load(Ordering::Relaxed).clamp(1, 60)))
+            Duration::from_secs_f64(1.0 / f64::from(self.max_fps.load(Ordering::Relaxed).clamp(1, super::MAX_FPS)))
         }
     }
 
@@ -753,8 +769,10 @@ mod imp {
         staging: Option<(ID3D11Texture2D, u32, u32)>,
         /// The same device as WinRT sees it, for remaking the frame pool.
         device: IDirect3DDevice,
-        last_sent: Instant,
+        pace: Pace,
         size: SizeInt32,
+        /// The fast way (see `capture_gpu.rs`), until it fails; then JPEG.
+        converter: Option<Converter>,
     }
 
     // SAFETY: a D3D11 device may be used from any thread; its immediate
@@ -769,11 +787,49 @@ mod imp {
         height: u32,
     }
 
+    /// Reads frames off the graphics card and hands them to the window, on a thread of its own.
+    struct Reader {
+        context: ID3D11DeviceContext,
+    }
+
+    // SAFETY: the device's context is made safe to use from several threads
+    // (`capture_gpu::share_between_threads`) before a Reader is made.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- see SAFETY above.
+    unsafe impl Send for Reader {}
+
+    impl Reader {
+        fn run(self, jobs: mpsc::Receiver<Job>, mut buffers: Arc<Buffers>, window: tauri::WebviewWindow, number: u32, stopped: Arc<AtomicBool>) {
+            while let Ok(job) = jobs.recv() {
+                if stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+                let need = capture_gpu::HEADER + capture_gpu::nv12_len(job.width(), job.height());
+                if buffers.size < need {
+                    // Bigger now (the window grew, or a higher resolution was chosen).
+                    let Some(bigger) = Buffers::new(&window, need) else { break };
+                    std::mem::replace(&mut buffers, bigger).close(&window);
+                }
+                // The window hasn't read the last ones yet: this frame is skipped.
+                let Some((i, memory)) = buffers.take() else { continue };
+                if !capture_gpu::read(&self.context, &job, memory) {
+                    buffers.give_back(i);
+                    continue;
+                }
+                let json = format!(r#"{{"capture":{number},"width":{},"height":{},"timestamp":{}}}"#, job.width(), job.height(), job.timestamp_us);
+                drop(job);
+                if !buffers.post(&window, i, json) {
+                    break;
+                }
+            }
+            buffers.close(&window);
+        }
+    }
+
     fn err(e: windows::core::Error) -> String {
         e.message().to_string()
     }
 
-    pub fn start(id: &str, max_height: u32, max_fps: u32, channel: Channel<InvokeResponseBody>) -> Result<u32, String> {
+    pub fn start(id: &str, max_height: u32, max_fps: u32, shared: Option<tauri::WebviewWindow>, channel: Channel<InvokeResponseBody>) -> Result<u32, String> {
         com();
         if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
             return Err("This version of Windows can't share a chosen screen. Update Windows, or use the system's picker.".into());
@@ -793,23 +849,17 @@ mod imp {
         .map_err(|_| "That screen or window isn't there any more.".to_string())?;
 
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
-        let (d3d, context) = unsafe {
+        let create = |flags: D3D11_CREATE_DEVICE_FLAG| unsafe {
             let mut d3d: Option<ID3D11Device> = None;
             let mut context: Option<ID3D11DeviceContext> = None;
-            D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut d3d),
-                None,
-                Some(&mut context),
-            )
-            .map_err(err)?;
-            (d3d.ok_or("No graphics device.")?, context.ok_or("No graphics device.")?)
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), flags, None, D3D11_SDK_VERSION, Some(&mut d3d), None, Some(&mut context))
+                .map(|()| d3d.zip(context))
         };
+        // Video support lets the card scale and convert frames; without it, they go as JPEG.
+        let (d3d, context) = create(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
+            .or_else(|_| create(D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+            .map_err(err)?
+            .ok_or("No graphics device.")?;
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
         let device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&d3d.cast::<IDXGIDevice>().map_err(err)?) }
             .map_err(err)?
@@ -817,7 +867,8 @@ mod imp {
             .map_err(err)?;
         let size = item.Size().map_err(err)?;
         let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, format, 2, size).map_err(err)?;
+        // Three, so a frame on its way to the card's converter doesn't hold up the next.
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, format, 3, size).map_err(err)?;
         let session = pool.CreateCaptureSession(&item).map_err(err)?;
         // Windows 11 can leave out the yellow border, and the pointer shows.
         let _ = session.SetIsBorderRequired(false);
@@ -825,8 +876,10 @@ mod imp {
 
         let stopped = Arc::new(AtomicBool::new(false));
         let limits = Arc::new(Limits { max_height: AtomicU32::new(max_height), max_fps: AtomicU32::new(max_fps) });
-        // Encoding happens off the capture's thread; a frame that comes while
-        // the last is still being encoded is skipped.
+        let number = NEXT.fetch_add(1, Ordering::SeqCst);
+        // JPEG frames, for when the fast way isn't there. Encoding happens off
+        // the capture's thread; a frame that comes while the last is still
+        // being encoded is skipped.
         let (to_encoder, frames) = mpsc::sync_channel::<Frame>(1);
         {
             let channel = channel.clone();
@@ -851,7 +904,31 @@ mod imp {
                 .map_err(|e| e.to_string())?;
         }
 
-        let state = Mutex::new(Gpu { d3d, context, staging: None, device: device.clone(), last_sent: Instant::now() - limits.every(), size });
+        // The fast way, where the card and the window can: frames read off
+        // the card on a thread of their own and handed over in shared memory.
+        let first = scaled(size.Width.max(2) as u32, size.Height.max(2) as u32, max_height);
+        let fast = shared.and_then(|window| {
+            let converter = Converter::new(&d3d, &context)?;
+            let buffers = Buffers::new(&window, capture_gpu::HEADER + capture_gpu::nv12_len(first.0, first.1))?;
+            capture_gpu::share_between_threads(&d3d);
+            Some((converter, buffers, window))
+        });
+        let (to_reader, jobs) = mpsc::sync_channel::<Job>(1);
+        tracing::info!(fast = fast.is_some(), "sharing a screen or window");
+        let converter = match fast {
+            Some((converter, buffers, window)) => {
+                let reader = Reader { context: context.clone() };
+                let stopped = stopped.clone();
+                std::thread::Builder::new()
+                    .name("selfchat-capture-read".into())
+                    .spawn(move || reader.run(jobs, buffers, window, number, stopped))
+                    .map_err(|e| e.to_string())?;
+                Some(converter)
+            }
+            None => None,
+        };
+
+        let state = Mutex::new(Gpu { d3d, context, staging: None, device: device.clone(), pace: Pace::new(), size, converter });
         let handler_stopped = stopped.clone();
         let handler_limits = limits.clone();
         let handler = TypedEventHandler::<Direct3D11CaptureFramePool, windows::core::IInspectable>::new(
@@ -866,13 +943,12 @@ mod imp {
                 // The window was resized: catch up from the next frame.
                 if content != st.size {
                     st.size = content;
-                    pool.Recreate(&st.device, format, 2, content)?;
+                    pool.Recreate(&st.device, format, 3, content)?;
                     return Ok(());
                 }
-                if st.last_sent.elapsed() < handler_limits.every() {
+                if !st.pace.take(Instant::now(), handler_limits.every()) {
                     return Ok(());
                 }
-                st.last_sent = Instant::now();
                 // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- Windows capture calls; see the SAFETY notes.
                 let texture: ID3D11Texture2D = unsafe { frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()? };
                 let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -880,6 +956,21 @@ mod imp {
                 unsafe { texture.GetDesc(&mut desc) };
                 let (width, height) = ((content.Width as u32).min(desc.Width), (content.Height as u32).min(desc.Height));
                 if width < 2 || height < 2 {
+                    return Ok(());
+                }
+                if let Some(converter) = st.converter.as_mut() {
+                    // When it was captured, in microseconds: frames keep an even beat to the encoder.
+                    let at = frame.SystemRelativeTime().map(|t| t.Duration / 10).unwrap_or(0);
+                    let out = scaled(width, height, handler_limits.max_height.load(Ordering::Relaxed));
+                    match converter.convert(&texture, (width, height), out, at) {
+                        // Busy reading the last one: this one is skipped, and its place freed.
+                        Ok(Some(job)) => drop(to_reader.try_send(job)),
+                        Ok(None) => {}
+                        Err(e) => {
+                            tracing::warn!(error = %e, "sharing goes on as JPEG: the graphics card couldn't convert a frame");
+                            st.converter = None;
+                        }
+                    }
                     return Ok(());
                 }
                 // A texture the processor can read, made again when the size changes.
@@ -917,7 +1008,6 @@ mod imp {
         );
         pool.FrameArrived(&handler).map_err(err)?;
 
-        let number = NEXT.fetch_add(1, Ordering::SeqCst);
         // The window closing ends the share: an empty message says so.
         let closed_channel = channel.clone();
         let closed_stopped = stopped.clone();

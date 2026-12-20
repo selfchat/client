@@ -33,7 +33,7 @@ const RESOLUTIONS = [
   { value: 1080, label: "Full HD (1080p)" },
   { value: 720, label: "HD (720p)" },
 ];
-const FRAME_RATES = [60, 30, 15, 5].map((f) => ({ value: f, label: `${f} frames a second` }));
+const FRAME_RATES = [120, 60, 30, 15, 5].map((f) => ({ value: f, label: `${f} frames a second` }));
 
 const KEY = "selfchat-share-options";
 const DEFAULTS: ShareOptions = { maxHeight: 1080, maxFps: 30, sound: true };
@@ -140,8 +140,10 @@ async function shareSource(source: Pick<CaptureSource, "id" | "kind" | "name" | 
       : await api.captureSource(source.id, options.maxHeight, options.maxFps);
     if (!(await sameAudience(stream, expected))) return;
     const track = stream.getVideoTracks()[0];
-    // Sharp text to start; the sender switches to motion when a game or a video plays.
-    if (track) track.contentHint = camera ? "motion" : "detail";
+    // A game is smooth motion from the start, and stays so. Anything else
+    // starts with sharp text, and the sender switches to motion when a game or a video plays.
+    const game = useGame.getState().running?.window === source.id;
+    if (track) track.contentHint = camera || game ? "motion" : "detail";
     await startScreenShare(stream, options, source.kind === "window" ? (source.app ?? source.name) : source.name, source.icon ?? null);
     if (soundChannel && useScreenShare.getState().stream === stream) {
       try {

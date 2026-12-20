@@ -4,6 +4,8 @@
 mod audio;
 mod capture;
 #[cfg(windows)]
+mod capture_gpu;
+#[cfg(windows)]
 mod game_audio;
 #[cfg(windows)]
 mod games;

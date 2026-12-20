@@ -1,8 +1,11 @@
 /**
  * Sharing a screen or window chosen in selfchat's own picker, in the
  * desktop app: the app captures it natively (src-tauri/src/capture.rs) and
- * sends JPEG frames on a channel; they become a video track, which is what
- * the call shares, like any shared screen.
+ * hands the frames over; they become a video track, which is what the call
+ * shares, like any shared screen. Frames come in shared memory, already
+ * the size they're sent at and in the encoder's own format, where the web
+ * view and the graphics card allow (src-tauri/src/capture_gpu.rs);
+ * otherwise as JPEGs on a channel.
  */
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { CaptureSource } from "./api";
@@ -33,6 +36,9 @@ export function openPrograms(): Promise<DetectedGame[]> {
   return invoke<DetectedGame[]>("open_programs");
 }
 
+/** The most frames a second a capture sends (capture.rs › MAX_FPS). */
+export const MAX_FPS = 120;
+
 /** Windows only sends a frame when something changes; a still screen is drawn again this often so it keeps going. */
 const REDRAW_MS = 1000;
 
@@ -48,11 +54,65 @@ export async function nativeSources(): Promise<CaptureSource[] | null> {
 /** Where a capture's pictures go: the track the call shares. */
 interface Output {
   track: MediaStreamTrack;
-  /** Shows the next picture. */
-  draw: (jpeg: ArrayBuffer) => Promise<void>;
+  /** Shows the next picture: a JPEG, or a frame from shared memory (which it closes). */
+  draw: (picture: ArrayBuffer | VideoFrame) => Promise<void>;
   /** Sends the last picture again. */
   again: () => void;
   close: () => void;
+}
+
+/** What comes with a frame in shared memory (capture.rs › Reader). */
+type SharedFrame = { capture: number; width: number; height: number; timestamp: number };
+type SharedBufferEvent = Event & { getBuffer: () => ArrayBuffer; additionalData: SharedFrame };
+type WebView = {
+  addEventListener: (type: "sharedbufferreceived", f: (e: SharedBufferEvent) => void) => void;
+  releaseBuffer?: (buffer: ArrayBuffer) => void;
+};
+/** Bytes before the picture in a shared buffer; the first says whether it's still to be read. */
+const HEADER = 64;
+
+/** Each capture taking frames in shared memory, by its number. */
+const takers = new Map<number, (frame: VideoFrame) => void>();
+let listening = false;
+
+/**
+ * Starts taking frames in shared memory, once. False where the web view
+ * can't share memory, or this window can't make video frames from it.
+ */
+function takeSharedFrames(): boolean {
+  const webview = (globalThis as { chrome?: { webview?: WebView } }).chrome?.webview;
+  if (!webview?.addEventListener || typeof VideoFrame === "undefined") return false;
+  if (listening) return true;
+  listening = true;
+  webview.addEventListener("sharedbufferreceived", (e) => {
+    const buffer = e.getBuffer();
+    const { capture, width, height, timestamp } = e.additionalData ?? ({} as Partial<SharedFrame>);
+    const take = capture === undefined ? undefined : takers.get(capture);
+    try {
+      // Copies the picture, so the buffer can go back at once.
+      if (take && width && height && timestamp !== undefined) {
+        take(
+          new VideoFrame(buffer, {
+            format: "NV12",
+            codedWidth: width,
+            codedHeight: height,
+            timestamp,
+            layout: [
+              { offset: HEADER, stride: width },
+              { offset: HEADER + width * height, stride: width },
+            ],
+            colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false },
+          }),
+        );
+      }
+    } catch {
+      // One frame that didn't come through: the next one comes.
+    } finally {
+      new Uint8Array(buffer, 0, 1)[0] = 0;
+      webview.releaseBuffer?.(buffer);
+    }
+  });
+  return true;
 }
 
 interface GeneratorTrack extends MediaStreamTrack {
@@ -70,15 +130,25 @@ function frameOutput(): Output | null {
   const track = new Generator({ kind: "video" });
   const writer = track.writable.getWriter();
   let last: VideoFrame | null = null;
-  const show = async (picture: VideoFrame) => {
-    const frame = new VideoFrame(picture, { timestamp: Math.round(performance.now() * 1000) });
+  // Frames from shared memory carry their capture time; a picture sent again goes on from it.
+  let clock = 0;
+  const show = async (picture: VideoFrame, timestamp = Math.round(performance.now() * 1000) + clock) => {
+    const frame = new VideoFrame(picture, { timestamp });
     // The track closes a frame it took; one it refused (it's ending) is ours.
     await writer.write(frame).catch(() => frame.close());
   };
   let closed = false;
   return {
     track,
-    async draw(jpeg) {
+    async draw(picture) {
+      if (picture instanceof VideoFrame) {
+        if (closed) return picture.close();
+        clock = picture.timestamp - Math.round(performance.now() * 1000);
+        last?.close();
+        last = picture;
+        return show(picture, picture.timestamp);
+      }
+      const jpeg = picture;
       const decoder = new ImageDecoder({ data: jpeg, type: "image/jpeg", transfer: [jpeg] });
       try {
         const { image } = await decoder.decode();
@@ -106,8 +176,8 @@ function canvasOutput(): Output {
   canvas.width = 2;
   canvas.height = 2;
   const ctx = canvas.getContext("2d", { alpha: false });
-  // Up to 60 a second: frames go only when drawn, and the capture decides how often.
-  const track = canvas.captureStream(60).getVideoTracks()[0];
+  // As many a second as a capture sends: frames go only when drawn, and the capture decides how often.
+  const track = canvas.captureStream(MAX_FPS).getVideoTracks()[0];
   if (!ctx || !track) throw new Error("This window can't share a screen.");
   let last: ImageBitmap | null = null;
   let closed = false;
@@ -120,8 +190,11 @@ function canvasOutput(): Output {
   };
   return {
     track,
-    async draw(jpeg) {
-      const bitmap = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
+    async draw(picture) {
+      const bitmap =
+        picture instanceof VideoFrame
+          ? await createImageBitmap(picture).finally(() => picture.close())
+          : await createImageBitmap(new Blob([picture], { type: "image/jpeg" }));
       if (closed) return bitmap.close();
       paint(bitmap);
       last?.close();
@@ -144,12 +217,14 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
   const output = frameOutput() ?? canvasOutput();
   const { track } = output;
   const stream = new MediaStream([track]);
-  const fps = Math.max(1, Math.min(60, maxFps || 30));
-
+  const fps = Math.max(1, Math.min(MAX_FPS, maxFps || 30));
   let session = 0;
   let done = false;
   let busy = false;
-  let pending: ArrayBuffer | null = null;
+  let pending: ArrayBuffer | VideoFrame | null = null;
+  const drop = (p: ArrayBuffer | VideoFrame | null) => {
+    if (p instanceof VideoFrame) p.close();
+  };
   let lastDrawn = 0;
   let firstFrame = () => {};
   const ready = new Promise<void>((resolve) => (firstFrame = resolve));
@@ -162,6 +237,8 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
 
   const finish = () => {
     clearInterval(redraw);
+    takers.delete(session);
+    drop(pending);
     pending = null;
     output.close();
     sessions.delete(stream);
@@ -184,10 +261,10 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
     if (session && !done) await invoke("set_capture_limits", { session, maxHeight: height, maxFps: rate });
   };
 
-  const draw = async (bytes: ArrayBuffer) => {
+  const draw = async (picture: ArrayBuffer | VideoFrame) => {
     busy = true;
     try {
-      await output.draw(bytes);
+      await output.draw(picture);
       lastDrawn = performance.now();
       firstFrame();
     } catch {
@@ -210,13 +287,20 @@ export async function nativeCapture(id: string, maxHeight: number, maxFps: numbe
       track.dispatchEvent(new Event("ended"));
       return;
     }
-    // Only the newest frame waits while one is being drawn.
-    if (busy) pending = bytes;
-    else void draw(bytes);
+    take(bytes);
+  };
+  // Only the newest frame waits while one is being drawn.
+  const take = (picture: ArrayBuffer | VideoFrame) => {
+    if (done) return drop(picture);
+    if (!busy) return void draw(picture);
+    drop(pending);
+    pending = picture;
   };
 
+  const shared = takeSharedFrames();
   try {
-    session = await invoke<number>("start_capture", { id, maxHeight, maxFps: fps, channel });
+    session = await invoke<number>("start_capture", { id, maxHeight, maxFps: fps, shared, channel });
+    if (shared) takers.set(session, take);
   } catch (e) {
     done = true;
     stopTrack();

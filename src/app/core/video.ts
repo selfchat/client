@@ -140,6 +140,8 @@ function useSender(
     const s = new VideoSender(name, limits, (bytes) => api.sendVideoFrame(bytes), (message) => setMine({ error: message }), {
       // A shared screen's capture follows what the sender worked out it's showing.
       onMotion: (motion) => (track.contentHint = motion ? "motion" : "detail"),
+      // A game is shared for motion from the first frame (shareSource marks it).
+      game: name === "screen" && track.contentHint === "motion",
     });
     sender.current = s;
     const stop = pumpTrack(track, s);
