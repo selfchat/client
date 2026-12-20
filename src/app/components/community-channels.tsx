@@ -26,6 +26,7 @@ import { CallDock } from "./call-dock";
 import { useStreamCard } from "./call-stage";
 import { MeCard } from "./status-menu";
 import { useContextMenu, type MenuItem } from "./people";
+import { communityBannerStyle } from "./community-pictures";
 import { useCommunityAction } from "./community-dialogs";
 import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, voiceCount } from "./community-voice";
 import { DragGhost, DropSlot, useChannelDrag, type ChannelDnd } from "./community-channel-dnd";
@@ -167,6 +168,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
     <>
     <Pane className={cn("w-[248px] shrink-0", className)} style={narrow ? undefined : { width: width.width }}>
       {menu.menu}
+      {community.banner && <div aria-hidden className="aspect-[3/1] w-full shrink-0" style={communityBannerStyle(community)} />}
       <PaneHeader className="px-2">
         <button
           type="button"

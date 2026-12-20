@@ -87,6 +87,7 @@ import {
   useUpdateSettings,
   useWallpaper,
 } from "../../core/queries";
+import { ServerVersion } from "../../components/server-version";
 import { useUi } from "../../core/ui-store";
 import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
@@ -1671,7 +1672,19 @@ function MailboxDetailsSection({ id }: { id: string }) {
             {node.online && (
               <>
                 <Row title="Running since" detail={d?.startedAt ? new Date(d.startedAt).toLocaleString() : d ? "Its version doesn't say" : "…"} />
-                <Row title="Version" detail={d?.version ? `selfchat-server ${d.version}` : "…"} />
+                <Row
+                  title="Version"
+                  detail={
+                    !d?.version.version ? (
+                      "…"
+                    ) : node.builtin || node.selfchat ? (
+                      // Not yours to update.
+                      `selfchat-server ${d.version.version}`
+                    ) : (
+                      <ServerVersion status={d.version} name="selfchat-server" update="Update it where it runs." />
+                    )
+                  }
+                />
               </>
             )}
           </div>

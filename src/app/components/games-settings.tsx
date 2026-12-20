@@ -172,7 +172,7 @@ function WhereShown() {
         {found.map((c) => (
           <Line
             key={c.id}
-            picture={<Avatar name={c.name} color={c.color} size="md" />}
+            picture={<Avatar name={c.name} color={c.color} src={c.picture} size="md" />}
             title={c.name}
             detail={c.offline ? "Not responding" : c.members.length === 1 ? "1 member" : `${c.members.length} members`}
           >

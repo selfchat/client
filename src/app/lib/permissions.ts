@@ -43,6 +43,7 @@ export const ALL_PERMISSIONS: Permission[] = [
   "removeMembers",
   "banMembers",
   "manageEmoji",
+  "seeServerVersion",
   "manageCommunity",
 ];
 
@@ -69,15 +70,16 @@ export const PERMISSION_TEXT: Record<Exclude<Permission, "unknown">, { title: st
   attachFiles: { title: "Send files", detail: "Send pictures, videos and other files." },
   addReactions: { title: "Add reactions", detail: "React to messages with emoji." },
   mentionEveryone: { title: "Mention everyone", detail: "Notify every member at once." },
-  manageMessages: { title: "Manage messages", detail: "Delete and pin other people's messages, and see reports." },
+  manageMessages: { title: "Manage messages", detail: "Delete and pin other people's messages, and see reports and the moderator log." },
   joinVoice: { title: "Join voice channels", detail: "Go into voice channels and listen." },
   speak: { title: "Talk", detail: "Be heard in voice channels." },
   muteOthers: { title: "Turn off others' microphones", detail: "Silence someone in a voice channel." },
   moveOthers: { title: "Move people", detail: "Move someone to another voice channel or take them out of voice." },
   invite: { title: "Invite people", detail: "Make invite links." },
   removeMembers: { title: "Remove people", detail: "Remove people whose roles are below theirs." },
-  banMembers: { title: "Ban people", detail: "Remove people for good, so they can't join again." },
+  banMembers: { title: "Ban people", detail: "Remove people for good, so they can't join again, and lift bans." },
   manageEmoji: { title: "Manage emoji", detail: "Add, rename and remove the community's own emoji." },
+  seeServerVersion: { title: "See the server's version", detail: "See which version the community server runs, and whether an update is out." },
   manageRoles: { title: "Manage roles", detail: "Make and change roles below their own, and give them to people." },
   manageCommunity: { title: "Manage the community", detail: "Everything, everywhere, like the owner (but they can't remove the owner)." },
 };
@@ -88,7 +90,7 @@ export const PERMISSION_GROUPS: { title: string; permissions: Permission[] }[] =
   { title: "Messages", permissions: ["sendMessages", "attachFiles", "addReactions", "mentionEveryone", "manageMessages"] },
   { title: "Voice", permissions: ["joinVoice", "speak", "muteOthers", "moveOthers"] },
   { title: "Members", permissions: ["invite", "removeMembers", "banMembers", "manageRoles"] },
-  { title: "Community", permissions: ["manageEmoji", "manageCommunity"] },
+  { title: "Community", permissions: ["manageEmoji", "seeServerVersion", "manageCommunity"] },
 ];
 
 export function permissionTitle(p: Permission): string {

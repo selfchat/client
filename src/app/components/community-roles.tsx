@@ -15,7 +15,6 @@ import { ConfirmDialog } from "./confirm-dialog";
 import {
   isBelowMe,
   type Member,
-  ROLE_COLORS,
   meIn,
   may,
   rolesBelowMe,
@@ -23,7 +22,6 @@ import {
   useCommunities,
   type Community,
   type Role,
-  type RoleColor,
 } from "../core/communities";
 import { errorMessage } from "../core/api";
 import { menuAtButton, type MenuPoint } from "../lib/menu-point";
@@ -40,23 +38,14 @@ import {
   type Permission,
   type PermissionOverride,
 } from "../lib/permissions";
-import { ROLE_TEXT } from "./community-members";
+import { ROLE_COLORS, ROLE_COLOR_NAME, isReadyColor, roleColorFrom, roleHex, type RoleColor } from "../lib/role-colors";
+import { CustomColor } from "./color-picker";
+import { roleDot, roleText } from "./role-color";
 import { SettingsNavMark, settingsHeading, settingsList, settingsNavItem } from "./settings-window";
 
-/** Role colours as dots. Spelled out so the styles are generated. */
-export const ROLE_DOT: Record<RoleColor, string> = {
-  volt: "bg-role-volt",
-  aqua: "bg-role-aqua",
-  sky: "bg-role-sky",
-  lilac: "bg-role-lilac",
-  rose: "bg-role-rose",
-  amber: "bg-role-amber",
-};
-
-const COLOR_NAME: Record<RoleColor, string> = { volt: "Volt", aqua: "Aqua", sky: "Sky", lilac: "Lilac", rose: "Rose", amber: "Amber" };
-
 function Dot({ color, small = false }: { color: RoleColor | null; small?: boolean }) {
-  return <span aria-hidden className={cn(small ? "size-2.5" : "size-3", "shrink-0 rounded-full", color ? ROLE_DOT[color] : "border border-line-strong")} />;
+  const look = roleDot(color, "border border-line-strong");
+  return <span aria-hidden style={look.style} className={cn(small ? "size-2.5" : "size-3", "shrink-0 rounded-full", look.className)} />;
 }
 
 function Problem({ text }: { text: string | null }) {
@@ -255,11 +244,12 @@ interface RowProps {
 
 function RoleRow({ role, count, onOpen, onMenu, editable, grip }: RowProps & { grip?: React.ReactNode }) {
   const square = "flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-surface text-muted hover:bg-hover hover:text-fg";
+  const color = roleText(role.color, "text-faint");
   return (
     <li className="group/role relative flex list-none items-center gap-2 border-b border-line py-2.5" onContextMenu={onMenu}>
       {grip}
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 text-left">
-        <ShieldCheck className={cn("size-5 shrink-0", role.color ? ROLE_TEXT[role.color] : "text-faint")} />
+        <ShieldCheck style={color.style} className={cn("size-5 shrink-0", color.className)} />
         <span className="truncate text-[14px] font-medium">{role.name}</span>
         {!editable && <Lock role="img" aria-label="You can't change this role" className="size-3.5 shrink-0 text-faint" />}
       </button>
@@ -325,6 +315,64 @@ function DraggableRole({
 
 // One role -----------------------------------------------------------------
 
+/** The ready-made colours, none, and (if the server keeps them) any colour of your own. */
+function RoleColorPicker({ value, onChange, editable, own }: { value: RoleColor | null; onChange: (c: RoleColor | null) => void; editable: boolean; own: boolean }) {
+  const [picking, setPicking] = useState(false);
+  const custom = !!value && !isReadyColor(value);
+  const look = custom ? roleDot(value, "") : null;
+  const swatch = (on: boolean) =>
+    cn("flex size-8 items-center justify-center rounded-full border transition-colors", on ? "border-volt-text" : "border-transparent hover:border-line-strong");
+  return (
+    <div>
+      <div role="radiogroup" aria-label="Colour" className="flex flex-wrap items-center gap-2">
+        {[null, ...ROLE_COLORS].map((c) => (
+          <button
+            key={c ?? "none"}
+            type="button"
+            role="radio"
+            aria-checked={value === c}
+            aria-label={c ? ROLE_COLOR_NAME[c] : "No colour"}
+            data-tooltip={c ? ROLE_COLOR_NAME[c] : "No colour"}
+            disabled={!editable}
+            onClick={() => {
+              setPicking(false);
+              onChange(c);
+            }}
+            className={swatch(value === c)}
+          >
+            <span className={cn("size-5 rounded-full", roleDot(c, "border border-dashed border-line-strong").className)} />
+          </button>
+        ))}
+        {(own || custom) && (
+          <button
+            type="button"
+            role="radio"
+            aria-checked={custom}
+            aria-expanded={picking}
+            aria-label="Custom colour"
+            data-tooltip="Custom colour"
+            disabled={!editable || !own}
+            onClick={() => setPicking((p) => !p)}
+            className={swatch(custom || picking)}
+          >
+            <span
+              className={cn("size-5 rounded-full", look?.className)}
+              style={look?.style ?? { background: "conic-gradient(#ff6b6b, #f2b544, #c8f542, #42d6f5, #9d8cff, #f57cd8, #ff6b6b)" }}
+            />
+          </button>
+        )}
+      </div>
+      <AnimatePresence initial={false}>
+        {picking && (
+          <motion.div key="custom" {...collapse} className="overflow-hidden">
+            <CustomColor draft solidOnly label="Role colour" value={value ? roleHex(value) : "#7cb8ff"} onChange={(c) => onChange(roleColorFrom(c))} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 /** A role's name, colour, whether it's listed apart, and its permissions. Read-only unless it's below yours. */
 export function RoleEditor({ open, onClose, community, roleId, onBack }: { open: boolean; onClose: () => void; community: Community; roleId: string | null; onBack: () => void }) {
   const role = community.roles.find((r) => r.id === roleId);
@@ -386,26 +434,7 @@ export function RoleEditor({ open, onClose, community, roleId, onBack }: { open:
               <Field label="Name">
                 <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} readOnly={!editable} aria-label="Role name" />
               </Field>
-              <div role="radiogroup" aria-label="Colour" className="flex flex-wrap items-center gap-2">
-                {[null, ...ROLE_COLORS].map((c) => (
-                  <button
-                    key={c ?? "none"}
-                    type="button"
-                    role="radio"
-                    aria-checked={color === c}
-                    aria-label={c ? COLOR_NAME[c] : "No colour"}
-                    data-tooltip={c ? COLOR_NAME[c] : "No colour"}
-                    disabled={!editable}
-                    onClick={() => setColor(c)}
-                    className={cn(
-                      "flex size-8 items-center justify-center rounded-full border transition-colors",
-                      color === c ? "border-volt-text" : "border-transparent hover:border-line-strong",
-                    )}
-                  >
-                    <span className={cn("size-5 rounded-full", c ? ROLE_DOT[c] : "border border-dashed border-line-strong")} />
-                  </button>
-                ))}
-              </div>
+              <RoleColorPicker value={color} onChange={setColor} editable={editable} own={community.serverCan.roleColors} />
               <div className={settingsList}>
                 <label className="flex items-center gap-3 py-3">
                   <span className="min-w-0 flex-1">
@@ -422,7 +451,7 @@ export function RoleEditor({ open, onClose, community, roleId, onBack }: { open:
             <section key={g.title} aria-label={g.title} className="flex flex-col gap-1.5">
               <h3 className={settingsHeading}>{g.title}</h3>
               <div className={settingsList}>
-                {g.permissions.map((p) => {
+                {g.permissions.filter((p) => p !== "seeServerVersion" || community.serverCan.serverVersion).map((p) => {
                   const text = PERMISSION_TEXT[p as Exclude<Permission, "unknown">];
                   const on = permissions.includes(p);
                   // You can take away what you can't do, but never give it.

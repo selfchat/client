@@ -49,7 +49,7 @@ import { errorMessage } from "../core/errors";
 import { useUi } from "../core/ui-store";
 import { useContextMenu, type MenuItem } from "./people";
 import { useCommunityAction } from "./community-dialogs";
-import { ROLE_DOT } from "./community-roles";
+import { ROLE_DOT } from "./role-color";
 import { menuAtButton } from "../lib/menu-point";
 import {
   FOLDER_COLORS,
@@ -620,6 +620,7 @@ function CommunityButton({
       <Avatar
         name={c.name}
         color={c.color}
+        src={c.picture}
         size="md"
         className={cn(
           "size-11 rounded-[14px] text-sm transition-[filter,opacity]",
@@ -788,7 +789,7 @@ function FolderButton({
         <span aria-hidden className={cn("grid gap-0.5", communities.length > 1 && "grid-cols-2")}>
           <span className="absolute -top-1 left-0 h-[5px] w-5 rounded-t-md bg-current" />
           {communities.slice(0, 4).map((c) => (
-            <Avatar key={c.id} name={c.name} color={c.color} size="sm" className={cn("rounded-[5px] text-[7px]", communities.length === 1 ? "size-6 text-[10px]" : "size-4")} />
+            <Avatar key={c.id} name={c.name} color={c.color} src={c.picture} size="sm" className={cn("rounded-[5px] text-[7px]", communities.length === 1 ? "size-6 text-[10px]" : "size-4")} />
           ))}
         </span>
       )}
@@ -934,7 +935,7 @@ export function FindCommunityDialog({ open, onClose }: { open: boolean; onClose:
                   onClick={() => pick(c)}
                   className={cn("flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5", i === at && "bg-hover")}
                 >
-                  <Avatar name={c.name} color={c.color} size="sm" />
+                  <Avatar name={c.name} color={c.color} src={c.picture} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{c.name}</span>
                   {folder && (
                     <span className="flex items-center gap-1 text-[12.5px] text-faint">

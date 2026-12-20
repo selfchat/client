@@ -121,6 +121,7 @@ export const tauriApi: CoreApi = {
   setOwnGifRelay: async (address) => {
     await un(commands.setOwnGifRelay(address));
   },
+  gifRelayVersion: () => un(commands.gifRelayVersion()),
   gifKeyServices: () => un(commands.gifKeyServices()),
   setGifKey: async (service, key) => {
     await un(commands.setGifKey(service, key));
@@ -299,6 +300,20 @@ export const tauriApi: CoreApi = {
   createCommunityInvite: (communityId, maxUses, expiresAt) => un(commands.createCommunityInvite(communityId, maxUses, expiresAt)),
   communityInvites: (communityId) => un(commands.communityInvites(communityId)),
   communityServerStatus: (communityId) => un(commands.communityServerStatus(communityId)),
+  setCommunityPicture: async (communityId, kind, picture) => {
+    await un(commands.setCommunityPicture(communityId, kind, picture));
+  },
+  removeCommunityPicture: async (communityId, kind) => {
+    await un(commands.removeCommunityPicture(communityId, kind));
+  },
+  deleteCommunity: async (communityId) => {
+    await un(commands.deleteCommunity(communityId));
+  },
+  communityBans: (communityId) => un(commands.communityBans(communityId)),
+  liftCommunityBan: async (communityId, identity) => {
+    await un(commands.liftCommunityBan(communityId, identity));
+  },
+  communityModeratorLog: (communityId, before) => un(commands.communityModeratorLog(communityId, before)),
   updateCommunityChannel: async (communityId, channelId, name, topic, voiceLimit) => {
     await un(commands.updateCommunityChannel(communityId, channelId, name, topic, voiceLimit));
   },

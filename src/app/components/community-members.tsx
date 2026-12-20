@@ -9,23 +9,14 @@ import { CommunityOwnerBadge } from "./community-owner";
 import { UserRound } from "@selfchat/ui/icons";
 import { Avatar, Pane, PaneHeader, cn } from "@selfchat/ui";
 import { useChats, useContacts, useProfile } from "../core/queries";
-import { ME, memberContact, roleOf, type Community, type Member, type RoleColor } from "../core/communities";
+import { roleText } from "./role-color";
+import { ME, memberContact, roleOf, type Community, type Member } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { useProfileTrigger } from "./profile-card";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import { statusText } from "./custom-status";
 import { bannerStyle } from "../lib/banner";
 import { DoingLine, doingText, useDoing } from "./member-doing";
-
-/** Names in a role's colour. Spelled out so the styles are generated. */
-export const ROLE_TEXT: Record<RoleColor, string> = {
-  volt: "text-role-volt",
-  aqua: "text-role-aqua",
-  sky: "text-role-sky",
-  lilac: "text-role-lilac",
-  rose: "text-role-rose",
-  amber: "text-role-amber",
-};
 
 export function MembersPane({ community, className }: { community: Community; className?: string }) {
   const groups = useMemo(() => memberGroups(community), [community]);
@@ -80,6 +71,7 @@ function MemberRow({ community, member: m, known, onContextMenu }: {
 }) {
   const trigger = useProfileTrigger(m.id === ME ? known?.identityId : m.id);
   const role = roleOf(community, m);
+  const color = roleText(m.roleColor);
   const offline = m.status === "offline";
   // What the app knows of them: you, and people you've added.
   const status = statusText(known?.status);
@@ -103,7 +95,7 @@ function MemberRow({ community, member: m, known, onContextMenu }: {
         )}
         <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />
         <span className="relative min-w-0 flex-1">
-          <span className={cn("flex items-center gap-1 text-[14px]", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
+          <span style={color.style} className={cn("flex items-center gap-1 text-[14px]", color.className)}>
             <span className="truncate">{m.name}</span>
             {m.owner && <CommunityOwnerBadge />}
             {m.id === ME && <span className="shrink-0 font-normal text-faint">(you)</span>}

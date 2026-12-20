@@ -2,20 +2,21 @@ import { communitySettingsHash, isCommunityEditor, readCommunitySettings } from 
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Info, Folder, Hash, Volume2, Ban, Flag, Link, LogOut, MoreHorizontal, Pencil, Search, Settings, ShieldCheck, Smile, Trash2, Upload, UserMinus, UserPlus, UserRound, Users } from "@selfchat/ui/icons";
+import { ArrowLeft, Info, Folder, Hash, Volume2, Ban, Flag, Link, LogOut, MoreHorizontal, Pencil, Search, Settings, FileText, ShieldCheck, Smile, Trash2, Upload, UserMinus, UserPlus, UserRound, Users } from "@selfchat/ui/icons";
 import { Avatar, Button, Input, Select, cn, fade } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { EMOJI_FILE_MAX, EMOJI_TYPES, emojiNameFrom, validEmojiName } from "../lib/community-emoji";
-import { canManageChannels, canBan, canRemove, isBelowMe, may, memberContact, ME, roleOf, useCommunities, type Community, type CommunityEmoji, type Member } from "../core/communities";
+import { canManageChannels, canBan, canRemove, isBelowMe, may, meIn, memberContact, ME, roleOf, useCommunities, type Community, type CommunityEmoji, type Member } from "../core/communities";
 import { useChats, useContacts, useProfile } from "../core/queries";
 import { useUi } from "../core/ui-store";
 import { InvitesList, OverviewSection, CommunitySettingsEditor, useCommunityAction, useCommunityDialog, type SettingsSection } from "./community-dialogs";
 import { RolesSection } from "./community-roles";
 import { ReportsSection } from "./community-reports";
-import { ROLE_TEXT } from "./community-members";
+import { BansSection, ModeratorLogSection } from "./community-moderation";
+import { communityBannerStyle } from "./community-pictures";
+import { roleText } from "./role-color";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import { CommunityOwnerBadge } from "./community-owner";
-import { bannerStyle } from "../lib/banner";
 import { SettingsNavGroup, SettingsNavIcon, SettingsNavMark, SettingsWindow, settingsList, settingsNavItem, useEscapeToClose } from "./settings-window";
 import { menuAtButton } from "../lib/menu-point";
 
@@ -62,12 +63,28 @@ export const SECTIONS: Section[] = [
   },
   { id: "invites", label: "Invites", group: "People", icon: Link, shown: (c) => may(c, "invite"), description: () => "Invite links that still work, and who made them." },
   {
+    id: "bans",
+    label: "Bans",
+    group: "People",
+    icon: Ban,
+    shown: (c) => c.serverCan.bans && may(c, "banMembers"),
+    description: (c) => `People who can't join ${c.name}, until you lift their ban.`,
+  },
+  {
     id: "reports",
     label: "Reports",
     group: "Moderation",
     icon: Flag,
     shown: (c) => may(c, "manageMessages"),
     description: (c) => `Messages and people reported in ${c.name}, until someone deals with them.`,
+  },
+  {
+    id: "log",
+    label: "Moderator log",
+    group: "Moderation",
+    icon: FileText,
+    shown: (c) => c.serverCan.moderatorLog && may(c, "manageMessages"),
+    description: () => "What moderators did, the newest first.",
   },
 ];
 
@@ -129,12 +146,15 @@ function SettingsPage({ community: c, page, target, onClose }: { community: Comm
               </div>
             </SettingsNavGroup>
           ))}
-          <div className="mt-3 border-t border-line pt-3 max-md:hidden">
-            <button type="button" onClick={leaveIt} className="flex w-full items-center gap-3 rounded-[10px] px-3 py-2 text-left text-[14px] text-danger hover:bg-danger/10">
-              <LogOut className="size-4" />
-              Leave community
-            </button>
-          </div>
+          {/* The owner can't leave: deleting it is in Overview. */}
+          {!meIn(c)?.owner && (
+            <div className="mt-3 border-t border-line pt-3 max-md:hidden">
+              <button type="button" onClick={leaveIt} className="flex w-full items-center gap-3 rounded-[10px] px-3 py-2 text-left text-[14px] text-danger hover:bg-danger/10">
+                <LogOut className="size-4" />
+                Leave community
+              </button>
+            </div>
+          )}
         </nav>
       )}
     >
@@ -217,10 +237,10 @@ function CommunityCard({ community: c }: { community: Community }) {
   const online = c.members.filter((m) => m.status && m.status !== "offline").length;
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-      <div className="h-24" style={bannerStyle(null, c.color)} />
+      <div className="h-24" style={communityBannerStyle(c)} />
       <div className="px-4 pb-4">
         <span className="-mt-8 mb-2.5 flex w-fit rounded-[22px] bg-surface p-1">
-          <Avatar name={c.name} color={c.color} size="lg" />
+          <Avatar name={c.name} color={c.color} src={c.picture} size="lg" />
         </span>
         <p className="truncate font-display text-[15px] font-semibold">{c.name}</p>
         <p className="mt-0.5 flex items-center gap-3 text-[12.5px] text-muted">
@@ -290,6 +310,10 @@ function SectionBody({ community: c, section, onClose }: { community: Community;
           <InvitesList community={c} />
         </div>
       );
+    case "bans":
+      return <BansSection community={c} />;
+    case "log":
+      return <ModeratorLogSection community={c} />;
     case "reports":
       return <ReportsSection community={c} onClose={onClose} onRemove={(id) => show("removeMember", c.id, id)} />;
   }
@@ -354,6 +378,7 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
   const identity = m.id === ME ? profile?.identityId : m.id;
   const known = m.id === ME ? profile : contacts.find((x) => x.identityId === m.id);
   const role = roleOf(c, m);
+  const color = roleText(m.roleColor);
   const tags = c.roles.filter((r) => !r.everyone && !r.owner && m.roles.includes(r.id));
   const items = (rect: DOMRect): MenuItem[] => {
     const list: MenuItem[] = [];
@@ -376,7 +401,7 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
       {menu.menu}
       <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />
       <span className="min-w-0 flex-1">
-        <span className={cn("flex items-center gap-1 text-[14px] font-medium", m.roleColor ? ROLE_TEXT[m.roleColor] : "text-fg")}>
+        <span style={color.style} className={cn("flex items-center gap-1 text-[14px] font-medium", color.className)}>
           <span className="truncate">{m.name}</span>
           {m.owner && <CommunityOwnerBadge />}
           {m.id === ME && <span className="shrink-0 font-normal text-faint">(you)</span>}

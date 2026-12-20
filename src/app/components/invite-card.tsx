@@ -70,10 +70,11 @@ export function InviteCard({ link }: { link: string }) {
   }
 
   const p = preview.data;
-  const joined = p.joined || communities.some((c) => c.id === p.id);
+  const yours = communities.find((c) => c.id === p.id);
+  const joined = p.joined || !!yours;
   return (
     <div className={shell}>
-      <Avatar name={p.name} color={communities.find((c) => c.id === p.id)?.color ?? colorFor(p.id)} size="md" />
+      <Avatar name={p.name} color={yours?.color ?? colorFor(p.id)} src={yours?.picture} size="md" />
       <span className="min-w-0 flex-1">
         <span className="block text-[11.5px] tracking-wide text-muted uppercase">Community invite</span>
         <span className="block truncate font-medium">{p.name}</span>

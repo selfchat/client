@@ -4,6 +4,7 @@
  * server of yours (or a friend's that shares GIF search) always searches
  * first; this says what happens without one.
  */
+import { ServerVersion } from "./server-version";
 import { Fragment, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
@@ -174,11 +175,14 @@ export function OwnRelay({ saved, onSaved, onCancel }: { saved: string | null; o
   };
   if (!editing && saved) {
     return (
-      <div className="flex items-center gap-2 border-b border-line pb-3 pl-7">
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-muted">{saved}</span>
-        <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
-          Change
-        </Button>
+      <div className="border-b border-line pb-3 pl-7">
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-muted">{saved}</span>
+          <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+            Change
+          </Button>
+        </div>
+        <RelayVersion address={saved} />
       </div>
     );
   }
@@ -222,6 +226,18 @@ export function OwnRelay({ saved, onSaved, onCancel }: { saved: string | null; o
       </p>
       {error && <p className="text-[12.5px] text-danger">{error}</p>}
     </form>
+  );
+}
+
+/** Which version your own GIF relay runs, and whether a newer one is out. */
+function RelayVersion({ address }: { address: string }) {
+  const version = useQuery({ queryKey: ["gifRelayVersion", address], queryFn: () => api.gifRelayVersion(), staleTime: 10 * 60_000, retry: false });
+  // Until it's chosen there's no version to show.
+  if (version.isSuccess && !version.data) return null;
+  return (
+    <div className="text-[12.5px] text-faint">
+      {version.isPending ? "Checking its version…" : version.data ? <ServerVersion status={version.data} name="selfchat-gif-relay" update="Update it where it runs." /> : errorMessage(version.error)}
+    </div>
   );
 }
 

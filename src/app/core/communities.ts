@@ -8,7 +8,8 @@ import { create } from "zustand";
 import { isTauri } from "@tauri-apps/api/core";
 import { moveCategory, moveChannel, placeOf, type Place } from "../lib/channel-order";
 import { AVATAR_COLORS, api, type Contact } from "./api";
-import type { CommunityView, GameActivity, OutgoingFile } from "./bindings";
+import type { CommunityServerCan, CommunityView, GameActivity, OutgoingFile, PictureKind } from "./bindings";
+import { roleColorFrom, roleHex, type RoleColor } from "../lib/role-colors";
 import {
   ALL_PERMISSIONS,
   EVERYONE,
@@ -29,24 +30,6 @@ import { sampleCommunities } from "./mock-communities";
 // `api`: api.ts loads the preview's samples, which load this file, so `api`
 // isn't ready yet while this file starts.
 export const LIVE = isTauri() && import.meta.env.VITE_SELFCHAT_DEMO !== "1";
-
-/** The colours a role can have: the brand's role tokens. */
-export type RoleColor = "volt" | "aqua" | "sky" | "lilac" | "rose" | "amber";
-
-export const ROLE_COLORS: RoleColor[] = ["volt", "aqua", "sky", "lilac", "rose", "amber"];
-
-/**
- * The role colours as name colours: the Graphite values of the role
- * tokens, which `nameStyle` makes readable on either theme.
- */
-export const ROLE_HEX: Record<RoleColor, string> = {
-  volt: "#c8f542",
-  aqua: "#5ee6d0",
-  sky: "#7cb8ff",
-  lilac: "#c9a2ff",
-  rose: "#ff8fa3",
-  amber: "#f2b544",
-};
 
 export interface Role {
   id: string;
@@ -156,6 +139,11 @@ export interface Community {
   /** Its server can search its messages, and keep emoji of its own. */
   canSearch: boolean;
   canHaveEmoji: boolean;
+  /** Its picture and banner, as addresses for <img>. */
+  picture?: string | null;
+  banner?: string | null;
+  /** What else its server can do: an older one can't, so it isn't offered. */
+  serverCan: CommunityServerCan;
 }
 
 /** One of a community's own emoji: `file` is its picture, fetched like a file in a message. */
@@ -222,6 +210,10 @@ interface CommunitiesState {
   deleteCategory: (communityId: string, categoryId: string, channels?: string[]) => Promise<void>;
   /** The owner changes the community's name or description. */
   updateCommunity: (communityId: string, change: { name?: string; description?: string }) => Promise<void>;
+  /** Gives the community a picture or banner (a data URL), or takes it away (null). */
+  setPicture: (communityId: string, kind: PictureKind, picture: string | null) => Promise<void>;
+  /** Deletes it for everyone in it; the owner only. */
+  deleteCommunity: (communityId: string) => Promise<void>;
   /** Removes someone, and with `ban` stops them joining again. */
   removeMember: (communityId: string, memberId: string, ban: boolean) => Promise<void>;
   /** Makes a role just above everyone; returns its id. */
@@ -477,6 +469,21 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
       return get().reload(communityId);
     }
     get().update(communityId, (c) => ({ ...c, name: name?.trim() || c.name, description: description ?? c.description }));
+  },
+  setPicture: async (communityId, kind, picture) => {
+    if (LIVE) {
+      if (picture) {
+        const [, mime = "", data = ""] = /^data:([^;]+);base64,(.*)$/s.exec(picture) ?? [];
+        await api.setCommunityPicture(communityId, kind, { path: null, data, name: kind, mime, width: null, height: null });
+      } else await api.removeCommunityPicture(communityId, kind);
+      return get().reload(communityId);
+    }
+    get().update(communityId, (c) => ({ ...c, [kind]: picture }));
+  },
+  deleteCommunity: async (id) => {
+    if (LIVE) await api.deleteCommunity(id);
+    left.add(id);
+    set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
   },
   removeMember: async (communityId, memberId, ban) => {
     if (LIVE) {
@@ -767,7 +774,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     ...v.roles.map((r) => ({
       id: r.id,
       name: r.id === EVERYONE ? "everyone" : r.name,
-      color: ROLE_COLORS.includes(r.color as RoleColor) ? (r.color as RoleColor) : null,
+      color: roleColorFrom(r.color),
       everyone: r.id === EVERYONE || undefined,
       position: r.position,
       permissions: r.permissions ?? [],
@@ -779,7 +786,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     const friend = who.friends.get(m.identity);
     const owner = m.identity === v.owner || m.role === "owner";
     const place = placeIn({ id: m.identity, roles: m.roles, owner }, roles);
-    const roleColor = (ROLE_COLORS.includes(m.roleColor as RoleColor) ? (m.roleColor as RoleColor) : null) ?? place.roleColor;
+    const roleColor = roleColorFrom(m.roleColor) ?? place.roleColor;
     return {
       id: you ? ME : m.identity,
       // You and your friends show as you know them; everyone else by the
@@ -788,7 +795,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       name: (you ? who.myName : friend?.name) || m.name.trim() || `Someone (${short(m.identity)})`,
       color: (you ? who.myColor : friend?.color) || colorFor(m.identity),
       // A role's colour shows instead of the one people pick themselves.
-      nameColor: (roleColor ? ROLE_HEX[roleColor] : (you ? who.myNameColor : friend ? friend.nameColor : m.nameColor)) || null,
+      nameColor: (roleColor ? roleHex(roleColor) : (you ? who.myNameColor : friend ? friend.nameColor : m.nameColor)) || null,
       roles: m.roles,
       owner,
       role: place.role,
@@ -856,6 +863,9 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
     emoji: v.emoji,
     canSearch: v.canSearch,
     canHaveEmoji: v.canHaveEmoji,
+    picture: v.picture && api.attachmentUrl("community", v.picture),
+    banner: v.banner && api.attachmentUrl("community", v.banner),
+    serverCan: v.serverCan,
   };
 }
 
