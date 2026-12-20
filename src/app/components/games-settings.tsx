@@ -23,7 +23,7 @@ import { lastPlayed, playTime, weekOf, type KnownGame } from "../lib/game-list";
 import { openGameActivity } from "./game-activity";
 import { GameTile } from "./game-tile";
 import { useMinute } from "./playing-now";
-import { ActionRow, GroupHeading, Row, SelectRow, SettingsNote, SwitchRow, settingsHeading, settingsList } from "./settings-ui";
+import { ActionRow, GroupHeading, Row, SelectRow, SettingsEmpty, SettingsNote, SwitchRow, settingsHeading, settingsLine, settingsList } from "./settings-ui";
 
 /** A search box appears once a list is longer than this. */
 const LONG = 8;
@@ -305,18 +305,18 @@ function AddGameDialog({ open, onClose }: { open: boolean; onClose: () => void }
   return (
     <Dialog open={open} onClose={onClose} title="Add a game" description="Choose your game from the programs open now.">
       {left && !left.length ? (
-        <p className="py-4 text-[13.5px] text-muted">Nothing else is open. Start your game, then come back here.</p>
+        <SettingsEmpty title="Nothing else is open" detail="Start your game, then come back here." />
       ) : (
-        <ul aria-busy={!left} className="-mx-2 flex max-h-80 min-h-24 flex-col gap-0.5 overflow-y-auto">
+        <ul aria-busy={!left} className={cn(settingsList, "max-h-80 min-h-24 overflow-y-auto")}>
           {left?.map((p) => (
-            <li key={p.path}>
+            <li key={p.path} className="border-b border-line last:border-b-0">
               <button
                 type="button"
                 onClick={() => {
                   add(p);
                   onClose();
                 }}
-                className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover"
+                className={cn(settingsLine, "flex w-full items-center gap-3 text-left hover:bg-hover")}
               >
                 <GameTile title={p.name} icon={p.icon} />
                 <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>

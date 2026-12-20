@@ -9,7 +9,7 @@
  * - `AskFriendsDialog`: on a new device, ask friends for help and get your
  *   recovery words back (the restore screen).
  */
-import { SelectRow, SettingsField as Field, settingsHeading, settingsList } from "./settings-ui";
+import { Row, SelectRow, SettingsField as Field, settingsHeading, settingsList } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -81,22 +81,20 @@ export function ChooseFriendsDialog({ open, onClose }: { open: boolean; onClose:
         {contacts.length < 2 ? (
           <p className="text-[13.5px] text-muted">You need at least two friends on selfchat to use friend recovery.</p>
         ) : (
-          <ul className="-mx-1 flex max-h-64 flex-col overflow-y-auto">
+          <ul className={cn(settingsList, "max-h-64 overflow-y-auto")}>
             {contacts.map((c) => {
               const on = picked.includes(c.identityId);
               return (
-                <li key={c.identityId}>
-                  <label className="flex cursor-pointer items-center gap-3 rounded-lg px-1 py-1.5 hover:bg-hover">
-                    <Checkbox
+                <li key={c.identityId} className="border-b border-line last:border-b-0">
+                  <Row as="label" title={c.name} picture={<Avatar name={c.name} color={c.color} src={c.avatar} size="sm" />}>
+                    <Checkbox aria-label={c.name}
                       checked={on}
                       disabled={!on && picked.length >= 10}
                       onCheckedChange={(v) =>
                         setPicked((p) => (v === true ? [...p, c.identityId] : p.filter((x) => x !== c.identityId)))
                       }
                     />
-                    <Avatar name={c.name} color={c.color} src={c.avatar} size="sm" />
-                    <span className="min-w-0 flex-1 truncate text-[13.5px]">{c.name}</span>
-                  </label>
+                  </Row>
                 </li>
               );
             })}

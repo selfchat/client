@@ -5,11 +5,12 @@
  * until you press Continue, and Settings › Mailbox and Settings › Files
  * change it later. They're only offered once this version knows them.
  */
+import { Row, settingsList } from "./settings-ui";
 import { useId, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight } from "@selfchat/ui/icons";
-import { Button, Spinner, cn, collapse, fade } from "@selfchat/ui";
+import { Button, Spinner, collapse, fade } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useAppState, useJoinSelfchatMailbox, useMailboxes, useUpdateSettings } from "../core/queries";
 import { isMobileDevice } from "../lib/platform";
@@ -38,43 +39,24 @@ function Options<T extends string>({
 }) {
   const name = useId();
   return (
-    <fieldset disabled={disabled} className="flex flex-col gap-2.5">
+    <fieldset disabled={disabled} className={settingsList}>
       <legend className="sr-only">{label}</legend>
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <div
-            key={o.value}
-            className={cn(
-              "rounded-2xl border transition-colors has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-focus",
-              on ? "border-volt/50 bg-volt-soft" : "border-line bg-surface hover:border-line-strong",
-            )}
-          >
-            <label className="flex cursor-pointer items-start gap-3.5 px-4 py-3.5">
-              <input type="radio" name={name} value={o.value} checked={on} onChange={() => onChange(o.value)} className="sr-only" />
-              <span
-                aria-hidden
-                className={cn(
-                  "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
-                  on ? "border-volt bg-volt" : "border-line-strong",
-                )}
-              >
-                {on && <span className="size-1.5 rounded-full bg-on-volt" />}
+          <div key={o.value} className="border-b border-line last:border-b-0">
+            <Row as="label" detail={o.detail} className="cursor-pointer border-0" title={
+              <span className="flex flex-wrap items-center gap-2">
+                {o.title}
+                {o.recommended && <span className="text-[12.5px] font-normal text-muted">Recommended</span>}
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-fg">
-                  {o.title}
-                  {o.recommended && (
-                    <span className="rounded-full border border-line bg-surface px-2 py-px text-[11.5px] font-normal text-muted">Recommended</span>
-                  )}
-                </span>
-                <span className="mt-0.5 block text-[13px] leading-relaxed text-muted">{o.detail}</span>
-              </span>
-            </label>
+            }>
+              <input type="radio" name={name} value={o.value} checked={on} onChange={() => onChange(o.value)} className="accent-volt" />
+            </Row>
             <AnimatePresence initial={false}>
               {on && o.children && (
                 <motion.div key="more" {...collapse} className="overflow-hidden">
-                  <div className="px-4">{o.children}</div>
+                  <div className="pb-3">{o.children}</div>
                 </motion.div>
               )}
             </AnimatePresence>

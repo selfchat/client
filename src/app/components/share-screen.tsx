@@ -1,4 +1,5 @@
-import { LinkRow, Row, SelectRow, SwitchRow, settingsDetail, settingsList, settingsMenuItem } from "./settings-ui";
+import { LinkRow, Row, SelectRow, SwitchRow, settingsDetail, settingsList, settingsMenuItem, settingsTab, settingsTabs } from "./settings-ui";
+import { SettingsNavMark } from "./settings-window";
 import { useMenuPosition } from "@selfchat/ui";
 /**
  * Share screen in a call, like the microphone and sound buttons: the button
@@ -15,7 +16,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { AppWindow, Check, ChevronUp, Cpu, Gamepad2, Monitor, MonitorUp, MonitorX, RefreshCw, Settings, Video, VideoOff } from "@selfchat/ui/icons";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
-import { Button, Dialog, Spinner, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
+import { Button, Dialog, Spinner, cn, collapse, popDown, popUp } from "@selfchat/ui";
 import { chooseScreen, setCamera, startScreenShare, stopScreenShare, useMyVideo, useScreenShare, type ShareOptions } from "../core/video";
 import { useCall } from "../core/queries";
 import { shareGameAudio } from "../core/native-capture";
@@ -190,10 +191,10 @@ const TABS = [
   { id: "device", label: "Devices", Icon: Video, empty: "No cameras or capture cards are connected." },
 ] as const;
 
-/** The options in a few words, for the picker's footer: "1080p · 30 fps". */
+/** The options in a few words, for the picker's footer: "1080p at 30 fps". */
 function optionsLine(o: ShareOptions): string {
   const res = o.maxHeight === 0 ? "Native resolution" : o.maxHeight === 2160 ? "4K" : `${o.maxHeight}p`;
-  return `${res} · ${o.maxFps} fps`;
+  return `${res} at ${o.maxFps} fps`;
 }
 
 /**
@@ -264,7 +265,7 @@ export function ScreenPicker() {
 
   return (
     <Dialog open={open} onClose={close} title={sharing ? "Share something else" : "Share your screen"} className="max-w-[920px]">
-      <div role="tablist" aria-label="What to share" className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1">
+      <div role="tablist" aria-label="What to share" className={settingsTabs}>
         {TABS.map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -272,12 +273,9 @@ export function ScreenPicker() {
             role="tab"
             aria-selected={tab === id}
             onClick={() => setTab(id)}
-            className={cn(
-              "relative isolate flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-[13.5px] whitespace-nowrap transition-colors",
-              tab === id ? "font-medium text-fg" : "text-muted hover:text-fg",
-            )}
+            className={settingsTab}
           >
-            {tab === id && <motion.span layoutId="share-picker-tab" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg bg-surface-2 shadow-sm" />}
+            {tab === id && <SettingsNavMark id="share-picker-tab" />}
             <Icon className="size-4" />
             {label}
           </button>
@@ -389,7 +387,7 @@ export function ScreenPicker() {
 /** Whether this window can share a screen at all. */
 export const CAN_SHARE_SCREEN = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia;
 
-/** "1080p · 30 fps": how you share your screen now. */
+/** "1080p at 30 fps": how you share your screen now. */
 export function useShareLine(): string {
   return optionsLine(useShareOptions((s) => s.options));
 }
@@ -546,7 +544,7 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
               <div className="my-1.5 h-px bg-line" />
               {rows.map((row) => (
                 <div key={row.id}>
-                  <LinkRow
+                  <LinkRow menu
                     title={row.title}
                     detail={row.choices.find((c) => c.value === row.value)?.label}
                     aria-expanded={section === row.id}

@@ -4,6 +4,9 @@ import { Check, ChevronRight } from "@selfchat/ui/icons";
 
 export const settingsStack = "flex flex-col [&>*+*]:mt-6 [&>[data-settings-heading]+*]:mt-3 [&>button]:self-start";
 export const settingsHeading = "font-display text-[15px] font-semibold leading-snug text-fg";
+export const settingsTabs = "flex flex-wrap gap-1 rounded-xl bg-surface-2 p-1";
+export const settingsTab =
+  "relative isolate flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-[13.5px] text-muted hover:text-fg aria-selected:font-medium aria-selected:text-fg";
 export const settingsList = "border-t border-line";
 export const settingsLine = "min-h-14 border-b border-line py-3 last:border-b-0";
 export const settingsDetail = "mt-0.5 text-[12.5px] leading-relaxed text-muted";
@@ -11,7 +14,7 @@ export const settingsDetail = "mt-0.5 text-[12.5px] leading-relaxed text-muted";
 export const settingsMenuItem =
   "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover focus-visible:bg-hover disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4";
 
-export const settingsTitle = "font-display text-[24px] leading-tight font-semibold tracking-tight text-fg [overflow-wrap:anywhere]";
+const settingsTitle = "font-display text-[24px] leading-tight font-semibold tracking-tight text-fg [overflow-wrap:anywhere]";
 
 export function SettingsHeader({ title, description, children, action }: {
   title: ReactNode;
@@ -100,18 +103,23 @@ export function ActionRow({ title, detail, children, ...props }: Pick<Words, "ti
   );
 }
 
-export function LinkRow({ icon, title, detail, value, onClick, ...props }: Pick<Words, "title" | "detail"> & {
+export function LinkRow({ icon, title, detail, value, onClick, menu, ...props }: Pick<Words, "title" | "detail"> & {
   icon?: ReactNode;
   value?: string;
-  onClick: () => void;
+  menu?: boolean;
+  onClick?: () => void;
   "aria-label"?: string;
   "aria-expanded"?: boolean;
   disabled?: boolean;
 }) {
   return (
     <button type="button" onClick={onClick} {...props}
-      className={cn(settingsLine, "group flex w-full items-center gap-3 text-left enabled:hover:bg-hover disabled:opacity-50")}>
-      <RowWords title={title} detail={detail} picture={icon && <span className="shrink-0 text-muted">{icon}</span>} />
+      className={cn(
+        "group flex w-full items-center gap-3 text-left enabled:hover:bg-hover disabled:opacity-50",
+        menu ? settingsMenuItem : settingsLine,
+      )}
+    >
+      <RowWords title={title} detail={detail} picture={icon && <span className="shrink-0 text-muted [&>svg]:size-4">{icon}</span>} />
       {value && <span className="text-[12.5px] text-muted">{value}</span>}
       {!props.disabled && <ChevronRight className="size-4 shrink-0 text-faint group-aria-expanded:rotate-90 group-hover:text-fg" />}
     </button>
@@ -142,7 +150,7 @@ export function SettingsPreview({ children }: { children: ReactNode }) {
   return <div className="overflow-hidden rounded-2xl border border-line bg-surface">{children}</div>;
 }
 
-export function SettingsEmpty({ icon, title, detail, children }: Words & { icon?: ReactNode; children?: ReactNode }) {
+export function SettingsEmpty({ icon, title, detail, children }: Pick<Words, "title" | "detail"> & { icon?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex flex-col items-center border-t border-line px-4 py-6 text-center">
       {icon && <span className="mb-2 text-muted [&>svg]:size-6">{icon}</span>}

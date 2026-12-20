@@ -449,21 +449,19 @@ function SendToFriends({ link }: { link: string }) {
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your friends" aria-label="Search your friends" className="pl-9" />
       </div>
-      <ul className="max-h-48 overflow-y-auto rounded-2xl border border-line bg-surface px-2 py-1">
+      <ul className={cn(settingsList, "max-h-48 overflow-y-auto")}>
         {friends.length === 0 ? (
           <li className="px-2 py-2.5 text-[13px] text-faint">No friends by that name.</li>
         ) : (
           friends.map(({ chat, person }) => (
-            <li key={chat}>
-              <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-hover">
-                <Avatar name={person!.name} color={person!.color} src={person!.avatar} size="sm" />
-                <span className="min-w-0 flex-1 truncate">{person!.name}</span>
+            <li key={chat} className="border-b border-line last:border-b-0">
+              <Row as="label" title={person!.name} picture={<Avatar name={person!.name} color={person!.color} src={person!.avatar} size="sm" />}>
                 <Checkbox
                   checked={picked.includes(chat)}
                   onCheckedChange={(on) => setPicked((p) => (on ? [...p, chat] : p.filter((x) => x !== chat)))}
                   aria-label={`Send to ${person!.name}`}
                 />
-              </label>
+              </Row>
             </li>
           ))
         )}
@@ -566,7 +564,7 @@ export function InvitesList({ community }: { community: Community }) {
                       <span className="min-w-0">
                         <span className="block truncate font-medium">{name(i.by)}</span>
                         <span className="block truncate text-[12px] text-faint @min-[480px]:hidden">
-                          {usesText(i)} · {i.expiresAt === null ? "Never expires" : `Expires ${whenText(i.expiresAt, Date.now())}`}
+                          {usesText(i)}<span className="ml-2">{i.expiresAt === null ? "Never expires" : `Expires ${whenText(i.expiresAt, Date.now())}`}</span>
                         </span>
                       </span>
                     </span>

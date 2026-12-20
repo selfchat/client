@@ -411,9 +411,9 @@ function statusText(s: BackupStorage) {
   if (!s.lastBackupAt) return noBackupText(s);
   const parts = [`Last backup ${new Date(s.lastBackupAt).toLocaleString()}`];
   if (s.backups !== null && s.bytes !== null) {
-    parts.push(`${s.backups} ${s.backups === 1 ? "backup" : "backups"}, ${formatSize(s.bytes)}`);
+    parts.push(`${s.backups} ${s.backups === 1 ? "backup" : "backups"}, ${formatSize(s.bytes).replace(" ", "\u00a0")}`);
   }
-  return `${parts.join(" · ")}`;
+  return parts.join(", ");
 }
 
 function StorageCard({ storage: s, name }: { storage: BackupStorage; name: string }) {

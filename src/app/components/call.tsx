@@ -876,7 +876,7 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
               <div className="my-1.5 h-px bg-line" />
               {d ? (
                 <>
-                  <LinkRow title={text.device} detail={chosenName} aria-expanded={picking} onClick={() => setPicking((p) => !p)} />
+                  <LinkRow menu title={text.device} detail={chosenName} aria-expanded={picking} onClick={() => setPicking((p) => !p)} />
                   <AnimatePresence initial={false}>
                     {picking && (
                       <motion.div key="list" {...collapse} className="overflow-hidden">

@@ -12,7 +12,7 @@ import { api, errorMessage, type Contact, type HoldSettings, type Settings } fro
 import { qk, useAppState, useContacts, useMailboxes } from "../core/queries";
 import { formatSize } from "../lib/images";
 import { isBuiltIn, mailboxName } from "../lib/mailboxes";
-import { GroupHeading, SelectRow, SwitchRow, settingsHeading, settingsLine, settingsList } from "./settings-ui";
+import { GroupHeading, SelectRow, SettingsNote, SwitchRow, settingsHeading, settingsLine, settingsList } from "./settings-ui";
 
 export const offersKey = ["mailbox-offers"] as const;
 
@@ -177,7 +177,7 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
           <h4 className={cn(settingsHeading, "mb-3")}>Held right now</h4>
           <div className={settingsList}>
             {held.data!.map((h) => (
-              <div key={h.identity ?? "me"} className="flex items-center gap-3 border-b border-line py-2.5 text-[13px] last:border-b-0">
+              <div key={h.identity ?? "me"} className={cn(settingsLine, "flex items-center gap-3 text-[13.5px]")}>
                 <Inbox className="size-4 text-faint" />
                 <span className="flex-1">
                   {h.name}: {h.messages} {h.messages === 1 ? "message" : "messages"}, {formatSize(h.bytes)}
@@ -199,11 +199,11 @@ export function HoldForFriends({ hasMailbox }: { hasMailbox: boolean }) {
           </div>
         </div>
       )}
-      <p className="px-1 text-[13px] leading-relaxed text-faint">
-        What a mailbox can see: that something arrived for an inbox, roughly when, and roughly how big (messages are padded
-        to a few fixed sizes). It can't read anything, can't tell who sent it, and doesn't know whose inbox is whose: each
-        person's inbox has a different name on every mailbox. What it stores is encrypted on its disk too.
-      </p>
+      <SettingsNote>
+        A mailbox sees roughly when a message arrives and how big it is. Messages come in a few fixed sizes,
+        stay encrypted on disk and use a different name for each person on each mailbox.
+        The mailbox can’t read them or tell who sent or received them.
+      </SettingsNote>
     </div>
   );
 }

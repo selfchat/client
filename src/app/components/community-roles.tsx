@@ -710,12 +710,12 @@ export function PermissionsEditor({ community, placeId }: { community: Community
             <SwitchRow
               title={`Same as ${parent.name}`}
               detail={following ? "Changing a permission here stops this channel following the category." : "This channel has its own permissions."}
-                checked={following}
-                disabled={!editable || change.busy}
-                onCheckedChange={(on) => {
-                  if (on) setRestore(parent.id);
-                  else void change.run(() => followCategory(community.id, channel.id, false));
-                }}
+              checked={following}
+              disabled={!editable || change.busy}
+              onCheckedChange={(on) => {
+                if (on) setRestore(parent.id);
+                else void change.run(() => followCategory(community.id, channel.id, false));
+              }}
             />
           )}
           <Row as="label" title={`Private ${word}`} picture={<Lock className="size-4 shrink-0 text-muted" />}

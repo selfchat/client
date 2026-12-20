@@ -10,12 +10,13 @@
  * The app reads the links to show what they are as they're pasted, and
  * shows where an invite leads before you join.
  */
-import { SettingsField as Field } from "./settings-ui";
+import { LinkRow, SettingsField as Field, settingsList, settingsTab, settingsTabs } from "./settings-ui";
+import { SettingsNavMark } from "./settings-window";
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, ArrowRight, ChevronRight, Eye, Laptop, LogIn, Plus, Server, Users } from "@selfchat/ui/icons";
-import { Button, Dialog, Input, Spinner, cn, collapse, slide, spring } from "@selfchat/ui";
+import { ArrowLeft, ArrowRight, Eye, Laptop, LogIn, Plus, Server, Users } from "@selfchat/ui/icons";
+import { Button, Dialog, Input, Spinner, collapse, slide } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import type { CommunityInvitePreview, CommunityView } from "../core/bindings";
 import { useCommunities } from "../core/communities";
@@ -98,22 +99,22 @@ export function CreateCommunityDialog({ open, start, onClose }: { open: boolean;
       <AnimatePresence mode="wait" initial={false}>
         <motion.div key={step} {...slide}>
           {step === "choose" && (
-            <div className="flex flex-col gap-2">
-              <CommunityChoice icon={<Plus />} title="Create a community" detail="Start your own, for a club, a team or your friends." onClick={() => setStep("create")} />
-              <CommunityChoice icon={<LogIn />} title="Join a community" detail="Use an invite link from someone who's in it." onClick={() => setStep("join")} />
+            <div className={settingsList}>
+              <LinkRow icon={<Plus />} title="Create a community" detail="Start your own, for a club, a team or your friends." onClick={() => setStep("create")} />
+              <LinkRow icon={<LogIn />} title="Join a community" detail="Use an invite link from someone who's in it." onClick={() => setStep("join")} />
             </div>
           )}
           {step === "create" && (
             <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <CommunityChoice icon={<Server />} title="Your own server" detail="A home server, a NAS or a rented server, with Docker." onClick={() => setStep("server")} />
-                <CommunityChoice
+              <div className={settingsList}>
+                <LinkRow icon={<Server />} title="Your own server" detail="A home server, a NAS or a rented server, with Docker." onClick={() => setStep("server")} />
+                <LinkRow
                   icon={<Users />}
                   title="A friend's server"
                   detail="They run the community server and send you its owner link."
                   onClick={() => toOwner("create")}
                 />
-                <CommunityChoice icon={<Laptop />} title="This computer" detail="Coming later. The community is open while this computer is on." disabled />
+                <LinkRow icon={<Laptop />} title="This computer" detail="Coming later. The community is open while this computer is on." disabled />
               </div>
               <PrivacyNote />
               <Footer onBack={() => setStep("choose")} />
@@ -146,7 +147,7 @@ function ServerSetup({ onBack, onNext }: { onBack: () => void; onNext: () => voi
   const [way, setWay] = useState<CommunitySetupWay>("compose");
   return (
     <div className="flex flex-col gap-4">
-      <div role="tablist" aria-label="How to set it up" className="flex w-fit flex-wrap gap-1 rounded-xl bg-surface-2 p-1">
+      <div role="tablist" aria-label="How to set it up" className={settingsTabs}>
         {COMMUNITY_SETUP_WAYS.map((w) => (
           <button
             key={w}
@@ -154,9 +155,9 @@ function ServerSetup({ onBack, onNext }: { onBack: () => void; onNext: () => voi
             type="button"
             aria-selected={way === w}
             onClick={() => setWay(w)}
-            className={cn("relative isolate rounded-lg px-3 py-1.5 text-[13px]", way === w ? "text-fg" : "text-muted hover:text-fg")}
+            className={settingsTab}
           >
-            {way === w && <motion.span layoutId="community-setup-way" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg bg-surface shadow-sm" />}
+            {way === w && <SettingsNavMark id="community-setup-way" />}
             {WAY_LABELS[w]}
           </button>
         ))}
@@ -398,7 +399,7 @@ function InvitePreview({ preview }: { preview: CommunityInvitePreview }) {
         {preview.description && <span className="mt-0.5 block text-[13px] text-muted">{preview.description}</span>}
         <span className="mt-1 block text-[12.5px] text-faint">
           {preview.members === 1 ? "1 member" : `${preview.members} members`}
-          {preview.joined && " · You're in it already"}
+          {preview.joined && ", and you're in it already"}
         </span>
       </div>
       <ServerRow server={preview.server} />
@@ -449,39 +450,5 @@ function Footer({ onBack, children }: { onBack: () => void; children?: React.Rea
       </Button>
       {children}
     </div>
-  );
-}
-
-/** One choice in the community dialog: an icon, a title and a line about it. */
-function CommunityChoice({
-  icon,
-  title,
-  detail,
-  onClick,
-  disabled,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  detail: string;
-  onClick?: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={cn(
-        "group flex w-full items-center gap-3.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition-colors",
-        disabled ? "cursor-not-allowed opacity-60" : "hover:border-line-strong hover:bg-hover",
-      )}
-    >
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-surface-2 text-volt-text [&_svg]:size-[18px]">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block font-medium">{title}</span>
-        <span className="block text-[12.5px] text-faint">{detail}</span>
-      </span>
-      {!disabled && <ChevronRight className="size-4 shrink-0 text-faint group-hover:text-fg" />}
-    </button>
   );
 }
