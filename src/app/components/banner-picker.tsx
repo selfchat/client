@@ -2,6 +2,7 @@
  * Choosing your profile banner: a colour, a gradient, or a picture of
  * your own.
  */
+import { settingsHeading } from "./settings-ui";
 import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CustomColor } from "./color-picker";
@@ -56,11 +57,11 @@ export function BannerPicker({
       <div className="flex flex-col gap-5">
         <div aria-hidden className="h-20 rounded-xl" style={bannerStyle(banner ?? current, color)} />
         <div>
-          <h3 className="mb-2 text-[12px] font-medium tracking-wide text-muted uppercase">Colours</h3>
+          <h3 className={cn(settingsHeading, "mb-3")}>Colours</h3>
           <div className="grid grid-cols-4 gap-2">{BANNER_COLORS.map((c) => swatch(colorBanner(c), `Colour ${c}`))}</div>
         </div>
         <div>
-          <h3 className="mb-2 text-[12px] font-medium tracking-wide text-muted uppercase">Gradients</h3>
+          <h3 className={cn(settingsHeading, "mb-3")}>Gradients</h3>
           <div className="grid grid-cols-3 gap-2">
             {BANNER_GRADIENTS.map((g) => swatch(gradientBanner(g), `Gradient from ${g[0]} to ${g[1]}`))}
           </div>

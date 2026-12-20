@@ -9,12 +9,13 @@
  * - `AskFriendsDialog`: on a new device, ask friends for help and get your
  *   recovery words back (the restore screen).
  */
+import { SelectRow, SettingsField as Field, settingsHeading, settingsList } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Loader2, ShieldCheck, Users } from "@selfchat/ui/icons";
 import { QRCodeSVG } from "qrcode.react";
-import { Avatar, Button, Checkbox, Dialog, Field, Select, Textarea, cn, slide, Shimmer } from "@selfchat/ui";
+import { Avatar, Button, Checkbox, Dialog, Textarea, cn, slide, Shimmer } from "@selfchat/ui";
 import { api, errorMessage, type HelpCheck, type HelpStatus } from "../core/api";
 import { useContacts } from "../core/queries";
 import { DocsLink } from "./docs-link";
@@ -101,16 +102,10 @@ export function ChooseFriendsDialog({ open, onClose }: { open: boolean; onClose:
             })}
           </ul>
         )}
-        <div className="mt-4 flex items-center justify-between gap-4 border-t border-line pt-4">
-          <div className="min-w-0">
-            <p className="text-[13.5px] font-medium">Friends needed to help</p>
-            <p className="text-[12.5px] text-faint">
-              {picked.length >= 2 ? `Any ${neededNow} of the ${picked.length} you chose.` : "Choose at least two friends."}
-            </p>
-          </div>
-          <Select
-            label="Friends needed to help"
-            size="sm"
+        <div className={settingsList}>
+          <SelectRow
+            title="Friends needed to help"
+            detail={picked.length >= 2 ? `Any ${neededNow} of the ${picked.length} you chose.` : "Choose at least two friends."}
             value={neededNow}
             disabled={picked.length < 2}
             onChange={setNeeded}
@@ -358,7 +353,7 @@ export function AskFriendsDialog({ open, onClose, onWords }: { open: boolean; on
                 <QRCodeSVG value={status.link} size={104} level="M" bgColor="#ffffff" fgColor="#141514" title="Help link" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-[12px] font-medium tracking-wide text-muted uppercase">Help code</p>
+                <p className={settingsHeading}>Help code</p>
                 <p className="font-mono text-xl tracking-widest text-fg">{status.code}</p>
                 <Button
                   size="sm"

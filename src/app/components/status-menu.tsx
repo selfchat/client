@@ -1,3 +1,4 @@
+import { settingsDetail, settingsMenuItem } from "./settings-ui";
 import { useMenuPosition } from "@selfchat/ui";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
@@ -165,14 +166,14 @@ export function MeCard() {
                 aria-checked={status === o.status}
                 onClick={() => (o.status === "online" ? choose("online", null) : setSub(o.status))}
                 className={cn(
-                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover",
+                  settingsMenuItem,
                   sub === o.status && "bg-hover",
                 )}
               >
                 <StatusIcon status={o.status} />
                 <span className="min-w-0 flex-1">
                   <span className={cn("block text-[13.5px]", status === o.status && "font-medium")}>{o.label}</span>
-                  {o.hint && <span className="block text-[11.5px] text-faint">{o.hint}</span>}
+                  {o.hint && <span className={cn(settingsDetail, "block")}>{o.hint}</span>}
                 </span>
                 {o.status !== "online" && <ChevronRight className="size-4 text-faint" />}
               </button>
@@ -189,7 +190,7 @@ export function MeCard() {
                       type="button"
                       role="menuitem"
                       onClick={() => choose(o.status, d.ms)}
-                      className="block w-full rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-hover"
+                      className={settingsMenuItem}
                     >
                       {d.label}
                     </button>

@@ -1,3 +1,4 @@
+import { LinkRow, SettingsNote, settingsDetail, settingsMenuItem } from "./settings-ui";
 import { elapsedClock } from "../lib/clock";
 import { useMenuPosition } from "@selfchat/ui";
 /**
@@ -9,7 +10,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronRight, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Minimize, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff } from "@selfchat/ui/icons";
+import { Check, ChevronUp, HeadphoneOff, Headphones, Mic, MicOff, Minimize, Settings, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Users, Video, VideoOff } from "@selfchat/ui/icons";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { sendNotification } from "@tauri-apps/plugin-notification";
@@ -866,7 +867,7 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
                 type="button"
                 role="menuitem"
                 onClick={() => void attempt(() => (kind === "microphone" ? api.setMicrophone(off) : api.setDeafened(!off)))}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-hover"
+                className={settingsMenuItem}
               >
                 <SwitchIcon className="size-4 text-muted" />
                 <span className="min-w-0 flex-1 truncate">{switchText}</span>
@@ -875,18 +876,7 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
               <div className="my-1.5 h-px bg-line" />
               {d ? (
                 <>
-                  <button
-                    type="button"
-                    aria-expanded={picking}
-                    onClick={() => setPicking((p) => !p)}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium">{text.device}</span>
-                      <span className="block truncate text-[11.5px] text-muted">{chosenName}</span>
-                    </span>
-                    <ChevronRight className={cn("size-4 shrink-0 text-muted transition-transform", picking && "rotate-90")} />
-                  </button>
+                  <LinkRow title={text.device} detail={chosenName} aria-expanded={picking} onClick={() => setPicking((p) => !p)} />
                   <AnimatePresence initial={false}>
                     {picking && (
                       <motion.div key="list" {...collapse} className="overflow-hidden">
@@ -909,15 +899,15 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
                   </div>
                   {kind === "microphone" && (
                     <div className="px-2.5 pt-1 pb-2">
-                      <p className="mb-1.5 text-[13px] font-medium">Microphone level</p>
+                      <p className="mb-1.5 text-[13.5px] font-medium">Microphone level</p>
                       <LevelMeter db={levels?.microphoneDb ?? null} thresholdDb={voice.settings?.inputMode === "voiceActivity" ? (levels?.thresholdDb ?? null) : null} />
                     </div>
                   )}
                   <AnimatePresence initial={false}>
                     {processed && voice.settings && (
                       <motion.div key="hint" {...collapse} className="overflow-hidden">
-                        <div className="mx-1 my-1 rounded-lg border border-line bg-surface px-2.5 py-2">
-                          <p className="text-[12px] text-muted">This microphone looks like another app's output. Turn off selfchat's processing to avoid doing it twice.</p>
+                        <div className="px-2.5 py-2">
+                          <SettingsNote>This microphone looks like another app's output. Turn off selfchat's processing to avoid doing it twice.</SettingsNote>
                           <Button size="sm" variant="link" className="text-[12px]" onClick={() => voice.change({ processing: processingOff(voice.settings!) })}>
                             Turn off processing
                           </Button>
@@ -947,11 +937,11 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
                           role="menuitemradio"
                           aria-checked={on}
                           onClick={() => voice.change({ inputMode: m.value })}
-                          className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-hover", on && "font-medium")}
+                          className={cn(settingsMenuItem, on && "font-medium")}
                         >
-                          <span className="flex size-4 shrink-0 items-center justify-center">{on && <Check className="size-4 text-volt-text" />}</span>
                           <span className="min-w-0 flex-1 truncate">{m.label}</span>
                           {m.value === "pushToTalk" && talkKey && <Kbd>{talkKey}</Kbd>}
+                          {on && <Check className="text-volt-text" />}
                         </button>
                       );
                     })}
@@ -966,7 +956,7 @@ function AudioMenu({ call, kind, above = false, big = false }: { call: CallInfo;
                   setOpen(false);
                   void navigate({ to: "/settings", hash: "voice" });
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-hover"
+                className={settingsMenuItem}
               >
                 <Settings className="size-4 text-muted" />
                 Voice and video settings
@@ -1041,13 +1031,13 @@ function DeviceList({
             role="menuitemradio"
             aria-checked={on}
             onClick={() => onChoose(item.id)}
-            className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-hover", on && "font-medium")}
+            className={cn(settingsMenuItem, on && "font-medium")}
           >
-            <span className="flex size-4 shrink-0 items-center justify-center">{on && <Check className="size-4 text-volt-text" />}</span>
             <span className="min-w-0 flex-1">
               <span className="block truncate">{item.name}</span>
-              {item.detail && <span className="block truncate text-[11.5px] font-normal text-faint">{item.detail}</span>}
+              {item.detail && <span className={cn(settingsDetail, "block font-normal")}>{item.detail}</span>}
             </span>
+            {on && <Check className="text-volt-text" />}
           </button>
         );
       })}

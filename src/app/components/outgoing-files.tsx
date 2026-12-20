@@ -9,7 +9,7 @@ import { useEffect, useState, type RefObject } from "react";
 import { plainText } from "../lib/markdown";
 import { AnimatePresence, motion } from "motion/react";
 import { CornerUpLeft, FileText, Film, Paperclip, Upload, X } from "@selfchat/ui/icons";
-import { collapse, fade } from "@selfchat/ui";
+import { Checkbox, collapse, fade } from "@selfchat/ui";
 import { api, type GifInfo, type Message, type OutgoingFile } from "../core/api";
 import { useAppState } from "../core/queries";
 import { useDraft, useDrafts } from "../core/drafts";
@@ -227,20 +227,15 @@ export function ComposerAbove({
               ))}
               {files.some((f) => f.kind === "image") && (
                 <label
-                  className="ml-1 flex shrink-0 items-center gap-1.5 text-[12px] text-muted"
+                  className="ml-1 flex shrink-0 items-center gap-2 text-[13.5px] font-medium"
                   data-tooltip={
                     outgoing.original
                       ? "Photos are sent as they are, including location and camera details."
                       : `Photos are resized to ${outgoing.maxPx} px, and location and camera details are removed.`
                   }
                 >
-                  <input
-                    type="checkbox"
-                    checked={outgoing.original}
-                    onChange={(e) => outgoing.setOriginal(e.target.checked)}
-                    className="accent-[var(--color-volt)]"
-                  />
                   Original quality
+                  <Checkbox checked={outgoing.original} onCheckedChange={(on) => outgoing.setOriginal(on === true)} />
                 </label>
               )}
             </div>

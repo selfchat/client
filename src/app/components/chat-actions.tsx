@@ -3,6 +3,7 @@
  * chat's own menu: mark it read or unread, close it, clear its history, and
  * in a direct chat ignore or block the other person.
  */
+import { Row, settingsList } from "./settings-ui";
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -273,18 +274,17 @@ export function ClearHistoryDialog({ open, onClose }: { open: boolean; onClose: 
         chat?.kind === "group" ? "The others keep" : `${name} keeps`
       } their copy. This can't be undone.`}
     >
-      <div role="radiogroup" aria-label="Which messages" className="flex flex-col gap-1">
+      <div role="radiogroup" aria-label="Which messages" className={settingsList}>
         {AGES.map((a) => (
-          <label key={a.label} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13.5px] hover:bg-hover">
+          <Row as="label" key={a.label} title={a.label}>
             <input
               type="radio"
               name="age"
               checked={age === a.days}
               onChange={() => setAge(a.days)}
-              className="accent-[var(--color-volt)]"
+              className="accent-volt"
             />
-            {a.label}
-          </label>
+          </Row>
         ))}
       </div>
       {error && <p className="mt-2 text-[12.5px] text-danger">{error}</p>}

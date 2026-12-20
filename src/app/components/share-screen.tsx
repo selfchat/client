@@ -1,3 +1,4 @@
+import { LinkRow, Row, SelectRow, SwitchRow, settingsDetail, settingsList, settingsMenuItem } from "./settings-ui";
 import { useMenuPosition } from "@selfchat/ui";
 /**
  * Share screen in a call, like the microphone and sound buttons: the button
@@ -11,10 +12,10 @@ import { useMenuPosition } from "@selfchat/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, Check, ChevronRight, ChevronUp, Cpu, Gamepad2, Monitor, MonitorUp, MonitorX, RefreshCw, Settings, Video, VideoOff } from "@selfchat/ui/icons";
+import { AppWindow, Check, ChevronUp, Cpu, Gamepad2, Monitor, MonitorUp, MonitorX, RefreshCw, Settings, Video, VideoOff } from "@selfchat/ui/icons";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
-import { Button, Dialog, Select, Spinner, Switch, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
+import { Button, Dialog, Spinner, cn, collapse, popDown, popUp, spring } from "@selfchat/ui";
 import { chooseScreen, setCamera, startScreenShare, stopScreenShare, useMyVideo, useScreenShare, type ShareOptions } from "../core/video";
 import { useCall } from "../core/queries";
 import { shareGameAudio } from "../core/native-capture";
@@ -284,17 +285,14 @@ export function ScreenPicker() {
       </div>
 
       {canDetectGames && call?.games && (tab === "window" || tab === "screen") && (
-        <div className="mt-3 flex items-center justify-between gap-4 rounded-xl bg-surface-2 px-3 py-2">
-          <div>
-            <p className="text-sm font-medium">Share sound</p>
-            <p className="text-[12.5px] text-muted">
-              {tab === "window"
-                ? "Everyone here hears this app and its other windows, even when your microphone is off."
-                : "Everyone here hears your computer's sound, apart from selfchat, even when your microphone is off."}
-            </p>
-          </div>
-          <Switch label="Share sound" checked={!!options.sound} onCheckedChange={(on) => set({ sound: on })} />
-        </div>
+        <SwitchRow
+          title="Share sound"
+          detail={tab === "window"
+            ? "Everyone here hears this app and its other windows, even when your microphone is off."
+            : "Everyone here hears your computer's sound, apart from selfchat, even when your microphone is off."}
+          checked={!!options.sound}
+          onCheckedChange={(on) => set({ sound: on })}
+        />
       )}
       <div role="list" aria-label={current.label} className="-mx-1 mt-4 grid max-h-[58vh] grid-cols-1 gap-x-4 gap-y-3 overflow-y-auto p-1 sm:grid-cols-2">
         {!sources ? (
@@ -312,7 +310,7 @@ export function ScreenPicker() {
                 onClick={() => share(s)}
                 className="group flex w-full min-w-0 flex-col gap-2 rounded-xl p-1 text-left"
               >
-                <span className="relative aspect-video w-full overflow-hidden rounded-lg bg-black ring-1 ring-line transition-shadow group-hover:ring-2 group-hover:ring-volt group-focus-visible:ring-2 group-focus-visible:ring-volt">
+                <span className="relative aspect-video w-full overflow-hidden rounded-lg bg-ground ring-1 ring-line group-hover:ring-2 group-hover:ring-volt group-focus-visible:ring-2 group-focus-visible:ring-volt">
                   {s.thumbnail ? (
                     <img src={s.thumbnail} alt="" draggable={false} className="h-full w-full object-contain" />
                   ) : (
@@ -320,8 +318,8 @@ export function ScreenPicker() {
                       <Video className="size-8" />
                     </span>
                   )}
-                  {s.primary && <span className="absolute top-2 left-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] text-white">Main screen</span>}
-                  <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+                  {s.primary && <span className="absolute top-2 left-2 rounded-md bg-canvas/90 px-1.5 py-0.5 text-[11.5px] text-fg">Main screen</span>}
+                  <span className="absolute inset-0 flex items-center justify-center bg-ground/45 opacity-0 group-hover:opacity-100">
                     <span className="flex items-center gap-1.5 rounded-lg bg-volt px-3 py-1.5 text-[13px] font-medium text-on-volt">
                       <MonitorUp className="size-4" />
                       Share
@@ -352,25 +350,15 @@ export function ScreenPicker() {
       <AnimatePresence initial={false}>
         {settings && (
           <motion.div key="settings" {...collapse} className="overflow-hidden">
-            <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] text-muted">Resolution</span>
-                <Select label="Resolution" value={options.maxHeight} onChange={(v) => set({ maxHeight: v })} options={RESOLUTIONS} />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] text-muted">Frame rate</span>
-                <Select label="Frame rate" value={options.maxFps} onChange={(v) => set({ maxFps: v })} options={FRAME_RATES} />
-              </div>
+            <div className={cn(settingsList, "mt-4")}>
+              <SelectRow title="Resolution" value={options.maxHeight} onChange={(v) => set({ maxHeight: v })} options={RESOLUTIONS} />
+              <SelectRow title="Frame rate" value={options.maxFps} onChange={(v) => set({ maxFps: v })} options={FRAME_RATES} />
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      <div className="mt-4 flex items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[13.5px] font-medium">Tuned to what you share</p>
-          <p className="truncate text-[12px] text-muted">{optionsLine(options)}</p>
-        </div>
+      <Row className="mt-4" title="Tuned to what you share" detail={optionsLine(options)}>
         {/* A quick way to the setting that matters here. */}
         <Button
           variant="ghost"
@@ -393,7 +381,7 @@ export function ScreenPicker() {
         >
           <Settings />
         </Button>
-      </div>
+      </Row>
     </Dialog>
   );
 }
@@ -558,18 +546,12 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
               <div className="my-1.5 h-px bg-line" />
               {rows.map((row) => (
                 <div key={row.id}>
-                  <button
-                    type="button"
+                  <LinkRow
+                    title={row.title}
+                    detail={row.choices.find((c) => c.value === row.value)?.label}
                     aria-expanded={section === row.id}
                     onClick={() => setSection((s) => (s === row.id ? null : row.id))}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium">{row.title}</span>
-                      <span className="block truncate text-[11.5px] text-muted">{row.choices.find((c) => c.value === row.value)?.label}</span>
-                    </span>
-                    <ChevronRight className={cn("size-4 shrink-0 text-muted transition-transform", section === row.id && "rotate-90")} />
-                  </button>
+                  />
                   <AnimatePresence initial={false}>
                     {section === row.id && (
                       <motion.div key="list" {...collapse} className="overflow-hidden">
@@ -584,7 +566,7 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
                                 row.pick(c.value);
                                 setSection(null);
                               }}
-                              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-hover"
+                              className={settingsMenuItem}
                             >
                               <span className="min-w-0 flex-1 truncate">{c.label}</span>
                               {c.value === row.value && <Check className="size-4 shrink-0 text-volt-text" />}
@@ -602,11 +584,11 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
                   role="menuitemcheckbox"
                   aria-checked={!!options.sound}
                   onClick={() => set({ sound: !options.sound })}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
+                  className={settingsMenuItem}
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block text-[13px] font-medium">Share sound</span>
-                    <span className="block text-[11.5px] text-muted">{sharing ? "From the next thing you share." : "Everyone hears what you share."}</span>
+                    <span className={cn(settingsDetail, "block")}>{sharing ? "From the next thing you share." : "Everyone hears what you share."}</span>
                   </span>
                   {options.sound && <Check className="size-4 shrink-0 text-volt-text" />}
                 </button>

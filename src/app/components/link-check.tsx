@@ -1,3 +1,4 @@
+import { Row } from "./settings-ui";
 import { useState } from "react";
 import { create } from "zustand";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -52,12 +53,9 @@ function Body({ url, onClose }: { url: string; onClose: () => void }) {
           url
         )}
       </p>
-      <label className="mt-4 flex items-center gap-2.5 text-[13.5px]">
+      <Row as="label" className="mt-4" title={`Trust links to ${site} from now on`}>
         <Checkbox checked={trust} onCheckedChange={(v) => setTrust(v === true)} />
-        <span>
-          Trust links to <span className="font-medium">{site}</span> from now on
-        </span>
-      </label>
+      </Row>
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>
           Go back

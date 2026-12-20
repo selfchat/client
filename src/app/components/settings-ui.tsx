@@ -7,6 +7,10 @@ export const settingsHeading = "font-display text-[15px] font-semibold leading-s
 export const settingsList = "border-t border-line";
 export const settingsLine = "min-h-14 border-b border-line py-3 last:border-b-0";
 export const settingsDetail = "mt-0.5 text-[12.5px] leading-relaxed text-muted";
+/** Menu choices keep the menu's hit area, focus handling and keyboard navigation. */
+export const settingsMenuItem =
+  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover focus-visible:bg-hover disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4";
+
 export const settingsTitle = "font-display text-[24px] leading-tight font-semibold tracking-tight text-fg [overflow-wrap:anywhere]";
 
 export function SettingsHeader({ title, description, children, action }: {
