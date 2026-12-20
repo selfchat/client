@@ -52,7 +52,7 @@ export function CallDetailsDialog({
   const video = videoBoxes(sending, [...videoHub.rates.entries()], name);
   const hadVideo = samples.some((x) => x.video.sendKbps + x.video.receiveKbps > 0);
   return (
-    <Dialog open={open} onClose={onClose} title="Call details" description={description} className="max-w-3xl">
+    <Dialog open={open} onClose={onClose} title="Call details" description={description} className="max-w-5xl">
       {!s ? (
         <p className="text-[13px] text-muted">
           <Shimmer>Gathering call details…</Shimmer>
@@ -65,9 +65,9 @@ export function CallDetailsDialog({
           )}
           <Timeline samples={samples} video={hadVideo} />
           {call.group && s.connections.length > 0 && <ConnectionList rows={s.connections} name={name} server={server} />}
-          <div className="gap-x-10 sm:columns-2">
+          <div className="grid items-start gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
             {[...detailGroups(s, { server }), ...video].map((g) => (
-              <section key={g.title} className="mb-6 break-inside-avoid">
+              <section key={g.title} className="mb-6 min-w-0">
                 <h3 className="truncate text-[13.5px] font-medium text-fg">{g.title}</h3>
                 <Numbers rows={g.rows} className="mt-1.5" />
               </section>
@@ -98,17 +98,17 @@ function Verdict({ call, s, server, voiceKbps }: { call: CallInfo; s: CallStats;
         : `The channel asks for ${voiceKbps} kbps.`
     : "Sound quality is automatic.";
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+    <div className="grid items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]">
       <div className="flex min-w-0 items-center gap-3.5">
         <SignalBars quality={call.reconnecting ? null : s.quality} className="h-7 gap-[3px] [&>span]:w-[5px]" />
         <div className="min-w-0">
           <Shimmer active={checking} className="block font-display text-[22px] leading-tight font-semibold text-fg">
             {word}
           </Shimmer>
-          <p className="mt-0.5 text-[13px] text-muted">{sentence}</p>
+          <p className="mt-0.5 text-[13px] text-muted tabular-nums">{sentence}</p>
         </div>
       </div>
-      <p className="max-w-64 text-[12px] leading-relaxed text-faint sm:text-right">
+      <p className="max-w-64 text-[12px] leading-relaxed text-faint sm:w-64 sm:text-right">
         Voice at <span className="text-muted tabular-nums">{s.bitrateKbps} kbps</span>. {setting}
       </p>
     </div>
@@ -159,6 +159,9 @@ function Timeline({ samples, video }: { samples: CallSample[]; video: boolean })
   const [picked, setPicked] = useState("latency");
   const current = metrics.find((m) => m.id === picked) ?? metrics[0]!;
   const now = (v: number | null | undefined) => (v == null ? "–" : v >= 10 ? Math.round(v).toString() : v.toFixed(v ? 1 : 0));
+  // Each value keeps the width of the widest it's been this minute, so the
+  // tabs don't jump about as the numbers tick.
+  const width = (m: Metric) => Math.max(2, ...m.series.flatMap((sr) => sr.values.map((v) => now(v).length)));
   return (
     <section aria-label="The last minute">
       <div role="tablist" aria-label="Show" className="flex flex-wrap gap-x-7 border-b border-line">
@@ -178,7 +181,9 @@ function Timeline({ samples, video }: { samples: CallSample[]; video: boolean })
                 {m.series.map((sr, i) => (
                   <span key={sr.label} className="flex items-center gap-1.5" aria-label={`${sr.label} ${now(sr.values.at(-1))} ${m.unit}`}>
                     {m.series.length > 1 && <span aria-hidden className={cn("size-1.5 rounded-full", SERIES[i]!.fill, !on && "opacity-60")} />}
-                    <span aria-hidden>{now(sr.values.at(-1))}</span>
+                    <span aria-hidden className="inline-block" style={{ minWidth: `${width(m)}ch` }}>
+                      {now(sr.values.at(-1))}
+                    </span>
                   </span>
                 ))}
                 <span aria-hidden className="text-[12px] font-normal text-faint">{m.unit}</span>
