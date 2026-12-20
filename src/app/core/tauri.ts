@@ -163,6 +163,7 @@ export const tauriApi: CoreApi = {
   },
   removeFriend: (identity) => un(commands.removeFriend(identity)),
   befriend: (identity) => un(commands.befriend(identity)),
+  meetMember: (identity, name, friend) => un(commands.meetMember(identity, name, friend)),
   block: async (identity) => {
     await un(commands.block(identity));
   },
@@ -281,6 +282,10 @@ export const tauriApi: CoreApi = {
   communityPins: (communityId, channelId) => un(commands.communityPins(communityId, channelId)),
   editCommunityMessage: async (communityId, messageId, text) => {
     await un(commands.editCommunityMessage(communityId, messageId, text));
+  },
+  resendCommunityMessage: (channelId, nonce) => un(commands.resendCommunityMessage(channelId, nonce)),
+  deleteWaitingMessage: async (communityId, channelId, nonce) => {
+    await un(commands.deleteWaitingMessage(communityId, channelId, nonce));
   },
   deleteCommunityMessage: async (communityId, messageId) => {
     await un(commands.deleteCommunityMessage(communityId, messageId));

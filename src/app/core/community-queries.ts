@@ -15,6 +15,9 @@ export const communityMessagesKey = (channelId: string) => ["community-messages"
 /** Whether each channel has older messages than the ones loaded. */
 const older = new Map<string, boolean>();
 
+/** Messages being handed to their server right now, by their `local-` id. */
+const sending = new Set<string>();
+
 /** Whether there are older messages to load in a channel. */
 export function communityHasOlder(channelId: string): boolean {
   return older.get(channelId) ?? false;
@@ -34,12 +37,13 @@ export function useCommunityMessages(communityId: string, channelId: string, ena
       const first = page.messages[0];
       const kept = first ? was.filter((m) => m.sentAt < first.sentAt && !m.id.startsWith("local-")) : [];
       if (!kept.length) older.set(channelId, page.more);
-      // Messages still on their way stay, unless the server's copy is already here.
+      // Yours that aren't on the server yet: as the core keeps them, and any
+      // just sent, unless the server's copy is already here.
+      const arrived = (m: Message) => page.messages.some((p) => p.mine && p.body === m.body && p.sentAt >= m.sentAt - 60_000);
       const now = qc.getQueryData<Message[]>(communityMessagesKey(channelId)) ?? [];
-      const sending = now.filter(
-        (m) => m.id.startsWith("local-") && !page.messages.some((p) => p.mine && p.body === m.body && p.sentAt >= m.sentAt - 60_000),
-      );
-      return [...kept, ...page.messages, ...sending];
+      const waiting = page.waiting.filter((m) => !sending.has(m.id) || !arrived(m));
+      const fresh = now.filter((m) => sending.has(m.id) && !page.waiting.some((w) => w.id === m.id) && !arrived(m));
+      return [...kept, ...page.messages, ...waiting, ...fresh];
     },
     enabled,
     structuralSharing: (old, now) => sameMessages(old as Message[] | undefined, now as Message[]),
@@ -128,21 +132,56 @@ export function useSendCommunityMessage(communityId: string, channelId: string) 
         call: null,
         media: "show",
       };
+      sending.add(temp.id);
       qc.setQueryData<Message[]>(communityMessagesKey(channelId), [...old, temp]);
       return { tempId: temp.id };
     },
+    // It comes back as the server's copy, or still waiting for the server.
     onSuccess: (msg, _vars, ctx) => {
+      // What's shown already knows more, like the text it replies to.
+      if (msg.status === "waiting") return;
       void playSound("sent");
       qc.setQueryData<Message[]>(communityMessagesKey(channelId), (old) =>
         [...(old ?? []).filter((m) => m.id !== ctx?.tempId && m.id !== msg.id), msg].sort((a, b) => a.sentAt - b.sentAt),
       );
     },
-    // Not sent. Messages don't wait for the server yet, so say why.
+    // The server refused it: it stays, to send again or delete.
     onError: (e, _vars, ctx) => {
-      qc.setQueryData<Message[]>(communityMessagesKey(channelId), (old) => (old ?? []).filter((m) => m.id !== ctx?.tempId));
+      void playSound("notSent");
+      qc.setQueryData<Message[]>(communityMessagesKey(channelId), (old) =>
+        (old ?? []).map((m) => (m.id === ctx?.tempId ? { ...m, status: "failed" as const, attachments: m.attachments.map((f) => ({ ...f, fetching: false })) } : m)),
+      );
       alert(`Your message wasn't sent. ${errorMessage(e)}`);
     },
+    onSettled: (_msg, _e, _vars, ctx) => {
+      if (ctx) sending.delete(ctx.tempId);
+      void qc.invalidateQueries({ queryKey: communityMessagesKey(channelId) });
+    },
   });
+}
+
+/** Your own id for a message that isn't on its server yet, from the one it shows with. */
+const nonceOf = (id: string) => id.replace(/^local-/, "");
+
+/** Sends a channel message its server refused again. */
+export async function resendCommunityMessage(qc: QueryClient, m: Message) {
+  try {
+    await api.resendCommunityMessage(m.chatId, nonceOf(m.id));
+  } catch (e) {
+    alert(`Your message wasn't sent. ${errorMessage(e)}`);
+  } finally {
+    await qc.invalidateQueries({ queryKey: communityMessagesKey(m.chatId) });
+  }
+}
+
+/** Deletes a channel message of yours that hasn't reached its server. */
+export async function deleteWaitingMessage(qc: QueryClient, communityId: string, m: Message) {
+  try {
+    await api.deleteWaitingMessage(communityId, m.chatId, nonceOf(m.id));
+    qc.setQueryData<Message[]>(communityMessagesKey(m.chatId), (old) => (old ?? []).filter((x) => x.id !== m.id));
+  } catch (e) {
+    alert(errorMessage(e));
+  }
 }
 
 /**

@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { Ban, Check, Flag, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
+import { Ban, Flag, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
 import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
 import { nameStyle } from "../lib/readable-colors";
 import type { Contact, Presence, UserStatus } from "../core/api";
@@ -101,9 +101,6 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
   const self = ownCommunity?.members.find((m) => m.id === ownCommunity.me);
   // Someone from one of your communities, if that's where you know them from.
   const fromCommunity = isMe ? null : findMember(identity, communityId);
-  const requested = useCommunities((s) => s.requested.includes(identity));
-  const requestFriend = useCommunities((s) => s.request);
-  const [note, setNote] = useState(false);
   // Made once: the card places itself again whenever this changes.
   const communityMember = fromCommunity?.member;
   const communityContact = useMemo(() => (communityMember ? memberContact(communityMember) : undefined), [communityMember]);
@@ -306,14 +303,12 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
             </Button>
           ) : contact!.blocked ? null : !direct && !contact!.friend && fromCommunity ? (
             <div className="flex flex-col gap-2">
-              <Button variant="primary" className="w-full" onClick={() => setNote(true)}>
+              <Button variant="primary" className="w-full" onClick={go(() => void actions.messageMember(contact!))}>
                 <MessageCircle /> Message
               </Button>
-              <Button className="w-full" disabled={requested} onClick={() => requestFriend(identity)}>
-                {requested ? <Check /> : <UserPlus />}
-                {requested ? "Friend request sent" : "Send a friend request"}
+              <Button className="w-full" onClick={() => void actions.requestMember(contact!)}>
+                <UserPlus /> Send a friend request
               </Button>
-              {note && <p className="text-[12.5px] text-faint">Sample only: this will start a message request to {contact!.name}.</p>}
             </div>
           ) : direct ? (
             <Button variant="primary" className="w-full" onClick={go(() => void navigate({ to: "/direct/$chatId", params: { chatId: direct.id } }))}>

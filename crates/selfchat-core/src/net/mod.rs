@@ -210,6 +210,10 @@ pub struct Net {
     community_reads: Mutex<HashMap<String, u64>>,
     /// Wakes the community loop: your name may have changed.
     community_wake: Arc<Notify>,
+    /// Channel messages on their way to their server, by nonce.
+    community_sending: Mutex<HashSet<String>>,
+    /// Held while a channel's waiting messages are sent, by channel.
+    community_flushes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The game each community was last told you're playing, by server and
     /// community, and the ones being told now.
     community_games: Mutex<community::Told>,
@@ -383,6 +387,8 @@ impl Net {
             latest_releases: Default::default(),
             community_reads: Mutex::new(HashMap::new()),
             community_wake: Arc::new(Notify::new()),
+            community_sending: Mutex::new(HashSet::new()),
+            community_flushes: Mutex::new(HashMap::new()),
             community_games: Mutex::default(),
             community_files: community_files::CommunityFiles::new(core.files_dir().with_file_name("community-files")),
             restocked: Mutex::new(HashMap::new()),

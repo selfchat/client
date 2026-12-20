@@ -10,7 +10,7 @@ import { Button, Pane, Spinner } from "@selfchat/ui";
 import { useCommunities, type Community } from "../core/communities";
 
 const TITLE = "This community isn't responding";
-const DETAIL = "Its server may be offline or down for maintenance. It reconnects by itself once the server is back.";
+const DETAIL = "Its server may be offline or down for maintenance. What you write is sent once it's back.";
 
 /** Asks the community's server again; `busy` while it's asking. */
 function useTryAgain(communityId: string) {
@@ -52,7 +52,7 @@ export function CommunityOfflinePage({ community }: { community: Community }) {
   );
 }
 
-/** A bar under a channel's header: what's here may be out of date, and you can't send. */
+/** A bar under a channel's header: what's here may be out of date, and what you write waits. */
 export function CommunityOfflineBar({ community }: { community: Community }) {
   return (
     <div role="status" className="flex items-center gap-3 border-b border-line bg-danger/10 px-4 py-2">

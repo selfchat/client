@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 use selfchat_proto::community as proto;
 
-use crate::store::StoredCommunity;
+use crate::store::{StoredCommunity, WaitingMessage};
 use crate::{AttachmentInfo, Core, Message, MessageStatus, ReactionInfo, ReplyPreview, Result};
 
 /// A community you're in, with its channels and members.
@@ -220,6 +220,9 @@ pub struct CommunityMessagePage {
     pub messages: Vec<Message>,
     /// There are older messages.
     pub more: bool,
+    /// Yours that haven't reached the server: waiting for it, or refused
+    /// (with the newest page only). Their ids start with `local-`.
+    pub waiting: Vec<Message>,
 }
 
 /// An invite you made, to share.
@@ -428,6 +431,68 @@ pub(crate) fn message(m: proto::Message, me: &str, others: &[proto::Message]) ->
     }
 }
 
+/// The id a channel message shows with until its server gives it one.
+pub(crate) fn waiting_id(nonce: &str) -> String {
+    format!("local-{nonce}")
+}
+
+/// A message that hasn't reached its community server yet, as the app's
+/// [`Message`].
+pub(crate) fn waiting(m: WaitingMessage, me: &str, others: &[proto::Message]) -> Message {
+    let reply_to = m.reply_to.as_ref().map(|id| {
+        let original = others.iter().find(|o| &o.id == id);
+        ReplyPreview {
+            id: id.clone(),
+            author_id: original.map(|o| o.author.clone()),
+            snippet: original.map(|o| o.text.chars().take(120).collect()).unwrap_or_default(),
+        }
+    });
+    let file_name = |f: &crate::OutgoingFile| {
+        let from_path = || f.path.as_deref().and_then(|p| p.rsplit(['/', '\\']).next()).unwrap_or("file").to_string();
+        crate::rich::clean_file_name(&f.name.clone().unwrap_or_else(from_path))
+    };
+    let refused = m.error.is_some();
+    Message {
+        id: waiting_id(&m.nonce),
+        chat_id: m.channel,
+        author_id: me.into(),
+        mine: true,
+        body: m.body,
+        sent_at: m.sent_at,
+        status: if refused { MessageStatus::Failed } else { MessageStatus::Waiting },
+        reply_to,
+        mentions: m.mentions,
+        attachments: m
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let name = file_name(f);
+                AttachmentInfo {
+                    id: format!("local-{}-{i}", m.nonce),
+                    mime: crate::rich::clean_mime(f.mime.as_deref().filter(|m| !m.is_empty()).unwrap_or_else(|| crate::rich::mime_for(&name))),
+                    name,
+                    size: 0,
+                    width: f.width,
+                    height: f.height,
+                    ready: false,
+                    fetching: !refused,
+                    progress: 0.0,
+                    thumb: f.thumb.clone(),
+                }
+            })
+            .collect(),
+        embed: None,
+        forwarded: false,
+        edited_at: None,
+        reactions: Vec::new(),
+        pinned: false,
+        deleted: false,
+        call: None,
+        media: crate::MediaRule::Show,
+    }
+}
+
 /// Meta key: when the column of communities last changed (ms), to sync it.
 const RAIL_AT: &str = "community_rail_changed_at";
 
@@ -503,6 +568,22 @@ impl Core {
             m.media = rule;
         }
         m
+    }
+
+    pub(crate) fn put_waiting(&self, m: &WaitingMessage) -> Result<()> {
+        self.with(|s| s.store.put_waiting(m))
+    }
+
+    pub(crate) fn waiting_messages(&self, channel: Option<&str>) -> Result<Vec<WaitingMessage>> {
+        self.with(|s| s.store.waiting_messages(channel))
+    }
+
+    pub(crate) fn set_waiting_error(&self, nonce: &str, error: Option<&str>) -> Result<bool> {
+        self.with(|s| s.store.set_waiting_error(nonce, error))
+    }
+
+    pub(crate) fn delete_waiting(&self, nonce: &str) -> Result<bool> {
+        self.with(|s| s.store.delete_waiting(nonce))
     }
 
     pub(crate) fn community_renamed(&self, id: &str, name: &str) -> Result<()> {

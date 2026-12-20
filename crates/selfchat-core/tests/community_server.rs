@@ -6,6 +6,8 @@
 //!     SELFCHAT_TEST_OWNER_LINK='selfchat://community-owner/…' \
 //!       cargo test -p selfchat-core --test community_server -- --ignored --nocapture
 //!
+//! `messages_wait_for_the_server` starts the server itself.
+//!
 //! Each run uses up one owner link (`selfchat-community owner-link` makes another).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -434,4 +436,100 @@ async fn eventually_empty(net: &Net) {
         assert!(started.elapsed() < Duration::from_secs(20), "still in a community after 20 s");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// The community server, started by this test and stopped with it.
+struct Server(std::process::Child);
+
+impl Server {
+    /// Starts it on `dir`; returns its owner link the first time.
+    fn start(dir: &std::path::Path) -> (Self, Option<String>) {
+        let first = !dir.join("server.key").exists();
+        let bin = std::env::var("SELFCHAT_TEST_COMMUNITY_SERVER").expect("SELFCHAT_TEST_COMMUNITY_SERVER");
+        let log = std::fs::File::create(dir.join("log.txt")).unwrap();
+        let errors = log.try_clone().unwrap();
+        let child = std::process::Command::new(bin).arg("--data-dir").arg(dir).arg("run").stdout(log).stderr(errors).spawn().unwrap();
+        let server = Self(child);
+        // Its link is printed once it's up; only the first time, so a later
+        // start waits for the line saying it can be reached.
+        let started = Instant::now();
+        loop {
+            let out = std::fs::read_to_string(dir.join("log.txt")).unwrap_or_default();
+            let link = out.split_whitespace().find(|w| w.starts_with("selfchat://community-owner/")).map(String::from);
+            if link.is_some() || (!first && out.contains("community server reachable")) {
+                return (server, link);
+            }
+            assert!(started.elapsed() < Duration::from_secs(30), "the server didn't start: {out}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Messages written while the server is away wait, survive closing the
+/// app, and go in order once it's back. One it refuses stays as not sent.
+///
+///     SELFCHAT_TEST_COMMUNITY_SERVER=…/selfchat-community \
+///       cargo test -p selfchat-core --test community_server messages_wait -- --ignored
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the community server's program: set SELFCHAT_TEST_COMMUNITY_SERVER"]
+async fn messages_wait_for_the_server() {
+    use selfchat_core::MessageStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let (server, link) = Server::start(dir.path());
+    let cfg = NetConfig { mdns: false, ..NetConfig::default() };
+    let home = tempfile::tempdir().unwrap();
+    let secrets = MemorySecrets::default();
+    let core = Arc::new(Core::open(home.path(), Box::new(secrets)).unwrap());
+    core.create_account("Alice", "#c8f542").unwrap();
+    let net = Net::start(core.clone(), cfg).await.unwrap();
+    let made = net.create_community(&link.expect("an owner link"), "Book club").await.unwrap();
+    let general = made.channels.iter().find(|c| c.kind == "text").unwrap().id.clone();
+    let page = || async { net.community_messages(&made.id, &general, None).await };
+    net.send_community_message(&made.id, &general, "Before", "n0", None, vec![], vec![]).await.unwrap();
+
+    drop(server);
+    let file = selfchat_core::OutgoingFile {
+        path: None,
+        data: Some("aGVsbG8=".into()),
+        name: Some("notes.txt".into()),
+        mime: Some("text/plain".into()),
+        width: None,
+        height: None,
+        thumb: None,
+    };
+    let first = net.send_community_message(&made.id, &general, "First", "n1", None, vec![file], vec![]);
+    let first = first.await.unwrap();
+    assert_eq!((first.id.as_str(), first.status, first.attachments[0].name.as_str()), ("local-n1", MessageStatus::Waiting, "notes.txt"));
+    for (nonce, text) in [("n2", "Second"), ("n3", "Deleted"), ("n4", "Third")] {
+        assert_eq!(net.send_community_message(&made.id, &general, text, nonce, None, vec![], vec![]).await.unwrap().status, MessageStatus::Waiting);
+    }
+    net.delete_waiting_message(&made.id, &general, "n3").unwrap();
+
+    let (_server, _) = Server::start(dir.path());
+    let started = Instant::now();
+    let after = loop {
+        assert!(started.elapsed() < Duration::from_secs(90), "still waiting after 90 s");
+        match page().await {
+            Ok(p) if p.waiting.is_empty() => break p,
+            _ => tokio::time::sleep(Duration::from_millis(500)).await,
+        }
+    };
+    println!("all sent {:?} after the server came back", started.elapsed());
+    let bodies: Vec<&str> = after.messages.iter().map(|m| m.body.as_str()).collect();
+    assert_eq!(bodies, ["Before", "First", "Second", "Third"]);
+    assert_eq!(after.messages[1].attachments.len(), 1);
+
+    // Refused: it stays, and can be sent again or deleted.
+    let gone = "no-such-channel";
+    assert!(net.send_community_message(&made.id, gone, "Lost", "n5", None, vec![], vec![]).await.is_err());
+    assert!(net.resend_community_message(gone, "n5").await.is_err());
+    net.delete_waiting_message(&made.id, gone, "n5").unwrap();
+    assert!(net.resend_community_message(gone, "n5").await.is_err(), "deleted");
 }

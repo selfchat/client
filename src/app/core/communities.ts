@@ -181,7 +181,6 @@ interface CommunitiesState {
   lastChannel: Record<string, string>;
   lastCommunity: string | null;
   /** People you sent a friend request to from a community. */
-  requested: string[];
   update: (id: string, fn: (c: Community) => Community) => void;
   open: (communityId: string, channelId: string | null) => void;
   readCommunity: (id: string) => void;
@@ -199,7 +198,6 @@ interface CommunitiesState {
   addChannel: (communityId: string, channel: { name: string; kind: "text" | "voice"; categoryId: string | null; roles?: string[] }) => Promise<string>;
   /** Adds a category after the others; returns its id. */
   addCategory: (communityId: string, name: string) => Promise<string>;
-  request: (identity: string) => void;
   /** Renames a channel, changes its topic or a voice channel's limit (0 for none); left-out fields stay. Throws with words to show. */
   updateChannel: (communityId: string, channelId: string, change: { name?: string; topic?: string; voiceLimit?: number; slowModeSeconds?: number; voiceKbps?: number }) => Promise<void>;
   deleteChannel: (communityId: string, channelId: string) => Promise<void>;
@@ -315,7 +313,6 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   },
   lastChannel: {},
   lastCommunity: null,
-  requested: [],
   update: (id, fn) => set((s) => ({ communities: s.communities.map((c) => (c.id === id ? fn(c) : c)) })),
   open: (communityId, channelId) => {
     set((s) => ({ lastCommunity: communityId, lastChannel: channelId ? { ...s.lastChannel, [communityId]: channelId } : s.lastChannel }));
@@ -381,7 +378,6 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     get().update(communityId, (c) => recompute({ ...c, categories: [...c.categories, { id, name, channels: [], folded: false, overrides: [], can: [] }] }));
     return id;
   },
-  request: (identity) => set((s) => ({ requested: [...new Set([...s.requested, identity])] })),
   updateChannel: async (communityId, channelId, { name, topic, voiceLimit, slowModeSeconds, voiceKbps }) => {
     if (LIVE) {
       try {
@@ -960,6 +956,11 @@ export function findMember(identity: string, first?: string): { member: Member; 
     if (member) return { member, community };
   }
   return null;
+}
+
+/** The communities you share with someone, by name. */
+export function sharedCommunities(communities: Community[], identity: string): string[] {
+  return communities.filter((c) => c.members.some((m) => m.id === identity)).map((c) => c.name);
 }
 
 /** A member as a person: what profile cards, search and the composer's @ list take. */

@@ -386,9 +386,6 @@ interface TextChannelProps extends ChannelProps {
   onTogglePins: () => void;
 }
 
-/** Shown in place of the message box while the community's server isn't answering. */
-const OFFLINE_PLACEHOLDER = "You can send again once the server is back";
-
 function TextChannel({ community, channel, membersShown, onToggleMembers, pinsShown, onTogglePins }: TextChannelProps) {
   const narrow = useNarrow();
   const custom = useCommunityEmoji();
@@ -405,7 +402,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
   const setReplyTo = (m: Message | null) => updateDraft(channel.id, { replyTo: m });
   const [forwarding, setForwarding] = useState<Message | null>(null);
   const offline = !!community.offline;
-  const outgoing = useOutgoingFiles(channel.id, composer, !offline);
+  const outgoing = useOutgoingFiles(channel.id, composer);
   const gifs = useGifsAvailable();
   const { pins, pin } = useChannelPins(community, channel);
 
@@ -494,7 +491,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
 
   return (
     <Pane main className="relative min-w-0 flex-1">
-      <DropOverlay shown={outgoing.dragging && !offline} to={`#${channel.name}`} note="Up to 10 files, 100 MB each. Everyone in the channel can see them." />
+      <DropOverlay shown={outgoing.dragging} to={`#${channel.name}`} note="Up to 10 files, 100 MB each. Everyone in the channel can see them." />
       <ForwardDialog message={forwarding} onClose={() => setForwarding(null)} />
       <ChannelHeader
         community={community}
@@ -575,23 +572,23 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
         initialText={draft.text}
         onTextChange={(text) => text !== draft.text && updateDraft(channel.id, { text })}
         onTyping={LIVE ? (on) => on && void api.communityTyping(community.id, channel.id).catch(() => {}) : undefined}
-        disabled={offline || !canSend}
+        disabled={!canSend}
         ref={composer}
         placeholder={
-          offline ? OFFLINE_PLACEHOLDER : !canSend ? "You can't send messages in this channel" : narrow ? `#${channel.name}` : `Message #${channel.name}`
+          !canSend ? "You can't send messages in this channel" : narrow ? `#${channel.name}` : `Message #${channel.name}`
         }
         onSend={(t) => void submit(t)}
         canSendEmpty={outgoing.files.length > 0}
         people={mentionable}
         format={livePieces}
         emoji={channelEmoji}
-        onPasteFiles={offline || !canAttach ? undefined : outgoing.pasted}
+        onPasteFiles={!canAttach ? undefined : outgoing.pasted}
         onEditLast={editLast}
         onEscape={() => setReplyTo(null)}
         tools={(insert) => (
           <ExpressionButtons onEmoji={insert} onGif={sendGif} gifs={gifs.shown && !offline ? gifs : undefined} />
         )}
-        leading={offline || !canAttach ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
+        leading={!canAttach ? undefined : <AttachButton onPick={() => void outgoing.pick()} />}
         footer={outgoing.preparing ? "Preparing files…" : undefined}
         above={<ComposerAbove replyTo={replyTo} people={people} onStopReplying={() => setReplyTo(null)} outgoing={outgoing} />}
       />

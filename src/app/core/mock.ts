@@ -3,6 +3,7 @@
  * and no Rust build. Data lives in this browser's localStorage only, and
  * nothing here is encrypted: it is for designing screens, not for chatting.
  */
+import { findMember, memberContact } from "./communities";
 import type {
   CallInfo,
   CoreEvent,
@@ -1407,6 +1408,20 @@ export const mockApi: CoreApi = {
     persist();
     return summary(chatId);
   },
+  async meetMember(identity, name, friend) {
+    let c = db.contacts.find((x) => x.identityId === identity);
+    if (!c) {
+      const found = findMember(identity);
+      if (!found) throw new CoreError("You don't share a community with them any more.");
+      c = { ...memberContact(found.member), name, addedAt: Date.now() };
+      db.contacts.push(c);
+    }
+    if (friend) return mockApi.befriend(identity);
+    const chatId = `dm-${identity}`;
+    if (!db.chats.some((x) => x.id === chatId)) db.chats.push({ id: chatId, members: [identity], readUpTo: 0, createdAt: Date.now() });
+    persist();
+    return summary(chatId);
+  },
   async block(identity) {
     const c = db.contacts.find((x) => x.identityId === identity);
     if (c) Object.assign(c, { blocked: true, friend: false });
@@ -1871,8 +1886,12 @@ export const mockApi: CoreApi = {
   },
   async leaveCommunity() {},
   async communityMessages() {
-    return { messages: [], more: false };
+    return { messages: [], more: false, waiting: [] };
   },
+  async resendCommunityMessage() {
+    throw new CoreError("Communities need the desktop app.");
+  },
+  async deleteWaitingMessage() {},
   async sendCommunityMessage() {
     throw new CoreError("Communities need the desktop app.");
   },

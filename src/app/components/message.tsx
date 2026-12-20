@@ -3,8 +3,9 @@ import { useMenuPosition } from "@selfchat/ui";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openLink } from "./link-check";
 import { Ban, Copy, CornerUpLeft, ExternalLink, Eye, EyeOff, FileLock2, Flag, Forward, Info, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2 } from "@selfchat/ui/icons";
+import { useQueryClient } from "@tanstack/react-query";
 import { useResend } from "../core/queries";
-import { communityOfMessage } from "../core/community-queries";
+import { communityOfMessage, deleteWaitingMessage, resendCommunityMessage } from "../core/community-queries";
 import { findChannel } from "../core/communities";
 import { AnimatePresence, motion } from "motion/react";
 import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, popDown, reactionPop, spring } from "@selfchat/ui";
@@ -41,7 +42,8 @@ export interface Person {
 const STATUS_TEXT = { waiting: "Waiting", stored: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent" } as const;
 
 /** Who a waiting message is waiting for: the friend's name, or "the others" in a group. */
-function waitingText(people: Map<string, Person>, me: string): string {
+function waitingText(people: Map<string, Person>, me: string, inChannel: boolean): string {
+  if (inChannel) return "Waiting for the community's server";
   const others = [...people.entries()].filter(([id]) => id !== me);
   return others.length === 1 ? `Waiting for ${others[0][1].name} to come online` : "Waiting for the others to come online";
 }
@@ -234,6 +236,7 @@ function ChatMessageRow({
   const local = m.id.startsWith("local-");
   const failed = m.mine && m.status === "failed";
   const resend = useResend(m.chatId);
+  const qc = useQueryClient();
   const mentionsMe = !m.mine && m.mentions.includes(me);
   const profile = useProfileTrigger(m.authorId);
   const actions = usePeopleActions();
@@ -286,7 +289,13 @@ function ChatMessageRow({
   const inCommunity = !!communityOfMessage(m);
   /** What you can do with this message: the More menu, and right-click. */
   const messageItems = (): MenuItem[] => {
-    if (local) return m.body ? [{ label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) }] : [];
+    if (local) {
+      const community = communityOfMessage(m);
+      return [
+        ...(m.body ? [{ label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) }] : []),
+        ...(community ? [{ label: "Delete", icon: <Trash2 />, run: () => void deleteWaitingMessage(qc, community, m), danger: true }] : []),
+      ];
+    }
     if (m.deleted) return inCommunity ? [] : [{ label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true }];
     const items: (MenuItem | false | "" | undefined | null)[] = [
       m.mine && m.body !== undefined && { label: "Edit", icon: <Pencil />, run: () => onEdit(true) },
@@ -347,7 +356,7 @@ function ChatMessageRow({
   const ticks =
     m.mine && m.status !== "failed" && !m.deleted && (!findChannel(m.chatId) || m.status === "waiting") ? (
       <span
-        data-tooltip={m.status === "waiting" ? waitingText(people, me) : STATUS_TEXT[m.status]}
+        data-tooltip={m.status === "waiting" ? waitingText(people, me, !!findChannel(m.chatId)) : STATUS_TEXT[m.status]}
         className="inline-flex text-faint"
       >
         <StatusIcon status={m.status} />
@@ -535,7 +544,7 @@ function ChatMessageRow({
             <StatusIcon status="failed" /> Not sent
             <button
               type="button"
-              onClick={() => resend.mutate(m.id)}
+              onClick={() => (local && inCommunity ? void resendCommunityMessage(qc, m) : resend.mutate(m.id))}
               disabled={resend.isPending}
               data-tooltip="Send it again"
               className="ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium hover:bg-danger/10"

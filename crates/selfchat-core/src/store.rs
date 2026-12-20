@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, SearchFilter, SearchHas, Settings};
 
-const SCHEMA_VERSION: i64 = 41;
+const SCHEMA_VERSION: i64 = 42;
 
 /// A community you're in, as kept on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,21 @@ pub struct StoredCommunity {
     pub relay: Option<String>,
     /// The last event seen from its server, for catching up.
     pub last_event: i64,
+}
+
+/// A channel message that hasn't reached its community server yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitingMessage {
+    pub nonce: String,
+    pub community: String,
+    pub channel: String,
+    pub body: String,
+    pub reply_to: Option<String>,
+    pub files: Vec<crate::OutgoingFile>,
+    pub mentions: Vec<String>,
+    pub sent_at: i64,
+    /// Why the server refused it; none while it waits.
+    pub error: Option<String>,
 }
 
 /// Where a device was last reached: (device, relay, direct addresses).
@@ -483,8 +498,30 @@ CREATE TABLE wallpapers (
 );
 ";
 
+/// Channel messages that haven't reached their community server yet, in the
+/// order you wrote them. `error` is why the server refused one; without it,
+/// the message goes when the server answers again. `nonce` is the app's own
+/// id for it, so sending twice never posts twice.
+/// Also notes when people who aren't your friends now stopped being so (see
+/// [`Store::note_not_friends`]).
+const MIGRATION_42: &str = "
+CREATE TABLE community_outbox (
+    nonce        TEXT PRIMARY KEY,
+    community_id TEXT NOT NULL,
+    channel      TEXT NOT NULL,
+    body         TEXT NOT NULL,
+    reply_to     TEXT,
+    files        TEXT NOT NULL DEFAULT '[]',
+    mentions     TEXT NOT NULL DEFAULT '[]',
+    sent_at      INTEGER NOT NULL,
+    error        TEXT
+);
+INSERT OR IGNORE INTO meta (key, value)
+    SELECT 'not_friends_since:' || identity_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM contacts WHERE hidden = 1;
+";
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_40, MIGRATION_41];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_40, MIGRATION_41, MIGRATION_42];
 
 /// Whether a step failed because something an earlier step makes isn't
 /// there.
@@ -920,8 +957,64 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM communities WHERE id = ?1", [id])?;
         tx.execute("DELETE FROM community_members WHERE community_id = ?1", [id])?;
+        tx.execute("DELETE FROM community_outbox WHERE community_id = ?1", [id])?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Keeps a channel message until its server has it. Sending one again
+    /// keeps its place and tries once more.
+    pub fn put_waiting(&self, m: &WaitingMessage) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO community_outbox (nonce, community_id, channel, body, reply_to, files, mentions, sent_at, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (nonce) DO UPDATE SET error = excluded.error",
+            params![
+                m.nonce,
+                m.community,
+                m.channel,
+                m.body,
+                m.reply_to,
+                serde_json::to_string(&m.files)?,
+                serde_json::to_string(&m.mentions)?,
+                m.sent_at,
+                m.error
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The channel messages that haven't reached their server, oldest
+    /// first: one channel's, or all of them.
+    pub fn waiting_messages(&self, channel: Option<&str>) -> Result<Vec<WaitingMessage>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT nonce, community_id, channel, body, reply_to, files, mentions, sent_at, error FROM community_outbox
+             WHERE ?1 IS NULL OR channel = ?1 ORDER BY rowid",
+        )?;
+        let rows = stmt.query_map([channel], |r| {
+            Ok(WaitingMessage {
+                nonce: r.get(0)?,
+                community: r.get(1)?,
+                channel: r.get(2)?,
+                body: r.get(3)?,
+                reply_to: r.get(4)?,
+                files: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
+                mentions: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
+                sent_at: r.get(7)?,
+                error: r.get(8)?,
+            })
+        })?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Notes why the server refused a channel message, or clears it to try
+    /// again. False when it isn't waiting any more.
+    pub fn set_waiting_error(&self, nonce: &str, error: Option<&str>) -> Result<bool> {
+        Ok(self.conn.execute("UPDATE community_outbox SET error = ?2 WHERE nonce = ?1", params![nonce, error])? > 0)
+    }
+
+    /// Its server has it, or you deleted it.
+    pub fn delete_waiting(&self, nonce: &str) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM community_outbox WHERE nonce = ?1", [nonce])? > 0)
     }
 
     /// Who is in a community now, as its server says: replaces what was
@@ -2048,6 +2141,9 @@ impl Store {
 
     pub fn put_person_state(&self, p: &PersonState) -> Result<()> {
         self.set_contact_hidden(&p.identity, p.hidden)?;
+        if p.hidden {
+            self.note_not_friends(&p.identity, crate::now_ms())?;
+        }
         if let Some(at) = p.blocked_at {
             self.set_blocked(&p.identity, true, at)?;
         }
@@ -2076,6 +2172,27 @@ impl Store {
     pub fn set_contact_hidden(&self, identity: &str, hidden: bool) -> Result<()> {
         self.conn.execute("UPDATE contacts SET hidden = ?2 WHERE identity_id = ?1", params![identity, hidden])?;
         Ok(())
+    }
+
+    /// They're not your friend from `now` on. Messages you wrote them before
+    /// say nothing about whether you want to hear from them.
+    pub fn note_not_friends(&self, identity: &str, now: i64) -> Result<()> {
+        self.set_meta(&format!("not_friends_since:{identity}"), &now.to_string())
+    }
+
+    /// Whether you wrote to someone in a chat since they stopped being your
+    /// friend (or at all, if they never were).
+    pub fn wrote_as_not_friends(&self, chat_id: &str, me: &str, them: &str) -> Result<bool> {
+        let since: i64 = self.meta(&format!("not_friends_since:{them}"))?.and_then(|v| v.parse().ok()).unwrap_or(0);
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM messages WHERE chat_id = ?1 AND author_id = ?2 AND sent_at > ?3 LIMIT 1",
+                params![chat_id, me, since],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
     }
 
     pub fn is_contact_hidden(&self, identity: &str) -> Result<bool> {
@@ -3634,5 +3751,37 @@ mod tests {
         s.set_community_member("c1", "carol", true).unwrap();
         let rows: i64 = s.conn.query_row("SELECT COUNT(*) FROM community_members", [], |r| r.get(0)).unwrap();
         assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn channel_messages_wait_in_order_until_sent() {
+        let s = Store::open_in_memory(&random_key()).unwrap();
+        let c = StoredCommunity { id: "c1".into(), server: "srv".into(), name: "Hikes".into(), relay: None, last_event: 0 };
+        s.add_community(&c, None, 1).unwrap();
+        let m = |nonce: &str, channel: &str| WaitingMessage {
+            nonce: nonce.into(),
+            community: "c1".into(),
+            channel: channel.into(),
+            body: format!("Message {nonce}"),
+            reply_to: None,
+            files: vec![crate::OutgoingFile { path: Some("a.png".into()), data: None, name: None, mime: None, width: Some(2), height: None, thumb: None }],
+            mentions: vec!["bob".into()],
+            sent_at: 5,
+            error: None,
+        };
+        for (n, channel) in [("z", "general"), ("a", "general"), ("m", "trips")] {
+            s.put_waiting(&m(n, channel)).unwrap();
+        }
+        assert_eq!(s.waiting_messages(Some("general")).unwrap(), vec![m("z", "general"), m("a", "general")]);
+        // Refused, then sent again: it keeps its place.
+        assert!(s.set_waiting_error("z", Some("Slow mode is on.")).unwrap());
+        assert_eq!(s.waiting_messages(None).unwrap()[0].error.as_deref(), Some("Slow mode is on."));
+        s.put_waiting(&m("z", "general")).unwrap();
+        assert_eq!(s.waiting_messages(None).unwrap().iter().map(|w| w.nonce.as_str()).collect::<Vec<_>>(), ["z", "a", "m"]);
+        assert!(s.delete_waiting("z").unwrap() && !s.delete_waiting("z").unwrap());
+        assert!(!s.set_waiting_error("z", None).unwrap(), "a deleted message doesn't come back");
+        // Leaving the community takes what's left with it.
+        s.remove_community("c1").unwrap();
+        assert!(s.waiting_messages(None).unwrap().is_empty());
     }
 }

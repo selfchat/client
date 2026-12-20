@@ -517,6 +517,7 @@ impl Core {
     pub fn remove_friend(&self, identity: &str) -> Result<()> {
         self.with(|s| {
             s.store.drop_vouch(identity)?;
+            s.store.note_not_friends(identity, crate::now_ms())?;
             s.store.set_contact_hidden(identity, true)
         })?;
         self.emit(CoreEvent::Chats);
