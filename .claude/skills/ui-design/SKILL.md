@@ -80,6 +80,11 @@ the naming skill ("space" for a community), the naming skill wins.
   edge) with the icon in `volt-text`, for rows, tabs, filters and settings
   sections. A header's switch (`Button size="bar"` with `aria-pressed`)
   gets it by itself. Never grey on grey.
+- **Tabs are pills, never underlines:** the chosen tab gets a `selected`
+  span behind its label (`absolute inset-0 -z-10 rounded-lg`) that slides
+  between tabs with a `layoutId` and `spring.snappy`. Labels keep one
+  weight whichever is chosen, so nothing shifts. Settings use
+  `settingsTabs`/`settingsTab` with `SettingsNavMark`.
 
 ## Type
 
