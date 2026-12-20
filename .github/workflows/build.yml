@@ -39,8 +39,37 @@ concurrency:
   group: build-${{ inputs.tag }}
 
 jobs:
+  # One draft release, made before the builds start. Each build used to
+  # make it if it wasn't there yet; two builds starting together could each
+  # make one, splitting the files and the update feed between two releases.
+  prepare:
+    name: Draft release
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+    steps:
+      - id: draft
+        run: |
+          set -euo pipefail
+          # A draft left by an earlier try at this tag is used again.
+          id=$(gh api "repos/$REPO/releases?per_page=100" --jq "[.[] | select(.tag_name == \"$TAG\")][0].id // empty")
+          if [ -z "$id" ]; then
+            id=$(gh api -X POST "repos/$REPO/releases" \
+              -f tag_name="$TAG" -f name="selfchat $TAG" -F draft=true \
+              -f body="Install it, pick a name, and send a friend your link. Already have selfchat? It updates itself." \
+              --jq .id)
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: prepare
+    # Test builds skip the draft and still build.
+    if: ${{ !cancelled() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -133,24 +162,21 @@ jobs:
           SELFCHAT_KLIPY_KEY: ${{ secrets.SELFCHAT_KLIPY_KEY }}
         with:
           projectPath: app
+          # Into the one draft made above, never a new release.
+          releaseId: ${{ needs.prepare.outputs.id }}
           tagName: ${{ env.TAG }}
-          releaseName: selfchat ${{ env.TAG }}
-          releaseBody: |
-            Install it, pick a name, and send a friend your link. Already have selfchat? It updates itself.
-
-            See the [README](https://github.com/selfchat/client#first-launch) for first-launch notes on Windows and Mac.
-          releaseDraft: true
           includeUpdaterJson: true
           args: ${{ matrix.args }}
 
   publish:
     name: Publish
-    needs: build
+    needs: [prepare, build]
     if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
+      RELEASE: ${{ needs.prepare.outputs.id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,9 +200,9 @@ jobs:
             echo "Already have selfchat? It updates itself. New here? See the [README](https://github.com/selfchat/client#first-launch) for first-launch notes on Windows and Mac."
           } >> notes.md
           cat notes.md
-          gh release edit "$TAG" -R "$REPO" --notes-file notes.md
+          gh api -X PATCH "repos/$REPO/releases/$RELEASE" -F body=@notes.md > /dev/null
       - name: Make the release public, so apps see the update
-        run: gh release edit "$TAG" -R "$REPO" --draft=false --latest
+        run: gh api -X PATCH "repos/$REPO/releases/$RELEASE" -F draft=false -f make_latest=true > /dev/null
       # At the release's version, for the website (selfchat/website). By
       # hand when this can't run: see packages/ui/README.md.
       - name: Publish @selfchat/ui
