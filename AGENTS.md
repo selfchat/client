@@ -185,8 +185,12 @@ up to date in the same change** whenever you:
 - add, rename or remove an app-wide action (a dialog anyone can open, a
   place to go, a panel to show or hide): add or change its item, with the
   same words as its button;
-- add or change a keyboard shortcut: give the item that accelerator
-  (`CmdOrCtrl+…`), and check no other item or Mac shortcut uses it;
+- add or change a keyboard shortcut: add it to `SHORTCUT_GROUPS` and
+  `defaultShortcuts` in `src/app/lib/shortcuts.ts` (people can change it in
+  Settings › Keyboard shortcuts), make its item with `item(text, name)`,
+  which takes the person's key as its accelerator, and check its default
+  clashes with no other shortcut or Mac shortcut (a test checks the
+  defaults);
 - add a top-level place (like Direct messages or Communities): add it to
   View with the next `CmdOrCtrl+number`.
 
@@ -200,9 +204,11 @@ How items work:
   `navigate` the button does (`useUi`, routes); never a second copy of
   the logic. Something only a screen knows (like a chat's search) gets a
   request in `useUi` the screen listens for (see `findInChat`).
-- **Open, don't toggle, when the window handles the key too:** if the
-  page also listens for a shortcut (⌘F, ⌘K), make the item only open, so
-  one key press reaching both can't cancel itself out.
+- **One place hears each key:** on a Mac the menu hears a shortcut it has
+  an accelerator for, and `useAppShortcuts` leaves those keys alone. A key
+  on its own (no ⌘, Control or Option) can't be an accelerator, since it
+  would stop typing; the window hears it instead. Items only open, never
+  toggle.
 - **Labels follow the item's state** (`setText`, as "Show details" /
   "Hide details" does), sentence case, `…` when the item opens a dialog
   that asks for more.

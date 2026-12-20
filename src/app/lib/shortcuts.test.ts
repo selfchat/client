@@ -1,10 +1,25 @@
 /**
- * Call shortcuts: matching key presses, refusing keys that would get in the
+ * Keyboard shortcuts: matching key presses, refusing keys that would get in the
  * way, and naming them for each computer. Run with `pnpm test:ui`.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultShortcuts, fromEvent, holds, matches, platformOf, refusal, releases, shortcutLabel, typesText, withShortcut } from "./shortcuts.ts";
+import {
+  SHORTCUT_NAMES,
+  defaultShortcuts,
+  fromEvent,
+  holds,
+  matches,
+  menuAccelerator,
+  platformOf,
+  refusal,
+  releases,
+  sameShortcut,
+  shortcutLabel,
+  typesText,
+  withDefaults,
+  withShortcut,
+} from "./shortcuts.ts";
 
 const press = (code: string, held: Partial<Record<"ctrlKey" | "altKey" | "shiftKey" | "metaKey", boolean>> = {}) => ({
   code,
@@ -87,4 +102,45 @@ test("a key does one thing: choosing it takes it from the other", () => {
   assert.deepEqual(next.talk, all.microphone);
   assert.deepEqual(next.sound, all.sound);
   assert.equal(withShortcut(next, "sound", null).sound, null);
+});
+
+test("every shortcut has its own key to start with, or none", () => {
+  for (const platform of ["windows", "mac", "linux"] as const) {
+    const all = defaultShortcuts(platform);
+    assert.deepEqual(Object.keys(all).sort(), [...SHORTCUT_NAMES].sort());
+    for (const a of SHORTCUT_NAMES) {
+      for (const b of SHORTCUT_NAMES) {
+        if (a !== b) assert.equal(sameShortcut(all[a], all[b]), false, `${a} and ${b} share a key on ${platform}`);
+      }
+    }
+  }
+});
+
+test("saved shortcuts keep what you chose, and new ones start with their default", () => {
+  // Saved before every shortcut could be chosen: only the call's three.
+  const old = { microphone: { code: "F8", ctrl: false, alt: false, shift: false, meta: false }, sound: null, talk: null };
+  const all = withDefaults(old, "windows");
+  assert.deepEqual(all.microphone, old.microphone);
+  assert.equal(all.sound, null);
+  assert.deepEqual(all.launcher, defaultShortcuts("windows").launcher);
+  // A default that clashes with a key you chose gives way.
+  const clash = withDefaults({ microphone: defaultShortcuts("windows").launcher }, "windows");
+  assert.equal(clash.launcher, null);
+});
+
+test("a key alone works as a shortcut: no Ctrl needed", () => {
+  const j = { code: "KeyJ", ctrl: false, alt: false, shift: false, meta: false };
+  assert.equal(refusal(j), null);
+  assert.equal(matches(j, press("KeyJ")), true);
+  assert.equal(typesText(j), true);
+});
+
+test("the Mac menu bar gets an accelerator, except for a key that types", () => {
+  assert.equal(menuAccelerator(defaultShortcuts("mac").findCommunity, "mac"), "Cmd+Shift+K");
+  assert.equal(menuAccelerator(defaultShortcuts("mac").settings, "mac"), "Cmd+,");
+  assert.equal(menuAccelerator(defaultShortcuts("mac").details, "mac"), "Cmd+Alt+D");
+  assert.equal(menuAccelerator({ code: "F9", ctrl: false, alt: false, shift: false, meta: false }, "mac"), "F9");
+  assert.equal(menuAccelerator({ code: "KeyJ", ctrl: false, alt: false, shift: false, meta: false }, "mac"), null);
+  assert.equal(menuAccelerator({ code: "ControlRight", ctrl: false, alt: false, shift: false, meta: false }, "mac"), null);
+  assert.equal(menuAccelerator(null, "mac"), null);
 });

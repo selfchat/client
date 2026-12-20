@@ -1,30 +1,14 @@
 /**
  * How you talk on calls: the voice settings kept by the core, how loud you
- * play each person, and the call shortcuts, which are this computer's keys.
+ * play each person, and the call's keyboard shortcuts.
  */
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { create } from "zustand";
-import { isTauri } from "@tauri-apps/api/core";
 import { api, type CallInfo, type VideoSettings, type VoiceSettings } from "./api";
-import { isMobileDevice } from "../lib/platform";
 import { playSound } from "./sounds";
-import {
-  aloneModifier,
-  defaultShortcuts,
-  holds,
-  matches,
-  platformOf,
-  releases,
-  shortcutLabel,
-  typesText,
-  withShortcut,
-  type CallShortcuts,
-  type Shortcut,
-  type ShortcutName,
-} from "../lib/shortcuts";
-
-export const PLATFORM = platformOf(typeof navigator === "undefined" ? "" : navigator.userAgent);
+import { aloneModifier, holds, matches, releases, typesText } from "../lib/shortcuts";
+import { CAN_TALK_ANYWHERE, inTextBox, useShortcuts } from "./shortcuts";
+import { setCamera } from "./video";
 
 const VOICE_KEY = ["voice-settings"] as const;
 const VIDEO_KEY = ["video-settings"] as const;
@@ -111,96 +95,26 @@ export function usePersonVolumes() {
   };
 }
 
-// Shortcuts ---------------------------------------------------------------
-
-const KEYS = "selfchat.callShortcuts";
-const ANYWHERE = "selfchat.talkKeyAnywhere";
-
-/** Computers can hear the talk key while selfchat isn't in front; phones, iPad and the browser preview can't. */
-export const CAN_TALK_ANYWHERE = !isMobileDevice && isTauri();
-
-function savedAnywhere(): boolean {
-  try {
-    return localStorage.getItem(ANYWHERE) !== "false";
-  } catch {
-    return true;
-  }
-}
-
-function savedShortcuts(): CallShortcuts {
-  const start = defaultShortcuts(PLATFORM);
-  try {
-    const raw = localStorage.getItem(KEYS);
-    return raw ? { ...start, ...(JSON.parse(raw) as Partial<CallShortcuts>) } : start;
-  } catch {
-    return start;
-  }
-}
-
-export const useCallShortcuts = create<{
-  keys: CallShortcuts;
-  /** A shortcut is being chosen: the keys pressed now don't act on the call. */
-  capturing: boolean;
-  /** The talk key works while selfchat isn't in front, on this computer. */
-  anywhere: boolean;
-  /** Why the talk key couldn't be made to work anywhere, last time a call tried. */
-  anywhereError: string | null;
-  set: (name: ShortcutName, s: Shortcut | null) => void;
-  setCapturing: (on: boolean) => void;
-  setAnywhere: (on: boolean) => void;
-}>((set) => ({
-  keys: savedShortcuts(),
-  capturing: false,
-  anywhere: savedAnywhere(),
-  anywhereError: null,
-  setAnywhere: (anywhere) => {
-    try {
-      localStorage.setItem(ANYWHERE, String(anywhere));
-    } catch {
-      // Not remembered; it still works until selfchat closes.
-    }
-    set({ anywhere, anywhereError: null });
-  },
-  set: (name, s) =>
-    set((state) => {
-      const keys = withShortcut(state.keys, name, s);
-      try {
-        localStorage.setItem(KEYS, JSON.stringify(keys));
-      } catch {
-        // Not remembered; it still works until selfchat closes.
-      }
-      return { keys };
-    }),
-  setCapturing: (capturing) => set({ capturing }),
-}));
-
-/** A shortcut's name on this computer ("Ctrl+Shift+M"), or null when it has none. */
-export function useShortcutLabel(name: ShortcutName): string | null {
-  const s = useCallShortcuts((x) => x.keys[name]);
-  return s ? shortcutLabel(s, PLATFORM) : null;
-}
-
 /** Presses and releases of the push to talk key reach the core in order. */
 let talking = Promise.resolve();
 function talk(held: boolean) {
   talking = talking.then(() => api.setTalking(held)).catch(() => {});
 }
 
-function inTextBox(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  return el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["range", "checkbox", "radio", "button"].includes((el as HTMLInputElement).type));
-}
+/** The call's shortcuts you press once, as opposed to push to talk, which you hold. */
+const SWITCHES = ["microphone", "sound", "camera", "hangUp"] as const;
+type Switch = (typeof SWITCHES)[number];
 
 /**
  * The call's keyboard shortcuts, while selfchat is the window in front: the
- * microphone and sound switches, and holding your key to talk. On a
- * computer the talk key also works while selfchat isn't in front, unless
- * you turned that off. Mount once.
+ * microphone, sound and camera switches, ending the call, and holding your
+ * key to talk. On a computer the talk key also works while selfchat isn't
+ * in front, unless you turned that off. Mount once.
  */
+
 export function useCallKeys(call: CallInfo | null) {
-  const keys = useCallShortcuts((s) => s.keys);
-  const anywhere = useCallShortcuts((s) => s.anywhere) && CAN_TALK_ANYWHERE;
+  const keys = useShortcuts((s) => s.keys);
+  const anywhere = useShortcuts((s) => s.anywhere) && CAN_TALK_ANYWHERE;
   const pushToTalk = useVoiceSettings().settings?.inputMode === "pushToTalk";
   const now = useRef(call);
   now.current = call;
@@ -220,10 +134,10 @@ export function useCallKeys(call: CallInfo | null) {
       .then(() => {
         if (!live) return;
         setSystem(true);
-        useCallShortcuts.setState({ anywhereError: null });
+        useShortcuts.setState({ anywhereError: null });
       })
       .catch((e: unknown) => {
-        if (live) useCallShortcuts.setState({ anywhereError: e instanceof Error ? e.message : String(e) });
+        if (live) useShortcuts.setState({ anywhereError: e instanceof Error ? e.message : String(e) });
       });
     const stop = api.onTalkKey((held) => {
       if (now.current?.microphone) void playSound(held ? "pttOn" : "pttOff");
@@ -240,12 +154,15 @@ export function useCallKeys(call: CallInfo | null) {
     if (!on) return;
     let held = false;
     /** A switch on a modifier alone, pressed and not yet let go: it counts only if nothing else is pressed with it. */
-    let pending: "microphone" | "sound" | null = null;
-    const toggle = (which: "microphone" | "sound") => {
+    let pending: Switch | null = null;
+    const toggle = (which: Switch) => {
       const c = now.current;
       if (!c) return;
       if (which === "microphone") void api.setMicrophone(!c.microphone).catch(() => {});
-      else void api.setDeafened(!c.deafened).catch(() => {});
+      else if (which === "sound") void api.setDeafened(!c.deafened).catch(() => {});
+      else if (which === "camera") {
+        if (c.state === "active") void setCamera(!c.camera).catch(() => {});
+      } else void api.hangUp().catch(() => {});
     };
     const release = () => {
       if (!held) return;
@@ -255,9 +172,9 @@ export function useCallKeys(call: CallInfo | null) {
     };
     const down = (e: KeyboardEvent) => {
       const c = now.current;
-      if (!c || e.isComposing || useCallShortcuts.getState().capturing) return;
+      if (!c || e.isComposing || useShortcuts.getState().capturing) return;
       if (!e.repeat) pending = null;
-      const switched = (["microphone", "sound"] as const).find((which) => {
+      const switched = SWITCHES.find((which) => {
         const key = keys[which];
         // A key that types is left to the text box you're typing in.
         return key && matches(key, e) && !(typesText(key) && inTextBox(e.target));
