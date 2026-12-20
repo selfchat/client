@@ -139,10 +139,7 @@ are hidden. `pnpm dev:browser` links to the website's own dev server at
 Merging a pull request into `main` releases it: the version goes up, `main`
 is tagged, and [the build](.github/workflows/build.yml) makes Windows,
 macOS (Apple silicon and Intel, side by side) and Linux, signs the updates
-with the updater key, and publishes them here with `latest.json`. It then
-copies the release to
-[selfchat/client-releases](https://github.com/selfchat/client-releases),
-where apps from before 0.18.1 look for updates.
+with the updater key, and publishes them here with `latest.json`.
 Installed apps offer the update within a few hours, or straight away from
 Settings → About and updates. Labels and release notes are explained in
 [CONTRIBUTING.md](CONTRIBUTING.md#releases).
@@ -169,7 +166,6 @@ privately from the [Security tab](https://github.com/selfchat/client/security).
 | [community-server](https://github.com/selfchat/community-server) | The community server |
 | [gif-relay](https://github.com/selfchat/gif-relay) | The GIF relay |
 | [website](https://github.com/selfchat/website) | The landing page and guides |
-| [client-releases](https://github.com/selfchat/client-releases), [mailbox-server-releases](https://github.com/selfchat/mailbox-server-releases), [community-server-releases](https://github.com/selfchat/community-server-releases) | Copies of the downloads, for apps and servers from before downloads moved to each repository's own releases page |
 
 ## Licence
 

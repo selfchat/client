@@ -2,10 +2,7 @@ name: Build and publish
 
 # Builds a tagged version of the app for every platform, signs the
 # updates, and publishes them on this repository's releases page with the
-# update feed (latest.json). Then it hands the same tag to
-# selfchat/client-releases, which copies the release there, so apps that
-# still check the old feed keep getting updates (until it's archived,
-# selfchat/client#278).
+# update feed (latest.json).
 #
 # Normally automatic: merging a pull request bumps the version and tags it
 # with the release notes as the tag's message (release-on-merge.yml), which
@@ -167,25 +164,3 @@ jobs:
           fi
       - name: Make the release public, so apps see the update
         run: gh release edit "$TAG" -R "$REPO" --draft=false --latest
-
-      # The same release on selfchat/client-releases, where apps from
-      # before this move look for updates: its workflow copies it there
-      # when the tag arrives. A deploy key that can only write to
-      # selfchat/client-releases, kept in the job's temp folder.
-      - name: Copy the release to selfchat/client-releases
-        env:
-          RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
-        run: |
-          set -euo pipefail
-          umask 077
-          key="$RUNNER_TEMP/releases-key"
-          trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$RELEASES_DEPLOY_KEY" > "$key"
-          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
-          git clone --depth 1 git@github.com:selfchat/client-releases.git releases
-          cd releases
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "selfchat $TAG, copied from selfchat/client"
-          git push origin "$TAG"

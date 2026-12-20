@@ -28,8 +28,8 @@ const LIST_WAIT: Duration = Duration::from_secs(8);
 /// How long the newest community server release is remembered.
 const LATEST_FOR: Duration = Duration::from_secs(60 * 60);
 /// Where community server releases are published; the newest one's page
-/// redirects to its tag, `community-v1.2.3`.
-const RELEASES: &str = "https://github.com/selfchat/community-server-releases/releases/latest";
+/// redirects to its tag, `v1.2.3`.
+const RELEASES: &str = "https://github.com/selfchat/community-server/releases/latest";
 
 /// The newest community server release's version, from where its page
 /// redirects (no account or API key needed).
@@ -45,10 +45,10 @@ async fn latest_release() -> Option<String> {
     release_version(to)
 }
 
-/// `…/releases/tag/community-v1.2.3` → `1.2.3`.
+/// `…/releases/tag/v1.2.3` → `1.2.3`.
 fn release_version(location: &str) -> Option<String> {
     let tag = location.rsplit('/').next()?;
-    let v = tag.strip_prefix("community-v").or_else(|| tag.strip_prefix('v'))?;
+    let v = tag.strip_prefix('v')?;
     parse_version(v).map(|_| v.to_string())
 }
 
@@ -1010,7 +1010,7 @@ mod version_tests {
 
     #[test]
     fn reads_the_newest_release_from_where_its_page_redirects() {
-        let at = "https://github.com/selfchat/community-server-releases/releases/tag/community-v0.5.1";
+        let at = "https://github.com/selfchat/community-server/releases/tag/v0.5.1";
         assert_eq!(release_version(at).as_deref(), Some("0.5.1"));
         assert_eq!(release_version("https://example.net/releases/tag/v1.2.3").as_deref(), Some("1.2.3"));
         assert_eq!(release_version("https://example.net/releases"), None, "not a tag");
