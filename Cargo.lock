@@ -6504,7 +6504,7 @@ dependencies = [
 
 [[package]]
 name = "selfchat-app"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -6550,7 +6550,7 @@ dependencies = [
 
 [[package]]
 name = "selfchat-core"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
