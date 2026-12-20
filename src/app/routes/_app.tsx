@@ -21,6 +21,7 @@ import { Announcer } from "../components/announcer";
 import { AppLockGate } from "../components/app-lock";
 import { LinkCheckDialog } from "../components/link-check";
 import { useMacMenu } from "../components/mac-menu";
+import { useAppShortcuts } from "../components/app-shortcuts";
 import { useVoiceNotices } from "../components/community-voice";
 
 export const Route = createFileRoute("/_app")({
@@ -40,6 +41,7 @@ function AppLayout() {
   useMessageNotifications(params.chatId ?? params.channelId ?? null);
   useUnreadBadge();
   useMacMenu();
+  useAppShortcuts();
   useOpenedLinks();
   useVoiceNotices();
   useRememberBeforeSettings();

@@ -44,6 +44,7 @@ import {
   Upload,
   ChevronLeft,
   ChevronDown,
+  Keyboard,
 } from "@selfchat/ui/icons";
 import { useCommunities } from "../../core/communities";
 import { GamesSettings } from "../../components/games-settings";
@@ -121,8 +122,9 @@ import { ColorChoice } from "../../components/color-choice";
 import { nameStyle, parseGradient, readable } from "../../lib/readable-colors";
 import { INPUT_MODES, useCallAudio, useCallLevels } from "../../components/call";
 import { CallVolume, LevelMeter, METER_FLOOR_DB } from "../../components/audio-controls";
-import { ShortcutRecorder, processingOff, processingOn, useMicTest } from "../../components/voice-settings";
-import { CAN_TALK_ANYWHERE, useCallShortcuts, useVideoSettings, useVoiceSettings } from "../../core/voice";
+import { processingOff, processingOn, useMicTest } from "../../components/voice-settings";
+import { ShortcutSettings } from "../../components/shortcut-settings";
+import { useVideoSettings, useVoiceSettings } from "../../core/voice";
 import { CAN_USE_CAMERA, SelfView, useCamera } from "../../components/camera";
 import { FRAME_RATES, RESOLUTIONS, cameraFor } from "../../lib/camera";
 import { BEST_FIRST, CAN_DO_VIDEO, capabilities, type Capabilities } from "../../lib/video-codec";
@@ -196,7 +198,7 @@ const groups: { label: string; pages: Page[] }[] = [
         label: "Voice and video",
         icon: Mic,
         keywords:
-          "microphone speaker headphones volume calls test hear yourself push to talk voice activity sensitivity noise suppression voice only typing keyboard echo cancellation gain shortcuts keys mute turn off sound camera webcam video preview resolution frame rate",
+          "microphone speaker headphones volume calls test hear yourself push to talk voice activity sensitivity noise suppression voice only typing keyboard echo cancellation gain mute turn off sound camera webcam video preview resolution frame rate",
         body: () => <VoiceSection />,
       },
       {
@@ -251,6 +253,18 @@ const groups: { label: string; pages: Page[] }[] = [
             } satisfies Page,
           ]),
       { id: "storage", label: "Storage", icon: HardDrive, keywords: "space disk files clear free clean up delete old automatic", body: () => <StorageSection /> },
+      {
+        id: "shortcuts",
+        label: "Keyboard shortcuts",
+        icon: Keyboard,
+        keywords:
+          "keyboard shortcuts keys keybinds hotkeys bind push to talk mute microphone turn off sound camera end call jump to find community direct messages settings add friend new group find in chat latest details bold italic text size larger smaller",
+        body: () => (
+          <Section id="shortcuts" title="Keyboard shortcuts" description="Choose a key for anything you do often. A key on its own works too.">
+            <ShortcutSettings />
+          </Section>
+        ),
+      },
       { id: "appearance", label: "Appearance", icon: Palette, keywords: "theme dark light graphite paper text size bigger font zoom my messages colour color tint", body: () => <AppearanceSection /> },
       { id: "about", label: "About and updates", icon: Info, keywords: "version update install", body: () => <AboutSection /> },
     ],
@@ -2964,11 +2978,12 @@ function HardwareRows() {
   );
 }
 
-/** Settings › Voice and video: your devices, a microphone test, how you talk, processing and shortcuts. */
+/** Settings › Voice and video: your devices, a microphone test, how you talk and processing. */
 function VoiceSection() {
   const { settings: v, change, error } = useVoiceSettings();
+  const navigate = useNavigate();
   return (
-    <Section id="voice" title="Voice and video" description="Choose your microphone, speaker and camera, how you talk on calls, and call shortcuts.">
+    <Section id="voice" title="Voice and video" description="Choose your microphone, speaker and camera, and how you talk on calls.">
       <GroupHeading title="Microphone and speaker" />
       <CallSoundRows />
       <CameraRows />
@@ -2978,51 +2993,15 @@ function VoiceSection() {
       {v && <ProcessingRows voice={v} change={change} />}
       {error && <p className="px-1 text-[13px] text-danger">{errorMessage(error)}</p>}
 
-      <GroupHeading
-        title="Shortcuts"
-        note={
-          CAN_TALK_ANYWHERE
-            ? "They work during a call, while selfchat is the window you're using. Push to talk can work in other apps too."
-            : "They work during a call, while selfchat is the window you're using."
-        }
-      />
       <div className={settingsList}>
-        <Row title="Mute microphone" detail="Turns your microphone off, and on again.">
-          <ShortcutRecorder name="microphone" label="Mute microphone" />
-        </Row>
-        <Row title="Turn off sound" detail="Silences the call and your microphone, and turns them on again.">
-          <ShortcutRecorder name="sound" label="Turn off sound" />
-        </Row>
-        <Row title="Push to talk" detail="Hold it to talk, when your voice is sent by push to talk.">
-          <ShortcutRecorder name="talk" label="Push to talk" hold />
-        </Row>
-        {CAN_TALK_ANYWHERE && <TalkAnywhereRow />}
+        <LinkRow
+          icon={<Keyboard />}
+          title="Keyboard shortcuts"
+          detail="Keys for muting, turning off sound, push to talk and more."
+          onClick={() => void navigate({ to: "/settings", hash: "shortcuts" })}
+        />
       </div>
     </Section>
-  );
-}
-
-/** Whether the push to talk key also works while selfchat isn't in front. */
-function TalkAnywhereRow() {
-  const anywhere = useCallShortcuts((s) => s.anywhere);
-  const failed = useCallShortcuts((s) => s.anywhereError);
-  const setAnywhere = useCallShortcuts((s) => s.setAnywhere);
-  return (
-    <Row
-      title="Push to talk in other apps"
-      detail={
-        <>
-          During a call, your push to talk key works while you're in another app, and does nothing else there until the call ends.
-          {anywhere && failed && (
-            <span role="alert" className="mt-1 block text-danger">
-              {failed}
-            </span>
-          )}
-        </>
-      }
-    >
-      <Switch label="Push to talk in other apps" checked={anywhere} onCheckedChange={setAnywhere} />
-    </Row>
   );
 }
 
@@ -3092,7 +3071,7 @@ function TalkRows({ voice, change }: { voice: VoiceSettings; change: ChangeVoice
       <div className={settingsList}>
         <Row
           title="Send your voice"
-          detail={activity ? "While you're talking." : "While you hold your push to talk key, set under Shortcuts below."}
+          detail={activity ? "While you're talking." : "While you hold your push to talk key, set in Keyboard shortcuts."}
         >
           <Select label="Send your voice" value={voice.inputMode} onChange={(inputMode) => change({ inputMode })} options={INPUT_MODES} />
         </Row>

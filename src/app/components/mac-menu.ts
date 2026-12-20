@@ -15,37 +15,32 @@ import { useUi } from "../core/ui-store";
 import { communitySettingsHash } from "../lib/community-settings";
 import { isMacDesktop } from "../lib/platform";
 import { docsUrl } from "../lib/docs";
-import { TEXT_SIZES, applyTextSize, textSize } from "../lib/text-size";
-
-/** One step bigger or smaller in Appearance › Text size, or back to Default. */
-function stepTextSize(step: -1 | 0 | 1) {
-  const sizes = TEXT_SIZES.map((s) => s.value as number);
-  const i = sizes.indexOf(textSize());
-  const next = step === 0 ? 100 : sizes[Math.min(sizes.length - 1, Math.max(0, i + step))]!;
-  applyTextSize(next, true);
-}
+import { PLATFORM, useShortcuts } from "../core/shortcuts";
+import { menuAccelerator } from "../lib/shortcuts";
+import { runAppShortcut, type AppShortcut } from "./app-shortcuts";
 
 /** Sets up the menu bar on a Mac. Mount once, inside the app. */
-/** Asks the focused message bar to make its selection bold (`**`) or italic (`*`). */
-function format(mark: string) {
-  document.activeElement?.dispatchEvent(new CustomEvent("selfchat:format", { detail: mark }));
-}
 
 export function useMacMenu() {
   const navigate = useNavigate();
   const router = useRouter();
+  // The keys come from Settings › Keyboard shortcuts; the menu is made again when they change.
+  const keys = useShortcuts((s) => s.keys);
   useEffect(() => {
     if (!isTauri() || !isMacDesktop) return;
     let gone = false;
     let details: MenuItem | null = null;
     const ui = () => useUi.getState();
     const sep = () => PredefinedMenuItem.new({ item: "Separator" });
+    /** An item doing what a shortcut does, with your key for it when a menu can have it. */
+    const item = (text: string, name: AppShortcut) =>
+      MenuItem.new({ text, accelerator: menuAccelerator(keys[name], PLATFORM) ?? undefined, action: () => runAppShortcut(name, navigate, { toggle: false }) });
 
     (async () => {
       details = await MenuItem.new({
         id: "details",
         text: ui().inspectorOpen ? "Hide details" : "Show details",
-        accelerator: "Alt+CmdOrCtrl+D",
+        accelerator: menuAccelerator(keys.details, PLATFORM) ?? undefined,
         action: () => ui().toggleInspector(),
       });
       const help = docsUrl("");
@@ -59,7 +54,7 @@ export function useMacMenu() {
                 text: "About selfchat",
               }),
               await sep(),
-              await MenuItem.new({ text: "Settings…", accelerator: "CmdOrCtrl+,", action: () => void navigate({ to: "/settings" }) }),
+              await item("Settings…", "settings"),
               await sep(),
               await PredefinedMenuItem.new({ item: "Services", text: "Services" }),
               await sep(),
@@ -74,8 +69,8 @@ export function useMacMenu() {
             text: "File",
             items: [
               await MenuItem.new({ text: "New tab", action: () => useNewTab.getState().setOpen(true) }),
-              await MenuItem.new({ text: "Add a friend…", accelerator: "CmdOrCtrl+N", action: () => ui().open("addFriend") }),
-              await MenuItem.new({ text: "New group…", accelerator: "Shift+CmdOrCtrl+N", action: () => ui().open("newGroup") }),
+              await item("Add a friend…", "addFriend"),
+              await item("New group…", "newGroup"),
               await sep(),
               await MenuItem.new({ text: "Create a community…", action: () => ui().open("createCommunity") }),
               await MenuItem.new({ text: "Join a community…", action: () => ui().open("joinCommunity") }),
@@ -104,29 +99,27 @@ export function useMacMenu() {
               await PredefinedMenuItem.new({ item: "SelectAll", text: "Select all" }),
               await sep(),
               // The message bar wraps its selection itself (see chat.tsx).
-              await MenuItem.new({ text: "Bold", accelerator: "CmdOrCtrl+B", action: () => format("**") }),
-              await MenuItem.new({ text: "Italic", accelerator: "CmdOrCtrl+I", action: () => format("*") }),
+              await item("Bold", "bold"),
+              await item("Italic", "italic"),
               await sep(),
-              // Both open rather than toggle, so a key press the window also
-              // sees can't undo what the menu did.
-              await MenuItem.new({ text: "Find in chat", accelerator: "CmdOrCtrl+F", action: () => ui().findInChat() }),
-              await MenuItem.new({ text: "Jump to…", accelerator: "CmdOrCtrl+K", action: () => ui().open("launcher") }),
-              await MenuItem.new({ text: "Find a community…", accelerator: "Shift+CmdOrCtrl+K", action: () => ui().open("findCommunity") }),
+              // Both open rather than toggle, as menu items do.
+              await item("Find in chat", "findInChat"),
+              await item("Jump to…", "launcher"),
+              await item("Find a community…", "findCommunity"),
             ],
           }),
           await Submenu.new({
             text: "View",
             items: [
-              await MenuItem.new({ text: "Direct messages", accelerator: "CmdOrCtrl+1", action: () => void navigate({ to: "/direct" }) }),
-              await MenuItem.new({ text: "Communities", accelerator: "CmdOrCtrl+2", action: () => void navigate({ to: "/communities" }) }),
+              await item("Direct messages", "direct"),
+              await item("Communities", "communities"),
               await sep(),
               details,
-              // Only scrolls down, so the window seeing the same key too is harmless.
-              await MenuItem.new({ text: "Jump to latest", accelerator: "CmdOrCtrl+J", action: () => ui().jumpToLatest() }),
+              await item("Jump to latest", "jumpToLatest"),
               await sep(),
-              await MenuItem.new({ text: "Larger text", accelerator: "CmdOrCtrl+=", action: () => stepTextSize(1) }),
-              await MenuItem.new({ text: "Smaller text", accelerator: "CmdOrCtrl+-", action: () => stepTextSize(-1) }),
-              await MenuItem.new({ text: "Default text size", accelerator: "CmdOrCtrl+0", action: () => stepTextSize(0) }),
+              await item("Larger text", "textLarger"),
+              await item("Smaller text", "textSmaller"),
+              await item("Default text size", "textDefault"),
               await sep(),
               await PredefinedMenuItem.new({ item: "Fullscreen", text: "Enter full screen" }),
             ],
@@ -167,5 +160,5 @@ export function useMacMenu() {
       gone = true;
       stop();
     };
-  }, [navigate, router]);
+  }, [navigate, router, keys]);
 }

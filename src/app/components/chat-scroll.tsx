@@ -207,7 +207,7 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     goTo.current = null;
     jump(target);
   }, [list]);
-  // Edit › Find in the Mac's menu bar.
+  // Find in chat: its keyboard shortcut, and Edit › Find in the Mac's menu bar.
   // Only asks made while this chat is open count, not one from before.
   const findAsked = useUi((s) => s.findAsked);
   const findSeen = useRef(findAsked);
@@ -216,16 +216,6 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     findSeen.current = findAsked;
     setSearching(true);
   }, [findAsked]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        setSearching(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
 
   const toLatest = () => {
     const el = scroller.current;
@@ -234,8 +224,8 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     setNewBelow(0);
     setReadingBack(false);
   };
-  // View › Jump to latest, ⌘J / Ctrl+J, and End while the message box is
-  // empty (or nothing you can type in has the cursor).
+  // Jump to latest: its keyboard shortcut, View › Jump to latest, and End
+  // while the message box is empty (or nothing you can type in has the cursor).
   const latestAsked = useUi((s) => s.latestAsked);
   const latestSeen = useRef(latestAsked);
   useEffect(() => {
@@ -245,13 +235,7 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
   }, [latestAsked]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
-        e.preventDefault();
-        useUi.getState().jumpToLatest();
-        return;
-      }
-      if (e.key !== "End" || mod || e.shiftKey || e.altKey) return;
+      if (e.key !== "End" || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       const at = document.activeElement as HTMLElement | null;
       const box = composer.current;
       const typing = at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || !!at?.isContentEditable;

@@ -44,21 +44,6 @@ import { FindCommunityDialog } from "./community-rail";
 export function Dialogs() {
   const dialog = useUi((s) => s.dialog);
   const close = useUi((s) => s.close);
-  const open = useUi((s) => s.open);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        // With Shift: find a community; without: Jump to.
-        const which = e.shiftKey ? "findCommunity" : "launcher";
-        if (useUi.getState().dialog === which) close();
-        else open(which);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, close]);
 
   return (
     <>
