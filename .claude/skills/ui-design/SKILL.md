@@ -70,6 +70,16 @@ the naming skill ("space" for a community), the naming skill wins.
   - state: `danger`, `warning`, `success`
 - Accent sparingly: one primary button per view, plus selection and
   unread counts. Danger is for destroying or blocking, never decoration.
+- **Colour comes from people and places.** A pane about a community, a
+  friend or a game is lit from the top in its colour (`<Pane glow={color}>`,
+  or the `glow` class with `--glow`); a list's background and a group's chat
+  stay plain. Never a raw tint: `glow`, `tint` and `tint-ink` keep text
+  readable in both themes, and small grey text (`faint`) on a glow or a
+  selection takes `muted` (`--sc-faint: var(--sc-muted)`).
+- **Selected is one look:** the `selected` class (a faint volt wash and
+  edge) with the icon in `volt-text`, for rows, tabs, filters and settings
+  sections. A header's switch (`Button size="bar"` with `aria-pressed`)
+  gets it by itself. Never grey on grey.
 
 ## Type
 
@@ -120,10 +130,17 @@ the naming skill ("space" for a community), the naming skill wins.
   it), name in `fg`, secondary line in `muted`/`faint`, actions as round
   icon buttons on the right. Clicking a picture or name opens the profile
   card (`useProfileTrigger`).
+- **Counts:** `CountBadge`, always mounted, so a change pops.
+- **Someone talking:** `SpeakingRing` around their `Avatar`, in lists and
+  calls alike; with their camera on, the whole tile is ringed.
+- **Games:** `GameTile` (the game's own icon if it's on this computer, or
+  its letters in its own colour), on a card lit with `gameColor`.
+  Who's playing comes from `playedGames`, one card for each game.
 - **Pictures:** open full screen with `openPhotos` (PhotoSwipe, styled in
   `photo-viewer.css`); never a lightbox of your own. Two or more pictures
   in a message share an album (`lib/album.ts`).
-- **Empty states:** a quiet icon or the logo, one heading, one sentence,
+- **Empty states:** an `IconTile` (with the community's colour, if it's
+  about one) or the logo, one heading, one sentence,
   at most one button.
 - **Icons:** selfchat's own, from `@selfchat/ui/icons` (see Icons below),
   `size-4` (16px) in buttons and rows, `size-3.5` in dense text.

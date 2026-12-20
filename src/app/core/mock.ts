@@ -640,6 +640,8 @@ function demo(scenario: string | null = null): Db {
   const dave = db.contacts[2]!.identityId;
   // Bob is playing something.
   db.contacts[0]!.game = { title: "Space Trader", details: "", join: "", started: Math.floor((now - 72 * minute) / 1000) };
+  db.contacts[1]!.game = { title: "Kart Cup 4", details: "", join: "", started: Math.floor((now - 9 * minute) / 1000) };
+  db.contacts[2]!.game = { title: "Space Trader", details: "", join: "", started: Math.floor((now - 25 * minute) / 1000) };
   // Bob and Dave picked name colours; Carol didn't.
   for (const [name, nameColor] of [["Bob", "#7cb8ff"], ["Dave", "gradient:#c9a2ff,#f57cd8,90"]] as const) {
     const c = db.contacts.find((x) => x.name === name);

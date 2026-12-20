@@ -17,6 +17,7 @@ import { personItems, useContextMenu, usePeopleActions } from "../../../componen
 import { MailboxOffersBanner } from "../../../components/mailbox-friends";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { namesList } from "../../../components/friend-recovery";
+import { FriendsPlaying } from "../../../components/playing-now";
 import { WallpaperArea } from "../../../components/wallpaper";
 import { HOME } from "../../../lib/wallpaper";
 
@@ -77,6 +78,7 @@ function Friends() {
                 className="flex-1 bg-transparent text-fg outline-none placeholder:text-faint"
               />
             </label>
+            {!query && <FriendsPlaying />}
             <h3 className="mt-5 mb-1 px-1 text-[12px] font-medium tracking-wide text-muted uppercase">
               {tab === "online" ? "Online" : "All friends"} — {shown.length}
             </h3>

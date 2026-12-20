@@ -162,3 +162,8 @@ test("each push to talk press has its own tick", () => {
   assert.equal(shouldPlay("pttOn", { now: NOW, settings: base, lastPlayed }), true);
   assert.equal(shouldPlay("pttOn", { now: NOW, settings: { ...base, soundsOff: ["pttOn", "pttOff"] } }), false);
 });
+
+test("quiet while playing: messages wait, calls still ring", () => {
+  for (const name of ["message", "mention", "missedCall"] as const) assert.equal(shouldPlay(name, { now: NOW, settings: base, quiet: true, mention: true }), false);
+  for (const name of ["ring", "mute", "join"] as const) assert.equal(shouldPlay(name, { now: NOW, settings: base, quiet: true }), true);
+});

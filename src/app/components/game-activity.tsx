@@ -10,7 +10,9 @@ import type { GameActivity } from "../core/bindings";
 import { shownGame, useGame, useGames } from "../core/game-detection";
 import { useCall, useProfile } from "../core/queries";
 import { gameLink, playingTime } from "../lib/game-activity";
+import { GameTile } from "./game-tile";
 import { openLink } from "./link-check";
+import { useMinute } from "./playing-now";
 
 /** `small` for lists, where rows sit close together. */
 export function LiveBadge({ small = false }: { small?: boolean }) {
@@ -22,15 +24,14 @@ export function LiveBadge({ small = false }: { small?: boolean }) {
 }
 
 export function GameDetails({ game, you }: { game: GameActivity; you: boolean }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useMinute();
   const url = gameLink(game.join);
   return (
     <div className="flex max-w-full flex-col items-center gap-1 text-center text-[12.5px] wrap-anywhere text-muted">
-      <span className="font-medium text-fg">Playing {game.title}</span>
+      <span className="flex max-w-full items-center gap-2 font-medium text-fg">
+        <GameTile title={game.title} size="sm" />
+        <span className="truncate">Playing {game.title}</span>
+      </span>
       {game.details && <span>{game.details}</span>}
       <span>{playingTime(game.started, now)}</span>
       {!you && url && <Button size="sm" onClick={() => openLink(url)}>Join game</Button>}

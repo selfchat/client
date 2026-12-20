@@ -14,6 +14,7 @@
  * pattern (ringing) through a handle that stops it at once.
  */
 import { api } from "./api";
+import { quietNow } from "./game-detection";
 import { RINGING, shouldPlay, type SoundName } from "../lib/sound-rules";
 import { useCustomSound } from "../lib/custom-sound";
 import { SOUNDS } from "../lib/sound-notes";
@@ -156,7 +157,7 @@ export async function playSound(name: SoundName, opts: { muted?: boolean; mentio
   const s = await settings();
   if (!s) return;
   const now = Date.now();
-  if (!shouldPlay(name, { now, settings: s, lastPlayed, ...opts })) return;
+  if (!shouldPlay(name, { now, settings: s, lastPlayed, quiet: quietNow(), ...opts })) return;
   lastPlayed[name] = now;
   playRaw(name, RINGING.includes(name) ? s.ringVolume : s.soundVolume);
 }

@@ -15,7 +15,7 @@ import type { GameActivity } from "./bindings";
 import { detectGames } from "./native-capture";
 import { useContacts } from "./queries";
 import { runningGame, type DetectedGame } from "../lib/game-activity";
-import { withRunning, type KnownGame } from "../lib/game-list";
+import { lastDays, withRunning, type KnownGame } from "../lib/game-list";
 import { cameraPlatform } from "../lib/camera";
 
 export const canDetectGames = api.kind === "preview" || cameraPlatform(navigator.userAgent, navigator.maxTouchPoints > 1) === "windows";
@@ -32,6 +32,8 @@ interface Saved {
   /** Communities that don't see what you're playing. */
   hiddenIn: string[];
   hideFromFriends: boolean;
+  /** Messages make no sound and no notification while a game is running. */
+  quiet: boolean;
 }
 
 interface Games extends Saved {
@@ -40,6 +42,7 @@ interface Games extends Saved {
   setShow: (show: boolean) => void;
   setHiddenIn: (communities: string[]) => void;
   setHideFromFriends: (hide: boolean) => void;
+  setQuiet: (quiet: boolean) => void;
   /** Off: a game is treated as if it weren't running. */
   setOff: (name: string, off: boolean) => void;
   add: (program: DetectedGame) => void;
@@ -47,12 +50,22 @@ interface Games extends Saved {
   seen: (running: DetectedGame[]) => void;
 }
 
+/** What the browser preview shows until you change something. */
+function sample(): KnownGame[] {
+  const days = (...minutes: number[]) => Object.fromEntries(lastDays(Date.now()).map((d, i) => [d, (minutes[i] ?? 0) * 60]));
+  const game = (name: string, hoursAgo: number, hours: number, ...minutes: number[]): KnownGame => ({
+    name, path: `C:/${name}.exe`, icon: null, last: Date.now() - hoursAgo * 3_600_000, played: hours * 3600, days: days(...minutes),
+  });
+  return [game("Kart Cup 4", 20, 41, 0, 55, 0, 80, 130, 95), game("Space Trader", 70, 112, 40, 0, 75, 30), game("Sky Builders", 24 * 12, 8)];
+}
+
 function load(): Saved {
+  if (api.kind === "preview" && !localStorage.getItem(GAMES_KEY)) return { games: sample(), hiddenIn: [], hideFromFriends: false, quiet: false };
   try {
     const v = JSON.parse(localStorage.getItem(GAMES_KEY) ?? "{}");
-    return { games: Array.isArray(v.games) ? v.games : [], hiddenIn: Array.isArray(v.hiddenIn) ? v.hiddenIn : [], hideFromFriends: v.hideFromFriends === true };
+    return { games: Array.isArray(v.games) ? v.games : [], hiddenIn: Array.isArray(v.hiddenIn) ? v.hiddenIn : [], hideFromFriends: v.hideFromFriends === true, quiet: v.quiet === true };
   } catch {
-    return { games: [], hiddenIn: [], hideFromFriends: false };
+    return { games: [], hiddenIn: [], hideFromFriends: false, quiet: false };
   }
 }
 
@@ -60,9 +73,9 @@ function load(): Saved {
 export const useGames = create<Games>((set, get) => {
   const save = (change: Partial<Saved>) => {
     set(change);
-    const { games, hiddenIn, hideFromFriends } = get();
+    const { games, hiddenIn, hideFromFriends, quiet } = get();
     try {
-      localStorage.setItem(GAMES_KEY, JSON.stringify({ games, hiddenIn, hideFromFriends }));
+      localStorage.setItem(GAMES_KEY, JSON.stringify({ games, hiddenIn, hideFromFriends, quiet }));
     } catch {
       // Not remembered after a restart; it still applies now.
     }
@@ -76,6 +89,7 @@ export const useGames = create<Games>((set, get) => {
     },
     setHiddenIn: (hiddenIn) => save({ hiddenIn }),
     setHideFromFriends: (hideFromFriends) => save({ hideFromFriends }),
+    setQuiet: (quiet) => save({ quiet }),
     setOff: (name, off) => {
       save({ games: get().games.map((g) => (g.name === name ? { ...g, off } : g)) });
       if (off && useGame.getState().running?.name === name) useGame.setState({ running: null, game: null });
@@ -99,6 +113,9 @@ export const useGames = create<Games>((set, get) => {
  * `looking` counts the screens that want to know outside a call.
  */
 export const useGame = create<{ running: DetectedGame | null; game: GameActivity | null; own: boolean; looking: number }>(() => ({ running: null, game: null, own: false, looking: 0 }));
+
+/** You're in a game, not in selfchat, and chose Quiet while playing. */
+export const quietNow = () => useGames.getState().quiet && !!useGame.getState().running?.window && !document.hasFocus();
 
 type Choices = Pick<Games, "show" | "hiddenIn" | "hideFromFriends">;
 
@@ -141,7 +158,7 @@ export function useGameDetection(call: CallInfo | null) {
   // Your own activity lasts for one visit to one channel.
   useEffect(() => () => useGame.setState({ own: false }), [visit]);
 
-  const scanning = canDetectGames && (choices.show || !!live || looking);
+  const scanning = canDetectGames && (choices.show || choices.quiet || !!live || looking);
   const every = live || looking ? SCAN_MS : QUIET_SCAN_MS;
   useEffect(() => {
     if (!scanning) {

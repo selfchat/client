@@ -16,6 +16,7 @@ import { useProfileTrigger } from "./profile-card";
 import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
 import { statusText } from "./custom-status";
 import { bannerStyle } from "../lib/banner";
+import { MembersPlaying } from "./playing-now";
 import { DoingLine, doingText, useDoing } from "./member-doing";
 
 export function MembersPane({ community, className }: { community: Community; className?: string }) {
@@ -46,6 +47,7 @@ export function MembersPane({ community, className }: { community: Community; cl
         <span className="text-[12.5px] text-faint">{community.members.length}</span>
       </PaneHeader>
       <div className="flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3">
+        <MembersPlaying community={community} />
         {groups.map((g) => (
           <section key={g.key} aria-label={g.label} className="mt-3">
             <h3 className="px-2 pb-1 text-[12.5px] font-medium text-muted">
