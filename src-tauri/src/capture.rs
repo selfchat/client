@@ -873,6 +873,12 @@ mod imp {
         // Windows 11 can leave out the yellow border, and the pointer shows.
         let _ = session.SetIsBorderRequired(false);
         let _ = session.SetIsCursorCaptureEnabled(true);
+        // Windows otherwise hands over a frame at most every 16 ms or so,
+        // which held fast games near 52 frames a second whatever was asked
+        // for. Every frame comes now; `Pace` keeps the ones that are due,
+        // before any work is done on them. Older Windows has no such
+        // setting and keeps its default.
+        let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 0 });
 
         let stopped = Arc::new(AtomicBool::new(false));
         let limits = Arc::new(Limits { max_height: AtomicU32::new(max_height), max_fps: AtomicU32::new(max_fps) });
