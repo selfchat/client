@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { memberGroups } from "./community-members.ts";
-import { shouldNotify } from "./community-prefs.ts";
+import { channelNotify, shouldNotify } from "./community-prefs.ts";
 
 test("a member appears once under their highest listed role, then online or offline", () => {
   const roles = ["owner", "hidden", "readers", "helpers"].map((id) => ({
@@ -23,4 +23,11 @@ test("community notification choices also apply when someone mentions you", () =
     assert.equal(shouldNotify("mentions", mentioned), mentioned);
     assert.equal(shouldNotify("nothing", mentioned), false);
   }
+});
+
+test("a channel follows its community until you choose for it", () => {
+  const prefs = { notifications: "mentions" as const, channels: { trips: { notifications: "all" as const }, general: { muted: true } } };
+  assert.equal(channelNotify(prefs, "trips"), "all");
+  assert.equal(channelNotify(prefs, "general"), "mentions");
+  assert.equal(channelNotify(undefined, "general"), "all");
 });

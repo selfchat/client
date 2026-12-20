@@ -44,7 +44,7 @@ import {
 import { useAppState, useChats, useUpdateSettings } from "../core/queries";
 import { Avatar, Button, Dialog, Field, Input, Pane, cn, collapse, spring } from "@selfchat/ui";
 import { canManageChannels, firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
-import { MUTE_FOR, useCommunityPrefs } from "../lib/community-prefs";
+import { MUTE_FOR, NOTIFY, useCommunityPrefs } from "../lib/community-prefs";
 import { errorMessage } from "../core/errors";
 import { useUi } from "../core/ui-store";
 import { useContextMenu, type MenuItem } from "./people";
@@ -120,9 +120,6 @@ export function useGoToCommunity() {
     else void navigate({ to: "/communities/$communityId", params: { communityId: c.id } });
   };
 }
-
-/** What a community can notify you about, in its menus. */
-const NOTIFY = { all: "All messages", mentions: "Only mentions", nothing: "Nothing" } as const;
 
 /** A menu's groups one after another, with a line between them. */
 function inGroups(groups: MenuItem[][]): MenuItem[] {

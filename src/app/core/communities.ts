@@ -334,8 +334,10 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     get().update(id, (c) => ({ ...c, muted: on }));
     if (typeof until === "number") unmuteAt(id, until);
   },
-  setChannelMuted: (communityId, channelId, on) =>
-    get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, muted: on } } })),
+  setChannelMuted: (communityId, channelId, on) => {
+    useCommunityPrefs.getState().setChannel(communityId, channelId, { muted: on });
+    get().update(communityId, (c) => ({ ...c, channels: { ...c.channels, [channelId]: { ...c.channels[channelId]!, muted: on } } }));
+  },
   leave: async (id) => {
     if (LIVE) await api.leaveCommunity(id);
     left.add(id);
@@ -823,7 +825,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       topic: ch.topic || undefined,
       unread: was?.unread ?? 0,
       mentions: was?.mentions ?? 0,
-      muted: was?.muted ?? false,
+      muted: was?.muted ?? !!prefsOf(v.id)?.channels?.[ch.id]?.muted,
       voice: v.voice.filter((p) => p.channel === ch.id && p.identity !== who.me).map((p) => p.identity),
       occupiedSince: v.voice.some((p) => p.channel === ch.id) ? was?.occupiedSince ?? Date.now() : undefined,
       voiceDeafened: v.voice.filter((p) => p.channel === ch.id && p.deafened).map((p) => p.identity),

@@ -8,7 +8,7 @@ import { CommunityEditor } from "./community-editor";
 import { useEffect, useState } from "react";
 import { rolesBelowMe } from "../core/communities";
 import { permissionsFor, privateChannelRules } from "../lib/permissions";
-import { useCommunityPrefs } from "../lib/community-prefs";
+import { NOTIFY, useCommunityPrefs, type NotifyMode } from "../lib/community-prefs";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, Copy, Hash, Search, Server, Volume2 } from "@selfchat/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -893,7 +893,7 @@ function NotificationsEditor({ open, onClose, community }: { open: boolean; onCl
       <div className={settingsList}>
         <Field label="Notify me about" className="border-b border-line py-3">
           <Select label="Notify me about" value={mode} onChange={(notifications) => setPrefs(community.id, { notifications })}
-            options={[{ value: "all", label: "All messages" }, { value: "mentions", label: "Only mentions" }, { value: "nothing", label: "Nothing" }]} />
+            options={(Object.keys(NOTIFY) as NotifyMode[]).map((value) => ({ value, label: NOTIFY[value] }))} />
         </Field>
         <div className="flex items-center gap-3 py-3">
           <span className="min-w-0 flex-1">

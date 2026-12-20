@@ -10,7 +10,7 @@ import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, BellOff, CheckCheck, Hash, LogIn, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
+import { BellOff, CheckCheck, Hash, LogIn, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
 import { hasOlder, useCall, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
@@ -37,6 +37,7 @@ import { livePieces } from "../lib/live-format";
 import { composerEmoji } from "../lib/emoji";
 import { CommunityEmojiProvider, useCommunityEmoji, withCustomEmoji } from "./community-emoji-context";
 import { PinnedList, PinsButton } from "./pinned";
+import { useChannelNotifications } from "./channel-notifications";
 import { CommunityOfflineBar } from "./community-offline";
 import { useCommunityAction } from "./community-dialogs";
 import { useContextMenu, type MenuItem } from "./people";
@@ -293,16 +294,14 @@ function ChannelHeader({
   const setChannelsOpen = useUi((s) => s.setChannelsOpen);
   const menu = useContextMenu();
   const show = useCommunityAction();
-  const { readChannel, setChannelMuted } = useCommunities.getState();
+  const { readChannel } = useCommunities.getState();
+  const notifications = useChannelNotifications();
   // The same as the channel's right-click menu, plus what a phone's bar has no room for.
   const items = (): MenuItem[] => [
     ...(narrow && onSearch ? [{ label: "Search messages", icon: <Search />, run: onSearch }] : []),
     ...(narrow && pins ? [{ label: "Pinned messages", icon: <Pin />, run: pins.toggle }] : []),
     { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channel.id) },
-    channel.muted
-      ? { label: "Unmute channel", icon: <Bell />, run: () => setChannelMuted(community.id, channel.id, false) }
-      : { label: "Mute channel", icon: <BellOff />, run: () => setChannelMuted(community.id, channel.id, true) },
-    { label: "Notification settings", icon: <Bell />, run: () => show("notifications", community.id) },
+    ...notifications(community, channel),
     ...(may(community, "invite") ? [{ label: "Invite people", icon: <UserPlus />, run: () => show("invite", community.id) }] : []),
     ...(canManageChannels(community)
       ? [
