@@ -498,6 +498,14 @@ fn set_notify_sink(core: &Arc<Core>, notify: Notify) {
                     notify(n);
                 }
             }
+        } else if matches!(event, selfchat_core::CoreEvent::SignedOut) {
+            // The next sign-in needs its own connection, even if the phone
+            // received the removal while the screens were closed.
+            if let Some(net) = take_service_net() {
+                tauri::async_runtime::spawn(async move { net.shutdown().await });
+            }
+            stop_listening();
+            sync_connection();
         }
     });
 }
