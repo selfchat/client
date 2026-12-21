@@ -878,6 +878,13 @@ pub async fn set_embed(core: CoreState<'_>, message_id: String, embed: EmbedInfo
     Ok(core.set_embed(&message_id, embed)?)
 }
 
+/// Attaches a (shrunk) preview to one of your channel messages.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_community_embed(app: AppHandle, community_id: String, message_id: String, embed: EmbedInfo) -> R<()> {
+    Ok(running_net(&app).await?.set_community_embed(&community_id, &message_id, embed).await?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn save_attachment(

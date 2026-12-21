@@ -1193,6 +1193,17 @@ async setEmbed(messageId: string, embed: EmbedInfo) : Promise<Result<null, Comma
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Attaches a (shrunk) preview to one of your channel messages.
+ */
+async setCommunityEmbed(communityId: string, messageId: string, embed: EmbedInfo) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_community_embed", { communityId, messageId, embed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async saveAttachment(messageId: string, attachmentId: string, path: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("save_attachment", { messageId, attachmentId, path }) };

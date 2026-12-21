@@ -20,7 +20,7 @@ import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { statusText } from "../../../components/custom-status";
 import { api, errorMessage, type ChatPath, type ChatSummary, type Contact, type GifInfo, type Message } from "../../../core/api";
-import { addLinkPreview, downloadLinkFile, mediaLink } from "../../../lib/link-preview";
+import { sendWithLinks } from "../../../lib/link-preview";
 import { formatSize } from "../../../lib/images";
 import {
   hasOlder,
@@ -205,23 +205,13 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     const replying = replyTo;
     setReplyTo(null);
     const prepared = await outgoing.take();
-    // Only a link to a GIF or a video: send the file itself, so it plays
-    // in the chat, instead of the link. If it can't be fetched, the link goes.
-    const media = prepared.length === 0 ? mediaLink(text) : null;
-    if (media) {
-      outgoing.setPreparing(true);
-      const file = await downloadLinkFile(media).catch(() => null);
-      outgoing.setPreparing(false);
-      if (file) {
-        send.mutate({ body: "", options: { replyTo: replying?.id ?? null, mentions: [], files: [file] } });
-        return;
-      }
-    }
-    send.mutate(
-      { body: text, options: { replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: prepared } },
+    await sendWithLinks(
+      { text, replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files: prepared },
       {
-        onSuccess: (m) =>
-          void addLinkPreview(m, (file) => send.mutate({ body: "", options: { replyTo: null, mentions: [], files: [file] } })),
+        send: ({ text: body, ...options }) => send.mutateAsync({ body, options }),
+        setPreview: (m, embed) => api.setEmbed(m.id, embed),
+        media: true,
+        onPreparing: outgoing.setPreparing,
       },
     );
   };

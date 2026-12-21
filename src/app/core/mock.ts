@@ -1249,9 +1249,17 @@ export const mockApi: CoreApi = {
     });
     return { messageId: m.id, status: m.status, people, sentHere: true };
   },
-  linkPreview: async () => null,
+  // No page is fetched here: a card with sample words, to see where it goes.
+  linkPreview: async (url) => ({ url, title: "A page to share", description: "What the page says about itself.", site: new URL(url).host, image: null, isImage: false, isVideoFile: false, isGif: false, video: null }),
   downloadLinkVideo: async () => null,
-  setEmbed: async () => {},
+  async setEmbed(id, embed) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) return;
+    m.embed = embed;
+    persist();
+    for (const cb of listeners) cb({ kind: "messages", chatId: m.chatId });
+  },
+  setCommunityEmbed: async () => {},
   attachmentUrl: (_m, id) => previewFiles.get(id) ?? (id.startsWith("demo-photo-") ? demoPhoto(id) : id.startsWith("demo-emoji-") ? demoEmoji(id) : ""),
   saveAttachmentAs: async () => false,
   downloadAttachment: async () => {},

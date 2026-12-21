@@ -416,7 +416,7 @@ pub(crate) fn message(m: proto::Message, me: &str, others: &[proto::Message]) ->
                 thumb: None,
             })
             .collect(),
-        embed: None,
+        embed: m.embed.map(selfchat_proto::dm::Embed::cleaned).filter(selfchat_proto::dm::Embed::valid).map(Into::into),
         forwarded: false,
         edited_at: m.edited_at,
         reactions: m

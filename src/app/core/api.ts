@@ -220,6 +220,8 @@ export interface CoreApi {
   /** Downloads a video link to send as a file; its path, or null when it isn't a video file. */
   downloadLinkVideo(url: string): Promise<string | null>;
   setEmbed(messageId: string, embed: EmbedInfo): Promise<void>;
+  /** The same for a message of yours in a community. Its server must know previews. */
+  setCommunityEmbed(communityId: string, messageId: string, embed: EmbedInfo): Promise<void>;
   /** Where the UI can load a file in a message. */
   attachmentUrl(messageId: string, attachmentId: string): string;
   /** Asks where to save, then writes the file. False if cancelled. */

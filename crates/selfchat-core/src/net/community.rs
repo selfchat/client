@@ -638,6 +638,20 @@ impl Net {
         self.community_do(community, CommunityRequest::Edit { message: message.into(), text: text.trim().into() }).await
     }
 
+    /// Adds a link preview to one of your channel messages. Does nothing on
+    /// a server too old to keep them.
+    pub async fn set_community_embed(&self, community: &str, message: &str, embed: crate::EmbedInfo) -> Result<()> {
+        let embed = dm::Embed::from(embed).cleaned();
+        if !embed.valid() {
+            return Err(Error::Protocol("That preview can't be used.".into()));
+        }
+        let c = self.stored(community)?;
+        if !self.features_of(&c.server).iter().any(|f| f == "linkPreviews") {
+            return Ok(());
+        }
+        self.community_do(community, CommunityRequest::SetEmbed { message: message.into(), embed }).await
+    }
+
     pub async fn delete_community_message(&self, community: &str, message: &str) -> Result<()> {
         self.community_do(community, CommunityRequest::Delete { message: message.into() }).await
     }
@@ -1130,6 +1144,7 @@ impl Net {
             EventKind::MessageDeleted { channel, .. } | EventKind::Reaction { channel, .. } => {
                 self.core.community_changed(community, Some(channel))
             }
+            EventKind::MessagePreview { channel, .. } => self.core.community_changed(community, Some(channel)),
             EventKind::MemberJoined { member } => {
                 let _ = self.core.community_member(community, &member.identity, true);
                 self.core.community_changed(community, None);

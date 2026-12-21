@@ -142,6 +142,16 @@ like the codec follow one shared rule, never one per kind. Where a
 community server is too old for something, show the button disabled with
 the version it needs.
 
+## Messages (selfchat/client)
+
+Direct chats, groups and channels do the same things. A new message
+feature (link previews, a kind of file, a formatting rule, a button on a
+message) is built for all three in the same change, through one shared
+rule (like `sendWithLinks` in `src/app/lib/link-preview.ts`), and tested in
+`crates/selfchat-core/tests/community_server.rs` as well as in the core.
+Where a community server is too old for something, leave it out quietly or
+say which version it needs. Never leave channels for later.
+
 ## Sounds (selfchat/client)
 
 Every sound of selfchat's is made in code with the Web Audio API in
