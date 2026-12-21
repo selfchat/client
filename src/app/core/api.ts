@@ -691,6 +691,13 @@ export interface CoreApi {
   stopMicTest(): Promise<void>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
+  /**
+   * Puts your recovery words on the clipboard, out of its history where the
+   * system has one, and takes them off again after a minute.
+   */
+  copyRecoveryWords(): Promise<void>;
+  /** Whether this text has most of your recovery words in it. Checked on this device. */
+  givesAwayWords(text: string): Promise<boolean>;
   /** Asks where to save, then writes the words. False if cancelled. */
   saveRecoveryWordsAs(): Promise<boolean>;
   /** Asks where to save, then writes an encrypted backup. False if cancelled. */

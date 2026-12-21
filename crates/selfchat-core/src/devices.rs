@@ -119,6 +119,7 @@ impl Core {
     /// Renames one of your devices (this one or another), on every device
     /// of yours. An empty name gives this device back the system's name.
     pub fn rename_device(&self, device: &str, name: &str) -> Result<Vec<DeviceInfo>> {
+        self.keep_words_safe(name)?;
         self.with(|s| {
             let name = clean_name(name);
             let mine = s.my_device();

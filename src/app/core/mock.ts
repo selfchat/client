@@ -2126,6 +2126,11 @@ export const mockApi: CoreApi = {
     return delay(items, 300);
   },
 
+  copyRecoveryWords: () => navigator.clipboard.writeText(db.words.join(" ")),
+  async givesAwayWords(text) {
+    const said = new Set(text.toLowerCase().match(/[a-z]+/g));
+    return new Set(db.words.filter((w) => said.has(w))).size >= 12;
+  },
   async saveRecoveryWordsAs() {
     const lines = db.words.map((w, i) => `${String(i + 1).padStart(2)}. ${w}`).join("\n");
     download("selfchat-recovery-words.txt", `selfchat recovery words (browser preview)\n\n${lines}\n`);

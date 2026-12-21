@@ -61,6 +61,30 @@ async confirmRecoverySaved() : Promise<Result<Profile, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Copies the recovery words, and clears them from the clipboard after a
+ * minute.
+ */
+async copyRecoveryWords() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("copy_recovery_words") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether `text` holds your recovery words, checked on this device, so a
+ * box you paste them into can refuse them.
+ */
+async givesAwayWords(text: string) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gives_away_words", { text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateProfile(name: string, color: string) : Promise<Result<Profile, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_profile", { name, color }) };

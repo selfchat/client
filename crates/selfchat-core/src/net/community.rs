@@ -120,6 +120,7 @@ impl Net {
     /// Everything you write for a community goes through here, so this is
     /// where your recovery words stop.
     pub async fn community_call(&self, server: &str, req: &CommunityRequest) -> Result<CommunityResponse> {
+        self.core.keep_words_safe(&serde_json::to_string(req).map_err(|_| unexpected())?)?;
         for attempt in 0..2 {
             let conn = self.community_conn(server).await?;
             let res = Self::ask(&conn, req).await;
@@ -454,6 +455,7 @@ impl Net {
         if text.is_empty() && files.is_empty() {
             return Err(Error::EmptyMessage);
         }
+        self.core.keep_words_safe(text)?;
         if files.len() > proto::limits::FILES {
             return Err(Error::Protocol("You can send up to 10 files at once.".into()));
         }

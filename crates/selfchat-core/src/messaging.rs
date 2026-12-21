@@ -248,6 +248,7 @@ impl Core {
 
     /// Starts a group chat with some of your friends.
     pub fn create_group_chat(&self, title: &str, members: &[String]) -> Result<ChatSummary> {
+        self.keep_words_safe(title)?;
         let summary = self.with(|s| {
             let me = s.me();
             let mut ids: Vec<&str> = vec![&me];
@@ -323,6 +324,7 @@ impl Core {
     }
 
     pub fn rename_group(&self, chat_id: &str, title: &str) -> Result<ChatSummary> {
+        self.keep_words_safe(title)?;
         let summary = self.with(|s| {
             self.require(s, chat_id, |r| r.edit_group, "Only the group's owner, or people they allow, can rename it.")?;
             let title: String = title.trim().chars().take(MAX_TITLE_CHARS).collect();

@@ -23,6 +23,10 @@ import { LinkCheckDialog } from "../components/link-check";
 import { useMacMenu } from "../components/mac-menu";
 import { useAppShortcuts } from "../components/app-shortcuts";
 import { useVoiceNotices } from "../components/community-voice";
+import { ChooseFriendsDialog } from "../components/friend-recovery";
+import { NewDeviceDialog } from "../components/new-device";
+import { useWaysBack } from "../components/recovery";
+import { WordsGuard } from "../components/words-guard";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context }) => {
@@ -57,6 +61,8 @@ function AppLayout() {
       </main>
       <Dialogs />
       <LinkCheckDialog />
+      <NewDeviceDialog />
+      <WordsGuard />
       <LaunchUpdateScreen />
       <ProfileCardLayer />
       {/* Here, not only on community pages: a member's profile card can open from anywhere. */}

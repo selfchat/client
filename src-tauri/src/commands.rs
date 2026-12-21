@@ -78,6 +78,23 @@ pub async fn save_recovery_words(core: CoreState<'_>, picked: State<'_, crate::f
     Ok(core.save_recovery_words(&PathBuf::from(path))?)
 }
 
+/// Copies the recovery words, and clears them from the clipboard after a
+/// minute.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_recovery_words(app: AppHandle, core: CoreState<'_>) -> R<()> {
+    let words = core.recovery_words()?.join(" ");
+    crate::clipboard::copy_secret(&app, words).map_err(|message| CommandError { message })
+}
+
+/// Whether `text` holds your recovery words, checked on this device, so a
+/// box you paste them into can refuse them.
+#[tauri::command]
+#[specta::specta]
+pub async fn gives_away_words(core: CoreState<'_>, text: String) -> R<bool> {
+    Ok(core.gives_away_words(&text))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn confirm_recovery_saved(core: CoreState<'_>) -> R<Profile> {

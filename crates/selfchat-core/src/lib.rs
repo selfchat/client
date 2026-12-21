@@ -60,6 +60,7 @@ pub mod net;
 pub mod secrets;
 pub mod store;
 pub mod types;
+mod words_guard;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -626,6 +627,7 @@ impl Core {
 
     /// Changes your name and colour, and tells every chat.
     pub fn update_profile(&self, name: &str, color: &str) -> Result<Profile> {
+        self.keep_words_safe(name)?;
         let profile = self.with(|s| {
             let mut p = s.profile()?;
             p.name = clean_name(name);
@@ -696,6 +698,7 @@ impl Core {
 
     /// Sets your "About me" ("" clears it) and tells every chat.
     pub fn set_about(&self, about: &str) -> Result<Profile> {
+        self.keep_words_safe(about)?;
         let about = about.trim();
         if about.chars().count() > selfchat_proto::dm::MAX_ABOUT_CHARS {
             return Err(Error::Protocol(format!("Keep it to {} characters or fewer.", selfchat_proto::dm::MAX_ABOUT_CHARS)));
@@ -713,6 +716,7 @@ impl Core {
 
     /// Sets your custom status, or clears it (None), and tells every chat.
     pub fn set_custom_status(&self, status: Option<crate::CustomStatus>) -> Result<Profile> {
+        self.keep_words_safe(status.as_ref().map_or("", |s| &s.text))?;
         let status = match status {
             Some(mut st) => {
                 st.text = st.text.trim().to_owned();
