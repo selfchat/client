@@ -13,7 +13,8 @@ import { roleText } from "./role-color";
 import { ME, memberContact, roleOf, type Community, type Member } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { useProfileTrigger } from "./profile-card";
-import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
+import { useContextMenu, type MenuItem } from "./menu";
+import { aboutPerson, personItems, usePeopleActions } from "./people";
 import { statusText } from "./custom-status";
 import { bannerStyle } from "../lib/banner";
 import { MembersPlaying } from "./playing-now";
@@ -37,7 +38,8 @@ export function MembersPane({ community, className }: { community: Community; cl
       const chat = chats?.find((x) => x.kind === "direct" && x.members.some((p) => p.identityId === m.id));
       items.push(...personItems(contact, actions, { chatId: chat?.id }));
     }
-    menu.open(e, items);
+    const known = m.id === ME ? profile : byId.get(m.id);
+    menu.open(e, items, { about: aboutPerson({ name: m.name, color: m.color, avatar: known?.avatar }) });
   };
   return (
     <Pane className={cn("w-[240px] shrink-0", className)}>

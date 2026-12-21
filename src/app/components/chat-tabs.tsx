@@ -6,7 +6,7 @@ import { useChats } from "../core/queries";
 import { allChannels, may, useCommunities } from "../core/communities";
 import { channelPath, chatPath, useNewTab } from "../core/chat-tabs";
 import { closeTab, suggestions, visit, type TabState } from "../lib/chat-tabs";
-import { useContextMenu } from "./people";
+import { useContextMenu } from "./menu";
 
 type Destination = {
   path: string;

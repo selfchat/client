@@ -2,7 +2,7 @@ import { Bell, BellOff, Settings } from "@selfchat/ui/icons";
 import { useCommunities, type Channel, type Community } from "../core/communities";
 import { NOTIFY, useCommunityPrefs, type NotifyMode } from "../lib/community-prefs";
 import { useCommunityAction } from "./community-dialogs";
-import type { MenuItem } from "./people";
+import type { MenuItem } from "./menu";
 
 /** The muting and notification items of a channel's menus. */
 export function useChannelNotifications() {

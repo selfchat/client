@@ -12,7 +12,8 @@ import { Button, Dialog, toast } from "@selfchat/ui";
 import { api, errorMessage, type ChatSummary } from "../core/api";
 import { qk, useChats, useMarkRead, useMarkUnread } from "../core/queries";
 import { useUi } from "../core/ui-store";
-import { usePeopleActions, type MenuItem } from "./people";
+import { inGroups, type MenuItem } from "./menu";
+import { usePeopleActions } from "./people";
 
 /** The chat's menu items. `active` is true for the chat that's open. */
 export function useChatItems() {
@@ -33,7 +34,7 @@ export function useChatItems() {
       { label: `Block ${them.name}`, icon: <Ban />, run: () => void people.block(them), danger: true },
     ];
   };
-  return (chat: ChatSummary, active: boolean): MenuItem[] => [
+  return (chat: ChatSummary, active: boolean): MenuItem[] => inGroups([
     chat.unread > 0
       ? { label: "Mark as read", icon: <CheckCheck />, run: () => markRead.mutate(chat.id) }
       : {
@@ -68,10 +69,10 @@ export function useChatItems() {
           .finally(() => void qc.invalidateQueries({ queryKey: qk.chats }));
       },
     },
+  ], personEnd(chat), [
     { label: "Clear chat history", icon: <Eraser />, run: () => open("clearHistory", chat.id), danger: true },
     ...groupEndItems(chat, () => open("endGroup", chat.id)),
-    ...personEnd(chat),
-  ];
+  ]);
 }
 
 /** Leave, delete or remove a group, as far as you may. */

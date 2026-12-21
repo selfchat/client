@@ -8,7 +8,7 @@ import { Copy, Download, Link2, Maximize2 } from "@selfchat/ui/icons";
 import { api, errorMessage, type AttachmentInfo, type Message } from "../core/api";
 import { linkTo } from "../core/message-links";
 import { copyPicture } from "../lib/images";
-import type { MenuItem } from "./people";
+import type { MenuItem } from "./menu";
 
 /** Marks where a file shows. A picture's is the button that opens it. */
 export const fileMark = (a: AttachmentInfo) => ({ "data-file": a.id });
@@ -49,5 +49,5 @@ export function fileItems(m: Message, target: Element): MenuItem[] {
     { label: `Copy ${word} link`, icon: <Link2 />, run: () => void navigator.clipboard.writeText(linkTo(m, a.id)) },
     word !== "file" && { label: `Open ${word}`, icon: <Maximize2 />, run: () => openFile(at) },
   ];
-  return items.filter((it): it is MenuItem => !!it).map((it, i) => (i ? it : { ...it, divider: true }));
+  return items.filter((it): it is MenuItem => !!it);
 }

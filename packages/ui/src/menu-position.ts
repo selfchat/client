@@ -38,7 +38,8 @@ export function useMenuPosition(
       if (!side) style.maxHeight = Math.max(0, up ? above : below) + "px";
       const x = side ? (leftward ? r.left - el.offsetWidth - 4 : r.right + 4)
         : placement === "suggestions" ? r.left + 8 : r.right - el.offsetWidth;
-      const y = side ? r.top : up ? r.top - el.offsetHeight - 4 : r.bottom + 4;
+      // Beside a row, the first choice sits level with it: 6px up, past the menu's own padding.
+      const y = side ? r.top - 6 : up ? r.top - el.offsetHeight - 4 : r.bottom + 4;
       style.left = Math.max(8, Math.min(x, w - el.offsetWidth - 8)) + "px";
       style.top = Math.max(8, Math.min(y, h - el.offsetHeight - 8)) + "px";
       style.transformOrigin = side ? (leftward ? "top right" : "top left") : up ? "bottom right" : "top right";

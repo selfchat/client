@@ -85,7 +85,9 @@ the naming skill ("space" for a community), the naming skill wins.
   `fg` when chosen) with `-mb-px`, and the chosen one gets `TabMark`: a 2px
   `volt-text` line sitting on that border, as wide as the label, sliding
   between tabs (`layoutId`). Use `settingsTabs`/`settingsTab` with
-  `TabMark` from `settings-ui.tsx`. Labels keep one weight whichever is
+  `TabMark` from `settings-ui.tsx`. The chat tabs in the title bar work the
+  same way: the bar has the border, each tab is as wide as its name, and
+  one place at its end holds the pin, the unread dot or the X. Labels keep one weight whichever is
   chosen, so nothing shifts.
 
 ## Type
@@ -113,8 +115,9 @@ the naming skill ("space" for a community), the naming skill wins.
   `ground`. Each pane has a `PaneHeader` (52px) and scrolls inside.
 - Spacing steps: 4, 6, 8, 12, 16, 20, 24px (`1`, `1.5`, `2`, `3`, `4`, `5`,
   `6`). Rows are `py-2.5`–`py-3.5`; cards `px-4`.
-- Shadows: `shadow-pane` for anything floating (menus, cards, dialogs),
-  nothing else.
+- Shadows: menus take `menuPanel`, which has `shadow-pop` (its own thin
+  ring, so no border); `shadow-pane` is for other floating things (cards,
+  dialogs). Nothing else has a shadow.
 
 ## Patterns
 
@@ -153,9 +156,22 @@ the naming skill ("space" for a community), the naming skill wins.
   roles and keyboard handling.
 - **Dialog:** `Dialog` with a title and one-sentence description; content;
   one primary action at the bottom. Steps inside a dialog slide (`slide`).
+- **Right-click menus and More menus** come from
+  `src/app/components/menu.tsx`: `useContextMenu` (`open(e, items, { about })`)
+  and `ButtonMenu`. Never build the rows by hand.
+  - A right-click menu starts with what you clicked: `about` has its name,
+    its picture (or icon) and its colour, which falls from the top as a glow.
+    Leave it out for messages and for menus opened from a button.
+  - Group choices with `inGroups`, in this order: what's under the pointer
+    (a file, a link), what you do most, settings, then what takes something
+    away, in red. Avoid groups of one, except the last.
+  - What a choice is set to now goes in `detail`, at the end of its row. In a
+    list of one-of-several (`radio`) the tick takes the icon's place. Don't
+    repeat the same icon on every row of a list: pass `null`.
 - **Menu:** opens next to its button with `popDown`/`popUp` and
-  `transformOrigin` on the side it opens from; items `px-2.5 py-1.5
-  rounded-lg hover:bg-hover` with a 16px icon; danger items in `text-danger`.
+  `transformOrigin` on the side it opens from; rows from `menu.tsx`,
+  or `settingsMenuItem` for a row that needs more, with a 16px icon; danger in
+  `text-danger`.
 - **Lists of people:** `Avatar` (with `status` only for friends who share
   it), name in `fg`, secondary line in `muted`/`faint`, actions as round
   icon buttons on the right. Clicking a picture or name opens the profile

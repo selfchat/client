@@ -10,7 +10,7 @@ import { elapsedClock } from "../lib/clock";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { LogOut, Mic, MicOff, Volume2, VolumeOff } from "@selfchat/ui/icons";
+import { LogIn, LogOut, Mic, MicOff, Volume2, VolumeOff } from "@selfchat/ui/icons";
 import { Avatar, SpeakingRing, cn, fade, toast } from "@selfchat/ui";
 import { api, errorMessage } from "../core/api";
 import { useCall, useContactPictures, useProfile } from "../core/queries";
@@ -19,7 +19,8 @@ import { useMyVideo } from "../core/video";
 import { streamKey, usePersonVolumes } from "../core/voice";
 import { useCallLevels } from "./call";
 import { PersonVolume, type VolumeTarget } from "./person-volume";
-import { useContextMenu, type MenuItem } from "./people";
+import { aboutPerson } from "./people";
+import { inGroups, useContextMenu, type MenuItem } from "./menu";
 import { LIVE, ME, findChannel, may, useCommunities, type Community, type Member, type Channel } from "../core/communities";
 import { type MenuPoint } from "../lib/menu-point";
 
@@ -180,29 +181,30 @@ export function useVoicePersonMenu(community: Community, channel: Channel) {
       if (p.live) {
         const stream = streamKey(p.id);
         items.push(
-          { label: "Stream volume…", icon: <MonitorUp />, run: () => setVolume({ identity: stream, name: `${p.name}'s stream`, x: e.clientX, y: e.clientY }) },
+          { label: "Stream volume…", divider: true, icon: <MonitorUp />, run: () => setVolume({ identity: stream, name: `${p.name}'s stream`, x: e.clientX, y: e.clientY }) },
           { label: volumes.of(stream) === 0 ? "Unmute their stream" : "Mute their stream", icon: volumes.of(stream) === 0 ? <Volume2 /> : <VolumeOff />, run: () => volumes.toggle(stream) },
         );
       }
     }
+    const moderate: MenuItem[] = [];
     if (may(community, "muteOthers", channel.id)) {
       const who = p.you ? "your" : "their";
-      if (p.silenced) items.push({ label: `Allow ${who} microphone again`, icon: <Mic />, run: () => act(muteInVoice(community.id, p.id, false)) });
-      else if (!p.you) items.push({ label: "Turn off their microphone", icon: <MicOff />, run: () => act(muteInVoice(community.id, p.id, true)) });
+      if (p.silenced) moderate.push({ label: `Allow ${who} microphone again`, icon: <Mic />, run: () => act(muteInVoice(community.id, p.id, false)) });
+      else if (!p.you) moderate.push({ label: "Turn off their microphone", icon: <MicOff />, run: () => act(muteInVoice(community.id, p.id, true)) });
     }
     if (!p.you && may(community, "moveOthers", channel.id)) {
       const targets = Object.values(community.channels).filter((c) => c.kind === "voice" && c.id !== channel.id && may(community, "moveOthers", c.id));
       if (targets.length) {
-        items.push({
+        moderate.push({
           label: "Move to",
-          icon: <Volume2 />,
+          icon: <LogIn />,
           run: () => {},
-          items: targets.map((t) => ({ label: t.name, icon: <Volume2 />, run: () => act(moveInVoice(community.id, p.id, t.id)) })),
+          items: targets.map((t) => ({ label: t.name, icon: null, run: () => act(moveInVoice(community.id, p.id, t.id)) })),
         });
       }
-      items.push({ label: "Take out of voice channel", icon: <LogOut />, danger: true, run: () => act(disconnectFromVoice(community.id, p.id)) });
+      moderate.push({ label: "Take out of voice channel", icon: <LogOut />, danger: true, run: () => act(disconnectFromVoice(community.id, p.id)) });
     }
-    menu.open(e, items);
+    menu.open(e, inGroups(items, moderate), { about: aboutPerson(p) });
   };
   const element = (
     <>

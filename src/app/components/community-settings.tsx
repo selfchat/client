@@ -15,7 +15,8 @@ import { ReportsSection } from "./community-reports";
 import { BansSection, ModeratorLogSection } from "./community-moderation";
 import { communityBannerStyle } from "./community-pictures";
 import { roleText } from "./role-color";
-import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "./people";
+import { inGroups, useContextMenu, type MenuItem } from "./menu";
+import { aboutPerson, personItems, usePeopleActions } from "./people";
 import { CommunityOwnerBadge } from "./community-owner";
 import { SettingsNavGroup, SettingsNavIcon, SettingsNavMark, SettingsWindow, settingsNavItem, useEscapeToClose } from "./settings-window";
 import { LinkRow, SettingsEmpty, SettingsHeader, SettingsPreview, settingsLine, settingsList } from "./settings-ui";
@@ -380,21 +381,22 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
   const tags = c.roles.filter((r) => !r.everyone && !r.owner && m.roles.includes(r.id));
   const items = (rect: DOMRect): MenuItem[] => {
     const list: MenuItem[] = [];
+    const moderate: MenuItem[] = [];
     if (identity) list.push({ label: "View profile", icon: <UserRound />, run: () => openProfile(identity, rect) });
     if (m.id !== ME) {
       const contact = contacts.find((x) => x.identityId === m.id) ?? memberContact(m);
       const chat = chats.find((x) => x.kind === "direct" && x.members.some((p) => p.identityId === m.id));
       list.push(...personItems(contact, actions, { chatId: chat?.id }));
     }
-    if (may(c, "manageRoles") && isBelowMe(c, m)) list.push({ label: "Roles", icon: <ShieldCheck />, run: () => show("memberRoles", c.id, m.id) });
-    if (canRemove(c, m)) list.push({ label: `Remove from ${c.name}`, icon: <UserMinus />, danger: true, run: () => show("removeMember", c.id, m.id) });
-    if (canBan(c, m)) list.push({ label: `Ban from ${c.name}`, icon: <Ban />, danger: true, run: () => show("banMember", c.id, m.id) });
-    return list;
+    if (may(c, "manageRoles") && isBelowMe(c, m)) moderate.push({ label: "Roles", icon: <ShieldCheck />, run: () => show("memberRoles", c.id, m.id) });
+    if (canRemove(c, m)) moderate.push({ label: `Remove from ${c.name}`, icon: <UserMinus />, danger: true, run: () => show("removeMember", c.id, m.id) });
+    if (canBan(c, m)) moderate.push({ label: `Ban from ${c.name}`, icon: <Ban />, danger: true, run: () => show("banMember", c.id, m.id) });
+    return inGroups(list, moderate);
   };
   return (
     <li
       className={cn(settingsLine, "flex items-center gap-3 hover:bg-hover")}
-      onContextMenu={(e) => menu.open(e, items(e.currentTarget.getBoundingClientRect()))}
+      onContextMenu={(e) => menu.open(e, items(e.currentTarget.getBoundingClientRect()), { about: aboutPerson({ name: m.name, color: m.color, avatar: known?.avatar }) })}
     >
       {menu.menu}
       <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />

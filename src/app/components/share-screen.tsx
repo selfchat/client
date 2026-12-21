@@ -1,4 +1,4 @@
-import { LinkRow, Row, SelectRow, SwitchRow, settingsDetail, settingsList, settingsMenuItem, settingsTab, settingsTabs, TabMark } from "./settings-ui";
+import { menuPanel, LinkRow, Row, SelectRow, SwitchRow, settingsDetail, settingsList, settingsMenuItem, settingsTab, settingsTabs, TabMark } from "./settings-ui";
 import { useMenuPosition } from "@selfchat/ui";
 /**
  * Share screen in a call, like the microphone and sound buttons: the button
@@ -517,7 +517,7 @@ function ShareMenu({ call, big, above }: { call: CallInfo; big: boolean; above: 
               role="menu"
               aria-label="Screen sharing options"
               style={{ position: "fixed", width: WIDTH, transformOrigin: above ? "bottom center" : "top center" }}
-              className="z-50 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-line bg-canvas p-1.5 shadow-pane"
+              className={cn(menuPanel, "z-50 max-h-[calc(100vh-5rem)]")}
             >
               {sharing && <ShareItem icon={<MonitorX />} label="Stop sharing" run={() => void stopScreenShare()} close={() => setOpen(false)} />}
               {game && (

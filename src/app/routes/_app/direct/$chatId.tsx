@@ -14,7 +14,8 @@ import { composerEmoji } from "../../../lib/emoji";
 import { mentionsIn, type Person } from "../../../components/message";
 import { ForwardDialog } from "../../../components/forward-dialog";
 import { MessageInfoDialog } from "../../../components/message-info";
-import { personItems, useContextMenu, usePeopleActions, type MenuItem } from "../../../components/people";
+import { inGroups, useContextMenu, type MenuItem } from "../../../components/menu";
+import { aboutPerson, personItems, usePeopleActions } from "../../../components/people";
 import { DoingPanel, PlayingLine } from "../../../components/member-doing";
 import { PresenceLabel } from "../../../components/presence-label";
 import { useProfileTrigger } from "../../../components/profile-card";
@@ -446,7 +447,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
               : [];
             chatMenu.open(
               menuAtButton(e, r.right - 192, r.bottom + 4),
-              [...phoneItems, ...chatItems(chat, true)],
+              inGroups(phoneItems, chatItems(chat, true)),
             );
           }}
         >
@@ -739,11 +740,8 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
   // Who the owner is about to hand the group to, while they confirm.
   const [handTo, setHandTo] = useState<Contact | null>(null);
   const memberItems = (m: Contact) => {
-    const items = personItems(m, people);
-    if (live && can.manage && m.identityId !== chat.owner) {
-      items.push({ label: "Transfer ownership…", icon: <Crown />, run: () => setHandTo(m) });
-    }
-    return items;
+    const mayHandOver = live && can.manage && m.identityId !== chat.owner;
+    return inGroups([mayHandOver && { label: "Transfer ownership…", icon: <Crown />, run: () => setHandTo(m) }], personItems(m, people));
   };
 
   return (
@@ -809,7 +807,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
             return (
               <div
                 key={m.identityId}
-                onContextMenu={(e) => menu.open(e, memberItems(m))}
+                onContextMenu={(e) => menu.open(e, memberItems(m), { about: aboutPerson(m) })}
                 className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover"
               >
                 <ProfileOpener identity={m.identityId} label={m.name}>

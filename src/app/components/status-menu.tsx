@@ -1,4 +1,4 @@
-import { settingsDetail, settingsMenuItem } from "./settings-ui";
+import { menuPanel, settingsDetail, settingsMenuItem } from "./settings-ui";
 import { useMenuPosition } from "@selfchat/ui";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
@@ -136,7 +136,7 @@ export function MeCard() {
           ref={placeMenu}
           role="menu"
           style={{ position: "fixed", transformOrigin: "bottom left" }}
-          className="z-50 w-[264px] rounded-xl border border-line bg-canvas p-1.5 shadow-pane"
+          className={cn(menuPanel, "z-50 w-[264px]")}
         >
           <button
             type="button"
@@ -183,7 +183,7 @@ export function MeCard() {
                   animate={{ opacity: 1, x: 0, transition: ease }}
                   ref={placeSub}
                   role="menu"
-                  className="absolute top-0 left-full z-50 ml-1.5 w-44 rounded-xl border border-line bg-canvas p-1.5 shadow-pane">
+                  className={cn(menuPanel, "w-44")}>
                   {DURATIONS.map((d) => (
                     <button
                       key={d.label}
