@@ -293,6 +293,10 @@ impl Core {
                 return Err(Error::UntrustedMember);
             }
             // Linking a device again is the one way back after removing it.
+            if s.store.is_device_removed(&cert.device)? {
+                // An offline device may still have its old sign-out notice queued.
+                s.store.remove_my_device(&cert.device)?;
+            }
             s.store.unmark_device_removed(&cert.device)?;
             s.store.forget_device_removal(&s.me(), &cert.device)?;
             s.store.put_my_device(&cert.device, name, now_ms())?;
