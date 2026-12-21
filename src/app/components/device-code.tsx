@@ -26,7 +26,7 @@ export function DeviceCode({ code, waiting }: { code: string | null; waiting: st
 export function DeviceFailure({ message }: { message: string | null }) {
   return (
     <span role="alert" className="block text-center text-[13px] text-muted">
-      We couldn't connect your devices. Keep both online and use a fresh code.
+      Keep both devices online. If the new one is signed in, check Your devices before trying again.
       {message && <span className="mt-2 block text-[12px] [overflow-wrap:anywhere] text-faint">{message}</span>}
     </span>
   );
