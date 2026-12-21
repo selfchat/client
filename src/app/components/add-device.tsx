@@ -1,10 +1,10 @@
 import { SettingsField as Field } from "./settings-ui";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { QRCodeSVG } from "qrcode.react";
+import { DeviceCode, DeviceFailure } from "./device-code";
 import { AnimatePresence, motion } from "motion/react";
 import { Camera } from "@selfchat/ui/icons";
-import { Button, CodeBlocks, CodeInput, Shimmer, codeChars, collapse, formatCode } from "@selfchat/ui";
+import { Button, CodeInput, Shimmer, codeChars, slide, formatCode } from "@selfchat/ui";
 import { api, errorMessage, type DeviceOfferStatus } from "../core/api";
 import { qk, useAddDevice } from "../core/queries";
 import { QrScanner, isCodeText } from "./qr-scanner";
@@ -65,96 +65,51 @@ export function AddDevicePanel({ onAdded, onClose }: { onAdded: (name: string) =
 
   const busy = link.isPending;
 
+  const failed = offerError !== null || offer?.state === "failed" || link.isError;
+
   return (
-    <div className="mt-3 flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4">
-      <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:items-start sm:text-left">
-        <span className="shrink-0 rounded-xl bg-white p-2">
-          {offer?.code ? (
-            <QRCodeSVG value={offer.code} size={136} level="M" bgColor="#ffffff" fgColor="#0f1211" title="QR code to add a device" />
-          ) : (
-            <span className="block size-[136px]" />
-          )}
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <h3 className="text-[14px] font-medium text-fg">Scan this on the new device</h3>
-          <p className="text-[13px] text-muted">
-            On the new device, install selfchat and choose <span className="text-fg">Sign in with your phone or computer</span>.
-            Scan this QR code, or type the code.
+    <AnimatePresence mode="wait" initial={false}>
+      {busy ? (
+        <motion.div key="sending" {...slide} role="status" className="py-6 text-center text-[13px] text-muted">
+          <Shimmer>Finding the new device and sending your chats. This can take up to a minute.</Shimmer>
+        </motion.div>
+      ) : failed ? (
+        <motion.div key="failed" {...slide} className="flex flex-col items-center gap-4">
+          <DeviceFailure message={link.error ? errorMessage(link.error) : offerError ?? offer?.message ?? null} />
+          <Button variant="primary" onClick={() => {
+            link.reset();
+            setCode("");
+            setScanning(false);
+            showCode();
+          }}>Try again</Button>
+        </motion.div>
+      ) : scanning ? (
+        <motion.div key="scan" {...slide}>
+          <p className="mb-3 text-[13px] text-muted">Point your camera at the QR code on the new device.</p>
+          <QrScanner accept={isCodeText} onCode={(text) => void send(text)}
+            wrong="That isn't a device code. Scan the one on the new device." onCancel={() => setScanning(false)} />
+        </motion.div>
+      ) : (
+        <motion.form key="code" {...slide} className="flex flex-col gap-4" onSubmit={(event) => {
+          event.preventDefault();
+          if (codeChars(code).length === 8) void send(code);
+        }}>
+          <p className="text-[14px] text-muted">
+            On the new device, choose <span className="text-fg">“Sign in with your phone or computer”</span> in selfchat, then scan or type this code.
           </p>
-          <CodeBlocks code={offer?.code ?? null} size="md" className="self-center sm:self-start" />
-          <p className="text-[12.5px] text-faint">
-            {offerError ? (
-              <span className="text-danger">{offerError}</span>
-            ) : offer?.state === "failed" ? (
-              <span className="text-danger">{offer.message}</span>
-            ) : offer ? (
-              <Shimmer>Waiting for the new device. The code works for 10 minutes.</Shimmer>
-            ) : (
-              <Shimmer>Making a code…</Shimmer>
-            )}
-          </p>
-          {(offerError || offer?.state === "failed") && (
-            <Button size="sm" className="self-center sm:self-start" onClick={showCode}>
-              Show a new code
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-2 border-t border-line pt-4">
-        <AnimatePresence initial={false} mode="wait">
-          {scanning ? (
-            <motion.div key="scan" {...collapse} className="overflow-hidden">
-              <p className="mb-3 text-[13px] text-muted">Point your camera at the QR code on the new device.</p>
-              <QrScanner
-                accept={isCodeText}
-                onCode={(text) => void send(text)}
-                wrong="That isn't a device code. Scan the one on the new device."
-                onCancel={() => setScanning(false)}
-              />
-            </motion.div>
-          ) : (
-            <motion.form
-              key="type"
-              {...collapse}
-              className="overflow-hidden"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (codeChars(code).length === 8) void send(code);
-              }}
-            >
-              <Field
-                label="Or the code the new device shows"
-                hint="If the new device shows a code instead, type it here."
-                error={link.error ? errorMessage(link.error) : undefined}
-              >
-                <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-                  <CodeInput
-                    label="Code from the new device"
-                    value={code}
-                    onChange={(c) => {
-                      setCode(c);
-                      link.reset();
-                    }}
-                    disabled={busy}
-                  />
-                  <Button variant="primary" type="submit" disabled={codeChars(code).length !== 8 || busy}>
-                    {busy ? "Adding…" : "Add"}
-                  </Button>
-                  <Button type="button" onClick={() => setScanning(true)} disabled={busy}>
-                    <Camera /> Scan its code
-                  </Button>
-                </div>
-              </Field>
-            </motion.form>
-          )}
-        </AnimatePresence>
-        {busy && <p className="text-[13px] text-faint">Finding the new device and sending your chats. This can take up to a minute.</p>}
-      </div>
-
-      <Button variant="ghost" className="self-end" onClick={onClose}>
-        Cancel
-      </Button>
-    </div>
+          <DeviceCode code={offer?.code ?? null} waiting="Waiting for the new device…" />
+          <Field label="Type the code the new device shows instead">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <CodeInput label="Code from the new device" value={code} onChange={setCode} />
+              <Button type="submit" disabled={codeChars(code).length !== 8}>Add</Button>
+            </div>
+          </Field>
+          <div className="flex flex-wrap justify-between gap-2">
+            <Button type="button" variant="ghost" onClick={() => setScanning(true)}><Camera /> Scan its code</Button>
+            <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          </div>
+        </motion.form>
+      )}
+    </AnimatePresence>
   );
 }

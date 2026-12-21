@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Camera, Check, Copy, KeyRound, Keyboard, Loader2, Lock, MonitorSmartphone, QrCode } from "@selfchat/ui/icons";
+import { ArrowLeft, Camera, Check, KeyRound, Keyboard, Loader2, Lock, QrCode } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { Button, CodeBlocks, CodeInput, Field, Shimmer, codeChars, formatCode, slide } from "@selfchat/ui";
 import { api, errorMessage, type DeviceCodeStatus } from "../core/api";
 import { qk, stateQuery } from "../core/queries";
-import { QRCodeSVG } from "qrcode.react";
+import { DeviceCode, DeviceFailure } from "../components/device-code";
 import { WindowFrame } from "../components/window-frame";
 import { DocsLink } from "../components/docs-link";
 import { QrScanner, isCodeText } from "../components/qr-scanner";
@@ -142,7 +142,7 @@ function LinkScreen() {
                         <Loader2 className="size-3.5 animate-spin" /> Receiving your chats…
                       </>
                     ) : state === "failed" || error ? (
-                      <span className="text-danger">{error ?? status?.message ?? "That didn't work."}</span>
+                      <DeviceFailure message={error ?? status?.message ?? null} />
                     ) : (
                       <Shimmer>Waiting for your other device to find this one…</Shimmer>
                     )}
@@ -165,7 +165,7 @@ function LinkScreen() {
                       ? "Then scan the QR code it shows."
                       : way === "type"
                         ? "Then type the code it shows."
-                        : "Then type this code there, or scan it."}
+                        : "Then scan this QR code or type the code below on that device."}
                   </p>
                   <DocsLink path="devices" className="mt-2" />
                 </div>
@@ -183,45 +183,18 @@ function LinkScreen() {
                 {way === "type" && <TypeTheirCode onCode={(c) => void takeTheirs(c)} />}
 
                 {way === "show" && (
-                  <div className="flex flex-col items-center gap-4 rounded-2xl border border-line bg-surface px-6 py-8">
-                    {status?.code ? (
-                      <div className="flex flex-col items-center gap-3">
-                        <CodeBlocks code={status.code} />
-                        <CopyCode code={status.code} />
-                      </div>
-                    ) : (
-                      <Loader2 className="size-8 animate-spin text-muted" />
-                    )}
-                    {status?.code && (
-                      <figure className="flex flex-col items-center gap-1.5">
-                        {/* The same code, for a phone to scan instead of typing it. */}
-                        <span className="rounded-xl bg-white p-2">
-                          <QRCodeSVG value={status.code} size={112} level="M" bgColor="#ffffff" fgColor="#0f1211" title={`Device code ${status.code}`} />
-                        </span>
-                        <figcaption className="text-[12px] text-faint">Or scan it with your phone</figcaption>
-                      </figure>
-                    )}
-                    <p className="flex items-center gap-2 text-center text-[13px] text-muted">
-                      {state === "receiving" ? (
-                        <>
-                          <Loader2 className="size-3.5 animate-spin" /> Receiving your chats…
-                        </>
-                      ) : state === "failed" ? (
-                        <span className="text-danger">{status?.message ?? "That didn't work."}</span>
-                      ) : (
-                        <>
-                          <MonitorSmartphone className="size-3.5 shrink-0" />
-                          <Shimmer>Waiting for your other device. The code works for 10 minutes.</Shimmer>
-                        </>
-                      )}
+                  state === "failed" || error ? (
+                    <div className="flex flex-col items-center gap-3">
+                      <DeviceFailure message={error ?? status?.message ?? null} />
+                      <Button variant="primary" onClick={() => void start()}>Try again</Button>
+                    </div>
+                  ) : state === "receiving" ? (
+                    <p role="status" className="flex items-center gap-2 text-muted">
+                      <Loader2 className="size-4 animate-spin" /> Receiving your chats…
                     </p>
-                    {(state === "failed" || error) && (
-                      <div className="flex items-center gap-3">
-                        {error && <p className="text-[13px] text-danger">{error}</p>}
-                        <Button onClick={() => void start()}>Get a new code</Button>
-                      </div>
-                    )}
-                  </div>
+                  ) : (
+                    <DeviceCode code={status?.code ?? null} waiting="Waiting for your other device…" />
+                  )
                 )}
 
                 <div className="flex flex-wrap gap-2">
@@ -285,25 +258,5 @@ function TypeTheirCode({ onCode }: { onCode: (code: string) => void }) {
         </div>
       </Field>
     </form>
-  );
-}
-
-/** Copies the code, and says so for a moment. */
-function CopyCode({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <Button
-      size="sm"
-      variant="ghost"
-      aria-label="Copy the code"
-      data-tooltip={copied ? undefined : "Copy the code"}
-      onClick={async () => {
-        await navigator.clipboard.writeText(code);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      }}
-    >
-      {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy"}
-    </Button>
   );
 }
