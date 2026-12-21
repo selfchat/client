@@ -12,6 +12,8 @@
  * becomes plain text in the end.
  */
 
+import { MESSAGE_LINK, wordMessageLinks } from "./message-links.ts";
+
 export type Inline =
   | { type: "text"; text: string }
   | { type: "code"; text: string }
@@ -37,7 +39,7 @@ const PAIRS: { mark: string; type: "bold" | "italic" | "underline" | "strike" | 
   { mark: "_", type: "italic" },
 ];
 
-const URL_START = /^https?:\/\/[^\s<>]+/;
+const URL_START = new RegExp(`^(?:https?://[^\\s<>]+|${MESSAGE_LINK})`);
 const WORD = /[\p{L}\p{N}]/u;
 
 /** How many of `ch` in a row start at `i`. */
@@ -106,7 +108,7 @@ export function parseInline(s: string): Inline[] {
       continue;
     }
     // Links stay whole: their underscores and stars aren't formatting.
-    if (c === "h" && (i === 0 || !WORD.test(s[i - 1]))) {
+    if ((c === "h" || c === "s") && (i === 0 || !WORD.test(s[i - 1]))) {
       const url = URL_START.exec(s.slice(i));
       if (url) {
         buf += url[0];
@@ -263,5 +265,5 @@ export function plainText(text: string): string {
         : b.type === "list"
           ? b.items.map(inline).join("\n")
           : inline(b.inline);
-  return parseBlocks(text).map(block).join("\n");
+  return wordMessageLinks(parseBlocks(text).map(block).join("\n"));
 }

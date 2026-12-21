@@ -72,3 +72,21 @@ export function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
+
+/** Puts a picture on the clipboard, as a PNG (the one kind every system takes). A GIF's first frame. */
+export async function copyPicture(url: string): Promise<void> {
+  const png = async () => {
+    const img = new Image();
+    // Asked for apart from the one on screen, so the canvas may be read.
+    img.crossOrigin = "anonymous";
+    img.src = url.startsWith("data:") || url.startsWith("blob:") ? url : `${url}?copy`;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext("2d")!.drawImage(img, 0, 0);
+    return new Promise<Blob>((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error("no picture"))), "image/png"));
+  };
+  // The promise goes in straight away: some systems only allow copying during the click itself.
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png() })]);
+}

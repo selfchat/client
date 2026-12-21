@@ -2,10 +2,11 @@
  * selfchat links opened from outside the app: a friend link, a community
  * invite or owner link, or a mailbox server's pairing link clicked in a
  * browser or another app. Each goes to the dialog or page you'd paste it
- * into, filled in, so you see what it is and choose to go ahead.
+ * into, filled in, so you see what it is and choose to go ahead. A message
+ * link goes straight to its message.
  */
 
-export type OpenedLinkKind = "friend" | "invite" | "owner" | "pair";
+export type OpenedLinkKind = "friend" | "invite" | "owner" | "pair" | "message";
 
 const KINDS: [prefix: string, kind: OpenedLinkKind][] = [
   // Longest first: "community-owner" also starts with "community".
@@ -13,6 +14,7 @@ const KINDS: [prefix: string, kind: OpenedLinkKind][] = [
   ["selfchat://community/", "invite"],
   ["selfchat://add/", "friend"],
   ["selfchat://pair/", "pair"],
+  ["selfchat://message/", "message"],
 ];
 
 /** What a link opened from outside is, or null for one selfchat doesn't open this way. */

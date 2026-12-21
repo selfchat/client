@@ -9,10 +9,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowDown } from "@selfchat/ui/icons";
-import { popUp } from "@selfchat/ui";
+import { popUp, toast } from "@selfchat/ui";
 import type { Message } from "../core/api";
 import { useUi } from "../core/ui-store";
 import { isMacDesktop } from "../lib/platform";
+import { openLinkedPicture } from "./message-files";
 import { jumpTo } from "./message-list";
 
 export interface ChatScrollOptions {
@@ -32,8 +33,12 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
   // Going to an older message (a reply, a pin, search) offers the way back
   // to the newest, even when it's less than a screen up.
   const jumpedBack = useRef(false);
+  // Until when a jump is scrolling: it starts at the bottom of a chat that's
+  // just opened, which would otherwise pull it straight back down.
+  const jumping = useRef(0);
   const jump = (messageId: string) => {
     jumpedBack.current = true;
+    jumping.current = performance.now() + 1000;
     jumpTo(messageId);
   };
 
@@ -91,7 +96,7 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     const inner = content.current;
     if (!el || !inner) return;
     const stay = new ResizeObserver(() => {
-      if (atBottom.current && !loadingOlder.current) el.scrollTop = el.scrollHeight;
+      if (atBottom.current && !loadingOlder.current && performance.now() > jumping.current) el.scrollTop = el.scrollHeight;
     });
     stay.observe(inner);
     stay.observe(el);
@@ -173,12 +178,18 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     }
   };
 
-  // Showing a message from search: load back to it if needed, then go there.
+  // Showing a message from search or a message link: load back to it if needed, then go there.
   const [searching, setSearching] = useState(false);
   useEffect(() => {
     setSearching(false);
   }, [id]);
-  const goTo = useRef<string | null>(null);
+  const goTo = useRef<{ id: string; fileId?: string | null } | null>(null);
+  const show = (target: { id: string; fileId?: string | null }) => {
+    jump(target.id);
+    // Once it has scrolled there, so the picture grows out of its place.
+    if (target.fileId) setTimeout(() => openLinkedPicture(target.id, target.fileId!), 450);
+  };
+  const gone = (link?: boolean) => link && toast({ id: "message-link", text: "That message isn't here any more" });
   useEffect(() => {
     goTo.current = null;
   }, [id]);
@@ -192,20 +203,23 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
       const here = list.some((m) => m.id === target.id);
       if (!here && hasOlder()) {
         // Drawing a long way back takes a moment: go there once it's done.
-        goTo.current = target.id;
+        goTo.current = target;
         await loadOlder(target.sentAt);
         // Not there after all (deleted): don't go if it turns up much later.
         setTimeout(() => {
-          if (goTo.current === target.id) goTo.current = null;
+          if (goTo.current !== target) return;
+          goTo.current = null;
+          gone(target.link);
         }, 5000);
-      } else requestAnimationFrame(() => jump(target.id));
+      } else if (!here) gone(target.link);
+      else requestAnimationFrame(() => show(target));
     })();
   }, [jumpTarget, id, list]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const target = goTo.current;
-    if (!target || !list?.some((m) => m.id === target)) return;
+    if (!target || !list?.some((m) => m.id === target.id)) return;
     goTo.current = null;
-    jump(target);
+    show(target);
   }, [list]);
   // Find in chat: its keyboard shortcut, and Edit › Find in the Mac's menu bar.
   // Only asks made while this chat is open count, not one from before.

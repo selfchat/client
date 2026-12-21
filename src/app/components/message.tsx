@@ -19,8 +19,12 @@ import { withCommunityEmoji } from "../lib/community-emoji";
 import { STARTER_EMOJI, countEmoji, emojiInfo, emojiNow, loadEmoji, shortName } from "../lib/emoji";
 import { Attachments } from "./attachments";
 import { EmbedCard } from "./embed";
+import { MessageLinkChip } from "./message-link";
+import { fileItems } from "./message-files";
 import { linkOnly } from "../lib/link-only";
 import { inviteLinksIn, inviteOnly } from "../lib/community-links";
+import { MESSAGE_LINK, parseMessageLink } from "../lib/message-links";
+import { linkTo, useOpenMessageLink } from "../core/message-links";
 import { InviteCard } from "./invite-card";
 import { RichText } from "./rich-text";
 import { plainText } from "../lib/markdown";
@@ -81,13 +85,13 @@ function Mention({ identity, text }: { identity?: string; text: string }) {
 }
 
 /**
- * Links, @mentions and emoji in a message's text. `plain` (a request's
+ * Links, message links, @mentions and emoji in a message's text. `plain` (a request's
  * message) shows links as text you can't click.
  */
 export function MessageText({ text, mentions, plain }: { text: string; mentions: Map<string, string | undefined>; plain?: boolean }) {
   const names = [...mentions.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const pattern = new RegExp(
-    `(https?://[^\\s<>]+[^\\s<>.,;:!?'")\\]])${names.length ? `|(@(?:${names.join("|")}))` : ""}`,
+    `(https?://[^\\s<>]+[^\\s<>.,;:!?'")\\]]|${MESSAGE_LINK})${names.length ? `|(@(?:${names.join("|")}))` : ""}`,
     "gu",
   );
   const out: ReactNode[] = [];
@@ -97,6 +101,8 @@ export function MessageText({ text, mentions, plain }: { text: string; mentions:
     if (i > last) out.push(<WithEmoji key={`t${last}`} text={text.slice(last, i)} />);
     if (m[1] && plain) {
       out.push(<span key={`l${i}`}>{m[1]}</span>);
+    } else if (m[1] && parseMessageLink(m[1])) {
+      out.push(<MessageLinkChip key={`l${i}`} link={m[1]} />);
     } else if (m[1]) {
       const url = m[1];
       out.push(
@@ -241,6 +247,7 @@ function ChatMessageRow({
   const profile = useProfileTrigger(m.authorId);
   const actions = usePeopleActions();
   const rightClick = useContextMenu();
+  const openMessageLink = useOpenMessageLink();
   // Ignore and Block from a message: the actions only need who it is.
   const them = { identityId: m.authorId, name: author.name } as Contact;
   const [shown, setShown] = useState(false);
@@ -307,6 +314,7 @@ function ChatMessageRow({
           ? { label: "Unpin", icon: <PinOff />, run: () => onPin(false) }
           : { label: "Pin", icon: <Pin />, run: () => onPin(true) }),
       m.body && { label: "Copy text", icon: <Copy />, run: () => void navigator.clipboard.writeText(m.body) },
+      { label: "Copy message link", icon: <Link2 />, run: () => void navigator.clipboard.writeText(linkTo(m)) },
       !inCommunity && { label: "Delete for me", icon: <Trash2 />, run: () => remove(false), danger: true },
       !m.mine && onReport && { label: "Report message", icon: <Flag />, run: onReport },
       (m.mine || moderator) && { label: "Delete for everyone", icon: <Trash2 />, run: () => remove(true), danger: true },
@@ -318,13 +326,13 @@ function ChatMessageRow({
     ];
     return items.filter((it): it is MenuItem => !!it);
   };
-  /** Right-click: the message's actions, after copying what you selected or the link you clicked. */
+  /** Right-click: the message's actions, after copying what you selected or the link you clicked, and before what the file you clicked can do. */
   const openMenu = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
     // From an open menu (it renders elsewhere in the page): not this message's.
     if (!e.currentTarget.contains(target)) return;
-    // Editing, a field, or a video or recording: their own menu (cut, copy, paste; play, speed).
-    if (editing || target.closest("input, textarea, video, audio")) return;
+    // Editing, or a field: its own menu (cut, copy, paste).
+    if (editing || target.closest("input, textarea")) return;
     const first: MenuItem[] = [];
     const selected = window.getSelection()?.toString().trim();
     if (selected && window.getSelection()?.containsNode(e.currentTarget, true))
@@ -332,7 +340,7 @@ function ChatMessageRow({
     const link = target.closest<HTMLAnchorElement>("a[href]")?.href;
     if (link)
       first.push(
-        { label: "Open link", icon: <ExternalLink />, run: () => openLink(link) },
+        { label: "Open link", icon: <ExternalLink />, run: () => (parseMessageLink(link) ? openMessageLink(link) : openLink(link)) },
         { label: "Copy link", icon: <Link2 />, run: () => void navigator.clipboard.writeText(link) },
       );
     const canReact = !local && !m.deleted && !target.closest("[data-profile-trigger]");
@@ -343,7 +351,7 @@ function ChatMessageRow({
     };
     // Your most used reactions across the top, one click each.
     const quick = canReact ? recentReactions(4).map((emoji) => ({ emoji, label: `React ${named(emoji)}`, run: () => react(emoji, true) })) : undefined;
-    rightClick.open(e, [...first, ...messageItems()], quick);
+    rightClick.open(e, [...first, ...messageItems(), ...(local || m.deleted ? [] : fileItems(m, target))], quick);
   };
   const replyPerson = m.replyTo?.authorId ? people.get(m.replyTo.authorId) : undefined;
   const replyAuthor = m.replyTo?.authorId ? (replyPerson?.name ?? "Someone") : null;
