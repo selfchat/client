@@ -278,7 +278,20 @@ const RNNOISE_SCALE: f32 = 32_768.0;
 
 fn new_apm(config: sonora::Config) -> sonora::AudioProcessing {
     let stream = sonora::StreamConfig::new(SAMPLE_RATE, 1);
-    sonora::AudioProcessing::builder().config(config).capture_config(stream).render_config(stream).build()
+    // A consonant can be over before the usual 12 blocks (48 ms) have
+    // confirmed our voice. Switch after two, and allow the first block
+    // recovering from full suppression to pass up to half power.
+    let mut echo = sonora::config::EchoCanceller3Config::default();
+    let suppressor = &mut echo.suppressor;
+    suppressor.dominant_nearend_detection.trigger_threshold = 2;
+    suppressor.floor_first_increase = 0.5;
+    // Soft consonants have most of their energy in the higher bands.
+    // Tolerate more estimated echo there even before detecting speech.
+    for tuning in [&mut suppressor.normal_tuning, &mut suppressor.nearend_tuning] {
+        tuning.mask_hf.enr_transparent *= 5.0;
+        tuning.mask_hf.enr_suppress *= 5.0;
+    }
+    sonora::AudioProcessing::builder().config(config).echo_canceller3_config(echo).capture_config(stream).render_config(stream).build()
 }
 
 impl VoiceProcessor {
@@ -1389,6 +1402,84 @@ mod tests {
                 assert!(change < 0.0, "{noise_strength:?} raised {name} by {change:.2} dB");
             }
         }
+    }
+
+    #[test]
+    fn echo_cancellation_keeps_word_starts_when_both_people_talk() {
+        let rate = SAMPLE_RATE as usize;
+        let n = 8 * rate;
+        let settings = Processing { noise_suppression: false, automatic_gain: false, ..Processing::default() };
+        let mut far = noise(n, 6);
+        let mut near = noise(n, 13);
+        for i in 0..n {
+            let t = i as f32 / rate as f32;
+            // A second voice playing continuously, with syllables and breath.
+            let syllable = (t + 0.15) % 0.25;
+            let pitch = [125., 140., 115., 150.][i / (rate / 4) % 4];
+            far[i] = if syllable < 0.08 {
+                0.16 * far[i]
+            } else {
+                0.15 * vowel(t, pitch) * ((syllable - 0.08) * std::f32::consts::PI / 0.17).sin()
+            };
+            // Six words each beginning with a soft, unvoiced consonant.
+            let part = i % (rate / 2);
+            near[i] = if i < 5 * rate {
+                0.0
+            } else if part < rate / 10 {
+                near[i] * 0.06
+            } else if part < rate * 3 / 10 {
+                0.04 * vowel(t, 210.0)
+            } else {
+                0.0
+            };
+        }
+        // Pass the same words through without echo to match the filter's
+        // delay and phase. Only sound correlated with them counts as speech.
+        let mut reference = near.clone();
+        let mut clean = VoiceProcessor::new(settings);
+        for frame in reference.as_chunks_mut::<FRAME_10MS>().0 {
+            clean.render(&[0.0; FRAME_10MS]);
+            clean.capture(frame);
+        }
+        let first = reference[5 * rate..].iter().position(|x| x.abs() > 0.0001).unwrap() + 5 * rate;
+        let mut cut = 0;
+        for delay in [3, 9, 15] {
+            let mut p = VoiceProcessor::new(settings);
+            let mut out = near.clone();
+            for (i, frame) in out.as_chunks_mut::<FRAME_10MS>().0.iter_mut().enumerate() {
+                let start = i * FRAME_10MS;
+                p.render(&far[start..start + FRAME_10MS]);
+                if i >= delay {
+                    let echo = &far[start - delay * FRAME_10MS..];
+                    for (x, y) in frame.iter_mut().zip(echo) {
+                        *x += 0.35 * y;
+                    }
+                }
+                p.capture(frame);
+            }
+            // Echo alone after two seconds to learn the room.
+            let offset = delay * FRAME_10MS;
+            let before = 0.35 * rms(&far[2 * rate - offset..5 * rate - offset]);
+            let removed = 20.0 * (before / rms(&out[2 * rate..5 * rate])).log10();
+            assert!(removed > 30.0, "{delay} frames: only {removed:.1} dB of echo removed");
+            // Compare how much of the first 100 ms came through with
+            // how much of the entire 300 ms word came through.
+            for word in 0..6 {
+                let start = first + word * rate / 2;
+                let gain = |len| {
+                    let x = &reference[start..start + len];
+                    let y = &out[start..start + len];
+                    x.iter().zip(y).map(|(a, b)| a * b).sum::<f32>() / x.iter().map(|a| a * a).sum::<f32>()
+                };
+                let whole = gain(3 * rate / 10);
+                assert!(whole > 0.25, "word {word} barely audible after {delay} frames of delay");
+                let change = 20.0 * (gain(rate / 10) / whole).abs().log10();
+                if !change.is_finite() || change < -12.0 {
+                    cut += 1;
+                }
+            }
+        }
+        assert!(cut < 2, "{cut} of 18 word starts lost more than 12 dB");
     }
 
     #[test]
