@@ -609,10 +609,9 @@ pub fn run() {
             ));
             // One engine per process: a phone woken in the background may have it open already.
             let core = wake::open_core(core_dir, Box::new(KeyringSecrets::new("selfchat", user)))?;
-            wake::ui_started();
             let handle = app.handle().clone();
             let sink_core = Arc::downgrade(&core);
-            core.set_event_sink(move |event| {
+            wake::ui_started(&core, move |event| {
                 if let Some(core) = sink_core.upgrade() {
                     wake::after_event(&core, &event);
                 }
