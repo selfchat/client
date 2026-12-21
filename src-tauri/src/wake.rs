@@ -149,6 +149,23 @@ pub fn decline_ringing() {
     }
 }
 
+/// Ends the call that's on (the ongoing call notification's Hang up).
+/// Called from an Android thread, like [`decline_ringing`].
+#[cfg(target_os = "android")]
+pub fn hang_up() {
+    if let Some(n) = call_net() {
+        tauri::async_runtime::block_on(async move { n.hang_up() });
+    }
+}
+
+/// Tells the phone who you're in a call with, so the call goes on while
+/// another app is in front. A call that's only ringing here isn't on yet.
+#[cfg(target_os = "android")]
+fn call_goes_on() {
+    let on = call_net().and_then(|n| n.current_call()).filter(|c| c.outgoing || c.state != selfchat_core::CallState::Ringing);
+    crate::phone::set_call(on.as_ref().map(|c| c.friend_name.as_str()));
+}
+
 /// An event from the engine while the app's screens own it. A new message
 /// that comes while they aren't showing (the phone's app is in the
 /// background, or swiped away with the background connection running) is
@@ -158,6 +175,8 @@ pub fn decline_ringing() {
 pub fn after_event(core: &Core, event: &selfchat_core::CoreEvent) {
     if matches!(event, selfchat_core::CoreEvent::Call) {
         ring_notice();
+        #[cfg(target_os = "android")]
+        call_goes_on();
         return;
     }
     if !matches!(event, selfchat_core::CoreEvent::Incoming { .. }) || UI_VISIBLE.load(Ordering::SeqCst) {

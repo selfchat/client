@@ -10,9 +10,10 @@
 //! shared memory. Otherwise each is a JPEG, a raw message on a channel. An
 //! empty message on the channel means it ended: the window closed.
 //!
-//! Windows only for now, with Windows Graphics Capture (no yellow border
-//! where Windows allows that). Elsewhere `capture_sources` answers None and
-//! the app asks the system's picker.
+//! On Windows, with Windows Graphics Capture (no yellow border where Windows
+//! allows that). On Android the phone asks what to share (`phone.rs`), so
+//! there's nothing to list. Elsewhere `capture_sources` answers None and the
+//! app asks the system's picker.
 //!
 //! Raw channel messages skip JSON, so these commands are dispatched by
 //! hand next to the typed ones, like `video.rs` (see `lib.rs`).
@@ -142,6 +143,7 @@ pub fn set_capture_limits(session: u32, max_height: u32, max_fps: u32) {
 /// The most frames a second a capture sends.
 pub const MAX_FPS: u32 = 120;
 
+#[cfg(windows)]
 /// The size a frame is sent at: `max_height` lines at most (0: as it is),
 /// the same shape, and even sizes, which video encoders need.
 fn scaled(width: u32, height: u32, max_height: u32) -> (u32, u32) {
@@ -153,7 +155,30 @@ fn scaled(width: u32, height: u32, max_height: u32) -> (u32, u32) {
     ((w.max(2)) & !1, (h.max(2)) & !1)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+mod imp {
+    use super::Source;
+    use tauri::ipc::{Channel, InvokeResponseBody};
+
+    pub fn sources() -> Option<Vec<Source>> {
+        None
+    }
+
+    /// Android's own screen asks what to share, so there's no choice in `_id`.
+    pub fn start(_id: &str, max_height: u32, max_fps: u32, _shared: Option<tauri::WebviewWindow>, channel: Channel<InvokeResponseBody>) -> Result<u32, String> {
+        crate::phone::start_capture(max_height, max_fps, channel)
+    }
+
+    pub fn stop(session: u32) {
+        crate::phone::stop_capture(session);
+    }
+
+    pub fn set_limits(session: u32, max_height: u32, max_fps: u32) {
+        crate::phone::set_capture_limits(session, max_height, max_fps);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 mod imp {
     use super::Source;
     use tauri::ipc::{Channel, InvokeResponseBody};

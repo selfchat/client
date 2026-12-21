@@ -17,6 +17,8 @@ mod links;
 mod mailbox;
 mod memory;
 mod overlay;
+#[cfg(target_os = "android")]
+mod phone;
 mod power;
 mod talk_key;
 mod video;
@@ -600,6 +602,11 @@ pub fn run() {
             // selfchat_core::secrets).
             #[cfg(target_os = "android")]
             selfchat_core::secrets::set_android_dir(data_dir.join("secrets"));
+            #[cfg(target_os = "android")]
+            {
+                phone::clear_imported(&app.path().app_cache_dir()?);
+                links::install(app.handle());
+            }
             // Dev builds keep their own account so they never touch a real one.
             let (core_dir, user) = wake::data_location(&data_dir);
             let folder = core_dir.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();

@@ -29,7 +29,8 @@ import {
   type Message,
 } from "../core/api";
 import { useCall, useChats, useContacts, useProfile } from "../core/queries";
-import { isMobileDevice } from "../lib/platform";
+import { androidShell } from "../lib/android-shell";
+import { isAndroid, isMobileDevice } from "../lib/platform";
 import { useCallHistory, useCallSampling } from "../lib/call-history";
 import { canNotify, isDnd } from "../core/presence";
 import { QUALITY_TEXT } from "../lib/call-details";
@@ -102,6 +103,7 @@ export function CallBar() {
   const notice = useNotice((s) => s.text);
   const clear = useNotice((s) => s.set);
   const find = useCallPeople(call?.chatId);
+  useAnswerFromNotification();
   useIncomingRing(call, call && !call.outgoing && call.group ? find(call.friendId)?.name : undefined);
   useCallSounds(call);
   useCallKeys(call);
@@ -248,10 +250,11 @@ export const useShowPeople = create<{ show: boolean; set: (show: boolean) => voi
 /** How long the mouse stays still before the bars in full screen fade away. */
 const BARS_IDLE_MS = 2500;
 
-/** The window full screen: the app's window in the app, the page in a browser. */
+/** The window full screen: the app's window in the app (its shell on Android), the page in a browser. */
 function useFullScreen() {
   const [on, setOn] = useState(false);
   useEffect(() => {
+    if (androidShell()?.setFullScreen) return;
     if (isTauri()) {
       const win = getCurrentWindow();
       const check = () => void win.isFullscreen().then(setOn, () => {});
@@ -270,7 +273,11 @@ function useFullScreen() {
   }, []);
   const set = useCallback(async (want: boolean) => {
     try {
-      if (isTauri()) {
+      const shell = androidShell();
+      if (shell?.setFullScreen) {
+        shell.setFullScreen(want);
+        setOn(want);
+      } else if (isTauri()) {
         await getCurrentWindow().setFullscreen(want);
         setOn(want);
       } else if (want) await document.documentElement.requestFullscreen();
@@ -337,7 +344,8 @@ export function FullScreen({
   const on = useRef(full.on);
   on.current = full.on;
   useEffect(() => {
-    if (!open || isMobileDevice) return;
+    // A phone's app has the whole display already, apart from Android's bars.
+    if (!open || (isMobileDevice && !androidShell()?.setFullScreen)) return;
     // Already full screen before this opened: it stays that way after.
     const before = on.current;
     if (!before) void setFull(true);
@@ -729,6 +737,33 @@ function useCallSounds(call: CallInfo | null) {
   }, [call]);
 }
 
+/** How long opening the app may take to hear the call its notification was about. */
+const ANSWER_WITHIN_MS = 20_000;
+
+/** Answers this call once the app hears it ringing: it may only just have started. Never another call. */
+async function answerWhenRinging(callId: string) {
+  const until = Date.now() + ANSWER_WITHIN_MS;
+  while (Date.now() < until) {
+    const call = await api.currentCall().catch(() => null);
+    if (call?.id === callId) {
+      if (call.state === "ringing" && !call.outgoing) await api.answerCall().catch((e) => useNotice.getState().set(errorMessage(e)));
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+}
+
+/** Android: Answer on a ringing call's notification, which opens the app (MainActivity.kt). */
+function useAnswerFromNotification() {
+  useEffect(() => {
+    const w = window as unknown as { __selfchatAnswerCall?: (callId: string) => void };
+    w.__selfchatAnswerCall = (callId) => void answerWhenRinging(callId);
+    return () => {
+      delete w.__selfchatAnswerCall;
+    };
+  }, []);
+}
+
 /** Rings while a call rings this device, and says so if the window isn't in front. */
 function useIncomingRing(call: CallInfo | null, callerName?: string) {
   const ringing = call && !call.outgoing && call.state === "ringing" ? call : null;
@@ -739,7 +774,8 @@ function useIncomingRing(call: CallInfo | null, callerName?: string) {
   useEffect(() => {
     if (!id) return;
     const stop = startRinging();
-    if (isTauri() && !document.hasFocus()) {
+    // Android shows its own, to answer or decline (see wake.rs).
+    if (isTauri() && !isAndroid && !document.hasFocus()) {
       void (async () => {
         if (await isDnd()) return;
         void api.requestAttention().catch(() => {});
