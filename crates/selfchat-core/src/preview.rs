@@ -2,8 +2,8 @@
 //! the message never contact the site.
 //!
 //! Reads the page's Open Graph tags (title, description, site, picture),
-//! recognises YouTube videos, and treats links to pictures as pictures. The
-//! app shrinks the picture before attaching the preview to the message.
+//! recognises YouTube videos and posts on X, and treats links to pictures as
+//! pictures. The app shrinks the picture before attaching the preview to the message.
 
 use std::time::Duration;
 
@@ -71,6 +71,100 @@ pub fn youtube_id(link: &str) -> Option<String> {
         .then_some(())
         .filter(|_| id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)))
         .map(|_| id)
+}
+
+/// Whether a link goes to X, under either of its names.
+fn on_x(link: &url::Url) -> bool {
+    let host = link.host_str().unwrap_or("");
+    let host = ["www.", "mobile.", "m."].iter().find_map(|p| host.strip_prefix(p)).unwrap_or(host);
+    matches!(host, "x.com" | "twitter.com")
+}
+
+/// The number of the post a link goes to, if it's a post on X:
+/// `x.com/<name>/status/<number>`, or `x.com/i/web/status/<number>`.
+fn x_post_id(link: &url::Url) -> Option<String> {
+    if !on_x(link) {
+        return None;
+    }
+    let segs: Vec<&str> = link.path_segments()?.collect();
+    let id = match segs[..] {
+        ["i", "web", "status", id, ..] | [_, "status" | "statuses", id, ..] => id,
+        _ => return None,
+    };
+    ((1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_owned())
+}
+
+/// What X's oEmbed service says about a post.
+#[derive(Deserialize)]
+struct XPost {
+    author_name: String,
+    author_url: String,
+    /// The post as a quote: its words in the first paragraph.
+    html: String,
+}
+
+impl XPost {
+    /// "Alice (@alice)".
+    fn title(&self) -> String {
+        let handle = self.author_url.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        match (self.author_name.trim(), handle) {
+            (name, "") => name.to_owned(),
+            ("", handle) => format!("@{handle}"),
+            (name, handle) => format!("{name} (@{handle})"),
+        }
+    }
+
+    /// The post's words, on their own lines, without the short links X adds
+    /// at the end for its pictures.
+    fn words(&self) -> Option<String> {
+        let start = self.html.find("<p")?;
+        let start = start + self.html[start..].find('>')? + 1;
+        let html = &self.html[start..start + self.html[start..].find("</p>")?];
+        let mut text = String::with_capacity(html.len());
+        let mut rest = html;
+        while let Some(i) = rest.find('<') {
+            text.push_str(&rest[..i]);
+            let Some(end) = rest[i..].find('>') else { break };
+            if rest[i..].starts_with("<br") {
+                text.push('\n');
+            }
+            rest = &rest[i + end + 1..];
+        }
+        text.push_str(rest);
+        let text = unescape(&text);
+        let mut text = text.trim();
+        while let Some(i) = text.rfind("https://t.co/").into_iter().chain(text.rfind("pic.twitter.com/")).chain(text.rfind("pic.x.com/")).max() {
+            if text[i..].contains(char::is_whitespace) {
+                break;
+            }
+            text = text[..i].trim_end();
+        }
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+}
+
+/// A post on X. Its page only holds the post for browsers that run its
+/// code, so the words come from X's own service for showing posts elsewhere
+/// (oEmbed), and the picture from the address its page names. Fails when the
+/// post is gone or not public.
+async fn x_post(client: &reqwest::Client, link: &str, id: &str) -> Result<LinkPreview> {
+    let words = url::Url::parse_with_params(
+        "https://publish.x.com/oembed",
+        [("url", format!("https://x.com/i/status/{id}").as_str()), ("omit_script", "1"), ("dnt", "1")],
+    )
+    .map_err(|e| Error::Protocol(format!("That isn't a link: {e}")))?;
+    let picture = format!("https://jf.x.com/images/media-preview/{id}");
+    let (words, picture) = tokio::join!(get_limited(client, words.as_str(), MAX_PAGE), get_limited(client, &picture, MAX_IMAGE));
+    let post: XPost = serde_json::from_slice(&words?.1).map_err(|e| Error::Network(format!("Couldn't read the post: {e}")))?;
+    Ok(LinkPreview {
+        url: link.to_owned(),
+        title: Some(post.title()),
+        description: post.words(),
+        site: Some("X".into()),
+        // A post without one has none to give.
+        image: picture.ok().and_then(|(mime, bytes)| data_url(&mime, &bytes)),
+        ..Default::default()
+    })
 }
 
 /// Whether an address is on the public internet. Previews never fetch
@@ -255,7 +349,8 @@ fn unescape(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+        // By bytes: cutting the text at 12 could land inside an emoji.
+        let Some(end) = rest.bytes().take(12).position(|b| b == b';') else {
             out.push('&');
             rest = &rest[1..];
             continue;
@@ -407,6 +502,9 @@ pub async fn link_preview(link: &str) -> Result<LinkPreview> {
         return Err(Error::Protocol("Only web links get previews.".into()));
     }
     let client = client()?;
+    if let Some(id) = x_post_id(&parsed) {
+        return x_post(&client, link, &id).await;
+    }
     let (mime, resp) = open(&client, link).await?;
     let mut p = LinkPreview { url: link.to_owned(), video: youtube_id(link).map(|id| format!("youtube:{id}")), ..Default::default() };
     if VIDEO_TYPES.contains(&mime.as_str()) {
@@ -433,7 +531,9 @@ pub async fn link_preview(link: &str) -> Result<LinkPreview> {
         return Ok(p);
     }
     let html = String::from_utf8_lossy(&body[..body.len().min(MAX_PAGE)]).into_owned();
-    p.title = meta(&html, &["og:title", "twitter:title"]).or_else(|| title_tag(&html));
+    p.title = meta(&html, &["og:title", "twitter:title"])
+        // X's other pages are all just called "X": no preview says more.
+        .or_else(|| title_tag(&html).filter(|_| !on_x(&parsed)));
     p.description = meta(&html, &["og:description", "twitter:description", "description"]);
     p.site = meta(&html, &["og:site_name"]).or_else(|| parsed.host_str().map(|h| h.trim_start_matches("www.").to_owned()));
     if let Some(img) = meta(&html, &["og:image:secure_url", "og:image", "twitter:image"]) {
@@ -476,6 +576,52 @@ mod tests {
         assert_eq!(youtube_id("https://youtu.be/dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
         assert_eq!(youtube_id("https://youtube.com/shorts/abcDEF12345").as_deref(), Some("abcDEF12345"));
         assert_eq!(youtube_id("https://example.com/watch?v=dQw4w9WgXcQ"), None);
+    }
+
+    #[test]
+    fn finds_posts_on_x() {
+        let id = |link: &str| x_post_id(&url::Url::parse(link).unwrap());
+        for link in [
+            "https://x.com/alice/status/2134973316179833018",
+            "https://x.com/alice/status/2134973316179833018?s=46",
+            "https://x.com/alice/status/2134973316179833018/photo/1",
+            "https://twitter.com/alice/status/2134973316179833018",
+            "https://mobile.twitter.com/alice/statuses/2134973316179833018/",
+            "https://www.x.com/i/web/status/2134973316179833018",
+            "https://x.com/i/status/2134973316179833018",
+        ] {
+            assert_eq!(id(link).as_deref(), Some("2134973316179833018"), "{link}");
+        }
+        for link in ["https://x.com/alice", "https://x.com/alice/status/", "https://x.com/alice/status/12a", "https://notx.com/alice/status/12", "https://x.com.example.com/alice/status/12"] {
+            assert_eq!(id(link), None, "{link}");
+        }
+    }
+
+    #[test]
+    fn reads_a_post_on_x() {
+        let post = |html: &str| XPost { author_name: "Alice".into(), author_url: "https://x.com/alice_1".into(), html: html.into() };
+        let p = post(
+            "<blockquote class=\"twitter-tweet\"><p lang=\"en\" dir=\"ltr\">Out now!\u{1F525} <br>Tea &amp; cake, says <a href=\"https://x.com/bob\">@bob</a><br><br>See https://t.co/abc for more \
+             <a href=\"https://t.co/x\">https://t.co/x</a> <a href=\"https://t.co/y\">pic.twitter.com/y</a></p>&mdash; Alice (@alice_1) <a href=\"https://x.com/\">December 21, 2026</a></blockquote>",
+        );
+        assert_eq!(p.title(), "Alice (@alice_1)");
+        assert_eq!(p.words().as_deref(), Some("Out now!\u{1F525} \nTea & cake, says @bob\n\nSee https://t.co/abc for more"));
+        assert_eq!(post("<p><a href=\"https://t.co/y\">pic.twitter.com/y</a></p>").words(), None, "only a picture");
+        assert_eq!(post("no quote").words(), None);
+    }
+
+    /// Asks X itself: `cargo test -p selfchat-core --lib preview -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs the internet"]
+    async fn a_real_post_on_x_gets_its_words() {
+        let p = link_preview("https://x.com/i/status/20").await.unwrap();
+        assert!(p.title.is_some_and(|t| t.contains("(@")));
+        assert_eq!(p.description.as_deref(), Some("just setting up my twttr"));
+    }
+
+    #[test]
+    fn emoji_after_an_ampersand_are_kept_whole() {
+        assert_eq!(unescape("a &amp;\u{1F525}\u{1F525}\u{1F525} & \u{1F525}\u{1F525}\u{1F525}"), "a &\u{1F525}\u{1F525}\u{1F525} & \u{1F525}\u{1F525}\u{1F525}");
     }
 
     #[test]

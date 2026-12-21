@@ -1,6 +1,7 @@
 import { api, type EmbedInfo, type Message, type OutgoingFile } from "../core/api";
 import { shrinkImage } from "./images";
 import { LINK, MEDIA_MIME, mediaLink } from "./link-only";
+import { xPost } from "./x-post";
 
 export { linkOnly, mediaLink } from "./link-only";
 
@@ -87,12 +88,12 @@ export async function addLinkPreview(m: Message, place: LinkPlace) {
       return;
     }
     if (p.isImage && !place.media) return;
+    // A post's picture shows whole, tall ones too; a page's is a banner.
+    const size = p.isImage ? { maxW: 800, maxH: 600 } : xPost(url) ? { maxW: 800, maxH: 800 } : { maxW: 640, maxH: 360 };
     // A picture that can't be shrunk is left out; the title still shows.
     const image =
       p.image && place.media
-        ? await shrinkImage(p.image, p.isImage ? { maxW: 800, maxH: 600, maxBytes: MAX_IMAGE } : { maxW: 640, maxH: 360, maxBytes: MAX_IMAGE }).catch(
-            () => null,
-          )
+        ? await shrinkImage(p.image, { ...size, maxBytes: MAX_IMAGE }).catch(() => null)
         : null;
     if (p.isImage && !image) return;
     const { title, description, site, isImage } = p;
