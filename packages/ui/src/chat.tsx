@@ -438,8 +438,21 @@ export const Composer = forwardRef<
     useLayoutEffect(() => {
       const el = inner.current;
       if (!el) return;
-      el.style.height = "0px";
-      el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+      const fit = () => {
+        el.style.height = "0px";
+        el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+      };
+      fit();
+      // A new width wraps it differently: the phone turned, or the chat
+      // opened before the app had any width (behind the lock screen).
+      let width = el.clientWidth;
+      const watch = new ResizeObserver(() => {
+        if (el.clientWidth === width) return;
+        width = el.clientWidth;
+        fit();
+      });
+      watch.observe(el);
+      return () => watch.disconnect();
     }, [text]);
 
     const replaceRange = (start: number, end: number, piece: string) => {
