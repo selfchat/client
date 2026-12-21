@@ -61,6 +61,30 @@ async confirmRecoverySaved() : Promise<Result<Profile, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Copies the recovery words, and clears them from the clipboard after a
+ * minute.
+ */
+async copyRecoveryWords() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("copy_recovery_words") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether `text` holds your recovery words, checked on this device, so a
+ * box you paste them into can refuse them.
+ */
+async givesAwayWords(text: string) : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("gives_away_words", { text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateProfile(name: string, color: string) : Promise<Result<Profile, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_profile", { name, color }) };
@@ -719,6 +743,17 @@ async removeDevice(id: string) : Promise<Result<DeviceInfo[], CommandError>> {
 }
 },
 /**
+ * "It was me": stops asking about a device that just signed in.
+ */
+async confirmDevice(id: string) : Promise<Result<DeviceInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("confirm_device", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Renames one of your devices, on all of them. An empty name gives this
  * device back the system's name.
  */
@@ -1188,6 +1223,17 @@ async linkPreview(url: string) : Promise<Result<LinkPreview | null, CommandError
 async setEmbed(messageId: string, embed: EmbedInfo) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_embed", { messageId, embed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Attaches a (shrunk) preview to one of your channel messages.
+ */
+async setCommunityEmbed(communityId: string, messageId: string, embed: EmbedInfo) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_community_embed", { communityId, messageId, embed }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3638,6 +3684,11 @@ export type CoreEvent =
  */
 { kind: "devices" } | 
 /**
+ * A device signed in to your account without you adding it from this
+ * one: ask whether it was you.
+ */
+{ kind: "newDevice"; device: string } | 
+/**
  * The call on this device started, changed or ended.
  */
 { kind: "call" } | 
@@ -3700,7 +3751,20 @@ id: string; name: string;
 /**
  * The device you're using.
  */
-thisDevice: boolean; addedAt: number; lastSeen: number | null; online: boolean }
+thisDevice: boolean; 
+/**
+ * When it signed in.
+ */
+addedAt: number; lastSeen: number | null; online: boolean; 
+/**
+ * How it signed in, when that's known.
+ */
+signedIn: SignInWay | null; 
+/**
+ * It signed in without you adding it here, and is waiting for you to
+ * say whether it was you.
+ */
+isNew: boolean }
 /**
  * Where adding a device by its scanning your code is up to.
  */
@@ -5075,7 +5139,21 @@ pushViaGoogle: boolean;
  * The column of communities: your order, and folders. Follows you to
  * all your devices; the communities never see it.
  */
-communityRail: RailEntry[] }
+communityRail: RailEntry[]; 
+/**
+ * You keep your recovery words in a password manager, so that's one of
+ * your ways back in.
+ */
+wordsInPasswordManager: boolean; 
+/**
+ * When you made your account you chose friends as your way back in:
+ * ask who, once you have enough of them.
+ */
+askFriendsLater: boolean; 
+/**
+ * When you last put off setting up a way back in (ms).
+ */
+recoveryRemindedAt: number | null }
 /**
  * Your own app's client ID, and for Google its client secret (Google
  * doesn't treat a desktop app's as secret, but it stays in the key store
@@ -5086,6 +5164,26 @@ export type SignInClient = { clientId: string;
  * Empty for Microsoft, which has none.
  */
 clientSecret: string }
+/**
+ * How a device signed in to its account.
+ */
+export type SignInWay = 
+/**
+ * The account was made on it.
+ */
+"created" | 
+/**
+ * With the recovery words.
+ */
+"words" | 
+/**
+ * With friends' help.
+ */
+"friends" | 
+/**
+ * Added from another of your devices.
+ */
+"linked"
 /**
  * A file ready to preview and send.
  */

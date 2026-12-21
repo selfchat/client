@@ -12,7 +12,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { BellOff, CheckCheck, Hash, LogIn, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, IconTile, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
-import { api, type ChatSummary, type GifInfo, type Message, type OutgoingFile, type PinnedMessage } from "../core/api";
+import { api, type ChatSummary, type EmbedInfo, type GifInfo, type Message, type PinnedMessage } from "../core/api";
 import { hasOlder, useCall, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
 import {
   communityHasOlder,
@@ -46,6 +46,7 @@ import { ChatSearch } from "./search";
 import { MembersPane } from "./community-members";
 import { joinVoiceChannel, useInChannel, useVoiceChannel, useVoicePersonMenu } from "./community-voice";
 import { menuAtButton } from "../lib/menu-point";
+import { addLinkPreview, sendWithLinks, type LinkPlace, type Written } from "../lib/link-preview";
 
 const members = sidePanel(240);
 
@@ -54,7 +55,9 @@ interface ChannelMessages {
   list: Message[] | undefined;
   /** Couldn't be read: its server didn't answer. */
   failed: boolean;
-  send: (text: string, replyTo: string | null, mentions: string[], files: OutgoingFile[]) => void;
+  /** Rejects when it couldn't be sent, which is shown already. */
+  send: (m: Written) => Promise<Message>;
+  setPreview: (m: Message, embed: EmbedInfo) => Promise<void>;
   hasOlder: () => boolean;
   loadOlder: (since?: number) => Promise<void>;
 }
@@ -81,7 +84,8 @@ function useServerChannel(community: Community, channel: Channel): ChannelMessag
   return {
     list: messages.data,
     failed,
-    send: (text, replyTo, mentions, files) => send.mutate({ text, replyTo, nonce: crypto.randomUUID(), files, mentions }),
+    send: (m) => send.mutateAsync({ ...m, nonce: crypto.randomUUID() }),
+    setPreview: (m, embed) => api.setCommunityEmbed(community.id, m.id, embed),
     hasOlder: () => communityHasOlder(channel.id),
     loadOlder,
   };
@@ -95,10 +99,26 @@ function useSampleChannel(_community: Community, channel: Channel): ChannelMessa
   return {
     list: messages.data,
     failed: messages.isError,
-    send: (body, replyTo, mentions, files) => send.mutate({ body, options: { replyTo, mentions, files } }),
+    send: ({ text: body, ...options }) => send.mutateAsync({ body, options }),
+    setPreview: (m, embed) => api.setEmbed(m.id, embed),
     hasOlder: () => hasOlder(channel.id),
     loadOlder,
   };
+}
+
+/** Messages with a link that wait for their server, until it has them. Lost when selfchat closes. */
+const waitingLinks: { channel: string; body: string; at: number }[] = [];
+
+/** Gives messages that waited for their server the previews of their links, once they're there. */
+function useWaitingPreviews(channel: string, list: Message[] | undefined, place: LinkPlace) {
+  useEffect(() => {
+    for (const w of waitingLinks.filter((x) => x.channel === channel)) {
+      const sent = list?.findLast((m) => m.mine && !m.id.startsWith("local-") && m.body === w.body && m.sentAt >= w.at);
+      if (!sent) continue;
+      waitingLinks.splice(waitingLinks.indexOf(w), 1);
+      if (!sent.embed) void addLinkPreview(sent, place);
+    }
+  }, [channel, list]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 // Chosen once: the app never switches between the two while it runs.
@@ -390,7 +410,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
   const custom = useCommunityEmoji();
   const channelEmoji = useMemo(() => withCustomEmoji(composerEmoji, custom), [custom]);
   const profile = useProfile();
-  const { list, failed, send, hasOlder, loadOlder } = useChannelMessages(community, channel);
+  const { list, failed, send, setPreview, hasOlder, loadOlder } = useChannelMessages(community, channel);
   const typingNames = useTypingNames(community, channel.id);
   const composer = useRef<HTMLTextAreaElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -470,18 +490,27 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
     composer,
   });
 
+  const place: LinkPlace = {
+    send,
+    setPreview,
+    media: canAttach,
+    onPreparing: outgoing.setPreparing,
+    // The minute's grace is for a server whose clock is a little behind.
+    onWaiting: (m) => void waitingLinks.push({ channel: channel.id, body: m.body, at: m.sentAt - 60_000 }),
+  };
+  useWaitingPreviews(channel.id, list, place);
   const submit = async (text: string) => {
     const replying = replyTo;
     setReplyTo(null);
     const files = await outgoing.take();
-    send(text, replying?.id ?? null, mentionsIn(text, people), files);
+    await sendWithLinks({ text, replyTo: replying?.id ?? null, mentions: mentionsIn(text, people), files }, place);
   };
   // A GIF goes as a file, fetched through your mailbox server first.
   const sendGif = async (g: GifInfo) => {
     const file = await gifFile(g);
     const replying = replyTo;
     setReplyTo(null);
-    send("", replying?.id ?? null, [], [file]);
+    await send({ text: "", replyTo: replying?.id ?? null, mentions: [], files: [file] }).catch(() => {});
   };
   const editLast = () => {
     const mine = [...(list ?? [])].reverse().find((m) => m.mine && !m.id.startsWith("local-") && m.body);

@@ -1154,6 +1154,14 @@ pub struct Settings {
     /// The column of communities: your order, and folders. Follows you to
     /// all your devices; the communities never see it.
     pub community_rail: Vec<RailEntry>,
+    /// You keep your recovery words in a password manager, so that's one of
+    /// your ways back in.
+    pub words_in_password_manager: bool,
+    /// When you made your account you chose friends as your way back in:
+    /// ask who, once you have enough of them.
+    pub ask_friends_later: bool,
+    /// When you last put off setting up a way back in (ms).
+    pub recovery_reminded_at: Option<i64>,
 }
 
 /// What's behind a chat's messages, or your home screen.
@@ -1647,6 +1655,9 @@ impl Default for Settings {
             background_connection: true,
             push_via_google: false,
             community_rail: Vec::new(),
+            words_in_password_manager: false,
+            ask_friends_later: false,
+            recovery_reminded_at: None,
         }
     }
 }
@@ -1737,6 +1748,10 @@ pub enum CoreEvent {
     CommunityTalking { community_id: String, channel: String, talking: Vec<String> },
     /// Your devices changed (one linked, removed or seen).
     Devices,
+    /// A device signed in to your account without you adding it from this
+    /// one: ask whether it was you.
+    #[serde(rename_all = "camelCase")]
+    NewDevice { device: String },
     /// The call on this device started, changed or ended.
     Call,
     /// A moderator moved you, took you out of a voice channel, or turned
@@ -1990,9 +2005,45 @@ pub struct DeviceInfo {
     pub name: String,
     /// The device you're using.
     pub this_device: bool,
+    /// When it signed in.
     pub added_at: i64,
     pub last_seen: Option<i64>,
     pub online: bool,
+    /// How it signed in, when that's known.
+    pub signed_in: Option<SignInWay>,
+    /// It signed in without you adding it here, and is waiting for you to
+    /// say whether it was you.
+    pub is_new: bool,
+}
+
+/// How a device signed in to its account.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum SignInWay {
+    /// The account was made on it.
+    Created,
+    /// With the recovery words.
+    Words,
+    /// With friends' help.
+    Friends,
+    /// Added from another of your devices.
+    Linked,
+}
+
+impl SignInWay {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Words => "words",
+            Self::Friends => "friends",
+            Self::Linked => "linked",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Created, Self::Words, Self::Friends, Self::Linked].into_iter().find(|w| w.as_str() == s)
+    }
 }
 
 #[cfg(test)]

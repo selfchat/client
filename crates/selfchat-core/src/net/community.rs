@@ -95,6 +95,7 @@ impl Net {
         // A new sign-in: tell it your name again (it may have been
         // updated meanwhile to know names). The community loop does.
         self.community_profiles.lock().expect("community profiles lock").remove(server);
+        self.community_removals.lock().expect("community removals lock").remove(server);
         // It forgot your game when the last connection closed.
         self.community_games.lock().expect("community games lock").games.retain(|(s, _), _| s != server);
         self.community_wake.notify_one();
@@ -115,7 +116,11 @@ impl Net {
     /// Sends one request to a community server, signed in, and returns its
     /// answer. A server's error comes back as an [`Error::Protocol`] with
     /// its words.
+    ///
+    /// Everything you write for a community goes through here, so this is
+    /// where your recovery words stop.
     pub async fn community_call(&self, server: &str, req: &CommunityRequest) -> Result<CommunityResponse> {
+        self.core.keep_words_safe(&serde_json::to_string(req).map_err(|_| unexpected())?)?;
         for attempt in 0..2 {
             let conn = self.community_conn(server).await?;
             let res = Self::ask(&conn, req).await;
@@ -450,6 +455,7 @@ impl Net {
         if text.is_empty() && files.is_empty() {
             return Err(Error::EmptyMessage);
         }
+        self.core.keep_words_safe(text)?;
         if files.len() > proto::limits::FILES {
             return Err(Error::Protocol("You can send up to 10 files at once.".into()));
         }
@@ -636,6 +642,20 @@ impl Net {
 
     pub async fn edit_community_message(&self, community: &str, message: &str, text: &str) -> Result<()> {
         self.community_do(community, CommunityRequest::Edit { message: message.into(), text: text.trim().into() }).await
+    }
+
+    /// Adds a link preview to one of your channel messages. Does nothing on
+    /// a server too old to keep them.
+    pub async fn set_community_embed(&self, community: &str, message: &str, embed: crate::EmbedInfo) -> Result<()> {
+        let embed = dm::Embed::from(embed).cleaned();
+        if !embed.valid() {
+            return Err(Error::Protocol("That preview can't be used.".into()));
+        }
+        let c = self.stored(community)?;
+        if !self.features_of(&c.server).iter().any(|f| f == "linkPreviews") {
+            return Ok(());
+        }
+        self.community_do(community, CommunityRequest::SetEmbed { message: message.into(), embed }).await
     }
 
     pub async fn delete_community_message(&self, community: &str, message: &str) -> Result<()> {
@@ -921,6 +941,7 @@ impl Net {
                 let Some(n) = weak.upgrade() else { return };
                 n.sync_communities();
                 n.share_profile();
+                n.share_removals();
                 n.share_games();
                 n.send_waiting_messages();
                 // Woken early when something changes, such as your name.
@@ -967,6 +988,44 @@ impl Net {
                 self.community_profiles.lock().expect("community profiles lock").insert(server.into(), (name, name_color));
             }
             Err(e) => tracing::debug!(%server, error = %e, "couldn't share your name with a community server"),
+        }
+    }
+
+    /// Tells community servers which devices aren't yours any more, where
+    /// they don't know yet, so they refuse them too. Ones without the
+    /// `deviceRemovals` feature, and ones you aren't signed in to, aren't
+    /// asked: signing in comes back here.
+    fn share_removals(&self) {
+        let Ok(known) = self.core.known_communities() else { return };
+        let Ok(removals) = self.core.my_device_removals() else { return };
+        if removals.is_empty() {
+            return;
+        }
+        let fingerprint = removals.iter().map(|r| r.signature.as_str()).collect::<Vec<_>>().join(",");
+        let mut servers: Vec<String> = known.into_iter().map(|c| c.server).collect();
+        servers.sort();
+        servers.dedup();
+        for server in servers {
+            if !self.features_of(&server).iter().any(|f| f == "deviceRemovals")
+                || self.community_removals.lock().expect("community removals lock").get(&server) == Some(&fingerprint)
+            {
+                continue;
+            }
+            let (weak, req, fingerprint) = (self.weak(), CommunityRequest::RemoveDevices { removals: removals.clone() }, fingerprint.clone());
+            tokio::spawn(async move {
+                let Some(n) = weak.upgrade() else { return };
+                match n.community_call(&server, &req).await {
+                    Ok(_) => {
+                        n.community_removals.lock().expect("community removals lock").insert(server, fingerprint);
+                    }
+                    // Refused: asking again would be refused too.
+                    Err(Error::Protocol(e)) => {
+                        tracing::debug!(%server, error = %e, "a community server refused your removed devices");
+                        n.community_removals.lock().expect("community removals lock").insert(server, fingerprint);
+                    }
+                    Err(e) => tracing::debug!(%server, error = %e, "couldn't tell a community server about a removed device"),
+                }
+            });
         }
     }
 
@@ -1130,6 +1189,7 @@ impl Net {
             EventKind::MessageDeleted { channel, .. } | EventKind::Reaction { channel, .. } => {
                 self.core.community_changed(community, Some(channel))
             }
+            EventKind::MessagePreview { channel, .. } => self.core.community_changed(community, Some(channel)),
             EventKind::MemberJoined { member } => {
                 let _ = self.core.community_member(community, &member.identity, true);
                 self.core.community_changed(community, None);

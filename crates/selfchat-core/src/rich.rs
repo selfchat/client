@@ -124,34 +124,6 @@ fn valid_attachment(a: &Attachment) -> bool {
         && a.name.chars().count() <= 255
 }
 
-/// A preview we'd store and show.
-fn valid_embed(e: &dm::Embed) -> bool {
-    let http = |u: &str| u.starts_with("https://") || u.starts_with("http://");
-    http(&e.url)
-        && e.url.len() <= 2048
-        && e.image.as_ref().is_none_or(|i| {
-            i.len() <= dm::MAX_EMBED_IMAGE_BYTES
-                && ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"]
-                    .iter()
-                    .any(|p| i.starts_with(p))
-        })
-        && e.video.as_ref().is_none_or(|v| {
-            v.strip_prefix("youtube:")
-                .is_some_and(|id| (6..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)))
-        })
-}
-
-fn trimmed(s: Option<String>, max: usize) -> Option<String> {
-    s.map(|t| t.trim().chars().take(max).collect::<String>()).filter(|t| !t.is_empty())
-}
-
-fn clean_embed(mut e: dm::Embed) -> dm::Embed {
-    e.title = trimmed(e.title, 200);
-    e.description = trimmed(e.description, 400);
-    e.site = trimmed(e.site, 80);
-    e
-}
-
 impl Core {
     // Sending -----------------------------------------------------------------
 
@@ -160,6 +132,7 @@ impl Core {
         if opts.files.len() > MAX_FILES {
             return Err(Error::Protocol("You can send up to 10 files at once.".into()));
         }
+        self.keep_words_safe(body)?;
         let attachments = opts.files.iter().map(|f| self.store_file(f, clean_file_name, clean_mime)).collect::<Result<Vec<_>>>()?;
         self.send_row(chat_id, body, opts.reply_to, opts.mentions, attachments, false)
     }
@@ -260,6 +233,7 @@ impl Core {
 
     /// Changes the text of one of your messages, everywhere.
     pub fn edit_message(&self, message_id: &str, body: &str, mentions: Vec<String>) -> Result<Message> {
+        self.keep_words_safe(body)?;
         let body: String = body.trim().chars().take(MAX_MESSAGE_CHARS).collect();
         let msg = self.with(|s| {
             let row = s.store.message(message_id)?.ok_or(Error::UnknownChat)?;
@@ -336,8 +310,8 @@ impl Core {
 
     /// Adds a link preview to one of your messages and sends it on.
     pub fn set_embed(&self, message_id: &str, embed: EmbedInfo) -> Result<()> {
-        let embed = clean_embed(embed.into());
-        if !valid_embed(&embed) {
+        let embed = dm::Embed::from(embed).cleaned();
+        if !embed.valid() {
             return Err(Error::Protocol("That preview can't be used.".into()));
         }
         self.with(|s| {
@@ -432,8 +406,8 @@ impl Core {
     }
 
     pub(crate) fn apply_embed(&self, s: &Session, chat_id: &str, author: &str, id: &str, embed: dm::Embed) -> Result<bool> {
-        let embed = clean_embed(embed);
-        if !valid_embed(&embed) {
+        let embed = embed.cleaned();
+        if !embed.valid() {
             return Ok(false);
         }
         let Some(row) = s.store.message(id)? else { return Ok(false) };

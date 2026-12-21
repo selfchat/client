@@ -62,6 +62,13 @@ tauri-plugin-global-shortcut = "2"
 # Time since the last keyboard or mouse input anywhere on the computer, for Away.
 # On Linux, ask the desktop over D-Bus (no X11 screensaver library needed).
 user-idle = { version = "0.6", default-features = false, features = ["dbus"] }
+# Copying recovery words out of the clipboard history, and clearing them
+# after a minute (clipboard.rs). Text only.
+arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
+
+# The same on phones and iPads.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-clipboard-manager = "2"
 
 # iPad and iPhone: set the audio session up for calls and ask for the
 # microphone, which the audio library doesn't do. Same versions cpal uses.

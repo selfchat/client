@@ -98,6 +98,13 @@ export const tauriApi: CoreApi = {
   findStorageBackups: (words, location, keys) => un(commands.findStorageBackups(words, location, keys)),
   restoreFromStorage: (words, location, keys, backup) => un(commands.restoreFromStorage(words, location, keys, backup)),
   restoreFromMailbox: (words) => un(commands.restoreFromMailbox(words)),
+  setCommunityEmbed: async (communityId, messageId, embed) => {
+    await un(commands.setCommunityEmbed(communityId, messageId, embed));
+  },
+  copyRecoveryWords: async () => {
+    await un(commands.copyRecoveryWords());
+  },
+  givesAwayWords: (text) => un(commands.givesAwayWords(text)),
   replaceRecoveryWords: (keep) => un(commands.replaceRecoveryWords(keep)),
   friendRecovery: () => un(commands.friendRecovery()),
   setFriendRecovery: (friends, needed) => un(commands.setFriendRecovery(friends, needed)),
@@ -418,6 +425,7 @@ export const tauriApi: CoreApi = {
   },
   listDevices: () => un(commands.listDevices()),
   removeDevice: (id) => un(commands.removeDevice(id)),
+  confirmDevice: (id) => un(commands.confirmDevice(id)),
   renameDevice: (id, name) => un(commands.renameDevice(id, name)),
   filesLeft: () => un(commands.filesLeft()),
   setMailbox: (on) => un(commands.setMailbox(on)),

@@ -20,6 +20,7 @@ import {
   Info,
   ImagePlus,
   KeyRound,
+  ShieldAlert,
   Lock,
   LockKeyhole,
   Laptop,
@@ -94,7 +95,9 @@ import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
 import { decodeSound, playRaw, type SoundName } from "../../core/sounds";
 import { MAX_SECONDS, readSoundFile, useCustomSound } from "../../lib/custom-sound";
-import { ReplaceWordsDialog, SaveWordsActions, WordsGrid } from "../../components/recovery";
+import { PasswordManagerDialog, ReplaceWordsDialog, SaveWordsActions, WordsGrid, useWaysBack } from "../../components/recovery";
+import { signedIn, useAnswerNewDevice } from "../../components/new-device";
+import { dateTime } from "../../lib/format";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
 import { openedLinkKind } from "../../lib/opened-links";
@@ -169,7 +172,7 @@ const groups: { label: string; pages: Page[] }[] = [
     label: "You",
     pages: [
       { id: "profile", label: "Profile", icon: UserRound, keywords: "username name colour color picture photo avatar identity key", body: () => <ProfileSection /> },
-      { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase friends help recovery", body: () => <RecoverySection /> },
+      { id: "recovery", label: "Recovery words", icon: KeyRound, keywords: "words restore account lost phrase friends help recovery password manager way back", body: () => <RecoverySection /> },
       { id: "devices", label: "Your devices", icon: Laptop, keywords: "phone laptop computer link add sync", body: () => <DevicesSection /> },
     ],
   },
@@ -471,9 +474,11 @@ function SubNav({ page, sub, onPick }: { page: Page; sub?: string; onPick: (id: 
 
 /** A small dot next to a page that wants attention. */
 function NavHint({ id }: { id: string }) {
-  const profile = useAppState().data?.profile;
+  const ways = useWaysBack();
+  const asked = (useDevices().data ?? []).some((d) => d.isNew);
   const phase = useUpdates((s) => s.phase);
-  if (id === "recovery" && profile && !profile.recoverySaved) return <StatusDot state="warning" />;
+  if (id === "recovery" && ways.loaded && !ways.any) return <StatusDot state="warning" />;
+  if (id === "devices" && asked) return <StatusDot state="warning" />;
   if (id === "about" && phase === "ready") return <StatusDot state="ok" />;
   return null;
 }
@@ -834,65 +839,99 @@ function UsernameEditor({ name, color }: { name: string; color: string }) {
   );
 }
 
+/** Whether a way back in is set up: a tick, or an empty ring. */
+function WayMark({ on }: { on: boolean }) {
+  return (
+    <span
+      role="img"
+      aria-label={on ? "Set up" : "Not set up"}
+      className={cn("flex size-6 shrink-0 items-center justify-center rounded-full", on ? "bg-success/15 text-success" : "border border-line-strong")}
+    >
+      {on && <Check className="size-3.5" />}
+    </span>
+  );
+}
+
+/** Every way back into your account, which are set up and what's missing. */
 function RecoverySection() {
   const profile = useAppState().data?.profile;
+  const ways = useWaysBack();
   const [show, setShow] = useState(false);
+  const [saving, setSaving] = useState(false);
   const words = useRecoveryWords(show);
   const open = useUi((s) => s.open);
-  const others = (useDevices().data ?? []).filter((d) => !d.thisDevice).length;
+  const navigate = useNavigate();
+  const others = (useDevices().data ?? []).filter((d) => !d.thisDevice && !d.isNew);
   if (!profile) return null;
-  const saved = profile.recoverySaved;
   return (
     <Section
       id="recovery"
       title="Recovery words"
-      description="Keep these 24 words private so only you can get your account back if you lose every device."
+      description="Set up at least one way back into your account, in case you lose this device."
     >
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border px-5 py-4",
-          saved ? "border-line bg-surface" : "border-warning/40 bg-warning/10",
-        )}
-      >
-        <span
-          className={cn(
-            "flex size-10 shrink-0 items-center justify-center rounded-xl",
-            saved ? "bg-success/15 text-success" : "bg-warning/20 text-warning",
-          )}
+      {ways.loaded && !ways.any && (
+        <p className="flex items-start gap-2.5 rounded-2xl border border-warning/40 bg-warning/10 px-4 py-3 text-[13.5px] leading-relaxed">
+          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" />
+          Nothing would bring your account back yet. If you lose this device, it's gone.
+        </p>
+      )}
+      <GroupHeading title="Ways back in" />
+      <div className={settingsList}>
+        <Row
+          picture={<WayMark on={ways.words} />}
+          title="Recovery words on paper"
+          detail={
+            ways.words
+              ? "Saved. These 24 words bring your account back even if you lose every device."
+              : "24 words that bring your account back even if you lose every device."
+          }
         >
-          {saved ? <Check className="size-5" /> : <KeyRound className="size-5" />}
-        </span>
-        <div className="min-w-0 flex-1 basis-44">
-          <p className="font-medium">{saved ? "You've saved your recovery words" : "You haven't saved your recovery words yet"}</p>
-          <p className="text-[13px] text-muted">
-            {saved
-              ? "Keep them safe. Anyone with them can open your account."
-              : others > 0
-                ? `Your other ${others === 1 ? "device" : `${others} devices`} can bring this one back. The words also cover losing every device.`
-                : "Without them or another device, losing this one means losing your account."}
-          </p>
-        </div>
-        {!saved && (
-          <Button size="sm" variant="primary" onClick={() => open("recovery")}>
-            Save now
+          <Button size="sm" variant={ways.words ? "secondary" : "ghost"} aria-expanded={show} onClick={() => setShow((s) => !s)}>
+            {show ? "Hide words" : "Show words"}
           </Button>
-        )}
-        <Button size="sm" onClick={() => setShow((s) => !s)}>
-          {show ? "Hide words" : "Show words"}
-        </Button>
+          {!ways.words && (
+            <Button size="sm" variant="primary" onClick={() => open("recovery")}>
+              Save now
+            </Button>
+          )}
+        </Row>
+        <AnimatePresence initial={false}>
+          {show && words.data && (
+            <motion.div {...collapse} className="overflow-hidden">
+              <div className="flex flex-col gap-4 border-b border-line py-4">
+                <WordsGrid words={words.data} />
+                <SaveWordsActions words={words.data} />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <Row
+          picture={<WayMark on={ways.passwordManager} />}
+          title="Password manager"
+          detail={ways.passwordManager ? "Saved. It fills the words in for you when you sign in." : "Keep your words with your other passwords."}
+        >
+          <Button size="sm" onClick={() => setSaving(true)}>
+            {ways.passwordManager ? "Save again" : "Save"}
+          </Button>
+        </Row>
+        <FriendsWayBack />
+        <Row
+          picture={<WayMark on={ways.device} />}
+          title="Another device"
+          detail={
+            others.length
+              ? `${namesList(others.map((d) => d.name))} can bring this one back.`
+              : "Your phone or another computer with selfchat can bring this one back."
+          }
+        >
+          <Button size="sm" onClick={() => void navigate({ to: "/settings", hash: "devices", replace: true })}>
+            {others.length ? "Your devices" : "Add a device"}
+          </Button>
+        </Row>
       </div>
-      <AnimatePresence initial={false}>
-        {show && words.data && (
-          <motion.div {...collapse} className="overflow-hidden">
-            <div className="flex flex-col gap-4">
-              <WordsGrid words={words.data} />
-              <SaveWordsActions words={words.data} />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      <FriendRecoveryCards />
+      <HelpAFriend />
       <ReplaceWordsCard />
+      <PasswordManagerDialog open={saving} onClose={() => setSaving(false)} />
     </Section>
   );
 }
@@ -918,20 +957,17 @@ function ReplaceWordsCard() {
   );
 }
 
-/** Friend recovery: who keeps a piece of your words, and helping friends. */
-function FriendRecoveryCards() {
+/** Friend recovery: who keeps a piece of your words. */
+function FriendsWayBack() {
   const fr = useFriendRecovery().data;
-  const held = useHeldShares().data ?? [];
   const qc = useQueryClient();
   const [choosing, setChoosing] = useState(false);
-  const [helping, setHelping] = useState(false);
   const [busy, setBusy] = useState(false);
   const names = fr?.friends.map((f) => f.name) ?? [];
   return (
     <>
-      <GroupHeading title="Friend recovery" />
-      <div className={settingsList}>
         <Row
+          picture={<WayMark on={!!fr?.on} />}
           title="Friends who can help"
           detail={
             fr?.on
@@ -964,6 +1000,19 @@ function FriendRecoveryCards() {
             </Button>
           </div>
         </Row>
+      <ChooseFriendsDialog open={choosing} onClose={() => setChoosing(false)} />
+    </>
+  );
+}
+
+/** The pieces of friends' words you keep. */
+function HelpAFriend() {
+  const held = useHeldShares().data ?? [];
+  const [helping, setHelping] = useState(false);
+  return (
+    <>
+      <GroupHeading title="Friends you can help" />
+      <div className={settingsList}>
         <Row
           title="Help a friend get back in"
           detail={
@@ -977,7 +1026,6 @@ function FriendRecoveryCards() {
           </Button>
         </Row>
       </div>
-      <ChooseFriendsDialog open={choosing} onClose={() => setChoosing(false)} />
       <HelpFriendDialog open={helping} onClose={() => setHelping(false)} />
     </>
   );
@@ -990,6 +1038,7 @@ function DevicesSection() {
   const [added, setAdded] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  const answer = useAnswerNewDevice(() => setReplacing(true));
   return (
     <Section
       id="devices"
@@ -1008,16 +1057,23 @@ function DevicesSection() {
               </span>
             }
             detail={
-              d.thisDevice
-                ? "The device you're using now. Removing selfchat here deletes its copy only."
-                : d.online
-                  ? "Online"
-                  : d.lastSeen
-                    ? `Last seen ${new Date(d.lastSeen).toLocaleString()}`
-                    : `Added ${new Date(d.addedAt).toLocaleDateString()}`
+              <>
+                {!d.thisDevice && <>{d.online ? "Online" : d.lastSeen ? `Last seen ${dateTime(d.lastSeen)}` : "Not seen yet"}. </>}
+                {signedIn(d)}.
+                {d.isNew && <span className="block text-warning">Was this you? If not, remove it and replace your recovery words.</span>}
+              </>
             }
           >
-            {d.thisDevice ? (
+            {d.isNew ? (
+              <>
+                <Button size="sm" disabled={answer.busy} onClick={() => answer.mine(d.id)}>
+                  It was me
+                </Button>
+                <Button size="sm" variant="danger" disabled={answer.busy} onClick={() => answer.notMine(d.id)}>
+                  That wasn't me
+                </Button>
+              </>
+            ) : d.thisDevice ? (
               <Button size="sm" variant="danger" onClick={() => setLeaving(true)}>
                 Sign out
               </Button>
@@ -1037,6 +1093,11 @@ function DevicesSection() {
           </Row>
         ))}
       </div>
+      {answer.error && (
+        <p role="alert" className="text-[13px] text-danger">
+          {answer.error}
+        </p>
+      )}
 
       <RemoveDeviceDialog open={leaving} onClose={() => setLeaving(false)} />
       {added && (

@@ -66,6 +66,9 @@ pub enum Error {
 
     #[error("You were removed from this group, so you can't send to it.")]
     LeftChat,
+
+    #[error("These are your recovery words. Nobody from selfchat will ever ask for them. Anyone who has them can take over your account.")]
+    RecoveryWordsInText,
 }
 
 impl From<selfchat_proto::Error> for Error {

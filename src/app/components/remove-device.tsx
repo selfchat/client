@@ -10,6 +10,7 @@ import { Row } from "./settings-ui";
 import { useState } from "react";
 import { AlertTriangle } from "@selfchat/ui/icons";
 import { Button, Checkbox, Dialog } from "@selfchat/ui";
+import { useWaysBack } from "./recovery";
 import { api, errorMessage } from "../core/api";
 import { useAppState, useDevices } from "../core/queries";
 
@@ -34,8 +35,9 @@ export function RemoveDeviceForm({ onCancel, onBusy }: { onCancel: () => void; o
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // With no other device and no saved words, this ends the account for good.
-  const risky = others === 0 && !profile?.recoverySaved;
+  // With no way back in, this ends the account for good.
+  const ways = useWaysBack();
+  const risky = ways.loaded && !ways.any;
 
   const remove = async () => {
     setBusy(true);
@@ -70,7 +72,7 @@ export function RemoveDeviceForm({ onCancel, onBusy }: { onCancel: () => void; o
         <div className="mt-4 flex gap-2.5 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-3 text-[13px] text-fg">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" />
           <span>
-            This is your only device, and your recovery words aren't marked as saved. If you don't have them, your account and
+            This is your only device, and you haven't set up a way back in. If you don't have your recovery words, your account and
             chats are gone for good.
           </span>
         </div>

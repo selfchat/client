@@ -220,6 +220,8 @@ export interface CoreApi {
   /** Downloads a video link to send as a file; its path, or null when it isn't a video file. */
   downloadLinkVideo(url: string): Promise<string | null>;
   setEmbed(messageId: string, embed: EmbedInfo): Promise<void>;
+  /** The same for a message of yours in a community. Its server must know previews. */
+  setCommunityEmbed(communityId: string, messageId: string, embed: EmbedInfo): Promise<void>;
   /** Where the UI can load a file in a message. */
   attachmentUrl(messageId: string, attachmentId: string): string;
   /** Asks where to save, then writes the file. False if cancelled. */
@@ -576,6 +578,8 @@ export interface CoreApi {
   cancelDeviceOffer(): Promise<void>;
   listDevices(): Promise<DeviceInfo[]>;
   removeDevice(id: string): Promise<DeviceInfo[]>;
+  /** "It was me", for a new device that signed in: none of your devices asks again. */
+  confirmDevice(id: string): Promise<DeviceInfo[]>;
   /** Renames one of your devices, on all of them. Empty gives this device back the system's name. */
   renameDevice(id: string, name: string): Promise<DeviceInfo[]>;
   /** How many files in messages are still on their way to this device. */
@@ -687,6 +691,13 @@ export interface CoreApi {
   stopMicTest(): Promise<void>;
   /** Calls `cb` whenever the core says something changed. Returns an unsubscribe. */
   onEvent(cb: (event: CoreEvent) => void): () => void;
+  /**
+   * Puts your recovery words on the clipboard, out of its history where the
+   * system has one, and takes them off again after a minute.
+   */
+  copyRecoveryWords(): Promise<void>;
+  /** Whether this text has most of your recovery words in it. Checked on this device. */
+  givesAwayWords(text: string): Promise<boolean>;
   /** Asks where to save, then writes the words. False if cancelled. */
   saveRecoveryWordsAs(): Promise<boolean>;
   /** Asks where to save, then writes an encrypted backup. False if cancelled. */

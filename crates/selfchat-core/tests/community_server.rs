@@ -599,3 +599,74 @@ async fn messages_wait_for_the_server() {
     net.delete_waiting_message(&made.id, gone, "n5").unwrap();
     assert!(net.resend_community_message(gone, "n5").await.is_err(), "deleted");
 }
+
+/// A link preview reaches everyone in the channel, and a device you
+/// removed can't sign in to the community server any more.
+///
+///     SELFCHAT_TEST_COMMUNITY_SERVER=…/selfchat-community \
+///       cargo test -p selfchat-core --test community_server previews_and -- --ignored
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the community server's program: set SELFCHAT_TEST_COMMUNITY_SERVER"]
+async fn previews_and_removed_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_server, link) = Server::start(dir.path());
+    let cfg = NetConfig { mdns: false, ..NetConfig::default() };
+    let (alice, _a, _) = device("Alice");
+    let (bob, _b, bob_events) = device("Bob");
+    let na = Net::start(alice.clone(), cfg.clone()).await.unwrap();
+    let nb = Net::start(bob.clone(), cfg.clone()).await.unwrap();
+    let made = na.create_community(&link.expect("an owner link"), "Book club").await.unwrap();
+    let general = made.channels.iter().find(|c| c.kind == "text").unwrap().id.clone();
+    let invite = na.create_community_invite(&made.id, None, None).await.unwrap();
+    nb.join_community(&invite.link).await.unwrap();
+
+    // Alice's preview: made on Alice's device, seen by Bob.
+    let sent = na.send_community_message(&made.id, &general, "Look: https://example.com/book", "p1", None, vec![], vec![]).await.unwrap();
+    let embed = selfchat_core::EmbedInfo {
+        url: "https://example.com/book".into(),
+        title: Some("  A good book  ".into()),
+        description: None,
+        site: Some("Example".into()),
+        image: Some("data:image/png;base64,aGk=".into()),
+        is_image: false,
+        video: None,
+    };
+    bob_events.lock().unwrap().clear();
+    na.set_community_embed(&made.id, &sent.id, embed.clone()).await.unwrap();
+    wait_for(&bob_events, "the preview", |e| matches!(e, CoreEvent::Community { channel: Some(c), .. } if *c == general)).await;
+    let page = nb.community_messages(&made.id, &general, None).await.unwrap();
+    let got = page.messages.iter().find(|m| m.id == sent.id).unwrap().embed.clone().expect("Bob sees the preview");
+    assert_eq!((got.title.as_deref(), got.image), (Some("A good book"), embed.image.clone()));
+    // Not on someone else's message, nor for a link that isn't in it.
+    assert!(nb.set_community_embed(&made.id, &sent.id, embed.clone()).await.is_err());
+    let other = selfchat_core::EmbedInfo { url: "https://example.org/".into(), ..embed };
+    assert!(na.set_community_embed(&made.id, &sent.id, other).await.is_err());
+    // Taking the link out takes the preview with it.
+    na.edit_community_message(&made.id, &sent.id, "Never mind").await.unwrap();
+    let page = nb.community_messages(&made.id, &general, None).await.unwrap();
+    assert!(page.messages.iter().find(|m| m.id == sent.id).unwrap().embed.is_none());
+
+    // Your recovery words never leave, whatever box they're typed in.
+    let words = alice.recovery_words().unwrap().join(" ");
+    assert!(na.send_community_message(&made.id, &general, &words, "p2", None, vec![], vec![]).await.is_err());
+    assert!(na.edit_community_message(&made.id, &sent.id, &words).await.is_err());
+    assert!(na.create_community_category(&made.id, &words).await.is_err());
+
+    // Another device of Alice's, signed in with the words, then removed.
+    let home = tempfile::tempdir().unwrap();
+    let phone = Arc::new(Core::open(home.path(), Box::<MemorySecrets>::default()).unwrap());
+    phone.restore_account(&words, "Alice", "#c8f542", None).unwrap();
+    let np = Net::start(phone.clone(), cfg).await.unwrap();
+    np.join_community(&invite.link).await.unwrap();
+    np.community_messages(&made.id, &general, None).await.unwrap();
+    let phone_id = phone.devices().unwrap()[0].id.clone();
+    alice.remove_device(&phone_id).unwrap();
+    let started = Instant::now();
+    while np.community_messages(&made.id, &general, None).await.is_ok() {
+        assert!(started.elapsed() < Duration::from_secs(30), "the removed device still gets in after 30 s");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let refused = np.community_messages(&made.id, &general, None).await.unwrap_err();
+    assert!(refused.to_string().contains("removed from your account"), "{refused}");
+    na.community_messages(&made.id, &general, None).await.expect("Alice's own device is as before");
+}

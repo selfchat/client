@@ -14,6 +14,9 @@ export function docsUrl(path: string): string | null {
   return base ? `${base}/${path.replace(/^\/+/, "")}` : null;
 }
 
+/** The website a password manager keeps your recovery words under: where the guides are. */
+export const DOCS_SITE = base ? new URL(base).host : "selfchat";
+
 /** The guide for each Settings page, by its id. Pages without one have none. */
 export const SETTINGS_DOCS: Record<string, string> = {
   profile: "profile-and-status",

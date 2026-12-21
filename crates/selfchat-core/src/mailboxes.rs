@@ -138,7 +138,7 @@ impl Core {
     /// (inbox id, mailbox). Yours for your own devices.
     pub fn inboxes_for_device(&self, device: &str) -> Result<Vec<(String, String)>> {
         self.with(|s| {
-            let list = if s.store.is_my_device(device)? {
+            let list = if s.store.may_be_my_device(device)? {
                 self.my_mailboxes(s)?
             } else {
                 match s.store.identity_of_device(device)? {

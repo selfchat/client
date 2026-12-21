@@ -125,7 +125,7 @@ impl Core {
         let p = s.profile()?;
         let msg = self.profile_for(s, chat_id, &p)?;
         self.send_app(s, chat_id, &msg, None)?;
-        Ok(())
+        self.tell_removals(s, chat_id)
     }
 
     /// Someone became your friend: their invites are a friend's now, and
@@ -257,6 +257,7 @@ pub(crate) fn kept_before_accepting(msg: &AppMessage) -> bool {
             | AppMessage::Edit { .. }
             | AppMessage::Delete { .. }
             | AppMessage::Profile { .. }
+            | AppMessage::DeviceRemovals { .. }
             | AppMessage::Chat { .. }
             | AppMessage::Unknown
     )

@@ -1,5 +1,6 @@
 /**
- * The last two steps of signing up: who holds your messages while your
+ * The last steps of signing up, after your account is made: how you'd get
+ * back in without this device, who holds your messages while your
  * devices are off, and who searches GIFs for you. selfchat's own servers
  * are suggested, never switched on by themselves: nothing contacts them
  * until you press Continue, and Settings › Mailbox and Settings › Files
@@ -24,7 +25,7 @@ const title = "font-display text-3xl font-semibold tracking-tight text-balance";
 type Option<T extends string> = { value: T; title: string; detail: string; recommended?: boolean; children?: ReactNode };
 
 /** Cards to pick one of, with the arrow keys too: they're radio buttons. */
-function Options<T extends string>({
+export function Options<T extends string>({
   label,
   options,
   value,
@@ -67,9 +68,17 @@ function Options<T extends string>({
   );
 }
 
-function Foot({ busy, disabled, onContinue, children = "Continue" }: { busy?: string | null; disabled?: boolean; onContinue: () => void; children?: ReactNode }) {
+/** The end of a step. `aside` is what's on the left, like putting it off. */
+export function Foot({ busy, disabled, onContinue, aside, children = "Continue" }: {
+  busy?: string | null;
+  disabled?: boolean;
+  onContinue: () => void;
+  aside?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
-    <div className="flex items-center justify-end border-t border-line pt-5">
+    <div className="flex items-center justify-between border-t border-line pt-5">
+      {aside ?? <span />}
       <Button variant="primary" size="lg" disabled={disabled || !!busy} onClick={onContinue}>
         {busy ? (
           <>
@@ -94,6 +103,62 @@ function Problem({ text }: { text: string | null }) {
         </motion.p>
       )}
     </AnimatePresence>
+  );
+}
+
+export type WayBack = "words" | "manager" | "friends";
+
+/**
+ * How you'd get back in without this device. Putting it off is fine:
+ * selfchat asks again within the week, and Settings has all of them.
+ */
+export function ProtectStep({ device, onPick, onLater }: { device: string; onPick: (way: WayBack) => void; onLater: () => void }) {
+  const [way, setWay] = useState<WayBack>("words");
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <h2 className={title}>How would you get back in?</h2>
+        <p className="mt-2 text-muted">
+          There's no password to reset, so choose what brings your account back if you lose this {device}. You can add more ways later in
+          Settings.
+        </p>
+        <DocsLink path="privacy-and-safety/recovery-words" className="mt-2" />
+      </div>
+      <Options
+        label="How you'd get back in"
+        value={way}
+        onChange={setWay}
+        options={[
+          {
+            value: "words",
+            title: "Write down your recovery words",
+            detail: "24 words on paper, somewhere safe. They bring your account back even if you lose every device.",
+            recommended: true,
+          },
+          {
+            value: "manager",
+            title: "Save them to your password manager",
+            detail: "It fills the words in for you when you sign in again.",
+          },
+          {
+            value: "friends",
+            title: "Ask friends to help",
+            detail: "Friends you trust each keep a piece of your words. Choose them once you've added at least two.",
+          },
+        ]}
+      />
+      <p className="text-[13px] leading-relaxed text-muted">
+        Another device with selfchat can bring this one back too. Add one any time in Settings › Your devices.
+      </p>
+      <Foot
+        onContinue={() => onPick(way)}
+        aside={
+          <Button variant="ghost" onClick={onLater}>
+            Do this later
+          </Button>
+        }
+      />
+    </div>
   );
 }
 

@@ -45,6 +45,10 @@ pub(crate) struct BackupData {
     /// Mailboxes you removed, and when, so they stay removed.
     #[serde(default)]
     pub removed_mailboxes: Vec<(String, i64)>,
+    /// Devices people took off their accounts, yours included: (identity,
+    /// device, when).
+    #[serde(default)]
+    pub device_removals: Vec<(String, String, i64)>,
     /// Friend recovery: which friends hold a share of yours (JSON).
     #[serde(default)]
     pub friend_recovery: Option<String>,
@@ -123,6 +127,7 @@ impl BackupData {
                 })
                 .collect(),
             removed_mailboxes: store.removed_nodes()?,
+            device_removals: store.all_device_removals()?,
             friend_recovery: store.meta("friend_recovery")?,
             held_shares: store.held_shares()?,
             retired_keys: store.retired_keys()?,
@@ -156,6 +161,12 @@ impl BackupData {
             }
             for (id, at) in &self.removed_mailboxes {
                 s.mark_node_removed(id, *at)?;
+            }
+            for (identity, device, at) in &self.device_removals {
+                s.put_device_removal(identity, device, *at)?;
+                if *identity == self.profile.identity_id {
+                    s.mark_device_removed(device, *at)?;
+                }
             }
             for m in &self.mailboxes {
                 s.put_node(&m.id, m.relay.as_deref(), m.added_at, m.added_by.as_deref(), m.builtin_device.as_deref())?;

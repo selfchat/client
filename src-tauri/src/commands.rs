@@ -78,6 +78,23 @@ pub async fn save_recovery_words(core: CoreState<'_>, picked: State<'_, crate::f
     Ok(core.save_recovery_words(&PathBuf::from(path))?)
 }
 
+/// Copies the recovery words, and clears them from the clipboard after a
+/// minute.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_recovery_words(app: AppHandle, core: CoreState<'_>) -> R<()> {
+    let words = core.recovery_words()?.join(" ");
+    crate::clipboard::copy_secret(&app, words).map_err(|message| CommandError { message })
+}
+
+/// Whether `text` holds your recovery words, checked on this device, so a
+/// box you paste them into can refuse them.
+#[tauri::command]
+#[specta::specta]
+pub async fn gives_away_words(core: CoreState<'_>, text: String) -> R<bool> {
+    Ok(core.gives_away_words(&text))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn confirm_recovery_saved(core: CoreState<'_>) -> R<Profile> {
@@ -634,6 +651,13 @@ pub async fn rename_device(core: CoreState<'_>, id: String, name: String) -> R<V
     Ok(core.rename_device(&id, &name)?)
 }
 
+/// "It was me": stops asking about a device that just signed in.
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_device(core: CoreState<'_>, id: String) -> R<Vec<DeviceInfo>> {
+    Ok(core.confirm_device(&id)?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_device(app: AppHandle, id: String) -> R<Vec<DeviceInfo>> {
@@ -876,6 +900,13 @@ pub async fn download_link_video(app: AppHandle, url: String) -> R<Option<String
 #[specta::specta]
 pub async fn set_embed(core: CoreState<'_>, message_id: String, embed: EmbedInfo) -> R<()> {
     Ok(core.set_embed(&message_id, embed)?)
+}
+
+/// Attaches a (shrunk) preview to one of your channel messages.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_community_embed(app: AppHandle, community_id: String, message_id: String, embed: EmbedInfo) -> R<()> {
+    Ok(running_net(&app).await?.set_community_embed(&community_id, &message_id, embed).await?)
 }
 
 #[tauri::command]
@@ -2197,6 +2228,7 @@ pub async fn help_words(app: AppHandle) -> Option<Vec<String>> {
     if let Some(s) = slot.take() {
         s.stop().await;
     }
+    app.state::<Arc<Core>>().note_friends_helped(&words);
     Some(words)
 }
 

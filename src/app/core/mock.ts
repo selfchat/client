@@ -7,6 +7,7 @@ import { findMember, memberContact } from "./communities";
 import type {
   CallInfo,
   CoreEvent,
+  DeviceInfo,
   MailboxOfferInfo,
   AppState,
   ChatSummary,
@@ -52,6 +53,7 @@ let mockMicTest: { hear: boolean } | null = null;
 /**
  * `?demo=call-reconnect`, `call-dropped` and `call-unstable`: what happens
  * to the connection a few seconds into a call.
+ * `?demo=new-device`: a device you didn't add signed in to your account.
  * `?demo=call-screen`: the other person shares their screen, camera off.
  * `?demo=call-quiet`: the other person sends no video, to try sharing yours.
  * `?demo=crowd`: the Reading hour voice channel is full, and four people there share screens.
@@ -272,6 +274,11 @@ interface Db {
   pins?: Record<string, { by: string; at: number }>;
 }
 
+/** Your devices in the preview. */
+let demoDevices: DeviceInfo[] = [
+  { id: "preview", name: "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true, signedIn: "created", isNew: false },
+];
+
 const defaultSettings: Settings = {
   theme: "system",
   layout: "tabs",
@@ -320,6 +327,9 @@ const defaultSettings: Settings = {
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
+  wordsInPasswordManager: false,
+  askFriendsLater: false,
+  recoveryRemindedAt: null,
 };
 
 // A slice of the BIP-39 list, enough to look real in the preview.
@@ -591,7 +601,7 @@ function demoMessage(chatId: string, authorId: string, body: string, sentAt: num
 function demo(scenario: string | null = null): Db {
   db = { profile: null, settings: { ...defaultSettings, builtinMailbox: true, hold: { ...defaultSettings.hold, on: true } }, words: [], contacts: [], chats: [], messages: [] };
   db.profile = { identityId: rid(), name: "Alice", color: "#c8f542", recoverySaved: true, createdAt: Date.now() - 90 * 864e5 };
-  db.words = Array.from({ length: 24 }, (_, i) => WORDS[i * 7]!);
+  db.words = Array.from({ length: 24 }, (_, i) => WORDS[i * 6]!);
   const now = Date.now();
   const minute = 60 * 1000;
 
@@ -656,6 +666,14 @@ function demo(scenario: string | null = null): Db {
   db.messages.push(demoMessage(daveChat, dave, "I turned on my mailbox, it can hold your messages too", now - 26 * 3600 * 1000));
   demoNodes = demoMailboxes(scenario, now);
   demoBackups(scenario, now);
+  // `?demo=new-device`: a device you didn't add signed in with your recovery words.
+  if (scenario === "new-device") {
+    demoDevices = [
+      ...demoDevices,
+      { id: "demo-phone", name: "Alice's phone", thisDevice: false, addedAt: now - 40 * 864e5, lastSeen: now - 5 * minute, online: true, signedIn: "linked", isNew: false },
+      { id: "demo-new", name: "Windows computer", thisDevice: false, addedAt: now - 2 * minute, lastSeen: now, online: true, signedIn: "words", isNew: true },
+    ];
+  }
   if (scenario === "none") db.settings = { ...db.settings, builtinMailbox: false, hold: { ...db.settings.hold, on: false } };
   demoOffers = [{ id: "demo-offer", identity: dave, name: "Dave", outgoing: false, state: "pending", at: now - 26 * 3600 * 1000 }];
 
@@ -1178,14 +1196,20 @@ export const mockApi: CoreApi = {
   offerDeviceCode: async () => ({ state: "waiting", code: "H4TP-8WQN", name: null, message: null }),
   deviceOfferStatus: async () => ({ state: "waiting", code: "H4TP-8WQN", name: null, message: null }),
   cancelDeviceOffer: async () => {},
-  listDevices: async () => [
-    { id: "preview", name: "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true },
-  ],
-  removeDevice: async () => [],
+  listDevices: async () => [...demoDevices],
+  removeDevice: async (id) => {
+    demoDevices = demoDevices.filter((d) => d.id !== id);
+    return [...demoDevices];
+  },
+  confirmDevice: async (id) => {
+    demoDevices = demoDevices.map((d) => (d.id === id ? { ...d, isNew: false } : d));
+    return [...demoDevices];
+  },
   filesLeft: async () => 0,
-  renameDevice: async (id, name) => [
-    { id, name: name.trim() || "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true },
-  ],
+  renameDevice: async (id, name) => {
+    demoDevices = demoDevices.map((d) => (d.id === id ? { ...d, name: name.trim() || "This computer" } : d));
+    return [...demoDevices];
+  },
   setTyping: async () => {},
   async editMessage(id, body, mentions) {
     const m = db.messages.find((x) => x.id === id);
@@ -1249,9 +1273,17 @@ export const mockApi: CoreApi = {
     });
     return { messageId: m.id, status: m.status, people, sentHere: true };
   },
-  linkPreview: async () => null,
+  // No page is fetched here: a card with sample words, to see where it goes.
+  linkPreview: async (url) => ({ url, title: "A page to share", description: "What the page says about itself.", site: new URL(url).host, image: null, isImage: false, isVideoFile: false, isGif: false, video: null }),
   downloadLinkVideo: async () => null,
-  setEmbed: async () => {},
+  async setEmbed(id, embed) {
+    const m = db.messages.find((x) => x.id === id);
+    if (!m) return;
+    m.embed = embed;
+    persist();
+    for (const cb of listeners) cb({ kind: "messages", chatId: m.chatId });
+  },
+  setCommunityEmbed: async () => {},
   attachmentUrl: (_m, id) => previewFiles.get(id) ?? (id.startsWith("demo-photo-") ? demoPhoto(id) : id.startsWith("demo-emoji-") ? demoEmoji(id) : ""),
   saveAttachmentAs: async () => false,
   downloadAttachment: async () => {},
@@ -2097,6 +2129,11 @@ export const mockApi: CoreApi = {
     return delay(items, 300);
   },
 
+  copyRecoveryWords: () => navigator.clipboard.writeText(db.words.join(" ")),
+  async givesAwayWords(text) {
+    const said = new Set(text.toLowerCase().match(/[a-z]+/g));
+    return new Set(db.words.filter((w) => said.has(w))).size >= 12;
+  },
   async saveRecoveryWordsAs() {
     const lines = db.words.map((w, i) => `${String(i + 1).padStart(2)}. ${w}`).join("\n");
     download("selfchat-recovery-words.txt", `selfchat recovery words (browser preview)\n\n${lines}\n`);

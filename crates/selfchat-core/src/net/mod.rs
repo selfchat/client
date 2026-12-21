@@ -200,6 +200,9 @@ pub struct Net {
     community_subs: Mutex<HashSet<String>>,
     /// The name and name colour each community server last took from us.
     community_profiles: Mutex<HashMap<String, (String, Option<String>)>>,
+    /// The device removals each community server was last told, as a
+    /// fingerprint, since signing in there.
+    community_removals: Mutex<HashMap<String, String>>,
     /// What each community server said it can do when we signed in
     /// ([`selfchat_proto::community::ServerInfo::features`]).
     community_features: Mutex<HashMap<String, Vec<String>>>,
@@ -383,6 +386,7 @@ impl Net {
             community_conns: Mutex::new(HashMap::new()),
             community_subs: Mutex::new(HashSet::new()),
             community_profiles: Mutex::new(HashMap::new()),
+            community_removals: Mutex::new(HashMap::new()),
             community_features: Mutex::new(HashMap::new()),
             latest_releases: Default::default(),
             community_reads: Mutex::new(HashMap::new()),
@@ -1861,6 +1865,7 @@ impl Net {
                 if let Some(me) = n.core.net_identity().ok().map(|i| i.cert.identity.to_string()) {
                     match n.resolve_record(&me).await {
                         Ok(Some(record)) => {
+                            let _ = n.core.adopt_record_devices(&record.devices);
                             let _ = n.core.adopt_record_mailboxes(&record.nodes);
                         }
                         Ok(None) => {}

@@ -381,8 +381,8 @@ function RecoveryDialog({ open, onClose }: { open: boolean; onClose: () => void 
           <div className="flex flex-col gap-5">
             <WordsWarning />
             <WordsGrid words={words.data} />
-            <div className="flex items-center justify-between">
-              <SaveWordsActions words={words.data} />
+            <SaveWordsActions words={words.data} />
+            <div className="flex justify-end">
               <Button variant="primary" onClick={() => setChecking(true)}>
                 I've saved them <ArrowRight />
               </Button>

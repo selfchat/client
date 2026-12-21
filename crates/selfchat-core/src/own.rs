@@ -79,6 +79,13 @@ pub(crate) enum OwnNote {
     GifFavoriteRemoved { id: String },
     /// You renamed one of your devices (possibly the one receiving this).
     DeviceName { device: String, name: String },
+    /// The sending device's name and how it signed in, sent to a device of
+    /// yours it just met.
+    SignedIn { name: String, way: Option<crate::SignInWay> },
+    /// You added `device` to your account from the sending one at `at` (ms).
+    DeviceLinked { device: String, name: String, at: i64 },
+    /// You said on the sending device that signing in on `device` was you.
+    DeviceConfirmed { device: String },
     /// The column of communities (order and folders) changed at `at` (ms).
     CommunityRail { rail: Vec<crate::RailEntry>, at: i64 },
     /// The wallpaper of a chat, or of the home screen, changed at `at` (ms).
@@ -105,6 +112,14 @@ impl Core {
         for d in devices {
             s.store.enqueue(&d, &json, None, now)?;
         }
+        self.wake();
+        Ok(())
+    }
+
+    /// Sends a note to one of your other devices.
+    pub(crate) fn tell_one(&self, s: &Session, device: &str, note: &OwnNote) -> Result<()> {
+        let req = Request::Own { from: s.cert.clone(), sealed: Self::seal_own(s, note)? };
+        s.store.enqueue(device, &serde_json::to_string(&req)?, None, now_ms())?;
         self.wake();
         Ok(())
     }
@@ -242,6 +257,7 @@ impl Core {
                 if device != s.my_device() {
                     self.remove_device_in(s, &device, false)?;
                     s.store.mark_device_removed(&device, at)?;
+                    s.store.put_device_removal(&s.me(), &device, at)?;
                     events.push(CoreEvent::Devices);
                 }
             }
@@ -260,6 +276,18 @@ impl Core {
             }
             OwnNote::DeviceName { device, name } => {
                 self.apply_device_name(s, &device, &name)?;
+                events.push(CoreEvent::Devices);
+            }
+            OwnNote::SignedIn { name, way } => {
+                self.apply_signed_in(s, &from.device, &name, way)?;
+                events.push(CoreEvent::Devices);
+            }
+            OwnNote::DeviceLinked { device, name, at } => {
+                self.apply_device_linked(s, &from.device, &device, &name, at)?;
+                events.push(CoreEvent::Devices);
+            }
+            OwnNote::DeviceConfirmed { device } => {
+                self.apply_device_confirmed(s, &from.device, &device)?;
                 events.push(CoreEvent::Devices);
             }
             OwnNote::Receipts { receipts } => {

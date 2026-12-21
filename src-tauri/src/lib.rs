@@ -9,6 +9,7 @@ mod capture_gpu;
 mod game_audio;
 #[cfg(windows)]
 mod games;
+mod clipboard;
 mod commands;
 mod files;
 mod hello;
@@ -63,6 +64,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             recovery_words,
             save_recovery_words,
             confirm_recovery_saved,
+            copy_recovery_words,
+            gives_away_words,
             update_profile,
             update_settings,
             friend_link,
@@ -130,6 +133,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             cancel_device_offer,
             list_devices,
             remove_device,
+            confirm_device,
             rename_device,
             files_left,
             set_mailbox,
@@ -176,6 +180,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             message_info,
             link_preview,
             set_embed,
+            set_community_embed,
             save_attachment,
             download_attachment,
             remove_friend,
@@ -507,6 +512,9 @@ pub fn run() {
     let app = app.plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(all(desktop, debug_assertions))]
     use tauri_plugin_updater as _;
+    #[cfg(mobile)]
+    let app = app.plugin(tauri_plugin_clipboard_manager::init());
+
     app.plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
