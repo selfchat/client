@@ -200,7 +200,9 @@ jobs:
             echo "Already have selfchat? It updates itself. New here? See the [README](https://github.com/selfchat/client#first-launch) for first-launch notes on Windows and Mac."
           } >> notes.md
           cat notes.md
-          gh api -X PATCH "repos/$REPO/releases/$RELEASE" -F body=@notes.md > /dev/null
+          # Always with the tag: a draft changed without it loses its tag, and
+          # would then be published under a made-up one.
+          gh api -X PATCH "repos/$REPO/releases/$RELEASE" -f tag_name="$TAG" -F body=@notes.md > /dev/null
       # The builds write the feed with GitHub API links, which allow 60
       # requests an hour per internet connection: past that, updates fail
       # with "403 Forbidden". The public download links have no such limit.
@@ -222,9 +224,15 @@ jobs:
                   end))
           ' feed/before.json > feed/latest.json
           jq -r '.platforms | to_entries[] | "\(.key) \(.value.url)"' feed/latest.json
-          gh release upload "$TAG" feed/latest.json --clobber -R "$REPO"
+          # By the release's id: a draft can't always be found by its tag.
+          gh api -X DELETE "repos/$REPO/releases/assets/$id"
+          gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$RELEASE/assets?name=latest.json" \
+            -H "Content-Type: application/json" --input feed/latest.json > /dev/null
       - name: Make the release public, so apps see the update
-        run: gh api -X PATCH "repos/$REPO/releases/$RELEASE" -F draft=false -f make_latest=true > /dev/null
+        run: |
+          set -euo pipefail
+          tag=$(gh api -X PATCH "repos/$REPO/releases/$RELEASE" -f tag_name="$TAG" -F draft=false -f make_latest=true --jq .tag_name)
+          test "$tag" = "$TAG"
       # At the release's version, for the website (selfchat/website). By
       # hand when this can't run: see packages/ui/README.md.
       - name: Publish @selfchat/ui
