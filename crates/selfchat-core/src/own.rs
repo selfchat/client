@@ -81,7 +81,16 @@ pub(crate) enum OwnNote {
     DeviceName { device: String, name: String },
     /// The sending device's name and how it signed in, sent to a device of
     /// yours it just met.
-    SignedIn { name: String, way: Option<crate::SignInWay> },
+    SignedIn {
+        name: String,
+        way: Option<crate::SignInWay>,
+        /// What it runs on ("android", "windows", ...). Missing from older versions.
+        #[serde(default)]
+        platform: Option<String>,
+        /// Its version of selfchat. Missing from older versions.
+        #[serde(default)]
+        version: Option<String>,
+    },
     /// You added `device` to your account from the sending one at `at` (ms).
     DeviceLinked { device: String, name: String, at: i64 },
     /// You said on the sending device that signing in on `device` was you.
@@ -278,8 +287,9 @@ impl Core {
                 self.apply_device_name(s, &device, &name)?;
                 events.push(CoreEvent::Devices);
             }
-            OwnNote::SignedIn { name, way } => {
+            OwnNote::SignedIn { name, way, platform, version } => {
                 self.apply_signed_in(s, &from.device, &name, way)?;
+                self.apply_device_about(s, &from.device, platform.as_deref(), version.as_deref())?;
                 events.push(CoreEvent::Devices);
             }
             OwnNote::DeviceLinked { device, name, at } => {

@@ -3764,7 +3764,16 @@ signedIn: SignInWay | null;
  * It signed in without you adding it here, and is waiting for you to
  * say whether it was you.
  */
-isNew: boolean }
+isNew: boolean; 
+/**
+ * What it runs on: "android", "windows", "macos", "linux" or "ios".
+ * None until it says.
+ */
+platform: string | null; 
+/**
+ * Its version of selfchat, like "0.29.3". None until it says.
+ */
+version: string | null }
 /**
  * Where adding a device by its scanning your code is up to.
  */

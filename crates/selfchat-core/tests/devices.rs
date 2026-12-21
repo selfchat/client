@@ -360,3 +360,42 @@ async fn the_sending_device_hears_back_when_the_new_one_stops_at_once() {
     assert!(devices.iter().any(|d| d.name == name), "the new device is recorded by name: {devices:?}");
     assert!(laptop.core.has_account());
 }
+
+/// The account reached the new device, but the answer it sent back was lost
+/// on the way (the connection dropped as it arrived), so the device that
+/// sent the account never recorded the new one. Once both are online, it
+/// still learns the new device's name, what it runs on, its version, and
+/// that it was added from another of your devices.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_link_answer_still_names_the_new_device() {
+    let lookup = MemoryLookup::new();
+    let board = DeviceCodeBoard::default();
+    let mut computer = Device::new("Alice");
+    computer.go_online(&lookup, &board).await;
+
+    let mut phone = Device::blank();
+    let (account, key_packages) = computer.core.link_payload().unwrap();
+    let key = selfchat_proto::identity::DeviceKey::generate();
+    let setup = phone.core.complete_link(&key, account, key_packages).unwrap();
+    // The computer never hears back: no finish_link.
+    assert_eq!(computer.core.devices().unwrap().len(), 1);
+
+    // The phone already knows what the computer runs on, from the link.
+    let on_phone = phone.core.devices().unwrap();
+    let computer_seen = on_phone.iter().find(|d| !d.this_device).unwrap();
+    assert_eq!(computer_seen.platform.as_deref(), Some(std::env::consts::OS));
+    assert!(computer_seen.version.is_some());
+
+    phone.go_online(&lookup, &board).await;
+    let phone_id = setup.cert.device.clone();
+    eventually("the computer learns the phone's name, kind and version", || {
+        computer.core.devices().unwrap().iter().any(|d| {
+            d.id == phone_id
+                && d.name == selfchat_core::this_device_name()
+                && d.platform.as_deref() == Some(std::env::consts::OS)
+                && d.version.as_deref() == Some(env!("CARGO_PKG_VERSION"))
+                && d.signed_in == Some(selfchat_core::SignInWay::Linked)
+        })
+    })
+    .await;
+}

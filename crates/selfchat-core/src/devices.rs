@@ -43,6 +43,9 @@ struct LinkData {
     /// Device id → when and how it signed in.
     #[serde(default)]
     sign_ins: HashMap<String, (i64, Option<SignInWay>)>,
+    /// Device id → what it runs on and its version of selfchat, where known.
+    #[serde(default)]
+    about: HashMap<String, (Option<String>, Option<String>)>,
 }
 
 /// The new device after setting itself up from a link.
@@ -92,6 +95,19 @@ pub fn this_device_name() -> String {
         None => kind.to_owned(),
     }
 }
+
+/// What this device runs on, as [`DeviceInfo::platform`] says it.
+pub fn this_platform() -> &'static str {
+    std::env::consts::OS
+}
+
+/// This device's version of selfchat.
+pub fn this_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// What a device says about itself (platform, version) at most this long.
+const MAX_ABOUT: usize = 32;
 
 /// This device's name: the one you gave it, or the system's.
 pub(crate) fn my_device_name(s: &Session) -> String {
@@ -167,6 +183,8 @@ impl Core {
                 online: true,
                 signed_in: Self::signed_in_way(s)?,
                 is_new: false,
+                platform: Some(this_platform().to_owned()),
+                version: Some(this_version().to_owned()),
             }];
             for d in s.store.my_devices()? {
                 out.push(DeviceInfo {
@@ -178,6 +196,8 @@ impl Core {
                     last_seen: d.last_seen,
                     signed_in: d.signed_in,
                     is_new: d.is_new,
+                    platform: d.platform,
+                    version: d.version,
                 });
             }
             Ok(out)
@@ -206,7 +226,10 @@ impl Core {
             let mut sign_ins: HashMap<String, (i64, Option<SignInWay>)> =
                 s.store.my_devices()?.into_iter().map(|d| (d.device, (d.added_at, d.signed_in))).collect();
             sign_ins.insert(s.my_device(), (signed_in_at(&s.cert), Self::signed_in_way(s)?));
-            let data = serde_json::to_string(&LinkData { backup, names, creators, removed, removals, sign_ins })?;
+            let mut about: HashMap<String, (Option<String>, Option<String>)> =
+                s.store.my_devices()?.into_iter().map(|d| (d.device, (d.platform, d.version))).collect();
+            about.insert(s.my_device(), (Some(this_platform().to_owned()), Some(this_version().to_owned())));
+            let data = serde_json::to_string(&LinkData { backup, names, creators, removed, removals, sign_ins, about })?;
             Ok((LinkAccount { words: s.words.phrase().to_string(), devices, data }, chats as u32 + 2))
         })
     }
@@ -243,7 +266,15 @@ impl Core {
             if let Some((at, way)) = data.sign_ins.get(d) {
                 session.store.set_my_device_sign_in(d, *at, *way)?;
             }
+            if let Some((platform, version)) = data.about.get(d) {
+                self.apply_device_about(&session, d, platform.as_deref(), version.as_deref())?;
+            }
         }
+        // Your other devices learn this one's name, kind and version from
+        // the link's answer, but that answer can be lost on the way (the
+        // connection drops as it arrives): say it again through the mail,
+        // which gets there whenever they're next online.
+        self.tell_own(&session, &Self::signed_in_note(&session)?)?;
         let key_packages = (0..key_packages.min(200))
             .map(|_| Self::issue_key_package(&session).map(|k| dm::encode_bytes(&k)))
             .collect::<Result<Vec<_>>>()?;
@@ -425,7 +456,25 @@ impl Core {
 
     /// Tells one of your devices this one's name and how it signed in.
     fn introduce_to(&self, s: &Session, device: &str) -> Result<()> {
-        self.tell_one(s, device, &OwnNote::SignedIn { name: my_device_name(s), way: Self::signed_in_way(s)? })
+        self.tell_one(s, device, &Self::signed_in_note(s)?)
+    }
+
+    /// This device's name, how it signed in, what it runs on and its version.
+    fn signed_in_note(s: &Session) -> Result<OwnNote> {
+        Ok(OwnNote::SignedIn {
+            name: my_device_name(s),
+            way: Self::signed_in_way(s)?,
+            platform: Some(this_platform().to_owned()),
+            version: Some(this_version().to_owned()),
+        })
+    }
+
+    /// Another of your devices said what it runs on and its version.
+    pub(crate) fn apply_device_about(&self, s: &Session, device: &str, platform: Option<&str>, version: Option<&str>) -> Result<()> {
+        let clean = |v: Option<&str>| {
+            v.map(|v| v.trim().chars().filter(|c| !c.is_control()).take(MAX_ABOUT).collect::<String>()).filter(|v| !v.is_empty())
+        };
+        s.store.set_my_device_about(device, clean(platform).as_deref(), clean(version).as_deref())
     }
 
     /// Your own identity record names these devices. One this device hasn't

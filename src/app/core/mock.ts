@@ -276,7 +276,7 @@ interface Db {
 
 /** Your devices in the preview. */
 let demoDevices: DeviceInfo[] = [
-  { id: "preview", name: "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true, signedIn: "created", isNew: false },
+  { id: "preview", name: "This computer", thisDevice: true, addedAt: Date.now(), lastSeen: Date.now(), online: true, signedIn: "created", isNew: false, platform: "windows", version: "0.29.3" },
 ];
 
 const defaultSettings: Settings = {
@@ -670,8 +670,8 @@ function demo(scenario: string | null = null): Db {
   if (scenario === "new-device") {
     demoDevices = [
       ...demoDevices,
-      { id: "demo-phone", name: "Alice's phone", thisDevice: false, addedAt: now - 40 * 864e5, lastSeen: now - 5 * minute, online: true, signedIn: "linked", isNew: false },
-      { id: "demo-new", name: "Windows computer", thisDevice: false, addedAt: now - 2 * minute, lastSeen: now, online: true, signedIn: "words", isNew: true },
+      { id: "demo-phone", name: "Alice's phone", thisDevice: false, addedAt: now - 40 * 864e5, lastSeen: now - 5 * minute, online: true, signedIn: "linked", isNew: false, platform: "android", version: "0.29.3" },
+      { id: "demo-new", name: "Windows computer", thisDevice: false, addedAt: now - 2 * minute, lastSeen: now, online: true, signedIn: "words", isNew: true, platform: "windows", version: "0.28.0" },
     ];
   }
   if (scenario === "none") db.settings = { ...db.settings, builtinMailbox: false, hold: { ...db.settings.hold, on: false } };
