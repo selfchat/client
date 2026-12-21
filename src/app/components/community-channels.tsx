@@ -174,7 +174,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
 
   return (
     <>
-    <Pane glow={community.color} className={cn("w-[248px] shrink-0", className)} style={narrow ? undefined : { width: width.width }}>
+    <Pane glow={community.color} className={cn("w-[248px] shrink-0 max-md:max-w-[calc(100vw-88px)]", className)} style={narrow ? undefined : { width: width.width }}>
       {menu.menu}
       {community.banner && <div aria-hidden className="aspect-[3/1] w-full shrink-0" style={communityBannerStyle(community)} />}
       <PaneHeader className="px-2">

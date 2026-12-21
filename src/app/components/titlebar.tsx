@@ -15,12 +15,20 @@ function CompactNavigation({ path }: { path: string }) {
   const navigate = useNavigate();
   const unread = useChats().data?.some((c) => c.unread > 0);
   const communityUnread = useCommunities((s) => s.communities.some(hasUnread));
+  const setChannelsOpen = useUi((s) => s.setChannelsOpen);
+  const inCommunities = path.startsWith("/communities");
+  const showCommunities = () => {
+    // The phone has no permanent community column. Open it even when
+    // navigating directly to the last channel, or tapping the tab again.
+    setChannelsOpen(true);
+    if (!inCommunities) void navigate({ to: "/communities" });
+  };
   return (
     <nav aria-label="Places" className="flex shrink-0">
       <CommunityTab label="Direct messages" icon={<MessageCircle className="size-4" />} active={path.startsWith("/direct")}
-        unread={unread} onClick={() => void navigate({ to: "/direct" })} />
-      <CommunityTab label="Communities" icon={<LayoutGrid className="size-4" />} active={path.startsWith("/communities")}
-        unread={communityUnread} onClick={() => void navigate({ to: "/communities" })} />
+        unread={unread} onClick={() => { setChannelsOpen(false); void navigate({ to: "/direct" }); }} />
+      <CommunityTab showLabel label="Communities" icon={<LayoutGrid className="size-4" />} active={inCommunities}
+        unread={communityUnread} onClick={showCommunities} />
     </nav>
   );
 }
@@ -71,7 +79,7 @@ export function Titlebar() {
         onClick={() => open("launcher")}
         className="flex h-8 w-48 shrink-0 items-center gap-2 rounded-[10px] border border-line bg-pane px-2.5 text-[13px] text-faint hover:border-line-strong hover:text-muted max-lg:w-auto"
       >
-        <Search className="size-4" />
+        <Search className="size-4 max-md:size-6" />
         {/* A phone has room for the icon only, and no keyboard shortcut. */}
         <span className="flex-1 text-left max-lg:hidden">Jump to…</span>
         <span className="contents max-lg:hidden">
