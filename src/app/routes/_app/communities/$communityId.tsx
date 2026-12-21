@@ -1,9 +1,10 @@
 import { useEffect } from "react";
 import { Outlet, createFileRoute, redirect, useParams } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
-import { drawer, fade } from "@selfchat/ui";
+import { cn, drawer, fade } from "@selfchat/ui";
 import { useCommunities } from "../../../core/communities";
 import { useUi } from "../../../core/ui-store";
+import { CommunityRail } from "../../../components/community-rail";
 import { ChannelsPane } from "../../../components/community-channels";
 import { WIDE_FOR_CHANNELS, useMediaQuery } from "../../../lib/media-query";
 
@@ -16,7 +17,10 @@ export const Route = createFileRoute("/_app/communities/$communityId")({
 
 const channels = drawer("left");
 
-/** A community: its channels in a column (a slide-over in a narrow window), then the channel. */
+/**
+ * A community: its channels in a column, then the channel. In a narrow window
+ * they slide over it, beside your communities when those aren't on screen.
+ */
 function CommunityLayout() {
   const { communityId } = Route.useParams();
   const channelId = useParams({ strict: false }).channelId;
@@ -44,7 +48,8 @@ function CommunityLayout() {
         {!docked && channelsOpen && (
           <>
             <motion.div key="backdrop" {...fade} className="absolute inset-0 z-30 rounded-[14px] bg-black/45" onClick={() => setChannelsOpen(false)} />
-            <motion.div key="channels" {...channels} className="absolute top-0 bottom-0 left-[72px] z-40 flex" style={{ transformOrigin: "left" }}>
+            <motion.div key="channels" {...channels} className={cn("absolute top-0 bottom-0 z-40 flex max-w-full gap-2", channelId ? "left-0" : "left-[72px]")} style={{ transformOrigin: "left" }}>
+              {channelId && <CommunityRail />}
               <ChannelsPane community={community} activeChannel={channelId} className="shadow-pane" />
             </motion.div>
           </>
