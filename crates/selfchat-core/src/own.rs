@@ -102,6 +102,10 @@ pub(crate) enum OwnNote {
     /// When your messages reached people and were read, as the sending
     /// device saw it.
     Receipts { receipts: Vec<ReceiptCopy> },
+    /// You joined or made a community on the sending device.
+    CommunityJoined { community: crate::backup::CommunityCopy },
+    /// You left a community on the sending device, or it was deleted.
+    CommunityLeft { id: String },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -241,6 +245,16 @@ impl Core {
             OwnNote::CommunityRail { rail, at } => {
                 self.apply_rail(s, rail, at)?;
                 events.push(CoreEvent::Profile);
+            }
+            OwnNote::CommunityJoined { community } => {
+                community.keep(&s.store, now_ms())?;
+                // Connect to its server now, not at the next round.
+                self.wake();
+                events.push(CoreEvent::Community { community_id: community.id, channel: None });
+            }
+            OwnNote::CommunityLeft { id } => {
+                s.store.remove_community(&id)?;
+                events.push(CoreEvent::Community { community_id: id, channel: None });
             }
             OwnNote::Wallpaper { place, wallpaper, at } => {
                 self.apply_wallpaper(s, &place, wallpaper, at)?;

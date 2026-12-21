@@ -1428,6 +1428,10 @@ mod tests {
         let chat = a.add_friend(&b.friend_link().unwrap().full).unwrap();
         let kept = a.send_message(&chat.id, "remember me").unwrap();
         a.pin(&kept.id, true).unwrap();
+        // A community Alice made, on a server (any endpoint id will do).
+        let server = b.devices().unwrap()[0].id.clone();
+        let club = store::StoredCommunity { id: "club".into(), server, name: "Book club".into(), relay: None, last_event: 7 };
+        a.remember_community(&club, Some(&[7u8; 32])).unwrap();
         let file = dir.path().join("my.selfchat-backup");
         a.export_backup(&file).unwrap();
 
@@ -1452,6 +1456,10 @@ mod tests {
         assert!(msgs[0].mine);
         assert!(msgs[0].pinned);
         assert_eq!(restored.pinned(&chat.id).unwrap().len(), 1);
+        // In the same communities, with the community's own key.
+        assert_eq!(restored.known_communities().unwrap(), vec![club]);
+        let key = restored.with(|s| s.store.community_secret("club")).unwrap();
+        assert_eq!(key, Some(vec![7u8; 32]));
     }
 
     #[test]

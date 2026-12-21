@@ -538,11 +538,27 @@ impl Core {
         self.with(|s| s.store.communities())
     }
 
+    /// Keeps a community you made or joined here, and tells your other
+    /// devices, which join it too.
     pub(crate) fn remember_community(&self, c: &StoredCommunity, secret: Option<&[u8]>) -> Result<()> {
-        self.with(|s| s.store.add_community(c, secret, crate::now_ms()))
+        self.with(|s| {
+            s.store.add_community(c, secret, crate::now_ms())?;
+            let copy = crate::backup::CommunityCopy::of(&s.store, c.clone())?;
+            self.tell_own(s, &crate::own::OwnNote::CommunityJoined { community: copy })
+        })
     }
 
+    /// Forgets a community you left or deleted, on all your devices.
     pub(crate) fn forget_community(&self, id: &str) -> Result<()> {
+        self.with(|s| {
+            s.store.remove_community(id)?;
+            self.tell_own(s, &crate::own::OwnNote::CommunityLeft { id: id.to_owned() })
+        })
+    }
+
+    /// Forgets a community its server says you're out of (removed, banned
+    /// or deleted). Each of your devices hears that from the server itself.
+    pub(crate) fn drop_community(&self, id: &str) -> Result<()> {
         self.with(|s| s.store.remove_community(id))
     }
 

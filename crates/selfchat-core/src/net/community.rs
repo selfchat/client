@@ -1200,12 +1200,12 @@ impl Net {
             }
             EventKind::MemberLeft { identity } if self.core.my_identity().is_ok_and(|me| &me == identity) => {
                 // Removed or banned: it's no longer yours.
-                let _ = self.core.forget_community(community);
+                let _ = self.core.drop_community(community);
                 self.core.community_changed(community, None);
             }
             EventKind::CommunityDeleted => {
                 // Gone for everyone in it.
-                let _ = self.core.forget_community(community);
+                let _ = self.core.drop_community(community);
                 self.core.community_changed(community, None);
             }
             EventKind::CommunityUpdated { summary } => {

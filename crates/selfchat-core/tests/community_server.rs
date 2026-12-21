@@ -670,3 +670,53 @@ async fn previews_and_removed_devices() {
     assert!(refused.to_string().contains("removed from your account"), "{refused}");
     na.community_messages(&made.id, &general, None).await.expect("Alice's own device is as before");
 }
+
+/// Your communities follow you to every device: a device added later is in
+/// them straight away, and leaving or joining on one device does the same
+/// on the others.
+///
+///     SELFCHAT_TEST_COMMUNITY_SERVER=…/selfchat-community \
+///       cargo test -p selfchat-core --test community_server communities_follow -- --ignored
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the community server's program: set SELFCHAT_TEST_COMMUNITY_SERVER"]
+async fn communities_follow_you_to_every_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_server, link) = Server::start(dir.path());
+    let cfg = NetConfig { mdns: false, ..NetConfig::default() };
+    let (bob, _b, _) = device("Bob");
+    let (computer, _c, _) = device("Alice");
+    let nb = Net::start(bob.clone(), cfg.clone()).await.unwrap();
+    let nc = Net::start(computer.clone(), cfg.clone()).await.unwrap();
+    let made = nb.create_community(&link.expect("an owner link"), "Book club").await.unwrap();
+    let invite = nb.create_community_invite(&made.id, None, None).await.unwrap();
+    nc.join_community(&invite.link).await.unwrap();
+
+    // Alice adds her phone: it's in Book club without joining again.
+    let home = tempfile::tempdir().unwrap();
+    let phone = Arc::new(Core::open(home.path(), Box::<MemorySecrets>::default()).unwrap());
+    let (account, key_packages) = computer.link_payload().unwrap();
+    let setup = phone.complete_link(&selfchat_proto::identity::DeviceKey::generate(), account, key_packages).unwrap();
+    computer.finish_link("Alice's phone", &setup.cert, &setup.key_packages).unwrap();
+    assert!(phone.known_communities().unwrap().iter().any(|c| c.id == made.id));
+    let np = Net::start(phone.clone(), cfg).await.unwrap();
+    let seen = np.community(&made.id).await.unwrap();
+    assert_eq!((seen.name.as_str(), seen.offline), ("Book club", false));
+
+    // Left on the phone: gone from the computer too.
+    np.leave_community(&made.id).await.unwrap();
+    let started = Instant::now();
+    while computer.known_communities().unwrap().iter().any(|c| c.id == made.id) {
+        assert!(started.elapsed() < Duration::from_secs(30), "the computer still has it after 30 s");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // Joined again on the computer: back on the phone.
+    let invite = nb.create_community_invite(&made.id, None, None).await.unwrap();
+    nc.join_community(&invite.link).await.unwrap();
+    let started = Instant::now();
+    while !phone.known_communities().unwrap().iter().any(|c| c.id == made.id) {
+        assert!(started.elapsed() < Duration::from_secs(30), "the phone doesn't have it after 30 s");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(!np.community(&made.id).await.unwrap().offline);
+}

@@ -973,6 +973,11 @@ impl Store {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
+    /// The community's own secret key, kept for a community you made.
+    pub fn community_secret(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.conn.query_row("SELECT secret FROM communities WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
+    }
+
     /// Remembers a community you made or joined. Joining again keeps what's
     /// known and updates where it is.
     pub fn add_community(&self, c: &StoredCommunity, secret: Option<&[u8]>, now: i64) -> Result<()> {
