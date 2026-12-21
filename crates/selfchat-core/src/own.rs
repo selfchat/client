@@ -302,8 +302,20 @@ impl Core {
                 events.push(CoreEvent::Devices);
             }
             OwnNote::SignedIn { name, way, platform, version } => {
+                // Devices added before community sync need a first copy too.
+                // Reply once so either device can be the last one to update.
+                let catch_up = platform.is_some() && s.store.my_devices()?.iter().any(|d| {
+                    d.device == from.device && d.platform.is_none() && !d.is_new
+                });
                 self.apply_signed_in(s, &from.device, &name, way)?;
                 self.apply_device_about(s, &from.device, platform.as_deref(), version.as_deref())?;
+                if catch_up {
+                    self.introduce_to(s, &from.device)?;
+                    for c in s.store.communities()? {
+                        let community = crate::backup::CommunityCopy::of(&s.store, c)?;
+                        self.tell_one(s, &from.device, &OwnNote::CommunityJoined { community })?;
+                    }
+                }
                 events.push(CoreEvent::Devices);
             }
             OwnNote::DeviceLinked { device, name, at } => {

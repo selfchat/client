@@ -454,8 +454,17 @@ impl Core {
         Ok(())
     }
 
+    pub(crate) fn announce_update(&self, s: &Session) -> Result<()> {
+        const KEY: &str = "announced_app_version";
+        if s.store.meta(KEY)?.as_deref() != Some(this_version()) {
+            self.tell_own(s, &Self::signed_in_note(s)?)?;
+            s.store.set_meta(KEY, this_version())?;
+        }
+        Ok(())
+    }
+
     /// Tells one of your devices this one's name and how it signed in.
-    fn introduce_to(&self, s: &Session, device: &str) -> Result<()> {
+    pub(crate) fn introduce_to(&self, s: &Session, device: &str) -> Result<()> {
         self.tell_one(s, device, &Self::signed_in_note(s)?)
     }
 
@@ -810,6 +819,23 @@ mod removal_and_sign_in_tests {
         pump(&[&laptop, &phone]);
         assert!(!info(&laptop, &stranger).unwrap().is_new);
         assert_eq!(on_laptop.lock().unwrap().len(), 1, "asked once");
+    }
+
+    #[test]
+    fn devices_added_before_the_update_exchange_details() {
+        let laptop = Dev::new("Alice");
+        let phone = Dev::sibling(&laptop, "Alice");
+        laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
+        phone.core.finish_link("Laptop", &laptop.cert(), &[]).unwrap();
+        let club = crate::store::StoredCommunity {
+            id: "club".into(), server: laptop.device(), name: "Book club".into(), relay: None, last_event: 0,
+        };
+        laptop.core.with(|s| s.store.add_community(&club, None, now_ms())).unwrap();
+        phone.core.with(|s| phone.core.announce_update(s)).unwrap();
+        pump(&[&laptop, &phone]);
+        assert_eq!(phone.core.known_communities().unwrap()[0].id, club.id);
+        assert_eq!(info(&laptop, &phone).unwrap().version.as_deref(), Some(this_version()));
+        assert_eq!(info(&phone, &laptop).unwrap().platform.as_deref(), Some(this_platform()));
     }
 
     #[test]

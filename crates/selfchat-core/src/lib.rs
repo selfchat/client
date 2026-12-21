@@ -321,7 +321,12 @@ impl Core {
         };
         if let Some(raw) = core.secrets.get()? {
             let s: DeviceSecrets = serde_json::from_str(&raw)?;
-            *core.lock() = Some(core.unlock(&s)?);
+            let session = core.unlock(&s)?;
+            // A failed notice must never keep someone out of their account.
+            if let Err(e) = core.announce_update(&session) {
+                tracing::debug!(error = %e, "couldn't announce the app update");
+            }
+            *core.lock() = Some(session);
         }
         Ok(core)
     }
