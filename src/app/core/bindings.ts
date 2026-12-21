@@ -719,6 +719,17 @@ async removeDevice(id: string) : Promise<Result<DeviceInfo[], CommandError>> {
 }
 },
 /**
+ * "It was me": stops asking about a device that just signed in.
+ */
+async confirmDevice(id: string) : Promise<Result<DeviceInfo[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("confirm_device", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Renames one of your devices, on all of them. An empty name gives this
  * device back the system's name.
  */
@@ -3649,6 +3660,11 @@ export type CoreEvent =
  */
 { kind: "devices" } | 
 /**
+ * A device signed in to your account without you adding it from this
+ * one: ask whether it was you.
+ */
+{ kind: "newDevice"; device: string } | 
+/**
  * The call on this device started, changed or ended.
  */
 { kind: "call" } | 
@@ -3711,7 +3727,20 @@ id: string; name: string;
 /**
  * The device you're using.
  */
-thisDevice: boolean; addedAt: number; lastSeen: number | null; online: boolean }
+thisDevice: boolean; 
+/**
+ * When it signed in.
+ */
+addedAt: number; lastSeen: number | null; online: boolean; 
+/**
+ * How it signed in, when that's known.
+ */
+signedIn: SignInWay | null; 
+/**
+ * It signed in without you adding it here, and is waiting for you to
+ * say whether it was you.
+ */
+isNew: boolean }
 /**
  * Where adding a device by its scanning your code is up to.
  */
@@ -5097,6 +5126,26 @@ export type SignInClient = { clientId: string;
  * Empty for Microsoft, which has none.
  */
 clientSecret: string }
+/**
+ * How a device signed in to its account.
+ */
+export type SignInWay = 
+/**
+ * The account was made on it.
+ */
+"created" | 
+/**
+ * With the recovery words.
+ */
+"words" | 
+/**
+ * With friends' help.
+ */
+"friends" | 
+/**
+ * Added from another of your devices.
+ */
+"linked"
 /**
  * A file ready to preview and send.
  */

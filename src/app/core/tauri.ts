@@ -425,6 +425,7 @@ export const tauriApi: CoreApi = {
   },
   listDevices: () => un(commands.listDevices()),
   removeDevice: (id) => un(commands.removeDevice(id)),
+  confirmDevice: (id) => un(commands.confirmDevice(id)),
   renameDevice: (id, name) => un(commands.renameDevice(id, name)),
   filesLeft: () => un(commands.filesLeft()),
   setMailbox: (on) => un(commands.setMailbox(on)),

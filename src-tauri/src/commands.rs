@@ -634,6 +634,13 @@ pub async fn rename_device(core: CoreState<'_>, id: String, name: String) -> R<V
     Ok(core.rename_device(&id, &name)?)
 }
 
+/// "It was me": stops asking about a device that just signed in.
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_device(core: CoreState<'_>, id: String) -> R<Vec<DeviceInfo>> {
+    Ok(core.confirm_device(&id)?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_device(app: AppHandle, id: String) -> R<Vec<DeviceInfo>> {
@@ -2204,6 +2211,7 @@ pub async fn help_words(app: AppHandle) -> Option<Vec<String>> {
     if let Some(s) = slot.take() {
         s.stop().await;
     }
+    app.state::<Arc<Core>>().note_friends_helped(&words);
     Some(words)
 }
 

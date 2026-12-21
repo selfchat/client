@@ -183,6 +183,9 @@ pub struct Core {
     /// New recovery words from another of your devices, to switch to once
     /// the request that brought them is handled.
     pending_switch: Mutex<Option<(RecoveryWords, selfchat_proto::key_change::KeyChange)>>,
+    /// The account whose words friends' help just rebuilt, so signing in
+    /// with them is noted as that.
+    helped: Mutex<Option<String>>,
     /// Large files you asked to download.
     wanted: Mutex<std::collections::HashSet<String>>,
     /// Files that should be here and aren't yet, as the fetching last
@@ -310,6 +313,7 @@ impl Core {
             resync_offers: std::sync::atomic::AtomicBool::new(false),
             fetching: Mutex::new(std::collections::HashSet::new()),
             pending_switch: Mutex::new(None),
+            helped: Mutex::new(None),
             wanted: Mutex::new(std::collections::HashSet::new()),
             files_left: std::sync::atomic::AtomicU32::new(0),
             incoming_tap: Mutex::new(None),
@@ -501,6 +505,7 @@ impl Core {
         };
         session.store.put_profile(&profile)?;
         session.store.put_settings(&Settings::default())?;
+        Self::note_signed_in(&session, SignInWay::Created)?;
         let words = session.words.words();
         *self.lock() = Some(session);
         Ok(NewAccount { profile, words })
@@ -558,9 +563,18 @@ impl Core {
                 session.store.put_settings(&Settings::default())?;
             }
         }
+        let helped = self.helped.lock().unwrap_or_else(|p| p.into_inner()).take();
+        Self::note_signed_in(&session, if helped == Some(session.me()) { SignInWay::Friends } else { SignInWay::Words })?;
         let profile = session.profile()?;
         *self.lock() = Some(session);
         Ok(profile)
+    }
+
+    /// Friends' help rebuilt these words: the sign-in that follows is noted
+    /// as theirs.
+    pub fn note_friends_helped(&self, words: &[String]) {
+        let id = RecoveryWords::parse(&words.join(" ")).ok().map(|w| w.identity().id().encode());
+        *self.helped.lock().unwrap_or_else(|p| p.into_inner()) = id;
     }
 
     /// Your direct chat with `friend`, if there is one: the id both sides

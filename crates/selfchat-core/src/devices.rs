@@ -9,13 +9,14 @@
 use std::collections::HashMap;
 
 use selfchat_proto::dm;
-use selfchat_proto::identity::{DeviceCert, DeviceKey, RecoveryWords};
+use selfchat_proto::device_removal::{DeviceRemoval, MAX_DEVICE_REMOVALS};
+use selfchat_proto::identity::{DeviceCert, DeviceKey, IdentityId, RecoveryWords};
 use selfchat_proto::link::LinkAccount;
 use serde::{Deserialize, Serialize};
 
 use crate::own::OwnNote;
 use crate::messaging::gid_bytes;
-use crate::{backup, now_ms, Core, CoreEvent, DeviceInfo, Error, Result, Session};
+use crate::{backup, now_ms, Core, CoreEvent, DeviceInfo, Error, Result, Session, SignInWay};
 
 /// Devices of yours seen within this long count as online.
 const ONLINE_MS: i64 = 3 * 60 * 1000;
@@ -35,6 +36,13 @@ struct LinkData {
     /// Devices you removed, so the new device doesn't add them back.
     #[serde(default)]
     removed: Vec<String>,
+    /// When you removed them, for the ones signed to friends and community
+    /// servers.
+    #[serde(default)]
+    removals: Vec<(String, i64)>,
+    /// Device id → when and how it signed in.
+    #[serde(default)]
+    sign_ins: HashMap<String, (i64, Option<SignInWay>)>,
 }
 
 /// The new device after setting itself up from a link.
@@ -47,6 +55,15 @@ pub struct AddDeviceSetup {
 const NAME_KEY: &str = "device_name";
 /// Longest name a device can have.
 pub const MAX_DEVICE_NAME: usize = 64;
+/// What a device of yours is called until it says its name.
+const UNNAMED: &str = "Another device";
+/// Where this device keeps how it signed in ([`SignInWay`]).
+const SIGNED_IN_KEY: &str = "signed_in";
+/// For this long after signing in, the devices this one meets that signed
+/// in before it are the ones you already had.
+const SETTLING_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// Most devices read from one identity record.
+const MAX_RECORD_DEVICES: usize = 50;
 
 /// A name for this device from the system, shown on your other devices
 /// until you give it one: the phone's name from its settings ("Alice's
@@ -85,6 +102,17 @@ pub(crate) fn my_device_name(s: &Session) -> String {
 fn clean_name(name: &str) -> Option<String> {
     let name: String = name.trim().chars().filter(|c| !c.is_control()).take(MAX_DEVICE_NAME).collect();
     (!name.is_empty()).then_some(name)
+}
+
+/// When the device `cert` names signed in, for showing. Certificates from
+/// before that was noted say 0.
+fn signed_in_at(cert: &DeviceCert) -> i64 {
+    let now = now_ms();
+    if cert.created_at > 0 {
+        cert.created_at.min(now)
+    } else {
+        now
+    }
 }
 
 impl Core {
@@ -136,6 +164,8 @@ impl Core {
                 added_at: s.cert.created_at,
                 last_seen: Some(now),
                 online: true,
+                signed_in: Self::signed_in_way(s)?,
+                is_new: false,
             }];
             for d in s.store.my_devices()? {
                 out.push(DeviceInfo {
@@ -145,6 +175,8 @@ impl Core {
                     this_device: false,
                     added_at: d.added_at,
                     last_seen: d.last_seen,
+                    signed_in: d.signed_in,
+                    is_new: d.is_new,
                 });
             }
             Ok(out)
@@ -169,7 +201,11 @@ impl Core {
             }
             let chats = creators.len();
             let removed = s.store.removed_devices()?;
-            let data = serde_json::to_string(&LinkData { backup, names, creators, removed })?;
+            let removals = s.store.device_removals(&s.me())?;
+            let mut sign_ins: HashMap<String, (i64, Option<SignInWay>)> =
+                s.store.my_devices()?.into_iter().map(|d| (d.device, (d.added_at, d.signed_in))).collect();
+            sign_ins.insert(s.my_device(), (signed_in_at(&s.cert), Self::signed_in_way(s)?));
+            let data = serde_json::to_string(&LinkData { backup, names, creators, removed, removals, sign_ins })?;
             Ok((LinkAccount { words: s.words.phrase().to_string(), devices, data }, chats as u32 + 2))
         })
     }
@@ -196,9 +232,16 @@ impl Core {
         for d in data.removed.iter().filter(|d| **d != me) {
             session.store.mark_device_removed(d, now)?;
         }
+        for (d, at) in data.removals.iter().filter(|(d, _)| *d != me) {
+            session.store.put_device_removal(&session.me(), d, *at)?;
+        }
+        Self::note_signed_in(&session, SignInWay::Linked)?;
         for d in account.devices.iter().filter(|d| **d != me && !data.removed.contains(d)) {
-            let name = data.names.get(d).cloned().unwrap_or_else(|| "Another device".into());
+            let name = data.names.get(d).cloned().unwrap_or_else(|| UNNAMED.into());
             session.store.put_my_device(d, &name, now)?;
+            if let Some((at, way)) = data.sign_ins.get(d) {
+                session.store.set_my_device_sign_in(d, *at, *way)?;
+            }
         }
         let key_packages = (0..key_packages.min(200))
             .map(|_| Self::issue_key_package(&session).map(|k| dm::encode_bytes(&k)))
@@ -219,7 +262,11 @@ impl Core {
             }
             // Linking a device again is the one way back after removing it.
             s.store.unmark_device_removed(&cert.device)?;
+            s.store.forget_device_removal(&s.me(), &cert.device)?;
             s.store.put_my_device(&cert.device, name, now_ms())?;
+            s.store.set_my_device_sign_in(&cert.device, signed_in_at(cert), Some(SignInWay::Linked))?;
+            s.store.set_my_device_new(&cert.device, false)?;
+            self.tell_own(s, &OwnNote::DeviceLinked { device: cert.device.clone(), name: name.to_owned(), at: signed_in_at(cert) })?;
             s.store.my_device_seen(&cert.device, now_ms())?;
             Ok(s.store
                 .chats()?
@@ -268,6 +315,7 @@ impl Core {
     pub(crate) fn remove_device_in(&self, s: &Session, device: &str, from_chats: bool) -> Result<()> {
         s.store.remove_my_device(device)?;
         s.store.mark_device_removed(device, now_ms())?;
+        s.store.put_device_removal(&s.me(), device, now_ms())?;
         if !from_chats {
             return Ok(());
         }
@@ -278,8 +326,182 @@ impl Core {
                 s.save_mls()?;
                 self.enqueue_mls(s, &group.group_id, &commit, &everyone, None)?;
             }
+            self.tell_removals(s, &chat.id)?;
         }
         Ok(())
+    }
+
+    // Devices taken off an account -------------------------------------------
+
+    /// The devices you took off your account, newest first, signed with your
+    /// identity key as it is now.
+    pub fn my_device_removals(&self) -> Result<Vec<DeviceRemoval>> {
+        self.with(Self::signed_removals)
+    }
+
+    fn signed_removals(s: &Session) -> Result<Vec<DeviceRemoval>> {
+        let removals = s.store.device_removals(&s.me())?;
+        Ok(removals.into_iter().take(MAX_DEVICE_REMOVALS).map(|(device, at)| DeviceRemoval::sign(&s.identity, &device, at)).collect())
+    }
+
+    /// Tells a chat which devices aren't yours any more, if there are any.
+    pub(crate) fn tell_removals(&self, s: &Session, chat_id: &str) -> Result<()> {
+        let removals = Self::signed_removals(s)?;
+        if !removals.is_empty() {
+            self.send_app(s, chat_id, &dm::AppMessage::DeviceRemovals { removals }, None)?;
+        }
+        Ok(())
+    }
+
+    /// `sender` says which devices aren't theirs any more. From now on this
+    /// device refuses the certificates those had.
+    pub(crate) fn apply_removals(&self, s: &Session, sender: &str, removals: &[DeviceRemoval]) -> Result<()> {
+        if sender == s.me() {
+            return Ok(());
+        }
+        let now = now_ms();
+        for r in removals.iter().take(MAX_DEVICE_REMOVALS) {
+            if Self::current_id(s, &r.identity) != sender || !r.verify(now) || !s.store.put_device_removal(sender, &r.device, r.at)? {
+                continue;
+            }
+            if let Some(mut row) = s.store.contact(sender)?.filter(|c| c.devices.contains(&r.device)) {
+                row.devices.retain(|d| *d != r.device);
+                s.store.put_contact(&row)?;
+            }
+        }
+        s.store.trim_device_removals(sender, MAX_DEVICE_REMOVALS)
+    }
+
+    /// Whether whoever `cert` names took that device off their account after
+    /// it was made.
+    pub(crate) fn is_refused(s: &Session, cert: &DeviceCert) -> Result<bool> {
+        let removed = s.store.device_removal(&Self::current_id(s, &cert.identity), &cert.device)?;
+        Ok(removed.is_some_and(|at| cert.created_at <= at))
+    }
+
+    /// [`Self::is_refused`], for the network layer.
+    pub(crate) fn cert_refused(&self, cert: &DeviceCert) -> bool {
+        self.with(|s| Self::is_refused(s, cert)).unwrap_or(true)
+    }
+
+    // New devices --------------------------------------------------------------
+
+    /// How this device signed in, if it was noted.
+    fn signed_in_way(s: &Session) -> Result<Option<SignInWay>> {
+        Ok(s.store.meta(SIGNED_IN_KEY)?.and_then(|w| SignInWay::parse(&w)))
+    }
+
+    pub(crate) fn note_signed_in(s: &Session, way: SignInWay) -> Result<()> {
+        s.store.set_meta(SIGNED_IN_KEY, way.as_str())
+    }
+
+    /// Whether this device came to an account that had others just now, so
+    /// the older ones it meets aren't news.
+    fn is_settling(s: &Session) -> Result<bool> {
+        Ok(Self::signed_in_way(s)? != Some(SignInWay::Created) && now_ms() - s.cert.created_at < SETTLING_MS)
+    }
+
+    /// Another device of yours got in touch for the first time. Tells it
+    /// about this one, and asks you whether it was you, unless you already
+    /// had it when this device signed in.
+    pub(crate) fn meet_my_device(&self, s: &Session, cert: &DeviceCert) -> Result<()> {
+        let older = cert.created_at <= s.cert.created_at;
+        s.store.put_my_device(&cert.device, UNNAMED, now_ms())?;
+        s.store.set_my_device_sign_in(&cert.device, signed_in_at(cert), None)?;
+        self.introduce_to(s, &cert.device)?;
+        if !(older && Self::is_settling(s)?) {
+            self.ask_about(s, &cert.device)?;
+        }
+        self.emit(CoreEvent::Devices);
+        Ok(())
+    }
+
+    fn ask_about(&self, s: &Session, device: &str) -> Result<()> {
+        s.store.set_my_device_new(device, true)?;
+        self.emit(CoreEvent::NewDevice { device: device.to_owned() });
+        Ok(())
+    }
+
+    /// Tells one of your devices this one's name and how it signed in.
+    fn introduce_to(&self, s: &Session, device: &str) -> Result<()> {
+        self.tell_one(s, device, &OwnNote::SignedIn { name: my_device_name(s), way: Self::signed_in_way(s)? })
+    }
+
+    /// Your own identity record names these devices. One this device hasn't
+    /// heard of gets a hello, so each learns about the other at once.
+    pub fn adopt_record_devices(&self, devices: &[String]) -> Result<()> {
+        let found = self.with(|s| {
+            let me = s.my_device();
+            let settling = Self::is_settling(s)?;
+            let mut found = false;
+            for d in devices.iter().take(MAX_RECORD_DEVICES).filter(|d| **d != me) {
+                if IdentityId::decode(d).is_none() || s.store.is_device_removed(d)? || !s.store.note_my_device(d, now_ms())? {
+                    continue;
+                }
+                found = true;
+                self.introduce_to(s, d)?;
+                // This device had settled in before the record named it: new.
+                if !settling {
+                    s.store.put_my_device(d, UNNAMED, now_ms())?;
+                    self.ask_about(s, d)?;
+                }
+            }
+            Ok(found)
+        })?;
+        if found {
+            self.emit(CoreEvent::Devices);
+            self.wake();
+        }
+        Ok(())
+    }
+
+    /// Another of your devices said its name and how it signed in.
+    pub(crate) fn apply_signed_in(&self, s: &Session, device: &str, name: &str, way: Option<SignInWay>) -> Result<()> {
+        let Some(row) = s.store.my_devices()?.into_iter().find(|d| d.device == device) else { return Ok(()) };
+        if let Some(name) = clean_name(name).filter(|_| row.name == UNNAMED) {
+            s.store.put_my_device(device, &name, now_ms())?;
+        }
+        if row.signed_in.is_none() {
+            s.store.set_my_device_sign_in(device, row.added_at, way)?;
+        }
+        Ok(())
+    }
+
+    /// `by`, another of your devices, added `device`.
+    pub(crate) fn apply_device_linked(&self, s: &Session, by: &str, device: &str, name: &str, at: i64) -> Result<()> {
+        let devices = s.store.my_devices()?;
+        // One you haven't said was you can't vouch for another.
+        if device == s.my_device() || devices.iter().any(|d| d.device == by && d.is_new) {
+            return Ok(());
+        }
+        s.store.unmark_device_removed(device)?;
+        s.store.forget_device_removal(&s.me(), device)?;
+        let known = devices.iter().any(|d| d.device == device);
+        s.store.put_my_device(device, &clean_name(name).unwrap_or_else(|| UNNAMED.into()), now_ms())?;
+        s.store.set_my_device_sign_in(device, at.min(now_ms()), Some(SignInWay::Linked))?;
+        if !known {
+            self.ask_about(s, device)?;
+        }
+        Ok(())
+    }
+
+    /// "It was me": stops asking about a new device, on all your devices.
+    pub fn confirm_device(&self, device: &str) -> Result<Vec<DeviceInfo>> {
+        self.with(|s| {
+            s.store.set_my_device_new(device, false)?;
+            self.tell_own(s, &OwnNote::DeviceConfirmed { device: device.to_owned() })
+        })?;
+        self.emit(CoreEvent::Devices);
+        self.devices()
+    }
+
+    /// `by`, another of your devices, says `device` was you. A new device
+    /// can't say so for itself, and neither can one still waiting.
+    pub(crate) fn apply_device_confirmed(&self, s: &Session, by: &str, device: &str) -> Result<()> {
+        if by == device || s.store.my_devices()?.iter().any(|d| d.device == by && d.is_new) {
+            return Ok(());
+        }
+        s.store.set_my_device_new(device, false)
     }
 
     // Leaving this device ----------------------------------------------------
@@ -404,5 +626,171 @@ mod name_tests {
         assert_eq!(alice.rename_device(&me, "   ").unwrap()[0].name, this_device_name());
         // A device that isn't yours can't be named.
         assert!(alice.rename_device("someone-else", "Bob's laptop").is_err());
+    }
+}
+
+#[cfg(test)]
+mod removal_and_sign_in_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::messaging::tests::{befriend, pump, Dev};
+    use selfchat_proto::dm::{Request, Response};
+
+    /// The new devices a core asked about, as they come.
+    fn asked(d: &Dev) -> Arc<Mutex<Vec<String>>> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        d.core.set_event_sink(move |e| {
+            if let CoreEvent::NewDevice { device } = e {
+                sink.lock().unwrap().push(device);
+            }
+        });
+        seen
+    }
+
+    fn ping(to: &Dev, from: &Dev, cert: DeviceCert) -> Response {
+        to.core.handle_request(&from.device(), Request::Ping { from: cert })
+    }
+
+    fn info(on: &Dev, of: &Dev) -> Option<DeviceInfo> {
+        on.core.devices().unwrap().into_iter().find(|d| d.id == of.device())
+    }
+
+    /// `d`'s certificate, as if it had signed in at `at`.
+    fn cert_at(d: &Dev, at: i64) -> DeviceCert {
+        d.core.with(|s| Ok(s.identity.certify(&s.device, at))).unwrap()
+    }
+
+    #[test]
+    fn friends_refuse_a_removed_device_until_its_added_again() {
+        let (laptop, bob, carol) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Carol"));
+        befriend(&laptop, &bob);
+        let phone = Dev::sibling(&laptop, "Alice");
+        bob.core.add_contact_devices(&laptop.id(), &[phone.device()]).unwrap();
+        assert!(matches!(ping(&bob, &phone, phone.cert()), Response::Ok));
+
+        // The phone was never in a chat with Bob: only the removal says so.
+        laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
+        laptop.core.remove_device(&phone.device()).unwrap();
+        pump(&[&laptop, &bob]);
+        assert!(matches!(ping(&bob, &phone, phone.cert()), Response::Error { .. }));
+        assert!(!bob.core.contact_devices().unwrap().contains(&phone.device()));
+        // The account's record can't bring it back, and neither can a call.
+        bob.core.add_contact_devices(&laptop.id(), &[phone.device()]).unwrap();
+        assert!(!bob.core.contact_devices().unwrap().contains(&phone.device()));
+        assert!(bob.core.cert_refused(&phone.cert()));
+        assert!(!bob.core.cert_refused(&laptop.cert()), "the other device is as before");
+
+        // Someone who becomes a friend later learns it with the chat.
+        befriend(&laptop, &carol);
+        assert!(matches!(ping(&carol, &phone, phone.cert()), Response::Error { .. }));
+
+        // Added again: a newer certificate counts, and the old one's removal is over.
+        let newer = cert_at(&phone, now_ms() + 10);
+        assert!(matches!(ping(&bob, &phone, newer), Response::Ok));
+        bob.core.add_contact_devices(&laptop.id(), &[phone.device()]).unwrap();
+        assert!(bob.core.contact_devices().unwrap().contains(&phone.device()));
+    }
+
+    #[test]
+    fn nobody_removes_someone_elses_device() {
+        let (alice, bob, mallory) = (Dev::new("Alice"), Dev::new("Bob"), Dev::new("Mallory"));
+        befriend(&alice, &bob);
+        befriend(&mallory, &bob);
+        let at = now_ms();
+        // Mallory signs that Alice's device is gone, as themselves and as Alice.
+        let mine = mallory.core.with(|s| Ok(DeviceRemoval::sign(&s.identity, &alice.device(), at))).unwrap();
+        let mut forged = mine.clone();
+        forged.identity = alice.id();
+        bob.core.with(|s| bob.core.apply_removals(s, &mallory.id(), &[mine, forged.clone()])).unwrap();
+        bob.core.with(|s| bob.core.apply_removals(s, &alice.id(), &[forged])).unwrap();
+        assert!(matches!(ping(&bob, &alice, alice.cert()), Response::Ok));
+        assert!(bob.core.contact_devices().unwrap().contains(&alice.device()));
+    }
+
+    #[test]
+    fn removals_hold_after_new_recovery_words() {
+        let (laptop, bob) = (Dev::new("Alice"), Dev::new("Bob"));
+        befriend(&laptop, &bob);
+        let phone = Dev::sibling(&laptop, "Alice");
+        laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
+        laptop.core.replace_recovery_words(&[]).unwrap();
+        pump(&[&laptop, &bob]);
+        assert!(matches!(ping(&bob, &phone, phone.cert()), Response::Error { .. }));
+        let removals = laptop.core.my_device_removals().unwrap();
+        assert_eq!(removals.len(), 1);
+        assert!(removals[0].verify(now_ms()) && removals[0].identity == laptop.id(), "signed with the new key");
+    }
+
+    #[test]
+    fn a_sign_in_you_didnt_do_here_asks_every_device() {
+        let laptop = Dev::new("Alice");
+        let phone = Dev::sibling(&laptop, "Alice");
+        laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
+        phone.core.finish_link("Laptop", &laptop.cert(), &[]).unwrap();
+        pump(&[&laptop, &phone]);
+        let (on_laptop, on_phone) = (asked(&laptop), asked(&phone));
+
+        // Someone signs in with the words. The account's record names the
+        // devices it has, so theirs says hello.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let stranger = Dev::sibling(&laptop, "Alice");
+        let on_stranger = asked(&stranger);
+        stranger.core.adopt_record_devices(&[laptop.device(), phone.device()]).unwrap();
+        pump(&[&stranger, &laptop, &phone]);
+        for (d, asked) in [(&laptop, &on_laptop), (&phone, &on_phone)] {
+            assert_eq!(*asked.lock().unwrap(), [stranger.device()]);
+            let new = info(d, &stranger).unwrap();
+            assert!(new.is_new);
+            assert_eq!(new.signed_in, Some(SignInWay::Words));
+            assert_eq!(new.name, this_device_name());
+        }
+        // The one that just arrived isn't asked about the devices already there.
+        assert!(on_stranger.lock().unwrap().is_empty());
+        assert!(!info(&stranger, &laptop).unwrap().is_new);
+
+        // It can't vouch for itself.
+        stranger.core.confirm_device(&stranger.device()).unwrap();
+        pump(&[&stranger, &laptop, &phone]);
+        assert!(info(&laptop, &stranger).unwrap().is_new && info(&phone, &stranger).unwrap().is_new);
+
+        // "It was me" on one device stops the asking on the others.
+        phone.core.confirm_device(&stranger.device()).unwrap();
+        pump(&[&laptop, &phone]);
+        assert!(!info(&laptop, &stranger).unwrap().is_new);
+        assert_eq!(on_laptop.lock().unwrap().len(), 1, "asked once");
+    }
+
+    #[test]
+    fn a_device_added_from_another_one_says_so() {
+        let laptop = Dev::new("Alice");
+        let phone = Dev::sibling(&laptop, "Alice");
+        laptop.core.finish_link("Phone", &phone.cert(), &[]).unwrap();
+        phone.core.finish_link("Laptop", &laptop.cert(), &[]).unwrap();
+        pump(&[&laptop, &phone]);
+        let (on_laptop, on_phone) = (asked(&laptop), asked(&phone));
+        let tablet = Dev::sibling(&laptop, "Alice");
+        laptop.core.finish_link("Tablet", &tablet.cert(), &[]).unwrap();
+        pump(&[&laptop, &phone]);
+        assert!(on_laptop.lock().unwrap().is_empty(), "you added it here");
+        assert_eq!(*on_phone.lock().unwrap(), [tablet.device()]);
+        let seen = info(&phone, &tablet).unwrap();
+        assert_eq!((seen.name.as_str(), seen.signed_in, seen.is_new), ("Tablet", Some(SignInWay::Linked), true));
+    }
+
+    #[test]
+    fn how_this_device_signed_in_is_kept() {
+        let way = |d: &Dev| d.core.devices().unwrap()[0].signed_in;
+        let laptop = Dev::new("Alice");
+        assert_eq!(way(&laptop), Some(SignInWay::Created));
+        assert_eq!(way(&Dev::sibling(&laptop, "Alice")), Some(SignInWay::Words));
+        // The words friends' help rebuilt.
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = crate::tests::core(dir.path());
+        let words = laptop.core.recovery_words().unwrap();
+        core.note_friends_helped(&words);
+        core.restore_account(&words.join(" "), "Alice", "#c8f542", None).unwrap();
+        assert_eq!(core.devices().unwrap()[0].signed_in, Some(SignInWay::Friends));
     }
 }

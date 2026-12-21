@@ -155,7 +155,7 @@ impl Core {
     /// the group `chat`. Returns the name the call shows: the friend's, or
     /// the group's.
     pub fn check_caller(&self, remote: &str, from: &DeviceCert, chat: &str) -> Result<String> {
-        if !from.verify() || from.device != remote {
+        if !from.verify() || from.device != remote || self.cert_refused(from) {
             return Err(Error::Protocol("This device's certificate doesn't match the connection.".into()));
         }
         let me = self.with(|s| Ok(s.me()))?;
@@ -184,7 +184,7 @@ impl Core {
     /// Whether `from` may answer or join the call in the group `chat`: a
     /// member of it, whether or not they were rung.
     pub(crate) fn group_member_may_join(&self, remote: &str, from: &DeviceCert, chat: &str) -> bool {
-        from.verify() && from.device == remote && self.group_caller_ok(chat, &from.identity)
+        from.verify() && from.device == remote && !self.cert_refused(from) && self.group_caller_ok(chat, &from.identity)
     }
 
     /// Whether `chat_id` is a group.

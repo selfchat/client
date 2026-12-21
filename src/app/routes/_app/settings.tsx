@@ -94,7 +94,9 @@ import { useUpdates } from "../../core/updates";
 import { makeAvatar } from "../../lib/avatar-image";
 import { decodeSound, playRaw, type SoundName } from "../../core/sounds";
 import { MAX_SECONDS, readSoundFile, useCustomSound } from "../../lib/custom-sound";
-import { ReplaceWordsDialog, SaveWordsActions, WordsGrid } from "../../components/recovery";
+import { PasswordManagerDialog, ReplaceWordsDialog, SaveWordsActions, WordsGrid, useWaysBack } from "../../components/recovery";
+import { signedIn, useAnswerNewDevice } from "../../components/new-device";
+import { dateTime } from "../../lib/format";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
 import { openedLinkKind } from "../../lib/opened-links";
@@ -990,6 +992,7 @@ function DevicesSection() {
   const [added, setAdded] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  const answer = useAnswerNewDevice(() => setReplacing(true));
   return (
     <Section
       id="devices"
@@ -1008,16 +1011,23 @@ function DevicesSection() {
               </span>
             }
             detail={
-              d.thisDevice
-                ? "The device you're using now. Removing selfchat here deletes its copy only."
-                : d.online
-                  ? "Online"
-                  : d.lastSeen
-                    ? `Last seen ${new Date(d.lastSeen).toLocaleString()}`
-                    : `Added ${new Date(d.addedAt).toLocaleDateString()}`
+              <>
+                {!d.thisDevice && <>{d.online ? "Online" : d.lastSeen ? `Last seen ${dateTime(d.lastSeen)}` : "Not seen yet"}. </>}
+                {signedIn(d)}.
+                {d.isNew && <span className="block text-warning">Was this you? If not, remove it and replace your recovery words.</span>}
+              </>
             }
           >
-            {d.thisDevice ? (
+            {d.isNew ? (
+              <>
+                <Button size="sm" disabled={answer.busy} onClick={() => answer.mine(d.id)}>
+                  It was me
+                </Button>
+                <Button size="sm" variant="danger" disabled={answer.busy} onClick={() => answer.notMine(d.id)}>
+                  That wasn't me
+                </Button>
+              </>
+            ) : d.thisDevice ? (
               <Button size="sm" variant="danger" onClick={() => setLeaving(true)}>
                 Sign out
               </Button>
@@ -1037,6 +1047,11 @@ function DevicesSection() {
           </Row>
         ))}
       </div>
+      {answer.error && (
+        <p role="alert" className="text-[13px] text-danger">
+          {answer.error}
+        </p>
+      )}
 
       <RemoveDeviceDialog open={leaving} onClose={() => setLeaving(false)} />
       {added && (

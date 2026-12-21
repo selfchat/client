@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, SearchFilter, SearchHas, Settings};
 
-const SCHEMA_VERSION: i64 = 42;
+const SCHEMA_VERSION: i64 = 43;
 
 /// A community you're in, as kept on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -520,8 +520,25 @@ INSERT OR IGNORE INTO meta (key, value)
     SELECT 'not_friends_since:' || identity_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM contacts WHERE hidden = 1;
 ";
 
+/// How each of your devices signed in (`signed_in`), whether it's still
+/// waiting for you to say it was you (`is_new`), and whether this device has
+/// heard from it (`met`: 0 for one only named by your record). Also devices
+/// people took off their accounts, yours included: a certificate made up to
+/// `at` is refused.
+const MIGRATION_43: &str = "
+ALTER TABLE my_devices ADD COLUMN signed_in TEXT;
+ALTER TABLE my_devices ADD COLUMN is_new INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE my_devices ADD COLUMN met INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE device_removals (
+    identity TEXT NOT NULL,
+    device   TEXT NOT NULL,
+    at       INTEGER NOT NULL,
+    PRIMARY KEY (identity, device)
+);
+";
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_40, MIGRATION_41, MIGRATION_42];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_40, MIGRATION_41, MIGRATION_42, MIGRATION_43];
 
 /// Whether a step failed because something an earlier step makes isn't
 /// there.
@@ -598,6 +615,10 @@ pub struct MyDeviceRow {
     pub name: String,
     pub added_at: i64,
     pub last_seen: Option<i64>,
+    /// How it signed in, once it said.
+    pub signed_in: Option<crate::SignInWay>,
+    /// It signed in without you adding it, and you haven't said it was you.
+    pub is_new: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1807,6 +1828,7 @@ impl Store {
                 ("vouches", "by"),
                 ("in_common", "identity"),
                 ("in_common", "friend"),
+                ("device_removals", "identity"),
             ] {
                 c.execute(&format!("UPDATE OR IGNORE {table} SET {col} = ?2 WHERE {col} = ?1"), params![old, new])?;
                 c.execute(&format!("DELETE FROM {table} WHERE {col} = ?1"), params![old])?;
@@ -2428,9 +2450,16 @@ impl Store {
 
     pub fn my_devices(&self) -> Result<Vec<MyDeviceRow>> {
         let mut stmt =
-            self.conn.prepare("SELECT device, name, added_at, last_seen FROM my_devices ORDER BY added_at")?;
+            self.conn.prepare("SELECT device, name, added_at, last_seen, signed_in, is_new FROM my_devices WHERE met = 1 ORDER BY added_at")?;
         let rows = stmt.query_map([], |r| {
-            Ok(MyDeviceRow { device: r.get(0)?, name: r.get(1)?, added_at: r.get(2)?, last_seen: r.get(3)? })
+            Ok(MyDeviceRow {
+                device: r.get(0)?,
+                name: r.get(1)?,
+                added_at: r.get(2)?,
+                last_seen: r.get(3)?,
+                signed_in: r.get::<_, Option<String>>(4)?.and_then(|h| crate::SignInWay::parse(&h)),
+                is_new: r.get(5)?,
+            })
         })?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
@@ -2438,16 +2467,43 @@ impl Store {
     pub fn put_my_device(&self, device: &str, name: &str, now: i64) -> Result<()> {
         self.conn.execute(
             "INSERT INTO my_devices (device, name, added_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(device) DO UPDATE SET name = ?2",
+             ON CONFLICT(device) DO UPDATE SET name = ?2, met = 1",
             params![device, name, now],
         )?;
         Ok(())
     }
 
+    /// Remembers a device your record names as yours, before hearing from
+    /// it. True if it wasn't known yet.
+    pub fn note_my_device(&self, device: &str, now: i64) -> Result<bool> {
+        Ok(self.conn.execute("INSERT OR IGNORE INTO my_devices (device, name, added_at, met) VALUES (?1, '', ?2, 0)", params![device, now])? > 0)
+    }
+
+    /// When and how one of your devices signed in.
+    pub fn set_my_device_sign_in(&self, device: &str, at: i64, way: Option<crate::SignInWay>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE my_devices SET added_at = ?2, signed_in = COALESCE(?3, signed_in) WHERE device = ?1",
+            params![device, at, way.map(crate::SignInWay::as_str)],
+        )?;
+        Ok(())
+    }
+
+    /// Whether one of your devices waits for you to say it was you.
+    pub fn set_my_device_new(&self, device: &str, new: bool) -> Result<()> {
+        self.conn.execute("UPDATE my_devices SET is_new = ?2 WHERE device = ?1", params![device, new])?;
+        Ok(())
+    }
+
+    /// Like [`Self::is_my_device`], and also true for one that only your
+    /// record names so far.
+    pub fn may_be_my_device(&self, device: &str) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT 1 FROM my_devices WHERE device = ?1", [device], |_| Ok(())).optional()?.is_some())
+    }
+
     pub fn is_my_device(&self, device: &str) -> Result<bool> {
         Ok(self
             .conn
-            .query_row("SELECT 1 FROM my_devices WHERE device = ?1", [device], |_| Ok(()))
+            .query_row("SELECT 1 FROM my_devices WHERE device = ?1 AND met = 1", [device], |_| Ok(()))
             .optional()?
             .is_some())
     }
@@ -2457,7 +2513,10 @@ impl Store {
         Ok(())
     }
 
+    /// Takes one of your devices off the list, with the notes still
+    /// waiting for it: those are for devices on your account.
     pub fn remove_my_device(&self, device: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM outbox WHERE device = ?1 AND message_id IS NULL", [device])?;
         self.conn.execute("DELETE FROM my_devices WHERE device = ?1", [device])?;
         Ok(())
     }
@@ -2489,6 +2548,55 @@ impl Store {
         let mut stmt = self.conn.prepare("SELECT device FROM devices_removed ORDER BY at")?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Notes that `identity` took `device` off their account at `at`. True
+    /// if that's news.
+    pub fn put_device_removal(&self, identity: &str, device: &str, at: i64) -> Result<bool> {
+        Ok(self.conn.execute(
+            "INSERT INTO device_removals (identity, device, at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(identity, device) DO UPDATE SET at = ?3 WHERE ?3 > at",
+            params![identity, device, at],
+        )? > 0)
+    }
+
+    /// When `identity` took `device` off their account, if they did.
+    pub fn device_removal(&self, identity: &str, device: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT at FROM device_removals WHERE identity = ?1 AND device = ?2", [identity, device], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// `device` is on `identity`'s account again.
+    pub fn forget_device_removal(&self, identity: &str, device: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM device_removals WHERE identity = ?1 AND device = ?2", [identity, device])?;
+        Ok(())
+    }
+
+    /// The devices `identity` took off their account and when, newest first.
+    pub fn device_removals(&self, identity: &str) -> Result<Vec<(String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT device, at FROM device_removals WHERE identity = ?1 ORDER BY at DESC, device")?;
+        let rows = stmt.query_map([identity], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Every removal: (identity, device, when).
+    pub fn all_device_removals(&self) -> Result<Vec<(String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT identity, device, at FROM device_removals")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// Keeps only the newest `keep` of someone's removals, so they can't
+    /// fill this device.
+    pub fn trim_device_removals(&self, identity: &str, keep: usize) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM device_removals WHERE identity = ?1 AND device NOT IN
+             (SELECT device FROM device_removals WHERE identity = ?1 ORDER BY at DESC, device LIMIT ?2)",
+            params![identity, keep as i64],
+        )?;
+        Ok(())
     }
 
     /// Set on a newly linked device until another device adds it to the chat.

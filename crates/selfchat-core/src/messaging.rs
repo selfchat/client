@@ -426,7 +426,7 @@ impl Core {
     /// The mailbox servers of the friend a device belongs to.
     pub fn nodes_for_device(&self, device: &str) -> Result<Vec<String>> {
         self.with(|s| {
-            if s.store.is_my_device(device)? {
+            if s.store.may_be_my_device(device)? {
                 return Ok(s.store.nodes()?.into_iter().map(|n| n.id).collect());
             }
             match s.store.identity_of_device(device)? {
@@ -443,7 +443,7 @@ impl Core {
 
     pub fn identity_of_device(&self, device: &str) -> Result<Option<String>> {
         self.with(|s| {
-            if s.store.is_my_device(device)? {
+            if s.store.may_be_my_device(device)? {
                 return Ok(Some(s.me()));
             }
             s.store.identity_of_device(device)
@@ -629,7 +629,7 @@ impl Core {
             let Some(mut c) = s.store.contact(identity)? else { return Ok(false) };
             let before = c.devices.len();
             for d in devices {
-                if !c.devices.contains(d) && !s.store.is_device_removed(d)? {
+                if !c.devices.contains(d) && !s.store.is_device_removed(d)? && s.store.device_removal(identity, d)?.is_none() {
                     c.devices.push(d.clone());
                 }
             }
@@ -740,6 +740,7 @@ impl Core {
         }
         for c in added.iter().filter(theirs) {
             s.store.unmark_device_removed(&c.device)?;
+            s.store.forget_device_removal(&owner, &c.device)?;
         }
         Ok(())
     }
@@ -788,6 +789,7 @@ impl Core {
                 if !chat.members.contains(&cert.identity)
                     || roster.contains(&cert.device)
                     || s.store.is_device_removed(&cert.device)?
+                    || Self::is_refused(s, &cert)?
                     || new_certs.iter().any(|c: &DeviceCert| c.device == cert.device)
                 {
                     continue;
@@ -818,6 +820,10 @@ impl Core {
             }
             if chat.kind == "group" {
                 self.send_app(s, chat_id, &AppMessage::Chat { info }, None)?;
+            }
+            // Whoever just joined learns which devices aren't yours.
+            if new_certs.iter().any(|c| c.identity != me) {
+                self.tell_removals(s, chat_id)?;
             }
             self.flush_unqueued(s, chat_id)
         })?;
@@ -969,6 +975,16 @@ impl Core {
             if from.identity == s.me() && s.store.is_device_removed(&from.device)? {
                 return Ok((refuse("This device was removed from the account."), vec![]));
             }
+            // A device its owner took off their account, wherever it asks.
+            if from.identity != s.me() {
+                if Self::is_refused(s, &from)? {
+                    return Ok((refuse("This device was removed from its account."), vec![]));
+                }
+                if proven {
+                    // Added again since, with a newer certificate.
+                    s.store.forget_device_removal(&from.identity, &from.device)?;
+                }
+            }
             if proven {
                 s.store.outbox_wake(&from.device)?;
             }
@@ -976,7 +992,7 @@ impl Core {
                 // Another device of yours. Its certificate is signed by your
                 // account key, so it is yours even if this one hasn't met it.
                 if !s.store.is_my_device(&from.device)? {
-                    s.store.put_my_device(&from.device, "Another device", now_ms())?;
+                    self.meet_my_device(s, &from)?;
                 }
                 s.store.my_device_seen(&from.device, now_ms())?;
             }
@@ -1271,6 +1287,7 @@ impl Core {
             let p = s.profile()?;
             let msg = self.profile_for(s, &info.id, &p)?;
             self.send_app(s, &info.id, &msg, None)?;
+            self.tell_removals(s, &info.id)?;
         }
         Ok((Response::Ok, vec![CoreEvent::Chats, CoreEvent::Messages { chat_id: info.id }]))
     }
@@ -1359,7 +1376,7 @@ impl Core {
                         }
                         s.store.ensure_chat(&group.chat_id, ChatKind::Group, &[&c.identity], now_ms())?;
                         if let Some(mut row) = s.store.contact(&c.identity)? {
-                            if !row.devices.contains(&c.device) && !s.store.is_device_removed(&c.device)? {
+                            if !row.devices.contains(&c.device) && !s.store.is_device_removed(&c.device)? && !Self::is_refused(s, &c)? {
                                 row.devices.push(c.device.clone());
                                 s.store.put_contact(&row)?;
                             }
@@ -1474,7 +1491,7 @@ impl Core {
         // Nothing from people you blocked, except what keeps a group working.
         if sender.identity != me
             && Self::is_blocked(s, &sender.identity)
-            && !matches!(msg, AppMessage::Profile { .. } | AppMessage::Unknown)
+            && !matches!(msg, AppMessage::Profile { .. } | AppMessage::DeviceRemovals { .. } | AppMessage::Unknown)
             && !matches!(msg, AppMessage::Chat { .. } | AppMessage::GroupDeleted { .. } | AppMessage::Left { .. })
         {
             return Ok(());
@@ -1627,6 +1644,7 @@ impl Core {
                     events.push(CoreEvent::Messages { chat_id: chat_id.to_owned() });
                 }
             }
+            AppMessage::DeviceRemovals { removals } => self.apply_removals(s, &sender.identity, &removals)?,
             AppMessage::Profile { name, color, avatar, about, status, banner, name_color } => {
                 // Ignore a picture we wouldn't show; "" removes it.
                 let avatar = avatar.filter(|a| a.is_empty() || crate::valid_avatar(a));

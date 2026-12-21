@@ -578,6 +578,8 @@ export interface CoreApi {
   cancelDeviceOffer(): Promise<void>;
   listDevices(): Promise<DeviceInfo[]>;
   removeDevice(id: string): Promise<DeviceInfo[]>;
+  /** "It was me", for a new device that signed in: none of your devices asks again. */
+  confirmDevice(id: string): Promise<DeviceInfo[]>;
   /** Renames one of your devices, on all of them. Empty gives this device back the system's name. */
   renameDevice(id: string, name: string): Promise<DeviceInfo[]>;
   /** How many files in messages are still on their way to this device. */
