@@ -7,8 +7,6 @@ import { allChannels, may, useCommunities } from "../core/communities";
 import { channelPath, chatPath, useNewTab } from "../core/chat-tabs";
 import { closeTab, suggestions, visit, type TabState } from "../lib/chat-tabs";
 import { inGroups, useContextMenu } from "./menu";
-import { TabMark } from "./settings-ui";
-import { motion } from "motion/react";
 
 type Destination = {
   path: string;
@@ -32,9 +30,9 @@ function restore(key: string): TabState {
   }
 }
 
-function TabIcon({ item, small, current }: { item: Destination; small?: boolean; current?: boolean }) {
+function TabIcon({ item, small }: { item: Destination; small?: boolean }) {
   const Icon = item.kind === "voice" ? Volume2 : Hash;
-  return item.kind !== "chat" && small ? <Icon className={cn("size-4 shrink-0", current ? "text-volt-text" : "text-muted")} /> : (
+  return item.kind !== "chat" && small ? <Icon className="size-4 shrink-0 text-muted" /> : (
     <Avatar name={item.kind === "chat" ? item.name : item.detail} color={item.color} src={item.picture} size={small ? "xs" : "sm"} className={small ? "size-5 text-[10px]" : undefined} />
   );
 }
@@ -111,9 +109,8 @@ export function ChatTabs({ account }: { account: string }) {
   }, [open, destinations, query, state.visits]);
 
   return (
-    <nav aria-label="Chat tabs" className="flex min-w-0 items-center gap-1 self-stretch">
-      {/* A pixel further down than the bar, so the chosen tab's line sits on the bar's own. */}
-      <motion.div layoutScroll className="-mb-px flex min-w-0 gap-2.5 self-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
+    <nav aria-label="Chat tabs" className="flex min-w-0 items-center gap-1">
+      <div className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]">
         {tabs.map((tab) => {
           const item = destinations.get(tab.path)!;
           const selected = path === item.path;
@@ -127,32 +124,26 @@ export function ChatTabs({ account }: { account: string }) {
                 { label: "Close tab", icon: <X />, run: () => close(tab.path) },
                 { label: "Close all other tabs", icon: null, disabled: tabs.length < 2, run: () => close(tab.path, true) },
               ]), { about: { name: item.name, color: item.color, picture: <TabIcon item={item} small /> } })}
-              className={cn("group/tab flex shrink-0 items-center gap-1 transition-colors", selected ? "text-fg" : "text-muted hover:text-fg")}>
+              className={cn("group/tab flex h-8 w-44 shrink-0 items-center rounded-[10px] pr-1 max-lg:w-32",
+                selected ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg")}>
               <button type="button" aria-current={selected ? "page" : undefined}
                 aria-label={item.name + " · " + item.detail} data-tooltip={item.name + " · " + item.detail} data-tooltip-side="bottom"
-                className="relative flex h-full max-w-44 items-center gap-2 text-[13px] font-medium max-lg:max-w-32"
+                className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-[13px] font-medium"
                 onClick={() => go(item.path)}>
-                <TabIcon item={item} small current={selected} />
+                <TabIcon item={item} small />
                 <span className="truncate">{item.name}</span>
-                {selected && <TabMark id="chat-tab" />}
+                {item.unread && <span className="size-1.5 shrink-0 rounded-full bg-volt" aria-label="Unread" />}
               </button>
-              {/* One place at the end: pinned, unread, or the way to close it. */}
-              <span className="relative grid size-5 shrink-0 place-items-center">
-                {item.unread && !selected
-                  ? <span className={cn("size-1.5 rounded-full bg-volt-text", !tab.pinned && "group-focus-within/tab:opacity-0 group-hover/tab:opacity-0")} role="img" aria-label="Unread" />
-                  : tab.pinned && <Pin className="size-3.5 text-faint" aria-label="Pinned" />}
-                {!tab.pinned && (
-                  <button type="button" aria-label={"Close " + item.name} onClick={() => close(tab.path)}
-                    className={cn("absolute inset-0 grid place-items-center rounded-md text-faint hover:bg-hover hover:text-fg",
-                      !selected && "opacity-0 group-focus-within/tab:opacity-100 group-hover/tab:opacity-100")}>
-                    <X className="size-3.5" />
-                  </button>
-                )}
-              </span>
+              {tab.pinned ? <Pin className="mr-1 size-3.5 text-volt-text" aria-label="Pinned" /> : (
+                <button type="button" aria-label={"Close " + item.name} onClick={() => close(tab.path)}
+                  className={cn("rounded-md p-1 text-muted hover:bg-hover hover:text-fg", !selected && "opacity-0 group-hover/tab:opacity-100 focus:opacity-100")}>
+                  <X className="size-3.5" />
+                </button>
+              )}
             </div>
           );
         })}
-      </motion.div>
+      </div>
       {menu.menu}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>

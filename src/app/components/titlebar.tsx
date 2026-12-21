@@ -37,7 +37,7 @@ export function Titlebar() {
   const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
 
   return (
-    <header data-tauri-drag-region className={cn("mb-2 flex h-11 shrink-0 items-center gap-1 border-b border-line px-2", macButtonsSpace && "pl-20")}>
+    <header data-tauri-drag-region className={cn("flex h-11 shrink-0 items-center gap-1 px-2", macButtonsSpace && "pl-20")}>
       <div data-tauri-drag-region className="flex items-center pr-2 pl-1.5 max-md:hidden">
         <LogoMark className="size-5" small />
       </div>

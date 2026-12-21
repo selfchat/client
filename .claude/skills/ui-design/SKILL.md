@@ -85,9 +85,9 @@ the naming skill ("space" for a community), the naming skill wins.
   `fg` when chosen) with `-mb-px`, and the chosen one gets `TabMark`: a 2px
   `volt-text` line sitting on that border, as wide as the label, sliding
   between tabs (`layoutId`). Use `settingsTabs`/`settingsTab` with
-  `TabMark` from `settings-ui.tsx`. The chat tabs in the title bar work the
-  same way: the bar has the border, each tab is as wide as its name, and
-  one place at its end holds the pin, the unread dot or the X. Labels keep one weight whichever is
+  `TabMark` from `settings-ui.tsx`. Not the chat tabs in the title bar:
+  those are plain rounded tabs, the open one filled with `surface-2`, and
+  never a line. Labels keep one weight whichever is
   chosen, so nothing shifts.
 
 ## Type

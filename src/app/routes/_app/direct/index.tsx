@@ -6,7 +6,7 @@ import { plainText } from "../../../lib/markdown";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, GroupAvatar, IconTile, LogoMark, Pane, PaneHeader, cn, collapse } from "@selfchat/ui";
+import { Avatar, Button, GroupAvatar, IconTile, LogoMark, Pane, PaneHeader, cn, collapse, spring } from "@selfchat/ui";
 import { BackToChats } from "../direct";
 import type { ChatSummary, Contact } from "../../../core/api";
 import { useAppState, useChats, useContacts } from "../../../core/queries";
@@ -14,7 +14,6 @@ import { useUi } from "../../../core/ui-store";
 import { PresenceLabel } from "../../../components/presence-label";
 import { ButtonMenu, useContextMenu } from "../../../components/menu";
 import { aboutPerson, personItems, usePeopleActions } from "../../../components/people";
-import { TabMark } from "../../../components/settings-ui";
 import { MailboxOffersBanner } from "../../../components/mailbox-friends";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { namesList } from "../../../components/friend-recovery";
@@ -242,12 +241,13 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "relative mx-1.5 flex h-full items-center text-[13.5px] font-medium transition-colors",
-        active ? "text-fg" : "text-muted hover:text-fg",
+        "relative isolate rounded-lg px-2.5 py-1 text-[13.5px] transition-colors",
+        active ? "font-medium text-fg" : "text-muted hover:bg-hover hover:text-fg",
       )}
     >
+      {/* The highlight slides between tabs. */}
+      {active && <motion.span layoutId="friends-tab" transition={spring.snappy} className="absolute inset-0 -z-10 rounded-lg selected" />}
       {children}
-      {active && <TabMark id="friends-tab" />}
     </button>
   );
 }
