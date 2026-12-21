@@ -22,6 +22,20 @@ class MainActivity : TauriActivity() {
     // Back on the first screen: to the background, so the connection keeps running.
     webView.addJavascriptInterface(object {
       @android.webkit.JavascriptInterface
+      fun askForLocalNetwork() {
+        if (android.os.Build.VERSION.SDK_INT < 37) return
+        runOnUiThread {
+          val permission = android.Manifest.permission.ACCESS_LOCAL_NETWORK
+          val prefs = getSharedPreferences("permissions", MODE_PRIVATE)
+          if (!isFinishing && !isDestroyed && !prefs.getBoolean("askedLocalNetwork", false) &&
+              checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("askedLocalNetwork", true).apply()
+            requestPermissions(arrayOf(permission)) { /* Relays still work if declined. */ }
+          }
+        }
+      }
+
+      @android.webkit.JavascriptInterface
       fun moveToBack() {
         runOnUiThread { moveTaskToBack(true) }
       }
