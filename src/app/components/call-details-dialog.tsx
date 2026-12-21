@@ -49,7 +49,7 @@ export function CallDetailsDialog({
   const others = call.group ? call.people.map((p) => p.identity) : [call.friendId];
   // Video, yours and everyone's; the samples tick every second, so this stays fresh.
   const sending = useMyVideo((v) => v.sending);
-  const video = videoBoxes(sending, [...videoHub.rates.entries()], name);
+  const video = videoBoxes(sending, [...videoHub.rates.entries()], name, server && !call.cameras);
   const hadVideo = samples.some((x) => x.video.sendKbps + x.video.receiveKbps > 0);
   return (
     <Dialog open={open} onClose={onClose} title="Call details" description={description} className="max-w-5xl">
