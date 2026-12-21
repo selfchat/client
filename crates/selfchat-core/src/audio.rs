@@ -183,9 +183,7 @@ pub struct VoiceProcessor {
     /// voices and takes out the rest (typing, clicks, fans), after the echo
     /// canceller.
     voice_only: Option<Box<nnnoiseless::DenoiseState<'static>>>,
-    /// With **Voice only**, level control comes after it, so it doesn't
-    /// bring the noise up first.
-    gain: Option<sonora::AudioProcessing>,
+    gain: Option<AutomaticGain>,
 }
 
 impl Default for VoiceProcessor {
@@ -200,15 +198,12 @@ fn voice_only(p: Processing) -> bool {
 }
 
 /// The processing settings in the audio library's words, or `None` when
-/// it has nothing to do. With **Voice only**, its noise suppression and
-/// level control are left to [`VoiceProcessor`].
+/// it has nothing to do. Level control runs separately after noise suppression.
 fn apm_config(p: Processing) -> Option<sonora::Config> {
     use sonora::config::{EchoCanceller, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel};
-    let voice_only = voice_only(p);
     // Voice only runs the library's strongest suppression first, then its own.
     let suppress = p.noise_suppression;
-    let gain = p.automatic_gain && !voice_only;
-    if !(suppress || p.echo_cancellation || gain) {
+    if !(suppress || p.echo_cancellation || p.automatic_gain) {
         return None;
     }
     let level = match p.noise_strength {
@@ -220,22 +215,62 @@ fn apm_config(p: Processing) -> Option<sonora::Config> {
     Some(sonora::Config {
         echo_canceller: p.echo_cancellation.then(EchoCanceller::default),
         noise_suppression: suppress.then(|| NoiseSuppression { level, ..Default::default() }),
-        gain_controller2: gain.then(gain_config),
         high_pass_filter: Some(HighPassFilter::default()),
         ..Default::default()
     })
 }
 
-/// Adaptive gain brings a quiet voice up to a normal level; the library's
-/// default is off, which only limits peaks.
-fn gain_config() -> sonora::config::GainController2 {
-    use sonora::config::{AdaptiveDigital, GainController2};
-    GainController2 { adaptive_digital: Some(AdaptiveDigital::default()), ..Default::default() }
+/// The library estimates noise from the quietest 10 ms. Between keystrokes
+/// that can be silence. Bound its boost by the quietest 100 ms in the last
+/// two seconds, long enough to include the clicks as well as their tails.
+struct AutomaticGain {
+    apm: sonora::AudioProcessing,
+    levels: [f32; 20],
+    frames: usize,
+    energy: f32,
+    limit: f32,
+    scale: f32,
 }
 
-/// Level control on its own, after **Voice only**.
-fn gain_apm(p: Processing) -> Option<sonora::AudioProcessing> {
-    (voice_only(p) && p.automatic_gain).then(|| new_apm(sonora::Config { gain_controller2: Some(gain_config()), ..Default::default() }))
+impl AutomaticGain {
+    fn new() -> Self {
+        use sonora::config::{AdaptiveDigital, GainController2};
+        // Start at unity so echo alone gets no boost. Once speech is
+        // detected, allow a 12 dB correction in half a second.
+        let adaptive = AdaptiveDigital { initial_gain_db: 0.0, max_gain_change_db_per_second: 24.0, ..Default::default() };
+        let gain = GainController2 { adaptive_digital: Some(adaptive), ..Default::default() };
+        let apm = new_apm(sonora::Config { gain_controller2: Some(gain), ..Default::default() });
+        Self { apm, levels: [1.0; 20], frames: 0, energy: 0.0, limit: 1.0, scale: 1.0 }
+    }
+
+    fn apply(&mut self, frame: &mut [f32]) {
+        let input = rms(frame);
+        self.energy += input * input;
+        self.frames += 1;
+        if self.frames == 10 {
+            self.levels.rotate_right(1);
+            self.levels[0] = (self.energy / 10.0).sqrt();
+            self.energy = 0.0;
+            self.frames = 0;
+        }
+        // Keep the estimated background below -50 dBFS, or leave it alone
+        // if already louder. Ease changes in the ceiling to avoid jumps.
+        let floor = self.levels.iter().copied().fold(1.0, f32::min);
+        // Even in silence the controller can add at most 50 dB.
+        let target = (0.00316 / floor.max(0.00001)).max(1.0);
+        self.limit = target.clamp(self.limit * 0.90, self.limit * 1.03);
+        let mut out = [0.0; FRAME_10MS];
+        if self.apm.process_capture_f32(&[frame], &mut [&mut out]).is_ok() {
+            let output = rms(&out);
+            let scale = if output > 0.0 { (input * self.limit / output).min(1.0) } else { self.scale };
+            // Ramp to the new gain across the frame to avoid clicks.
+            let step = (scale - self.scale) / FRAME_10MS as f32;
+            for (i, (x, y)) in frame.iter_mut().zip(out).enumerate() {
+                *x = y * (self.scale + step * (i + 1) as f32);
+            }
+            self.scale = scale;
+        }
+    }
 }
 
 /// RNNoise works on 16-bit sized samples.
@@ -252,7 +287,7 @@ impl VoiceProcessor {
             processing,
             apm: apm_config(processing).map(new_apm),
             voice_only: voice_only(processing).then(nnnoiseless::DenoiseState::new),
-            gain: gain_apm(processing),
+            gain: processing.automatic_gain.then(AutomaticGain::new),
         }
     }
 
@@ -269,8 +304,8 @@ impl VoiceProcessor {
         if voice_only(processing) != self.voice_only.is_some() {
             self.voice_only = voice_only(processing).then(nnnoiseless::DenoiseState::new);
         }
-        if (voice_only(processing) && processing.automatic_gain) != self.gain.is_some() {
-            self.gain = gain_apm(processing);
+        if processing.automatic_gain != self.gain.is_some() {
+            self.gain = processing.automatic_gain.then(AutomaticGain::new);
         }
     }
 
@@ -289,10 +324,7 @@ impl VoiceProcessor {
             frame.iter_mut().for_each(|x| *x = (*x / RNNOISE_SCALE).clamp(-1.0, 1.0));
         }
         if let Some(gain) = self.gain.as_mut() {
-            let src = frame.to_vec();
-            if gain.process_capture_f32(&[&src], &mut [&mut *frame]).is_err() {
-                frame.copy_from_slice(&src);
-            }
+            gain.apply(frame);
         }
     }
 
@@ -1306,6 +1338,57 @@ mod tests {
                 (x as f32 / u32::MAX as f32 - 0.5) * 0.4
             })
             .collect()
+    }
+
+    /// A gliding buzz with overtones, like a voiced syllable.
+    fn vowel(t: f32, pitch: f32) -> f32 {
+        let phase = std::f32::consts::TAU * (pitch * t + 3.0 * (t * 6.0).sin());
+        (1..=8).map(|h| (phase * h as f32).sin() / h as f32).sum::<f32>()
+    }
+
+    #[test]
+    fn automatic_gain_keeps_typing_and_music_quieter_between_words() {
+        use NoiseStrength::*;
+        let rate = SAMPLE_RATE as usize;
+        let n = 4 * rate;
+        let mut typing = noise(n, 78);
+        let mut music = vec![0.0; n];
+        let mut speech = vec![0.0; n];
+        for i in 0..n {
+            let t = i as f32 / rate as f32;
+            // A key going down and coming back up, and a plucked melody.
+            let key = t % 0.15;
+            let click = if key < 0.057 { key } else { key - 0.057 };
+            typing[i] = (typing[i] + 0.2 * (click * 13_000.0).sin()) * (-click / 0.009).exp();
+            let note = t % 0.25;
+            let phase = std::f32::consts::TAU * note * [220., 277., 330., 415., 370., 330., 294., 247.][i / (rate / 4) % 8];
+            music[i] = (-7.0 * note).exp() * (phase.sin() + 0.6 * (2.0 * phase).sin() + 0.4 * (3.0 * phase).sin());
+            if i % rate < rate / 2 {
+                speech[i] = vowel(t, 170.0);
+            }
+        }
+        // Match the noise to 5 dB below speech during the words.
+        let level = |x: &[f32], window: std::ops::Range<usize>| {
+            let energy = x.chunks_exact(rate).map(|s| rms(&s[window.clone()]).powi(2)).sum::<f32>();
+            (energy / (n / rate) as f32).sqrt()
+        };
+        let voice_scale = 0.032 / level(&speech, 0..rate / 2);
+        for (name, sound) in [("typing", typing), ("music", music)] {
+            let scale = 0.032 * 10f32.powf(-5.0 / 20.0) / level(&sound, 0..rate / 2);
+            let mix: Vec<_> = sound.iter().zip(&speech).map(|(x, v)| x * scale + v * voice_scale).collect();
+            for noise_strength in [Low, Moderate, High, VeryHigh, Voice] {
+                let mut p = VoiceProcessor::new(Processing { noise_strength, ..Processing::default() });
+                let mut out = mix.clone();
+                for frame in out.as_chunks_mut::<FRAME_10MS>().0 {
+                    p.render(&[0.0; FRAME_10MS]);
+                    p.capture(frame);
+                }
+                // Leave room for processing delay and the tail of each word.
+                let gap = rate * 7 / 10..rate;
+                let change = 20.0 * (level(&out, gap.clone()) / level(&mix, gap)).log10();
+                assert!(change < 0.0, "{noise_strength:?} raised {name} by {change:.2} dB");
+            }
+        }
     }
 
     #[test]
