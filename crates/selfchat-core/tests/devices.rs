@@ -56,6 +56,40 @@ async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_a_phone_signs_it_out_online_or_when_it_reconnects() {
+    for online in [true, false] {
+        let lookup = MemoryLookup::new();
+        let board = DeviceCodeBoard::default();
+        let mut laptop = Device::new("Alice");
+        let mut phone = Device::blank();
+        let (account, needed) = laptop.core.link_payload().unwrap();
+        let setup = phone.core.complete_link(&selfchat_proto::identity::DeviceKey::generate(), account, needed).unwrap();
+        laptop.core.finish_link("Phone", &setup.cert, &setup.key_packages).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        phone.core.set_event_sink(move |event| {
+            if matches!(event, selfchat_core::CoreEvent::SignedOut) {
+                let _ = tx.send(());
+            }
+        });
+        laptop.go_online(&lookup, &board).await;
+        if online {
+            phone.go_online(&lookup, &board).await;
+        }
+        laptop.core.remove_device(&setup.cert.device).unwrap();
+        if !online {
+            assert!(phone.core.has_account());
+            phone.go_online(&lookup, &board).await;
+        }
+        eventually("the removed phone signs out", || rx.try_recv().is_ok()).await;
+        assert!(!phone.core.has_account());
+        assert!(phone.core.state().unwrap().profile.is_none());
+        assert!(phone.core.recovery_words().is_err());
+        assert!(laptop.core.has_account());
+        assert_eq!(laptop.core.devices().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn link_a_device_and_stay_in_sync() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "warn".into()))

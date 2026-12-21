@@ -374,6 +374,11 @@ export function useCoreEvents() {
       }, 150);
     };
     const off = api.onEvent((e) => {
+      if (e.kind === "signedOut") {
+        qc.clear();
+        window.location.replace("/welcome");
+        return;
+      }
       if (e.kind === "messages") {
         void qc.invalidateQueries({ queryKey: qk.messages(e.chatId) });
         later(["pinned", e.chatId]);

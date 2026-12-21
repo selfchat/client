@@ -966,6 +966,7 @@ impl Core {
     /// device, or it signed the mail). Unproven requests (unsigned MLS
     /// messages from a mailbox) teach nothing about devices.
     fn handle_verified(&self, from: &DeviceCert, req: Request, proven: bool) -> Response {
+        let mut removed_session = None;
         let result = self.with(|s| {
             // Someone who replaced their recovery words: their old key only
             // from devices already known as theirs.
@@ -1044,7 +1045,13 @@ impl Core {
                     }
                     Ok((Response::Ok, vec![]))
                 }
-                Request::Own { sealed, .. } => Ok((Response::Ok, self.handle_own(s, &from, &sealed)?)),
+                Request::Own { sealed, .. } => {
+                    let events = self.handle_own(s, &from, &sealed)?;
+                    if events.contains(&CoreEvent::SignedOut) {
+                        removed_session = Some(s.my_device());
+                    }
+                    Ok((Response::Ok, events))
+                }
                 // Ringing is the network layer's (`net::call`); it never
                 // reaches here.
                 Request::Ring { .. } | Request::CallEnd { .. } => Ok((refuse("Not available."), vec![])),
@@ -1052,6 +1059,17 @@ impl Core {
         });
         let response = match result {
             Ok((response, events)) => {
+                // The handler held the session lock. Sign out after releasing
+                // it, without sending a second removal back to the account.
+                if let Some(device) = removed_session {
+                    let _setup = self.setup.lock().unwrap_or_else(|p| p.into_inner());
+                    if !self.with(|s| Ok(s.my_device() == device)).unwrap_or(false) {
+                        return response;
+                    }
+                    if let Err(e) = self.erase_this_device() {
+                        tracing::warn!(error = %e, "couldn't finish signing out this device");
+                    }
+                }
                 for e in events {
                     self.emit(e);
                 }

@@ -1698,6 +1698,8 @@ pub struct CheckItem {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CoreEvent {
+    /// Another trusted device removed this one from the account.
+    SignedOut,
     /// The chat list changed (new chat, title, members, last message).
     Chats,
     /// Messages in one chat changed (new message, delivered, read).

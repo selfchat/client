@@ -277,7 +277,12 @@ impl Core {
                 self.note_key_changed(s, &words, change)?;
             }
             OwnNote::DeviceRemoved { device, at } => {
-                if device != s.my_device() {
+                if device == s.my_device() {
+                    // A device still awaiting approval cannot sign us out.
+                    if from.device != device && s.store.my_devices()?.iter().any(|d| d.device == from.device && !d.is_new) {
+                        return Ok(vec![CoreEvent::SignedOut]);
+                    }
+                } else {
                     self.remove_device_in(s, &device, false)?;
                     s.store.mark_device_removed(&device, at)?;
                     s.store.put_device_removal(&s.me(), &device, at)?;

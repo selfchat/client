@@ -616,6 +616,17 @@ pub fn run() {
                 if let Some(core) = sink_core.upgrade() {
                     wake::after_event(&core, &event);
                 }
+                if matches!(event, CoreEvent::SignedOut) {
+                    let app = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(net) = app.state::<NetState>().0.lock().await.take() {
+                            net.shutdown().await;
+                        }
+                        if let Err(e) = app.state::<mailbox::Mailbox>().erase().await {
+                            tracing::warn!(error = %e, "couldn't delete the built-in mailbox");
+                        }
+                    });
+                }
                 let _ = handle.emit("core", event);
             });
             app.manage(core);

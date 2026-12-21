@@ -3625,6 +3625,10 @@ friendsInCommon: string[] }
  */
 export type CoreEvent = 
 /**
+ * Another trusted device removed this one from the account.
+ */
+{ kind: "signedOut" } | 
+/**
  * The chat list changed (new chat, title, members, last message).
  */
 { kind: "chats" } | 

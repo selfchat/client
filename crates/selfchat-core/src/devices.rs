@@ -331,7 +331,11 @@ impl Core {
             }
             let at = now_ms();
             self.remove_device_in(s, device, true)?;
-            self.tell_own(s, &OwnNote::DeviceRemoved { device: device.to_owned(), at })?;
+            let notice = OwnNote::DeviceRemoved { device: device.to_owned(), at };
+            // Removing the device also clears its queued mail. Queue this last
+            // note explicitly because it is no longer in tell_own's list.
+            self.tell_one(s, device, &notice)?;
+            self.tell_own(s, &notice)?;
             for node in s.store.nodes()? {
                 s.store.queue_command(&node.id, &selfchat_proto::mailbox::OwnerCommand::Unpair { device: device.to_owned() })?;
             }
@@ -780,6 +784,19 @@ mod removal_and_sign_in_tests {
         let removals = laptop.core.my_device_removals().unwrap();
         assert_eq!(removals.len(), 1);
         assert!(removals[0].verify(now_ms()) && removals[0].identity == laptop.id(), "signed with the new key");
+    }
+
+    #[test]
+    fn a_device_awaiting_approval_cannot_sign_out_this_one() {
+        let laptop = Dev::new("Alice");
+        let stranger = Dev::sibling(&laptop, "Alice");
+        let target = laptop.device();
+        stranger.core.adopt_record_devices(std::slice::from_ref(&target)).unwrap();
+        pump(&[&stranger, &laptop]);
+        assert!(info(&laptop, &stranger).unwrap().is_new);
+        stranger.core.remove_device(&target).unwrap();
+        pump(&[&stranger, &laptop]);
+        assert!(laptop.core.has_account());
     }
 
     #[test]
