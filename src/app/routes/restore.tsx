@@ -2,10 +2,11 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Cloud, FileArchive, HardDrive, Server, Smartphone, TriangleAlert, Users } from "@selfchat/ui/icons";
+import { ArrowLeft, Cloud, Eye, EyeOff, FileArchive, HardDrive, KeyRound, Server, Smartphone, TriangleAlert, Users } from "@selfchat/ui/icons";
 import { Button, Field, Input, Textarea, cn, collapse } from "@selfchat/ui";
 import { api, errorMessage, randomAvatarColor, type MailboxRestore } from "../core/api";
 import { dateTime } from "../lib/format";
+import { tidyWords } from "../lib/words-shape";
 import { qk, stateQuery } from "../core/queries";
 import { WindowFrame } from "../components/window-frame";
 import { AskFriendsDialog } from "../components/friend-recovery";
@@ -35,6 +36,10 @@ function Restore() {
   const [back, setBack] = useState<(MailboxRestore & { madeAt: number }) | null>(null);
   const navigate = useNavigate();
   const qc = useQueryClient();
+
+  // The words come from a password manager, into a field it knows.
+  const [fill, setFill] = useState(false);
+  const [shown, setShown] = useState(false);
 
   const count = words.trim() ? words.trim().split(/\s+/).length : 0;
   // A backup found with other words than these isn't picked.
@@ -121,24 +126,51 @@ function Restore() {
             <DocsLink path="privacy-and-safety/recovery-words#get-your-account-back" className="mt-2" />
           </div>
 
-          <Field label="Recovery words" hint={`${count} of 24 words`}>
-            <Textarea
-              autoFocus
-              spellCheck={false}
-              autoComplete="off"
-              className="min-h-28 font-mono"
-              placeholder="Type or paste your words, separated by spaces"
-              value={words}
-              onChange={(e) => setWords(e.target.value)}
-            />
-          </Field>
-          <button
-            type="button"
-            onClick={() => setAsking(true)}
-            className="-mt-3 inline-flex w-fit items-center gap-1.5 text-[13px] text-volt-text hover:underline"
-          >
-            <Users className="size-3.5" /> Don't have your words? Ask friends for help
-          </button>
+          {fill ? (
+            // One line and a password's name, which is what password managers fill in.
+            <div className="grid gap-4 sm:grid-cols-[1fr_1.6fr]">
+              <Field label="Username">
+                <Input name="username" autoComplete="username" maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
+              </Field>
+              <Field label="Recovery words" hint={`${count} of 24 words`}>
+                <Input
+                  autoFocus
+                  type={shown ? "text" : "password"}
+                  name="password"
+                  autoComplete="current-password"
+                  spellCheck={false}
+                  value={words}
+                  onChange={(e) => setWords(tidyWords(e.target.value))}
+                />
+              </Field>
+            </div>
+          ) : (
+            <Field label="Recovery words" hint={`${count} of 24 words`}>
+              <Textarea
+                autoFocus
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="none"
+                className="min-h-28 font-mono"
+                placeholder="Type or paste your words, however they're spaced"
+                value={words}
+                onChange={(e) => setWords(tidyWords(e.target.value))}
+              />
+            </Field>
+          )}
+          <div className="-mt-3 flex flex-wrap gap-x-5 gap-y-2">
+            {fill && (
+              <TextButton onClick={() => setShown((s) => !s)}>
+                {shown ? <EyeOff /> : <Eye />} {shown ? "Hide the words" : "Show the words"}
+              </TextButton>
+            )}
+            <TextButton onClick={() => setFill((f) => !f)}>
+              <KeyRound /> {fill ? "Type the words instead" : "Use your password manager"}
+            </TextButton>
+            <TextButton onClick={() => setAsking(true)}>
+              <Users /> Ask friends for help
+            </TextButton>
+          </div>
 
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 text-[13px] font-medium text-muted">Restore from</legend>
@@ -191,7 +223,7 @@ function Restore() {
             )}
           </AnimatePresence>
 
-          {source === "none" && (
+          {source === "none" && !fill && (
             <Field label="Username">
               <Input maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
@@ -203,6 +235,7 @@ function Restore() {
             onClose={() => setAsking(false)}
             onWords={(w) => {
               setWords(w.join(" "));
+              setFill(false);
               setAsking(false);
             }}
           />
@@ -212,6 +245,18 @@ function Restore() {
         </form>
       </div>
     </WindowFrame>
+  );
+}
+
+function TextButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex w-fit items-center gap-1.5 text-[13px] text-volt-text hover:underline [&_svg]:size-3.5"
+    >
+      {children}
+    </button>
   );
 }
 

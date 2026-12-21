@@ -2,15 +2,14 @@ import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, ChevronRight, KeyRound, Laptop, Lock, MessageCircle, ServerOff, ShieldCheck, Smartphone, UserPlus } from "@selfchat/ui/icons";
+import { ArrowLeft, ArrowRight, ChevronRight, KeyRound, Lock, MessageCircle, ServerOff, ShieldCheck, Smartphone, UserPlus } from "@selfchat/ui/icons";
 import { Avatar, Button, Field, Input, Wordmark, cn, slide } from "@selfchat/ui";
-import { api, errorMessage, randomAvatarColor } from "../core/api";
-import { qk, stateQuery, useSelfchatMailboxAvailable } from "../core/queries";
+import { api, errorMessage, randomAvatarColor, type AppState, type Settings } from "../core/api";
+import { qk, stateQuery, useSelfchatMailboxAvailable, useUpdateSettings } from "../core/queries";
 import { useUi } from "../core/ui-store";
-import { ConfirmWords, SaveWordsActions, WordsGrid, WordsWarning } from "../components/recovery";
+import { ConfirmWords, PasswordManagerForm, SaveWordsActions, WordsGrid, WordsWarning } from "../components/recovery";
 import { useGifStatus } from "../components/gif-button";
-import { GifStep, MailboxStep, askBeforeGifs } from "../components/welcome-setup";
-import { DocsLink } from "../components/docs-link";
+import { GifStep, MailboxStep, ProtectStep, askBeforeGifs, type WayBack } from "../components/welcome-setup";
 import { WindowFrame } from "../components/window-frame";
 import { isIpad, isMobileDevice } from "../lib/platform";
 
@@ -22,13 +21,13 @@ export const Route = createFileRoute("/welcome")({
   component: Welcome,
 });
 
-type Step = "hello" | "profile" | "protect" | "words" | "confirm" | "mailbox" | "gifs";
+type Step = "hello" | "profile" | "protect" | "manager" | "words" | "confirm" | "mailbox" | "gifs";
 
 /**
  * The first screens: create an account, add this device to one you have,
  * or restore with your recovery words. A new account is asked how to
- * protect itself (another device, or the recovery words), not shown 24
- * words straight away, then who holds their messages while they're offline
+ * get back in (the recovery words, a password manager or friends), not shown
+ * 24 words straight away, then who holds their messages while they're offline
  * and who searches GIFs.
  */
 function Welcome() {
@@ -42,6 +41,7 @@ function Welcome() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const openDialog = useUi((s) => s.open);
+  const update = useUpdateSettings();
 
   // selfchat's own servers, offered only when this version knows them.
   const offersMailbox = useSelfchatMailboxAvailable().data ?? false;
@@ -60,7 +60,7 @@ function Welcome() {
       const acct = await api.createAccount(name, color);
       setWords(acct.words);
       await askBeforeGifs().catch(() => {}); // Its own step asks; it's in Settings too.
-      void qc.invalidateQueries({ queryKey: qk.state });
+      await qc.invalidateQueries({ queryKey: qk.state });
       setStep("protect");
     } catch (e) {
       setError(errorMessage(e));
@@ -68,6 +68,14 @@ function Welcome() {
       setBusy(false);
     }
   };
+
+  const remember = (change: Partial<Settings>) => {
+    const settings = qc.getQueryData<AppState>(qk.state)?.settings;
+    if (settings) update.mutate({ ...settings, ...change, recoveryRemindedAt: Date.now() });
+    setStep("mailbox");
+  };
+  const later = () => remember({});
+  const pick = (way: WayBack) => (way === "friends" ? remember({ askFriendsLater: true }) : setStep(way));
 
   const wide = step === "words" || step === "confirm";
   return (
@@ -161,38 +169,23 @@ function Welcome() {
                   </form>
                 )}
 
-                {step === "protect" && (
+                {step === "protect" && <ProtectStep device={deviceWord()} onPick={pick} onLater={later} />}
+
+                {step === "manager" && (
                   <div className="flex flex-col gap-6">
                     <div>
-                      <h2 className="font-display text-3xl font-semibold tracking-tight">Protect your account</h2>
-                      <p className="mt-2 text-muted">
-                        There's no password to reset, so pick how you'd get back in if you lost this {deviceWord()}. One is
-                        enough; both is best.
-                      </p>
-                      <DocsLink path="privacy-and-safety/recovery-words" className="mt-2" />
+                      <h2 className="font-display text-3xl font-semibold tracking-tight text-balance">Save to your password manager</h2>
+                      <p className="mt-2 text-muted">Your recovery words, kept with your other passwords.</p>
                     </div>
-                    <div className="flex flex-col gap-2.5">
-                      <Choice
-                        icon={<Laptop />}
-                        title="Add selfchat on another device"
-                        detail="Your phone or another computer. Either one can bring the other back. Do it from Settings › Your devices whenever you like."
-                      />
-                      <Choice
-                        primary
-                        icon={<KeyRound />}
-                        title="Save your recovery words"
-                        detail="24 words that are your account: they bring everything back if you lose every device. Kept somewhere very safe, they're the surest way back."
-                        onClick={() => setStep("words")}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between border-t border-line pt-5">
-                      <Button variant="ghost" onClick={() => setStep("mailbox")}>
-                        Do this later
-                      </Button>
-                      <Button variant="primary" size="lg" onClick={() => setStep("words")}>
-                        Save recovery words <ArrowRight />
-                      </Button>
-                    </div>
+                    <PasswordManagerForm
+                      words={words}
+                      onSaved={() => setStep("mailbox")}
+                      onBack={
+                        <Button variant="ghost" onClick={() => setStep("protect")}>
+                          Back
+                        </Button>
+                      }
+                    />
                   </div>
                 )}
 
@@ -207,7 +200,7 @@ function Welcome() {
                     <WordsGrid words={words} />
                     <SaveWordsActions words={words} />
                     <div className="flex items-center justify-between border-t border-line pt-5">
-                      <Button variant="ghost" onClick={() => setStep("mailbox")}>
+                      <Button variant="ghost" onClick={later}>
                         Do this later
                       </Button>
                       <Button variant="primary" size="lg" onClick={() => setStep("confirm")}>

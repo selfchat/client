@@ -115,7 +115,8 @@
     color: #000 !important;
     overflow: visible !important;
   }
-  #root {
+  /* Everything but the sheet, open dialogs too. */
+  body > :not(.print-only) {
     display: none !important;
   }
   .print-only {

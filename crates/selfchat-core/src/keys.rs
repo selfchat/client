@@ -125,6 +125,11 @@ impl Core {
         s.mls = mls::Mls::new(&s.device, &s.cert, Some(&s.mls.snapshot()))?;
         let new_id = s.me();
         s.store.rename_identity(&old_id, &new_id)?;
+        // A password manager has the old words, not these.
+        let mut settings = s.store.settings()?;
+        if std::mem::take(&mut settings.words_in_password_manager) {
+            s.store.put_settings(&settings)?;
+        }
         // You aren't your own friend: drop a copy of you another device's
         // group update may have made before this device switched.
         s.store.forget_contact(&new_id)?;

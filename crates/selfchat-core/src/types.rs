@@ -1154,6 +1154,14 @@ pub struct Settings {
     /// The column of communities: your order, and folders. Follows you to
     /// all your devices; the communities never see it.
     pub community_rail: Vec<RailEntry>,
+    /// You keep your recovery words in a password manager, so that's one of
+    /// your ways back in.
+    pub words_in_password_manager: bool,
+    /// When you made your account you chose friends as your way back in:
+    /// ask who, once you have enough of them.
+    pub ask_friends_later: bool,
+    /// When you last put off setting up a way back in (ms).
+    pub recovery_reminded_at: Option<i64>,
 }
 
 /// What's behind a chat's messages, or your home screen.
@@ -1647,6 +1655,9 @@ impl Default for Settings {
             background_connection: true,
             push_via_google: false,
             community_rail: Vec::new(),
+            words_in_password_manager: false,
+            ask_friends_later: false,
+            recovery_reminded_at: None,
         }
     }
 }

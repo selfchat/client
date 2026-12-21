@@ -5139,7 +5139,21 @@ pushViaGoogle: boolean;
  * The column of communities: your order, and folders. Follows you to
  * all your devices; the communities never see it.
  */
-communityRail: RailEntry[] }
+communityRail: RailEntry[]; 
+/**
+ * You keep your recovery words in a password manager, so that's one of
+ * your ways back in.
+ */
+wordsInPasswordManager: boolean; 
+/**
+ * When you made your account you chose friends as your way back in:
+ * ask who, once you have enough of them.
+ */
+askFriendsLater: boolean; 
+/**
+ * When you last put off setting up a way back in (ms).
+ */
+recoveryRemindedAt: number | null }
 /**
  * Your own app's client ID, and for Google its client secret (Google
  * doesn't treat a desktop app's as secret, but it stays in the key store

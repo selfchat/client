@@ -327,6 +327,9 @@ const defaultSettings: Settings = {
   soundMessages: true,
   soundSent: false,
   soundVolume: 100,
+  wordsInPasswordManager: false,
+  askFriendsLater: false,
+  recoveryRemindedAt: null,
 };
 
 // A slice of the BIP-39 list, enough to look real in the preview.
