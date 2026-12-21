@@ -10,6 +10,7 @@ import { Fingerprint, Lock, Wifi } from "@selfchat/ui/icons";
 import { Avatar, Button, Wordmark, cn, collapse, fade, pop, spring, useFocusTrap } from "@selfchat/ui";
 import { create } from "zustand";
 import { api, errorMessage } from "../core/api";
+import { deviceWord } from "../lib/platform";
 import { RemoveDeviceForm } from "./remove-device";
 import { useAppState, useNetworkStatus } from "../core/queries";
 
@@ -88,7 +89,7 @@ export function AppLockGate() {
 const REASON_TEXT: Record<Reason, string | null> = {
   start: null,
   away: "Locked after you were away.",
-  network: "Locked because this computer's network changed.",
+  network: `Locked because this ${deviceWord}'s network changed.`,
   manual: null,
 };
 
@@ -238,11 +239,11 @@ function LockScreen({ reason, onUnlock }: { reason: Reason; onUnlock: () => void
             {help === "info" && (
               <motion.div key="help" {...collapse} className="overflow-hidden text-[12.5px] leading-relaxed text-faint">
                 <p className="mt-2">
-                  Remove selfchat from this computer, then sign in again with your phone or another computer, or with your
+                  Remove selfchat from this {deviceWord}, then sign in again with your phone or another computer, or with your
                   recovery words. Your chats come back.
                 </p>
                 <Button variant="danger" size="sm" className="mt-3" onClick={() => setHelp("remove")}>
-                  Remove selfchat from this computer
+                  Remove selfchat from this {deviceWord}
                 </Button>
               </motion.div>
             )}
