@@ -463,6 +463,13 @@ impl Core {
     }
 
     pub(crate) fn announce_update(&self, s: &Session) -> Result<()> {
+        // Earlier builds could exchange device details before either side
+        // knew how to copy communities. Ask once even on the same app version.
+        const ASKED: &str = "requested_communities";
+        if s.store.meta(ASKED)?.is_none() && !s.store.my_devices()?.is_empty() {
+            self.ask_for_communities(s)?;
+            s.store.set_meta(ASKED, "1")?;
+        }
         const KEY: &str = "announced_app_version";
         if s.store.meta(KEY)?.as_deref() != Some(this_version()) {
             self.tell_own(s, &Self::signed_in_note(s)?)?;
@@ -556,6 +563,7 @@ impl Core {
     pub fn confirm_device(&self, device: &str) -> Result<Vec<DeviceInfo>> {
         self.with(|s| {
             s.store.set_my_device_new(device, false)?;
+            self.send_communities(s, device, &[])?;
             self.tell_own(s, &OwnNote::DeviceConfirmed { device: device.to_owned() })
         })?;
         self.emit(CoreEvent::Devices);
@@ -853,6 +861,11 @@ mod removal_and_sign_in_tests {
         };
         laptop.core.with(|s| s.store.add_community(&club, None, now_ms())).unwrap();
         phone.core.with(|s| phone.core.announce_update(s)).unwrap();
+        pump(&[&laptop, &phone]);
+        assert_eq!(phone.core.known_communities().unwrap()[0].id, club.id);
+        // A phone that already exchanged versions can ask again.
+        phone.core.with(|s| s.store.remove_community(&club.id)).unwrap();
+        phone.core.request_communities().unwrap();
         pump(&[&laptop, &phone]);
         assert_eq!(phone.core.known_communities().unwrap()[0].id, club.id);
         assert_eq!(info(&laptop, &phone).unwrap().version.as_deref(), Some(this_version()));

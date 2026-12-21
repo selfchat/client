@@ -104,6 +104,8 @@ pub(crate) enum OwnNote {
     Receipts { receipts: Vec<ReceiptCopy> },
     /// You joined or made a community on the sending device.
     CommunityJoined { community: crate::backup::CommunityCopy },
+    /// Ask another device for communities missing here.
+    CommunitiesWanted { known: Vec<String> },
     /// You left a community on the sending device, or it was deleted.
     CommunityLeft { id: String },
     /// A kind from a newer app.
@@ -112,6 +114,32 @@ pub(crate) enum OwnNote {
 }
 
 impl Core {
+    pub fn request_communities(&self) -> Result<()> {
+        self.with(|s| self.ask_for_communities(s))
+    }
+
+    pub(crate) fn ask_for_communities(&self, s: &Session) -> Result<()> {
+        let known = s.store.communities()?.into_iter().map(|c| c.id).collect();
+        let note = OwnNote::CommunitiesWanted { known };
+        for d in s.store.my_devices()?.into_iter().filter(|d| !d.is_new && d.device != s.my_device()) {
+            self.tell_one(s, &d.device, &note)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn send_communities(&self, s: &Session, device: &str, known: &[String]) -> Result<()> {
+        if !s.store.my_devices()?.iter().any(|d| d.device == device && !d.is_new) {
+            return Ok(());
+        }
+        for c in s.store.communities()? {
+            if !known.contains(&c.id) {
+                let community = crate::backup::CommunityCopy::of(&s.store, c)?;
+                self.tell_one(s, device, &OwnNote::CommunityJoined { community })?;
+            }
+        }
+        Ok(())
+    }
+
     /// Sends a note to your other devices. Does nothing when you have none.
     pub(crate) fn tell_own(&self, s: &Session, note: &OwnNote) -> Result<()> {
         let mine = s.my_device();
@@ -246,6 +274,9 @@ impl Core {
                 self.apply_rail(s, rail, at)?;
                 events.push(CoreEvent::Profile);
             }
+            OwnNote::CommunitiesWanted { known } => {
+                self.send_communities(s, &from.device, &known)?;
+            }
             OwnNote::CommunityJoined { community } => {
                 community.keep(&s.store, now_ms())?;
                 // Connect to its server now, not at the next round.
@@ -316,10 +347,7 @@ impl Core {
                 self.apply_device_about(s, &from.device, platform.as_deref(), version.as_deref())?;
                 if catch_up {
                     self.introduce_to(s, &from.device)?;
-                    for c in s.store.communities()? {
-                        let community = crate::backup::CommunityCopy::of(&s.store, c)?;
-                        self.tell_one(s, &from.device, &OwnNote::CommunityJoined { community })?;
-                    }
+                    self.send_communities(s, &from.device, &[])?;
                 }
                 events.push(CoreEvent::Devices);
             }

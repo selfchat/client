@@ -432,7 +432,7 @@ export function useCoreEvents() {
     useCommunities
       .getState()
       .load()
-      .catch(() => useCommunities.setState({ loaded: true }));
+      .catch(() => useCommunities.setState({ loaded: true, loadFailed: true }));
     return () => {
       off();
       clearTimeout(timer);

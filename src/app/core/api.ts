@@ -422,6 +422,7 @@ export interface CoreApi {
   listMailboxes(): Promise<Mailbox[]>;
   /** The communities you're in, each read from its community server (offline when it can't be reached). */
   listCommunities(): Promise<CommunityView[]>;
+  requestCommunities(): Promise<void>;
   getCommunity(communityId: string): Promise<CommunityView>;
   /** What an invite link leads to, before joining. */
   previewCommunityInvite(link: string): Promise<CommunityInvitePreview>;

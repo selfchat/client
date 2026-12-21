@@ -2262,6 +2262,13 @@ pub async fn list_communities(app: AppHandle) -> R<Vec<CommunityView>> {
     Ok(running_net(&app).await?.communities().await?)
 }
 
+/// Ask your other devices for any communities missing on this one.
+#[tauri::command]
+#[specta::specta]
+pub async fn request_communities(core: CoreState<'_>) -> R<()> {
+    Ok(core.request_communities()?)
+}
+
 /// One community, read again from its server.
 #[tauri::command]
 #[specta::specta]

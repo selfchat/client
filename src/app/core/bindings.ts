@@ -2146,6 +2146,17 @@ async listCommunities() : Promise<Result<CommunityView[], CommandError>> {
 }
 },
 /**
+ * Ask your other devices for any communities missing on this one.
+ */
+async requestCommunities() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("request_communities") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * One community, read again from its server.
  */
 async getCommunity(communityId: string) : Promise<Result<CommunityView, CommandError>> {
