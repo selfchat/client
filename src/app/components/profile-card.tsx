@@ -1,4 +1,3 @@
-import { useMenuPosition } from "@selfchat/ui";
 /**
  * A person's profile card: opens next to their picture or name when you
  * click it (in messages, member lists, the Friends page), and for you too.
@@ -10,7 +9,7 @@ import { createPortal } from "react-dom";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Ban, Flag, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
-import { Avatar, Button, cn, pop, popDown, useFocusTrap } from "@selfchat/ui";
+import { Avatar, Button, pop, useFocusTrap } from "@selfchat/ui";
 import { nameStyle } from "../lib/readable-colors";
 import type { Contact, Presence, UserStatus } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
@@ -19,7 +18,8 @@ import { RolePills } from "./community-roles";
 import { useUi } from "../core/ui-store";
 import { statusText } from "./custom-status";
 import { bannerStyle } from "../lib/banner";
-import { personItems, usePeopleActions, type MenuItem } from "./people";
+import { ButtonMenu, inGroups, type MenuItem } from "./menu";
+import { personItems, usePeopleActions } from "./people";
 import { useCommunityAction } from "./community-dialogs";
 import { PRESENCE_TEXT } from "./presence-label";
 import { useMyStatus } from "./status-menu";
@@ -75,7 +75,6 @@ export function ProfileCardLayer() {
 }
 
 function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: DOMRect; onClose: () => void }) {
-  const placeMenu = useMenuPosition();
   const state = useAppState().data;
   const contacts = useContacts().data ?? [];
   const chats = useChats().data ?? [];
@@ -204,28 +203,12 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
           </button>
           <AnimatePresence>
             {more && (
-              <motion.div
-                {...popDown}
-                style={{ transformOrigin: "top right" }}
-                ref={placeMenu}
-                role="menu"
-                className="absolute top-full right-0 z-10 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1 shadow-pane"
-              >
-                {[...personItems(contact!, actions, { chatId: direct?.id }), ...moderation].map((it) => (
-                  <button
-                    key={it.label}
-                    type="button"
-                    role="menuitem"
-                    onClick={go(it.run)}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover [&_svg]:size-4",
-                      it.danger && "text-danger",
-                    )}
-                  >
-                    {it.icon} {it.label}
-                  </button>
-                ))}
-              </motion.div>
+              <ButtonMenu
+                items={inGroups(personItems(contact!, actions, { chatId: direct?.id }), moderation)}
+                onClose={() => setMore(false)}
+                // A choice closes the whole card.
+                onPick={onClose}
+              />
             )}
           </AnimatePresence>
         </div>

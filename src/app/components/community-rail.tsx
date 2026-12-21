@@ -29,7 +29,6 @@ import {
   Folder as FolderIcon,
   FolderInput,
   FolderPlus,
-  Link,
   Lock,
   LogIn,
   LogOut,
@@ -48,7 +47,7 @@ import { canManageChannels, firstTextChannel, hasUnread, mentionCount, useCommun
 import { MUTE_FOR, NOTIFY, useCommunityPrefs } from "../lib/community-prefs";
 import { errorMessage } from "../core/errors";
 import { useUi } from "../core/ui-store";
-import { useContextMenu, type MenuItem } from "./people";
+import { inGroups, useContextMenu, type MenuAbout, type MenuItem } from "./menu";
 import { useCommunityAction } from "./community-dialogs";
 import { ROLE_DOT } from "./role-color";
 import { menuAtButton } from "../lib/menu-point";
@@ -122,11 +121,6 @@ export function useGoToCommunity() {
   };
 }
 
-/** A menu's groups one after another, with a line between them. */
-function inGroups(groups: MenuItem[][]): MenuItem[] {
-  return groups.filter((g) => g.length).flatMap((g, i) => (i ? [{ ...g[0]!, divider: true }, ...g.slice(1)] : g));
-}
-
 /**
  * Everything you can do with a community: the menu under its `name` above
  * the channels, for running it, and its right-click menu in the `rail`.
@@ -175,7 +169,7 @@ export function useCommunityItems(place: "name" | "rail") {
             label: "Mute community",
             icon: <BellOff />,
             run: () => {},
-            items: MUTE_FOR.map((m) => ({ label: m.label, icon: <BellOff />, run: () => setMuted(c.id, true, m.ms) })),
+            items: MUTE_FOR.map((m) => ({ label: m.label, icon: null, run: () => setMuted(c.id, true, m.ms) })),
           },
       {
         label: "Notifications",
@@ -216,6 +210,7 @@ export function useCommunityItems(place: "name" | "rail") {
           })),
           {
             label: "New folder…",
+            divider: folders.length > 0,
             icon: <FolderPlus />,
             run: () => {
               const id = `f${Date.now().toString(36)}`;
@@ -234,9 +229,9 @@ export function useCommunityItems(place: "name" | "rail") {
         icon: <Copy />,
         run: () => {},
         items: [
-          { label: "Name", icon: <Copy />, run: () => void copy(c.name).catch(fail) },
-          { label: "Address", icon: <Copy />, run: () => void copy(c.address).catch(fail) },
-          ...(may(c, "invite") ? [{ label: "A new invite link", icon: <Link />, run: () => void copyLink().catch(fail) }] : []),
+          { label: "Name", icon: null, run: () => void copy(c.name).catch(fail) },
+          { label: "Address", icon: null, run: () => void copy(c.address).catch(fail) },
+          ...(may(c, "invite") ? [{ label: "A new invite link", icon: null, run: () => void copyLink().catch(fail) }] : []),
         ],
       },
     ];
@@ -255,9 +250,9 @@ export function useCommunityItems(place: "name" | "rail") {
     }];
     const everything = { label: "Community settings", icon: <Settings />, run: () => openSection(c.id, "overview") };
     return inGroups(
-      place === "name"
+      ...(place === "name"
         ? [[...invite, everything, ...create], [read, ...notifications], yours, last, leaveIt]
-        : [[read], invite, notifications, [{ ...everything, items: settings }, ...yours], create, folder, last, leaveIt],
+        : [[read, ...invite], notifications, [{ ...everything, items: settings }, ...yours], create, [...folder, ...last], leaveIt]),
     );
   };
 }
@@ -275,6 +270,22 @@ const useOpenFolders = create<{ open: string[]; toggle: (id: string) => void }>(
   open: [],
   toggle: (id) => set((s) => ({ open: s.open.includes(id) ? s.open.filter((x) => x !== id) : [...s.open, id] })),
 }));
+
+/** A folder in its own colour, across the top of its right-click menu. */
+function FolderMark({ folder: f }: { folder: Folder }) {
+  return (
+    <span style={isHex(f.color) ? pickVars(f.color) : undefined} className={isHex(f.color) ? "text-(--pick) [[data-theme=paper]_&]:text-(--pick-paper)" : FOLDER_TEXT[folderColor(f)]}>
+      <FolderIcon />
+    </span>
+  );
+}
+
+/** A community across the top of its right-click menu. */
+const aboutCommunity = (c: Community): MenuAbout => ({
+  name: c.name,
+  color: c.color,
+  picture: <Avatar name={c.name} color={c.color} src={c.picture} size="xs" />,
+});
 
 export function CommunityRail({ home = false }: { home?: boolean }) {
   const communities = useCommunities((s) => s.communities);
@@ -404,7 +415,7 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
                 key={e.id}
                 community={byId.get(e.id)!}
                 active={e.id === active}
-                onContextMenu={(ev) => menu.open(ev, items(byId.get(e.id)!))}
+                onContextMenu={(ev) => menu.open(ev, items(byId.get(e.id)!), { about: aboutCommunity(byId.get(e.id)!) })}
                 onDropped={dropped}
                 drag={dragHandlers(e.id)}
                 dropTarget={onto === e.id}
@@ -416,8 +427,8 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
               folder={e}
               communities={e.communities.map((id) => byId.get(id)).filter((c): c is Community => !!c)}
               active={active}
-              onMenu={(ev, c) => menu.open(ev, items(c))}
-              onFolderMenu={(ev) => menu.open(ev, folderItems(e))}
+              onMenu={(ev, c) => menu.open(ev, items(c), { about: aboutCommunity(c) })}
+              onFolderMenu={(ev) => menu.open(ev, folderItems(e), { about: { name: e.name, picture: <FolderMark folder={e} /> } })}
               onDropped={dropped}
               onReorder={(ids) => set(reorderFolder(rail, e.id, ids))}
               onInnerDrag={(y) => setOnto(destination(keyOf(e), y)?.target ?? null)}
@@ -462,7 +473,7 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
     const inside = f.communities.map((id) => byId.get(id)).filter((c): c is Community => !!c);
     const { readCommunity, setMuted } = useCommunities.getState();
     const allMuted = inside.every((c) => c.muted);
-    return [
+    return inGroups([
       { label: "Rename folder…", icon: <Pencil />, run: () => useFolderNaming.getState().start(f.id) },
       {
         label: "Colour",
@@ -475,16 +486,19 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
           run: () => set(changeFolder(rail, f.id, { color })),
         })), {
           label: "Custom colour…",
+          divider: true,
           icon: <Palette />,
           run: () => useFolderNaming.getState().start(f.id, true),
         }],
       },
+    ], [
       { label: "Mark all as read", icon: <CheckCheck />, run: () => inside.forEach((c) => readCommunity(c.id)) },
       allMuted
         ? { label: "Unmute all", icon: <Bell />, run: () => inside.forEach((c) => setMuted(c.id, false)) }
         : { label: "Mute all", icon: <BellOff />, run: () => inside.forEach((c) => setMuted(c.id, true)) },
+    ], [
       { label: "Take everything out", icon: <LogOut />, run: () => set(removeFolder(rail, f.id)) },
-    ];
+    ]);
   }
 }
 

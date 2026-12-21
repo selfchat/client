@@ -15,7 +15,8 @@ import { useChats, useProfile, useTyping } from "../../core/queries";
 import { PlayingLine } from "../../components/member-doing";
 import { MeCard } from "../../components/status-menu";
 import { FilesArriving } from "../../components/files-arriving";
-import { personItems, useContextMenu, usePeopleActions } from "../../components/people";
+import { useContextMenu } from "../../components/menu";
+import { aboutPerson, personItems, usePeopleActions } from "../../components/people";
 import { mutedText, useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
 import { useNarrow } from "../../lib/narrow";
@@ -143,7 +144,17 @@ function ChatRow({ chat, active, onClick }: { chat: ChatSummary; active: boolean
     <>
     {menu.menu}
     <RoomRow
-      onContextMenu={(e) => menu.open(e, [{ label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(chatPath(chat.id), { newChatTab: true }) }, ...chatItems(chat, active), ...(person ? personItems(person, actions, { friendOnly: true }) : [])])}
+      onContextMenu={(e) =>
+        menu.open(
+          e,
+          [
+            { label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(chatPath(chat.id), { newChatTab: true }) },
+            ...chatItems(chat, active),
+            ...(person ? personItems(person, actions, { friendOnly: true }) : []),
+          ],
+          { about: person ? aboutPerson(person) : { name: chat.title || "Unknown", picture: <span className="scale-75"><ChatAvatar chat={chat} size="sm" /></span> } },
+        )
+      }
       title={chat.title || "Unknown"}
       leading={<ChatAvatar chat={chat} />}
       subtitle={subtitle}

@@ -6,7 +6,7 @@ import { useChats } from "../core/queries";
 import { allChannels, may, useCommunities } from "../core/communities";
 import { channelPath, chatPath, useNewTab } from "../core/chat-tabs";
 import { closeTab, suggestions, visit, type TabState } from "../lib/chat-tabs";
-import { useContextMenu } from "./people";
+import { inGroups, useContextMenu } from "./menu";
 
 type Destination = {
   path: string;
@@ -30,9 +30,9 @@ function restore(key: string): TabState {
   }
 }
 
-function TabIcon({ item, small, current }: { item: Destination; small?: boolean; current?: boolean }) {
+function TabIcon({ item, small }: { item: Destination; small?: boolean }) {
   const Icon = item.kind === "voice" ? Volume2 : Hash;
-  return item.kind !== "chat" && small ? <Icon className={cn("size-4 shrink-0", current ? "text-volt-text" : "text-muted")} /> : (
+  return item.kind !== "chat" && small ? <Icon className="size-4 shrink-0 text-muted" /> : (
     <Avatar name={item.kind === "chat" ? item.name : item.detail} color={item.color} src={item.picture} size={small ? "xs" : "sm"} className={small ? "size-5 text-[10px]" : undefined} />
   );
 }
@@ -45,7 +45,7 @@ export function ChatTabs({ account }: { account: string }) {
   const chats = useChats().data;
   const communities = useCommunities((s) => s.communities);
   const menu = useContextMenu();
-  const current = useRef<HTMLButtonElement>(null);
+  const current = useRef<HTMLDivElement>(null);
   const { open, setOpen } = useNewTab();
   const [query, setQuery] = useState("");
   const destinations = useMemo(() => {
@@ -75,7 +75,11 @@ export function ChatTabs({ account }: { account: string }) {
     if (path) setState((s) => visit(s, path, separate, now));
   }, [path, separate]);
   useLayoutEffect(() => {
-    current.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // The open tab stays in sight, also when the window gets narrower.
+    const show = () => current.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    show();
+    window.addEventListener("resize", show);
+    return () => window.removeEventListener("resize", show);
   }, [path, state.tabs]);
   useEffect(() => {
     try {
@@ -111,21 +115,22 @@ export function ChatTabs({ account }: { account: string }) {
           const item = destinations.get(tab.path)!;
           const selected = path === item.path;
           return (
-            <div key={item.path}
-              onContextMenu={(e) => menu.open(e, [
+            <div key={item.path} ref={selected ? current : undefined}
+              onContextMenu={(e) => menu.open(e, inGroups([
                 { label: tab.pinned ? "Unpin tab" : "Pin tab", icon: tab.pinned ? <PinOff /> : <Pin />, run: () =>
                   setState((s) => ({ ...s, tabs: s.tabs.map((t) => t.path === tab.path ? { ...t, pinned: !t.pinned } : t)
                     .sort((a, b) => Number(b.pinned) - Number(a.pinned)) })) },
+              ], [
                 { label: "Close tab", icon: <X />, run: () => close(tab.path) },
-                { label: "Close all other tabs", icon: <X />, disabled: tabs.length < 2, run: () => close(tab.path, true) },
-              ])}
+                { label: "Close all other tabs", icon: null, disabled: tabs.length < 2, run: () => close(tab.path, true) },
+              ]), { about: { name: item.name, color: item.color, picture: <TabIcon item={item} small /> } })}
               className={cn("group/tab flex h-8 w-44 shrink-0 items-center rounded-[10px] pr-1 max-lg:w-32",
-                selected ? "bg-surface-2 text-fg shadow-[inset_0_-2px_0_var(--sc-volt-edge)]" : "text-muted hover:bg-hover hover:text-fg")}>
-              <button type="button" ref={selected ? current : undefined} aria-current={selected ? "page" : undefined}
+                selected ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg")}>
+              <button type="button" aria-current={selected ? "page" : undefined}
                 aria-label={item.name + " · " + item.detail} data-tooltip={item.name + " · " + item.detail} data-tooltip-side="bottom"
                 className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-[13px] font-medium"
                 onClick={() => go(item.path)}>
-                <TabIcon item={item} small current={selected} />
+                <TabIcon item={item} small />
                 <span className="truncate">{item.name}</span>
                 {item.unread && <span className="size-1.5 shrink-0 rounded-full bg-volt" aria-label="Unread" />}
               </button>

@@ -21,7 +21,10 @@ export function TabMark({ id }: { id: string }) {
 
 /** Menu choices keep the menu's hit area, focus handling and keyboard navigation. */
 export const settingsMenuItem =
-  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover focus-visible:bg-hover disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4";
+  "flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2 py-1 text-left text-[13.5px] outline-none hover:bg-hover focus-visible:bg-hover disabled:pointer-events-none disabled:opacity-45 pointer-coarse:min-h-11 [&_svg]:size-4";
+
+/** The box of every menu: 14px corners around 8px rows, 6px in. Where it goes and how wide it is are the menu's own. */
+export const menuPanel = "overflow-y-auto rounded-[14px] bg-surface p-1.5 text-fg shadow-pop";
 
 const settingsTitle = "font-display text-[24px] leading-tight font-semibold tracking-tight text-fg [overflow-wrap:anywhere]";
 

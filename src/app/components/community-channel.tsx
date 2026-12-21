@@ -40,7 +40,7 @@ import { PinnedList, PinsButton } from "./pinned";
 import { useChannelNotifications } from "./channel-notifications";
 import { CommunityOfflineBar } from "./community-offline";
 import { useCommunityAction } from "./community-dialogs";
-import { useContextMenu, type MenuItem } from "./people";
+import { useContextMenu, type MenuItem } from "./menu";
 import { mentionsIn, type Person } from "./message";
 import { ChatSearch } from "./search";
 import { MembersPane } from "./community-members";

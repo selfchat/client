@@ -25,7 +25,7 @@ import { useUi } from "../core/ui-store";
 import { CallDock } from "./call-dock";
 import { useStreamCard } from "./call-stage";
 import { MeCard } from "./status-menu";
-import { useContextMenu, type MenuItem } from "./people";
+import { inGroups, useContextMenu, type MenuItem } from "./menu";
 import { communityBannerStyle } from "./community-pictures";
 import { useCommunityAction } from "./community-dialogs";
 import { TalkingAvatar, joinVoiceChannel, useVoiceChannel, useVoicePersonMenu, voiceCount } from "./community-voice";
@@ -86,17 +86,16 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
   const notifications = useChannelNotifications();
   const channelMenu: List["channelMenu"] = (at, channelId) => {
     const channel = community.channels[channelId]!;
-    const items: MenuItem[] = [
+    const groups: MenuItem[][] = [[
       { label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(channelPath(community.id, channelId), { newChatTab: true }) },
       { label: "Mark as read", icon: <CheckCheck />, run: () => readChannel(community.id, channelId) },
-      ...notifications(community, channel),
-    ];
+    ], notifications(community, channel)];
     const here = placeOf(community, channelId);
     if (manage && here) {
       const up = stepOf(community, channelId, -1);
       const down = stepOf(community, channelId, 1);
       const targets: { id: string | null; name: string }[] = [{ id: null, name: "No category" }, ...community.categories];
-      items.push(
+      groups.push([
         { label: "Move up", icon: <ArrowUp />, disabled: !up, run: () => up && moveTo(channelId, up) },
         { label: "Move down", icon: <ArrowDown />, disabled: !down, run: () => down && moveTo(channelId, down) },
         {
@@ -105,19 +104,23 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
           run: () => {},
           items: targets.map((t) => ({
             label: t.name,
-            icon: <Folder />,
+            icon: null,
             disabled: t.id === here.category,
             // To the end of that list.
             run: () => moveTo(channelId, { category: t.id, index: listOf(community, t.id)?.length ?? 0 }),
           })),
         },
+      ], [
         { label: channel.kind === "voice" ? "Voice channel settings" : "Channel settings", icon: <Settings />, run: () => show("channelSettings", community.id, channelId) },
         { label: "Clone channel", icon: <Copy />, run: () => void cloneChannel(community.id, channelId) },
         { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, channelId) },
+      ], [
         { label: "Delete channel", icon: <Trash2 />, danger: true, run: () => show("deleteChannel", community.id, channelId) },
-      );
+      ]);
     }
-    menu.open(at, items);
+    menu.open(at, inGroups(...groups), {
+      about: { name: channel.name, color: community.color, picture: channel.kind === "voice" ? <Volume2 /> : <Hash /> },
+    });
   };
 
   /** A copy of a channel below it, saying how it went. */
@@ -148,14 +151,19 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
         },
       };
     };
-    menu.open(at, [
+    const items = inGroups([
       { label: "Add a channel", icon: <Plus />, run: () => show("addChannel", community.id, categoryId) },
+    ], [
       step(-1, "Move up", <ArrowUp />),
       step(1, "Move down", <ArrowDown />),
+    ], [
       { label: "Category settings", icon: <Settings />, run: () => show("renameCategory", community.id, categoryId) },
       { label: "Permissions", icon: <ShieldCheck />, run: () => show("permissions", community.id, categoryId) },
+    ], [
       { label: "Delete category", icon: <Trash2 />, danger: true, run: () => show("deleteCategory", community.id, categoryId) },
     ]);
+    const { name } = community.categories.find((k) => k.id === categoryId)!;
+    menu.open(at, items, { about: { name, color: community.color, picture: <Folder /> } });
   };
 
   const list: List = { community: shown, manage, active: activeChannel, dnd, order, channelMenu, categoryMenu };

@@ -1,19 +1,19 @@
 import { useRouter } from "@tanstack/react-router";
 import { Plus as NewTabIcon } from "@selfchat/ui/icons";
 import { chatPath } from "../../../core/chat-tabs";
-import { useMenuPosition } from "@selfchat/ui";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { plainText } from "../../../lib/markdown";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Ban, Check, MessageCircle, MoreVertical, X, Search, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, GroupAvatar, IconTile, LogoMark, Pane, PaneHeader, cn, collapse, popDown, spring } from "@selfchat/ui";
+import { Avatar, Button, GroupAvatar, IconTile, LogoMark, Pane, PaneHeader, cn, collapse, spring } from "@selfchat/ui";
 import { BackToChats } from "../direct";
 import type { ChatSummary, Contact } from "../../../core/api";
 import { useAppState, useChats, useContacts } from "../../../core/queries";
 import { useUi } from "../../../core/ui-store";
 import { PresenceLabel } from "../../../components/presence-label";
-import { personItems, useContextMenu, usePeopleActions } from "../../../components/people";
+import { ButtonMenu, useContextMenu } from "../../../components/menu";
+import { aboutPerson, personItems, usePeopleActions } from "../../../components/people";
 import { MailboxOffersBanner } from "../../../components/mailbox-friends";
 import { useProfileTrigger } from "../../../components/profile-card";
 import { namesList } from "../../../components/friend-recovery";
@@ -263,7 +263,7 @@ function FriendRow({ contact: c }: { contact: Contact }) {
   const profile = useProfileTrigger(c.identityId);
   return (
     <li
-      onContextMenu={(e) => menu.open(e, [...(chat && !c.blocked ? [{ label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(chatPath(chat.id), { newChatTab: true }) }] : []), ...personItems(c, actions, { chatId: chat?.id })])}
+      onContextMenu={(e) => menu.open(e, [...(chat && !c.blocked ? [{ label: "Open in new tab", icon: <NewTabIcon />, run: () => router.history.push(chatPath(chat.id), { newChatTab: true }) }] : []), ...personItems(c, actions, { chatId: chat?.id })], { about: aboutPerson(c) })}
       style={{ "--tint": c.color } as CSSProperties}
       // Under the pointer, the row takes a little of their colour.
       className="group flex items-center gap-3 rounded-xl px-2.5 py-2.5 transition-colors duration-[120ms] hover:bg-[color-mix(in_oklab,var(--tint)_13%,transparent)]">
@@ -293,24 +293,10 @@ function FriendRow({ contact: c }: { contact: Contact }) {
 }
 
 function FriendMenu({ contact: c }: { contact: Contact }) {
-  const placeMenu = useMenuPosition();
   const [open, setOpen] = useState(false);
   const actions = usePeopleActions();
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", key);
-    };
-  }, [open]);
-  const item = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] hover:bg-hover";
   return (
-    <div ref={box} className="relative">
+    <div className="relative">
       <Button
         variant="ghost"
         size="icon"
@@ -324,41 +310,20 @@ function FriendMenu({ contact: c }: { contact: Contact }) {
       </Button>
       <AnimatePresence>
       {open && (
-        <motion.div
-          {...popDown}
-          style={{ transformOrigin: "top right" }}
-          ref={placeMenu}
-            role="menu"
-          className="absolute top-full right-0 z-30 mt-1 w-56 rounded-xl border border-line bg-surface p-1 shadow-pane"
+        <ButtonMenu
+          items={[
+            { label: "Remove friend", icon: <UserMinus />, run: () => void actions.removeFriend(c), danger: true },
+            { label: "Block", icon: <Ban />, run: () => void actions.block(c), danger: true },
+          ]}
+          onClose={() => setOpen(false)}
         >
-          <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] text-faint">Safety code</div>
-          <div className="flex items-center gap-2 px-2.5 pb-2 font-mono text-[12.5px] text-muted" data-selectable>
-            <ShieldCheck className="size-3.5 shrink-0" /> {c.safetyCode}
+          <div className="mb-1 max-w-56 border-b border-line px-2 pt-1 pb-2">
+            <div className="text-[12px] text-faint">Safety code</div>
+            <div className="mt-0.5 flex gap-2.5 font-mono text-[12.5px] text-muted" data-selectable>
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-faint" /> {c.safetyCode}
+            </div>
           </div>
-          <div className="my-1 h-px bg-line" />
-          <button
-            type="button"
-            role="menuitem"
-            className={cn(item, "text-danger")}
-            onClick={() => {
-              setOpen(false);
-              void actions.removeFriend(c);
-            }}
-          >
-            <UserMinus className="size-4" /> Remove friend
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={cn(item, "text-danger")}
-            onClick={() => {
-              setOpen(false);
-              void actions.block(c);
-            }}
-          >
-            <Ban className="size-4" /> Block
-          </button>
-        </motion.div>
+        </ButtonMenu>
       )}
       </AnimatePresence>
     </div>

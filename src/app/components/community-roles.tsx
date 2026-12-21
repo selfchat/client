@@ -9,7 +9,7 @@ import { CommunityEditor } from "./community-editor";
 import { useEffect, useState } from "react";
 import { AnimatePresence, Reorder, motion, useDragControls } from "motion/react";
 import { ArrowDown, ArrowUp, Check, Eye, GripVertical, Lock, Minus, MoreHorizontal, Pencil, Plus, Search, ShieldCheck, Trash2, UserRound, Users, X } from "@selfchat/ui/icons";
-import { useContextMenu, type MenuItem } from "./people";
+import { useContextMenu, type MenuItem } from "./menu";
 import { Avatar, Button, Checkbox, Input, Select, Spinner, Switch, cn, collapse } from "@selfchat/ui";
 import { ConfirmDialog } from "./confirm-dialog";
 import {
@@ -132,12 +132,14 @@ export function RolesSection({ community, onOpenRole }: { community: Community; 
     const items: MenuItem[] = [{ label: manage && at >= 0 ? "Edit role" : "View role", icon: <Pencil />, run: () => onOpenRole(r.id) }];
     if (manage && at >= 0) {
       items.push(
-        { label: "Move up", icon: <ArrowUp />, disabled: at === 0, run: () => move(r.id, -1) },
+        { label: "Move up", divider: true, icon: <ArrowUp />, disabled: at === 0, run: () => move(r.id, -1) },
         { label: "Move down", icon: <ArrowDown />, disabled: at === order.length - 1, run: () => move(r.id, 1) },
-        { label: "Delete role", icon: <Trash2 />, danger: true, run: () => setDeleting(r) },
+        { label: "Delete role", divider: true, icon: <Trash2 />, danger: true, run: () => setDeleting(r) },
       );
     }
-    menu.open(e, items);
+    const dot = roleDot(r.color, "bg-faint");
+    const about = { name: r.name, picture: <span style={dot.style} className={cn("size-3 rounded-full", dot.className)} /> };
+    menu.open(e, items, e.trigger ? {} : { about });
   };
   const row = (r: Role) => ({
     role: r,
