@@ -8,7 +8,8 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { isTauri } from "@tauri-apps/api/core";
-import { ShieldAlert } from "@selfchat/ui/icons";
+import { deviceDetails } from "../lib/device";
+import { Laptop, Smartphone, Monitor, MonitorSmartphone, ShieldAlert } from "@selfchat/ui/icons";
 import { Button, Dialog } from "@selfchat/ui";
 import { api, errorMessage, type DeviceInfo } from "../core/api";
 import { useDevices } from "../core/queries";
@@ -16,6 +17,23 @@ import { canNotify } from "../core/presence";
 import { playRaw } from "../core/sounds";
 import { dateTime } from "../lib/format";
 import { ReplaceWordsDialog } from "./recovery";
+
+export function DeviceIdentity({ device, children }: { device: DeviceInfo; children?: React.ReactNode }) {
+  const { title, detail } = deviceDetails(device);
+  const Icon = device.platform === "android" || device.platform === "ios" ? Smartphone
+    : device.platform === "macos" ? Laptop : device.platform ? Monitor : MonitorSmartphone;
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-volt-soft text-volt-text">
+        <Icon aria-hidden className="size-5" />
+      </span>
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        {children ?? <p className="font-medium text-fg">{title}</p>}
+        {detail && <p className="text-[13px] text-muted">{detail}</p>}
+      </div>
+    </div>
+  );
+}
 
 /** How a device signed in, in a sentence: "Signed in with your recovery words, 3 May 14:05". */
 export function signedIn(d: DeviceInfo): string {
@@ -90,7 +108,8 @@ export function NewDeviceDialog() {
         {d && (
           <div className="text-left">
             <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 rounded-2xl border border-warning/40 bg-warning/10 p-4 text-[13.5px]">
-              <Fact term="Device">{d.name}</Fact>
+              <dt className="sr-only">Device</dt>
+              <dd className="col-span-2 mb-2 border-b border-line pb-3"><DeviceIdentity device={d} /></dd>
               <Fact term="When">{dateTime(d.addedAt)}</Fact>
               <Fact term="Signed in with">{d.signedIn ? HOW[d.signedIn] : "Not known yet"}</Fact>
             </dl>

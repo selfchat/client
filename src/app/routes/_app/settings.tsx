@@ -96,7 +96,8 @@ import { makeAvatar } from "../../lib/avatar-image";
 import { decodeSound, playRaw, type SoundName } from "../../core/sounds";
 import { MAX_SECONDS, readSoundFile, useCustomSound } from "../../lib/custom-sound";
 import { PasswordManagerDialog, ReplaceWordsDialog, SaveWordsActions, WordsGrid, useWaysBack } from "../../components/recovery";
-import { signedIn, useAnswerNewDevice } from "../../components/new-device";
+import { deviceDetails } from "../../lib/device";
+import { DeviceIdentity, signedIn, useAnswerNewDevice } from "../../components/new-device";
 import { dateTime } from "../../lib/format";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
@@ -1046,24 +1047,20 @@ function DevicesSection() {
       description="Use selfchat on all your devices, with the same friends and chats on each."
     >
       <div className={settingsList}>
-        {devices.map((d) => (
-          <Row
-            key={d.id}
-            title={
-              <span className="flex min-w-0 items-center gap-2">
-                <DeviceIcon name={d.name} />
-                <DeviceName id={d.id} name={d.name} thisDevice={d.thisDevice} />
-                {d.thisDevice && <span className="shrink-0 text-[12px] font-normal text-faint">This device</span>}
-              </span>
-            }
-            detail={
-              <>
-                {!d.thisDevice && <>{d.online ? "Online" : d.lastSeen ? `Last seen ${dateTime(d.lastSeen)}` : "Not seen yet"}. </>}
-                {signedIn(d)}.
-                {d.isNew && <span className="block text-warning">Was this you? If not, remove it and replace your recovery words.</span>}
-              </>
-            }
-          >
+        {[...devices].sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice)).map((d) => (
+          <article key={d.id} className={cn("flex flex-wrap items-center gap-3 border-b border-line py-4 text-[14px]", d.isNew && "bg-warning/10 px-3")}>
+            <div className="min-w-0 flex-auto basis-64">
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                {d.thisDevice && <span className="font-medium text-volt-text">This device</span>}
+                {d.online ? <><StatusDot state="ok" /> Online</> : d.lastSeen ? "Last seen " + dateTime(d.lastSeen) : "Not seen yet"}
+              </div>
+              <DeviceIdentity device={d}>
+                <DeviceName id={d.id} name={deviceDetails(d).title} thisDevice={d.thisDevice} />
+              </DeviceIdentity>
+              <p className="mt-2 text-[13px] text-muted">{signedIn(d)}.</p>
+              {d.isNew && <p className="mt-2 text-[13px] font-medium text-warning">Was this you? If not, remove it and replace your recovery words.</p>}
+            </div>
+            <div className="flex flex-wrap gap-2">
             {d.isNew ? (
               <>
                 <Button size="sm" disabled={answer.busy} onClick={() => answer.mine(d.id)}>
@@ -1074,7 +1071,7 @@ function DevicesSection() {
                 </Button>
               </>
             ) : d.thisDevice ? (
-              <Button size="sm" variant="danger" onClick={() => setLeaving(true)}>
+              <Button size="sm" variant="ghost" className="text-danger" onClick={() => setLeaving(true)}>
                 Sign out
               </Button>
             ) : (
@@ -1083,14 +1080,15 @@ function DevicesSection() {
                 variant="ghost"
                 disabled={remove.isPending}
                 onClick={() => {
-                  if (confirm(`Remove ${d.name}? It will stop getting your messages, and only comes back if you add it again.`))
+                  if (confirm(`Remove ${deviceDetails(d).title}? It will stop getting your messages, and only comes back if you add it again.`))
                     remove.mutate(d.id);
                 }}
               >
                 Remove
               </Button>
             )}
-          </Row>
+            </div>
+          </article>
         ))}
       </div>
       {answer.error && (
