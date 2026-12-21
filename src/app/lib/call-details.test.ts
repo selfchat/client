@@ -180,9 +180,12 @@ test("video in Call details: yours first, then everyone's, named", () => {
 
 test("your video says why it isn't in the codec you'd expect", () => {
   const base = { codec: "avc1.640028", family: "h264", hardware: true, width: 1920, height: 1080, fps: 30, bitrate: 3_000_000, sentFps: 29, sentKbps: 2800, dropped: 0, struggling: false } as const;
-  const rows = (why?: "others" | "device") => videoBoxes({ screen: { ...base, ...(why ? { instead: { wanted: "av1", why } } : {}) } }, [], () => "")[0]!.rows;
+  const rows = (why?: "others" | "device", serverTooOld = false) =>
+    videoBoxes({ screen: { ...base, ...(why ? { instead: { wanted: "av1", why } } : {}) } }, [], () => "", serverTooOld)[0]!.rows;
   assert.deepEqual(rows("others")[1], ["Why not AV1", "Someone here can't play it, or needs an update"]);
   assert.deepEqual(rows("device")[1], ["Why not AV1", "This device can't send it"]);
+  assert.deepEqual(rows("others", true)[1], ["Why not AV1", "This community server needs version 0.7 or later"]);
+  assert.deepEqual(rows("device", true)[1], ["Why not AV1", "This device can't send it"]);
   assert.deepEqual(rows()[1], ["Encoded", "Graphics card"]);
 });
 

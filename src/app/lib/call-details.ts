@@ -232,12 +232,17 @@ const CODEC_TEXT: Record<CodecFamily, string> = { av1: "AV1", hevc: "HEVC", vp9:
 /** One video stream in Call details: yours going out, or someone's coming in. */
 export type VideoBox = { title: string; rows: [string, string][] };
 
-/** The numbers of your camera or screen going out. */
-export function sendingRows(v: SenderInfo): [string, string][] {
+/**
+ * The numbers of your camera or screen going out. `serverTooOld`: a voice
+ * channel's community server doesn't pass on what each app can play, so
+ * nobody's app can tell, whatever version it is.
+ */
+export function sendingRows(v: SenderInfo, serverTooOld = false): [string, string][] {
+  const others = serverTooOld ? "This community server needs version 0.7 or later" : "Someone here can't play it, or needs an update";
   return [
     ["Codec", CODEC_TEXT[v.family]],
     ...(v.instead
-      ? [[`Why not ${CODEC_TEXT[v.instead.wanted]}`, v.instead.why === "others" ? "Someone here can't play it, or needs an update" : "This device can't send it"] as [string, string]]
+      ? [[`Why not ${CODEC_TEXT[v.instead.wanted]}`, v.instead.why === "others" ? others : "This device can't send it"] as [string, string]]
       : []),
     ["Encoded", v.hardware ? "Graphics card" : "Software"],
     ["Resolution", `${v.width}×${v.height}`],
@@ -267,10 +272,11 @@ export function videoBoxes(
   sending: Partial<Record<"camera" | "screen", SenderInfo>>,
   incoming: [string, ReceiverInfo][],
   name: (identity: string) => string,
+  serverTooOld = false,
 ): VideoBox[] {
   const out: VideoBox[] = [];
-  if (sending.camera) out.push({ title: "Your camera", rows: sendingRows(sending.camera) });
-  if (sending.screen) out.push({ title: "Your screen", rows: sendingRows(sending.screen) });
+  if (sending.camera) out.push({ title: "Your camera", rows: sendingRows(sending.camera, serverTooOld) });
+  if (sending.screen) out.push({ title: "Your screen", rows: sendingRows(sending.screen, serverTooOld) });
   for (const [key, v] of incoming) {
     const cut = key.lastIndexOf(":");
     const who = name(key.slice(0, cut));
