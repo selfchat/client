@@ -371,7 +371,12 @@ async fn a_lost_link_answer_still_names_the_new_device() {
     let lookup = MemoryLookup::new();
     let board = DeviceCodeBoard::default();
     let mut computer = Device::new("Alice");
+    let mut bob = Device::new("Bob");
     computer.go_online(&lookup, &board).await;
+    bob.go_online(&lookup, &board).await;
+    let chat = computer.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    computer.core.send_message(&chat, "first").unwrap();
+    eventually("Bob gets it", || bob.bodies(&chat).len() == 1).await;
 
     let mut phone = Device::blank();
     let (account, key_packages) = computer.core.link_payload().unwrap();
@@ -398,4 +403,9 @@ async fn a_lost_link_answer_still_names_the_new_device() {
         })
     })
     .await;
+
+    // And it's in your chats: Bob's next message reaches it too.
+    eventually("the phone joins the chat", || phone.core.chats().unwrap().iter().any(|c| c.id == chat && c.ready)).await;
+    bob.core.send_message(&chat, "hi both").unwrap();
+    eventually("the phone gets it", || phone.bodies(&chat).len() == 2).await;
 }
