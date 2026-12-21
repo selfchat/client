@@ -7,6 +7,7 @@ test("each kind of link is recognised", () => {
   assert.equal(openedLinkKind("selfchat://community/abc"), "invite");
   assert.equal(openedLinkKind("selfchat://community-owner/abc"), "owner");
   assert.equal(openedLinkKind("selfchat://pair/abc"), "pair");
+  assert.equal(openedLinkKind("selfchat://message/a/b?at=1"), "message");
 });
 
 test("other links and empty ones are left alone", () => {

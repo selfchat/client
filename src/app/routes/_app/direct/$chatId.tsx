@@ -158,8 +158,9 @@ function ChatScreen() {
 function ChatPane({ chat }: { chat: ChatSummary }) {
   const profile = useProfile();
   const messages = useMessages(chat.id);
+  const qc = useQueryClient();
   // Leaving a chat lets go of the older messages scrolled back to.
-  useEffect(() => () => forgetHistory(chat.id), [chat.id]);
+  useEffect(() => () => forgetHistory(qc, chat.id), [qc, chat.id]);
   const send = useSendMessage(chat.id);
   const gifs = useGifsAvailable();
   const markRead = useMarkRead();

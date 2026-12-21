@@ -4,6 +4,7 @@ import { Button } from "@selfchat/ui";
 import { api, type AttachmentInfo, type Message } from "../core/api";
 import { albumLayout } from "../lib/album";
 import { formatSize } from "../lib/images";
+import { fileMark } from "./message-files";
 import { openPhotos } from "./photo-viewer";
 
 /**
@@ -73,6 +74,7 @@ function Album({
             {a.ready && shown ? (
               <button
                 ref={place(a.id)}
+                {...fileMark(a)}
                 type="button"
                 onClick={() => onOpen(a.id)}
                 className="group block size-full cursor-zoom-in"
@@ -152,7 +154,7 @@ function Item({ m, a, onZoom, place }: { m: Message; a: AttachmentInfo; onZoom: 
 
   if (a.ready && kind === "image") {
     return (
-      <button ref={place} type="button" onClick={onZoom} className="block cursor-zoom-in overflow-hidden rounded-xl" data-tooltip={a.name}>
+      <button ref={place} {...fileMark(a)} type="button" onClick={onZoom} className="block cursor-zoom-in overflow-hidden rounded-xl" data-tooltip={a.name}>
         <img
           src={url}
           alt={a.name}
@@ -168,6 +170,7 @@ function Item({ m, a, onZoom, place }: { m: Message; a: AttachmentInfo; onZoom: 
   if (kind === "video" && (a.ready || (a.fetching && a.progress > 0.02))) {
     return (
       <video
+        {...fileMark(a)}
         src={api.attachmentUrl(m.id, a.id)}
         poster={a.thumb ?? undefined}
         controls
@@ -178,7 +181,7 @@ function Item({ m, a, onZoom, place }: { m: Message; a: AttachmentInfo; onZoom: 
     );
   }
   if (a.ready && kind === "audio") {
-    return <audio src={url} controls preload="metadata" className="w-80 max-w-full" />;
+    return <audio {...fileMark(a)} src={url} controls preload="metadata" className="w-80 max-w-full" />;
   }
   if (!a.ready && (kind === "image" || kind === "video")) {
     const w = Math.min(320, a.width ?? 280);
@@ -197,7 +200,7 @@ function Item({ m, a, onZoom, place }: { m: Message; a: AttachmentInfo; onZoom: 
     );
   }
   return (
-    <div className="flex w-80 max-w-full items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
+    <div {...(sending ? {} : fileMark(a))} className="flex w-80 max-w-full items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
       <FileText className="size-8 shrink-0 text-faint" />
       <div className="min-w-0 flex-1">
         <div className="truncate font-medium text-fg" data-tooltip={a.name}>

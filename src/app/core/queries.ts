@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { sameMessages } from "../lib/same-messages";
 import { playSound } from "./sounds";
 import { useCommunities } from "./communities";
@@ -86,10 +86,14 @@ export function useLoadOlder(chatId: string) {
       if (oldest === undefined || !hasOlder(chatId) || (since !== undefined && oldest <= since)) return;
       // Only the page that's missing: reading everything again gets slow in a long chat.
       const page = await api.listMessages(chatId, oldest, PAGE);
-      // You left the chat meanwhile, and it let go of its older messages.
       const was = history.get(chatId);
-      if (!was) return;
       const now = qc.getQueryData<Message[]>(key) ?? [];
+      // The list starts somewhere else now (you left the chat, or a new
+      // message moved it along): this page wouldn't join up with it.
+      if (!was || now[0]?.sentAt !== oldest) {
+        if (since === undefined) return;
+        continue;
+      }
       const have = new Set(now.map((m) => m.id));
       const list = [...page.filter((m) => !have.has(m.id)), ...now];
       // Before the list shows them, so a refresh from here on reads as far back.
@@ -339,8 +343,12 @@ export function useChatPath(chatId: string) {
 }
 
 /** Forgets how far back a chat was scrolled, so leaving it lets go of the older messages loaded. */
-export function forgetHistory(chatId: string) {
-  history.delete(chatId);
+export function forgetHistory(qc: QueryClient, chatId: string) {
+  const list = qc.getQueryData<Message[]>(qk.messages(chatId));
+  const long = !!list && list.length > PAGE;
+  // The rows go too: coming back would show them, then take them away.
+  if (long) qc.setQueryData<Message[]>(qk.messages(chatId), list.slice(-PAGE));
+  history.set(chatId, { count: PAGE, since: null, more: long || hasOlder(chatId) });
 }
 
 /**

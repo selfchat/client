@@ -2,6 +2,16 @@ import { create } from "zustand";
 
 type DialogName = "addFriend" | "newGroup" | "addPeople" | "createCommunity" | "joinCommunity" | "findCommunity" | "launcher" | "recovery" | "clearHistory" | "mute" | "wallpaper" | "endGroup" | null;
 
+interface Jump {
+  chatId: string;
+  id: string;
+  sentAt: number;
+  /** From a message link: say so if the message isn't there any more. */
+  link?: boolean;
+  /** One of its pictures to open. */
+  fileId?: string | null;
+}
+
 interface UiState {
   dialog: DialogName;
   /** The chat a dialog acts on, e.g. which group to add people to. */
@@ -17,9 +27,9 @@ interface UiState {
   inspectorFocus: "pins" | null;
   showPins: () => void;
   clearInspectorFocus: () => void;
-  /** A message to show in its chat (from search): the chat opens there. */
-  jump: { chatId: string; id: string; sentAt: number } | null;
-  jumpTo: (j: { chatId: string; id: string; sentAt: number } | null) => void;
+  /** A message to show in its chat (from search or a message link): the chat opens there. */
+  jump: Jump | null;
+  jumpTo: (j: Jump | null) => void;
   open: (d: Exclude<DialogName, null>, chatId?: string) => void;
   close: () => void;
   /** A selfchat link opened from outside the app, waiting in the dialog or page it's for. */
