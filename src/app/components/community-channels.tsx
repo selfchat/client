@@ -21,7 +21,6 @@ import { useCall } from "../core/queries";
 import { isPrivate } from "../lib/permissions";
 import { may, canManageChannels, useCommunities, type Category, type Community, type Channel } from "../core/communities";
 import { categoryStep, listOf, placeOf, stepOf, type Place } from "../lib/channel-order";
-import { useUi } from "../core/ui-store";
 import { CallDock } from "./call-dock";
 import { useStreamCard } from "./call-stage";
 import { MeCard } from "./status-menu";
@@ -385,11 +384,9 @@ function ChannelList({ category, ids, ...list }: List & { category: string | nul
 /** A channel's row, with the people in it under a voice channel. */
 function ChannelContent({ community, channel, active, onContextMenu }: { community: Community; channel: Channel; active: boolean; onContextMenu?: (e: React.MouseEvent) => void }) {
   const navigate = useNavigate();
-  const setChannelsOpen = useUi((s) => s.setChannelsOpen);
   const call = useCall().data;
   const voice = channel.kind === "voice";
   const go = () => {
-    setChannelsOpen(false);
     void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: channel.id } });
     // A voice channel joins as you click it. Already in it, you only go back to it.
     if (!voice || call?.chatId === channel.id) return;

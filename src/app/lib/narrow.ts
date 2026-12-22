@@ -8,6 +8,9 @@ const QUERY = "(max-width: 767px)";
 
 const media = typeof window === "undefined" ? null : window.matchMedia(QUERY);
 
+/** Whether the window is phone-sized, asked once. */
+export const isNarrow = () => !!media?.matches;
+
 /** Whether the window is phone-sized right now; follows rotating and resizing. */
 export function useNarrow(): boolean {
   return useSyncExternalStore(

@@ -36,6 +36,7 @@ import {
   Palette,
   Pencil,
   Plus,
+  RotateCw,
   Search,
   Settings,
   UserRound,
@@ -45,12 +46,14 @@ import { useAppState, useChats, useUpdateSettings } from "../core/queries";
 import { Avatar, Button, Dialog, Input, Pane, cn, collapse, spring } from "@selfchat/ui";
 import { canManageChannels, firstTextChannel, hasUnread, mentionCount, useCommunities, type Community } from "../core/communities";
 import { MUTE_FOR, NOTIFY, useCommunityPrefs } from "../lib/community-prefs";
+import { api } from "../core/api";
 import { errorMessage } from "../core/errors";
 import { useUi } from "../core/ui-store";
 import { inGroups, useContextMenu, type MenuAbout, type MenuItem } from "./menu";
 import { useCommunityAction } from "./community-dialogs";
 import { ROLE_DOT } from "./role-color";
 import { menuAtButton } from "../lib/menu-point";
+import { isNarrow } from "../lib/narrow";
 import {
   FOLDER_COLORS,
   addToFolder,
@@ -114,6 +117,8 @@ export function useGoToCommunity() {
   const navigate = useNavigate();
   const lastChannel = useCommunities((s) => s.lastChannel);
   return (c: Community) => {
+    // A phone shows its channels first.
+    if (isNarrow()) return void navigate({ to: "/communities/$communityId", params: { communityId: c.id } });
     const last = lastChannel[c.id];
     const channel = (last && c.channels[last] ? last : null) ?? firstTextChannel(c);
     if (channel) void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: c.id, channelId: channel } });
@@ -294,6 +299,15 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
   const items = useCommunityItems("rail");
   const active = useParams({ strict: false }).communityId;
   const { rail, set } = useRail();
+  const navigate = useNavigate();
+  /** Asks your other devices for any missing here. With none at all, the page for that explains it. */
+  const sync = () => {
+    if (!communities.length) return void navigate({ to: "/communities" });
+    api
+      .requestCommunities()
+      .then(() => toast({ id: "sync-communities", text: "Asked your other devices for missing communities" }))
+      .catch((e) => toast({ id: "sync-communities", kind: "error", text: errorMessage(e) }));
+  };
   const byId = new Map(communities.map((c) => [c.id, c]));
 
   // Dragging moves things here; the new order is saved when you let go.
@@ -370,7 +384,7 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
   const shown = order.map((k) => rail.find((e) => keyOf(e) === k)).filter((e): e is RailEntry => !!e);
 
   return (
-    <Pane className={cn("w-[64px] shrink-0 items-center bg-rail", home && "max-md:hidden")}>
+    <Pane className={cn("w-[64px] shrink-0 items-center bg-rail")}>
       {menu.menu}
       {home && (
         <>
@@ -455,9 +469,10 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
           data-tooltip-side="right"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            menu.open(menuAtButton(e, r.right + 6, r.top - 90), [
+            menu.open(menuAtButton(e, r.right + 6, r.top - 130), [
               { label: "Join a community", icon: <LogIn />, run: () => open("joinCommunity") },
               { label: "Create a community", icon: <Plus />, run: () => open("createCommunity") },
+              { label: "Sync communities", divider: true, icon: <RotateCw />, run: sync },
             ]);
           }}
           className="flex size-10 items-center justify-center rounded-[13px] bg-canvas text-muted transition-colors hover:bg-surface hover:text-fg"
@@ -968,6 +983,7 @@ export function FindCommunityDialog({ open, onClose }: { open: boolean; onClose:
 /** Direct messages: your chats and groups, at the top of the column. */
 function HomeItem() {
   const navigate = useNavigate();
+  const setFriendsOpen = useUi((s) => s.setFriendsOpen);
   const here = useRouterState({ select: (s) => s.location.pathname.startsWith("/direct") });
   const chats = useChats().data ?? [];
   const unread = chats.reduce((n, c) => n + c.unread, 0);
@@ -978,7 +994,10 @@ function HomeItem() {
       {here && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-4.5 bottom-4 -left-px w-[3px] rounded-r-full bg-volt" />}
       <button
         type="button"
-        onClick={() => void navigate({ to: "/direct" })}
+        onClick={() => {
+          setFriendsOpen(false);
+          void navigate({ to: "/direct" });
+        }}
         aria-current={here ? "page" : undefined}
         aria-label={`Direct messages${count ? `, ${count} unread` : ""}`}
         data-tooltip="Direct messages"

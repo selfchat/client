@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 requires permission for direct connections over local Wi-Fi. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Calls, and scanning a QR code to add this device. Android asks the
          first time the camera or microphone is used. -->
     <uses-permission android:name="android.permission.CAMERA" />

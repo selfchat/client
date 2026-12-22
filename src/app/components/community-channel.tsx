@@ -10,7 +10,7 @@ import { useNarrow } from "../lib/narrow";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { BellOff, CheckCheck, Hash, LogIn, MoreHorizontal, PanelLeft, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
+import { BellOff, CheckCheck, ChevronLeft, Hash, LogIn, MoreHorizontal, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
 import { Button, Composer, IconTile, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type EmbedInfo, type GifInfo, type Message, type PinnedMessage } from "../core/api";
 import { hasOlder, useCall, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
@@ -26,7 +26,8 @@ import {
 import { useDraft, useDrafts } from "../core/drafts";
 import { LIVE, ME, canManageChannels, may, memberContact, useCommunities, type Community, type Channel } from "../core/communities";
 import { useUi } from "../core/ui-store";
-import { WIDE_FOR_MEMBERS, WIDE_FOR_CHANNELS, useMediaQuery } from "../lib/media-query";
+import { WIDE_FOR_MEMBERS, useMediaQuery } from "../lib/media-query";
+import { stepBack } from "../lib/back-button";
 import { ForwardDialog } from "./forward-dialog";
 import { MessageList } from "./message-list";
 import { JumpToLatest, useChatScroll } from "./chat-scroll";
@@ -206,6 +207,7 @@ function useTypingNames(community: Community, channelId: string): string[] {
     .map(([id]) => community.members.find((m) => m.id === id)?.name ?? "Someone");
 }
 const sheet = drawer("right");
+const TOUCH = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
 
 export function CommunityChannel({ community, channel }: { community: Community; channel: Channel }) {
   const open = useCommunities((s) => s.open);
@@ -231,6 +233,12 @@ export function CommunityChannel({ community, channel }: { community: Community;
     if (wide) setSheetOpen(false);
   }, [wide]);
   useEffect(() => setSheetOpen(false), [channel.id]);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && setSheetOpen(false);
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [sheetOpen]);
   const panelOpen = wide ? dockedOpen : sheetOpen;
   const toggle = () => (wide ? toggleDocked() : setSheetOpen((s) => !s));
   // The panel shows the members or what's pinned; pinned is only for text channels.
@@ -280,7 +288,20 @@ export function CommunityChannel({ community, channel }: { community: Community;
         {!wide && sheetOpen && (
           <>
             <motion.div key="backdrop" {...fade} className="absolute inset-0 z-30 rounded-[14px] bg-black/45" onClick={() => setSheetOpen(false)} />
-            <motion.div key="sheet" {...sheet} className="absolute top-0 right-0 bottom-0 z-40 flex" style={{ transformOrigin: "right" }}>
+            <motion.div
+              key="sheet"
+              {...sheet}
+              data-back-closes
+              // Swiped back out to the right, it closes.
+              drag={TOUCH ? "x" : false}
+              dragDirectionLock
+              dragConstraints={{ left: 0, right: 0 }}
+              dragElastic={{ left: 0, right: 0.9 }}
+              dragSnapToOrigin
+              onDragEnd={(_, info) => (info.offset.x > 72 || info.velocity.x > 500) && setSheetOpen(false)}
+              className="absolute top-0 right-0 bottom-0 z-40 flex"
+              style={{ transformOrigin: "right", touchAction: "pan-y" }}
+            >
               {panel("shadow-pane")}
             </motion.div>
           </>
@@ -309,9 +330,7 @@ function ChannelHeader({
   /** The pinned button, in text channels. */
   pins?: { count: number; shown: boolean; toggle: () => void };
 }) {
-  const docked = useMediaQuery(WIDE_FOR_CHANNELS);
   const narrow = useNarrow();
-  const setChannelsOpen = useUi((s) => s.setChannelsOpen);
   const menu = useContextMenu();
   const show = useCommunityAction();
   const { readChannel } = useCommunities.getState();
@@ -333,9 +352,9 @@ function ChannelHeader({
   return (
     <PaneHeader>
       {menu.menu}
-      {!docked && (
-        <Button variant="ghost" size="bar" aria-label="Show channels" data-tooltip="Show channels" data-tooltip-side="bottom" onClick={() => setChannelsOpen(true)}>
-          <PanelLeft />
+      {narrow && (
+        <Button variant="ghost" size="bar" aria-label="Back to the channels" className="-ml-1 shrink-0" onClick={stepBack}>
+          <ChevronLeft />
         </Button>
       )}
       <span className="tint-ink flex shrink-0 [&_svg]:size-[18px]" style={{ "--tint": community.color } as CSSProperties}>{channel.kind === "voice" ? <Volume2 /> : <Hash />}</span>

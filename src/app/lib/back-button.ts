@@ -41,14 +41,36 @@ function moveToBack() {
   else void exit(0);
 }
 
+/**
+ * Where Back goes on the screen shown now, when that isn't simply the page
+ * before: "done" when it went somewhere, "leave" on the first screen.
+ */
+type BackStep = () => "done" | "leave";
+let step: BackStep | null = null;
+
+/** Sets what Back does on this screen. Returns a function that takes it away again. */
+export function setBackStep(next: BackStep): () => void {
+  step = next;
+  return () => {
+    if (step === next) step = null;
+  };
+}
+
+/** Goes back a step on this screen, for its own back button. */
+export function stepBack() {
+  step?.();
+}
+
 /** Starts handling the back button. Returns a function that stops it. Does nothing off Android. */
 export function handleBackButton(): () => void {
   if (!isTauri() || !/Android/.test(navigator.userAgent)) return () => {};
   let stop: (() => void) | null = null;
   let stopped = false;
   void onBackButtonPress(({ canGoBack }) => {
-    if (somethingOnTop()) pressEscape();
-    else if (canGoBack) history.back();
+    if (somethingOnTop()) return pressEscape();
+    const went = step?.();
+    if (went === "done") return;
+    if (!went && canGoBack) history.back();
     else moveToBack();
   }).then((listener) => {
     if (stopped) void listener.unregister();
@@ -97,5 +119,6 @@ export function handleEdgeSwipe(onBack: () => void = goBack): () => void {
 /** Back, as the back button does it, without closing the app. */
 function goBack() {
   if (somethingOnTop()) pressEscape();
-  else if (history.length > 1) history.back();
+  // Screens with their own step follow the finger themselves.
+  else if (!step && history.length > 1) history.back();
 }

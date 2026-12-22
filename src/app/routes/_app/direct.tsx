@@ -20,6 +20,7 @@ import { aboutPerson, personItems, usePeopleActions } from "../../components/peo
 import { mutedText, useChatItems } from "../../components/chat-actions";
 import { useUi } from "../../core/ui-store";
 import { useNarrow } from "../../lib/narrow";
+import { stepBack } from "../../lib/back-button";
 import { PaneResizeHandle, usePaneWidth } from "../../components/pane-resize";
 import { hasDraft, useDrafts } from "../../core/drafts";
 import { requestsLabel, shortTime } from "../../lib/format";
@@ -31,10 +32,8 @@ export const Route = createFileRoute("/_app/direct")({
 
 function DirectLayout() {
   const narrow = useNarrow();
-  const chatId = useParams({ strict: false }).chatId;
-  const friends = useUi((s) => s.friendsOpen);
-  // A phone shows one screen at a time: your chats, or the one you opened.
-  if (narrow) return chatId || friends ? <Outlet /> : <ChatList />;
+  // A phone has the list on its own screen (`PhoneScreens`).
+  if (narrow) return <Outlet />;
   return (
     <>
       <ChatList />
@@ -46,8 +45,6 @@ function DirectLayout() {
 /** On a phone: back to your chats from a chat or Friends. */
 export function BackToChats() {
   const narrow = useNarrow();
-  const navigate = useNavigate();
-  const setFriendsOpen = useUi((s) => s.setFriendsOpen);
   if (!narrow) return null;
   return (
     <Button
@@ -55,10 +52,7 @@ export function BackToChats() {
       size="bar"
       aria-label="Back to your chats"
       className="-ml-1 shrink-0"
-      onClick={() => {
-        setFriendsOpen(false);
-        void navigate({ to: "/direct" });
-      }}
+      onClick={stepBack}
     >
       <ChevronLeft />
     </Button>
@@ -221,7 +215,7 @@ function save(key: string, value: unknown) {
   }
 }
 
-function ChatList() {
+export function ChatList() {
   const chats = useChats();
   const navigate = useNavigate();
   const setFriendsOpen = useUi((s) => s.setFriendsOpen);
@@ -261,7 +255,7 @@ function ChatList() {
 
   return (
     <>
-    <Pane className="w-[280px] shrink-0 max-md:w-full" style={narrow ? undefined : { width: width.width }}>
+    <Pane className="w-[280px] shrink-0 max-md:w-auto max-md:min-w-0 max-md:flex-1" style={narrow ? undefined : { width: width.width }}>
       {/* The title bar already says Direct messages; this row is for starting things. */}
       {/* px-2 like the list below, so the button lines up with its rows. */}
       <PaneHeader className="px-2">
@@ -273,7 +267,7 @@ function ChatList() {
           subtitle={waiting > 0 ? requestsLabel(requests.length, invites.length) : undefined}
           unread={waiting}
           leading={<IconTile size="sm"><Users /></IconTile>}
-          active={!active}
+          active={!active && !narrow}
           onClick={() => {
             setFriendsOpen(true);
             void navigate({ to: "/direct" });
@@ -281,7 +275,7 @@ function ChatList() {
         />
 
         {all.length > 0 && (
-          <div role="tablist" aria-label="Show" className="mx-2 mt-2 mb-1 flex gap-4 border-b border-line">
+          <div role="tablist" aria-label="Show" className="mx-2 mt-2 mb-1 flex gap-4 border-b border-line max-[359px]:gap-2">
             {(
               [
                 ["all", "All", all],

@@ -131,6 +131,8 @@ export interface Community {
   categories: Category[];
   /** Its community server can't be reached right now: only the name is known. */
   offline?: boolean;
+  /** Why its server turned this device away, in its words (with `offline`). */
+  refused?: string;
   /** What you may do in the community as a whole. */
   can: Permission[];
   /** The games members are playing, by identity: yours under your own. */
@@ -161,6 +163,7 @@ interface CommunitiesState {
   communities: Community[];
   /** Read from their servers at least once (always true in the preview). */
   loaded: boolean;
+  loadFailed: boolean;
   /** Who is typing in each channel: identity → when it stops showing (ms). */
   typing: Record<string, Record<string, number>>;
   /** Who is talking in each voice channel, as its server says, by identity. */
@@ -240,11 +243,9 @@ interface CommunitiesState {
   disconnectFromVoice: (communityId: string, memberId: string) => Promise<void>;
 }
 
-// Reads of one community can finish out of order, and one can finish after
-// you left: only the newest read counts, and none brings back a community
-// you left.
+// Leaving invalidates outstanding reads. A later join on another device
+// can read this community again without restarting the app.
 const reads = new Map<string, number>();
-const left = new Set<string>();
 const readTicket = (id: string) => {
   const n = (reads.get(id) ?? 0) + 1;
   reads.set(id, n);
@@ -255,16 +256,22 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   // The preview's samples arrive just after start: see the end of this file.
   communities: [],
   loaded: !LIVE,
+  loadFailed: false,
   typing: {},
   talking: {},
   load: async () => {
     if (!LIVE) return;
+    const before = get().communities;
     const [views, who] = await Promise.all([api.listCommunities(), people()]);
     set((s) => ({
       loaded: true,
+      loadFailed: false,
       // Keep the order you arranged them in; new ones go at the end.
+      // A reply from another device can arrive while the servers are loading.
       communities: views
+        .filter((v) => !before.some((c) => c.id === v.id) || s.communities.some((c) => c.id === v.id))
         .map((v) => fromView(v, who, s.communities.find((c) => c.id === v.id)))
+        .concat(s.communities.filter((c) => !before.includes(c) && !views.some((v) => v.id === c.id)))
         .sort((a, b) => order(s.communities, a.id) - order(s.communities, b.id)),
     }));
   },
@@ -273,7 +280,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     const newest = readTicket(id);
     try {
       const [view, who] = await Promise.all([api.getCommunity(id), people()]);
-      if (!newest() || left.has(id)) return;
+      if (!newest()) return;
       set((s) => {
         const old = s.communities.find((c) => c.id === id);
         const next = fromView(view, who, old);
@@ -282,11 +289,23 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
     } catch {
       // Removed, banned or left on another device.
       const still = await api.listCommunities().catch(() => null);
-      if (still && !still.some((v) => v.id === id)) set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
+      if (newest() && still) {
+        const view = still.find((v) => v.id === id);
+        if (view) {
+          const who = await people().catch(() => null);
+          if (!who) return;
+          if (newest())
+            set((s) => {
+              const old = s.communities.find((c) => c.id === id);
+              const next = fromView(view, who, old);
+              return { communities: old ? s.communities.map((c) => (c.id === id ? next : c)) : [...s.communities, next] };
+            });
+        } else set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
+      }
     }
   },
   added: async (view) => {
-    left.delete(view.id);
+    readTicket(view.id);
     const community = fromView(view, await people(), get().communities.find((c) => c.id === view.id));
     set((s) => ({ communities: [...s.communities.filter((c) => c.id !== view.id), community] }));
     return community;
@@ -338,7 +357,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   },
   leave: async (id) => {
     if (LIVE) await api.leaveCommunity(id);
-    left.add(id);
+    readTicket(id);
     set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
   },
   fold: (communityId, categoryId) =>
@@ -481,7 +500,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   },
   deleteCommunity: async (id) => {
     if (LIVE) await api.deleteCommunity(id);
-    left.add(id);
+    readTicket(id);
     set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
   },
   removeMember: async (communityId, memberId, ban) => {
@@ -767,7 +786,7 @@ function order(list: Community[], id: string): number {
  * knows (muted, folded categories, unread counts) carries over from `old`.
  */
 export function fromView(v: CommunityView, who: People, old?: Community): Community {
-  if (v.offline && old) return { ...old, name: v.name || old.name, offline: true };
+  if (v.offline && old) return { ...old, name: v.name || old.name, offline: true, refused: v.refused ?? undefined };
   const roles: Role[] = [
     OWNER_ROLE,
     ...v.roles.map((r) => ({
@@ -857,6 +876,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       can: k.can,
     })),
     offline: v.offline,
+    refused: v.refused ?? undefined,
     can: v.can,
     playing: v.playing,
     emoji: v.emoji,

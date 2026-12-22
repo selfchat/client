@@ -2146,6 +2146,29 @@ async listCommunities() : Promise<Result<CommunityView[], CommandError>> {
 }
 },
 /**
+ * The device moved to another network or woke up: connections are checked
+ * at once instead of after they time out.
+ */
+async networkChanged() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("network_changed") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ask your other devices for any communities missing on this one.
+ */
+async requestCommunities() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("request_communities") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * One community, read again from its server.
  */
 async getCommunity(communityId: string) : Promise<Result<CommunityView, CommandError>> {
@@ -3510,7 +3533,12 @@ serverCan: CommunityServerCan;
 /**
  * Its server couldn't be reached: only the name is known.
  */
-offline: boolean }
+offline: boolean; 
+/**
+ * Why the server turned this device away, in its words, when it was
+ * reached but refused (with `offline`).
+ */
+refused: string | null }
 /**
  * Someone in a voice channel.
  */
@@ -3624,6 +3652,10 @@ friendsInCommon: string[] }
  * Pushed to the UI when something changes, so it can refresh.
  */
 export type CoreEvent = 
+/**
+ * Another trusted device removed this one from the account.
+ */
+{ kind: "signedOut" } | 
 /**
  * The chat list changed (new chat, title, members, last message).
  */
@@ -3764,7 +3796,16 @@ signedIn: SignInWay | null;
  * It signed in without you adding it here, and is waiting for you to
  * say whether it was you.
  */
-isNew: boolean }
+isNew: boolean; 
+/**
+ * What it runs on: "android", "windows", "macos", "linux" or "ios".
+ * None until it says.
+ */
+platform: string | null; 
+/**
+ * Its version of selfchat, like "0.29.3". None until it says.
+ */
+version: string | null }
 /**
  * Where adding a device by its scanning your code is up to.
  */

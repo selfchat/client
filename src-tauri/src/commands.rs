@@ -2319,6 +2319,22 @@ pub async fn list_communities(app: AppHandle) -> R<Vec<CommunityView>> {
     Ok(running_net(&app).await?.communities().await?)
 }
 
+/// The device moved to another network or woke up: connections are checked
+/// at once instead of after they time out.
+#[tauri::command]
+#[specta::specta]
+pub async fn network_changed(app: AppHandle) -> R<()> {
+    running_net(&app).await?.network_changed().await;
+    Ok(())
+}
+
+/// Ask your other devices for any communities missing on this one.
+#[tauri::command]
+#[specta::specta]
+pub async fn request_communities(core: CoreState<'_>) -> R<()> {
+    Ok(core.request_communities()?)
+}
+
 /// One community, read again from its server.
 #[tauri::command]
 #[specta::specta]

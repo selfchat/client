@@ -146,7 +146,11 @@ export function useMessageNotifications(currentChatId: string | null) {
 
   useEffect(() => {
     if (!isTauri()) return;
-    void canNotify();
+    // Let the notification prompt finish before asking about nearby devices.
+    void canNotify().then(() => {
+      const shell = (window as Window & { SelfchatAndroid?: { askForLocalNetwork?: () => void } }).SelfchatAndroid;
+      shell?.askForLocalNetwork?.();
+    });
     return api.onEvent((e) => {
       if (e.kind === "sendFailed") return void playSound("notSent");
       if (e.kind === "communityMessage") return channelMessage(e);

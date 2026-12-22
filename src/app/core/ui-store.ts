@@ -45,11 +45,9 @@ interface UiState {
   /** Asks the open chat to scroll to its newest message (View › Jump to latest). Counts up on each ask. */
   latestAsked: number;
   jumpToLatest: () => void;
-  /** In a community: the members panel beside the channel, and the channels slide-over in a narrow window. */
+  /** In a community: the members panel beside the channel. */
   membersOpen: boolean;
   toggleMembers: () => void;
-  channelsOpen: boolean;
-  setChannelsOpen: (on: boolean) => void;
   /** The profile card that's open: whose, and what was clicked to open it. */
   profile: { identity: string; anchor: DOMRect; at: number; communityId?: string } | null;
   openProfile: (identity: string, anchor: DOMRect, communityId?: string) => void;
@@ -83,8 +81,6 @@ export const useUi = create<UiState>((set) => ({
   jumpToLatest: () => set((s) => ({ latestAsked: s.latestAsked + 1 })),
   membersOpen: true,
   toggleMembers: () => set((s) => ({ membersOpen: !s.membersOpen })),
-  channelsOpen: false,
-  setChannelsOpen: (channelsOpen) => set({ channelsOpen }),
   profile: null,
   openProfile: (identity, anchor, communityId) => set({ profile: { identity, anchor, communityId, at: Date.now() } }),
   closeProfile: () => set({ profile: null }),

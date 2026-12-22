@@ -19,7 +19,7 @@ const sizes: Record<Size, string> = {
   icon: "size-9 rounded-[10px]",
   "icon-sm": "size-7 rounded-lg",
   /** A header toolbar's icon buttons: clicked often, so a 20 px icon. Lit while what they show is open (`aria-pressed`). */
-  bar: "size-8 rounded-lg [&_svg]:size-5 aria-pressed:selected aria-pressed:text-volt-text",
+  bar: "size-8 rounded-lg [&_svg]:size-5 pointer-coarse:size-10 pointer-coarse:[&_svg]:size-6 aria-pressed:selected aria-pressed:text-volt-text",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

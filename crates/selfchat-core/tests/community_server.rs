@@ -531,6 +531,25 @@ impl Server {
     }
 }
 
+impl Server {
+    /// Stops it answering, as a phone sees a server it can't hear for a
+    /// while, or lets it go on. Its connections stay open.
+    fn pause(&self, on: bool) {
+        let pid = self.0.id();
+        #[cfg(windows)]
+        let done = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command"])
+            .arg(format!(
+                "$t = Add-Type -PassThru -Namespace T -Name P -MemberDefinition '[DllImport(\"ntdll.dll\")] public static extern int Nt{0}Process(IntPtr h);'; exit $t::Nt{0}Process((Get-Process -Id {pid}).Handle)",
+                if on { "Suspend" } else { "Resume" }
+            ))
+            .status();
+        #[cfg(not(windows))]
+        let done = std::process::Command::new("kill").arg(if on { "-STOP" } else { "-CONT" }).arg(pid.to_string()).status();
+        assert!(done.unwrap().success());
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -668,5 +687,83 @@ async fn previews_and_removed_devices() {
     }
     let refused = np.community_messages(&made.id, &general, None).await.unwrap_err();
     assert!(refused.to_string().contains("removed from your account"), "{refused}");
+    // Its list says why, not that the server is offline.
+    let list = np.communities().await.unwrap();
+    assert!(list[0].refused.as_deref().is_some_and(|w| w.contains("removed from your account")), "{:?}", list[0].refused);
     na.community_messages(&made.id, &general, None).await.expect("Alice's own device is as before");
+}
+
+/// A server that goes quiet for a moment (a phone waking up, or moving from
+/// Wi-Fi to mobile data) shows as offline, and the app hears when it's
+/// back without anyone tapping Try again.
+///
+///     SELFCHAT_TEST_COMMUNITY_SERVER=…/selfchat-community \
+///       cargo test -p selfchat-core --test community_server quiet_server -- --ignored
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the community server's program: set SELFCHAT_TEST_COMMUNITY_SERVER"]
+async fn a_quiet_server_is_noticed_when_its_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, link) = Server::start(dir.path());
+    let (alice, _a, events) = device("Alice");
+    let net = Net::start(alice, NetConfig { mdns: false, ..NetConfig::default() }).await.unwrap();
+    let made = net.create_community(&link.expect("an owner link"), "Book club").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    server.pause(true);
+    let quiet = net.communities().await.unwrap();
+    assert!(quiet[0].offline && quiet[0].refused.is_none());
+    events.lock().unwrap().clear();
+    server.pause(false);
+    wait_for(&events, "the server is back", |e| matches!(e, CoreEvent::Community { community_id, .. } if *community_id == made.id)).await;
+    assert!(!net.communities().await.unwrap()[0].offline);
+}
+
+/// Your communities follow you to every device: a device added later is in
+/// them straight away, and leaving or joining on one device does the same
+/// on the others.
+///
+///     SELFCHAT_TEST_COMMUNITY_SERVER=…/selfchat-community \
+///       cargo test -p selfchat-core --test community_server communities_follow -- --ignored
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the community server's program: set SELFCHAT_TEST_COMMUNITY_SERVER"]
+async fn communities_follow_you_to_every_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_server, link) = Server::start(dir.path());
+    let cfg = NetConfig { mdns: false, ..NetConfig::default() };
+    let (bob, _b, _) = device("Bob");
+    let (computer, _c, _) = device("Alice");
+    let nb = Net::start(bob.clone(), cfg.clone()).await.unwrap();
+    let nc = Net::start(computer.clone(), cfg.clone()).await.unwrap();
+    let made = nb.create_community(&link.expect("an owner link"), "Book club").await.unwrap();
+    let invite = nb.create_community_invite(&made.id, None, None).await.unwrap();
+    nc.join_community(&invite.link).await.unwrap();
+
+    // Alice adds her phone: it's in Book club without joining again.
+    let home = tempfile::tempdir().unwrap();
+    let phone = Arc::new(Core::open(home.path(), Box::<MemorySecrets>::default()).unwrap());
+    let (account, key_packages) = computer.link_payload().unwrap();
+    let setup = phone.complete_link(&selfchat_proto::identity::DeviceKey::generate(), account, key_packages).unwrap();
+    computer.finish_link("Alice's phone", &setup.cert, &setup.key_packages).unwrap();
+    assert!(phone.known_communities().unwrap().iter().any(|c| c.id == made.id));
+    let np = Net::start(phone.clone(), cfg).await.unwrap();
+    let seen = np.community(&made.id).await.unwrap();
+    assert_eq!((seen.name.as_str(), seen.offline), ("Book club", false));
+
+    // Left on the phone: gone from the computer too.
+    np.leave_community(&made.id).await.unwrap();
+    let started = Instant::now();
+    while computer.known_communities().unwrap().iter().any(|c| c.id == made.id) {
+        assert!(started.elapsed() < Duration::from_secs(30), "the computer still has it after 30 s");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // Joined again on the computer: back on the phone.
+    let invite = nb.create_community_invite(&made.id, None, None).await.unwrap();
+    nc.join_community(&invite.link).await.unwrap();
+    let started = Instant::now();
+    while !phone.known_communities().unwrap().iter().any(|c| c.id == made.id) {
+        assert!(started.elapsed() < Duration::from_secs(30), "the phone doesn't have it after 30 s");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(!np.community(&made.id).await.unwrap().offline);
 }

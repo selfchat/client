@@ -221,12 +221,13 @@ async fn accept(endpoint: Endpoint, shared: Arc<Shared>) {
 async fn serve(conn: Connection, shared: Arc<Shared>) {
     let remote = device_of(&conn.remote_id());
     let mut served = 0;
-    while let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(READ_TIMEOUT, conn.accept_bi()).await {
+    let mut wait = READ_TIMEOUT;
+    while let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(wait, conn.accept_bi()).await {
         served += 1;
         if served > MAX_REQUESTS {
             break;
         }
-        let body = tokio::time::timeout(READ_TIMEOUT, read_frame(&mut recv)).await.unwrap_or_else(|_| Err(crate::Error::Network("The request took too long.".into())));
+        let body = tokio::time::timeout(wait, read_frame(&mut recv)).await.unwrap_or_else(|_| Err(crate::Error::Network("The request took too long.".into())));
         let (response, done) = match body.and_then(|b| Ok(dm::decode_frame_body::<LinkRequest>(&b)?)) {
             Ok(req) => {
                 let shared = shared.clone();
@@ -237,6 +238,10 @@ async fn serve(conn: Connection, shared: Arc<Shared>) {
             }
             Err(e) => (LinkResponse::Error { message: e.to_string() }, false),
         };
+        // Only after a matching code, allow time to prepare and send a large account.
+        if matches!(response, LinkResponse::Device { .. }) {
+            wait = LINK_TIMEOUT;
+        }
         if let Ok(frame) = dm::encode_frame(&response) {
             let _ = send.write_all(&frame).await;
             let _ = send.finish();
@@ -343,7 +348,23 @@ impl Net {
         let (account, needed) = self.core.link_payload()?;
         let key = link::transfer_key(&code, &device, &me);
         let sealed = dm::encode_bytes(&crypto::seal(&key, &serde_json::to_vec(&account)?, AAD)?);
-        let (cert, kps) = match call(&conn, &LinkRequest::Account { sealed, key_packages_needed: needed }).await? {
+        let reply = call(&conn, &LinkRequest::Account { sealed, key_packages_needed: needed }).await;
+        // A lost reply can race the new device's independent sign-in notice.
+        // Only accept confirmation from the exact device we just contacted.
+        let reply = match reply {
+            Err(Error::Network(_)) => {
+                self.wake();
+                for _ in 0..10 {
+                    if self.core.devices()?.iter().any(|d| d.id == device && !d.this_device && d.platform.is_some()) {
+                        return Ok(name.chars().take(64).collect());
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                return Err(Error::Network("Couldn't confirm the sign-in. Check Your devices before trying again.".into()));
+            }
+            other => other?,
+        };
+        let (cert, kps) = match reply {
             LinkResponse::KeyPackages { cert, key_packages } => (cert, key_packages),
             LinkResponse::Error { message } => return Err(Error::Protocol(message)),
             _ => return Err(Error::Protocol("The new device gave an unexpected answer.".into())),

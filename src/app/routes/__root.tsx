@@ -7,6 +7,7 @@ import { useAppState } from "../core/queries";
 import type { Theme } from "../core/api";
 import { handleBackButton, handleEdgeSwipe } from "../lib/back-button";
 import { focusWhenShown } from "../lib/in-front";
+import { watchNetwork } from "../core/network-watch";
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Root,
@@ -45,6 +46,8 @@ function Root() {
   useEffect(() => focusWhenShown(), []);
   // Swiping in from the left edge goes back too, on touch screens.
   useEffect(() => handleEdgeSwipe(), []);
+  // Another network, or back from sleep: connections are checked at once.
+  useEffect(() => watchNetwork(), []);
 
   return (
     // Movement follows the system's reduced-motion setting everywhere.

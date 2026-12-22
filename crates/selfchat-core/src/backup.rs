@@ -71,6 +71,10 @@ pub(crate) struct BackupData {
     /// Wallpapers, and when each was set or taken away.
     #[serde(default)]
     pub wallpapers: Vec<WallpaperRow>,
+    /// The communities you're in, so a new device or a restore is in them
+    /// too.
+    #[serde(default)]
+    pub communities: Vec<CommunityCopy>,
     /// When it was made (ms), sealed in with the rest, so a mailbox server
     /// can't pass an older backup off as the latest. 0 for backups made
     /// before this was kept.
@@ -86,6 +90,56 @@ pub(crate) struct GifFavoriteCopy {
     pub gif: GifInfo,
     pub data: String,
     pub added_at: i64,
+}
+
+/// A community you're in, in a backup, a new device's link or a note to
+/// your other devices: where it is, and its own key if you made it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommunityCopy {
+    pub id: String,
+    pub server: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub relay: Option<String>,
+    /// The community's secret key in base64, for one you made.
+    #[serde(default)]
+    pub secret: Option<String>,
+    /// The last event seen from its server, so old ones aren't news.
+    #[serde(default)]
+    pub last_event: i64,
+}
+
+impl CommunityCopy {
+    /// One community as kept in `store`.
+    pub fn of(store: &Store, c: crate::store::StoredCommunity) -> Result<Self> {
+        let secret = store.community_secret(&c.id)?.map(|k| base64::engine::general_purpose::STANDARD.encode(k));
+        Ok(Self { id: c.id, server: c.server, name: c.name, relay: c.relay, secret, last_event: c.last_event })
+    }
+
+    /// Keeps it in `store`. One that doesn't read is left out.
+    pub fn keep(&self, store: &Store, now: i64) -> Result<()> {
+        let valid = |v: &str| !v.is_empty() && v.len() <= 128;
+        if !valid(&self.id) || !valid(&self.server) || crate::net::endpoint_id(&self.server).is_err() {
+            return Ok(());
+        }
+        let secret = match &self.secret {
+            Some(k) => match base64::engine::general_purpose::STANDARD.decode(k) {
+                Ok(k) if k.len() == 32 => Some(k),
+                _ => None,
+            },
+            None => None,
+        };
+        let stored = crate::store::StoredCommunity {
+            id: self.id.clone(),
+            server: self.server.clone(),
+            name: self.name.chars().take(100).collect(),
+            relay: self.relay.clone().filter(|r| r.len() <= 512),
+            last_event: self.last_event.max(0),
+        };
+        store.add_community(&stored, secret.as_deref(), now)
+    }
 }
 
 /// One of your mailboxes, in a backup or a new device's link.
@@ -139,6 +193,7 @@ impl BackupData {
                 .map(|(gif, data, added_at)| GifFavoriteCopy { gif, data: base64::engine::general_purpose::STANDARD.encode(data), added_at })
                 .collect(),
             wallpapers: store.wallpapers()?,
+            communities: store.communities()?.into_iter().map(|c| CommunityCopy::of(store, c)).collect::<Result<_>>()?,
             made_at: crate::now_ms(),
         })
     }
@@ -209,6 +264,10 @@ impl BackupData {
             }
             for w in &self.wallpapers {
                 s.put_wallpaper(&w.place, w.wallpaper.as_ref(), w.changed_at)?;
+            }
+            let now = crate::now_ms();
+            for c in &self.communities {
+                c.keep(s, now)?;
             }
             for f in &self.gif_favorites {
                 // One that doesn't read is left out, not the whole restore.

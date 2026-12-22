@@ -81,7 +81,16 @@ pub(crate) enum OwnNote {
     DeviceName { device: String, name: String },
     /// The sending device's name and how it signed in, sent to a device of
     /// yours it just met.
-    SignedIn { name: String, way: Option<crate::SignInWay> },
+    SignedIn {
+        name: String,
+        way: Option<crate::SignInWay>,
+        /// What it runs on ("android", "windows", ...). Missing from older versions.
+        #[serde(default)]
+        platform: Option<String>,
+        /// Its version of selfchat. Missing from older versions.
+        #[serde(default)]
+        version: Option<String>,
+    },
     /// You added `device` to your account from the sending one at `at` (ms).
     DeviceLinked { device: String, name: String, at: i64 },
     /// You said on the sending device that signing in on `device` was you.
@@ -93,12 +102,44 @@ pub(crate) enum OwnNote {
     /// When your messages reached people and were read, as the sending
     /// device saw it.
     Receipts { receipts: Vec<ReceiptCopy> },
+    /// You joined or made a community on the sending device.
+    CommunityJoined { community: crate::backup::CommunityCopy },
+    /// Ask another device for communities missing here.
+    CommunitiesWanted { known: Vec<String> },
+    /// You left a community on the sending device, or it was deleted.
+    CommunityLeft { id: String },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
 }
 
 impl Core {
+    pub fn request_communities(&self) -> Result<()> {
+        self.with(|s| self.ask_for_communities(s))
+    }
+
+    pub(crate) fn ask_for_communities(&self, s: &Session) -> Result<()> {
+        let known = s.store.communities()?.into_iter().map(|c| c.id).collect();
+        let note = OwnNote::CommunitiesWanted { known };
+        for d in s.store.my_devices()?.into_iter().filter(|d| !d.is_new && d.device != s.my_device()) {
+            self.tell_one(s, &d.device, &note)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn send_communities(&self, s: &Session, device: &str, known: &[String]) -> Result<()> {
+        if !s.store.my_devices()?.iter().any(|d| d.device == device && !d.is_new) {
+            return Ok(());
+        }
+        for c in s.store.communities()? {
+            if !known.contains(&c.id) {
+                let community = crate::backup::CommunityCopy::of(&s.store, c)?;
+                self.tell_one(s, device, &OwnNote::CommunityJoined { community })?;
+            }
+        }
+        Ok(())
+    }
+
     /// Sends a note to your other devices. Does nothing when you have none.
     pub(crate) fn tell_own(&self, s: &Session, note: &OwnNote) -> Result<()> {
         let mine = s.my_device();
@@ -233,6 +274,19 @@ impl Core {
                 self.apply_rail(s, rail, at)?;
                 events.push(CoreEvent::Profile);
             }
+            OwnNote::CommunitiesWanted { known } => {
+                self.send_communities(s, &from.device, &known)?;
+            }
+            OwnNote::CommunityJoined { community } => {
+                community.keep(&s.store, now_ms())?;
+                // Connect to its server now, not at the next round.
+                self.wake();
+                events.push(CoreEvent::Community { community_id: community.id, channel: None });
+            }
+            OwnNote::CommunityLeft { id } => {
+                s.store.remove_community(&id)?;
+                events.push(CoreEvent::Community { community_id: id, channel: None });
+            }
             OwnNote::Wallpaper { place, wallpaper, at } => {
                 self.apply_wallpaper(s, &place, wallpaper, at)?;
                 events.push(CoreEvent::Profile);
@@ -254,7 +308,12 @@ impl Core {
                 self.note_key_changed(s, &words, change)?;
             }
             OwnNote::DeviceRemoved { device, at } => {
-                if device != s.my_device() {
+                if device == s.my_device() {
+                    // A device still awaiting approval cannot sign us out.
+                    if from.device != device && s.store.my_devices()?.iter().any(|d| d.device == from.device && !d.is_new) {
+                        return Ok(vec![CoreEvent::SignedOut]);
+                    }
+                } else {
                     self.remove_device_in(s, &device, false)?;
                     s.store.mark_device_removed(&device, at)?;
                     s.store.put_device_removal(&s.me(), &device, at)?;
@@ -278,8 +337,18 @@ impl Core {
                 self.apply_device_name(s, &device, &name)?;
                 events.push(CoreEvent::Devices);
             }
-            OwnNote::SignedIn { name, way } => {
+            OwnNote::SignedIn { name, way, platform, version } => {
+                // Devices added before community sync need a first copy too.
+                // Reply once so either device can be the last one to update.
+                let catch_up = platform.is_some() && s.store.my_devices()?.iter().any(|d| {
+                    d.device == from.device && d.platform.is_none() && !d.is_new
+                });
                 self.apply_signed_in(s, &from.device, &name, way)?;
+                self.apply_device_about(s, &from.device, platform.as_deref(), version.as_deref())?;
+                if catch_up {
+                    self.introduce_to(s, &from.device)?;
+                    self.send_communities(s, &from.device, &[])?;
+                }
                 events.push(CoreEvent::Devices);
             }
             OwnNote::DeviceLinked { device, name, at } => {

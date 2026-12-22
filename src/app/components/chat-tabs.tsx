@@ -124,7 +124,7 @@ export function ChatTabs({ account }: { account: string }) {
                 { label: "Close tab", icon: <X />, run: () => close(tab.path) },
                 { label: "Close all other tabs", icon: null, disabled: tabs.length < 2, run: () => close(tab.path, true) },
               ]), { about: { name: item.name, color: item.color, picture: <TabIcon item={item} small /> } })}
-              className={cn("group/tab flex h-8 w-44 shrink-0 items-center rounded-[10px] pr-1 max-lg:w-32",
+              className={cn("group/tab flex h-8 w-44 shrink-0 items-center rounded-[10px] pr-1 max-lg:w-32 max-md:h-10",
                 selected ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg")}>
               <button type="button" aria-current={selected ? "page" : undefined}
                 aria-label={item.name + " · " + item.detail} data-tooltip={item.name + " · " + item.detail} data-tooltip-side="bottom"
@@ -148,8 +148,8 @@ export function ChatTabs({ account }: { account: string }) {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button type="button" aria-label="New tab" data-tooltip="New tab" data-tooltip-side="bottom"
-            className="grid size-8 shrink-0 place-items-center rounded-[10px] text-muted hover:bg-hover hover:text-fg aria-expanded:bg-surface-2">
-            <Plus className="size-4" />
+            className="grid size-8 shrink-0 place-items-center rounded-[10px] text-muted hover:bg-hover hover:text-fg aria-expanded:bg-surface-2 max-md:size-10">
+            <Plus className="size-4 max-md:size-6" />
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" aria-label="New tab" className="w-[356px]">

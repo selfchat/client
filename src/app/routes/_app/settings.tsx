@@ -96,7 +96,8 @@ import { makeAvatar } from "../../lib/avatar-image";
 import { decodeSound, playRaw, type SoundName } from "../../core/sounds";
 import { MAX_SECONDS, readSoundFile, useCustomSound } from "../../lib/custom-sound";
 import { PasswordManagerDialog, ReplaceWordsDialog, SaveWordsActions, WordsGrid, useWaysBack } from "../../components/recovery";
-import { signedIn, useAnswerNewDevice } from "../../components/new-device";
+import { deviceDetails } from "../../lib/device";
+import { DeviceIdentity, signedIn, useAnswerNewDevice } from "../../components/new-device";
 import { dateTime } from "../../lib/format";
 import { usePeopleActions } from "../../components/people";
 import { AddServer } from "../../components/mailbox-setup";
@@ -1036,6 +1037,9 @@ function DevicesSection() {
   const remove = useRemoveDevice();
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
+  const [known, setKnown] = useState<string[]>([]);
+  const arrivals = devices.filter((d) => !known.includes(d.id) && !d.isNew && !d.thisDevice);
+  const linked = arrivals.find((d) => d.name === added) ?? (arrivals.length === 1 ? arrivals[0] : undefined);
   const [leaving, setLeaving] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const answer = useAnswerNewDevice(() => setReplacing(true));
@@ -1045,52 +1049,65 @@ function DevicesSection() {
       title="Your devices"
       description="Use selfchat on all your devices, with the same friends and chats on each."
     >
+      <Button variant="primary" className="mb-4" onClick={() => {
+        setKnown(devices.map((d) => d.id));
+        setAdded(null);
+        setAdding(true);
+      }}>
+        <Smartphone /> Add a device
+      </Button>
+      <Dialog open={adding} onClose={() => setAdding(false)} title={added ? "Device added" : "Add a device"}
+        description={added ? "Your chats are on the new device now." : undefined}>
+        {added ? (
+          <div role="status" className="flex flex-col gap-4 text-left">
+            {linked ? <DeviceIdentity device={linked} /> : <p className="[overflow-wrap:anywhere]">{added}</p>}
+            <Button variant="primary" className="self-end" onClick={() => setAdding(false)}>Done</Button>
+          </div>
+        ) : adding && <AddDevicePanel onAdded={setAdded} onClose={() => setAdding(false)} />}
+      </Dialog>
       <div className={settingsList}>
-        {devices.map((d) => (
-          <Row
-            key={d.id}
-            title={
-              <span className="flex min-w-0 items-center gap-2">
-                <DeviceIcon name={d.name} />
-                <DeviceName id={d.id} name={d.name} thisDevice={d.thisDevice} />
-                {d.thisDevice && <span className="shrink-0 text-[12px] font-normal text-faint">This device</span>}
-              </span>
-            }
-            detail={
-              <>
-                {!d.thisDevice && <>{d.online ? "Online" : d.lastSeen ? `Last seen ${dateTime(d.lastSeen)}` : "Not seen yet"}. </>}
-                {signedIn(d)}.
-                {d.isNew && <span className="block text-warning">Was this you? If not, remove it and replace your recovery words.</span>}
-              </>
-            }
-          >
-            {d.isNew ? (
-              <>
-                <Button size="sm" disabled={answer.busy} onClick={() => answer.mine(d.id)}>
-                  It was me
+        {[...devices].sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice)).map((d) => (
+          <article key={d.id} className={cn("flex flex-wrap items-center gap-3 border-b border-line py-4 text-[14px]", d.isNew && "bg-warning/10 px-3")}>
+            <div className="min-w-0 flex-auto basis-64">
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                {d.thisDevice && <span className="font-medium text-volt-text">This device</span>}
+                {d.online ? <><StatusDot state="ok" /> Online</> : d.lastSeen ? "Last seen " + dateTime(d.lastSeen) : "Not seen yet"}
+              </div>
+              <DeviceIdentity device={d}>
+                <DeviceName id={d.id} name={deviceDetails(d).title} thisDevice={d.thisDevice} />
+              </DeviceIdentity>
+              <p className="mt-2 text-[13px] text-muted">{signedIn(d)}.</p>
+              {d.isNew && <p className="mt-2 text-[13px] font-medium text-warning">Was this you? If not, remove it and replace your recovery words.</p>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {d.isNew ? (
+                <>
+                  <Button size="sm" disabled={answer.busy} onClick={() => answer.mine(d.id)}>
+                    It was me
+                  </Button>
+                  <Button size="sm" variant="danger" disabled={answer.busy} onClick={() => answer.notMine(d.id)}>
+                    That wasn't me
+                  </Button>
+                </>
+              ) : d.thisDevice ? (
+                <Button size="sm" variant="ghost" className="text-danger" onClick={() => setLeaving(true)}>
+                  Sign out
                 </Button>
-                <Button size="sm" variant="danger" disabled={answer.busy} onClick={() => answer.notMine(d.id)}>
-                  That wasn't me
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={remove.isPending}
+                  onClick={() => {
+                    if (confirm(`Remove ${deviceDetails(d).title}? It will stop getting your messages, and only comes back if you add it again.`))
+                      remove.mutate(d.id);
+                  }}
+                >
+                  Remove
                 </Button>
-              </>
-            ) : d.thisDevice ? (
-              <Button size="sm" variant="danger" onClick={() => setLeaving(true)}>
-                Sign out
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={remove.isPending}
-                onClick={() => {
-                  if (confirm(`Remove ${d.name}? It will stop getting your messages, and only comes back if you add it again.`))
-                    remove.mutate(d.id);
-                }}
-              >
-                Remove
-              </Button>
-            )}
-          </Row>
+              )}
+            </div>
+          </article>
         ))}
       </div>
       {answer.error && (
@@ -1100,25 +1117,6 @@ function DevicesSection() {
       )}
 
       <RemoveDeviceDialog open={leaving} onClose={() => setLeaving(false)} />
-      {added && (
-        <p className="mt-3 flex items-center gap-2 text-[13px] text-muted">
-          <StatusDot state="ok" /> Added {added}. Your chats are on it now.
-        </p>
-      )}
-
-      {adding ? (
-        <AddDevicePanel
-          onAdded={(name) => {
-            setAdded(name);
-            setAdding(false);
-          }}
-          onClose={() => setAdding(false)}
-        />
-      ) : (
-        <Button className="mt-3" onClick={() => { setAdded(null); setAdding(true); }}>
-          <Smartphone /> Add a device
-        </Button>
-      )}
       <div className={`${settingsList} mt-4`}>
         <Row
           title="Lost a device"

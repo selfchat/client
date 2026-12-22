@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::types::{ChatKind, Message, MessageStatus, Profile, SearchFilter, SearchHas, Settings};
 
-const SCHEMA_VERSION: i64 = 43;
+const SCHEMA_VERSION: i64 = 44;
 
 /// A community you're in, as kept on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -537,8 +537,15 @@ CREATE TABLE device_removals (
 );
 ";
 
+/// What each of your devices runs on (`platform`: "android", "windows",
+/// "macos", "linux", "ios") and which version of selfchat, as it said.
+const MIGRATION_44: &str = "
+ALTER TABLE my_devices ADD COLUMN platform TEXT;
+ALTER TABLE my_devices ADD COLUMN version TEXT;
+";
+
 /// Every step, in order: `MIGRATIONS[n - 1]` takes the database to version n.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_40, MIGRATION_41, MIGRATION_42, MIGRATION_43];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13, MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24, MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35, MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_40, MIGRATION_41, MIGRATION_42, MIGRATION_43, MIGRATION_44];
 
 /// Whether a step failed because something an earlier step makes isn't
 /// there.
@@ -619,6 +626,10 @@ pub struct MyDeviceRow {
     pub signed_in: Option<crate::SignInWay>,
     /// It signed in without you adding it, and you haven't said it was you.
     pub is_new: bool,
+    /// What it runs on ("android", "windows", ...), once it said.
+    pub platform: Option<String>,
+    /// Which version of selfchat it has, once it said.
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -960,6 +971,11 @@ impl Store {
             Ok(StoredCommunity { id: r.get(0)?, server: r.get(1)?, name: r.get(2)?, relay: r.get(3)?, last_event: r.get(4)? })
         })?;
         rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
+    /// The community's own secret key, kept for a community you made.
+    pub fn community_secret(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.conn.query_row("SELECT secret FROM communities WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
     }
 
     /// Remembers a community you made or joined. Joining again keeps what's
@@ -2450,7 +2466,7 @@ impl Store {
 
     pub fn my_devices(&self) -> Result<Vec<MyDeviceRow>> {
         let mut stmt =
-            self.conn.prepare("SELECT device, name, added_at, last_seen, signed_in, is_new FROM my_devices WHERE met = 1 ORDER BY added_at")?;
+            self.conn.prepare("SELECT device, name, added_at, last_seen, signed_in, is_new, platform, version FROM my_devices WHERE met = 1 ORDER BY added_at")?;
         let rows = stmt.query_map([], |r| {
             Ok(MyDeviceRow {
                 device: r.get(0)?,
@@ -2459,6 +2475,8 @@ impl Store {
                 last_seen: r.get(3)?,
                 signed_in: r.get::<_, Option<String>>(4)?.and_then(|h| crate::SignInWay::parse(&h)),
                 is_new: r.get(5)?,
+                platform: r.get(6)?,
+                version: r.get(7)?,
             })
         })?;
         rows.map(|r| r.map_err(Into::into)).collect()
@@ -2484,6 +2502,16 @@ impl Store {
         self.conn.execute(
             "UPDATE my_devices SET added_at = ?2, signed_in = COALESCE(?3, signed_in) WHERE device = ?1",
             params![device, at, way.map(crate::SignInWay::as_str)],
+        )?;
+        Ok(())
+    }
+
+    /// What one of your devices runs on and its version of selfchat, as it
+    /// said. A missing value keeps the one known.
+    pub fn set_my_device_about(&self, device: &str, platform: Option<&str>, version: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE my_devices SET platform = COALESCE(?2, platform), version = COALESCE(?3, version) WHERE device = ?1",
+            params![device, platform, version],
         )?;
         Ok(())
     }

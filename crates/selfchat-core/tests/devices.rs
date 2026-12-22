@@ -56,6 +56,40 @@ async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_a_phone_signs_it_out_online_or_when_it_reconnects() {
+    for online in [true, false] {
+        let lookup = MemoryLookup::new();
+        let board = DeviceCodeBoard::default();
+        let mut laptop = Device::new("Alice");
+        let mut phone = Device::blank();
+        let (account, needed) = laptop.core.link_payload().unwrap();
+        let setup = phone.core.complete_link(&selfchat_proto::identity::DeviceKey::generate(), account, needed).unwrap();
+        laptop.core.finish_link("Phone", &setup.cert, &setup.key_packages).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        phone.core.set_event_sink(move |event| {
+            if matches!(event, selfchat_core::CoreEvent::SignedOut) {
+                let _ = tx.send(());
+            }
+        });
+        laptop.go_online(&lookup, &board).await;
+        if online {
+            phone.go_online(&lookup, &board).await;
+        }
+        laptop.core.remove_device(&setup.cert.device).unwrap();
+        if !online {
+            assert!(phone.core.has_account());
+            phone.go_online(&lookup, &board).await;
+        }
+        eventually("the removed phone signs out", || rx.try_recv().is_ok()).await;
+        assert!(!phone.core.has_account());
+        assert!(phone.core.state().unwrap().profile.is_none());
+        assert!(phone.core.recovery_words().is_err());
+        assert!(laptop.core.has_account());
+        assert_eq!(laptop.core.devices().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn link_a_device_and_stay_in_sync() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "warn".into()))
@@ -359,4 +393,53 @@ async fn the_sending_device_hears_back_when_the_new_one_stops_at_once() {
     assert_eq!(devices.len(), 2);
     assert!(devices.iter().any(|d| d.name == name), "the new device is recorded by name: {devices:?}");
     assert!(laptop.core.has_account());
+}
+
+/// The account reached the new device, but the answer it sent back was lost
+/// on the way (the connection dropped as it arrived), so the device that
+/// sent the account never recorded the new one. Once both are online, it
+/// still learns the new device's name, what it runs on, its version, and
+/// that it was added from another of your devices.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_link_answer_still_names_the_new_device() {
+    let lookup = MemoryLookup::new();
+    let board = DeviceCodeBoard::default();
+    let mut computer = Device::new("Alice");
+    let mut bob = Device::new("Bob");
+    computer.go_online(&lookup, &board).await;
+    bob.go_online(&lookup, &board).await;
+    let chat = computer.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    computer.core.send_message(&chat, "first").unwrap();
+    eventually("Bob gets it", || bob.bodies(&chat).len() == 1).await;
+
+    let mut phone = Device::blank();
+    let (account, key_packages) = computer.core.link_payload().unwrap();
+    let key = selfchat_proto::identity::DeviceKey::generate();
+    let setup = phone.core.complete_link(&key, account, key_packages).unwrap();
+    // The computer never hears back: no finish_link.
+    assert_eq!(computer.core.devices().unwrap().len(), 1);
+
+    // The phone already knows what the computer runs on, from the link.
+    let on_phone = phone.core.devices().unwrap();
+    let computer_seen = on_phone.iter().find(|d| !d.this_device).unwrap();
+    assert_eq!(computer_seen.platform.as_deref(), Some(std::env::consts::OS));
+    assert!(computer_seen.version.is_some());
+
+    phone.go_online(&lookup, &board).await;
+    let phone_id = setup.cert.device.clone();
+    eventually("the computer learns the phone's name, kind and version", || {
+        computer.core.devices().unwrap().iter().any(|d| {
+            d.id == phone_id
+                && d.name == selfchat_core::this_device_name()
+                && d.platform.as_deref() == Some(std::env::consts::OS)
+                && d.version.as_deref() == Some(env!("CARGO_PKG_VERSION"))
+                && d.signed_in == Some(selfchat_core::SignInWay::Linked)
+        })
+    })
+    .await;
+
+    // And it's in your chats: Bob's next message reaches it too.
+    eventually("the phone joins the chat", || phone.core.chats().unwrap().iter().any(|c| c.id == chat && c.ready)).await;
+    bob.core.send_message(&chat, "hi both").unwrap();
+    eventually("the phone gets it", || phone.bodies(&chat).len() == 2).await;
 }

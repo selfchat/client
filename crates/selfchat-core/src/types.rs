@@ -1698,6 +1698,8 @@ pub struct CheckItem {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CoreEvent {
+    /// Another trusted device removed this one from the account.
+    SignedOut,
     /// The chat list changed (new chat, title, members, last message).
     Chats,
     /// Messages in one chat changed (new message, delivered, read).
@@ -2014,6 +2016,11 @@ pub struct DeviceInfo {
     /// It signed in without you adding it here, and is waiting for you to
     /// say whether it was you.
     pub is_new: bool,
+    /// What it runs on: "android", "windows", "macos", "linux" or "ios".
+    /// None until it says.
+    pub platform: Option<String>,
+    /// Its version of selfchat, like "0.29.3". None until it says.
+    pub version: Option<String>,
 }
 
 /// How a device signed in to its account.
