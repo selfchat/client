@@ -433,8 +433,6 @@ function ChatMessageRow({
       style={{ ...(tinted ? tintVars(mineColor) : {}), touchAction: TOUCH ? "pan-y" : undefined }}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
-        // Holding a message opens its menu (with Copy text), not a selection under it.
-        TOUCH && !editing && "select-none [-webkit-touch-callout:none]",
         continued && !m.replyTo ? "py-0.5" : "mt-2 pt-1.5 pb-0.5",
         mentionsMe ? "border-l-2 border-warning bg-warning/8 pl-[14px]" : tinted ? MINE_CLASS : "hover:bg-hover/60",
         !tinted && (menu || picker) && "bg-hover/60",
@@ -515,7 +513,8 @@ function ChatMessageRow({
           !cardOnly &&
           !(m.embed && !quiet && linkOnly(m.body, m.embed.url)) && (
             <div
-              data-selectable
+              // On a touch screen, holding opens the menu (with Copy text) instead.
+              data-selectable={TOUCH ? undefined : ""}
               className={cn(
                 "message-text whitespace-pre-wrap break-words",
                 failed ? "text-danger" : "text-fg/90",
