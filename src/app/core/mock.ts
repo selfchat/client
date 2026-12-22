@@ -1928,6 +1928,7 @@ export const mockApi: CoreApi = {
   listMailboxes: async () => delay(demoNodes, 0),
   // The sample communities live in communities.ts; real ones need a community server.
   async requestCommunities() {},
+  async networkChanged() {},
   async listCommunities() {
     return [];
   },

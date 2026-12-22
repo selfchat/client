@@ -265,6 +265,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             mic_test_levels,
             stop_mic_test,
             list_communities,
+            network_changed,
             request_communities,
             get_community,
             preview_community_invite,

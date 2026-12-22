@@ -211,6 +211,10 @@ pub struct Net {
     /// A number per read of each community, so a read that answers after a
     /// newer one doesn't put back an older name or member list.
     community_reads: Mutex<HashMap<String, u64>>,
+    /// Communities last read as offline because their server didn't answer,
+    /// and the servers being asked again for them.
+    community_unanswered: Mutex<HashSet<String>>,
+    community_rechecks: Mutex<HashSet<String>>,
     /// Wakes the community loop: your name may have changed.
     community_wake: Arc<Notify>,
     /// Channel messages on their way to their server, by nonce.
@@ -390,6 +394,8 @@ impl Net {
             community_features: Mutex::new(HashMap::new()),
             latest_releases: Default::default(),
             community_reads: Mutex::new(HashMap::new()),
+            community_unanswered: Mutex::default(),
+            community_rechecks: Mutex::default(),
             community_wake: Arc::new(Notify::new()),
             community_sending: Mutex::new(HashSet::new()),
             community_flushes: Mutex::new(HashMap::new()),
@@ -738,6 +744,15 @@ impl Net {
             }
             self.hints.add_endpoint_info(addr);
         }
+    }
+
+    /// The device may have moved to another network (Wi-Fi to mobile data)
+    /// or just woken up. Android doesn't let the network layer see that for
+    /// itself, so the app says so; harmless when nothing changed.
+    pub async fn network_changed(&self) {
+        self.endpoint.network_change().await;
+        self.wake();
+        self.community_wake.notify_one();
     }
 
     fn add_hint(&self, id: &str, relay: Option<&str>) {

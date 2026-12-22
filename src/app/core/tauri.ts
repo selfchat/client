@@ -264,6 +264,7 @@ export const tauriApi: CoreApi = {
   listMailboxes: () => un(commands.listMailboxes()),
   listCommunities: () => un(commands.listCommunities()),
   requestCommunities: () => un(commands.requestCommunities()).then(() => {}),
+  networkChanged: () => un(commands.networkChanged()).then(() => {}),
   getCommunity: (id) => un(commands.getCommunity(id)),
   previewCommunityInvite: (link) => un(commands.previewCommunityInvite(link)),
   joinCommunity: (link) => un(commands.joinCommunity(link)),

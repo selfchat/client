@@ -59,6 +59,9 @@ pub struct CommunityView {
     pub server_can: CommunityServerCan,
     /// Its server couldn't be reached: only the name is known.
     pub offline: bool,
+    /// Why the server turned this device away, in its words, when it was
+    /// reached but refused (with `offline`).
+    pub refused: Option<String>,
 }
 
 /// What a community's server can do besides the basics: an older server
@@ -348,6 +351,7 @@ pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str, feature
         banner: state.summary.banner,
         server_can: CommunityServerCan::from_features(features),
         offline: false,
+        refused: None,
     }
 }
 
@@ -375,6 +379,7 @@ pub(crate) fn offline_view(c: &StoredCommunity) -> CommunityView {
         banner: None,
         server_can: CommunityServerCan::default(),
         offline: true,
+        refused: None,
     }
 }
 

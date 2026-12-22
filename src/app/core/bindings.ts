@@ -2146,6 +2146,18 @@ async listCommunities() : Promise<Result<CommunityView[], CommandError>> {
 }
 },
 /**
+ * The device moved to another network or woke up: connections are checked
+ * at once instead of after they time out.
+ */
+async networkChanged() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("network_changed") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Ask your other devices for any communities missing on this one.
  */
 async requestCommunities() : Promise<Result<null, CommandError>> {
@@ -3521,7 +3533,12 @@ serverCan: CommunityServerCan;
 /**
  * Its server couldn't be reached: only the name is known.
  */
-offline: boolean }
+offline: boolean; 
+/**
+ * Why the server turned this device away, in its words, when it was
+ * reached but refused (with `offline`).
+ */
+refused: string | null }
 /**
  * Someone in a voice channel.
  */

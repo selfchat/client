@@ -3,6 +3,7 @@
 //! request per stream, and a live subscription per server that catches up
 //! on what was missed and then streams changes.
 
+use std::collections::HashSet;
 use std::sync::Weak;
 use std::time::Duration;
 
@@ -26,6 +27,11 @@ const SYNC_EVERY: Duration = Duration::from_secs(15);
 /// A slower one shows offline, and its subscription reads it again once it
 /// answers.
 const LIST_WAIT: Duration = Duration::from_secs(8);
+/// How long an open connection may stay quiet before a read also tries a
+/// new one: the old one may have died while a phone slept.
+const QUIET_CONNECTION: Duration = Duration::from_secs(3);
+/// How often a server that didn't answer is asked again.
+const RECHECK_EVERY: Duration = Duration::from_secs(3);
 
 fn unexpected() -> Error {
     Error::Protocol("The community server gave an unexpected answer.".into())
@@ -285,9 +291,20 @@ impl Net {
         };
         // Not answering within the list's wait counts as offline, so the app
         // says so in seconds rather than after every connection attempt.
-        let read = tokio::time::timeout(LIST_WAIT, self.community_call(&c.server, &CommunityRequest::Community { community: c.id.clone() }))
+        let read = tokio::time::timeout(LIST_WAIT, self.read_community(&c.server, &CommunityRequest::Community { community: c.id.clone() }))
             .await
             .unwrap_or_else(|_| Err(Error::Network("The community server took too long to answer.".into())));
+        {
+            let mut unanswered = self.community_unanswered.lock().expect("community unanswered lock");
+            if matches!(read, Err(Error::Network(_))) {
+                // Asked again until it answers, then the app is told.
+                if unanswered.insert(c.id.clone()) {
+                    self.community_wake.notify_one();
+                }
+            } else {
+                unanswered.remove(&c.id);
+            }
+        }
         match read {
             Ok(CommunityResponse::Community { community }) => {
                 let newest = self.community_reads.lock().unwrap_or_else(|e| e.into_inner()).get(&c.id) == Some(&ticket);
@@ -312,7 +329,73 @@ impl Net {
         }
     }
 
-    /// Every community you're in, each read from its server at once.
+    /// A read, over the open connection if there is one. If that stays
+    /// quiet, a new one is tried next to it, and the first answer counts.
+    async fn read_community(&self, server: &str, req: &CommunityRequest) -> Result<CommunityResponse> {
+        let first = self.community_call(server, req);
+        tokio::pin!(first);
+        let slot = self.community_conns.lock().expect("community conns lock").get(&endpoint_id(server)?).cloned();
+        // Busy or empty: it's connecting already, and a second try wouldn't help.
+        let open = slot.and_then(|s| s.try_lock().ok().and_then(|c| c.as_ref().map(|c| c.stable_id())));
+        let Some(open) = open else { return first.await };
+        if let Ok(res) = tokio::time::timeout(QUIET_CONNECTION, &mut first).await {
+            return res;
+        }
+        self.drop_quiet_conn(server, open);
+        tokio::select! {
+            res = &mut first => res,
+            res = self.community_call(server, req) => res,
+        }
+    }
+
+    /// Forgets a server's connection if it's still the one that went quiet.
+    fn drop_quiet_conn(&self, server: &str, quiet: usize) {
+        let Ok(id) = endpoint_id(server) else { return };
+        let slot = self.community_conns.lock().expect("community conns lock").get(&id).cloned();
+        let Some(slot) = slot else { return };
+        let Ok(mut slot) = slot.try_lock() else { return };
+        if slot.as_ref().is_some_and(|c| c.stable_id() == quiet) {
+            *slot = None;
+        }
+    }
+
+    /// Asks the servers that didn't answer again, and says so once one
+    /// does, so the app never keeps showing a community as offline after
+    /// its server is back. A live subscription can outlast a short silence,
+    /// so its end can't be what tells the app.
+    fn recheck_unanswered(&self) {
+        let unanswered = self.community_unanswered.lock().expect("community unanswered lock").clone();
+        if unanswered.is_empty() {
+            return;
+        }
+        let Ok(known) = self.core.known_communities() else { return };
+        self.community_unanswered
+            .lock()
+            .expect("community unanswered lock")
+            .retain(|id| known.iter().any(|c| c.id == *id));
+        for server in known.into_iter().filter(|c| unanswered.contains(&c.id)).map(|c| c.server).collect::<HashSet<_>>() {
+            if !self.community_rechecks.lock().expect("community rechecks lock").insert(server.clone()) {
+                continue;
+            }
+            let weak = self.weak();
+            tokio::spawn(async move {
+                let Some(n) = weak.upgrade() else { return };
+                let res = n.read_community(&server, &CommunityRequest::Info).await;
+                n.community_rechecks.lock().expect("community rechecks lock").remove(&server);
+                if matches!(res, Err(Error::Network(_))) {
+                    return;
+                }
+                for c in n.core.known_communities().unwrap_or_default().iter().filter(|c| c.server == server) {
+                    if n.community_unanswered.lock().expect("community unanswered lock").remove(&c.id) {
+                        n.core.community_changed(&c.id, None);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Every community you're in, each read from its server at once. One
+    /// whose server refuses this device says why.
     pub async fn communities(&self) -> Result<Vec<CommunityView>> {
         let known = self.core.known_communities()?;
         let mut reads = tokio::task::JoinSet::new();
@@ -321,20 +404,20 @@ impl Net {
             let id = c.id.clone();
             reads.spawn(async move {
                 let Some(n) = weak.upgrade() else { return (i, None) };
-                match tokio::time::timeout(LIST_WAIT, n.community(&id)).await {
-                    Ok(Ok(view)) => (i, Some(view)),
-                    Ok(Err(e)) => {
-                        tracing::debug!(community = %id, error = %e, "couldn't read a community");
-                        (i, None)
-                    }
-                    Err(_) => (i, None),
-                }
+                // It gives up by itself within `LIST_WAIT`.
+                (i, Some(n.community(&id).await))
             });
         }
         let mut views: Vec<CommunityView> = known.iter().map(communities::offline_view).collect();
         while let Some(Ok((i, view))) = reads.join_next().await {
-            if let Some(view) = view {
-                views[i] = view;
+            match view {
+                Some(Ok(view)) => views[i] = view,
+                Some(Err(Error::Protocol(why))) => {
+                    tracing::debug!(community = %views[i].id, error = %why, "a community server refused this device");
+                    views[i].refused = Some(why);
+                }
+                Some(Err(e)) => tracing::debug!(community = %views[i].id, error = %e, "couldn't read a community"),
+                None => {}
             }
         }
         Ok(views)
@@ -944,11 +1027,13 @@ impl Net {
                 n.share_removals();
                 n.share_games();
                 n.send_waiting_messages();
+                n.recheck_unanswered();
+                let every = if n.community_unanswered.lock().expect("community unanswered lock").is_empty() { SYNC_EVERY } else { RECHECK_EVERY };
                 // Woken early when something changes, such as your name.
                 let wake = n.community_wake.clone();
                 drop(n);
                 tokio::select! {
-                    _ = tokio::time::sleep(SYNC_EVERY) => {}
+                    _ = tokio::time::sleep(every) => {}
                     _ = wake.notified() => {}
                 }
             }

@@ -130,6 +130,8 @@ export interface Community {
   categories: Category[];
   /** Its community server can't be reached right now: only the name is known. */
   offline?: boolean;
+  /** Why its server turned this device away, in its words (with `offline`). */
+  refused?: string;
   /** What you may do in the community as a whole. */
   can: Permission[];
   /** The games members are playing, by identity: yours under your own. */
@@ -291,7 +293,12 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
         if (view) {
           const who = await people().catch(() => null);
           if (!who) return;
-          if (newest()) set((s) => s.communities.some((c) => c.id === id) ? s : { communities: [...s.communities, fromView(view, who)] });
+          if (newest())
+            set((s) => {
+              const old = s.communities.find((c) => c.id === id);
+              const next = fromView(view, who, old);
+              return { communities: old ? s.communities.map((c) => (c.id === id ? next : c)) : [...s.communities, next] };
+            });
         } else set((s) => ({ communities: s.communities.filter((c) => c.id !== id) }));
       }
     }
@@ -778,7 +785,7 @@ function order(list: Community[], id: string): number {
  * knows (muted, folded categories, unread counts) carries over from `old`.
  */
 export function fromView(v: CommunityView, who: People, old?: Community): Community {
-  if (v.offline && old) return { ...old, name: v.name || old.name, offline: true };
+  if (v.offline && old) return { ...old, name: v.name || old.name, offline: true, refused: v.refused ?? undefined };
   const roles: Role[] = [
     OWNER_ROLE,
     ...v.roles.map((r) => ({
@@ -868,6 +875,7 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       can: k.can,
     })),
     offline: v.offline,
+    refused: v.refused ?? undefined,
     can: v.can,
     playing: v.playing,
     emoji: v.emoji,
