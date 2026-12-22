@@ -29,3 +29,31 @@ specta = { version = "=2.0.0-rc.22", features = ["derive"] }
 # with one unit, for a binary that is barely larger or slower.
 lto = "thin"
 strip = true
+
+# Sound and the network, optimised in dev builds and tests too. Unoptimised,
+# a test with six devices in a call falls so far behind on a small machine
+# that healthy connections look like they went silent.
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+[profile.dev.package.sonora-agc2]
+opt-level = 3
+[profile.dev.package.sonora-common-audio]
+opt-level = 3
+[profile.dev.package.sonora-fft]
+opt-level = 3
+[profile.dev.package.sonora-ns]
+opt-level = 3
+[profile.dev.package.sonora-simd]
+opt-level = 3
+[profile.dev.package.nnnoiseless]
+opt-level = 3
+[profile.dev.package.opusic-sys]
+opt-level = 3
+[profile.dev.package.noq]
+opt-level = 3
+[profile.dev.package.noq-proto]
+opt-level = 3
+[profile.dev.package.noq-udp]
+opt-level = 3
