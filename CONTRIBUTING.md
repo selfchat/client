@@ -92,7 +92,7 @@ While both sides change together, use a path dependency locally, such as
 
 ## Releases
 
-- Desktop app: merging a pull request into `main` in selfchat/client
+- The app: merging a pull request into `main` in selfchat/client
   **only tags a version.** It goes up one patch (label the pull request
   `release:minor` or `release:major` for more, or `no-release` for no
   version), with the release notes in the tag.
@@ -100,8 +100,12 @@ While both sides change together, use a path dependency locally, such as
   update, not after each merge. It takes the newest tag and the notes of
   every tag since the last published release, so one release can bring
   many. The build (`.github/workflows/build.yml`) then publishes the
-  installers, the signed update feed and the notes on selfchat/client's
+  installers, Android's APK, the signed update feed and the notes on selfchat/client's
   releases page. `pnpm release --dry-run` only shows what it would bring.
+- **Android's signing key** is in the secrets `ANDROID_SIGNING_KEY` and
+  `ANDROID_SIGNING_PASSWORD`. Keep a copy somewhere safe outside GitHub:
+  phones refuse an update signed with any other key, and people would have
+  to uninstall selfchat, losing their account on that phone.
 - Servers: a `vX.Y.Z` tag in selfchat/mailbox-server or
   selfchat/community-server publishes that version on the repository's
   own releases page (Linux binaries and deploy files) and as a Docker

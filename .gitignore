@@ -42,6 +42,22 @@ src-tauri/gen/android/app/src/main/java/app/selfchat/*
 # it in, and Google's push (compiled only with a google-services.json,
 # which is never committed).
 !src-tauri/gen/android/build.gradle.kts
+# ...what Gradle needs to build the app anywhere, such as for a release
+# (.github/workflows/build.yml). Tauri writes the rest on each build.
+!src-tauri/gen/android/settings.gradle
+!src-tauri/gen/android/gradle.properties
+!src-tauri/gen/android/gradlew
+!src-tauri/gen/android/gradlew.bat
+!src-tauri/gen/android/gradle/
+!src-tauri/gen/android/buildSrc/
+src-tauri/gen/android/buildSrc/.gradle/
+src-tauri/gen/android/buildSrc/build/
+!src-tauri/gen/android/app/src/main/res/values/strings.xml
+!src-tauri/gen/android/app/src/main/res/values/themes.xml
+!src-tauri/gen/android/app/src/main/res/values/colors.xml
+!src-tauri/gen/android/app/src/main/res/values-night/
+!src-tauri/gen/android/app/src/main/res/layout/
+!src-tauri/gen/android/app/src/main/res/xml/file_paths.xml
 !src-tauri/gen/android/app/build.gradle.kts
 !src-tauri/gen/android/app/proguard-selfchat.pro
 !src-tauri/gen/android/app/src/fcm/
