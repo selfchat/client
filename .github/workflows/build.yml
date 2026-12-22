@@ -12,7 +12,12 @@ name: Build and publish
 # By hand:
 #   gh workflow run build.yml -R selfchat/client -f tag=v0.1.0
 #
-# Test build of any branch, nothing published:
+# Android's APK is signed with selfchat's own key (the secrets
+# ANDROID_SIGNING_KEY, the key store in base64, and ANDROID_SIGNING_PASSWORD).
+# A phone only updates to an APK signed with the same key.
+#
+# Test build of any branch, nothing published (the signed APK is kept with
+# the run for a week):
 #   gh workflow run build.yml -R selfchat/client -f tag=my-branch -f publish=false
 
 on:
@@ -60,7 +65,7 @@ jobs:
           if [ -z "$id" ]; then
             id=$(gh api -X POST "repos/$REPO/releases" \
               -f tag_name="$TAG" -f name="selfchat $TAG" -F draft=true \
-              -f body="Install it, pick a name, and send a friend your link. Already have selfchat? It updates itself." \
+              -f body="Install it, pick a name, and send a friend your link. Already have selfchat on a computer? It updates itself." \
               --jq .id)
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
@@ -168,9 +173,128 @@ jobs:
           includeUpdaterJson: true
           args: ${{ matrix.args }}
 
+  # The APK, in the same release as the computers' installers, so everyone
+  # gets the same version. The release waits for it.
+  android:
+    name: Android
+    needs: prepare
+    if: ${{ !cancelled() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+      NDK_VERSION: 27.2.12479018
+      BUILD_TOOLS: 37.0.0
+      # The certificate of selfchat's signing key. It's public: every APK has it.
+      CERTIFICATE: 4a8aa7496e348f87042c45378b9a072cbf729e1ecad47eabc538395e8d4de2e8
+    steps:
+      - name: Check out ${{ env.TAG }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Android tools
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdk" --licenses > /dev/null
+          "$sdk" --install "ndk;$NDK_VERSION" "build-tools;$BUILD_TOOLS" "platforms;android-37.0" > /dev/null
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          {
+            echo "JAVA_HOME=$JAVA_HOME_17_X64"
+            echo "NDK_HOME=$ndk"
+            echo "ANDROID_NDK_HOME=$ndk"
+            echo "ANDROID_NDK_ROOT=$ndk"
+            echo "ANDROID_NDK=$ndk"
+            # OpenSSL asks for a ranlib by a name newer NDKs no longer have.
+            echo "RANLIB_aarch64_linux_android=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib"
+          } >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android
+          cache-targets: true
+          cache-on-failure: true
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        env:
+          SELFCHAT_KLIPY_KEY: ${{ secrets.SELFCHAT_KLIPY_KEY }}
+        run: pnpm tauri android build --apk --split-per-abi --target aarch64
+
+      # Only this step sees the key.
+      - name: Sign
+        id: sign
+        env:
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$ANDROID_SIGNING_KEY" ] && [ -n "$ANDROID_SIGNING_PASSWORD" ] || { echo "::error::The secrets ANDROID_SIGNING_KEY and ANDROID_SIGNING_PASSWORD aren't set."; exit 1; }
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          version=$(node -p 'require("./package.json").version')
+          unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -name '*arm64*release-unsigned.apk')
+          [ "$(echo "$unsigned" | grep -c .)" = 1 ] || { echo "::error::Expected one APK, found: $unsigned"; exit 1; }
+          apk="$RUNNER_TEMP/selfchat_${version}_android-arm64.apk"
+          key="$RUNNER_TEMP/selfchat.jks"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf %s "$ANDROID_SIGNING_KEY" | base64 -d > "$key")
+          "$tools/zipalign" -f -P 16 4 "$unsigned" "$apk"
+          "$tools/apksigner" sign --ks "$key" --ks-pass env:ANDROID_SIGNING_PASSWORD --v4-signing-enabled false "$apk"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+
+      # A phone refuses an update signed with another key, or with an older version.
+      - name: Check the APK
+        env:
+          APK: ${{ steps.sign.outputs.apk }}
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          version=$(node -p 'require("./package.json").version')
+          "$tools/zipalign" -c -P 16 4 "$APK"
+          "$tools/apksigner" verify --print-certs "$APK" | tee certs.txt
+          grep -qi "certificate SHA-256 digest: $CERTIFICATE" certs.txt || { echo "::error::Not signed with selfchat's key."; exit 1; }
+          "$tools/aapt2" dump badging "$APK" > badging.txt
+          grep "^package:" badging.txt
+          grep -q "^package: name='app.selfchat' .*versionName='$version'" badging.txt || { echo "::error::Expected app.selfchat $version."; exit 1; }
+
+      - name: Keep the APK with the run (test build)
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: ${{ steps.sign.outputs.apk }}
+          retention-days: 7
+
+      - name: Upload
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE: ${{ needs.prepare.outputs.id }}
+          APK: ${{ steps.sign.outputs.apk }}
+        run: |
+          set -euo pipefail
+          name=$(basename "$APK")
+          # One left by an earlier try at this release is replaced.
+          for id in $(gh api --paginate "repos/$REPO/releases/$RELEASE/assets?per_page=100" --jq ".[] | select(.name == \"$name\") | .id"); do
+            gh api -X DELETE "repos/$REPO/releases/assets/$id"
+          done
+          gh api -X POST "https://uploads.github.com/repos/$REPO/releases/$RELEASE/assets?name=$name" \
+            -H "Content-Type: application/vnd.android.package-archive" --input "$APK" > /dev/null
+
   publish:
     name: Publish
-    needs: [prepare, build]
+    needs: [prepare, build, android]
     if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
     env:
@@ -197,7 +321,7 @@ jobs:
           {
             echo
             echo "---"
-            echo "Already have selfchat? It updates itself. New here? See the [README](https://github.com/selfchat/client#first-launch) for first-launch notes on Windows and Mac."
+            echo "Already have selfchat on a computer? It updates itself. On Android, open the new APK and choose Update. New here? See the [README](https://github.com/selfchat/client#first-launch) for first-launch notes on Windows, Mac and Android."
           } >> notes.md
           cat notes.md
           # Always with the tag: a draft changed without it loses its tag, and

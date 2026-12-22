@@ -5,21 +5,23 @@ nobody in the middle. Messages, files and calls are end-to-end encrypted,
 go straight from your device to your friends', and live on your own
 devices, not in someone's cloud.
 
-This is the app, for Windows, macOS and Linux, with iPhone and Android on
-the way. It's free and open source: read it, build it, change it, and help
+This is the app, for Windows, macOS, Linux and Android, with iPhone on the
+way. It's free and open source: read it, build it, change it, and help
 make it better.
 
 **[Download selfchat](https://github.com/selfchat/client/releases/latest)**
 
-| Your computer | Download |
+| Your device | Download |
 | --- | --- |
 | Windows 10 or 11 | `selfchat_x.y.z_x64-setup.exe` |
 | Mac with Apple silicon (M1 and later) | `selfchat_x.y.z_aarch64.dmg` |
 | Mac with an Intel processor | `selfchat_x.y.z_x64.dmg` |
 | Linux | `selfchat_x.y.z_amd64.AppImage`, or the `.deb` |
+| Android phone (Android 8 or newer) | `selfchat_x.y.z_android-arm64.apk` |
 
-Once installed, selfchat updates itself. Every update is signed, and the app
-checks the signature before installing it.
+On a computer, selfchat updates itself. Every update is signed, and the app
+checks the signature before installing it. On Android, download the new APK
+and choose **Update**: Android only takes one signed with the same key.
 
 ## First launch
 
@@ -30,6 +32,8 @@ These early builds aren't signed with an Apple or Microsoft certificate yet:
 - **Mac:** right-click the app, choose **Open**, then **Open** again. If macOS
   says the app is damaged, run `xattr -cr /Applications/selfchat.app` in
   Terminal once.
+- **Android:** open the APK. If Android asks, allow your browser or files app
+  to install apps, then choose **Install**.
 
 ## What it does
 
