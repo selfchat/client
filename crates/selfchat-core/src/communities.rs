@@ -151,6 +151,11 @@ pub struct CommunityMemberView {
     pub identity: String,
     pub role: String,
     pub online: bool,
+    /// How they show, where the server knows (0.9 and later). Older ones
+    /// only know `online`.
+    pub presence: Option<crate::Presence>,
+    /// They're on a phone or tablet, and not at a computer.
+    pub on_phone: bool,
     /// The name they share with the community; empty until they do.
     pub name: String,
     /// The colour of their name, if they chose one.
@@ -286,6 +291,8 @@ pub(crate) fn view(state: proto::CommunityState, server: &str, me: &str, feature
                 identity: m.identity.clone(),
                 role: role_text(m.role),
                 online: m.online,
+                presence: m.status.map(|s| crate::status::presence_of(s.state)),
+                on_phone: m.status.is_some_and(|s| s.phone),
                 name: m.name.clone(),
                 name_color: m.name_color.clone().filter(|c| selfchat_proto::dm::name_color(c)),
                 role_color: proto::role_color(&m.roles, &roles).map(String::from),

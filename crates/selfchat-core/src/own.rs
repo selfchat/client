@@ -56,6 +56,8 @@ pub(crate) enum OwnNote {
     LinkReset { counter: u32 },
     /// Privacy settings changed at `at` (ms).
     Privacy { privacy: crate::PrivacySettings, at: i64 },
+    /// You chose a status at `at` (ms), until `until` (ms) if it ends.
+    Status { status: crate::UserStatus, until: Option<i64>, at: i64 },
     /// The sending device is leaving: its account data there is being
     /// deleted. The others take it off the account and out of the chats.
     Left,
@@ -268,6 +270,10 @@ impl Core {
             }
             OwnNote::Privacy { privacy, at } => {
                 self.apply_privacy(s, privacy, at)?;
+                events.push(CoreEvent::Profile);
+            }
+            OwnNote::Status { status, until, at } => {
+                self.apply_status(s, status, until, at)?;
                 events.push(CoreEvent::Profile);
             }
             OwnNote::CommunityRail { rail, at } => {

@@ -1008,15 +1008,10 @@ impl Core {
                 // Nobody you blocked can start a chat with you or add you to a group.
                 Request::Welcome { .. } if blocked => Ok((refuse("Not available."), vec![])),
                 Request::Presence { presence, .. } => {
-                    let p = match presence.state {
-                        dm::PresenceState::Online => crate::Presence::Online,
-                        dm::PresenceState::Away => crate::Presence::Away,
-                        dm::PresenceState::Busy => crate::Presence::Busy,
-                        dm::PresenceState::Offline => crate::Presence::Offline,
-                    };
+                    let status = dm::ShownStatus { state: presence.state, phone: presence.phone };
                     // Going offline ends the game too.
-                    let game = presence.game.filter(|_| p != crate::Presence::Offline);
-                    self.set_presence(&from.identity, &from.device, p, game, presence.ttl);
+                    let game = presence.game.filter(|_| status.state != dm::PresenceState::Offline);
+                    self.set_presence(from.identity == s.me(), &from.identity, &from.device, status, game, presence.ttl);
                     Ok((Response::Ok, vec![]))
                 }
                 Request::KeyPackage { ref first, .. } if !Self::first_contact_allowed(s, &from.identity, first.as_ref())? => {

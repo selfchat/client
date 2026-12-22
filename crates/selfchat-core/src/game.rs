@@ -96,7 +96,7 @@ impl Core {
             let mine = lock(&self.games.mine);
             mine.game.clone().filter(|_| !mine.hidden_in.iter().any(|c| c == community))
         }?;
-        (self.my_presence() != Presence::Offline).then_some(game)
+        (self.community_status() != selfchat_proto::dm::ShownStatus::OFFLINE).then_some(game)
     }
 }
 

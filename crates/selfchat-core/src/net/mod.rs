@@ -25,7 +25,7 @@ use iroh_dns::pkarr::{SignedPacket, Timestamp};
 use iroh_mainline_address_lookup::DhtAddressLookup;
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 use n0_mainline::{Dht, MutableItem};
-use selfchat_proto::dm::{self, Request, Response};
+use selfchat_proto::dm::{self, Request, Response, ShownStatus};
 use selfchat_proto::envelope::Envelope;
 use selfchat_proto::node::{self, NodeRequest, NodeResponse};
 use selfchat_proto::pairing::PairingLink;
@@ -231,7 +231,7 @@ pub struct Net {
     /// Devices that just failed to connect, until when.
     unreachable: Mutex<HashMap<String, i64>>,
     /// The presence and game last sent to friends.
-    sent_presence: Mutex<Option<(crate::Presence, Option<crate::GameActivity>)>>,
+    sent_presence: Mutex<Option<(ShownStatus, Option<crate::GameActivity>)>>,
     /// Held while sending your status, so an older status (an answer to a
     /// friend's hello) can't arrive after a newer one.
     presence_sending: tokio::sync::Mutex<()>,
@@ -1147,24 +1147,19 @@ impl Net {
         }
     }
 
-    fn presence_request(&self, presence: crate::Presence) -> Option<Request> {
-        let state = match presence {
-            crate::Presence::Online => dm::PresenceState::Online,
-            crate::Presence::Away => dm::PresenceState::Away,
-            crate::Presence::Busy => dm::PresenceState::Busy,
-            crate::Presence::Offline | crate::Presence::Checking => dm::PresenceState::Offline,
-        };
+    fn presence_request(&self, status: ShownStatus) -> Option<Request> {
+        let ShownStatus { state, phone } = status;
         let from = self.core.net_identity().ok()?.cert;
         let game = self.core.game_for_friends().filter(|_| state != dm::PresenceState::Offline);
-        Some(Request::Presence { from, presence: dm::Presence { state, ttl: PRESENCE_TTL_SECS, game } })
+        Some(Request::Presence { from, presence: dm::Presence { state, ttl: PRESENCE_TTL_SECS, game, phone } })
     }
 
     /// Sends a presence to every friend's devices, in parallel.
-    async fn broadcast_presence(self: &Arc<Self>, presence: crate::Presence) {
+    async fn broadcast_presence(self: &Arc<Self>, presence: ShownStatus) {
         let _one_at_a_time = self.presence_sending.lock().await;
         // Your status as it is now, in case it changed while this waited;
         // going offline (the app quitting) is sent as it is.
-        let presence = if presence == crate::Presence::Offline { presence } else { self.core.my_presence() };
+        let presence = if presence == ShownStatus::OFFLINE { presence } else { self.core.my_status() };
         let friends = self.core.contact_identities().unwrap_or_default();
         let Some(req) = self.presence_request(presence) else {
             self.core.mark_checked(friends);
@@ -1239,7 +1234,7 @@ impl Net {
                 // Your status at the moment it's sent, in turn with any
                 // broadcast, so it can't overtake a newer one.
                 let _one_at_a_time = n.presence_sending.lock().await;
-                let Some(req) = n.presence_request(n.core.my_presence()) else { return };
+                let Some(req) = n.presence_request(n.core.my_status()) else { return };
                 let _ = n.request_within(&device, &req, QUICK_CONNECT_TIMEOUT).await;
             } else {
                 let Ok(ids) = n.core.net_identity() else { return };
@@ -1441,7 +1436,7 @@ impl Net {
     pub async fn announce_presence(self: &Arc<Self>) {
         let now = {
             let mut sent = self.sent_presence.lock().expect("presence lock");
-            let now = self.core.my_presence();
+            let now = self.core.my_status();
             *sent = Some((now, self.core.game_for_friends()));
             now
         };
@@ -1450,7 +1445,7 @@ impl Net {
 
     /// Tells friends this device is going offline. Call when the app quits.
     pub async fn announce_offline(self: &Arc<Self>) {
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(crate::Presence::Offline)).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.broadcast_presence(ShownStatus::OFFLINE)).await;
     }
 
     fn tick(self: &Arc<Self>) {
@@ -1479,7 +1474,7 @@ impl Net {
         // the first hello takes, so a change can't slip between the two.
         let (now, changed) = {
             let mut sent = self.sent_presence.lock().expect("presence lock");
-            let now = self.core.my_presence();
+            let now = self.core.my_status();
             let shown = Some((now, self.core.game_for_friends()));
             let changed = sent.is_some() && *sent != shown;
             if changed {
@@ -1491,7 +1486,8 @@ impl Net {
             let n = self.clone();
             tokio::spawn(async move { n.broadcast_presence(now).await });
         }
-        // Your communities see your game too.
+        // Your communities see your status and game too.
+        self.share_status();
         self.share_games();
         // Friends just added: find their devices on the DHT now.
         let lookups = self.core.take_lookups();
@@ -1805,7 +1801,7 @@ impl Net {
                 // either sent here or seen as a change by the next tick.
                 let presence = {
                     let mut sent = n.sent_presence.lock().expect("presence lock");
-                    let now = n.core.my_presence();
+                    let now = n.core.my_status();
                     *sent = Some((now, n.core.game_for_friends()));
                     now
                 };
