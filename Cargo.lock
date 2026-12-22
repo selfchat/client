@@ -6924,7 +6924,7 @@ dependencies = [
 [[package]]
 name = "selfchat-proto"
 version = "0.46.0"
-source = "git+https://github.com/selfchat/proto?rev=ea0d179c12e883737e99b36c60f0de7b9fda53c7#ea0d179c12e883737e99b36c60f0de7b9fda53c7"
+source = "git+https://github.com/selfchat/proto?tag=v0.46.0#e7153b175b3aaf351823b78805fa809b2b9a93a9"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -8494,7 +8494,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
