@@ -6,23 +6,13 @@
 #   pnpm dev:browser            # in another terminal, first
 #   bash scripts/android-dev.sh # starts the emulator if needed, builds, installs, opens
 #
-# Windows (Git Bash). Needs, once: the Android SDK with an emulator and an
-# x86_64 system image, an AVD, the NDK, and OpenSSL built for Android
-# (see the paths below; change them with environment variables).
+# Windows (Git Bash). Needs, once: the Android tools (see android-env.sh) and
+# an emulator phone called selfchat-phone (or SELFCHAT_AVD).
 set -euo pipefail
+source "$(dirname "$0")/android-env.sh"
 
-SDK="${ANDROID_HOME:-D:/Android/Sdk}"
-NDK="${NDK_HOME:-$SDK/ndk/27.2.12479018}"
 AVD="${SELFCHAT_AVD:-selfchat-phone}"
-export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK" ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-D:/Android/avd}"
-export NDK_HOME="$NDK" ANDROID_NDK_HOME="$NDK" ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK"
-export CMAKE_MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM:-C:/Strawberry/c/bin/ninja.exe}"
-export CARGO_TARGET_DIR="${ANDROID_TARGET_DIR:-D:/selfchat-target-android}"
-export X86_64_LINUX_ANDROID_OPENSSL_DIR="${X86_64_LINUX_ANDROID_OPENSSL_DIR:-D:/android-openssl/x86_64}"
-export OPENSSL_STATIC=1 OPENSSL_NO_VENDOR=1
-export PATH="$SDK/platform-tools:$SDK/emulator:/c/Strawberry/c/bin:$PATH"
 ADB="$SDK/platform-tools/adb.exe"
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # The emulator, unless one is running.
 if ! "$ADB" devices | grep -q "^emulator-.*device$"; then
@@ -38,15 +28,12 @@ if ! curl -s -o /dev/null http://127.0.0.1:1420/; then
   node -e 'const n=require("net");n.createServer(c=>{const s=n.connect(1420,"::1");c.pipe(s).pipe(c);c.on("error",()=>s.destroy());s.on("error",()=>c.destroy())}).listen(1420,"127.0.0.1")' &
 fi
 
-# Build the Rust side in dev mode. Tauri then tries to link the library in
-# with a symlink, which Windows refuses without Developer Mode: copy it.
+# Build the Rust side in dev mode. Tauri fails to link it in on Windows
+# (see copy_library), so an old library mustn't pass for a new one.
 cd "$ROOT"
+rm -f "$CARGO_TARGET_DIR/x86_64-linux-android/debug/libselfchat_app_lib.so"
 pnpm tauri android dev "$AVD" --host 127.0.0.1 --no-dev-server-wait --no-watch --config '{"build":{"beforeDevCommand":""}}' || true
-SO="$CARGO_TARGET_DIR/x86_64-linux-android/debug/libselfchat_app_lib.so"
-[ -f "$SO" ] || { echo "The Rust build failed; see above."; exit 1; }
-LIBS="$ROOT/src-tauri/gen/android/app/src/main/jniLibs/x86_64"
-mkdir -p "$LIBS"
-"$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe" --strip-debug -o "$LIBS/libselfchat_app_lib.so" "$SO"
+copy_library x86_64-linux-android debug x86_64
 
 cd "$ROOT/src-tauri/gen/android"
 ./gradlew.bat installX86_64Debug -x rustBuildX86_64Debug -q

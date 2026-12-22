@@ -22,6 +22,7 @@ import {
   type PermissionOverride,
 } from "../lib/permissions";
 import { errorMessage } from "./errors";
+import { inFront } from "../lib/in-front";
 import { isMuted, prefsOf, useCommunityPrefs } from "../lib/community-prefs";
 import { sampleCommunities } from "./mock-communities";
 
@@ -304,7 +305,7 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   viewing: null,
   setViewing: (channelId) => set({ viewing: channelId }),
   received: (communityId, channelId, mentionsYou) => {
-    if (get().viewing === channelId && document.hasFocus()) return;
+    if (get().viewing === channelId && inFront()) return;
     get().update(communityId, (c) => {
       const ch = c.channels[channelId];
       if (!ch) return c;

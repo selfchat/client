@@ -59,6 +59,7 @@ import { WallpaperArea } from "../../../components/wallpaper";
 import { JumpToLatest, useChatScroll } from "../../../components/chat-scroll";
 import { PinnedList, PinsButton } from "../../../components/pinned";
 import { AttachButton, ComposerAbove, DropOverlay, gifFile, useOutgoingFiles } from "../../../components/outgoing-files";
+import { inFront } from "../../../lib/in-front";
 import { menuAtButton } from "../../../lib/menu-point";
 
 /** How messages reach the others in a chat, for its header. */
@@ -239,7 +240,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
 
   // Reading a chat clears its unread count and tells the others.
   useEffect(() => {
-    if (chat.unread > 0 && document.hasFocus()) markRead.mutate(chat.id);
+    if (chat.unread > 0 && inFront()) markRead.mutate(chat.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.id, chat.unread]);
   useEffect(() => {
@@ -257,7 +258,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
     setUnreadAfter(chat.unread > 0 ? chat.readUpTo : null);
   }, [chat.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (chat.unread > 0 && unreadAfter === null && !document.hasFocus()) setUnreadAfter(chat.readUpTo);
+    if (chat.unread > 0 && unreadAfter === null && !inFront()) setUnreadAfter(chat.readUpTo);
   }, [chat.unread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scrolling, search and Jump to latest: the same as in a community channel.

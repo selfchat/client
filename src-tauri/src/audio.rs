@@ -455,13 +455,17 @@ fn run(
 }
 
 /// Makes sure selfchat may use the microphone before a call starts, asking
-/// the first time. Only iPad and iPhone ask; elsewhere it's always fine.
+/// the first time. Only phones and iPads ask; elsewhere it's always fine.
 pub async fn ensure_microphone() -> Result<(), String> {
     #[cfg(target_os = "ios")]
     return tauri::async_runtime::spawn_blocking(ios::ask_for_microphone)
         .await
         .unwrap_or_else(|_| Err("Couldn't check the microphone.".into()));
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    return tauri::async_runtime::spawn_blocking(crate::phone::ask_for_microphone)
+        .await
+        .unwrap_or_else(|_| Err("Couldn't check the microphone.".into()));
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     Ok(())
 }
 

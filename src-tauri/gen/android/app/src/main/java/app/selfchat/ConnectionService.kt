@@ -90,33 +90,42 @@ class ConnectionService : Service() {
     /**
      * Decides what keeps this phone connected, and starts it: a push service
      * if there is one in use, else the background connection (the default).
-     * Safe to call again whenever something may have changed.
+     * Safe to call again whenever something may have changed. `done` runs
+     * once it's decided.
      */
-    fun sync(context: Context) {
+    fun sync(context: Context, done: () -> Unit = {}) {
       val app = context.applicationContext
       appContext = app
       thread(name = "selfchat-sync") {
-        val dir = app.dataDir.absolutePath
-        val status = try { JSONObject(WakeWorker.status(dir)) } catch (e: Exception) { return@thread }
-        val account = status.optBoolean("account")
-        val google = status.optBoolean("google") && Push.googleAvailable()
-        val unified = Push.unifiedEndpoint(app) != null
-        if (account) {
-          Push.registerUnifiedPush(app)
-          // Google's push only when chosen; its token goes to Rust when it arrives.
-          if (google) Push.registerGoogle(app) else if (!unified) WakeWorker.clearWake(dir)
-        }
-        val keepConnected = account && status.optBoolean("background") && !unified && !google
-        val intent = Intent(app, ConnectionService::class.java)
         try {
-          if (keepConnected) {
-            if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)
-          } else {
-            app.stopService(intent)
-          }
-        } catch (e: Exception) {
-          // Android won't start a service from the background; the next time the app opens does.
+          decide(app)
+        } finally {
+          done()
         }
+      }
+    }
+
+    private fun decide(app: Context) {
+      val dir = app.dataDir.absolutePath
+      val status = try { JSONObject(WakeWorker.status(dir)) } catch (e: Exception) { return }
+      val account = status.optBoolean("account")
+      val google = status.optBoolean("google") && Push.googleAvailable()
+      val unified = Push.unifiedEndpoint(app) != null
+      if (account) {
+        Push.registerUnifiedPush(app)
+        // Google's push only when chosen; its token goes to Rust when it arrives.
+        if (google) Push.registerGoogle(app) else if (!unified) WakeWorker.clearWake(dir)
+      }
+      val keepConnected = account && status.optBoolean("background") && !unified && !google
+      val intent = Intent(app, ConnectionService::class.java)
+      try {
+        if (keepConnected) {
+          if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)
+        } else {
+          app.stopService(intent)
+        }
+      } catch (e: Exception) {
+        // Android won't start a service from the background; the next time the app opens does.
       }
     }
   }

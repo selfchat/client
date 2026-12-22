@@ -10,6 +10,7 @@ import { useMenuPosition } from "@selfchat/ui";
  * this device and apply straight away, also while you're sharing.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { AppWindow, Check, ChevronUp, Cpu, Gamepad2, Monitor, MonitorUp, MonitorX, RefreshCw, Settings, Video, VideoOff } from "@selfchat/ui/icons";
@@ -22,6 +23,7 @@ import { shareGameAudio } from "../core/native-capture";
 import { canDetectGames, useGame } from "../core/game-detection";
 import { inVoiceChannel } from "../core/communities";
 import type { DetectedGame } from "../lib/game-activity";
+import { isAndroid } from "../lib/platform";
 import { cameraErrorText, cameraPlatform, videoConstraints } from "../lib/camera";
 import { useCameras } from "./camera";
 import { useVideoSettings } from "../core/voice";
@@ -35,6 +37,9 @@ const RESOLUTIONS = [
   { value: 720, label: "HD (720p)" },
 ];
 const FRAME_RATES = [120, 60, 30, 15, 5].map((f) => ({ value: f, label: `${f} frames a second` }));
+
+/** The Android app, whose own code captures the screen: its web view can't. */
+const ANDROID_APP = isAndroid && isTauri();
 
 const KEY = "selfchat-share-options";
 const DEFAULTS: ShareOptions = { maxHeight: 1080, maxFps: 30, sound: true };
@@ -82,7 +87,8 @@ function refusedText(): string {
   const p = cameraPlatform(navigator.userAgent, navigator.maxTouchPoints > 1);
   if (p === "mac") return "selfchat isn't allowed to record your screen. Allow it in System Settings › Privacy & Security › Screen & System Audio Recording, then open selfchat again.";
   if (p === "linux") return "Your screen couldn't be shared. Check your desktop's screen sharing settings, then try again.";
-  if (p === "ios" || p === "android") return "This device doesn't let selfchat share its screen yet.";
+  if (p === "android") return "Your screen couldn't be shared. Try again.";
+  if (p === "ios") return "This device doesn't let selfchat share its screen yet.";
   return "Your screen couldn't be shared. Check your system's privacy settings, then try again.";
 }
 
@@ -106,6 +112,8 @@ async function sameAudience(stream: MediaStream, expected: string | null) {
 export async function shareScreen(tab: CaptureSource["kind"] | null = null) {
   const expected = await audience().catch(() => null);
   if (!expected) return;
+  // Android asks itself: the whole screen or one app (capture.rs).
+  if (ANDROID_APP) return shareSource({ id: "screen", kind: "screen", name: "Your screen", app: null, icon: null }, expected);
   const sources = await api.captureSources().catch(() => null);
   if (sources) {
     usePicker.setState({ open: true, expected, tab });
@@ -168,6 +176,8 @@ function shareFailed(e: unknown) {
   const name = (e as { name?: string }).name;
   const message = String((e as Error).message ?? "").toLowerCase();
   // Closing the picker isn't an error.
+  if (e === "cancelled") return;
+  if (typeof e === "string") return useMyVideo.getState().set({ error: e });
   if (name === "AbortError" || (name === "NotAllowedError" && (message.includes("cancel") || message.includes("dismiss")))) return;
   useMyVideo.getState().set({ error: name === "NotAllowedError" || name === "SecurityError" ? refusedText() : (e as Error).message || refusedText() });
 }
@@ -383,7 +393,7 @@ export function ScreenPicker() {
 }
 
 /** Whether this window can share a screen at all. */
-export const CAN_SHARE_SCREEN = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia;
+export const CAN_SHARE_SCREEN = ANDROID_APP || (typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia);
 
 /** "1080p at 30 fps": how you share your screen now. */
 export function useShareLine(): string {
