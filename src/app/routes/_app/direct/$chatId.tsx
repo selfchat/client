@@ -6,7 +6,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Crown, MoreHorizontal, Search, File, FileText, SlidersHorizontal, Lock, LogOut, PanelRight, PanelRightClose, Pencil, Phone, Pin, ShieldCheck, Ban, Trash2, UserMinus, UserPlus, Video, X } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Shimmer, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, type Mentionable } from "@selfchat/ui";
+import { TOUCH, Avatar, Button, Checkbox, Composer, Dialog, Input, Pane, PaneHeader, Shimmer, Spinner, Switch, TypingLine, cn, collapse, sidePanel, fade, popDown, type Mentionable } from "@selfchat/ui";
 import { useGifsAvailable } from "../../../components/gif-button";
 import { ExpressionButtons } from "../../../components/expression-buttons";
 import { livePieces } from "../../../lib/live-format";
@@ -200,7 +200,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   const mentionable: Mentionable[] = chat.members.map((m) => ({ id: m.identityId, name: m.name, color: m.color, avatar: m.avatar }));
 
   useEffect(() => {
-    composer.current?.focus();
+    if (!TOUCH) composer.current?.focus();
     setEditing(null);
   }, [chat.id]);
 
@@ -264,9 +264,10 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   // Scrolling, search and Jump to latest: the same as in a community channel.
   const loadOlder = useLoadOlder(chat.id);
   const list = messages.data;
-  const { scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching } = useChatScroll({
+  const { list: drawn, scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching } = useChatScroll({
     id: chat.id,
     list,
+    unreadAfter,
     hasOlder: () => hasOlder(chat.id),
     loadOlder,
     composer,
@@ -473,7 +474,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         )}
         {list && profile && (
           <MessageList
-            messages={list}
+            messages={drawn ?? list}
             unreadAfter={unreadAfter}
             me={profile.identityId}
             people={people}

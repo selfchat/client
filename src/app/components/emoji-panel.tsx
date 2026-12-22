@@ -10,7 +10,7 @@ import { useMenuPosition } from "@selfchat/ui";
 import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import { Car, Clock, Coffee, Flag, Heart, Leaf, Lightbulb, Search, Smile, Trophy } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Spinner, cn, popDown } from "@selfchat/ui";
+import { TOUCH, Avatar, Spinner, cn, popDown } from "@selfchat/ui";
 import {
   EMOJI_GROUPS,
   SKIN_TONES,
@@ -147,7 +147,7 @@ export function EmojiPanel({ onPick, custom }: { onPick: (emoji: string) => void
         <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-surface-2 px-2.5 focus-within:border-line-strong">
           <Search className="size-3.5 shrink-0 text-faint" />
           <input
-            autoFocus
+            autoFocus={!TOUCH}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {

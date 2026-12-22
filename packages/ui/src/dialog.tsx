@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "./icons";
 import { cn } from "./cn";
-import { useFocusTrap } from "./focus";
+import { TOUCH, useFocusTrap } from "./focus";
 
 export function Dialog({
   open,
@@ -37,8 +37,7 @@ export function Dialog({
     requestAnimationFrame(() => {
       // On a touch screen, focusing a field opens the keyboard over the
       // dialog before you've read it: focus the dialog itself instead.
-      const touch = matchMedia("(pointer: coarse)").matches;
-      const first = touch ? null : panel.current?.querySelector<HTMLElement>("[data-autofocus], input, textarea");
+      const first = TOUCH ? null : panel.current?.querySelector<HTMLElement>("[data-autofocus], input, textarea");
       (first ?? panel.current)?.focus();
     });
     return () => {

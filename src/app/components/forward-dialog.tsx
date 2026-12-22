@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Search } from "@selfchat/ui/icons";
-import { Dialog } from "@selfchat/ui";
+import { TOUCH, Dialog } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
 import { useChats } from "../core/queries";
 import { ChatAvatar } from "../routes/_app/direct";
@@ -29,7 +29,7 @@ export function ForwardDialog({ message, onClose }: { message: Message | null; o
       <label className="flex h-10 items-center gap-2 rounded-xl border border-line bg-surface px-3 focus-within:border-line-strong">
         <Search className="size-4 text-faint" />
         <input
-          autoFocus
+          autoFocus={!TOUCH}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search chats"

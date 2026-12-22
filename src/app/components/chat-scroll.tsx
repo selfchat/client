@@ -6,20 +6,30 @@
  * arrive. Also search (Ctrl+F, Edit › Find), going to a message picked in
  * search, and Jump to latest (Ctrl+J, End, View › Jump to latest).
  */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowDown } from "@selfchat/ui/icons";
 import { popUp, toast } from "@selfchat/ui";
 import type { Message } from "../core/api";
 import { useUi } from "../core/ui-store";
+import { useNarrow } from "../lib/narrow";
 import { isMacDesktop } from "../lib/platform";
 import { openLinkedPicture } from "./message-files";
 import { jumpTo } from "./message-list";
+
+/**
+ * On a phone, how many messages a chat opens with: drawing them all first
+ * would hold up its slide. The rest follow, above them, once it's there.
+ */
+const FIRST = 40;
+const REST_AFTER_MS = 350;
 
 export interface ChatScrollOptions {
   /** The chat or channel: opening another starts again. */
   id: string;
   list: Message[] | undefined;
+  /** Messages from others after this are new: a chat opens at the first. */
+  unreadAfter: number | null;
   hasOlder: () => boolean;
   /** Loads another page of older messages, or back to `since` (ms) when given. */
   loadOlder: (since?: number) => Promise<void>;
@@ -27,7 +37,17 @@ export interface ChatScrollOptions {
   composer: RefObject<HTMLTextAreaElement | null>;
 }
 
-export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatScrollOptions) {
+export function useChatScroll({ id, list: all, unreadAfter, hasOlder, loadOlder, composer }: ChatScrollOptions) {
+  const narrow = useNarrow();
+  /** The chat whose messages are all drawn. */
+  const [whole, setWhole] = useState<string | null>(null);
+  const some = narrow && whole !== id && !!all && all.length > FIRST;
+  const list = useMemo(() => {
+    if (!some) return all;
+    const unread = unreadAfter === null ? -1 : all.findIndex((m) => !m.mine && m.sentAt > unreadAfter);
+    // A few above the "New messages" divider too, to see where you were.
+    return all.slice(Math.max(0, Math.min(all.length - FIRST, unread < 0 ? all.length : unread - 10)));
+  }, [all, some, unreadAfter]);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   // Going to an older message (a reply, a pin, search) offers the way back
@@ -54,6 +74,17 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     const row = rows?.[1] ?? rows?.[0];
     keep.current = row ? { oldest, row, top: row.getBoundingClientRect().top } : null;
   };
+  useEffect(() => {
+    if (!some) return;
+    const rest = setTimeout(() => {
+      keepPlace(shown.current?.[0]?.id);
+      // In the background: a tap or a scroll meanwhile comes first.
+      startTransition(() => setWhole(id));
+    }, REST_AFTER_MS);
+    return () => clearTimeout(rest);
+  }, [some, id]);
+  const shown = useRef(list);
+  shown.current = list;
   const loadingOlder = useRef(false);
   const [newBelow, setNewBelow] = useState(0);
   const [readingBack, setReadingBack] = useState(false);
@@ -171,7 +202,7 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     }
     setReadingBack(!atBottom.current && (below > el.clientHeight || jumpedBack.current));
     if (keep.current) keep.current.top = keep.current.row.getBoundingClientRect().top;
-    if (el.scrollTop < 400 && hasOlder() && !loadingOlder.current) {
+    if (el.scrollTop < 400 && !some && hasOlder() && !loadingOlder.current) {
       loadingOlder.current = true;
       keepPlace(list?.[0]?.id);
       void loadOlder().finally(() => (loadingOlder.current = false));
@@ -197,6 +228,7 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
   const clearJump = useUi((s) => s.jumpTo);
   useEffect(() => {
     if (!jumpTarget || jumpTarget.chatId !== id || !list) return;
+    if (some) return setWhole(id);
     const target = jumpTarget;
     clearJump(null);
     void (async () => {
@@ -214,7 +246,7 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
       } else if (!here) gone(target.link);
       else requestAnimationFrame(() => show(target));
     })();
-  }, [jumpTarget, id, list]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [jumpTarget, id, list, some]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const target = goTo.current;
     if (!target || !list?.some((m) => m.id === target.id)) return;
@@ -262,7 +294,7 @@ export function useChatScroll({ id, list, hasOlder, loadOlder, composer }: ChatS
     return () => window.removeEventListener("keydown", onKey);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching };
+  return { list, scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching };
 }
 
 /** "New messages · Jump to latest", just above the message box. */

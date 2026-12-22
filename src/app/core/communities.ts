@@ -264,6 +264,10 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
   load: async () => {
     if (!LIVE) return;
     const before = get().communities;
+    // The slowest server holds up the whole list. One read again meanwhile
+    // is newer than its place in it, which may still say it's offline.
+    const at = new Map(reads);
+    const newer = (id: string) => reads.get(id) !== at.get(id);
     const [views, who] = await Promise.all([api.listCommunities(), people()]);
     set((s) => ({
       loaded: true,
@@ -272,7 +276,10 @@ export const useCommunities = create<CommunitiesState>((set, get) => ({
       // A reply from another device can arrive while the servers are loading.
       communities: views
         .filter((v) => !before.some((c) => c.id === v.id) || s.communities.some((c) => c.id === v.id))
-        .map((v) => fromView(v, who, s.communities.find((c) => c.id === v.id)))
+        .map((v) => {
+          const now = s.communities.find((c) => c.id === v.id);
+          return now && newer(v.id) ? now : fromView(v, who, now);
+        })
         .concat(s.communities.filter((c) => !before.includes(c) && !views.some((v) => v.id === c.id)))
         .sort((a, b) => order(s.communities, a.id) - order(s.communities, b.id)),
     }));

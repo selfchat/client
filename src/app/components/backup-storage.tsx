@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, Cloud, Database, HardDrive, Inbox, LogOut, Plus, Trash2 } from "@selfchat/ui/icons";
-import { Button, Dialog, Input, Select, Spinner, StatusDot, collapse, slide } from "@selfchat/ui";
+import { TOUCH, Button, Dialog, Input, Select, Spinner, StatusDot, collapse, slide } from "@selfchat/ui";
 import { api, errorMessage, type BackupSchedule, type BackupStorage, type S3Keys } from "../core/api";
 import { useMailboxes } from "../core/queries";
 import { formatSize } from "../lib/images";
@@ -251,7 +251,7 @@ function SignInForm({ kind, storage, onDone }: { kind: SignInKind; storage?: Bac
         kind={kind}
         client={client}
         saved={saved}
-        autoFocus
+        autoFocus={!TOUCH}
         onChange={(c) => {
           setClient(c);
           // What's waited for belongs to what was typed before.

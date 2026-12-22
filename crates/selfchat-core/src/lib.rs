@@ -155,6 +155,8 @@ pub struct Core {
     relay_url: Mutex<Option<String>>,
     /// (device, relay URL) hints from friend links, for the network layer.
     hints: Mutex<Vec<(String, String)>>,
+    /// Your devices that asked where a community server is: (server, device).
+    servers_wanted: Mutex<Vec<(String, String)>>,
     /// Friends whose devices to look up on the DHT right away.
     lookups: Mutex<Vec<String>>,
     /// Key packages handed out this hour: by who asked, and in all.
@@ -305,6 +307,7 @@ impl Core {
             network: Mutex::new(NetworkStatus::default()),
             relay_url: Mutex::new(None),
             hints: Mutex::new(Vec::new()),
+            servers_wanted: Mutex::new(Vec::new()),
             lookups: Mutex::new(Vec::new()),
             key_packages_given: Mutex::new(KeyPackageLimit::default()),
             statuses: Default::default(),

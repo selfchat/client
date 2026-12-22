@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRight, HeadphoneOff, Headphones, LogOut, Mic, MicOff, Pencil, Settings as SettingsIcon, Smile } from "@selfchat/ui/icons";
+import { ChevronRight, EyeOff, HeadphoneOff, Headphones, LogOut, Mic, MicOff, Pencil, Settings as SettingsIcon, Smile } from "@selfchat/ui/icons";
 import { RemoveDeviceDialog } from "./remove-device";
 import { Avatar, Button, cn, ease, popUp, Shimmer, StatusMark, type ShownStatus } from "@selfchat/ui";
 import { api, type UserStatus } from "../core/api";
@@ -98,6 +98,9 @@ export function MeCard() {
   }, [open]);
 
   if (!state?.profile) return null;
+  // Privacy › Show when I'm online says who sees any of this.
+  const seenBy = state.settings.privacy.onlineTo;
+  const hidden = seenBy === "nobody" ? "You show as offline to everyone" : seenBy === "friends" ? "You show as offline in communities" : null;
   const choose = (s: UserStatus, ms: number | null) => {
     setStatus.mutate({ status: s, until: ms ? Date.now() + ms : null });
     setOpen(false);
@@ -149,6 +152,24 @@ export function MeCard() {
             )}
             {custom && <Pencil className="size-3.5 text-faint" />}
           </button>
+          {hidden && (
+            <button
+              type="button"
+              role="menuitem"
+              onMouseEnter={() => setSub(null)}
+              onClick={() => {
+                setOpen(false);
+                void navigate({ to: "/settings", hash: "privacy/online" });
+              }}
+              className={cn(settingsMenuItem, "mb-1")}
+            >
+              <EyeOff className="size-4 text-warning" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13.5px]">{hidden}</span>
+                <span className={cn(settingsDetail, "block")}>Change who sees when you're online</span>
+              </span>
+            </button>
+          )}
           {OPTIONS.map((o) => (
             <div key={o.status} className="relative" onMouseEnter={() => setSub(o.status === "online" ? null : o.status)}>
               <button

@@ -2392,7 +2392,13 @@ function PrivacySection({ sub }: { sub?: string }) {
         <div className={settingsList}>
           <Row
             title="Show when I'm online"
-            detail={p.onlineTo === "nobody" ? "You show as offline to everyone, and Away doesn't apply." : undefined}
+            detail={
+              p.onlineTo === "nobody"
+                ? "You show as offline to everyone, and Away doesn't apply."
+                : p.onlineTo === "friends"
+                  ? "You show as offline in communities, even to friends there."
+                  : undefined
+            }
           >
             <Select
               label="Show when I'm online"

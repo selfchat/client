@@ -21,6 +21,16 @@ export const spring = {
   bouncy: { type: "spring", stiffness: 520, damping: 14, mass: 0.6 } satisfies Transition,
 };
 
+/**
+ * A phone's screen sliding over the one before it, and back. Timed rather
+ * than a spring: it ends when it looks finished, so what's under it can be
+ * tapped at once.
+ */
+export const screen = {
+  open: { duration: 0.26, ease: [0.22, 1, 0.36, 1] } satisfies Transition,
+  close: { duration: 0.2, ease: [0.32, 0.72, 0, 1] } satisfies Transition,
+};
+
 /** Fades only: overlays, backdrops, hints. */
 export const fade = {
   initial: { opacity: 0 },

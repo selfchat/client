@@ -7,7 +7,7 @@ import { useResend } from "../core/queries";
 import { communityOfMessage, deleteWaitingMessage, resendCommunityMessage } from "../core/community-queries";
 import { findChannel } from "../core/communities";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, reactionPop, spring } from "@selfchat/ui";
+import { TOUCH, Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, reactionPop, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
 import { clockTime, longDate } from "../lib/format";
 import { formatSize } from "../lib/images";
@@ -30,6 +30,7 @@ import { plainText } from "../lib/markdown";
 import { ButtonMenu, inGroups, useContextMenu, type MenuItem } from "./menu";
 import { usePeopleActions } from "./people";
 import type { Contact } from "../core/api";
+import { followSwipeToReply } from "../lib/swipe-to-reply";
 import { MINE_CLASS, isPicked, nameStyle, tintVars } from "../lib/readable-colors";
 
 export interface Person {
@@ -182,11 +183,6 @@ export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMes
   a.mineColor === b.mineColor,
 );
 
-/** A touch screen: messages swipe to the left to reply. */
-const TOUCH = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
-/** How far a message is swiped before letting go replies to it. */
-const SWIPE_TO_REPLY_PX = 56;
-
 function ChatMessageRow({
   m,
   author,
@@ -239,6 +235,12 @@ function ChatMessageRow({
     if (hover) void loadEmoji().catch(() => {});
   }, [hover]);
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** A finger went down on it, rather than a mouse. */
+  const pressed = useRef(false);
+  /** When holding it opened the menu. */
+  const held = useRef(0);
+  // Only one that arrives while you look moves, so only that one is set up for it.
+  const [Row] = useState(() => (fresh ? motion.div : ("div" as unknown as typeof motion.div)));
   const local = m.id.startsWith("local-");
   const failed = m.mine && m.status === "failed";
   const resend = useResend(m.chatId);
@@ -335,7 +337,7 @@ function ChatMessageRow({
     );
   };
   /** Right-click: the message's actions, after what you selected, or the link or file you clicked. */
-  const openMenu = (e: React.MouseEvent) => {
+  const openMenu = (e: Pick<React.MouseEvent, "clientX" | "clientY" | "preventDefault" | "target" | "currentTarget">) => {
     const target = e.target as HTMLElement;
     // From an open menu (it renders elsewhere in the page): not this message's.
     if (!e.currentTarget.contains(target)) return;
@@ -398,32 +400,36 @@ function ChatMessageRow({
     if (hold.current) clearTimeout(hold.current);
     hold.current = undefined;
   };
+  // Holding a message opens its menu. Some phones say so themselves (as a
+  // right-click), others don't: whichever comes first opens it, once.
+  const openOnce = (e: Parameters<typeof openMenu>[0]) => {
+    stopHold();
+    if (Date.now() - held.current < 1500) return e.preventDefault();
+    if (pressed.current) held.current = Date.now();
+    openMenu(e);
+  };
 
   return (
-    <motion.div
-      {...(fresh ? arrive : {})}
+    <Row
+      {...(Row === motion.div ? arrive : {})}
       id={`msg-${m.id}`}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      onContextMenu={openMenu}
+      // A finger has no hover: it would leave the buttons up after a tap.
+      onPointerEnter={(e) => e.pointerType !== "touch" && setHover(true)}
+      onPointerLeave={() => setHover(false)}
+      onContextMenu={openOnce}
       onPointerDown={(e) => {
-        if (e.pointerType !== "touch" || !ownMenu(e.target)) return;
+        if (!editing) followSwipeToReply(e, onReply);
+        pressed.current = e.pointerType === "touch";
+        held.current = 0;
+        if (!pressed.current || !ownMenu(e.target)) return;
+        void loadEmoji().catch(() => {});
         stopHold();
-        hold.current = setTimeout(() => setMenu(true), 500);
+        const { clientX, clientY, target, currentTarget } = e;
+        hold.current = setTimeout(() => openOnce({ clientX, clientY, target, currentTarget, preventDefault: () => {} }), 500);
       }}
       onPointerUp={stopHold}
       onPointerCancel={stopHold}
       onPointerMove={stopHold}
-      // On a touch screen, swipe a message to the left to reply to it
-      // (to the right goes back to the list).
-      drag={TOUCH && !editing ? "x" : false}
-      dragDirectionLock
-      dragConstraints={{ left: 0, right: 0 }}
-      dragElastic={{ left: 0.4, right: 0 }}
-      dragSnapToOrigin
-      onDragEnd={(_, info) => {
-        if (info.offset.x < -SWIPE_TO_REPLY_PX) onReply();
-      }}
       style={{ ...(tinted ? tintVars(mineColor) : {}), touchAction: TOUCH ? "pan-y" : undefined }}
       className={cn(
         "group relative flex gap-3 px-4 transition-colors",
@@ -507,7 +513,8 @@ function ChatMessageRow({
           !cardOnly &&
           !(m.embed && !quiet && linkOnly(m.body, m.embed.url)) && (
             <div
-              data-selectable
+              // On a touch screen, holding opens the menu (with Copy text) instead.
+              data-selectable={TOUCH ? undefined : ""}
               className={cn(
                 "message-text whitespace-pre-wrap break-words",
                 failed ? "text-danger" : "text-fg/90",
@@ -643,7 +650,7 @@ function ChatMessageRow({
       )}
       </AnimatePresence>
       {rightClick.menu}
-    </motion.div>
+    </Row>
   );
 }
 

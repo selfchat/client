@@ -32,6 +32,8 @@ const LIST_WAIT: Duration = Duration::from_secs(8);
 const QUIET_CONNECTION: Duration = Duration::from_secs(3);
 /// How often a server that didn't answer is asked again.
 const RECHECK_EVERY: Duration = Duration::from_secs(3);
+/// How often to ask your other devices where a server that doesn't answer is.
+const ASK_WHERE_EVERY: Duration = Duration::from_secs(30 * 60);
 
 fn unexpected() -> Error {
     Error::Protocol("The community server gave an unexpected answer.".into())
@@ -104,6 +106,9 @@ impl Net {
             _ => return Err(unexpected()),
         }
         self.remember_addr(server, &conn);
+        if let Err(e) = self.core.server_reached(server) {
+            tracing::debug!(error = %e, "couldn't tell your other devices where a server is");
+        }
         *slot = Some(conn.clone());
         // A new sign-in: tell it your name again (it may have been
         // updated meanwhile to know names). The community loop does.
@@ -384,6 +389,7 @@ impl Net {
             if !self.community_rechecks.lock().expect("community rechecks lock").insert(server.clone()) {
                 continue;
             }
+            self.find_server(&server);
             let weak = self.weak();
             tokio::spawn(async move {
                 let Some(n) = weak.upgrade() else { return };
@@ -398,6 +404,30 @@ impl Net {
                     }
                 }
             });
+        }
+    }
+
+    /// A server that didn't answer may only be known to another of your
+    /// devices (it moved, or can't be looked up from here): uses what they
+    /// said, and asks them now and then.
+    fn find_server(&self, server: &str) {
+        self.learn_server_addr(server);
+        {
+            let mut asked = self.community_asked.lock().expect("community asked lock");
+            if asked.get(server).is_some_and(|t| t.elapsed() < ASK_WHERE_EVERY) {
+                return;
+            }
+            asked.insert(server.to_owned(), std::time::Instant::now());
+        }
+        if let Err(e) = self.core.ask_where_server_is(server) {
+            tracing::debug!(error = %e, "couldn't ask your other devices where a server is");
+        }
+    }
+
+    /// Hands the network where a server was last reached by any of your devices.
+    fn learn_server_addr(&self, server: &str) {
+        if let Ok(Some((relay, ips))) = self.core.server_addr(server) {
+            self.learn_reached_at(server, relay.as_deref(), &ips);
         }
     }
 
@@ -1225,6 +1255,7 @@ impl Net {
                 continue;
             }
             self.add_hint(&server, relay.as_deref());
+            self.learn_server_addr(&server);
             let weak = self.weak();
             tokio::spawn(async move {
                 let mut subscribed = false;

@@ -510,11 +510,15 @@ struct Server(std::process::Child);
 impl Server {
     /// Starts it on `dir`; returns its owner link the first time.
     fn start(dir: &std::path::Path) -> (Self, Option<String>) {
+        Self::start_with(dir, &[])
+    }
+
+    fn start_with(dir: &std::path::Path, args: &[&str]) -> (Self, Option<String>) {
         let first = !dir.join("server.key").exists();
         let bin = std::env::var("SELFCHAT_TEST_COMMUNITY_SERVER").expect("SELFCHAT_TEST_COMMUNITY_SERVER");
         let log = std::fs::File::create(dir.join("log.txt")).unwrap();
         let errors = log.try_clone().unwrap();
-        let child = std::process::Command::new(bin).arg("--data-dir").arg(dir).arg("run").stdout(log).stderr(errors).spawn().unwrap();
+        let child = std::process::Command::new(bin).arg("--data-dir").arg(dir).arg("run").args(args).stdout(log).stderr(errors).spawn().unwrap();
         let server = Self(child);
         // Its link is printed once it's up; only the first time, so a later
         // start waits for the line saying it can be reached.
@@ -821,4 +825,65 @@ async fn communities_follow_you_to_every_device() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert!(!np.community(&made.id).await.unwrap().offline);
+}
+
+/// A free UDP port on this computer.
+fn free_port() -> u16 {
+    std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// Your devices tell each other where a community server is. A server that
+/// can't be looked up is still found by a phone added later, and again
+/// after it moves, as long as another of your devices has reached it.
+///
+///     SELFCHAT_TEST_COMMUNITY_SERVER=…/selfchat-community \
+///       cargo test -p selfchat-core --test community_server where_a_server_is -- --ignored
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the community server's program: set SELFCHAT_TEST_COMMUNITY_SERVER"]
+async fn your_devices_share_where_a_server_is() {
+    use iroh::address_lookup::MemoryLookup;
+    let at = |id: iroh::EndpointId, port: u16| iroh::EndpointAddr::new(id).with_ip_addr(([127, 0, 0, 1], port).into());
+    let dir = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let run = |port: u16| Server::start_with(dir.path(), &["--no-relays", "--no-dht", "--port", &port.to_string()]);
+    let (server, link) = run(port);
+    let link = link.expect("an owner link");
+    let id = selfchat_proto::community::OwnerLink::decode(&link).unwrap().server;
+    let id = selfchat_core::net::endpoint_id(&id).unwrap();
+
+    // Only the computer is told where the server is.
+    let (servers, devices) = (MemoryLookup::new(), MemoryLookup::new());
+    servers.add_endpoint_info(at(id, port));
+    let (computer, _c, _) = device("Alice");
+    let nc = Net::start(computer.clone(), NetConfig::local(servers.clone())).await.unwrap();
+    let made = nc.create_community(&link, "Book club").await.unwrap();
+
+    let home = tempfile::tempdir().unwrap();
+    let phone = Arc::new(Core::open(home.path(), Box::<MemorySecrets>::default()).unwrap());
+    let (account, key_packages) = computer.link_payload().unwrap();
+    let setup = phone.complete_link(&selfchat_proto::identity::DeviceKey::generate(), account, key_packages).unwrap();
+    computer.finish_link("Alice's phone", &setup.cert, &setup.key_packages).unwrap();
+    devices.add_endpoint_info(nc.addr());
+    let np = Net::start(phone.clone(), NetConfig::local(devices)).await.unwrap();
+    servers.add_endpoint_info(np.addr());
+    let seen = np.community(&made.id).await.unwrap();
+    assert!(!seen.offline, "the phone wasn't told where the server is");
+
+    // It moves: the computer finds it, and the phone hears where from it.
+    // Both ask while it's away, so the first answer is the old place.
+    drop(server);
+    let port = free_port();
+    let started = Instant::now();
+    while !np.community(&made.id).await.unwrap().offline {
+        assert!(started.elapsed() < Duration::from_secs(60), "the phone still thinks it's there");
+    }
+    let (_server, _) = run(port);
+    servers.set_endpoint_info(at(id, port));
+    for (net, who) in [(&nc, "computer"), (&np, "phone")] {
+        let started = Instant::now();
+        while net.community(&made.id).await.unwrap().offline {
+            assert!(started.elapsed() < Duration::from_secs(90), "the {who} doesn't find it after 90 s");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
 }

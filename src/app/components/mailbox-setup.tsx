@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { Camera, Check, Copy } from "@selfchat/ui/icons";
-import { Button, Input, Spinner, StatusDot, collapse, fade, Shimmer } from "@selfchat/ui";
+import { TOUCH, Button, Input, Spinner, StatusDot, collapse, fade, Shimmer } from "@selfchat/ui";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorMessage } from "../core/api";
 import { SETUP_GUIDE_URL, setupCommand, type SetupWay } from "../lib/mailbox-setup-commands";
@@ -242,7 +242,7 @@ function PairWithLink({ start = "", onPaired, onBack }: { start?: string; onPair
               error={pair.error ? errorMessage(pair.error) : undefined}
             >
               <div className="flex gap-2">
-                <Input autoFocus placeholder="selfchat://pair/…" className="font-mono text-[13px]" value={link} onChange={(e) => setLink(e.target.value)} />
+                <Input autoFocus={!TOUCH} placeholder="selfchat://pair/…" className="font-mono text-[13px]" value={link} onChange={(e) => setLink(e.target.value)} />
                 <Button variant="primary" type="submit" disabled={!link.trim() || pair.isPending}>
                   {pair.isPending ? "Pairing…" : "Pair"}
                 </Button>
@@ -300,7 +300,7 @@ function Connected({ id, onDone }: { id: string; onDone: () => void }) {
       <motion.div {...collapse} className="overflow-hidden">
         <Field label="Give it a name" hint="All your devices see this name. You can change it later." error={rename.error ? errorMessage(rename.error) : undefined}>
           <div className="flex gap-2">
-            <Input autoFocus maxLength={64} placeholder="Home server" value={shown} onChange={(e) => setName(e.target.value)} />
+            <Input autoFocus={!TOUCH} maxLength={64} placeholder="Home server" value={shown} onChange={(e) => setName(e.target.value)} />
             <Button variant="primary" type="submit" disabled={rename.isPending}>
               {shown.trim() ? "Save" : "Skip"}
             </Button>
