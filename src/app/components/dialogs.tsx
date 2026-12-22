@@ -526,7 +526,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
           </li>
         ))}
       </ul>
-      <div className="flex gap-3 border-t border-line px-4 py-2 text-[12px] text-faint">
+      <div className={cn("flex gap-3 border-t border-line px-4 py-2 text-[12px] text-faint", TOUCH && "hidden")}>
         <span className="flex items-center gap-1">
           <Kbd>↑</Kbd>
           <Kbd>↓</Kbd> to move

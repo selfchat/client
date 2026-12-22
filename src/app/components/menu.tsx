@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronRight } from "@selfchat/ui/icons";
-import { cn, popDown, useMenuPosition } from "@selfchat/ui";
+import { TOUCH, cn, isTextField, popDown, useMenuPosition } from "@selfchat/ui";
 import type { MenuPoint } from "../lib/menu-point";
 import { menuPanel, settingsMenuItem } from "./settings-ui";
 
@@ -97,7 +97,7 @@ function FloatingMenu({ x, y, items, quick, about, trigger, onClose }: OpenMenu 
   }, []);
   /** Close from inside the menu: focus returns to what opened it. */
   const dismiss = () => {
-    before?.focus({ preventScroll: true });
+    if (!(TOUCH && isTextField(before))) before?.focus({ preventScroll: true });
     onClose();
   };
   useLayoutEffect(() => {

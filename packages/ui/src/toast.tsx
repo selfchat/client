@@ -52,11 +52,11 @@ function useToasts() {
   );
 }
 
-/** Where toasts show: mount once, at the app's root. */
+/** Where toasts show: mount once, at the app's root. On a phone, above the message box. */
 export function Toaster() {
   const list = useToasts();
   return (
-    <div aria-live="polite" role="status" className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4">
+    <div aria-live="polite" role="status" className="pointer-events-none fixed inset-x-0 bottom-4 z-50 max-md:bottom-20 flex flex-col items-center gap-2 px-4">
       <AnimatePresence initial={false}>
         {list.map((t) => (
           <motion.div

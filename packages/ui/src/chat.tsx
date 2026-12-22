@@ -735,6 +735,8 @@ export const Composer = forwardRef<
               type="button"
               aria-label="Send"
               data-tooltip="Send (Enter)"
+              // The message box keeps the cursor, so a phone's keyboard stays up for the next one.
+              onMouseDown={(e) => e.preventDefault()}
               onClick={send}
               disabled={(!text.trim() && !canSendEmpty) || disabled}
               className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-volt text-on-volt volt-button transition-[opacity,box-shadow] hover:bg-volt-hover active:not-disabled:translate-y-px disabled:opacity-30"

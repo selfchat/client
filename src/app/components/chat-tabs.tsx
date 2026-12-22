@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useRouter } from "@tanstack/react-router";
-import { Avatar, Command, CommandEmpty, CommandInput, CommandItem, CommandList, Popover, PopoverContent, PopoverTrigger, cn } from "@selfchat/ui";
+import { TOUCH, Avatar, Command, CommandEmpty, CommandInput, CommandItem, CommandList, Popover, PopoverContent, PopoverTrigger, cn } from "@selfchat/ui";
 import { Hash, Pin, PinOff, Plus, Volume2, X } from "@selfchat/ui/icons";
 import { useChats } from "../core/queries";
 import { allChannels, may, useCommunities } from "../core/communities";
@@ -153,7 +153,15 @@ export function ChatTabs({ account }: { account: string }) {
             <Plus className="size-4 max-md:size-6" />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" aria-label="New tab" className="w-[356px]">
+        <PopoverContent
+          align="start"
+          aria-label="New tab"
+          className="w-[356px]"
+          // The list first on a touch screen, not the keyboard over it.
+          onOpenAutoFocus={(e) => {
+            if (TOUCH) e.preventDefault();
+          }}
+        >
           <Command label="Open in new tab" shouldFilter={false}>
             <CommandInput placeholder="Open in a new tab…" value={query} onValueChange={setQuery} />
             <CommandList className="mt-1 max-h-[min(22rem,calc(var(--radix-popover-content-available-height)-4rem))]">
