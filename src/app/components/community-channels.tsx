@@ -259,7 +259,7 @@ export function ChannelsPane({ community, activeChannel, className }: { communit
         )}
       </DragGhost>
       <CallDock />
-      <MeCard />
+      <MeCard community={community} />
     </Pane>
     {!narrow && <PaneResizeHandle label="Channel list width" pane={width} />}
     </>

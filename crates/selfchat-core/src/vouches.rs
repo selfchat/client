@@ -374,6 +374,17 @@ mod tests {
         assert_eq!(now.community_messages.get("small"), Some(&MessagesFrom::Request));
         assert_eq!(now.media_from_communities, MediaRule::Show);
 
+        // Who sees when you're online, community by community.
+        let mut online = PrivacySettings::default();
+        assert!(online.online_in("big"));
+        online.online_to = OnlineTo::Friends;
+        assert!(!online.online_in("big"), "as it was before communities had a switch");
+        online.online_in_communities = Some(true);
+        online.community_online = [("small".to_string(), false)].into();
+        assert!(online.online_in("big") && !online.online_in("small"));
+        online.online_to = OnlineTo::Nobody;
+        assert!(!online.online_in("big"), "nobody is nobody");
+
         // Leaving a community forgets who was in it.
         alice.with(|s| s.store.remove_community("big")).unwrap();
         alice.with(|s| { assert!(s.store.shared_communities(&dave)?.is_empty()); Ok(()) }).unwrap();
@@ -382,5 +393,6 @@ mod tests {
         let old: PrivacySettings = serde_json::from_str(r#"{"mediaFromOthers":"dontDownload"}"#).unwrap();
         assert_eq!(old.media_from_communities, MediaRule::Blur);
         assert!(old.requests_not_from.is_empty() && old.community_messages.is_empty());
+        assert!(old.online_in_communities.is_none() && old.community_online.is_empty());
     }
 }

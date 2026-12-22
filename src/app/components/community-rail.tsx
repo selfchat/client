@@ -24,6 +24,7 @@ import {
   BellOff,
   CheckCheck,
   Copy,
+  Eye,
   EyeOff,
   UserPlus,
   Folder as FolderIcon,
@@ -52,6 +53,7 @@ import { useUi } from "../core/ui-store";
 import { inGroups, useContextMenu, type MenuAbout, type MenuItem } from "./menu";
 import { useCommunityAction } from "./community-dialogs";
 import { ROLE_DOT } from "./role-color";
+import { onlineIn, sameServer, withOnlineIn } from "../lib/online-in";
 import { menuAtButton } from "../lib/menu-point";
 import { isNarrow } from "../lib/narrow";
 import {
@@ -136,7 +138,11 @@ export function useCommunityItems(place: "name" | "rail") {
   const params = useParams({ strict: false });
   const show = useCommunityAction();
   const { rail, set } = useRail();
-  const profile = useAppState().data?.profile;
+  const me = useAppState().data;
+  const profile = me?.profile;
+  const mySettings = me?.settings;
+  const save = useUpdateSettings();
+  const communities = useCommunities((s) => s.communities);
   const openSection = useCommunitySection();
   const naming = useFolderNaming((s) => s.start);
   const prefs = useCommunityPrefs((s) => s.prefs);
@@ -195,6 +201,20 @@ export function useCommunityItems(place: "name" | "rail") {
       { label: "Hide muted channels", checked: hideMuted, icon: <EyeOff />, run: () => setPrefs(c.id, { hideMuted: !hideMuted }) },
     ];
     const yours = [
+      ...(mySettings ? [{
+        label: "Show when I'm online",
+        icon: <Eye />,
+        checked: onlineIn(mySettings.privacy, c, communities),
+        // "Nobody" hides you everywhere: Privacy settings changes that.
+        disabled: mySettings.privacy.onlineTo === "nobody",
+        run: () => {
+          const p = mySettings.privacy;
+          const on = !onlineIn(p, c, communities);
+          save.mutate({ ...mySettings, privacy: { ...p, communityOnline: withOnlineIn(p, c, communities, on) } });
+          const others = sameServer(c, communities);
+          if (others.length) toast({ id: "community-online", text: `${on ? "Shown" : "Hidden"} in ${others.map((o) => o.name).join(", ")} too, on the same server` });
+        },
+      }] : []),
       { label: "Privacy settings", icon: <Lock />, run: () => void navigate({ to: "/settings", hash: "privacy" }) },
       ...(profile ? [{ label: "Your profile in this community", icon: <UserRound />, run: () => {
         const anchor = document.querySelector<HTMLElement>(`[data-rail-key="${CSS.escape(c.id)}"] button`);

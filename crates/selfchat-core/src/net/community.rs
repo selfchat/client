@@ -96,7 +96,7 @@ impl Net {
             .map_err(|_| unexpected())?;
         // Your status goes with it, so you're never shown as online first
         // when you're Invisible. Older servers ignore it.
-        let status = self.core.community_status();
+        let status = self.core.community_status(server);
         match Self::ask(&conn, &CommunityRequest::Hello { cert, status: Some(status) }).await? {
             CommunityResponse::Welcome { server: info, .. } => {
                 self.community_games.lock().expect("community games lock").statuses.insert(server.to_string(), status);
@@ -256,6 +256,8 @@ impl Net {
         };
         self.core.remember_community(&stored, secret)?;
         self.sync_communities();
+        // It may have changed how you show to others on this server.
+        self.share_status();
         Ok(communities::view(state, server, &self.core.my_identity()?, &self.features_of(server)))
     }
 
@@ -1157,12 +1159,12 @@ impl Net {
     /// Servers you aren't signed in to hear it as you sign in.
     pub(super) fn share_status(&self) {
         let Ok(known) = self.core.known_communities() else { return };
-        let status = self.core.community_status();
         let servers: std::collections::HashSet<String> = known.into_iter().map(|c| c.server).collect();
         for server in servers {
             if !self.features_of(&server).iter().any(|f| f == "statuses") {
                 continue;
             }
+            let status = self.core.community_status(&server);
             {
                 let mut told = self.community_games.lock().expect("community games lock");
                 if told.statuses.get(&server) == Some(&status) || !told.telling_status.insert(server.clone()) {
@@ -1200,7 +1202,7 @@ impl Net {
             if !self.features_of(&c.server).iter().any(|f| f == "games") {
                 continue;
             }
-            let game = self.core.game_for_community(&c.id);
+            let game = self.core.game_for_community(&c.server, &c.id);
             let key = (c.server, c.id);
             {
                 let mut told = self.community_games.lock().expect("community games lock");

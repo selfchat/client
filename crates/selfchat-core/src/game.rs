@@ -90,13 +90,13 @@ impl Core {
         (self.my_presence() != Presence::Offline).then_some(game)
     }
 
-    /// Your game as the members of a community see it.
-    pub(crate) fn game_for_community(&self, community: &str) -> Option<GameActivity> {
+    /// Your game as the members of a community, on `server`, see it.
+    pub(crate) fn game_for_community(&self, server: &str, community: &str) -> Option<GameActivity> {
         let game = {
             let mine = lock(&self.games.mine);
             mine.game.clone().filter(|_| !mine.hidden_in.iter().any(|c| c == community))
         }?;
-        (self.community_status() != selfchat_proto::dm::ShownStatus::OFFLINE).then_some(game)
+        (self.community_status(server) != selfchat_proto::dm::ShownStatus::OFFLINE).then_some(game)
     }
 }
 

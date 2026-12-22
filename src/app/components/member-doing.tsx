@@ -13,6 +13,7 @@ import type { GameActivity } from "../core/bindings";
 import { ME, useCommunities, type Community } from "../core/communities";
 import { gameShownIn, useGame, useGames } from "../core/game-detection";
 import { useAppState, useCall, useContacts, useProfile } from "../core/queries";
+import { onlineIn } from "../lib/online-in";
 import { gameLink, playingTime } from "../lib/game-activity";
 import { gameColor } from "../lib/game-look";
 import { GameTile } from "./game-tile";
@@ -32,9 +33,12 @@ export function useMyGame(communityId?: string): GameActivity | null {
   const { game } = useGame();
   const choices = useGames();
   const { shown } = useMyStatus();
-  const onlineTo = useAppState().data?.settings.privacy.onlineTo;
+  const privacy = useAppState().data?.settings.privacy;
+  const communities = useCommunities((s) => s.communities);
+  const community = communities.find((c) => c.id === communityId);
   // Whoever sees you offline sees no game either.
-  if (!game || shown === "invisible" || onlineTo === "nobody") return null;
+  if (!game || shown === "invisible" || privacy?.onlineTo === "nobody") return null;
+  if (privacy && community && !onlineIn(privacy, community, communities)) return null;
   return gameShownIn(communityId ?? null, choices) ? game : null;
 }
 

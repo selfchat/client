@@ -96,6 +96,7 @@ import { makeAvatar } from "../../lib/avatar-image";
 import { decodeSound, playRaw, type SoundName } from "../../core/sounds";
 import { MAX_SECONDS, readSoundFile, useCustomSound } from "../../lib/custom-sound";
 import { PasswordManagerDialog, ReplaceWordsDialog, SaveWordsActions, WordsGrid, useWaysBack } from "../../components/recovery";
+import { onlineIn, onlineInCommunities, sameServer, withOnlineIn } from "../../lib/online-in";
 import { deviceDetails } from "../../lib/device";
 import { DeviceIdentity, signedIn, useAnswerNewDevice } from "../../components/new-device";
 import { dateTime } from "../../lib/format";
@@ -164,7 +165,7 @@ const PRIVACY_PAGES = [
   { id: "messages", label: "Direct messages", keywords: "messages strangers dm write requests off communities" },
   { id: "profile", label: "Who sees your profile", keywords: "profile picture about status colour banner small groups" },
   { id: "pictures", label: "Pictures and files", keywords: "pictures photos images files blur download strangers media communities" },
-  { id: "online", label: "Online and typing", keywords: "online status last seen offline typing invisible" },
+  { id: "online", label: "Online and typing", keywords: "online status last seen offline typing invisible communities" },
 ] as const;
 
 /** Settings pages, in groups. Links elsewhere open one with `/settings#id`. */
@@ -2396,8 +2397,8 @@ function PrivacySection({ sub }: { sub?: string }) {
               p.onlineTo === "nobody"
                 ? "You show as offline to everyone, and Away doesn't apply."
                 : p.onlineTo === "friends"
-                  ? "You show as offline in communities, even to friends there."
-                  : undefined
+                  ? "Your friends see it. People in your groups don't."
+                  : "Your friends and people in your groups see it."
             }
           >
             <Select
@@ -2411,6 +2412,48 @@ function PrivacySection({ sub }: { sub?: string }) {
               ]}
             />
           </Row>
+          <Row
+            title="Show in communities"
+            detail={
+              p.onlineTo === "nobody"
+                ? "With Nobody, you show as offline in communities too."
+                : "Everyone in your communities sees when you're online."
+            }
+          >
+            <Switch
+              label="Show in communities"
+              checked={onlineInCommunities(p)}
+              disabled={p.onlineTo === "nobody"}
+              onCheckedChange={(v) => privacy({ onlineInCommunities: v })}
+            />
+          </Row>
+        </div>
+        <AnimatePresence initial={false}>
+          {p.onlineTo !== "nobody" && communities.length > 0 && (
+            <motion.div key="communities" {...collapse} className="overflow-hidden">
+              <div className={settingsList}>
+                <p className="pt-3.5 text-[13px] text-muted">Each community can be different.</p>
+                {communities.map((c) => {
+                  const others = sameServer(c, communities);
+                  return (
+                    <Row
+                      key={c.id}
+                      title={c.name}
+                      detail={others.length > 0 ? `Changes together with ${others.map((o) => o.name).join(", ")}, on the same server.` : undefined}
+                    >
+                      <Switch
+                        label={`Show when I'm online in ${c.name}`}
+                        checked={onlineIn(p, c, communities)}
+                        onCheckedChange={(v) => privacy({ communityOnline: withOnlineIn(p, c, communities, v) })}
+                      />
+                    </Row>
+                  );
+                })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <div className={settingsList}>
           <Row title="Show when I'm typing" detail="Off, you don't see when others are typing either.">
             <Switch label="Show when I'm typing" checked={p.showTyping} onCheckedChange={(v) => privacy({ showTyping: v })} />
           </Row>
@@ -2429,7 +2472,7 @@ function PrivacySection({ sub }: { sub?: string }) {
       (ownSetting ? `, ${ownSetting} ${ownSetting === 1 ? "community has" : "communities have"} their own` : ""),
     profile: profile === "groups" ? "Friends, your groups and communities" : profile === "smallGroups" ? "Friends, small groups and communities" : "Friends only",
     pictures: `From others: ${media.find((m) => m.value === p.mediaFromOthers)?.label.toLowerCase()}`,
-    online: `Online: ${p.onlineTo === "everyone" ? "everyone" : p.onlineTo === "friends" ? "friends only" : "nobody"}, typing: ${p.showTyping ? "shown" : "hidden"}`,
+    online: `Online: ${p.onlineTo === "everyone" ? "everyone" : p.onlineTo === "friends" ? "friends only" : "nobody"}, communities: ${onlineInCommunities(p) ? "shown" : "hidden"}, typing: ${p.showTyping ? "shown" : "hidden"}`,
   };
   return (
     <Section id="privacy" title="Privacy" description="Choose who can reach you and what they see on all your devices.">

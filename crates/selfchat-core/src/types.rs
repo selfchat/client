@@ -1380,6 +1380,14 @@ pub struct PrivacySettings {
     pub community_messages: std::collections::BTreeMap<String, MessagesFrom>,
     /// Who sees when you're online.
     pub online_to: OnlineTo,
+    /// "Show in communities": their members see when you're online. Until
+    /// it's chosen, only when everyone does.
+    #[serde(default)]
+    pub online_in_communities: Option<bool>,
+    /// Communities with a choice of their own, by id: overrides
+    /// [`Self::online_in_communities`].
+    #[serde(default)]
+    pub community_online: std::collections::BTreeMap<String, bool>,
     /// Show when you're typing. Off, you don't see when others are typing
     /// either.
     pub show_typing: bool,
@@ -1408,6 +1416,8 @@ impl Default for PrivacySettings {
             requests_not_from: Vec::new(),
             community_messages: std::collections::BTreeMap::new(),
             online_to: OnlineTo::Everyone,
+            online_in_communities: None,
+            community_online: std::collections::BTreeMap::new(),
             show_typing: true,
             hide_addresses: true,
         }
@@ -1422,6 +1432,17 @@ impl PrivacySettings {
             RequestsFrom::GroupMembers => RequestSwitches { link: false, friends_of_friends: false, groups: true },
             RequestsFrom::Nobody => RequestSwitches { link: false, friends_of_friends: false, groups: false },
         })
+    }
+
+    /// Whether a community's members may see when you're online.
+    pub fn online_in(&self, community: &str) -> bool {
+        self.online_to != OnlineTo::Nobody
+            && self
+                .community_online
+                .get(community)
+                .copied()
+                .or(self.online_in_communities)
+                .unwrap_or(self.online_to == OnlineTo::Everyone)
     }
 
     pub fn messages_now(&self) -> MessagesFrom {

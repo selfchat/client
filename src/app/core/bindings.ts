@@ -4804,6 +4804,16 @@ communityMessages?: Partial<{ [key in string]: MessagesFrom }>;
  */
 onlineTo: OnlineTo; 
 /**
+ * "Show in communities": their members see when you're online. Until
+ * it's chosen, only when everyone does.
+ */
+onlineInCommunities?: boolean | null; 
+/**
+ * Communities with a choice of their own, by id: overrides
+ * [`Self::online_in_communities`].
+ */
+communityOnline?: Partial<{ [key in string]: boolean }>; 
+/**
  * Show when you're typing. Off, you don't see when others are typing
  * either.
  */

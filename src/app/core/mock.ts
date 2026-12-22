@@ -317,6 +317,8 @@ const defaultSettings: Settings = {
     requestsNotFrom: [],
     communityMessages: {},
     onlineTo: "everyone",
+    onlineInCommunities: null,
+    communityOnline: {},
     showTyping: true,
     hideAddresses: true,
   },
