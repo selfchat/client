@@ -6,6 +6,7 @@
  */
 import { isTauri } from "@tauri-apps/api/core";
 import { exit, onBackButtonPress } from "@tauri-apps/api/app";
+import { androidShell } from "./android-shell";
 
 /** Things on top that close on Escape. */
 const OPEN_ON_TOP = [
@@ -35,7 +36,7 @@ function pressEscape() {
  * only where the phone's shell can't do that.
  */
 function moveToBack() {
-  const shell = (window as unknown as { SelfchatAndroid?: { moveToBack?: () => void } }).SelfchatAndroid;
+  const shell = androidShell();
   if (shell?.moveToBack) shell.moveToBack();
   else void exit(0);
 }

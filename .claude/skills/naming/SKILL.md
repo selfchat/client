@@ -69,7 +69,7 @@ code that needs it.
 | **help link** | What a new device shows so friends can send it their pieces (`selfchat://help/…`). | `HelpRequest` | recovery link, invite |
 | **help code** | The short code a friend compares with you, in person or on a call, before helping. | `HelpRequest::code` | safety code (that's between two friends), PIN, verification code |
 | **app lock** | Your PIN, or the computer's own unlock, to open selfchat on this device. | `AppLock`, `lock` | passcode, screen lock, password |
-| **the computer's own unlock** | What unlocks the app lock instead of the PIN, by its own name: **Windows Hello**, **Touch ID**, **your Mac's password**, **your computer's password** (Linux). | `system_unlock`, `hello` (old field) | biometrics, system auth |
+| **the computer's own unlock** | What unlocks the app lock instead of the PIN, by its own name: **Windows Hello**, **Touch ID**, **your Mac's password**, **your computer's password** (Linux), **your fingerprint or screen lock** (Android). | `system_unlock`, `hello` (old field) | biometrics, system auth |
 | **status** | What you choose: **Online**, **Away**, **Do not disturb**, **Invisible**. Also what friends see. | `UserStatus` (what you choose), `Presence` (what friends see) | presence (on screen), availability, state |
 
 ## Devices

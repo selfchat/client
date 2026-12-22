@@ -17,6 +17,8 @@ import { findChannel, mentionsYou, useCommunities } from "./communities";
 import { playSound } from "./sounds";
 import { messageSound } from "../lib/sound-rules";
 import { plainText } from "../lib/markdown";
+import { inFront } from "../lib/in-front";
+import { isAndroid } from "../lib/platform";
 
 /**
  * Away after the time chosen in Settings with no keyboard or mouse use
@@ -57,7 +59,7 @@ export function useIdleTracking() {
       const after = mins * 60 * 1000;
       const secs = await api.systemIdleSeconds().catch(() => null);
       if (secs !== null) setIdle(secs * 1000 >= after);
-      else if (!document.hasFocus() && Date.now() - last > after) setIdle(true);
+      else if (!inFront() && Date.now() - last > after) setIdle(true);
     };
     const timer = setInterval(() => void check(), 15 * 1000);
     return () => {
@@ -153,7 +155,7 @@ export function useMessageNotifications(currentChatId: string | null) {
       if (e.kind === "sendFailed") return void playSound("notSent");
       if (e.kind === "communityMessage") return channelMessage(e);
       if (e.kind !== "incoming") return;
-      const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === e.chatId;
+      const reading = inFront() && chat.current === e.chatId;
       // Checks Do not disturb, muted chats and your sound settings itself.
       if (e.missedCall) {
         // A missed call has its own sound, and none from a muted chat.
@@ -161,7 +163,7 @@ export function useMessageNotifications(currentChatId: string | null) {
       } else if (reading) return void playSound("reading", { muted: e.muted, mention: e.mentionsMe });
       else void playSound(messageSound(e.mentionsMe), { muted: e.muted, mention: e.mentionsMe });
       if (e.muted && !e.mentionsMe) return;
-      if (document.hasFocus()) return;
+      if (inFront()) return;
       // Android shows these itself, also when the app is closed (see wake.rs).
       if (/Android/.test(navigator.userAgent)) return;
       void (async () => {
@@ -193,10 +195,10 @@ export function useMessageNotifications(currentChatId: string | null) {
     const mode = channelNotify(prefsOf(community.id), channel.id);
     if (!shouldNotify(mode, mention)) return;
     const muted = community.muted || channel.muted;
-    const reading = document.hasFocus() && document.visibilityState === "visible" && chat.current === channel.id;
+    const reading = inFront() && chat.current === channel.id;
     if (reading) return void playSound("reading", { muted, mention });
     void playSound(messageSound(mention), { muted, mention });
-    if ((muted && !mention) || document.hasFocus() || /Android/.test(navigator.userAgent)) return;
+    if ((muted && !mention) || inFront()) return;
     const author = community.members.find((m) => m.id === e.author)?.name ?? "Someone";
     void (async () => {
       if (quietNow() || (await isDnd())) return;
@@ -205,6 +207,8 @@ export function useMessageNotifications(currentChatId: string | null) {
       sendNotification({
         title: `#${channel.name} · ${community.name}`,
         body: `${author}: ${plainText(e.text)}`,
+        // On Android, with selfchat's icon and the phone's settings for messages (Notifications.kt).
+        ...(isAndroid ? { icon: "ic_stat_selfchat", channelId: "messages" } : {}),
         extra: { communityId: community.id, channelId: channel.id },
       });
       notified.current = {

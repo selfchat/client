@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import org.json.JSONArray
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -17,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object Notifications {
   const val MESSAGES_CHANNEL = "messages"
   const val CONNECTION_CHANNEL = "connection"
+  const val ONGOING_CHANNEL = "ongoing-call"
   /**
    * Calls have a channel that rings and a quiet one. A channel's sound can't
    * change, so a new ringtone needs a new channel and the old ones deleted.
@@ -24,9 +26,13 @@ object Notifications {
   private const val RING = "trill"
   private val OLD_RINGTONES = listOf("chime", "bells", "pulse", "ring")
   private const val RING_ID = 3
+  private const val ANSWER_REQUEST = 5
 
   /** The chat to open: put on the intent that tapping a notification sends to MainActivity. */
   const val EXTRA_CHAT_ID = "chatId"
+
+  /** The ringing call to answer: on the intent that Answer sends to MainActivity. */
+  const val EXTRA_ANSWER = "answer"
   private val next = AtomicInteger(1000)
 
   fun createChannels(context: Context) {
@@ -36,6 +42,7 @@ object Notifications {
     manager.createNotificationChannel(
       NotificationChannel(CONNECTION_CHANNEL, "Background connection", NotificationManager.IMPORTANCE_MIN)
     )
+    manager.createNotificationChannel(NotificationChannel(ONGOING_CHANNEL, "Ongoing call", NotificationManager.IMPORTANCE_LOW))
     // selfchat's own ringtone (made from the app's notes by scripts/android-ringtone.mts).
     val ringing = android.media.AudioAttributes.Builder()
       .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
@@ -55,21 +62,26 @@ object Notifications {
 
   /**
    * A call ringing while the app isn't showing (`{"callId","chatId","name","group"}`):
-   * rings, shows over the lock screen, and opens the app (where the call is
-   * answered) when tapped. Decline ends it from here.
+   * rings, shows on the lock screen, and opens the app when tapped. Answer
+   * opens the app and answers (a locked phone asks you to unlock it first);
+   * Decline ends it from here.
    */
   fun ring(context: Context, json: String) {
     if (!allowed(context)) return
     createChannels(context)
     val call = try { org.json.JSONObject(json) } catch (e: Exception) { return }
-    val open = PendingIntent.getActivity(
+    fun opening(request: Int, answer: Boolean) = PendingIntent.getActivity(
       context,
-      RING_ID,
+      request,
       Intent(context, MainActivity::class.java)
         .putExtra(EXTRA_CHAT_ID, call.optString("chatId"))
+        .apply { if (answer) putExtra(EXTRA_ANSWER, call.optString("callId")) }
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
+    val open = opening(RING_ID, answer = false)
+    // Android counts intents that differ only in what they carry as one: a number of its own keeps them apart.
+    val answer = opening(ANSWER_REQUEST, answer = true)
     val decline = PendingIntent.getBroadcast(
       context,
       RING_ID,
@@ -90,8 +102,7 @@ object Notifications {
       .setOnlyAlertOnce(true)
       .setContentIntent(open)
       .setFullScreenIntent(open, true)
-      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", decline)
-      .addAction(android.R.drawable.sym_action_call, "Open", open)
+      .setStyle(NotificationCompat.CallStyle.forIncomingCall(Person.Builder().setName(name.ifEmpty { "selfchat" }).build(), decline, answer))
       // In case the ringing never hears that it stopped.
       .setTimeoutAfter(2 * 60 * 1000L)
       .build()

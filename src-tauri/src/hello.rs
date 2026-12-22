@@ -1,7 +1,8 @@
 //! The computer's own unlock for the app lock, instead of selfchat's PIN:
 //! Windows Hello on Windows (face, fingerprint or the Windows PIN), Touch ID
-//! or the Mac's password on macOS, and the desktop's polkit prompt on Linux
-//! (your password, or a fingerprint where the system is set up for one).
+//! or the Mac's password on macOS, the desktop's polkit prompt on Linux
+//! (your password, or a fingerprint where the system is set up for one), and
+//! your fingerprint, face or screen lock on Android.
 //! The PIN stays as the fallback everywhere.
 
 /// What the computer's unlock is called on screen, or None when this
@@ -126,7 +127,18 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "android")]
+mod imp {
+    pub fn name() -> Option<String> {
+        crate::phone::can_unlock().then(|| "your fingerprint or screen lock".to_string())
+    }
+
+    pub fn verify(_window: isize, message: &str) -> bool {
+        crate::phone::unlock(message)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux", target_os = "android")))]
 mod imp {
     pub fn name() -> Option<String> {
         None

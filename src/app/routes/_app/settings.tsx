@@ -136,7 +136,7 @@ import { looksProcessed, micInUse } from "../../lib/mic-hint";
 import { BackupStorageList, useBackupStorages } from "../../components/backup-storage";
 import { scheduleSummary } from "../../lib/backup-storage";
 import { HIDDEN, shownAddress } from "../../lib/addresses";
-import { isAndroid, isMobileDevice } from "../../lib/platform";
+import { deviceWord, isAndroid, isMobileDevice } from "../../lib/platform";
 import { HOME } from "../../lib/wallpaper";
 import { forgetTrustedSites, trustedSites } from "../../lib/trusted-links";
 
@@ -2015,9 +2015,9 @@ function AppLockSection() {
   if (!l) return null;
   const refresh = () => void qc.invalidateQueries({ queryKey: ["app-lock"] });
   return (
-    <Section id="lock" title="App lock" description="Ask for a PIN when selfchat opens, so people who use this computer can't read your chats.">
+    <Section id="lock" title="App lock" description={`Ask for a PIN when selfchat opens, so people who use this ${deviceWord} can't read your chats.`}>
       <div className={settingsList}>
-        <Row title="App lock" detail={l.on ? "selfchat asks for your PIN on this device." : "Anyone using this computer can open selfchat."}>
+        <Row title="App lock" detail={l.on ? "selfchat asks for your PIN on this device." : `Anyone using this ${deviceWord} can open selfchat.`}>
           <Switch
             label="App lock"
             checked={l.on}
@@ -2160,7 +2160,7 @@ function TurnOffLock({ open, onClose, onDone }: { open: boolean; onClose: () => 
     }
   }, [open]);
   return (
-    <Dialog open={open} onClose={onClose} title="Turn off the app lock" description="Type your PIN. Anyone using this computer can then open selfchat.">
+    <Dialog open={open} onClose={onClose} title="Turn off the app lock" description={`Type your PIN. Anyone using this ${deviceWord} can then open selfchat.`}>
       <form
         className="flex flex-col gap-3"
         onSubmit={async (e) => {
