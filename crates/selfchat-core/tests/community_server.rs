@@ -504,6 +504,14 @@ async fn eventually_empty(net: &Net) {
     }
 }
 
+/// Another owner link, from a server that's running.
+fn owner_link(dir: &std::path::Path) -> String {
+    let bin = std::env::var("SELFCHAT_TEST_COMMUNITY_SERVER").expect("SELFCHAT_TEST_COMMUNITY_SERVER");
+    let out = std::process::Command::new(bin).arg("--data-dir").arg(dir).arg("owner-link").output().unwrap();
+    let out = String::from_utf8_lossy(&out.stdout).into_owned();
+    out.split_whitespace().find(|w| w.starts_with("selfchat://community-owner/")).expect("an owner link").to_owned()
+}
+
 /// The community server, started by this test and stopped with it.
 struct Server(std::process::Child);
 
@@ -750,6 +758,28 @@ async fn statuses_reach_members() {
     settings.privacy.online_to = OnlineTo::Friends;
     bob.update_settings(settings).unwrap();
     sees("shown to friends only", (false, Presence::Offline, false)).await;
+    // "Show in communities" is a choice of its own.
+    let set = |change: &dyn Fn(&mut selfchat_core::PrivacySettings)| {
+        let mut settings = bob.state().unwrap().settings;
+        change(&mut settings.privacy);
+        bob.update_settings(settings).unwrap();
+    };
+    set(&|p| p.online_in_communities = Some(true));
+    sees("friends and communities", (true, Presence::Online, true)).await;
+    // And so is each community, which is on this server.
+    set(&|p| p.community_online = [(made.id.clone(), false)].into());
+    sees("hidden from this community", (false, Presence::Offline, false)).await;
+    set(&|p| p.community_online = [(made.id.clone(), true)].into());
+    set(&|p| p.online_in_communities = Some(false));
+    sees("shown in this community only", (true, Presence::Online, true)).await;
+    // A second community on the server that you're hidden from: it hears one
+    // status for both, so you're hidden from both.
+    let other = nb.create_community(&owner_link(dir.path()), "Garden").await.unwrap();
+    sees("hidden from another on the same server", (false, Presence::Offline, false)).await;
+    set(&|p| p.community_online = [(made.id.clone(), true), (other.id.clone(), true)].into());
+    sees("shown in both", (true, Presence::Online, true)).await;
+    set(&|p| p.online_to = OnlineTo::Nobody);
+    sees("nobody", (false, Presence::Offline, false)).await;
 }
 
 /// A server that goes quiet for a moment (a phone waking up, or moving from

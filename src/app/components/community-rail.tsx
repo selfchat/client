@@ -52,6 +52,7 @@ import { useUi } from "../core/ui-store";
 import { inGroups, useContextMenu, type MenuAbout, type MenuItem } from "./menu";
 import { useCommunityAction } from "./community-dialogs";
 import { ROLE_DOT } from "./role-color";
+import { useInvisibleIn } from "../core/invisible-in";
 import { menuAtButton } from "../lib/menu-point";
 import { isNarrow } from "../lib/narrow";
 import {
@@ -137,6 +138,7 @@ export function useCommunityItems(place: "name" | "rail") {
   const show = useCommunityAction();
   const { rail, set } = useRail();
   const profile = useAppState().data?.profile;
+  const invisible = useInvisibleIn();
   const openSection = useCommunitySection();
   const naming = useFolderNaming((s) => s.start);
   const prefs = useCommunityPrefs((s) => s.prefs);
@@ -195,6 +197,13 @@ export function useCommunityItems(place: "name" | "rail") {
       { label: "Hide muted channels", checked: hideMuted, icon: <EyeOff />, run: () => setPrefs(c.id, { hideMuted: !hideMuted }) },
     ];
     const yours = [
+      ...(profile ? [{
+        label: "Invisible in this community",
+        icon: <EyeOff />,
+        checked: invisible.in(c),
+        disabled: invisible.everywhere,
+        run: () => invisible.toggle(c),
+      }] : []),
       { label: "Privacy settings", icon: <Lock />, run: () => void navigate({ to: "/settings", hash: "privacy" }) },
       ...(profile ? [{ label: "Your profile in this community", icon: <UserRound />, run: () => {
         const anchor = document.querySelector<HTMLElement>(`[data-rail-key="${CSS.escape(c.id)}"] button`);

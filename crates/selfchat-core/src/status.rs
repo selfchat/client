@@ -122,14 +122,24 @@ impl Core {
         presence_of(self.my_status().state)
     }
 
-    /// Your status for communities: strangers may be in them, so only when
-    /// everyone may see when you're online.
-    pub fn community_status(&self) -> ShownStatus {
-        let settings = self.with(|s| s.store.settings()).unwrap_or_default();
-        if settings.privacy.online_to != OnlineTo::Everyone {
-            return ShownStatus::OFFLINE;
+    /// Your status for a community server's communities, as your privacy
+    /// settings allow. A server hears one status for all its communities, so
+    /// hidden from one of them is hidden from all: never shown where you
+    /// chose not to be.
+    pub fn community_status(&self, server: &str) -> ShownStatus {
+        let read = self.with(|s| Ok((s.store.settings()?, s.store.communities()?)));
+        let Ok((settings, communities)) = read else { return ShownStatus::OFFLINE };
+        let mut here = communities.iter().filter(|c| c.server == server).map(|c| c.id.as_str()).peekable();
+        let shown = match here.peek() {
+            Some(_) => here.all(|id| settings.privacy.online_in(id)),
+            // Signing in to join the first one there: none has a choice yet.
+            None => settings.privacy.online_in(""),
+        };
+        if shown {
+            self.status_from(&settings)
+        } else {
+            ShownStatus::OFFLINE
         }
-        self.status_from(&settings)
     }
 
     /// How you show with all your devices together.
