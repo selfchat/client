@@ -3311,7 +3311,9 @@ impl Store {
     // Device addresses -------------------------------------------------------
 
     /// Where a device was last reached. False if it's the same as already
-    /// saved (and saved recently), so nothing was written.
+    /// saved (and saved recently), so nothing was written. Reached without
+    /// its relay, the relay known before is kept: it's the way there from
+    /// another network.
     pub fn put_device_addr(&self, device: &str, relay: Option<&str>, ips: &[String], at: i64) -> Result<bool> {
         let ips = serde_json::to_string(ips)?;
         let same: Option<(Option<String>, String, i64)> = self
@@ -3319,15 +3321,24 @@ impl Store {
             .query_row("SELECT relay, ips, at FROM device_addrs WHERE device = ?1", [device], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
         // Unchanged and saved within the hour: leave it.
-        if same.is_some_and(|(r, i, t)| r.as_deref() == relay && i == ips && at - t < 60 * 60 * 1000) {
+        if same.is_some_and(|(r, i, t)| (relay.is_none() || r.as_deref() == relay) && i == ips && at - t < 60 * 60 * 1000) {
             return Ok(false);
         }
         self.conn.execute(
             "INSERT INTO device_addrs (device, relay, ips, at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(device) DO UPDATE SET relay = excluded.relay, ips = excluded.ips, at = excluded.at",
+             ON CONFLICT(device) DO UPDATE SET relay = COALESCE(excluded.relay, relay), ips = excluded.ips, at = excluded.at",
             params![device, relay, ips, at],
         )?;
         Ok(true)
+    }
+
+    /// Where one device was last reached, whenever that was: (relay, direct addresses).
+    pub fn device_addr(&self, device: &str) -> Result<Option<(Option<String>, Vec<String>)>> {
+        let row: Option<(Option<String>, String)> = self
+            .conn
+            .query_row("SELECT relay, ips FROM device_addrs WHERE device = ?1", [device], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        Ok(row.map(|(relay, ips)| (relay, serde_json::from_str(&ips).unwrap_or_default())))
     }
 
     /// Devices reached since `since` (ms): (device, relay, direct addresses).
@@ -3716,6 +3727,9 @@ mod tests {
         assert!(s.put_device_addr("home-server", Some("https://relay.example/"), &["10.0.0.5:4433".to_owned()], 3_000 + hour).unwrap());
         let known = s.device_addrs(0).unwrap();
         assert_eq!(known, vec![("home-server".to_owned(), Some("https://relay.example/".to_owned()), vec!["10.0.0.5:4433".to_owned()])]);
+        // Reached directly, without its relay: the relay is kept.
+        assert!(s.put_device_addr("home-server", None, &["10.0.0.6:4433".to_owned()], 3_500 + hour).unwrap());
+        assert_eq!(s.device_addr("home-server").unwrap(), Some((Some("https://relay.example/".to_owned()), vec!["10.0.0.6:4433".to_owned()])));
         // Old addresses aren't handed out.
         assert!(s.device_addrs(4_000 + hour).unwrap().is_empty());
     }

@@ -215,6 +215,8 @@ pub struct Net {
     /// and the servers being asked again for them.
     community_unanswered: Mutex<HashSet<String>>,
     community_rechecks: Mutex<HashSet<String>>,
+    /// When your other devices were last asked where a server is.
+    community_asked: Mutex<HashMap<String, std::time::Instant>>,
     /// Wakes the community loop: your name may have changed.
     community_wake: Arc<Notify>,
     /// Channel messages on their way to their server, by nonce.
@@ -396,6 +398,7 @@ impl Net {
             community_reads: Mutex::new(HashMap::new()),
             community_unanswered: Mutex::default(),
             community_rechecks: Mutex::default(),
+            community_asked: Mutex::default(),
             community_wake: Arc::new(Notify::new()),
             community_sending: Mutex::new(HashSet::new()),
             community_flushes: Mutex::new(HashMap::new()),
@@ -734,16 +737,20 @@ impl Net {
     fn learn_known_addrs(&self) {
         let Ok(known) = self.core.known_device_addrs(KNOWN_ADDR_MAX_AGE_MS) else { return };
         for (device, relay, ips) in known {
-            let Ok(id) = endpoint_id(&device) else { continue };
-            let mut addr = EndpointAddr::new(id);
-            if let Some(url) = relay.and_then(|r| r.parse::<iroh::RelayUrl>().ok()) {
-                addr = addr.with_relay_url(url);
-            }
-            for ip in ips.iter().filter_map(|a| a.parse::<std::net::SocketAddr>().ok()) {
-                addr = addr.with_ip_addr(ip);
-            }
-            self.hints.add_endpoint_info(addr);
+            self.learn_reached_at(&device, relay.as_deref(), &ips);
         }
+    }
+
+    fn learn_reached_at(&self, device: &str, relay: Option<&str>, ips: &[String]) {
+        let Ok(id) = endpoint_id(device) else { return };
+        let mut addr = EndpointAddr::new(id);
+        if let Some(url) = relay.and_then(|r| r.parse::<iroh::RelayUrl>().ok()) {
+            addr = addr.with_relay_url(url);
+        }
+        for ip in ips.iter().filter_map(|a| a.parse::<std::net::SocketAddr>().ok()) {
+            addr = addr.with_ip_addr(ip);
+        }
+        self.hints.add_endpoint_info(addr);
     }
 
     /// The device may have moved to another network (Wi-Fi to mobile data)

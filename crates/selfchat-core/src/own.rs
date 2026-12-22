@@ -110,6 +110,16 @@ pub(crate) enum OwnNote {
     CommunitiesWanted { known: Vec<String> },
     /// You left a community on the sending device, or it was deleted.
     CommunityLeft { id: String },
+    /// The sending device can't reach this community server: where did you?
+    ServerWanted { server: String },
+    /// Where the sending device last reached a community server.
+    ServerAt {
+        server: String,
+        #[serde(default)]
+        relay: Option<String>,
+        #[serde(default)]
+        ips: Vec<String>,
+    },
     /// A kind from a newer app.
     #[serde(other)]
     Unknown,
@@ -127,6 +137,49 @@ impl Core {
             self.tell_one(s, &d.device, &note)?;
         }
         Ok(())
+    }
+
+    /// Asks your other devices where they last reached a community server
+    /// this one can't.
+    pub(crate) fn ask_where_server_is(&self, server: &str) -> Result<()> {
+        self.with(|s| {
+            let note = OwnNote::ServerWanted { server: server.to_owned() };
+            for d in s.store.my_devices()?.into_iter().filter(|d| !d.is_new && d.device != s.my_device()) {
+                self.tell_one(s, &d.device, &note)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// This device just connected to a community server: tells your devices
+    /// that asked where it is.
+    pub(crate) fn server_reached(&self, server: &str) -> Result<()> {
+        let mut asked = Vec::new();
+        self.servers_wanted.lock().unwrap_or_else(|p| p.into_inner()).retain(|(s, device)| {
+            let this = s == server;
+            if this {
+                asked.push(device.clone());
+            }
+            !this
+        });
+        if asked.is_empty() {
+            return Ok(());
+        }
+        self.with(|s| {
+            let Some((relay, ips)) = s.store.device_addr(server)? else { return Ok(()) };
+            let mine = s.store.my_devices()?;
+            for device in asked.iter().filter(|a| mine.iter().any(|d| d.device == **a && !d.is_new)) {
+                let note = OwnNote::ServerAt { server: server.to_owned(), relay: relay.clone(), ips: ips.clone() };
+                self.tell_one(s, device, &note)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Where a community server was last reached, by this device or another
+    /// of yours.
+    pub(crate) fn server_addr(&self, server: &str) -> Result<Option<(Option<String>, Vec<String>)>> {
+        self.with(|s| s.store.device_addr(server))
     }
 
     pub(crate) fn send_communities(&self, s: &Session, device: &str, known: &[String]) -> Result<()> {
@@ -288,6 +341,28 @@ impl Core {
                 // Connect to its server now, not at the next round.
                 self.wake();
                 events.push(CoreEvent::Community { community_id: community.id, channel: None });
+            }
+            OwnNote::ServerWanted { server } => {
+                let known = s.store.my_devices()?.iter().any(|d| d.device == from.device && !d.is_new);
+                if known && s.store.communities()?.iter().any(|c| c.server == server) {
+                    if let Some((relay, ips)) = s.store.device_addr(&server)? {
+                        self.tell_one(s, &from.device, &OwnNote::ServerAt { server: server.clone(), relay, ips })?;
+                    }
+                    // That may be out of date here too: told again once
+                    // this device next connects to it.
+                    let mut wanted = self.servers_wanted.lock().unwrap_or_else(|p| p.into_inner());
+                    let ask = (server, from.device.clone());
+                    if !wanted.contains(&ask) {
+                        wanted.push(ask);
+                    }
+                }
+            }
+            OwnNote::ServerAt { server, relay, ips } => {
+                if s.store.communities()?.iter().any(|c| c.server == server) {
+                    crate::backup::keep_server_addr(&s.store, &server, relay.as_deref(), &ips, now)?;
+                    // Try there now, not at the next round.
+                    self.wake();
+                }
             }
             OwnNote::CommunityLeft { id } => {
                 s.store.remove_community(&id)?;

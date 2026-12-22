@@ -103,6 +103,9 @@ pub(crate) struct CommunityCopy {
     pub name: String,
     #[serde(default)]
     pub relay: Option<String>,
+    /// Addresses its server was last reached at directly.
+    #[serde(default)]
+    pub ips: Vec<String>,
     /// The community's secret key in base64, for one you made.
     #[serde(default)]
     pub secret: Option<String>,
@@ -112,10 +115,12 @@ pub(crate) struct CommunityCopy {
 }
 
 impl CommunityCopy {
-    /// One community as kept in `store`.
+    /// One community as kept in `store`, with where its server was last
+    /// reached: the relay saved when joining may be missing or out of date.
     pub fn of(store: &Store, c: crate::store::StoredCommunity) -> Result<Self> {
         let secret = store.community_secret(&c.id)?.map(|k| base64::engine::general_purpose::STANDARD.encode(k));
-        Ok(Self { id: c.id, server: c.server, name: c.name, relay: c.relay, secret, last_event: c.last_event })
+        let (relay, ips) = store.device_addr(&c.server)?.unwrap_or_default();
+        Ok(Self { id: c.id, server: c.server, name: c.name, relay: relay.or(c.relay), ips, secret, last_event: c.last_event })
     }
 
     /// Keeps it in `store`. One that doesn't read is left out.
@@ -138,8 +143,23 @@ impl CommunityCopy {
             relay: self.relay.clone().filter(|r| r.len() <= 512),
             last_event: self.last_event.max(0),
         };
+        // Reached from here before: that's kept.
+        if store.device_addr(&self.server)?.is_none() {
+            keep_server_addr(store, &self.server, self.relay.as_deref(), &self.ips, now)?;
+        }
         store.add_community(&stored, secret.as_deref(), now)
     }
+}
+
+/// Keeps where another of your devices reached a community server. What
+/// doesn't read as an address is left out.
+pub(crate) fn keep_server_addr(store: &Store, server: &str, relay: Option<&str>, ips: &[String], now: i64) -> Result<()> {
+    let relay = relay.filter(|r| r.len() <= 512 && r.parse::<iroh::RelayUrl>().is_ok());
+    let ips: Vec<String> = ips.iter().take(8).filter_map(|a| a.parse::<std::net::SocketAddr>().ok()).map(|a| a.to_string()).collect();
+    if relay.is_some() || !ips.is_empty() {
+        store.put_device_addr(server, relay, &ips, now)?;
+    }
+    Ok(())
 }
 
 /// One of your mailboxes, in a backup or a new device's link.
