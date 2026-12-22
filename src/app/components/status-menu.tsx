@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRight, EyeOff, HeadphoneOff, Headphones, LogOut, Mic, MicOff, Pencil, Settings as SettingsIcon, Smile } from "@selfchat/ui/icons";
+import { Check, ChevronRight, EyeOff, HeadphoneOff, Headphones, LogOut, Mic, MicOff, Pencil, Settings as SettingsIcon, Smile } from "@selfchat/ui/icons";
 import { RemoveDeviceDialog } from "./remove-device";
 import { Avatar, Button, cn, ease, popUp, Shimmer, StatusMark, type ShownStatus } from "@selfchat/ui";
 import { api, type UserStatus } from "../core/api";
 import { useCommunities, type Community } from "../core/communities";
+import { useInvisibleIn } from "../core/invisible-in";
 import { hiddenFrom } from "../lib/online-in";
 import { useAppState, useCallSwitches, useNetworkStatus, useSetStatus } from "../core/queries";
 import { useIdle } from "../core/presence";
@@ -63,11 +64,11 @@ function untilText(until: number | null) {
   return `until ${new Date(until).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}`;
 }
 
-/** Where your privacy settings hide you, on your card and in its menu. */
+/** Where you're Invisible apart from your status, on your card and in its menu. */
 const HIDDEN = {
-  everyone: { card: "Hidden from everyone", menu: "You show as offline to everyone" },
-  communities: { card: "hidden in communities", menu: "You show as offline in communities" },
-  here: { card: "Hidden here", menu: "You show as offline in this community" },
+  everyone: { card: "Invisible to everyone", menu: "You show as offline to everyone" },
+  communities: { card: "Invisible in communities", menu: "You show as offline in communities" },
+  here: { card: "Invisible here", menu: null },
 };
 
 /** A switch that's off: muted, or sound off. */
@@ -80,6 +81,7 @@ export function MeCard({ community }: { community?: Community }) {
   const { status, shown, phone, until } = useMyStatus();
   const game = useMyGame();
   const communities = useCommunities((s) => s.communities);
+  const invisible = useInvisibleIn();
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState<UserStatus | null>(null);
   const setStatus = useSetStatus();
@@ -108,7 +110,7 @@ export function MeCard({ community }: { community?: Community }) {
   }, [open]);
 
   if (!state?.profile) return null;
-  // Privacy › Show when I'm online says who sees any of this.
+  // Privacy › Online and typing says who sees any of this.
   const hidden = hiddenFrom(state.settings.privacy, communities, community);
   const choose = (s: UserStatus, ms: number | null) => {
     setStatus.mutate({ status: s, until: ms ? Date.now() + ms : null });
@@ -117,7 +119,7 @@ export function MeCard({ community }: { community?: Community }) {
   };
   const label = OPTIONS.find((o) => o.status === shown)!.label;
   const custom = statusText(state.profile.status);
-  // Hidden from whoever this screen is about: say so before anything else, so
+  // Invisible to whoever this screen is about: say so before anything else, so
   // your card never says Online where you show as offline.
   const hiddenHere = shown !== "invisible" && (hidden === "everyone" || hidden === "here");
   const line = !net?.started
@@ -166,7 +168,7 @@ export function MeCard({ community }: { community?: Community }) {
             )}
             {custom && <Pencil className="size-3.5 text-faint" />}
           </button>
-          {hidden && (
+          {hidden && HIDDEN[hidden].menu && (
             <button
               type="button"
               role="menuitem"
@@ -225,6 +227,30 @@ export function MeCard({ community }: { community?: Community }) {
               )}
             </div>
           ))}
+          {/* In a community: Invisible there only. Not when you're Invisible anyway. */}
+          {community && !invisible.everywhere && status !== "invisible" && (
+            <>
+              <div className="my-1 h-px bg-line" />
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={invisible.in(community)}
+                onMouseEnter={() => setSub(null)}
+                onClick={() => {
+                  invisible.toggle(community);
+                  setOpen(false);
+                }}
+                className={settingsMenuItem}
+              >
+                <StatusMark status="invisible" className="size-3.5" />
+                <span className="min-w-0 flex-1">
+                  <span className={cn("block truncate text-[13.5px]", invisible.in(community) && "font-medium")}>Invisible in {community.name}</span>
+                  <span className={cn(settingsDetail, "block")}>Your status stays the same elsewhere</span>
+                </span>
+                {invisible.in(community) && <Check className="size-4 text-volt-text" />}
+              </button>
+            </>
+          )}
           <div className="my-1 h-px bg-line" />
           <button
             type="button"

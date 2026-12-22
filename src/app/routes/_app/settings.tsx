@@ -2432,7 +2432,7 @@ function PrivacySection({ sub }: { sub?: string }) {
           {p.onlineTo !== "nobody" && communities.length > 0 && (
             <motion.div key="communities" {...collapse} className="overflow-hidden">
               <div className={settingsList}>
-                <p className="pt-3.5 text-[13px] text-muted">Each community can be different.</p>
+                <p className="pt-3.5 text-[13px] text-muted">Your status in each community.</p>
                 {communities.map((c) => {
                   const others = sameServer(c, communities);
                   return (
@@ -2441,10 +2441,14 @@ function PrivacySection({ sub }: { sub?: string }) {
                       title={c.name}
                       detail={others.length > 0 ? `Changes together with ${others.map((o) => o.name).join(", ")}, on the same server.` : undefined}
                     >
-                      <Switch
-                        label={`Show when I'm online in ${c.name}`}
-                        checked={onlineIn(p, c, communities)}
-                        onCheckedChange={(v) => privacy({ communityOnline: withOnlineIn(p, c, communities, v) })}
+                      <Select
+                        label={`Your status in ${c.name}`}
+                        value={onlineIn(p, c, communities) ? "status" : "invisible"}
+                        onChange={(v) => privacy({ communityOnline: withOnlineIn(p, c, communities, v === "status") })}
+                        options={[
+                          { value: "status", label: "Same as everywhere" },
+                          { value: "invisible", label: "Invisible" },
+                        ]}
                       />
                     </Row>
                   );
