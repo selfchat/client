@@ -280,9 +280,7 @@ mod tests {
         assert_eq!((shown[0].title.as_str(), shown[0].body.as_str()), ("Bob", "hi"));
         assert_eq!((shown[1].title.as_str(), shown[1].body.as_str()), ("Book club", "Carol: hi"));
 
-        let mut settings = alice.core.state().unwrap().settings;
-        settings.status = UserStatus::DoNotDisturb;
-        alice.core.update_settings(settings).unwrap();
+        alice.core.set_status(UserStatus::DoNotDisturb, None).unwrap();
         assert!(alice.core.notifications_for(events()).unwrap().is_empty());
     }
 }
