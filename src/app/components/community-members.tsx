@@ -7,7 +7,7 @@ import { CommunityOwnerBadge } from "./community-owner";
  * someone for their profile card, or right-click for what you can do.
  */
 import { UserRound } from "@selfchat/ui/icons";
-import { Avatar, Pane, PaneHeader, cn } from "@selfchat/ui";
+import { Avatar, Pane, PaneHeader, cn, statusLabel } from "@selfchat/ui";
 import { useChats, useContacts, useProfile } from "../core/queries";
 import { roleText } from "./role-color";
 import { ME, memberContact, roleOf, type Community, type Member } from "../core/communities";
@@ -87,7 +87,7 @@ function MemberRow({ community, member: m, known, onContextMenu }: {
         {...trigger}
         onContextMenu={onContextMenu}
         className={cn("relative flex items-center gap-2.5 overflow-hidden rounded-[10px] px-2 py-1 hover:bg-hover", trigger.className, offline && "opacity-60")}
-        aria-label={`${m.name}${role ? `, ${role.name}` : ""}, ${m.status === "busy" ? "do not disturb" : m.status}${doing ? `, ${doingText(doing)}` : ""}${status ? `, ${status}` : ""}`}
+        aria-label={`${m.name}${role ? `, ${role.name}` : ""}, ${statusLabel(m.status, m.phone).toLowerCase()}${doing ? `, ${doingText(doing)}` : ""}${status ? `, ${status}` : ""}`}
       >
         {banner && (
           // Their banner, faintly, fading out towards their name.
@@ -97,7 +97,7 @@ function MemberRow({ community, member: m, known, onContextMenu }: {
             style={bannerStyle(banner, m.color)}
           />
         )}
-        <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />
+        <Avatar name={m.name} color={m.color} size="sm" status={m.status} phone={m.phone} src={known?.avatar ?? null} />
         <span className="relative min-w-0 flex-1">
           <span style={color.style} className={cn("flex items-center gap-1 text-[14px]", color.className)}>
             <span className="truncate">{m.name}</span>

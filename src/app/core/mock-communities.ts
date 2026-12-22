@@ -86,6 +86,7 @@ function build(spec: Spec): Community {
       roleColor: null,
       // Alice is always around; the others follow the pattern.
       status: name === "Alice" ? "online" : spec.offline?.includes(name) ? "offline" : statusFor(i),
+      phone: i % 4 === 2,
       about: ABOUT[name],
     };
   });

@@ -268,12 +268,12 @@ function FriendRow({ contact: c }: { contact: Contact }) {
       // Under the pointer, the row takes a little of their colour.
       className="group flex items-center gap-3 rounded-xl px-2.5 py-2.5 transition-colors duration-[120ms] hover:bg-[color-mix(in_oklab,var(--tint)_13%,transparent)]">
       <span {...profile} aria-label={`${c.name}'s profile`} className="cursor-pointer rounded-[12px]">
-        <Avatar name={c.name} color={c.color} src={c.avatar} status={c.presence} />
+        <Avatar name={c.name} color={c.color} src={c.avatar} status={c.presence} phone={c.onPhone} />
       </span>
       <button type="button" onClick={message} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <span className="min-w-0">
           <span className="block truncate font-medium text-fg">{c.name}</span>
-          <PresenceLabel presence={c.presence} status={c.status} game={c.game} className="block truncate text-[12.5px] text-faint" />
+          <PresenceLabel presence={c.presence} phone={c.onPhone} status={c.status} game={c.game} className="block truncate text-[12.5px] text-faint" />
         </span>
       </button>
       <Button

@@ -9,9 +9,9 @@ import { createPortal } from "react-dom";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import { Ban, Flag, MessageCircle, MoreHorizontal, Pencil, ShieldCheck, UserMinus, UserPlus, Users } from "@selfchat/ui/icons";
-import { Avatar, Button, pop, useFocusTrap } from "@selfchat/ui";
+import { Avatar, Button, pop, statusLabel, useFocusTrap, type ShownStatus } from "@selfchat/ui";
 import { nameStyle } from "../lib/readable-colors";
-import type { Contact, Presence, UserStatus } from "../core/api";
+import type { Contact } from "../core/api";
 import { useAppState, useChats, useContacts } from "../core/queries";
 import { canBan, canRemove, findMember, isBelowMe, may, memberContact, useCommunities } from "../core/communities";
 import { RolePills } from "./community-roles";
@@ -21,20 +21,12 @@ import { bannerStyle } from "../lib/banner";
 import { ButtonMenu, inGroups, type MenuItem } from "./menu";
 import { personItems, usePeopleActions } from "./people";
 import { useCommunityAction } from "./community-dialogs";
-import { PRESENCE_TEXT } from "./presence-label";
-import { useMyStatus } from "./status-menu";
+import { MARK_OF, useMyStatus } from "./status-menu";
 import { DoingPanel } from "./member-doing";
 import { ProfileStream } from "./call-stage";
 
 const WIDTH = 320;
 const EDGE = 12;
-
-const PRESENCE_OF: Record<UserStatus, Presence> = {
-  online: "online",
-  away: "away",
-  doNotDisturb: "busy",
-  invisible: "offline",
-};
 
 /** Props that make a picture or name open someone's profile card. */
 export function useProfileTrigger(identity: string | null | undefined) {
@@ -152,8 +144,8 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
   const about = isMe ? me!.about : contact!.about;
   const custom = statusText(isMe ? me!.status : contact!.status);
   // Only friends share their status.
-  const presence: Presence | undefined = isMe
-    ? PRESENCE_OF[mine.shown]
+  const presence: ShownStatus | undefined = isMe
+    ? MARK_OF[mine.shown]
     : contact!.friend && !contact!.blocked
       ? contact!.presence
       : undefined;
@@ -215,7 +207,7 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
       )}
       <div className="px-4 pb-4">
         <div className="-mt-10 w-fit rounded-[30px] bg-canvas p-1">
-          <Avatar name={name} color={color} src={avatar} size="xl" status={presence} />
+          <Avatar name={name} color={color} src={avatar} size="xl" status={presence} phone={isMe ? mine.phone : contact!.onPhone} />
         </div>
         <h3 className="mt-2 truncate font-display text-[19px] font-semibold tracking-tight">
           <span style={nameStyle(nameColor).style} className={nameStyle(nameColor).className}>
@@ -225,11 +217,11 @@ function ProfileCard({ identity, anchor, onClose }: { identity: string; anchor: 
         </h3>
         <p className="text-[12.5px] text-faint">
           {isMe
-            ? PRESENCE_TEXT[PRESENCE_OF[mine.shown]]
+            ? statusLabel(MARK_OF[mine.shown], mine.phone)
             : contact!.blocked
               ? "Blocked"
               : contact!.friend
-                ? PRESENCE_TEXT[contact!.presence]
+                ? statusLabel(contact!.presence, contact!.onPhone)
                 : "Not your friend yet"}
         </p>
         {custom && <p className="mt-2 rounded-xl bg-surface px-3 py-2 text-[13px]">{custom}</p>}

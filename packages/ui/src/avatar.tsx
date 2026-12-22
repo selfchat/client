@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "./cn";
 import { speaking } from "./motion";
+import { StatusMark, hasPhone, statusLabel, type ShownStatus } from "./status-mark";
 import { Avatar as AvatarRoot, AvatarBadge, AvatarFallback, AvatarImage } from "./shadcn/avatar";
 
 function initials(name: string) {
@@ -23,24 +24,26 @@ const sizes = {
   xl: "size-20 text-2xl rounded-[27px]",
 } as const;
 
-/** The status badge, sized to the avatar as shadcn's AvatarBadge is (in
- *  the corner, inside the avatar's box), with a ring cut out of it. */
+/** The status mark, in the corner inside the avatar's box, with a ring cut out around it. */
 const dots = {
   "2xs": "size-1.5 ring-1",
   xs: "size-2 ring-[1.5px]",
-  sm: "size-2.5 ring-2",
+  sm: "size-[11px] ring-2",
   md: "size-3 ring-2",
   lg: "size-4 ring-[2.5px]",
   xl: "size-5 ring-[3px]",
 } as const;
 
-/** What each status dot means, for its tooltip and screen readers. */
-export const STATUS_TEXT = {
-  online: "Online",
-  away: "Away",
-  busy: "Do not disturb",
-  offline: "Offline",
-  checking: "Checking status…",
+/** The same for a phone, on a rounded backing of its own shape. Bigger than
+ *  the marks, so it reads as a phone and not a dot, and a little outside
+ *  the corner so it doesn't cover the picture. */
+const phones = {
+  "2xs": "-right-0.5 -bottom-0.5 h-[9px] w-1.5 rounded-[2px] ring-1",
+  xs: "-right-1 -bottom-1 h-3 w-2 rounded-[2.5px] ring-[1.5px]",
+  sm: "-right-1 -bottom-1 h-[16.5px] w-[11px] rounded-[3px] ring-2",
+  md: "-right-1 -bottom-1 h-[19.5px] w-[13px] rounded-[3.5px] ring-2",
+  lg: "-right-1 -bottom-1 h-[27px] w-[18px] rounded-[5px] ring-[2.5px]",
+  xl: "-right-1 -bottom-1 h-9 w-6 rounded-[6.5px] ring-[3px]",
 } as const;
 
 /** Squircle avatar with initials. A role dot, not a coloured name, marks roles. */
@@ -49,6 +52,7 @@ export function Avatar({
   color,
   size = "md",
   status,
+  phone = false,
   src,
   className,
 }: {
@@ -57,8 +61,10 @@ export function Avatar({
   /** A profile picture; initials on the colour when there isn't one. */
   src?: string | null;
   size?: keyof typeof sizes;
-  /** Offline shows a grey dot; checking a softly pulsing one. */
-  status?: "online" | "away" | "busy" | "offline" | "checking";
+  /** Drawn by `StatusMark`, the same shapes everywhere. */
+  status?: ShownStatus;
+  /** They're on a phone and not at a computer: a little phone instead. */
+  phone?: boolean;
   className?: string;
 }) {
   return (
@@ -70,22 +76,15 @@ export function Avatar({
       {status && (
         <AvatarBadge
           role="img"
-          aria-label={STATUS_TEXT[status]}
-          data-tooltip={STATUS_TEXT[status]}
+          aria-label={statusLabel(status, phone)}
+          data-tooltip={statusLabel(status, phone)}
           className={cn(
-            // A bigger target than the dot, for its tooltip.
-            "after:absolute after:-inset-1.5 after:rounded-full after:content-['']",
-            dots[size],
-            status === "online" && "bg-success",
-            status === "away" && "bg-warning",
-            status === "busy" && "bg-danger",
-            // Offline is a hollow ring, so it reads apart from the others.
-            status === "offline" && "bg-pane shadow-[inset_0_0_0_2px_var(--color-faint)]",
-            status === "checking" && "animate-pulse bg-faint/60 motion-reduce:animate-none",
+            // A bigger target than the mark, for its tooltip.
+            "bg-pane after:absolute after:-inset-1.5 after:rounded-full after:content-['']",
+            phone && hasPhone(status) ? phones[size] : dots[size],
           )}
         >
-          {/* Do not disturb: a bar across, as on a road sign. */}
-          {status === "busy" && <span className="h-[2px] w-1/2 rounded-full bg-pane" />}
+          <StatusMark status={status} phone={phone} className="size-full" />
         </AvatarBadge>
       )}
     </AvatarRoot>

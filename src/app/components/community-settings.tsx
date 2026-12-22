@@ -399,7 +399,7 @@ function MemberLine({ community: c, member: m }: { community: Community; member:
       onContextMenu={(e) => menu.open(e, items(e.currentTarget.getBoundingClientRect()), { about: aboutPerson({ name: m.name, color: m.color, avatar: known?.avatar }) })}
     >
       {menu.menu}
-      <Avatar name={m.name} color={m.color} size="sm" status={m.status} src={known?.avatar ?? null} />
+      <Avatar name={m.name} color={m.color} size="sm" status={m.status} phone={m.phone} src={known?.avatar ?? null} />
       <span className="min-w-0 flex-1">
         <span style={color.style} className={cn("flex items-center gap-1 text-[14px] font-medium", color.className)}>
           <span className="truncate">{m.name}</span>

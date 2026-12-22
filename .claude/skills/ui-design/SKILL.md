@@ -179,6 +179,11 @@ the naming skill ("space" for a community), the naming skill wins.
   `transformOrigin` on the side it opens from; rows from `menu.tsx`,
   or `settingsMenuItem` for a row that needs more, with a 16px icon; danger in
   `text-danger`.
+- **Statuses:** always drawn by `StatusMark` (the avatar uses it too): a
+  full disc is Online, a crescent Away, a barred disc Do not disturb, a
+  ring Offline, a broken ring Invisible (only ever your own), and a
+  little phone in the status's colour when someone's only on a phone.
+  Pass `phone` wherever you pass `status`; say it with `statusLabel`.
 - **Lists of people:** `Avatar` (with `status` only for friends who share
   it), name in `fg`, secondary line in `muted`/`faint`, actions as round
   icon buttons on the right. Clicking a picture or name opens the profile
