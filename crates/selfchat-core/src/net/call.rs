@@ -45,7 +45,7 @@ use tokio::sync::Notify;
 
 use super::{device_of, endpoint_id, is_tailscale, net_err, read_frame, Net, CONNECT_TIMEOUT};
 use crate::audio::{
-    level_db, quality_for, rms, tuning_for, AudioDevice, AudioPorts, JitterBuffer, JitterCounts, JitterMeter, LinkSecond, LinkWindow, MicTest, Next, NullAudio, QualityControl,
+    level_db, newest_frames, quality_for, rms, tuning_for, AudioDevice, AudioPorts, JitterBuffer, JitterCounts, JitterMeter, LinkSecond, LinkWindow, MicTest, Next, NullAudio, QualityControl,
     Speaker, Tuning, VoiceDecoder, VoiceEncoder, VoiceGate, VoiceProcessor, FRAME_10MS, VOICE_BITRATE,
 };
 use crate::calls::CallTarget;
@@ -190,6 +190,8 @@ struct Peer {
     network: Mutex<Option<NetworkPacket>>,
     /// This connection was given up on for a lack of audio.
     lost: AtomicBool,
+    /// They said they hung up, however the connection closes.
+    hung_up: AtomicBool,
     /// How well the connection is doing, once known.
     quality: Mutex<Option<CallQuality>>,
     /// How your voice is sent to this device: the bitrate and protection
@@ -340,6 +342,7 @@ impl Peer {
             status: Mutex::new(StatusPacket::default()),
             network: Mutex::new(None),
             lost: AtomicBool::new(false),
+            hung_up: AtomicBool::new(false),
             quality: Mutex::new(None),
             tuning: Mutex::new(starting_tuning()),
             addrs: Mutex::new(Vec::new()),
@@ -1034,7 +1037,7 @@ impl Net {
         }
     }
 
-    /// Tells devices a call that hasn't started is over. Best effort.
+    /// Tells devices a call is over, or that you left it. Best effort.
     fn send_call_end(&self, id: &str, devices: Vec<String>, reason: CallEndReason) {
         let Ok(cert) = self.core.net_identity().map(|i| i.cert) else { return };
         for d in devices {
@@ -1120,6 +1123,7 @@ impl Net {
 
     /// A call that hadn't started is over: the caller gave up or another
     /// device answered (this one stops ringing), or they declined (yours).
+    /// Or, once it has started, they hung up.
     pub(super) fn handle_call_end(&self, remote: &str, from: &DeviceCert, id: &str, reason: CallEndReason) -> Response {
         if !from.verify() || from.device != remote {
             return Response::Error { message: "This device's certificate doesn't match the connection.".into(), retry: false };
@@ -1135,8 +1139,14 @@ impl Net {
         if stopped {
             self.call_changed();
         }
-        if reason == CallEndReason::Declined {
-            self.handle_decline(remote, from, id);
+        match reason {
+            CallEndReason::Declined => self.handle_decline(remote, from, id),
+            CallEndReason::Cancelled => {
+                if let Some(session) = self.slot(|s| s.as_ref().filter(|s| s.info.id == id).and_then(|s| s.session.clone())) {
+                    self.other_side_left(&session, remote);
+                }
+            }
+            CallEndReason::Answered => {}
         }
         Response::Ok
     }
@@ -1737,6 +1747,9 @@ impl Net {
                         dropped.push(Lost { cert: peer.cert.clone(), addrs, status: *lock(&peer.status), since });
                     }
                     peers.remove(i);
+                    // While `peers` is locked: whoever sees nobody left also
+                    // sees why.
+                    session.last_gone_lost.store(lost, Ordering::SeqCst);
                     true
                 }
                 None => false,
@@ -1746,11 +1759,14 @@ impl Net {
         if !removed {
             return;
         }
-        session.last_gone_lost.store(lost, Ordering::SeqCst);
         if retry {
             tokio::spawn(reconnect(self.weak(), session.clone(), peer.cert.device.clone(), since));
         } else {
             self.release_place(session, &peer.cert.identity);
+            if lost && session.left.load(Ordering::SeqCst) {
+                // It broke just as you hung up: they can't tell you did.
+                self.send_call_end(&session.id, vec![peer.cert.device.clone()], CallEndReason::Cancelled);
+            }
         }
         session.changed.notify_one();
     }
@@ -1768,17 +1784,37 @@ impl Net {
         });
     }
 
-    /// Stops trying to get a dropped device back.
-    fn give_up(&self, session: &Session, device: &str, since: Instant) {
+    /// Stops trying to get a dropped device back: it can't be reached
+    /// (`lost`), or it hung up meanwhile. `since` picks one drop of it.
+    /// False if that device isn't being got back.
+    fn give_up(&self, session: &Session, device: &str, since: Option<Instant>, lost: bool) -> bool {
         let gone = {
             let _peers = lock(&session.peers);
             let mut dropped = lock(&session.dropped);
-            dropped.iter().position(|l| l.cert.device == device && l.since == since).map(|i| dropped.remove(i))
+            let i = dropped.iter().position(|l| l.cert.device == device && since.is_none_or(|s| l.since == s));
+            i.map(|i| {
+                session.last_gone_lost.store(lost, Ordering::SeqCst);
+                dropped.remove(i)
+            })
         };
-        let Some(gone) = gone else { return };
-        session.last_gone_lost.store(true, Ordering::SeqCst);
+        let Some(gone) = gone else { return false };
         self.release_place(session, &gone.cert.identity);
         session.changed.notify_one();
+        true
+    }
+
+    /// A device in your call says it hung up. Its connection closing says so
+    /// too, but that can get lost on the way, and then looks like a call
+    /// that dropped.
+    fn other_side_left(&self, session: &Session, device: &str) {
+        // In a group they may have joined again since, on a new connection.
+        if self.give_up(session, device, None, false) || session.group {
+            return;
+        }
+        if let Some(p) = session.peers().into_iter().find(|p| p.cert.device == device) {
+            p.hung_up.store(true, Ordering::Relaxed);
+            p.conn.close(HANG_UP.into(), b"hang up");
+        }
     }
 
     /// Closes every connection of the call as lost, as when the network goes.
@@ -1897,6 +1933,9 @@ async fn run_call(net: Weak<Net>, session: Arc<Session>) {
         _ = play_audio(&session, device.as_ref(), &speaker, aec, meter.clone()) => true,
         _ = watch_call(&net, &session, &speaker, meter) => false,
     };
+    // The last connection can go just as you hang up: that's still you
+    // hanging up, not a call that dropped.
+    let hung_up = hung_up || session.left.load(Ordering::SeqCst);
     // Whoever is still in the call, as you leave: they stay. Others hanging
     // up at the same moment don't count.
     let (peers, dropped) = session.links();
@@ -1928,6 +1967,12 @@ async fn run_call(net: Weak<Net>, session: Arc<Session>) {
     }
     drop(guard);
     if let Some(n) = net.upgrade() {
+        if hung_up {
+            // A closed connection isn't sent again if it gets lost, so say it
+            // in a message too, and to whoever was being got back.
+            let devices = peers.iter().map(|p| p.cert.device.clone()).chain(dropped.iter().map(|(c, _)| c.device.clone()));
+            n.send_call_end(&session.id, devices.collect(), CallEndReason::Cancelled);
+        }
         n.call_over(&session.id, lost, others);
     }
 }
@@ -1972,7 +2017,7 @@ async fn reconnect(net: Weak<Net>, session: Arc<Session>, device: String, since:
         }
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            n.give_up(&session, &device, since);
+            n.give_up(&session, &device, Some(since), true);
             return;
         }
         if dials {
@@ -1987,10 +2032,11 @@ async fn reconnect(net: Weak<Net>, session: Arc<Session>, device: String, since:
                     n.add_peer(&session.id, conn, target.cert, true);
                     return;
                 }
-                // They're no longer in the call.
+                // They're no longer in the call. They'd wait longer than
+                // this device tries, so they hung up.
                 Ok(Ok((conn, Answered::Gone | Answered::Full))) => {
                     conn.close(HANG_UP.into(), b"gone");
-                    n.give_up(&session, &device, since);
+                    n.give_up(&session, &device, Some(since), false);
                     return;
                 }
                 _ => {}
@@ -2042,7 +2088,9 @@ async fn run_peer(net: Weak<Net>, session: Arc<Session>, peer: Arc<Peer>) {
             *lock(&peer.network) = Some(network);
         }
     }
-    let lost = peer.lost.load(Ordering::Relaxed) || connection_lost(peer.conn.close_reason());
+    let reason = peer.conn.close_reason();
+    let lost = !peer.hung_up.load(Ordering::Relaxed) && (peer.lost.load(Ordering::Relaxed) || connection_lost(reason.clone()));
+    tracing::debug!(?reason, lost, "a call's connection closed");
     peer.conn.close(HANG_UP.into(), b"hang up");
     if let Some(n) = net.upgrade() {
         n.peer_gone(&session, &peer, lost);
@@ -2154,7 +2202,7 @@ async fn send_audio(
         // How you talk, as it's set right now.
         let voice = device.voice();
         lock(&aec).set(voice.processing);
-        while let Ok(mut frame) = mic.try_recv() {
+        for mut frame in newest_frames(&mut mic, MIC_MAX / FRAME_10MS) {
             if frame.len() != FRAME_10MS {
                 continue;
             }

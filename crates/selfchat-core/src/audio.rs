@@ -33,6 +33,21 @@ use crate::{InputMode, MicTestLevels, NoiseStrength, Processing, VoiceSettings};
 /// Samples in 10 ms: what devices hand over and the echo canceller takes.
 pub const FRAME_10MS: usize = FRAME_SAMPLES / 2;
 
+/// The newest `most` frames the microphone has ready, oldest first. Older
+/// ones are too late to send, so they're let go before any work is done on
+/// them: a busy device that worked through them all would fall further
+/// behind with each one, and send nothing meanwhile.
+pub(crate) fn newest_frames(mic: &mut tokio::sync::mpsc::Receiver<Vec<f32>>, most: usize) -> std::collections::VecDeque<Vec<f32>> {
+    let mut frames = std::collections::VecDeque::with_capacity(most + 1);
+    while let Ok(frame) = mic.try_recv() {
+        frames.push_back(frame);
+        if frames.len() > most {
+            frames.pop_front();
+        }
+    }
+    frames
+}
+
 /// The most audio a [`Speaker`] holds before dropping the oldest: more than
 /// this is delay nobody wants.
 const SPEAKER_MAX: usize = SAMPLE_RATE as usize * 300 / 1000;
@@ -1113,6 +1128,19 @@ mod tests {
 
     fn tone(n: usize, offset: usize) -> Vec<f32> {
         (0..n).map(|i| 0.4 * (2.0 * std::f32::consts::PI * 440.0 * (i + offset) as f32 / SAMPLE_RATE as f32).sin()).collect()
+    }
+
+    /// A busy device must not work through audio that's too late to send.
+    #[test]
+    fn only_the_newest_microphone_audio_is_kept() {
+        let (tx, mut mic) = tokio::sync::mpsc::channel(300);
+        for i in 0..258 {
+            tx.try_send(vec![i as f32]).unwrap();
+        }
+        assert_eq!(newest_frames(&mut mic, 10).into_iter().flatten().collect::<Vec<_>>(), (248..258).map(|i| i as f32).collect::<Vec<_>>());
+        assert!(newest_frames(&mut mic, 10).is_empty(), "all of it was taken");
+        tx.try_send(vec![1.0]).unwrap();
+        assert_eq!(newest_frames(&mut mic, 10), [vec![1.0]]);
     }
 
     #[test]
