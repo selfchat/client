@@ -1,5 +1,5 @@
 //! selfchat links (`selfchat://…`) opened from outside the app: clicked in
-//! a browser or another app on Windows, macOS or Linux. They wait here
+//! a browser or another app on Windows, macOS, Linux or Android. They wait here
 //! until the window takes them, so a link that started selfchat isn't lost
 //! while the window loads; one opened while it runs brings the window up.
 
@@ -59,6 +59,34 @@ pub fn install(app: &tauri::App) {
     }
     let handle = app.handle().clone();
     app.deep_link().on_open_url(move |event| opened(&handle, event.urls().into_iter().map(String::from)));
+}
+
+/// Where a phone's links go, and those opened before the app was ready.
+#[cfg(target_os = "android")]
+static PHONE: Mutex<(Option<AppHandle>, Vec<String>)> = Mutex::new((None, Vec::new()));
+
+/// A link opened on an Android phone (MainActivity.kt).
+#[cfg(target_os = "android")]
+pub fn opened_on_phone(url: String) {
+    let app = {
+        let mut phone = PHONE.lock().unwrap_or_else(|p| p.into_inner());
+        match phone.0.clone() {
+            Some(app) => app,
+            None => return phone.1.push(url),
+        }
+    };
+    opened(&app, [url]);
+}
+
+/// Takes the link that started the app, and any opened after.
+#[cfg(target_os = "android")]
+pub fn install(app: &AppHandle) {
+    let early = {
+        let mut phone = PHONE.lock().unwrap_or_else(|p| p.into_inner());
+        phone.0 = Some(app.clone());
+        std::mem::take(&mut phone.1)
+    };
+    opened(app, early);
 }
 
 #[cfg(test)]

@@ -14,5 +14,8 @@ export const isAndroid = /Android/.test(ua);
 /** iPad, iPhone or Android: no windows to minimise, maximise or close. */
 export const isMobileDevice = isIpad || /iPhone|Android/.test(ua);
 
+/** What to call what the app runs on: "this computer", or "this device" on a phone or tablet. */
+export const deviceWord = isMobileDevice ? "device" : "computer";
+
 /** A Mac computer (not an iPad): the system draws the window buttons on the left. */
 export const isMacDesktop = !isIpad && /Macintosh|Mac OS X/.test(ua);

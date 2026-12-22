@@ -59,10 +59,27 @@ pub fn data_location(data_dir: &Path) -> (PathBuf, String) {
 }
 
 /// The app's screens have started: from now on a wake-up just nudges the
-/// network that's running.
-pub fn ui_started() {
+/// network that's running, and the engine's events are the screens'.
+pub fn ui_started(core: &Core, sink: impl Fn(selfchat_core::CoreEvent) + Send + Sync + 'static) {
+    let _events = EVENTS.lock().unwrap_or_else(|p| p.into_inner());
     UI_RUNNING.store(true, Ordering::SeqCst);
+    core.set_event_sink(sink);
     here();
+}
+
+/// Held while deciding who hears the engine's events. The background
+/// connection and the screens start together when the app opens: without
+/// this, the connection could take the events after the screens did, and
+/// nothing on them would change until selfchat was opened again.
+static EVENTS: Mutex<()> = Mutex::new(());
+
+/// Hears the engine's events without the app's screens, unless they've
+/// started.
+fn set_background_sink(core: &Core, sink: impl Fn(selfchat_core::CoreEvent) + Send + Sync + 'static) {
+    let _events = EVENTS.lock().unwrap_or_else(|p| p.into_inner());
+    if !UI_RUNNING.load(Ordering::SeqCst) {
+        core.set_event_sink(sink);
+    }
 }
 
 /// How long after you leave the app on a phone you show as Away. Its
@@ -171,6 +188,23 @@ pub fn decline_ringing() {
     }
 }
 
+/// Ends the call that's on (the ongoing call notification's Hang up).
+/// Called from an Android thread, like [`decline_ringing`].
+#[cfg(target_os = "android")]
+pub fn hang_up() {
+    if let Some(n) = call_net() {
+        tauri::async_runtime::block_on(async move { n.hang_up() });
+    }
+}
+
+/// Tells the phone who you're in a call with, so the call goes on while
+/// another app is in front. A call that's only ringing here isn't on yet.
+#[cfg(target_os = "android")]
+fn call_goes_on() {
+    let on = call_net().and_then(|n| n.current_call()).filter(|c| c.outgoing || c.state != selfchat_core::CallState::Ringing);
+    crate::phone::set_call(on.as_ref().map(|c| c.friend_name.as_str()));
+}
+
 /// An event from the engine while the app's screens own it. A new message
 /// that comes while they aren't showing (the phone's app is in the
 /// background, or swiped away with the background connection running) is
@@ -180,6 +214,8 @@ pub fn decline_ringing() {
 pub fn after_event(core: &Core, event: &selfchat_core::CoreEvent) {
     if matches!(event, selfchat_core::CoreEvent::Call) {
         ring_notice();
+        #[cfg(target_os = "android")]
+        call_goes_on();
         return;
     }
     if !matches!(event, selfchat_core::CoreEvent::Incoming { .. }) || UI_VISIBLE.load(Ordering::SeqCst) {
@@ -498,7 +534,7 @@ pub fn ring_once(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) + Send 
 
 /// Between call wake-ups the engine only needs to say when a call changes.
 fn set_call_sink(core: &Arc<Core>) {
-    core.set_event_sink(|event| {
+    set_background_sink(core, |event| {
         if matches!(event, selfchat_core::CoreEvent::Call) {
             ring_notice();
         }
@@ -530,7 +566,7 @@ async fn run_network(core: Arc<Core>, notify: Notify, stop: &mut tokio::sync::wa
 /// Shows a notification for each new message the engine gets.
 fn set_notify_sink(core: &Arc<Core>, notify: Notify) {
     let sink_core = Arc::downgrade(core);
-    core.set_event_sink(move |event| {
+    set_background_sink(core, move |event| {
         let Some(core) = sink_core.upgrade() else { return };
         if matches!(event, selfchat_core::CoreEvent::Call) {
             ring_notice();
@@ -789,5 +825,29 @@ mod tests {
         assert_eq!(t, WakeTarget::Relay { relay: DEFAULT_RELAY.into(), platform: PushPlatform::Fcm, token: "abc:DEF".into() });
         assert!(t.is_valid());
         assert!(relay_target("carrier-pigeon", "x").is_err());
+    }
+
+    /// Opening the app starts the background connection too, and either may
+    /// be first to hear the engine: the screens keep it.
+    #[test]
+    fn the_screens_keep_the_engines_events() {
+        use std::sync::atomic::AtomicUsize;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path(), Box::new(selfchat_core::secrets::MemorySecrets::default())).unwrap();
+        let (background, screens) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let count = |n: &Arc<AtomicUsize>| {
+            let n = n.clone();
+            move |_| {
+                n.fetch_add(1, Ordering::SeqCst);
+            }
+        };
+        set_background_sink(&core, count(&background));
+        ui_started(&core, count(&screens));
+        set_background_sink(&core, count(&background));
+        core.create_account("Alice", "#c8f542").unwrap();
+        core.set_idle(true);
+        UI_RUNNING.store(false, Ordering::SeqCst);
+        assert_eq!(background.load(Ordering::SeqCst), 0);
+        assert!(screens.load(Ordering::SeqCst) > 0);
     }
 }

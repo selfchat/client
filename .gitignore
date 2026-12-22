@@ -27,6 +27,10 @@ src-tauri/gen/android/app/src/main/res/values/*
 src-tauri/gen/android/app/src/main/res/drawable/*
 !src-tauri/gen/android/app/src/main/res/drawable/ic_stat_selfchat.xml
 !src-tauri/gen/android/app/src/main/res/raw/
+# What keeps Android's own backup from copying the account off the phone.
+!src-tauri/gen/android/app/src/main/res/xml/
+src-tauri/gen/android/app/src/main/res/xml/*
+!src-tauri/gen/android/app/src/main/res/xml/data_extraction_rules.xml
 !src-tauri/gen/android/app/src/main/java/
 src-tauri/gen/android/app/src/main/java/*
 !src-tauri/gen/android/app/src/main/java/app/

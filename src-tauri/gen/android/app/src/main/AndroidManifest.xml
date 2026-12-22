@@ -15,6 +15,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Your microphone and shared screen in a call, while another app is in front. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- The background connection starts again after the phone restarts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- The app lock can use the phone's own unlock. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- A call ringing while the phone is locked shows over the lock screen. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -23,7 +30,13 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- Android's own backup is off: it would copy the account's keys and chats
+         off the phone. selfchat has backups of its own, locked with your
+         recovery words. -->
     <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.selfchat_app"
@@ -42,6 +55,13 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- selfchat links from other apps. The app shows what they'd do first; nothing happens on its own. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="selfchat" />
+            </intent-filter>
         </activity>
 
         <!-- Keeps selfchat connected while the app is closed (the default). -->
@@ -50,7 +70,23 @@
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
 
-        <!-- Decline on a ringing call's notification. -->
+        <!-- Runs during a call, so it goes on while another app is in front. -->
+        <service
+            android:name=".CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection" />
+
+        <!-- Starts the background connection again after a restart or an update. Only Android sends these. -->
+        <receiver
+            android:name=".RestartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Decline on a ringing call's notification, Hang up on an ongoing one's. -->
         <receiver
             android:name=".CallActionReceiver"
             android:exported="false" />
@@ -88,5 +124,10 @@
             android:name="android.support.FILE_PROVIDER_PATHS"
             android:resource="@xml/file_paths" />
         </provider>
+        <!-- Before Android 12, collecting mail after a wake-up runs as this service, which must say what for (WakeWorker.kt). -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 </manifest>

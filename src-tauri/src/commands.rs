@@ -71,11 +71,13 @@ pub async fn recovery_words(core: CoreState<'_>) -> R<Vec<String>> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_recovery_words(core: CoreState<'_>, picked: State<'_, crate::files::Picked>, path: String) -> R<()> {
+pub async fn save_recovery_words(app: AppHandle, core: CoreState<'_>, picked: State<'_, crate::files::Picked>, path: String) -> R<()> {
     if !picked.take(&path) {
         return Err(not_picked());
     }
-    Ok(core.save_recovery_words(&PathBuf::from(path))?)
+    let to = SaveTo::new(&app, path)?;
+    core.save_recovery_words(to.file())?;
+    to.finish().await
 }
 
 /// Copies the recovery words, and clears them from the clipboard after a
@@ -308,11 +310,13 @@ pub async fn connection_check(core: CoreState<'_>) -> R<Vec<CheckItem>> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn export_backup(core: CoreState<'_>, picked: State<'_, crate::files::Picked>, path: String) -> R<()> {
+pub async fn export_backup(app: AppHandle, core: CoreState<'_>, picked: State<'_, crate::files::Picked>, path: String) -> R<()> {
     if !picked.take(&path) {
         return Err(not_picked());
     }
-    Ok(core.export_backup(&PathBuf::from(path))?)
+    let to = SaveTo::new(&app, path)?;
+    core.export_backup(to.file())?;
+    to.finish().await
 }
 
 #[tauri::command]
@@ -922,15 +926,15 @@ pub async fn save_attachment(
     if !picked.take(&path) {
         return Err(not_picked());
     }
-    let path = PathBuf::from(path);
-    match core.save_attachment(&message_id, &attachment_id, &path) {
-        // Not a file in a chat: one in a community channel, perhaps.
-        Err(e) => match app.state::<NetState>().0.lock().await.clone() {
-            Some(net) if net.is_community_file(&attachment_id) => Ok(net.save_community_file(&attachment_id, &path).await?),
-            _ => Err(e.into()),
-        },
-        Ok(()) => Ok(()),
+    let to = SaveTo::new(&app, path)?;
+    // Not a file in a chat: one in a community channel, perhaps.
+    if let Err(e) = core.save_attachment(&message_id, &attachment_id, to.file()) {
+        match app.state::<NetState>().0.lock().await.clone() {
+            Some(net) if net.is_community_file(&attachment_id) => net.save_community_file(&attachment_id, to.file()).await?,
+            _ => return Err(e.into()),
+        }
     }
+    to.finish().await
 }
 
 /// Downloads a large file that doesn't download by itself.
@@ -975,6 +979,45 @@ pub async fn stage_files(
     paths: Vec<String>,
 ) -> R<Vec<crate::files::StagedFile>> {
     Ok(crate::files::stage(&staged, &picked, paths))
+}
+
+/// Where a save goes: the file you picked, or on Android a file in the cache
+/// that's then copied to the place you picked, which only Android can write to.
+struct SaveTo {
+    #[cfg(not(target_os = "android"))]
+    path: PathBuf,
+    #[cfg(target_os = "android")]
+    saving: crate::phone::Saving,
+}
+
+impl SaveTo {
+    #[cfg(not(target_os = "android"))]
+    fn new(_app: &AppHandle, path: String) -> R<Self> {
+        Ok(Self { path: PathBuf::from(path) })
+    }
+
+    #[cfg(target_os = "android")]
+    fn new(app: &AppHandle, path: String) -> R<Self> {
+        let failed = |e: String| CommandError { message: e };
+        let cache = app.path().app_cache_dir().map_err(|e| failed(e.to_string()))?;
+        Ok(Self { saving: crate::phone::Saving::new(&cache, &path).map_err(|e| failed(e.to_string()))? })
+    }
+
+    fn file(&self) -> &std::path::Path {
+        #[cfg(not(target_os = "android"))]
+        return &self.path;
+        #[cfg(target_os = "android")]
+        self.saving.file()
+    }
+
+    async fn finish(self) -> R<()> {
+        #[cfg(target_os = "android")]
+        tauri::async_runtime::spawn_blocking(move || self.saving.finish())
+            .await
+            .unwrap_or_else(|_| Err("Couldn't save there. Try another place.".into()))
+            .map_err(|message| CommandError { message })?;
+        Ok(())
+    }
 }
 
 /// What a save dialog is for: its title, the name it suggests and the kind
@@ -1037,8 +1080,22 @@ pub async fn pick_open_paths(
             let _ = tx.send(p.map(|ps| ps.into_iter().map(|p| p.to_string()).collect()));
         });
     }
-    let paths = rx.await.ok().flatten().unwrap_or_default();
+    let paths: Vec<String> = rx.await.ok().flatten().unwrap_or_default();
     let _ = window.set_focus();
+    // Android gives addresses only it can open: work on copies of the files.
+    #[cfg(target_os = "android")]
+    let paths = {
+        let wanted = paths.len();
+        let copies: Vec<String> = tauri::async_runtime::spawn_blocking(move || {
+            paths.iter().filter_map(|p| if crate::phone::is_address(p) { crate::phone::import_file(p) } else { Some(p.clone()) }).collect()
+        })
+        .await
+        .unwrap_or_default();
+        if copies.is_empty() && wanted > 0 {
+            return Err(CommandError { message: "Couldn't open that file. Try copying it to this phone first.".into() });
+        }
+        copies
+    };
     picked.add(paths.clone());
     Ok(paths)
 }
@@ -2448,6 +2505,7 @@ pub async fn create_community_channel(
 #[tauri::command]
 #[specta::specta]
 pub async fn join_voice_channel(app: AppHandle, community_id: String, channel_id: String, name: String) -> R<selfchat_core::CallInfo> {
+    crate::audio::ensure_microphone().await.map_err(|message| CommandError { message })?;
     Ok(running_net(&app).await?.join_voice_channel(&community_id, &channel_id, &name).await?)
 }
 

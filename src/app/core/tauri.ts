@@ -1,4 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { toBase64 } from "../lib/base64";
+import { isAndroid } from "../lib/platform";
 import { schemeUrl } from "../lib/scheme-url";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -474,7 +476,8 @@ export const tauriApi: CoreApi = {
     await un(commands.setCallVideo(video, on));
   },
   // Raw bytes both ways: these two aren't typed commands (src-tauri/src/video.rs).
-  sendVideoFrame: (bytes) => invoke<{ keyframe: boolean; skipped: boolean }>("send_video", bytes),
+  // Android's web view can't hand raw bytes to the app (src-tauri/src/video.rs).
+  sendVideoFrame: (bytes) => invoke<{ keyframe: boolean; skipped: boolean }>("send_video", isAndroid ? { frame: toBase64(bytes) } : bytes),
   setVideoDecodes: async (codecs) => {
     await un(commands.setVideoDecodes(codecs));
   },
