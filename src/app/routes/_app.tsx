@@ -1,6 +1,7 @@
 import { Outlet, createFileRoute, redirect, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { StreamPlayer } from "../components/stream-player";
 import { CommunityRail } from "../components/community-rail";
+import { PhoneScreens } from "../components/phone-screens";
 import { useSideLayout } from "../components/layout";
 import { useNarrow } from "../lib/narrow";
 import { useEffect, useState } from "react";
@@ -55,11 +56,17 @@ function AppLayout() {
       <Titlebar />
       <CallBar />
       <RecoveryReminder />
-      <main className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
-        {/* Down the side: Direct messages and every community, on every screen. */}
-        {side && <CommunityRail home />}
-        <Outlet />
-      </main>
+      {side ? (
+        <main className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
+          {/* Down the side: Direct messages and every community, on every screen. */}
+          <CommunityRail home />
+          <Outlet />
+        </main>
+      ) : (
+        <main className="flex min-h-0 flex-1 pb-2">
+          <PhoneScreens />
+        </main>
+      )}
       <Dialogs />
       <LinkCheckDialog />
       <NewDeviceDialog />

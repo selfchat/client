@@ -8,40 +8,6 @@ import { collapse, popUp } from "./motion";
 import { EmojiText, isEmojiOnly } from "./emoji-text";
 import { cn } from "./cn";
 
-/** A community (or Direct messages) in the titlebar. */
-export function CommunityTab({
-  showLabel = false,
-  label,
-  icon,
-  active,
-  unread,
-  onClick,
-}: {
-  showLabel?: boolean;
-  label: string;
-  icon?: ReactNode;
-  active?: boolean;
-  unread?: boolean;
-  onClick?: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? "page" : undefined}
-      aria-label={label}
-      className={cn(
-        "relative inline-flex h-8 items-center gap-2 rounded-[10px] px-3 text-[13px] transition-colors max-md:h-10 max-md:px-2.5 max-md:[&_svg]:size-6",
-        active ? "bg-surface-2 text-fg" : "text-muted hover:bg-hover hover:text-fg",
-      )}
-    >
-      {icon}
-      <span className={cn("max-w-36 truncate", !showLabel && "max-md:hidden")}>{label}</span>
-      {unread && !active && <span className="size-1.5 rounded-full bg-volt" aria-label="Unread" />}
-    </button>
-  );
-}
-
 /** A channel or DM in the left pane. Channels get a type icon instead of #. */
 export function RoomRow({
   title,

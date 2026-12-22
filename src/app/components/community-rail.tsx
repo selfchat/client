@@ -51,6 +51,7 @@ import { inGroups, useContextMenu, type MenuAbout, type MenuItem } from "./menu"
 import { useCommunityAction } from "./community-dialogs";
 import { ROLE_DOT } from "./role-color";
 import { menuAtButton } from "../lib/menu-point";
+import { isNarrow } from "../lib/narrow";
 import {
   FOLDER_COLORS,
   addToFolder,
@@ -114,6 +115,8 @@ export function useGoToCommunity() {
   const navigate = useNavigate();
   const lastChannel = useCommunities((s) => s.lastChannel);
   return (c: Community) => {
+    // A phone shows its channels first.
+    if (isNarrow()) return void navigate({ to: "/communities/$communityId", params: { communityId: c.id } });
     const last = lastChannel[c.id];
     const channel = (last && c.channels[last] ? last : null) ?? firstTextChannel(c);
     if (channel) void navigate({ to: "/communities/$communityId/$channelId", params: { communityId: c.id, channelId: channel } });
@@ -370,7 +373,7 @@ export function CommunityRail({ home = false }: { home?: boolean }) {
   const shown = order.map((k) => rail.find((e) => keyOf(e) === k)).filter((e): e is RailEntry => !!e);
 
   return (
-    <Pane className={cn("w-[64px] shrink-0 items-center bg-rail", home && "max-md:hidden")}>
+    <Pane className={cn("w-[64px] shrink-0 items-center bg-rail")}>
       {menu.menu}
       {home && (
         <>
@@ -968,6 +971,7 @@ export function FindCommunityDialog({ open, onClose }: { open: boolean; onClose:
 /** Direct messages: your chats and groups, at the top of the column. */
 function HomeItem() {
   const navigate = useNavigate();
+  const setFriendsOpen = useUi((s) => s.setFriendsOpen);
   const here = useRouterState({ select: (s) => s.location.pathname.startsWith("/direct") });
   const chats = useChats().data ?? [];
   const unread = chats.reduce((n, c) => n + c.unread, 0);
@@ -978,7 +982,10 @@ function HomeItem() {
       {here && <motion.span layoutId="rail-active" transition={spring.snappy} aria-hidden className="absolute top-4.5 bottom-4 -left-px w-[3px] rounded-r-full bg-volt" />}
       <button
         type="button"
-        onClick={() => void navigate({ to: "/direct" })}
+        onClick={() => {
+          setFriendsOpen(false);
+          void navigate({ to: "/direct" });
+        }}
         aria-current={here ? "page" : undefined}
         aria-label={`Direct messages${count ? `, ${count} unread` : ""}`}
         data-tooltip="Direct messages"

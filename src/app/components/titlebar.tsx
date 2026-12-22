@@ -1,40 +1,16 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { Search, LayoutGrid, MessageCircle } from "@selfchat/ui/icons";
-import { cn, Kbd, LivePill, LogoMark, CommunityTab } from "@selfchat/ui";
+import { Search } from "@selfchat/ui/icons";
+import { cn, Kbd, LivePill, LogoMark } from "@selfchat/ui";
 import { api } from "../core/api";
-import { useCall, useProfile, useChats } from "../core/queries";
-import { findChannel, hasUnread, useCommunities } from "../core/communities";
+import { useCall, useProfile } from "../core/queries";
+import { findChannel } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { WindowControls, macButtonsSpace } from "./window-frame";
 import { UpdatePill } from "./update-pill";
 import { LiveCallPill } from "./call";
-import { useSideLayout } from "./layout";
 import { ChatTabs } from "./chat-tabs";
 
-function CompactNavigation({ path }: { path: string }) {
-  const navigate = useNavigate();
-  const unread = useChats().data?.some((c) => c.unread > 0);
-  const communityUnread = useCommunities((s) => s.communities.some(hasUnread));
-  const setChannelsOpen = useUi((s) => s.setChannelsOpen);
-  const inCommunities = path.startsWith("/communities");
-  const showCommunities = () => {
-    // The phone has no permanent community column. Open it even when
-    // navigating directly to the last channel, or tapping the tab again.
-    setChannelsOpen(true);
-    if (!inCommunities) void navigate({ to: "/communities" });
-  };
-  return (
-    <nav aria-label="Places" className="flex shrink-0">
-      <CommunityTab label="Direct messages" icon={<MessageCircle className="size-4" />} active={path.startsWith("/direct")}
-        unread={unread} onClick={() => { setChannelsOpen(false); void navigate({ to: "/direct" }); }} />
-      <CommunityTab showLabel label="Communities" icon={<LayoutGrid className="size-4" />} active={inCommunities}
-        unread={communityUnread} onClick={showCommunities} />
-    </nav>
-  );
-}
-
 export function Titlebar() {
-  const side = useSideLayout();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const open = useUi((s) => s.open);
@@ -49,7 +25,6 @@ export function Titlebar() {
       <div data-tauri-drag-region className="flex items-center pr-2 pl-1.5 max-md:hidden">
         <LogoMark className="size-5" small />
       </div>
-      {!side && <CompactNavigation path={path} />}
       {profile && <ChatTabs key={profile.identityId} account={profile.identityId} />}
 
       <div data-tauri-drag-region className="min-w-4 flex-1 self-stretch" />

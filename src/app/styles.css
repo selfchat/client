@@ -26,6 +26,12 @@
     user-select: none;
     overflow: hidden;
   }
+  /* A phone's screens follow a finger going sideways, so scrolling lists
+     only take it going up and down. */
+  [data-phone-screens],
+  [data-phone-screens] .overflow-y-auto {
+    touch-action: pan-y;
+  }
   /* On a phone the window runs under the status bar, the notch and the
      gesture bar; keep the app clear of them. Zero everywhere else. */
   #root {

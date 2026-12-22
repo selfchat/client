@@ -121,6 +121,13 @@ the naming skill ("space" for a community), the naming skill wins.
 
 ## Patterns
 
+- **A phone** (`useNarrow`, under 768px) is laid out like the computer:
+  the communities column with Direct messages on top, the chats or channels
+  next to it, and the chat tabs across the top. What you open slides over
+  them (`src/app/components/phone-screens.tsx`). Swipe right for the list,
+  left on the list for the last chat, left on a message to reply. Something
+  that takes a sideways finger itself gets `data-own-swipe`; a panel over a
+  chat gets `data-back-closes` and closes on Escape, so Back closes it.
 - **Settings windows** use `SettingsWindow` and `SettingsNavGroup` from
   `src/app/components/settings-window.tsx`. Keep the selected section
   visible, use `useEscapeToClose`, and put a wide window's preview in

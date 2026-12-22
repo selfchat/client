@@ -7,7 +7,7 @@ export { Select, type SelectOption } from "./select";
 export { Avatar, GroupAvatar, SpeakingRing, STATUS_TEXT } from "./avatar";
 export { Dialog } from "./dialog";
 export { CountBadge, IconTile, StatusDot, Kbd, LivePill, Pane, PaneHeader, Shimmer, Spinner, type DotState } from "./bits";
-export { CommunityTab, RoomRow, MessageItem, Composer, StatusIcon, TypingLine, type DeliveryStatus, type Mentionable, type FormatPiece, type EmojiSuggestion } from "./chat";
+export { RoomRow, MessageItem, Composer, StatusIcon, TypingLine, type DeliveryStatus, type Mentionable, type FormatPiece, type EmojiSuggestion } from "./chat";
 export { TooltipLayer } from "./tooltip";
 export { Toaster, toast, dismissToast, type Toast } from "./toast";
 export { useFocusBefore, useFocusTrap } from "./focus";

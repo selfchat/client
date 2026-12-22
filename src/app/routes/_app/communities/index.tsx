@@ -5,6 +5,7 @@ import { LayoutGrid, LogIn, Plus } from "@selfchat/ui/icons";
 import { Button, IconTile, Pane, Spinner } from "@selfchat/ui";
 import { firstTextChannel, useCommunities } from "../../../core/communities";
 import { useUi } from "../../../core/ui-store";
+import { isNarrow } from "../../../lib/narrow";
 
 export const Route = createFileRoute("/_app/communities/")({
   // Back to where you were, or the first community.
@@ -12,6 +13,7 @@ export const Route = createFileRoute("/_app/communities/")({
     const { communities, lastCommunity, lastChannel } = useCommunities.getState();
     const community = communities.find((c) => c.id === lastCommunity) ?? communities[0];
     const channel = community && (lastChannel[community.id] ?? firstTextChannel(community));
+    if (community && isNarrow()) throw redirect({ to: "/communities/$communityId", params: { communityId: community.id } });
     if (community && channel) throw redirect({ to: "/communities/$communityId/$channelId", params: { communityId: community.id, channelId: channel } });
   },
   component: NoCommunities,
