@@ -268,7 +268,7 @@ async fn call_answer_talk_and_hang_up() {
     tokio::time::sleep(Duration::from_millis(1200)).await;
     alice.net().hang_up();
     eventually("the call ends for both", || alice.state().is_none() && bob.state().is_none()).await;
-    assert!(troubles.lock().unwrap().is_empty(), "hanging up isn't a dropped call");
+    assert_eq!(*troubles.lock().unwrap(), [], "hanging up isn't a dropped call");
 
     eventually("both chats show the call", || alice.calls(&chat).len() == 1 && bob.calls(&chat).len() == 1).await;
     let (body, outcome, mine) = alice.calls(&chat).remove(0);
@@ -748,7 +748,28 @@ async fn hanging_up_while_reconnecting_ends_the_call_at_once() {
     eventually("Alice's call is reconnecting", || alice.net().current_call().is_some_and(|c| c.reconnecting)).await;
     alice.net().hang_up();
     eventually("it ends", || alice.state().is_none()).await;
-    assert!(troubles.lock().unwrap().is_empty(), "hanging up isn't a dropped call");
+    assert_eq!(*troubles.lock().unwrap(), [], "hanging up isn't a dropped call");
+}
+
+/// Hanging up closes the connection, and that can get lost on the way: the
+/// other side then sees it break. It must still end at once, and not as
+/// dropped, whichever of the two hangs up (only one of them dials again).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hang_up_that_gets_lost_isnt_a_dropped_call() {
+    let _one_at_a_time = ONE_AT_A_TIME.lock().await;
+    logs();
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (alice, bob, chat) = friends(&lookup, &board).await;
+    for (leaves, stays) in [(&alice, &bob), (&bob, &alice)] {
+        talking(&alice, &bob, &chat).await;
+        let troubles = troubles_of(stays);
+        stays.net().drop_call_connections();
+        leaves.net().hang_up();
+        let started = std::time::Instant::now();
+        eventually("it ends for both", || alice.state().is_none() && bob.state().is_none()).await;
+        assert_eq!(*troubles.lock().unwrap(), [], "they hung up");
+        assert!(started.elapsed() < Duration::from_secs(5), "without waiting for them to come back: {:?}", started.elapsed());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

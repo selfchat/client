@@ -968,7 +968,7 @@ async fn speak(
         }
         let width = if stereo { 2 } else { 1 };
         if !stereo { lock(&aec).set(voice.processing); }
-        while let Ok(mut frame) = mic.try_recv() {
+        for mut frame in crate::audio::newest_frames(mic, MIC_MAX / FRAME_10MS) {
             if frame.len() == FRAME_10MS * 2 {
                 if !stereo {
                     for i in 0..FRAME_10MS { frame[i] = (frame[2 * i] + frame[2 * i + 1]) * 0.5; }
