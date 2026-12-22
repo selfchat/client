@@ -505,6 +505,9 @@ function groupCallOf(chatId: string) {
   return going ? { call: going.call, startedAt: going.startedAt, people: going.people, full: going.people.length >= 5 } : null;
 }
 
+/** How each status you pick looks to others. */
+const PRESENCE_OF = { online: "online", away: "away", doNotDisturb: "busy", invisible: "offline" } as const;
+
 function addContact(name: string, color: string, identityId: string = rid()): string {
   const contact: Contact = {
     identityId,
@@ -515,6 +518,7 @@ function addContact(name: string, color: string, identityId: string = rid()): st
     status: null,
     safetyCode: safetyCode(me(), identityId),
     presence: "online",
+    onPhone: false,
     game: null,
     addedAt: Date.now(),
     friend: true,
@@ -653,6 +657,11 @@ function demo(scenario: string | null = null): Db {
 
   // Dave: a friend who offered to hold your messages.
   const daveChat = addContact("Dave", "#b07cf5", personId("Dave"));
+  // One of each status: Bob is on his phone.
+  for (const [name, presence, onPhone] of [["Bob", "online", true], ["Carol", "away", false], ["Dave", "busy", false]] as const) {
+    const c = db.contacts.find((c) => c.name === name);
+    if (c) Object.assign(c, { presence, onPhone });
+  }
   const dave = db.contacts[2]!.identityId;
   // Bob is playing something.
   db.contacts[0]!.game = { title: "VoxeLibre", details: "", join: "", started: Math.floor((now - 72 * minute) / 1000) };
@@ -691,6 +700,7 @@ function demo(scenario: string | null = null): Db {
       status: null,
       safetyCode: safetyCode(me(), identityId),
       presence: "offline",
+      onPhone: false,
       game: null,
       addedAt: now - 864e5,
       friend: false,
@@ -927,7 +937,7 @@ let mockFavorites: { gif: GifInfo; data: string }[] = [];
 export const mockApi: CoreApi = {
   kind: "preview",
 
-  getState: () => delay<AppState>({ profile: db.profile, settings: db.settings }, 0),
+  getState: () => delay<AppState>({ profile: db.profile, settings: db.settings, presence: PRESENCE_OF[db.settings.status], onPhone: /Android|iPhone/.test(navigator.userAgent) }, 0),
 
   async createAccount(name, color) {
     if (db.profile) throw new CoreError("This device already has an account.");

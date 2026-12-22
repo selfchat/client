@@ -70,6 +70,7 @@ export function ChatAvatar({ chat, size = "md" }: { chat: ChatSummary; size?: "s
       size={size}
       // Only friends share their status.
       status={other?.friend && !other.blocked ? other.presence : undefined}
+      phone={other?.onPhone}
     />
   );
 }

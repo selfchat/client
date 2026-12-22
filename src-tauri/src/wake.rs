@@ -64,6 +64,7 @@ pub fn ui_started(core: &Core, sink: impl Fn(selfchat_core::CoreEvent) + Send + 
     let _events = EVENTS.lock().unwrap_or_else(|p| p.into_inner());
     UI_RUNNING.store(true, Ordering::SeqCst);
     core.set_event_sink(sink);
+    here();
 }
 
 /// Held while deciding who hears the engine's events. The background
@@ -81,9 +82,47 @@ fn set_background_sink(core: &Core, sink: impl Fn(selfchat_core::CoreEvent) + Se
     }
 }
 
+/// How long after you leave the app on a phone you show as Away. Its
+/// screens can't say: Android stops their timers once they're hidden.
+const AWAY_AFTER_LEAVING: std::time::Duration = std::time::Duration::from_secs(60);
+/// Counts the app appearing and going away, so an old wait does nothing.
+static VISITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// You're looking at the app: online again.
+fn here() {
+    if let Some(core) = current_core() {
+        core.set_woken(false);
+        core.set_idle(false);
+    }
+}
+
+/// Away once you've been gone from the app for a minute, unless you're in
+/// a call or turned Away off.
+async fn away_after_leaving(visit: u32) {
+    loop {
+        tokio::time::sleep(AWAY_AFTER_LEAVING).await;
+        if VISITS.load(Ordering::SeqCst) != visit {
+            return;
+        }
+        if call_net().is_none_or(|n| n.current_call().is_none()) {
+            break;
+        }
+    }
+    let Some(core) = current_core() else { return };
+    if core.state().is_ok_and(|s| s.settings.away_after_min > 0) {
+        core.set_idle(true);
+    }
+}
+
 /// The app's screens appeared or went away.
 pub fn set_ui_visible(visible: bool) {
     UI_VISIBLE.store(visible, Ordering::SeqCst);
+    let visit = VISITS.fetch_add(1, Ordering::SeqCst) + 1;
+    if visible {
+        here();
+    } else {
+        tauri::async_runtime::spawn(away_after_leaving(visit));
+    }
     // The app's own screen shows a ringing call; the notification is for
     // when it isn't showing.
     ring_notice();
@@ -271,6 +310,8 @@ pub fn sync_once(data_dir: &Path) -> Vec<WakeNotification> {
             core.nudge();
             return vec![];
         }
+        // Collecting mail isn't you being here.
+        core.set_woken(true);
         match wake_and_collect(core, NetConfig::default(), COLLECT_FOR).await {
             Ok(n) => n,
             Err(e) => {
@@ -431,6 +472,7 @@ async fn run_woken(core: &Arc<Core>, notify: &Notify, call: bool) {
             return;
         }
         set_notify_sink(core, notify.clone());
+        core.set_woken(true);
         match selfchat_core::net::Net::start(core.clone(), NetConfig::default()).await {
             Ok(net) => net,
             Err(e) => {
@@ -574,6 +616,9 @@ pub fn start_connection(data_dir: &Path, notify: impl Fn(Vec<WakeNotification>) 
         if UI_RUNNING.load(Ordering::SeqCst) {
             return true;
         }
+        // Reachable all the time, but you're not at the app: Away.
+        core.set_woken(false);
+        core.set_idle(true);
         match selfchat_core::net::Net::start(core, NetConfig::default()).await {
             Ok(net) => {
                 set_call_net(&net);

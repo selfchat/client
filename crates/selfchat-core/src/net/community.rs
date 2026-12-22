@@ -8,7 +8,7 @@ use std::sync::Weak;
 use std::time::Duration;
 
 use iroh::endpoint::{Connection, RecvStream};
-use selfchat_proto::dm;
+use selfchat_proto::dm::{self, ShownStatus};
 use selfchat_proto::identity::DeviceKey;
 use selfchat_proto::community::{
     self as proto, CommunityErrorCode, CommunityRequest, CommunityResponse, EventKind, InviteLink, LiveEvent, OwnerLink,
@@ -51,9 +51,12 @@ pub(super) fn decode<T: for<'de> serde::Deserialize<'de>>(body: &[u8]) -> Result
     serde_json::from_slice(body).map_err(|_| unexpected())
 }
 
-/// Games told to communities, by (server, community).
+/// Your status and games told to communities; games by (server, community).
 #[derive(Default)]
 pub(super) struct Told {
+    /// By server.
+    statuses: std::collections::HashMap<String, ShownStatus>,
+    telling_status: std::collections::HashSet<String>,
     games: std::collections::HashMap<(String, String), crate::GameActivity>,
     /// Being told now: one at a time each, so they arrive in order.
     telling: std::collections::HashSet<(String, String)>,
@@ -89,8 +92,12 @@ impl Net {
         // copy of the protocol crate.
         let cert = serde_json::from_value(serde_json::to_value(self.core.net_identity()?.cert).map_err(|_| unexpected())?)
             .map_err(|_| unexpected())?;
-        match Self::ask(&conn, &CommunityRequest::Hello { cert }).await? {
+        // Your status goes with it, so you're never shown as online first
+        // when you're Invisible. Older servers ignore it.
+        let status = self.core.community_status();
+        match Self::ask(&conn, &CommunityRequest::Hello { cert, status: Some(status) }).await? {
             CommunityResponse::Welcome { server: info, .. } => {
+                self.community_games.lock().expect("community games lock").statuses.insert(server.to_string(), status);
                 self.community_features.lock().expect("community features lock").insert(server.to_string(), info.features);
             }
             CommunityResponse::Error { message, .. } => return Err(Error::Protocol(message)),
@@ -1025,6 +1032,7 @@ impl Net {
                 n.sync_communities();
                 n.share_profile();
                 n.share_removals();
+                n.share_status();
                 n.share_games();
                 n.send_waiting_messages();
                 n.recheck_unanswered();
@@ -1109,6 +1117,44 @@ impl Net {
                         n.community_removals.lock().expect("community removals lock").insert(server, fingerprint);
                     }
                     Err(e) => tracing::debug!(%server, error = %e, "couldn't tell a community server about a removed device"),
+                }
+            });
+        }
+    }
+
+    /// Tells each community server your status, where it has another. Ones
+    /// without the `statuses` feature only know whether you're connected.
+    /// Servers you aren't signed in to hear it as you sign in.
+    pub(super) fn share_status(&self) {
+        let Ok(known) = self.core.known_communities() else { return };
+        let status = self.core.community_status();
+        let servers: std::collections::HashSet<String> = known.into_iter().map(|c| c.server).collect();
+        for server in servers {
+            if !self.features_of(&server).iter().any(|f| f == "statuses") {
+                continue;
+            }
+            {
+                let mut told = self.community_games.lock().expect("community games lock");
+                if told.statuses.get(&server) == Some(&status) || !told.telling_status.insert(server.clone()) {
+                    continue;
+                }
+            }
+            let weak = self.weak();
+            tokio::spawn(async move {
+                let Some(n) = weak.upgrade() else { return };
+                let res = n.community_call(&server, &CommunityRequest::SetStatus { status }).await;
+                {
+                    let mut told = n.community_games.lock().expect("community games lock");
+                    told.telling_status.remove(&server);
+                    if res.is_ok() {
+                        told.statuses.insert(server, status);
+                    }
+                }
+                match res {
+                    // It may have changed meanwhile.
+                    Ok(_) => n.community_wake.notify_one(),
+                    // Tried again on the next look, a while from now.
+                    Err(e) => tracing::debug!(error = %e, "couldn't tell a community server your status"),
                 }
             });
         }

@@ -58,6 +58,7 @@ pub use invites::{MAX_INVITE_MESSAGES, MAX_PENDING_REQUESTS, MAX_REQUEST_MESSAGE
 pub mod mls;
 pub mod net;
 pub mod secrets;
+mod status;
 pub mod store;
 pub mod types;
 mod words_guard;
@@ -158,12 +159,16 @@ pub struct Core {
     lookups: Mutex<Vec<String>>,
     /// Key packages handed out this hour: by who asked, and in all.
     key_packages_given: Mutex<KeyPackageLimit>,
-    /// Friends' presence and when it expires.
-    presence: Mutex<std::collections::HashMap<String, (Presence, i64)>>,
+    /// What friends' devices, and your others, say their status is.
+    pub(crate) statuses: status::Statuses,
     /// The game you're playing, and friends'.
     pub(crate) games: game::Games,
     /// No input in the app for a while: shows as Away.
     idle: Mutex<bool>,
+    /// Woken by the phone without you opening it: shows as offline.
+    woken: std::sync::atomic::AtomicBool,
+    /// This device is a phone or tablet.
+    phone: std::sync::atomic::AtomicBool,
     /// (chat, friend) → until when they count as typing.
     typing: Mutex<std::collections::HashMap<(String, String), i64>>,
     /// Group calls going on, by chat: the newest word on each.
@@ -302,7 +307,9 @@ impl Core {
             hints: Mutex::new(Vec::new()),
             lookups: Mutex::new(Vec::new()),
             key_packages_given: Mutex::new(KeyPackageLimit::default()),
-            presence: Mutex::new(std::collections::HashMap::new()),
+            statuses: Default::default(),
+            woken: Default::default(),
+            phone: status::PHONE_HERE.into(),
             games: game::Games::default(),
             idle: Mutex::new(false),
             typing: Mutex::new(std::collections::HashMap::new()),
@@ -476,20 +483,34 @@ impl Core {
     // Account ---------------------------------------------------------------
 
     pub fn state(&self) -> Result<AppState> {
-        let guard = self.lock();
-        Ok(match guard.as_ref() {
-            Some(s) => AppState {
-                profile: s.store.profile()?.map(|mut p| {
-                    p.status = p.status.filter(status_live);
-                    p
-                }),
-                settings: s.store.settings()?,
-            },
-            None => AppState {
-                profile: None,
-                settings: Settings::default(),
-            },
-        })
+        let mut state = {
+            let guard = self.lock();
+            match guard.as_ref() {
+                Some(s) => AppState {
+                    profile: s.store.profile()?.map(|mut p| {
+                        p.status = p.status.filter(status_live);
+                        p
+                    }),
+                    settings: s.store.settings()?,
+                    presence: Presence::Offline,
+                    on_phone: false,
+                },
+                None => {
+                    return Ok(AppState {
+                        profile: None,
+                        settings: Settings::default(),
+                        presence: Presence::Offline,
+                        on_phone: false,
+                    })
+                }
+            }
+        };
+        if let Some(p) = &state.profile {
+            let shown = self.shown_status(&p.identity_id, &state.settings);
+            state.presence = status::presence_of(shown.state);
+            state.on_phone = shown.phone;
+        }
+        Ok(state)
     }
 
     /// First run: makes keys and recovery words.
@@ -751,6 +772,10 @@ impl Core {
         settings.privacy = settings.privacy.normalized();
         self.with(|s| {
             let before = s.store.settings()?;
+            // Your status has its own way in, `set_status`: a screen saving
+            // settings it read a moment ago mustn't undo a newer one.
+            settings.status = before.status;
+            settings.status_until = before.status_until;
             s.store.put_settings(&settings)?;
             // "Hold messages for my friends" and privacy follow you to your other devices.
             if before.hold != settings.hold {
@@ -912,21 +937,16 @@ impl Core {
 
     fn with_presence(&self, mut c: Contact) -> Contact {
         let now = now_ms();
-        c.presence = self
-            .presence
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(&c.identity_id)
-            .filter(|(_, until)| *until > now)
-            .map(|(p, _)| *p)
-            .unwrap_or_else(|| {
-                let known = self.checked.lock().unwrap_or_else(|p| p.into_inner()).contains(&c.identity_id);
-                if known {
-                    Presence::Offline
-                } else {
-                    Presence::Checking
-                }
-            });
+        let shown = self.statuses.of(&c.identity_id, now);
+        c.on_phone = shown.is_some_and(|s| s.phone);
+        c.presence = shown.map(|s| status::presence_of(s.state)).unwrap_or_else(|| {
+            let known = self.checked.lock().unwrap_or_else(|p| p.into_inner()).contains(&c.identity_id);
+            if known {
+                Presence::Offline
+            } else {
+                Presence::Checking
+            }
+        });
         c.game = match c.presence {
             Presence::Offline | Presence::Checking => None,
             _ => self.games.of(&c.identity_id, now),
@@ -999,77 +1019,8 @@ impl Core {
 
     /// A friend moved to a new key: their status goes with them.
     pub(crate) fn move_presence(&self, old: &str, new: &str) {
-        let mut map = self.presence.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(v) = map.remove(old) {
-            map.insert(new.to_owned(), v);
-        }
+        self.statuses.moved(old, new);
         self.games.moved(old, new);
-    }
-
-    /// Records a friend's presence for `ttl_secs`, and the game the device
-    /// that sent it is playing.
-    pub(crate) fn set_presence(&self, identity: &str, device: &str, presence: Presence, game: Option<GameActivity>, ttl_secs: u32) {
-        self.checked.lock().unwrap_or_else(|p| p.into_inner()).insert(identity.to_owned());
-        let until = now_ms() + i64::from(ttl_secs.min(3600)) * 1000;
-        let game = self.games.heard(identity, device, game, until);
-        let changed = self
-            .presence
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(identity.to_owned(), (presence, until))
-            .map(|(p, _)| p)
-            != Some(presence);
-        if changed || game {
-            self.emit(CoreEvent::Chats);
-        }
-    }
-
-    /// Your status, as friends should see it.
-    pub fn my_presence(&self) -> Presence {
-        let settings = self.with(|s| s.store.settings()).unwrap_or_default();
-        let status = match settings.status_until {
-            Some(until) if until <= now_ms() => UserStatus::Online,
-            _ => settings.status,
-        };
-        let idle = *self.idle.lock().unwrap_or_else(|p| p.into_inner());
-        // "Show when I'm online: nobody": you show as offline, and Away
-        // doesn't apply.
-        if settings.privacy.online_to == crate::OnlineTo::Nobody {
-            return Presence::Offline;
-        }
-        match status {
-            UserStatus::Online if idle => Presence::Away,
-            UserStatus::Online => Presence::Online,
-            UserStatus::Away => Presence::Away,
-            UserStatus::DoNotDisturb => Presence::Busy,
-            UserStatus::Invisible => Presence::Offline,
-        }
-    }
-
-    /// Sets your status, optionally until a time.
-    pub fn set_status(&self, status: UserStatus, until: Option<i64>) -> Result<Settings> {
-        let settings = self.with(|s| {
-            let mut settings = s.store.settings()?;
-            settings.status = status;
-            settings.status_until = until.filter(|_| status != UserStatus::Online);
-            s.store.put_settings(&settings)?;
-            Ok(settings)
-        })?;
-        self.emit(CoreEvent::Network);
-        self.wake();
-        Ok(settings)
-    }
-
-    /// The app has had no input for a while (or has again).
-    pub fn set_idle(&self, idle: bool) {
-        let changed = {
-            let mut i = self.idle.lock().unwrap_or_else(|p| p.into_inner());
-            std::mem::replace(&mut *i, idle) != idle
-        };
-        if changed {
-            self.emit(CoreEvent::Network);
-            self.wake();
-        }
     }
 
     /// Your friends, without the ones you removed.
@@ -1262,6 +1213,7 @@ fn to_contact(me: &IdentityId, c: ContactRow) -> Contact {
     let them = IdentityId::decode(&c.identity_id);
     Contact {
         presence: Presence::Offline,
+        on_phone: false,
         game: None,
         safety_code: them.map(|t| safety_code(me, &t)).unwrap_or_default(),
         friend: true,

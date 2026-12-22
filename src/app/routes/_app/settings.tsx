@@ -2677,7 +2677,7 @@ function BackgroundSection() {
           detail={
             s.awayAfterMin === 0
               ? "You stay Online while selfchat runs, unless you pick another status."
-              : `Friends see you as Away after ${s.awayAfterMin} minutes without using the computer, and while it's locked. You're Online again as soon as you're back.`
+              : `Friends see you as Away after ${s.awayAfterMin} minutes without using your computer, and while it's locked. On a phone, a minute after you leave selfchat. You're Online again as soon as you're back.`
           }
         >
           <Select

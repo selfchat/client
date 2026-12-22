@@ -148,7 +148,8 @@ export function ChatTabs({ account }: { account: string }) {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button type="button" aria-label="New tab" data-tooltip="New tab" data-tooltip-side="bottom"
-            className="grid size-8 shrink-0 place-items-center rounded-[10px] text-muted hover:bg-hover hover:text-fg aria-expanded:bg-surface-2 max-md:size-10">
+            // On a phone with no tabs, centred over the communities column.
+            className={cn("grid size-8 shrink-0 place-items-center rounded-[10px] text-muted hover:bg-hover hover:text-fg aria-expanded:bg-surface-2 max-md:size-10", tabs.length === 0 && "max-md:w-14")}>
             <Plus className="size-4 max-md:size-6" />
           </button>
         </PopoverTrigger>

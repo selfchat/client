@@ -316,7 +316,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
                 {chat.members[0].blocked ? (
                   <span>Blocked</span>
                 ) : chat.members[0].friend ? (
-                  <PresenceLabel presence={chat.members[0].presence} status={chat.members[0].status} game={chat.members[0].game} className="max-w-[260px] min-w-8 truncate" />
+                  <PresenceLabel presence={chat.members[0].presence} phone={chat.members[0].onPhone} status={chat.members[0].status} game={chat.members[0].game} className="max-w-[260px] min-w-8 truncate" />
                 ) : (
                   <span>Not your friend yet</span>
                 )}
@@ -615,6 +615,7 @@ function PersonInspector({ contact }: { contact: Contact }) {
           src={contact.avatar}
           size="xl"
           status={contact.friend && !contact.blocked ? contact.presence : undefined}
+          phone={contact.onPhone}
         />
         <h3 className="mt-3 font-display text-lg font-semibold tracking-tight">{contact.name}</h3>
         {statusText(contact.status) && <p className="mt-1 text-[13px] text-muted">{statusText(contact.status)}</p>}
@@ -812,7 +813,7 @@ function GroupInspector({ chat }: { chat: ChatSummary }) {
                 className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover"
               >
                 <ProfileOpener identity={m.identityId} label={m.name}>
-                  <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.friend && !m.blocked ? m.presence : undefined} />
+                  <Avatar name={m.name} color={m.color} src={m.avatar} size="sm" status={m.friend && !m.blocked ? m.presence : undefined} phone={m.onPhone} />
                   <span className="min-w-0 flex-1 text-[13.5px]">
                     <span className="block truncate">
                       {m.name}

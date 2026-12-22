@@ -218,6 +218,66 @@ async fn link_a_device_and_stay_in_sync() {
     .await;
 }
 
+/// A status you choose is yours on every device, a new one too, and friends
+/// see one status for all of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn your_status_is_the_same_on_all_your_devices() {
+    use selfchat_core::{Presence, UserStatus};
+    let (lookup, board) = (MemoryLookup::new(), DeviceCodeBoard::default());
+    let (mut phone, mut bob, mut laptop) = (Device::new("Alice"), Device::new("Bob"), Device::blank());
+    phone.core.set_on_phone(true);
+    phone.go_online(&lookup, &board).await;
+    bob.go_online(&lookup, &board).await;
+    let id = phone.core.add_friend(&bob.core.friend_link().unwrap().full).unwrap().id;
+    phone.core.send_message(&id, "hi").unwrap();
+    eventually("Bob gets it", || bob.bodies(&id).len() == 1).await;
+    bob.core.send_message(&id, "hello").unwrap();
+    // Chosen before the laptop was added.
+    phone.core.set_status(UserStatus::Away, None).unwrap();
+
+    let (account, needed) = phone.core.link_payload().unwrap();
+    let setup = laptop.core.complete_link(&selfchat_proto::identity::DeviceKey::generate(), account, needed).unwrap();
+    phone.core.finish_link("Laptop", &setup.cert, &setup.key_packages).unwrap();
+    laptop.go_online(&lookup, &board).await;
+
+    let chosen = |d: &Device| d.core.state().unwrap().settings.status;
+    let seen = || {
+        let alice = bob.core.chats().unwrap().into_iter().find(|c| c.id == id).unwrap().members.remove(0);
+        (alice.presence, alice.on_phone)
+    };
+    eventually("the laptop is Away too", || chosen(&laptop) == UserStatus::Away).await;
+    eventually("Bob sees Away", || seen() == (Presence::Away, false)).await;
+
+    laptop.core.set_status(UserStatus::DoNotDisturb, None).unwrap();
+    eventually("the phone doesn't disturb either", || chosen(&phone) == UserStatus::DoNotDisturb).await;
+    eventually("Bob sees Do not disturb", || seen().0 == Presence::Busy).await;
+    // A screen saving settings it read before the change doesn't undo it.
+    let mut stale = phone.core.state().unwrap().settings;
+    stale.status = UserStatus::Online;
+    phone.core.update_settings(stale).unwrap();
+    assert_eq!(chosen(&phone), UserStatus::DoNotDisturb);
+
+    phone.core.set_status(UserStatus::Online, None).unwrap();
+    eventually("Bob sees Alice at her laptop", || seen() == (Presence::Online, false)).await;
+    // She leaves the laptop and uses her phone.
+    laptop.core.set_idle(true);
+    eventually("Bob sees her on her phone", || seen() == (Presence::Online, true)).await;
+    eventually("so does the laptop", || {
+        let s = laptop.core.state().unwrap();
+        (s.presence, s.on_phone) == (Presence::Online, true)
+    })
+    .await;
+    phone.core.set_idle(true);
+    eventually("Away from both", || seen().0 == Presence::Away).await;
+    laptop.core.set_idle(false);
+    eventually("back at the laptop", || seen() == (Presence::Online, false)).await;
+    // Woken to collect mail, the phone says nothing; Invisible hides both.
+    phone.core.set_woken(true);
+    laptop.core.set_status(UserStatus::Invisible, None).unwrap();
+    phone.core.set_woken(false);
+    eventually("Bob sees her offline", || seen() == (Presence::Offline, false)).await;
+}
+
 /// Linking over the internet: the code is found on the Mainline DHT and the
 /// account goes through public relays if needed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

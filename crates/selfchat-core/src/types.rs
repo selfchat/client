@@ -61,6 +61,10 @@ impl From<CustomStatus> for selfchat_proto::dm::CustomStatus {
 pub struct AppState {
     pub profile: Option<Profile>,
     pub settings: Settings,
+    /// How you show to friends, with all your devices together.
+    pub presence: Presence,
+    /// Only a phone or tablet of yours gives you that status.
+    pub on_phone: bool,
 }
 
 /// Your friend link in two forms.
@@ -104,6 +108,8 @@ pub struct Contact {
     pub safety_code: String,
     /// Their status, as far as this device has heard.
     pub presence: Presence,
+    /// They're on a phone or tablet, and not at a computer.
+    pub on_phone: bool,
     /// The game they're playing, if they show it.
     pub game: Option<GameActivity>,
     pub added_at: i64,

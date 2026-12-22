@@ -304,6 +304,7 @@ impl Core {
             s.store.set_my_device_new(&cert.device, false)?;
             self.tell_own(s, &OwnNote::DeviceLinked { device: cert.device.clone(), name: name.to_owned(), at: signed_in_at(cert) })?;
             s.store.my_device_seen(&cert.device, now_ms())?;
+            self.share_status_with(s, &cert.device)?;
             Ok(s.store
                 .chats()?
                 .into_iter()
@@ -449,6 +450,7 @@ impl Core {
         s.store.put_my_device(&cert.device, UNNAMED, now_ms())?;
         s.store.set_my_device_sign_in(&cert.device, signed_in_at(cert), None)?;
         self.introduce_to(s, &cert.device)?;
+        self.share_status_with(s, &cert.device)?;
         if !(older && Self::is_settling(s)?) {
             self.ask_about(s, &cert.device)?;
         }

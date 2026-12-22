@@ -693,6 +693,61 @@ async fn previews_and_removed_devices() {
     na.community_messages(&made.id, &general, None).await.expect("Alice's own device is as before");
 }
 
+/// Members see the status you choose, on whichever device you're using,
+/// and never that you're there when you're Invisible.
+///
+///     SELFCHAT_TEST_COMMUNITY_SERVER=…/selfchat-community \
+///       cargo test -p selfchat-core --test community_server statuses_reach -- --ignored
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the community server's program: set SELFCHAT_TEST_COMMUNITY_SERVER"]
+async fn statuses_reach_members() {
+    use selfchat_core::{OnlineTo, Presence, UserStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let (_server, link) = Server::start(dir.path());
+    let cfg = NetConfig { mdns: false, ..NetConfig::default() };
+    let (alice, _a, _) = device("Alice");
+    let (bob, _b, _) = device("Bob");
+    let na = Net::start(alice.clone(), cfg.clone()).await.unwrap();
+    // Bob is Invisible from the start, and on a phone.
+    bob.set_on_phone(true);
+    bob.set_status(UserStatus::Invisible, None).unwrap();
+    let nb = Net::start(bob.clone(), cfg).await.unwrap();
+    let made = na.create_community(&link.expect("an owner link"), "Book club").await.unwrap();
+    let invite = na.create_community_invite(&made.id, None, None).await.unwrap();
+    nb.join_community(&invite.link).await.unwrap();
+    let bob_id = bob.state().unwrap().profile.unwrap().identity_id;
+    let sees = async |what: &str, want: (bool, Presence, bool)| {
+        let started = Instant::now();
+        loop {
+            let list = na.communities().await.unwrap();
+            let m = list[0].members.iter().find(|m| m.identity == bob_id).unwrap();
+            let got = (m.online, m.presence.expect("this server knows statuses"), m.on_phone);
+            if got == want {
+                return;
+            }
+            assert!(started.elapsed() < Duration::from_secs(15), "{what}: {got:?}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    sees("Invisible", (false, Presence::Offline, false)).await;
+    bob.set_status(UserStatus::Online, None).unwrap();
+    sees("Online on a phone", (true, Presence::Online, true)).await;
+    bob.set_status(UserStatus::DoNotDisturb, None).unwrap();
+    sees("Do not disturb", (true, Presence::Busy, true)).await;
+    bob.set_status(UserStatus::Away, None).unwrap();
+    sees("Away", (true, Presence::Away, true)).await;
+    bob.set_status(UserStatus::Online, None).unwrap();
+    bob.set_idle(true);
+    sees("Away after leaving the app", (true, Presence::Away, true)).await;
+    bob.set_idle(false);
+    sees("back", (true, Presence::Online, true)).await;
+    // Friends only: a community isn't told.
+    let mut settings = bob.state().unwrap().settings;
+    settings.privacy.online_to = OnlineTo::Friends;
+    bob.update_settings(settings).unwrap();
+    sees("shown to friends only", (false, Presence::Offline, false)).await;
+}
+
 /// A server that goes quiet for a moment (a phone waking up, or moving from
 /// Wi-Fi to mobile data) shows as offline, and the app hears when it's
 /// back without anyone tapping Try again.

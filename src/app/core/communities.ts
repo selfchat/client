@@ -67,6 +67,8 @@ export interface Member {
   /** The colour their highest coloured role gives their name. */
   roleColor: RoleColor | null;
   status: MemberStatus;
+  /** They're on a phone, and not at a computer. */
+  phone?: boolean;
   about?: string;
 }
 
@@ -819,7 +821,9 @@ export function fromView(v: CommunityView, who: People, old?: Community): Commun
       role: place.role,
       rank: m.rank,
       roleColor,
-      status: m.online || you ? "online" : "offline",
+      // A server before 0.9 only knows who's connected.
+      status: m.presence && m.presence !== "checking" ? m.presence : m.online || you ? "online" : "offline",
+      phone: m.onPhone,
     };
   });
   // Two people with the same name: the ones who aren't you or a friend get
@@ -997,6 +1001,7 @@ export function memberContact(m: Member, meIdentity?: string): Contact {
     nameColor: m.nameColor ?? null,
     safetyCode: "",
     presence: m.status,
+    onPhone: !!m.phone,
     game: null,
     addedAt: 0,
     // People you only know from a community aren't friends.

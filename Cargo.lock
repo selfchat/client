@@ -6752,7 +6752,7 @@ dependencies = [
  "selfchat-core",
  "selfchat-gifs",
  "selfchat-mailbox",
- "selfchat-proto 0.44.0",
+ "selfchat-proto 0.46.0",
  "serde",
  "serde_json",
  "specta",
@@ -6817,7 +6817,7 @@ dependencies = [
  "rustls",
  "rusty-s3",
  "selfchat-mailbox",
- "selfchat-proto 0.44.0",
+ "selfchat-proto 0.46.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6923,8 +6923,8 @@ dependencies = [
 
 [[package]]
 name = "selfchat-proto"
-version = "0.44.0"
-source = "git+https://github.com/selfchat/proto?tag=v0.44.0#93c07838d53c57d7f773100402371eeee2e6b028"
+version = "0.46.0"
+source = "git+https://github.com/selfchat/proto?tag=v0.46.0#e7153b175b3aaf351823b78805fa809b2b9a93a9"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -8494,7 +8494,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

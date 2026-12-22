@@ -2735,7 +2735,15 @@ hello: boolean;
  * another place).
  */
 onNetworkChange: boolean }
-export type AppState = { profile: Profile | null; settings: Settings }
+export type AppState = { profile: Profile | null; settings: Settings; 
+/**
+ * How you show to friends, with all your devices together.
+ */
+presence: Presence; 
+/**
+ * Only a phone or tablet of yours gives you that status.
+ */
+onPhone: boolean }
 /**
  * A file sent with a message.
  */
@@ -3375,6 +3383,15 @@ expiresAt: number | null;
 by: string }
 export type CommunityMemberView = { identity: string; role: string; online: boolean; 
 /**
+ * How they show, where the server knows (0.9 and later). Older ones
+ * only know `online`.
+ */
+presence: Presence | null; 
+/**
+ * They're on a phone or tablet, and not at a computer.
+ */
+onPhone: boolean; 
+/**
  * The name they share with the community; empty until they do.
  */
 name: string; 
@@ -3617,6 +3634,10 @@ safetyCode: string;
  * Their status, as far as this device has heard.
  */
 presence: Presence; 
+/**
+ * They're on a phone or tablet, and not at a computer.
+ */
+onPhone: boolean; 
 /**
  * The game they're playing, if they show it.
  */

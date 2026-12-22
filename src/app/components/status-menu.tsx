@@ -6,8 +6,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, HeadphoneOff, Headphones, LogOut, Mic, MicOff, Pencil, Settings as SettingsIcon, Smile } from "@selfchat/ui/icons";
 import { RemoveDeviceDialog } from "./remove-device";
-import { Avatar, Button, cn, ease, popUp, Shimmer } from "@selfchat/ui";
-import { api, type Presence, type UserStatus } from "../core/api";
+import { Avatar, Button, cn, ease, popUp, Shimmer, StatusMark, type ShownStatus } from "@selfchat/ui";
+import { api, type UserStatus } from "../core/api";
 import { useAppState, useCallSwitches, useNetworkStatus, useSetStatus } from "../core/queries";
 import { useIdle } from "../core/presence";
 import { useMyGame } from "./member-doing";
@@ -30,36 +30,27 @@ const OPTIONS: { status: UserStatus; label: string; hint?: string }[] = [
   { status: "invisible", label: "Invisible", hint: "You'll appear offline, and still get messages" },
 ];
 
-/** The small shape for each status, like the dot on your avatar. */
-export function StatusIcon({ status, className }: { status: UserStatus | Presence; className?: string }) {
-  const base = cn("inline-block size-2.5 shrink-0 rounded-full", className);
-  if (status === "online") return <span className={cn(base, "bg-success")} />;
-  if (status === "away") return <span className={cn(base, "bg-warning")} />;
-  if (status === "doNotDisturb" || status === "busy")
-    return (
-      <span className={cn(base, "relative bg-danger")}>
-        <span className="absolute inset-x-[2px] top-1/2 h-[2px] -translate-y-1/2 rounded bg-pane" />
-      </span>
-    );
-  return <span className={cn(base, "border-2 border-faint")} />;
-}
-
-/** Your status as the avatar's dot shows it. */
-const AVATAR_STATUS: Record<UserStatus, "online" | "away" | "busy" | "offline"> = {
+/** Your status as its mark shows it. */
+export const MARK_OF: Record<UserStatus, ShownStatus> = {
   online: "online",
   away: "away",
   doNotDisturb: "busy",
-  invisible: "offline",
+  invisible: "invisible",
 };
 
-/** Your status right now, allowing for an end time and being idle. */
-export function useMyStatus(): { status: UserStatus; shown: UserStatus; until: number | null } {
-  const settings = useAppState().data?.settings;
+/**
+ * Your status right now: allowing for an end time, and for being away from
+ * every device of yours. `phone`: you're only using a phone or tablet.
+ */
+export function useMyStatus(): { status: UserStatus; shown: UserStatus; phone: boolean; until: number | null } {
+  const state = useAppState().data;
+  const settings = state?.settings;
   const idle = useIdle();
   const expired = settings?.statusUntil != null && settings.statusUntil <= Date.now();
   const status: UserStatus = !settings || expired ? "online" : settings.status;
-  const shown: UserStatus = status === "online" && idle ? "away" : status;
-  return { status, shown, until: expired ? null : (settings?.statusUntil ?? null) };
+  // Away here, but maybe not on your phone.
+  const shown: UserStatus = status === "online" && idle && state?.presence !== "online" ? "away" : status;
+  return { status, shown, phone: status !== "invisible" && !!state?.onPhone, until: expired ? null : (settings?.statusUntil ?? null) };
 }
 
 function untilText(until: number | null) {
@@ -77,7 +68,7 @@ const off = "bg-danger/15 text-danger hover:bg-danger/25";
 export function MeCard() {
   const state = useAppState().data;
   const net = useNetworkStatus().data;
-  const { status, shown, until } = useMyStatus();
+  const { status, shown, phone, until } = useMyStatus();
   const game = useMyGame();
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState<UserStatus | null>(null);
@@ -170,7 +161,7 @@ export function MeCard() {
                   sub === o.status && "bg-hover",
                 )}
               >
-                <StatusIcon status={o.status} />
+                <StatusMark status={MARK_OF[o.status]} className="size-3.5" />
                 <span className="min-w-0 flex-1">
                   <span className={cn("block text-[13.5px]", status === o.status && "font-medium")}>{o.label}</span>
                   {o.hint && <span className={cn(settingsDetail, "block")}>{o.hint}</span>}
@@ -252,13 +243,14 @@ export function MeCard() {
         }}
         className="flex w-full items-center gap-2.5 py-2.5 pr-26 pl-3 text-left hover:bg-hover"
       >
-        {/* The same status dot as everyone else's avatar. */}
+        {/* The same status mark as everyone else's avatar. */}
         <Avatar
           name={state.profile.name}
           color={state.profile.color}
           src={state.profile.avatar}
           size="sm"
-          status={net?.online === false ? "offline" : AVATAR_STATUS[shown]}
+          status={net?.online === false ? "offline" : MARK_OF[shown]}
+          phone={phone}
         />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{state.profile.name}</span>

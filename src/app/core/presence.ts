@@ -48,8 +48,12 @@ export function useIdleTracking() {
       last = Date.now();
       setIdle(false);
     };
-    const events = ["keydown", "mousedown", "mousemove", "wheel", "focus"] as const;
+    const events = ["keydown", "mousedown", "mousemove", "wheel", "touchstart", "focus"] as const;
     events.forEach((e) => window.addEventListener(e, active, { passive: true }));
+    // A phone says nothing else when you come back to the app. Leaving it is
+    // noticed outside the web view, whose timers stop (see wake.rs).
+    const seen = () => document.visibilityState === "visible" && active();
+    document.addEventListener("visibilitychange", seen);
     const check = async () => {
       if (await api.screenLocked().catch(() => false)) return setIdle(true);
       // The settings the app already has; asked for only before they load.
@@ -64,6 +68,7 @@ export function useIdleTracking() {
     const timer = setInterval(() => void check(), 15 * 1000);
     return () => {
       events.forEach((e) => window.removeEventListener(e, active));
+      document.removeEventListener("visibilitychange", seen);
       clearInterval(timer);
     };
   }, [qc]);
