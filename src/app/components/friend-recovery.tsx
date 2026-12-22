@@ -15,7 +15,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Loader2, ShieldCheck, Users } from "@selfchat/ui/icons";
 import { QRCodeSVG } from "qrcode.react";
-import { Avatar, Button, Checkbox, Dialog, Textarea, cn, slide, Shimmer } from "@selfchat/ui";
+import { TOUCH, Avatar, Button, Checkbox, Dialog, Textarea, cn, slide, Shimmer } from "@selfchat/ui";
 import { api, errorMessage, type HelpCheck, type HelpStatus } from "../core/api";
 import { useContacts } from "../core/queries";
 import { DocsLink } from "./docs-link";
@@ -198,7 +198,7 @@ export function HelpFriendDialog({ open, onClose }: { open: boolean; onClose: ()
               </DocsLink>
               <Field label="Help link" hint="Your friend's new device shows it, starting with selfchat://help/">
                 <Textarea
-                  autoFocus
+                  autoFocus={!TOUCH}
                   spellCheck={false}
                   className="min-h-20 font-mono text-[12.5px]"
                   placeholder="selfchat://help/…"

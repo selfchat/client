@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, Star } from "@selfchat/ui/icons";
-import { Spinner, cn } from "@selfchat/ui";
+import { TOUCH, Spinner, cn } from "@selfchat/ui";
 import { useNavigate } from "@tanstack/react-router";
 import { GifSourceChoice } from "./gif-source";
 import { create } from "zustand";
@@ -216,7 +216,7 @@ export function GifPicker({ onPick, route }: { onPick: (gif: GifInfo) => Promise
       <label className="mx-2 mt-2 flex h-8 shrink-0 items-center gap-2 rounded-lg border border-line bg-surface-2 px-2.5 focus-within:border-line-strong">
         <Search className="size-3.5 shrink-0 text-faint" />
         <input
-          autoFocus
+          autoFocus={!TOUCH}
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Search GIFs"

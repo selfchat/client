@@ -19,7 +19,7 @@ import {
   Users,
 } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, Button, CodeBlocks, CodeInput, Dialog, Field, Input, Kbd, Spinner, codeChars, cn, collapse, formatCode } from "@selfchat/ui";
+import { TOUCH, Avatar, Button, CodeBlocks, CodeInput, Dialog, Field, Input, Kbd, Spinner, codeChars, cn, collapse, formatCode } from "@selfchat/ui";
 import { api, errorMessage, type FoundFriend, type FriendCode } from "../core/api";
 import {
   useAddFriend,
@@ -63,7 +63,6 @@ export function Dialogs() {
 }
 
 /** A touch screen: fields don't take focus by themselves (that opens the keyboard). */
-const TOUCH = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
 
 function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const add = useAddFriend();
@@ -158,7 +157,7 @@ function AddFriendDialog({ open, onClose }: { open: boolean; onClose: () => void
           <div className={cn("flex flex-wrap items-center gap-2", !byLink && "justify-center sm:justify-start")}>
             {byLink ? (
               <Input
-                autoFocus
+                autoFocus={!TOUCH}
                 placeholder="Paste their link"
                 className="min-w-0 flex-1 text-[14px]"
                 value={input}
@@ -486,7 +485,7 @@ function Launcher({ open, onClose }: { open: boolean; onClose: () => void }) {
       <div className="flex items-center gap-2 border-b border-line pr-12 pl-4">
         <Search className="size-4 text-faint" />
         <input
-          autoFocus
+          autoFocus={!TOUCH}
           value={q}
           onChange={(e) => {
             setQ(e.target.value);

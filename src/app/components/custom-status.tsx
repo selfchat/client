@@ -7,7 +7,7 @@ import { SelectRow } from "./settings-ui";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Smile } from "@selfchat/ui/icons";
-import { Button, Dialog, Input, cn } from "@selfchat/ui";
+import { TOUCH, Button, Dialog, Input, cn } from "@selfchat/ui";
 import { api, errorMessage, type CustomStatus } from "../core/api";
 import { qk } from "../core/queries";
 import { EmojiButton } from "./emoji-button";
@@ -85,7 +85,7 @@ export function CustomStatusEditor({ current, onDone }: { current: CustomStatus 
           className={cn("size-10 shrink-0 rounded-[10px] border border-line", emoji && "bg-surface-2")}
         />
         <Input
-          autoFocus
+          autoFocus={!TOUCH}
           aria-label="Custom status"
           maxLength={MAX_STATUS_CHARS}
           placeholder="What's happening? e.g. On holiday until Monday"

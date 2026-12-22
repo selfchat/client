@@ -7,7 +7,7 @@ import { useResend } from "../core/queries";
 import { communityOfMessage, deleteWaitingMessage, resendCommunityMessage } from "../core/community-queries";
 import { findChannel } from "../core/communities";
 import { AnimatePresence, motion } from "motion/react";
-import { Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, reactionPop, spring } from "@selfchat/ui";
+import { TOUCH, Avatar, EmojiText, StatusIcon, arrive, cn, collapse, ease, isEmojiOnly, reactionPop, spring } from "@selfchat/ui";
 import { api, errorMessage, type Message } from "../core/api";
 import { clockTime, longDate } from "../lib/format";
 import { formatSize } from "../lib/images";
@@ -183,7 +183,6 @@ export const ChatMessage = memo(ChatMessageRow, (a: ChatMessageProps, b: ChatMes
 );
 
 /** A touch screen: messages swipe to the left to reply. */
-const TOUCH = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
 /** How far a message is swiped before letting go replies to it. */
 const SWIPE_TO_REPLY_PX = 56;
 

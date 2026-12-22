@@ -9,7 +9,7 @@ import { useEffect, useState, type RefObject } from "react";
 import { plainText } from "../lib/markdown";
 import { AnimatePresence, motion } from "motion/react";
 import { CornerUpLeft, FileText, Film, Paperclip, Upload, X } from "@selfchat/ui/icons";
-import { Checkbox, collapse, fade } from "@selfchat/ui";
+import { TOUCH, Checkbox, collapse, fade } from "@selfchat/ui";
 import { api, type GifInfo, type Message, type OutgoingFile } from "../core/api";
 import { useAppState } from "../core/queries";
 import { useDraft, useDrafts } from "../core/drafts";
@@ -42,7 +42,7 @@ export function useOutgoingFiles(id: string, composer: RefObject<HTMLTextAreaEle
   // so Enter sends them (the file dialog leaves focus on the paperclip).
   const add = (more: Pending[]) => {
     setFiles((f) => [...f, ...more].slice(0, MAX_FILES));
-    if (more.length) requestAnimationFrame(() => composer.current?.focus());
+    if (more.length && !TOUCH) requestAnimationFrame(() => composer.current?.focus());
   };
 
   // Files kept from before a restart: get them ready again.
@@ -74,7 +74,7 @@ export function useOutgoingFiles(id: string, composer: RefObject<HTMLTextAreaEle
   // message box, unless you were typing somewhere else.
   const waiting = files.length > 0;
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting || TOUCH) return;
     const back = () => {
       const at = document.activeElement;
       const typing = at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || (at as HTMLElement | null)?.isContentEditable;

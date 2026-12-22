@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { BellOff, CheckCheck, ChevronLeft, Hash, LogIn, MoreHorizontal, Pin, Search, Settings, ShieldCheck, UserPlus, Users, Volume2 } from "@selfchat/ui/icons";
-import { Button, Composer, IconTile, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
+import { TOUCH, Button, Composer, IconTile, Pane, PaneHeader, Spinner, TypingLine, cn, collapse, drawer, fade, sidePanel, type Mentionable } from "@selfchat/ui";
 import { api, type ChatSummary, type EmbedInfo, type GifInfo, type Message, type PinnedMessage } from "../core/api";
 import { hasOlder, useCall, useContactPictures, useLoadOlder, useMessages, usePinMessage, usePinned, useProfile, useSendMessage } from "../core/queries";
 import {
@@ -207,7 +207,6 @@ function useTypingNames(community: Community, channelId: string): string[] {
     .map(([id]) => community.members.find((m) => m.id === id)?.name ?? "Someone");
 }
 const sheet = drawer("right");
-const TOUCH = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
 
 export function CommunityChannel({ community, channel }: { community: Community; channel: Channel }) {
   const open = useCommunities((s) => s.open);
@@ -488,7 +487,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
   );
 
   useEffect(() => {
-    composer.current?.focus();
+    if (!TOUCH) composer.current?.focus();
   }, []);
 
   // Where unread messages started when the channel opened: a "New messages"

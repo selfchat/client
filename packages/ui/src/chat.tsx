@@ -7,6 +7,7 @@ import { CountBadge } from "./bits";
 import { collapse, popUp } from "./motion";
 import { EmojiText, isEmojiOnly } from "./emoji-text";
 import { cn } from "./cn";
+import { TOUCH } from "./focus";
 
 /** A channel or DM in the left pane. Channels get a type icon instead of #. */
 export function RoomRow({
@@ -431,7 +432,8 @@ export const Composer = forwardRef<
       setCursor(at);
       requestAnimationFrame(() => {
         if (!el) return;
-        el.focus();
+        // An emoji picked on a touch screen: the keyboard stays as it was.
+        if (!TOUCH) el.focus();
         el.selectionStart = el.selectionEnd = at;
       });
     };

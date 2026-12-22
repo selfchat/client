@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Smile } from "@selfchat/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { cn, popDown, popUp, useFocusBefore } from "@selfchat/ui";
+import { TOUCH, cn, popDown, popUp, useFocusBefore } from "@selfchat/ui";
 import { EMOJI_PANEL_H, EMOJI_PANEL_W, EmojiPanel } from "./emoji-panel";
 import { useCommunityEmoji } from "./community-emoji-context";
 
@@ -46,7 +46,7 @@ export function usePickerPanel(open: boolean, close: () => void, width: number, 
     if (!open) return;
     return () => {
       // On a touch screen this would open the keyboard.
-      if (matchMedia("(pointer: coarse)").matches) return;
+      if (TOUCH) return;
       const now = document.activeElement;
       if (!now || now === document.body || panel.current?.contains(now)) before.current?.focus();
     };
