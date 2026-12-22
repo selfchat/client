@@ -500,9 +500,10 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
     unreadAfter.current = first ? first.sentAt - 1 : null;
   }
 
-  const { scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching } = useChatScroll({
+  const { list: drawn, scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching } = useChatScroll({
     id: channel.id,
     list,
+    unreadAfter: unreadAfter.current ?? null,
     hasOlder,
     loadOlder,
     composer,
@@ -589,7 +590,7 @@ function TextChannel({ community, channel, membersShown, onToggleMembers, pinsSh
           )}
           {list && profile && (
             <MessageList
-              messages={list}
+              messages={drawn ?? list}
               unreadAfter={unreadAfter.current ?? null}
               me={profile.identityId}
               people={people}

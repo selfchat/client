@@ -143,6 +143,19 @@ const readableOn = (c: string, theme: ThemeName) => BACKGROUNDS[theme].every((bg
  * Graphite, darker on Paper, only as far as it needs to go.
  */
 export function readable(c: string, theme: ThemeName): string {
+  const key = theme + c;
+  let found = worked.get(key);
+  if (found === undefined) {
+    if (worked.size > 500) worked.clear();
+    worked.set(key, (found = workOut(c, theme)));
+  }
+  return found;
+}
+
+/** Colours worked out already: a chat asks for the same few for every message. */
+const worked = new Map<string, string>();
+
+function workOut(c: string, theme: ThemeName): string {
   if (readableOn(c, theme)) return c.toLowerCase();
   const [h, s, l] = toHsl(c);
   // Lightness that's surely readable: white on Graphite, black on Paper.

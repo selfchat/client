@@ -6,8 +6,8 @@
  */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
-import { animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
-import { spring } from "@selfchat/ui";
+import { animate, useReducedMotion } from "motion/react";
+import { screen } from "@selfchat/ui";
 import { firstTextChannel, useCommunities } from "../core/communities";
 import { useUi } from "../core/ui-store";
 import { setBackStep, somethingOnTop } from "../lib/back-button";
@@ -117,25 +117,62 @@ function Slide({ opened, direct, chatId, communityId, list }: { opened: boolean;
   const box = useRef<HTMLDivElement>(null);
   const still = useReducedMotion();
   const setFriendsOpen = useUi((s) => s.setFriendsOpen);
-  /** How far what's open has moved to the right. */
-  const x = useMotionValue(0);
+  const back = useRef<HTMLDivElement>(null);
+  const shade = useRef<HTMLDivElement>(null);
+  const front = useRef<HTMLDivElement>(null);
   const width = () => box.current?.clientWidth ?? window.innerWidth;
-  const listX = useTransform(x, (v) => (v - width()) * 0.2);
-  const listShown = useTransform(x, (v) => (v > 0 ? "visible" : "hidden"));
-  const shade = useTransform(x, (v) => 0.35 * (1 - v / width()));
+  /** What the three layers look like with what's open moved `x` to the right. */
+  const at = (x: number) => ({
+    front: `translateX(${x}px)`,
+    back: `translateX(${(x - width()) * 0.2}px)`,
+    shade: 0.35 * (1 - x / width()),
+  });
+  const running = useRef<{ stop: () => void }[]>([]);
+  const stop = () => {
+    running.current.forEach((r) => r.stop());
+    running.current = [];
+  };
+  /** Puts what's open `x` to the right, as the finger moves it. Fully open, the list is hidden and nothing is moved. */
+  const place = (x: number) => {
+    stop();
+    const look = at(x);
+    if (front.current) front.current.style.transform = x > 0 ? look.front : "";
+    if (shade.current) shade.current.style.opacity = String(look.shade);
+    if (back.current) {
+      back.current.style.transform = opened && x > 0 ? look.back : "";
+      back.current.style.visibility = opened && x <= 0 ? "hidden" : "visible";
+    }
+  };
+  /** Slides it there. Whole transforms, so the browser moves the layers itself and a chat still loading can't hold it up. */
+  const slide = async (from: number, to: number, how: (typeof screen)["open"] | (typeof screen)["close"]) => {
+    place(from);
+    if (!front.current || !shade.current || !back.current) return;
+    back.current.style.visibility = "visible";
+    const [a, b] = [at(from), at(to)];
+    const moves = [
+      animate(front.current, { transform: [a.front, b.front] }, how),
+      animate(back.current, { transform: [a.back, b.back] }, how),
+      animate(shade.current, { opacity: [a.shade, b.shade] }, how),
+    ];
+    running.current = moves;
+    await Promise.all(moves);
+    // Stopped by a finger, or by another slide.
+    if (running.current !== moves) return false;
+    place(to);
+    return true;
+  };
+  /** Where it is right now, also halfway through a slide. */
+  const now = () => (front.current ? new DOMMatrix(getComputedStyle(front.current).transform).m41 : 0);
 
   // Opened from the list: it comes in from the right. Not when the app
   // starts, nor for a chat opened over another.
   const was = useRef(opened);
   useLayoutEffect(() => {
-    if (opened && !was.current && !still) {
-      x.set(width());
-      const run = animate(x, 0, spring.smooth);
-      was.current = opened;
-      return () => run.stop();
-    }
+    const slides = opened && !was.current && !still;
     was.current = opened;
-    x.set(0);
+    if (slides) void slide(width(), 0, screen.open);
+    else place(0);
+    return stop;
   }, [opened]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const leave = () => {
@@ -145,7 +182,7 @@ function Slide({ opened, direct, chatId, communityId, list }: { opened: boolean;
   };
   const close = () => {
     if (still) return leave();
-    void animate(x, width(), spring.snappy).then(leave);
+    void slide(now(), width(), screen.close).then((done) => done && leave());
   };
 
   // Back: what's open, then a community, then the app itself.
@@ -168,8 +205,8 @@ function Slide({ opened, direct, chatId, communityId, list }: { opened: boolean;
 
   useSwipes(box, {
     right: opened ? {
-      move: (d) => x.set(Math.min(d, width())),
-      end: (finished) => (finished ? close() : void animate(x, 0, spring.snappy)),
+      move: (d) => place(Math.min(d, width())),
+      end: (finished) => (finished ? close() : void slide(now(), 0, screen.close)),
     } : undefined,
     left: opened ? undefined : {
       end: (finished) => {
@@ -182,20 +219,16 @@ function Slide({ opened, direct, chatId, communityId, list }: { opened: boolean;
 
   return (
     <div ref={box} data-phone-screens className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-      <motion.div
-        inert={opened}
-        className="absolute inset-0 flex gap-2 px-2"
-        style={opened ? { x: listX, visibility: listShown } : { x: 0, visibility: "visible" }}
-      >
+      <div ref={back} inert={opened} className="absolute inset-0 flex gap-2 px-2">
         <CommunityRail home />
         {list}
-      </motion.div>
+      </div>
       {opened && (
         <>
-          <motion.div aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: shade }} />
-          <motion.div className="absolute inset-0 flex bg-ground px-2" style={{ x }}>
+          <div ref={shade} aria-hidden className="pointer-events-none absolute inset-0 bg-black" />
+          <div ref={front} className="absolute inset-0 flex bg-ground px-2">
             <Outlet />
-          </motion.div>
+          </div>
         </>
       )}
     </div>

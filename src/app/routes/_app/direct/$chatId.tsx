@@ -264,9 +264,10 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
   // Scrolling, search and Jump to latest: the same as in a community channel.
   const loadOlder = useLoadOlder(chat.id);
   const list = messages.data;
-  const { scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching } = useChatScroll({
+  const { list: drawn, scroller, content, onScroll, jump, newBelow, readingBack, toLatest, searching, setSearching } = useChatScroll({
     id: chat.id,
     list,
+    unreadAfter,
     hasOlder: () => hasOlder(chat.id),
     loadOlder,
     composer,
@@ -473,7 +474,7 @@ function ChatPane({ chat }: { chat: ChatSummary }) {
         )}
         {list && profile && (
           <MessageList
-            messages={list}
+            messages={drawn ?? list}
             unreadAfter={unreadAfter}
             me={profile.identityId}
             people={people}

@@ -13,7 +13,7 @@ export { TooltipLayer } from "./tooltip";
 export { Toaster, toast, dismissToast, type Toast } from "./toast";
 export { TOUCH, isTextField, useFocusBefore, useFocusTrap } from "./focus";
 export { EmojiText, isEmojiOnly } from "./emoji-text";
-export { arrive, collapse, drawer, dropSlot, ease, fade, lift, pop, popDown, popUp, reactionPop, sidePanel, speaking, spring, slide } from "./motion";
+export { arrive, collapse, drawer, dropSlot, ease, fade, lift, pop, popDown, popUp, reactionPop, screen, sidePanel, speaking, spring, slide } from "./motion";
 export { Checkbox } from "./shadcn/checkbox";
 export { InputOTP, InputOTPGroup, InputOTPSlot, InputOTPSeparator } from "./shadcn/input-otp";
 export { CodeInput, CodeBlocks, codeChars, formatCode } from "./code";
